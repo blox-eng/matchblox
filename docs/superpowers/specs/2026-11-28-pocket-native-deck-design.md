@@ -50,8 +50,8 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 ### The list
 
 - Pull down on the stack past 90 pt, or tap `≡`, and the stack spreads into the list of every session. Pull down past the top of the list by 70 pt and it gathers back into the stack.
-- The expanded view works like the iPhone's Notification Center. The cards that need the owner sit in groups. A switch at the top groups them by **Chain** (the default), **Repo** or **Computer**. A session in no chain goes under `No chain`.
-- A group with two or more cards shows as a small stack: the newest card, one or two card edges under it, and `N more`. A tap fans the group out; `Show less` folds it back.
+- The expanded view works like the iPhone's Notification Center. The cards that need the owner sit in groups. A switch at the top groups them by **Chain** (always the default), **Repo** or **Computer**. A session in no chain goes under `No chain`.
+- A group with two or more cards is a real pile, as on the iPhone: the newest card on top, the next two cards tucked under it (each 11 pt lower and 5.5% narrower, their text hidden), and a count badge on the top card's corner. The group header shows the same count. A tap on the pile slides the cards apart into a column, one after another; `Show less` slides them back under the top card. Cards past the third stay hidden in the pile.
 - `✕` on a group header turns into `Clear`; a second tap clears the group. `✕` at the top turns into `Clear all`; a second tap clears every card. A swipe far left on one card (past 150 pt) clears that card. The cards slide out one after another with a firm haptic, and a toast says `Cleared 3. Nothing was answered.`
 - Clearing never answers and never types a key. A cleared session leaves the stack and the groups, and shows under `Other sessions` with its state word. It comes back as a card when it asks something new or finishes another turn.
 - `Other sessions` lists every session that is not a card: working, idle, held, out of limit, failed, and cleared, each with its state word. Every session the console lists is either a card or in `Other sessions`.
@@ -132,6 +132,7 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 - 2026-11-28 — The stack replaces home as Pocket's first screen; home's computers and usage move into the sidebar. — because the owner opens Pocket to answer, and one first screen is simpler than two. — proposed, not confirmed.
 - 2026-11-28 — A swipe opens or defers; it never answers. An answer is two taps on the same option. — because a stray swipe must never answer for the owner. — the owner.
 - 2026-11-28 — Pocket opens on the stack when something needs the owner, and shows `Nothing needs you` when nothing does. — the owner.
+- 2026-11-28 — The expanded view groups by chain by default, always. — because a chain is the unit of work the owner thinks in. — the owner.
 - 2026-11-28 — The look borrows no source name: the stack, motion and numbers above are Pocket's own design. — the owner.
 
 ## Left to the builder
@@ -164,7 +165,7 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 - [ ] A phone stream that sends a `kill:<pane>` act, or says hello as `console`, gets a refusal, and the session lives.
 - [ ] Against a host whose matchblox has no phone mode, Pocket shows the console and the update line.
 - [ ] Pulling down fans the cards out one after another with one light haptic; scrolling shrinks each card under the title with a soft haptic per card; a new ask drops in as a banner with a firm haptic and lands on the stack.
-- [ ] The expanded view groups the cards by chain; the switch regroups them by repo and by computer; a two-card group shows as a stack with `1 more`, fans out on a tap and folds on `Show less`.
+- [ ] The expanded view groups the cards by chain; the switch regroups them by repo and by computer; a two-card group shows as a pile with a `2` badge, its second card tucked under the first; a tap slides the cards apart and `Show less` slides them back.
 - [ ] `✕` then `Clear` on a group, `✕` then `Clear all`, and a long left swipe on one card each remove cards with no key sent to any session; each cleared session shows under `Other sessions` with its state.
 - [ ] With Reduce Motion on, every move is a short ease with no arc.
 
