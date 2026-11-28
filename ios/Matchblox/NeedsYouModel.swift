@@ -40,9 +40,24 @@ final class NeedsYouModel {
     /// The names of the open piles.
     var open: Set<String> = []
     private(set) var now = Date()
+    /// The card whose sheet is up.
+    var sheet: Card?
+    /// Counts the answers that went, for a firm tick each.
+    private(set) var sends = 0
+
+    /// What came of an answer.
+    enum SendOutcome: Equatable {
+        case sent
+        /// The question the sheet showed is gone: nothing was typed.
+        case gone
+        /// Nothing was typed; the words say why.
+        case refused(String)
+    }
 
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var clock: Task<Void, Never>?
+    /// The answers that wait for their result, by act id.
+    @ObservationIgnored private var pending: [String: (link: Int, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
     var cards: Cards {
         Cards(states: links.compactMap(\.state), marks: marks, now: now)
@@ -72,6 +87,37 @@ final class NeedsYouModel {
         links.first(where: { $0.state?.host == session.host })?.host
     }
 
+    /// The session as the latest state of its computer has it.
+    func session(of card: Card) -> PhoneSession? {
+        links.first(where: { $0.state?.host == card.session.host })?.state?.sessions.first(where: { $0.pane == card.session.pane })
+    }
+
+    /// Sends an answer, and only to a computer that is live: an asleep one refuses it here.
+    func send(_ act: PhoneAct, for session: PhoneSession) async -> SendOutcome {
+        guard let i = links.firstIndex(where: { $0.state?.host == session.host }) else {
+            return .refused("\(session.host) is not connected; the answer was not sent")
+        }
+        let link = links[i]
+        guard link.phase == .live else {
+            return .refused("\(link.label) is asleep; the answer was not sent")
+        }
+        let id = UUID().uuidString
+        let feed = link.feed
+        let asleep = "\(link.label) is asleep; the answer was not sent"
+        let outcome = await withCheckedContinuation { (done: CheckedContinuation<SendOutcome, Never>) in
+            pending[id] = (i, done)
+            Task { @MainActor in
+                if await !feed.send(act, id: id) { self.finish(id, .refused(asleep)) }
+            }
+        }
+        if outcome == .sent { sends += 1 }
+        return outcome
+    }
+
+    private func finish(_ id: String, _ outcome: SendOutcome) {
+        pending.removeValue(forKey: id)?.done.resume(returning: outcome)
+    }
+
     private func add(host: Host, label: String, feed: any PhoneFeed) {
         let id = links.count
         links.append(Link(id: id, host: host, feed: feed, label: label))
@@ -92,14 +138,21 @@ final class NeedsYouModel {
             links[id].state = state
             if !state.host.isEmpty { links[id].label = state.host }
             now = Date()
-        case .result:
-            break
+        case .result(let actID, let outcome):
+            switch outcome {
+            case .sent: finish(actID, .sent)
+            case .gone: finish(actID, .gone)
+            case .failed(let why): finish(actID, .refused("\(links[id].label) refused the answer: \(why)"))
+            }
         case .error:
             break
         case .fallback(let outdated):
             links[id].phase = .fallback(outdated)
         case .asleep(let since):
             links[id].phase = .asleep(since: since)
+            for (act, wait) in pending where wait.link == id {
+                finish(act, .refused("\(links[id].label) is asleep; the answer was not sent"))
+            }
         }
     }
 }

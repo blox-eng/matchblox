@@ -4,7 +4,7 @@ import SwiftUI
 /// Pocket's first screen: the agents that need the owner, as cards piled by chain, repo or
 /// computer, and one line for every other session.
 struct NeedsYouView: View {
-    let model: NeedsYouModel
+    @Bindable var model: NeedsYouModel
     /// A computer's console, on its list of sessions.
     let onConsole: (Host) -> Void
     /// One session's pane: the console opened on that session.
@@ -41,6 +41,14 @@ struct NeedsYouView: View {
         .background(Theme.bg.ignoresSafeArea())
         .sensoryFeedback(.impact(weight: .light), trigger: model.open) { old, new in new.count > old.count }
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.5), trigger: passed)
+        .sensoryFeedback(.impact(weight: .light), trigger: model.sheet?.id) { _, new in new != nil }
+        .sensoryFeedback(.impact(weight: .heavy), trigger: model.sends)
+        .sheet(item: $model.sheet) { card in
+            AnswerSheet(card: card, model: model) {
+                model.sheet = nil
+                open(card.session)
+            }
+        }
     }
 
     private func header(count: Int) -> some View {
@@ -125,7 +133,7 @@ struct NeedsYouView: View {
                 open: isOpen,
                 now: model.now,
                 onOpenPile: { withAnimation(move) { _ = model.open.insert(group.name) } },
-                onCard: { _ in }
+                onCard: { model.sheet = $0 }
             )
         }
         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < 0 } action: { above in
@@ -152,9 +160,7 @@ struct NeedsYouView: View {
             }
             .frame(minHeight: 44)
             ForEach(lines) { line in
-                Button {
-                    if let host = model.host(of: line.session) { onSession(host, line.session.number) }
-                } label: {
+                Button { open(line.session) } label: {
                     HStack(spacing: 8) {
                         Text(line.session.name)
                             .foregroundStyle(Theme.fg)
@@ -196,6 +202,13 @@ struct NeedsYouView: View {
             }
             .padding(.vertical, 12)
         }
+    }
+
+    /// The session's pane: its finished turn is seen.
+    private func open(_ session: PhoneSession) {
+        guard let host = model.host(of: session) else { return }
+        model.marks[session.host, default: Marks()].open(session)
+        onSession(host, session.number)
     }
 
     private var move: Animation {

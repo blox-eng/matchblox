@@ -77,6 +77,82 @@ final class NeedsYouTests: XCTestCase {
         }
     }
 
+    /// The first tap on an option marks it and says so; nothing is sent, and the card stays.
+    @MainActor
+    func testOneTapMarksAndSendsNothing() {
+        let app = launched()
+        openSheet(app, "ios-native-list")
+        let first = app.buttons["option-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["tap again to send"].waitForExistence(timeout: 5), app.debugDescription)
+        keep(app, "3 marked")
+        closeSheet(app)
+        XCTAssertTrue(app.buttons["card-ios-native-list"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["other-ios-native-list"].exists, "one tap answered")
+        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
+    }
+
+    /// The second tap on the same option sends it: the session takes the answer and works.
+    @MainActor
+    func testSecondTapSends() {
+        let app = launched()
+        openSheet(app, "ios-native-list")
+        let first = app.buttons["option-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["tap again to send"].waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.buttons["other-ios-native-list"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["other-ios-native-list"].label.contains("Working"), app.buttons["other-ios-native-list"].label)
+        XCTAssertFalse(app.buttons["card-ios-native-list"].exists)
+        XCTAssertTrue(app.staticTexts["Needs you · 4"].exists, app.debugDescription)
+    }
+
+    @MainActor
+    func testApprovalSheetHasNoAnswerButtons() {
+        let app = launched()
+        openSheet(app, "rate-limits")
+        let words = app.staticTexts["Approvals are answered in the session, where the full command shows."]
+        XCTAssertTrue(words.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Open session"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["option-1"].exists, "an approval has answer buttons")
+        keep(app, "4 approval")
+    }
+
+    @MainActor
+    func testSwipeDownCloses() {
+        let app = launched()
+        openSheet(app, "invoice-pdf")
+        closeSheet(app)
+        XCTAssertTrue(app.buttons["card-invoice-pdf"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
+    }
+
+    /// A card in a folded pile is under the pile: the pile opens first.
+    @MainActor
+    private func openSheet(_ app: XCUIApplication, _ name: String) {
+        let card = app.buttons["card-\(name)"]
+        if !card.exists {
+            let pile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "pile-", name)).firstMatch
+            XCTAssertTrue(pile.exists, "no card or pile holds \(name): \(app.debugDescription)")
+            pile.tap()
+        }
+        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+        card.tap()
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["sheet-name"].label, name)
+    }
+
+    /// A swipe down from the sheet's top.
+    @MainActor
+    private func closeSheet(_ app: XCUIApplication) {
+        let name = app.staticTexts["sheet-name"]
+        let start = name.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 700)))
+        XCTAssertTrue(name.waitForNonExistence(timeout: 5), "the sheet did not close: \(app.debugDescription)")
+    }
+
     @MainActor
     private func launched(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
