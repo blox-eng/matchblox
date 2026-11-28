@@ -232,6 +232,9 @@ Surface: an agent's tools
 
 - Task 2: chains are per host and named by their first member, so the vector's groups are `ios-native-list` (2 cards), `rate-limits` (1), `invoice-pdf` (1, build-box) and `No chain` (docs-site); the UI tests in Tasks 11 to 14 use these names, not the mockup's `pocket-native` and `billing-v2`.
 
+- Task 3 (after its check): a phone's pick drops a `From` sent on the wire (`TestPhoneFromIsNotTakenFromTheWire`), so it never passes for an agent's or the stoker's pane.
+- Task 4: `phoneRelay` forwards the service's messages from the start and holds back only the phone's side until its hello, because Pocket reads the service's hello (its `phone` mark) before it sends its own; the Task 4 wording (read first, then `Pipe`) would deadlock. It uses its own `forward` loop; laptop mode keeps `transport.Pipe`.
+
 ## Calls
 
 - Haptics and Reduce Motion are the owner's phone check; UI tests cannot feel a haptic.
