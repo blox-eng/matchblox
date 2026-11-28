@@ -18,7 +18,7 @@ Evidence: the owner, 2026-11-28: "the smoothness of a native list of sessions vs
 
 ### The stack: "Needs you"
 
-The stack is Pocket's first screen. Home's computers and usage move into the sidebar. A session needs the owner when it asks a question (`ask` with options), shows an approval menu (`permits`), or finished a turn the owner has not seen on this phone. A finished turn counts as seen when its card is swiped, cleared or its pane is opened; the phone keeps that mark, the host does not.
+The stack is Pocket's first screen. Home's computers and usage move into the sidebar. A session needs the owner when it asks a question (`ask` with options), shows an approval menu (`permits`), or finished a turn the owner has not seen on this phone. A finished turn counts as seen when its card is snoozed, cleared or its pane is opened; the phone keeps that mark, the host does not.
 
 ```
 ┌──────────────────────────────┐
@@ -40,10 +40,15 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 
 - The cards stack three deep. Each card under the top one is 4% smaller, 10 pt lower and 30% fainter.
 - A card shows: the session name, the computer, what it waits for (asks, allow, done), the said line, and the options or the command.
-- **Swipe right** opens the session: the card arcs down into the match head, and the session's terminal pane slides up with the belt. This is today's `matchblox console --open <n>` view.
-- **Swipe left** is "later": the card goes to the back of the stack. Nothing is sent.
+- **A tap** on a card opens the session: the card arcs down into the match head, and the session's terminal pane slides up with the belt. This is today's `matchblox console --open <n>` view.
+- **Swipe left** works like an iPhone notification: the card slides aside and shows three buttons, **Snooze**, **Answer** (**Open** on a finished turn) and **Clear**, with a light haptic. A tap on the card closes them.
+  - **Snooze** hides the card for 15 minutes. The session shows under `Other sessions` as `Snoozed until 9:56`, then comes back as a card.
+  - **Answer** opens the session, as a tap does.
+  - **Clear** removes the card, as below.
+- **A long swipe left** (past 300 pt) clears the card in one move, with a firm haptic.
+- **Swipe right** does nothing. No swipe means yes or no.
 - **Tap an option** to mark it. The card says `tap again to send`. A second tap on the same option sends it. A tap on another option moves the mark. This matches the desk, where the same digit twice sends.
-- **An approval card** shows `wants approval` and the session's said line, and no buttons. A swipe right opens the pane, where the owner answers on the menu as today. Approvals are not answered on the card in this work.
+- **An approval card** shows `wants approval` and the session's said line, and no buttons. A tap opens the pane, where the owner answers on the menu as today. Approvals are not answered on the card in this work.
 - After a send, the card shows the chosen option and leaves the stack when the session moves on.
 - Empty stack: one line in the middle, `Nothing needs you`, and the list one pull away.
 
@@ -90,10 +95,10 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 ### The 10 heuristics
 
 1. Visibility of status: each card names its computer and its wait; a dimmed card says the computer is asleep and since when.
-2. Match with the real world: the words are the desk's words (asks, allow, done, later).
-3. User control: "later" defers without sending; a mark is undone by tapping another option; `Clear` asks for a second tap; a cleared session stays reachable under `Other sessions`.
+2. Match with the real world: the words are the desk's words (asks, allow, done), and the card actions are the iPhone's (Snooze, Clear).
+3. User control: Snooze hides a card for 15 minutes without sending; a mark is undone by tapping another option; `Clear` asks for a second tap; a cleared session stays reachable under `Other sessions`.
 4. Consistency: tap twice to send, as the desk's digit twice; the pane is the same terminal and belt as today.
-5. Error prevention: a swipe never answers. An answer always takes two taps on the same option. Approvals stay in the pane, where the full command shows.
+5. Error prevention: no swipe answers, and swipe right does nothing. An answer always takes two taps on the same option. Approvals stay in the pane, where the full command shows.
 6. Recognition over recall: the options and the command are on the card; nothing needs a digit from memory.
 7. Flexibility: swipes for speed, buttons and the list for the same actions, grouping by chain, repo or computer, the pane for everything else.
 8. Minimal design: the stack shows only what needs the owner; the rest is one pull away.
@@ -130,7 +135,7 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 - 2026-11-28 — Today the gate maps `matchblox serve --stdio` to `serve --stdio` for every key line and drops the mode (`cmd/matchblox/gate.go:122`). In phone mode it maps it to `serve --stdio --phone` instead. With `--phone`, the relay says hello as a new client kind, `phone` (`proto.ClientPhone`), whatever the phone sends, and the service answers with a `phone` mark in its hello. A phone client gets no console rights, and the service accepts only `pick:` acts from it. Opening a pane stays the existing SSH command `matchblox console --open <n>`. — because a phone must not widen its own access by what it asks. — proposed, not confirmed.
 - 2026-11-28 — Approval menus are not answered on the card in this work; the card opens the pane. — because the service has no approval command text or options in the stream (`Permits` is a bool), `choose:` needs a signed screen the phone never reads, and a stale approval is the costliest mistake. — proposed, not confirmed.
 - 2026-11-28 — The stack replaces home as Pocket's first screen; home's computers and usage move into the sidebar. — because the owner opens Pocket to answer, and one first screen is simpler than two. — proposed, not confirmed.
-- 2026-11-28 — A swipe opens or defers; it never answers. An answer is two taps on the same option. — because a stray swipe must never answer for the owner. — the owner.
+- 2026-11-28 — No swipe means yes or no. A tap opens; a swipe left shows Snooze, Answer and Clear, as on an iPhone notification; a long swipe left clears; a swipe right does nothing. An answer is two taps on the same option. — because left and right swipes read as approve and decline, and a stray swipe must never answer for the owner. — the owner.
 - 2026-11-28 — Pocket opens on the stack when something needs the owner, and shows `Nothing needs you` when nothing does. — the owner.
 - 2026-11-28 — The expanded view groups by chain by default, always. — because a chain is the unit of work the owner thinks in. — the owner.
 - 2026-11-28 — The look borrows no source name: the stack, motion and numbers above are Pocket's own design. — the owner.
@@ -154,9 +159,9 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 ## Done when
 
 - [ ] In demo mode, with two sample sessions that ask, Pocket opens on a stack of two cards, and each card shows its question and options.
-- [ ] A swipe right on a card opens that session's terminal pane with the belt; a swipe left sends the card to the back; neither types a key into the session.
+- [ ] A tap on a card opens that session's terminal pane with the belt. A swipe left shows Snooze, Answer and Clear; Snooze hides the card for 15 minutes; a long swipe left clears it; a swipe right does nothing. None of these types a key into the session.
 - [ ] On a real host, tapping option 1 once marks it; tapping it again sends a `pick:` act; the session's pane then shows the answer.
-- [ ] An approval card opens the pane on a swipe right and has no answer buttons.
+- [ ] An approval card opens the pane on a tap and has no answer buttons on the card.
 - [ ] When the question changes on the host between the mark and the send, the card says the question is gone and the session gets no key.
 - [ ] Pulling down spreads the stack into the list of every session the console shows; pulling down at the list's top gathers it back.
 - [ ] The sidebar shows each paired computer as live or asleep, the spaces with counts, the chains and the usage meters.
