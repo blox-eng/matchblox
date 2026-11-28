@@ -120,6 +120,7 @@ final class NeedsYouModel {
         let paired = Set(hosts.map(\.fingerprint))
         for link in links where !paired.contains(link.host.fingerprint) {
             tasks.removeValue(forKey: link.id)?.cancel()
+            if let feed = link.feed as? HostPhoneFeed { Task { await feed.stop() } }
             finishAll(link: link.id, "\(link.label) is removed; the answer was not sent")
         }
         links.removeAll { !paired.contains($0.host.fingerprint) }
@@ -138,6 +139,16 @@ final class NeedsYouModel {
                     try? await Task.sleep(for: .seconds(15))
                     self?.now = Date()
                 }
+            }
+        }
+    }
+
+    /// Pocket left or came back to the screen: the real hosts' unlocks keep the console's grace.
+    func scene(active: Bool) {
+        for link in links {
+            guard let feed = link.feed as? HostPhoneFeed else { continue }
+            Task {
+                if active { await feed.returned() } else { await feed.backgrounded() }
             }
         }
     }

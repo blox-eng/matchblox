@@ -77,6 +77,7 @@ struct MatchbloxApp: App {
     /// A tapped link opens a new console even when one is open.
     @State private var linkOpens = 0
     @State private var route: Route
+    @Environment(\.scenePhase) private var scenePhase
     @State private var needsYou = NeedsYouModel()
     /// One line over the console, such as the update a host needs for Needs you.
     @State private var consoleNotice: String?
@@ -213,6 +214,13 @@ struct MatchbloxApp: App {
             .tint(Theme.accent)
             .preferredColorScheme(.dark)
             .onOpenURL(perform: open)
+            .onChange(of: scenePhase) { _, phase in
+                switch phase {
+                case .background: needsYou.scene(active: false)
+                case .active: needsYou.scene(active: true)
+                default: break
+                }
+            }
         }
     }
 

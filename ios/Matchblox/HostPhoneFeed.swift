@@ -8,7 +8,8 @@ private let feedLog = Logger(subsystem: "matchblox", category: "phone")
 
 /// A paired host's phone state: `matchblox serve --stdio` over SSH, which the host's gate runs
 /// in phone mode for this device's key. A stream that drops says the host is asleep and opens
-/// again by itself; a host with no phone mode ends the feed with its fallback.
+/// again by itself; a host with no phone mode ends the feed with its fallback. The unlock keeps
+/// the console's grace (`KeptUnlock`).
 actor HostPhoneFeed: PhoneFeed {
     static let command = "matchblox serve --stdio"
     /// The wait after a short session that keeps ending: the host is reached again, slowly.
@@ -16,8 +17,8 @@ actor HostPhoneFeed: PhoneFeed {
 
     nonisolated let host: Host
     private var stream: PhoneStream?
-    /// One unlock serves every reconnect.
-    private var unlocked: LAContext?
+    /// The unlock serves reconnects under the console's grace; past it Face ID asks again.
+    private var unlock = KeptUnlock<LAContext> { $0.invalidate() }
 
     init(host: Host) {
         self.host = host
@@ -25,9 +26,27 @@ actor HostPhoneFeed: PhoneFeed {
 
     nonisolated func events() -> AsyncStream<PhoneStream.Event> {
         let (events, out) = AsyncStream<PhoneStream.Event>.makeStream()
-        let task = Task { await self.run(out) }
+        let task = Task {
+            await self.run(out)
+            await self.stop()
+        }
         out.onTermination = { _ in task.cancel() }
         return events
+    }
+
+    /// Pocket left the screen: the unlock holds for `UnlockGrace.window`.
+    func backgrounded() {
+        unlock.backgrounded(at: .now)
+    }
+
+    /// Pocket is back: past the window the next connect asks Face ID again.
+    func returned() {
+        unlock.returned(at: .now)
+    }
+
+    /// The feed stopped, or its host was removed: the unlock goes with it.
+    func stop() {
+        unlock.drop()
     }
 
     func send(_ act: PhoneAct, id: String) async -> Bool {
@@ -41,7 +60,7 @@ actor HostPhoneFeed: PhoneFeed {
         while !Task.isCancelled {
             let key: NIOSSHPrivateKey
             do {
-                key = try await unlock()
+                key = try await unlocked()
             } catch {
                 out.yield(.error("The key of \(host.label) is still locked. Open its console to unlock it."))
                 out.yield(.asleep(since: seen ?? Date()))
@@ -100,15 +119,15 @@ actor HostPhoneFeed: PhoneFeed {
         out.finish()
     }
 
-    private func unlock() async throws -> NIOSSHPrivateKey {
+    private func unlocked() async throws -> NIOSSHPrivateKey {
         let context: LAContext
-        if let unlocked {
-            context = unlocked
+        if let kept = unlock.context {
+            context = kept
         } else {
             context = LAContext()
             context.touchIDAuthenticationAllowableReuseDuration = 10
             _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Show what the agents of \(host.label) need.")
-            unlocked = context
+            unlock.keep(context)
         }
         return DeviceKey.nioKey(try DeviceKey.load(host: host.fingerprint, context: context))
     }
