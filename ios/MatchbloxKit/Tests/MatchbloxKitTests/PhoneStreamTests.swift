@@ -1,0 +1,193 @@
+import XCTest
+import MatchbloxKit
+
+private actor Written {
+    private(set) var lines: [Data] = []
+
+    func add(_ data: Data) {
+        lines.append(data)
+    }
+}
+
+final class PhoneStreamTests: XCTestCase {
+    private let asleepAt = ISO8601DateFormatter().date(from: "2026-11-29T09:45:00Z")!
+
+    private func open() -> (PhoneStream, AsyncStream<Data>.Continuation, Written) {
+        let (input, feed) = AsyncStream<Data>.makeStream()
+        let written = Written()
+        let at = asleepAt
+        let stream = PhoneStream(input: input, write: { await written.add($0) }, now: { at })
+        return (stream, feed, written)
+    }
+
+    private func line(_ json: String) -> Data {
+        Data((json + "\n").utf8)
+    }
+
+    private func phoneHello(version: Int = PhoneStream.version) -> Data {
+        line(#"{"kind":"hello","body":{"version":\#(version),"binary":"matchblox","host":"desk","os":"linux","arch":"arm64","phone":true}}"#)
+    }
+
+    private func object(_ data: Data) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    private func result(_ id: String, err: String) -> Data {
+        let body = try! JSONSerialization.data(withJSONObject: ["act_id": id, "err": err])
+        var data = Data(#"{"kind":"result","id":"\#(id)","body":"#.utf8)
+        data.append(body)
+        data.append(Data("}\n".utf8))
+        return data
+    }
+
+    func testSendsAPhoneHelloAndReadsSnapshots() async throws {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+
+        feed.yield(phoneHello())
+        let live = await events.next()
+        XCTAssertEqual(live, .live(host: "desk"))
+
+        let lines = await written.lines
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.first?.last, 0x0A)
+        let hello = try object(XCTUnwrap(lines.first))
+        XCTAssertEqual(hello["kind"] as? String, "hello")
+        let body = try XCTUnwrap(hello["body"] as? [String: Any])
+        XCTAssertEqual(body["version"] as? Int, PhoneStream.version)
+        XCTAssertEqual(body["client"] as? String, "phone")
+        XCTAssertEqual(body.count, 2)
+
+        let hosts = try XCTUnwrap(JSONSerialization.jsonObject(with: testdata("phone/demo.json")) as? [Any])
+        var snapshot = Data(#"{"kind":"snapshot","body":"#.utf8)
+        snapshot.append(try JSONSerialization.data(withJSONObject: hosts[0]))
+        snapshot.append(Data("}\n".utf8))
+        let half = snapshot.count / 2
+        feed.yield(snapshot.prefix(half))
+        feed.yield(snapshot.suffix(from: half))
+
+        let expected = try PhoneState.decodeList(testdata("phone/demo.json"))[0]
+        let state = await events.next()
+        XCTAssertEqual(state, .state(expected))
+    }
+
+    func testNoPhoneMarkMeansFallbackAndNoHello() async {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+
+        feed.yield(line(#"{"kind":"hello","body":{"version":1,"binary":"matchblox","host":"desk","os":"linux","arch":"arm64"}}"#))
+        let first = await events.next()
+        XCTAssertEqual(first, .fallback(update: .host))
+        let end = await events.next()
+        XCTAssertNil(end)
+        let lines = await written.lines
+        XCTAssertTrue(lines.isEmpty)
+
+        let sent = await stream.send(PhoneAct(recID: "pick:%1", text: "{}", confirm: "y"), id: "a1")
+        XCTAssertFalse(sent)
+        let after = await written.lines
+        XCTAssertTrue(after.isEmpty)
+    }
+
+    func testAnotherVersionMeansFallback() async {
+        let (newer, newerFeed, newerWritten) = open()
+        var newerEvents = newer.events().makeAsyncIterator()
+        newerFeed.yield(phoneHello(version: PhoneStream.version + 1))
+        let pocket = await newerEvents.next()
+        XCTAssertEqual(pocket, .fallback(update: .pocket))
+        let newerEnd = await newerEvents.next()
+        XCTAssertNil(newerEnd)
+        let newerLines = await newerWritten.lines
+        XCTAssertTrue(newerLines.isEmpty)
+
+        let (older, olderFeed, olderWritten) = open()
+        var olderEvents = older.events().makeAsyncIterator()
+        olderFeed.yield(phoneHello(version: PhoneStream.version - 1))
+        let host = await olderEvents.next()
+        XCTAssertEqual(host, .fallback(update: .host))
+        let olderEnd = await olderEvents.next()
+        XCTAssertNil(olderEnd)
+        let olderLines = await olderWritten.lines
+        XCTAssertTrue(olderLines.isEmpty)
+    }
+
+    func testAResultErrorReachesTheCaller() async throws {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        let act = PhoneAct(recID: "pick:%3", text: #"{"choices":[{"picks":[1]}],"id":"toolu_1"}"#, confirm: "y")
+        let sent = await stream.send(act, id: "a1")
+        XCTAssertTrue(sent)
+        let lines = await written.lines
+        XCTAssertEqual(lines.count, 2)
+        let envelope = try object(lines[1])
+        XCTAssertEqual(envelope["kind"] as? String, "act")
+        XCTAssertEqual(envelope["id"] as? String, "a1")
+        let body = try XCTUnwrap(envelope["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "pick:%3")
+        XCTAssertEqual(body["confirm"] as? String, "y")
+        XCTAssertEqual(body["text"] as? String, act.text)
+
+        feed.yield(result("a1", err: "the answer does not read: unexpected end of JSON input"))
+        let failed = await events.next()
+        XCTAssertEqual(failed, .result(actID: "a1", .failed("the answer does not read: unexpected end of JSON input")))
+
+        feed.yield(line(#"{"kind":"result","id":"a2","body":{"act_id":"a2"}}"#))
+        let done = await events.next()
+        XCTAssertEqual(done, .result(actID: "a2", .sent))
+
+        feed.yield(line(#"{"kind":"error","body":{"text":"bad act"}}"#))
+        let error = await events.next()
+        XCTAssertEqual(error, .error("bad act"))
+    }
+
+    func testAStreamEndMarksTheHostAsleep() async {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        feed.finish()
+        let asleep = await events.next()
+        XCTAssertEqual(asleep, .asleep(since: asleepAt))
+        let end = await events.next()
+        XCTAssertNil(end)
+        let sent = await stream.send(PhoneAct(recID: "pick:%1", text: "{}", confirm: "y"), id: "a1")
+        XCTAssertFalse(sent)
+    }
+
+    func testARefusalOfAGoneQuestionReadsAsGone() async {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        let gone = [
+            "the session in %3 no longer asks",
+            "the session asks another question now",
+            "the session in %3 no longer waits on that question",
+        ]
+        for (i, err) in gone.enumerated() {
+            feed.yield(result("a\(i)", err: err))
+            let event = await events.next()
+            XCTAssertEqual(event, .result(actID: "a\(i)", .gone(err)))
+        }
+
+        feed.yield(result("a9", err: "desk refused the answer: the session is held"))
+        let failed = await events.next()
+        XCTAssertEqual(failed, .result(actID: "a9", .failed("desk refused the answer: the session is held")))
+    }
+
+    func testNothingIsReadBeforeTheServiceHello() async {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(line(#"{"kind":"snapshot","body":{"host":"desk","sessions":[]}}"#))
+        feed.yield(phoneHello())
+        let first = await events.next()
+        XCTAssertEqual(first, .live(host: "desk"))
+        let lines = await written.lines
+        XCTAssertEqual(lines.count, 1)
+    }
+}
