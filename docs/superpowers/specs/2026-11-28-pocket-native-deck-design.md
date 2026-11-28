@@ -51,7 +51,10 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 
 - Pull down on the stack past 90 pt, or tap `≡`, and the stack spreads into the list of every session. Pull down past the top of the list by 70 pt and it gathers back into the stack.
 - Three groups: `Needs you`, `Working` (busy), and `Idle` (every other session: idle, held, out of limit, failed, each with its state word). Every session the console lists is in one group. An empty group draws nothing; the header count says it.
-- A row: name, computer, state word, said line, age. A tap opens the session's pane.
+- A row looks like an iPhone notification: a rounded card on a blurred material, a header line (agent mark, repo · computer, age), the session name with its state chip, and two lines of the said line or the question. A tap opens the session's pane.
+- The spread works like the iPhone's notification stack: the cards fan out from the stack one after another (about 30 ms apart, on the settle spring), with a light haptic when the pull commits. Gathering folds them back in reverse order.
+- While the owner scrolls, a card that slides under the title shrinks (to 93%) and fades, and a soft haptic marks each card that passes the top.
+- A new ask that arrives while Pocket is open drops in from the top as a banner with a firm haptic, waits 1.5 s, then lands on top of the stack.
 
 ### The sidebar
 
@@ -69,7 +72,7 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 - Cards are flat: hairline edge, no texture. Only the match head has depth.
 - Motion: a card arrives in 0.45 s on a fast-out curve, settles on a spring (response 0.55, damping 0.85), and leaves in 0.55 s. Sheets open in 0.35 s. A card swipe commits past 90 pt or on a flick over 600 pt/s.
 - Reduce Motion: every move is a 0.2 s ease, with no arc.
-- Haptics: a light tick on a mark, a firm one on a send, through `sensoryFeedback`. Every tap target is 44 pt or more. Dynamic Type sizes the text.
+- Haptics, through `sensoryFeedback`: light on a mark and when a pull or a swipe passes its commit point, soft on each card that scrolls past the top, firm on a send and on a new ask's banner. Reduce Motion keeps the haptics and drops the fan and the shrink. Every tap target is 44 pt or more. Dynamic Type sizes the text.
 
 ### When it goes wrong
 
@@ -156,8 +159,11 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 - [ ] On the host, `matchblox serve --stdio --phone` prints a stream that holds no folder path, process list, container or git report.
 - [ ] A phone stream that sends a `kill:<pane>` act, or says hello as `console`, gets a refusal, and the session lives.
 - [ ] Against a host whose matchblox has no phone mode, Pocket shows the console and the update line.
+- [ ] Pulling down fans the cards out one after another with one light haptic; scrolling shrinks each card under the title with a soft haptic per card; a new ask drops in as a banner with a firm haptic and lands on the stack.
 - [ ] With Reduce Motion on, every move is a short ease with no arc.
 
 ## Cold read
 
 2026-11-28: cold read by one fresh reader: 1 Blocker, 9 Major, 4 Nit. Fixed: the gate hand-off (`--phone`, `ClientPhone`, the hello mark), the act allowlist (`pick:` only), the client kind, approvals (now open the pane), spaces without paths, where "seen" lives, the three list groups, the stack replacing home, the fallback test, the demo stream, `kill:<pane>`, the two thresholds, the capture command. Left: none.
+
+Changed after the read: The list (notification look, fan, scroll shrink, arrival banner) and the haptics line, at the owner's request.
