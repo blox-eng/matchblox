@@ -32,6 +32,8 @@ final class NeedsYouModel {
         var label: String
         var phase: Phase = .connecting
         var state: PhoneState?
+        /// Why the feed stopped and does not come back by itself.
+        var problem: String?
     }
 
     private(set) var links: [Link] = []
@@ -64,9 +66,12 @@ final class NeedsYouModel {
         case refused(String)
     }
 
-    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+    /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
+    /// the app opens its console with the line.
+    @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
+    @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var nextID = 0
     @ObservationIgnored private var clock: Task<Void, Never>?
-    /// The answers that wait for their result, by act id.
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
     /// The cards this screen has shown, so a new one drops in as a banner.
@@ -74,6 +79,7 @@ final class NeedsYouModel {
     /// The links whose first state came: their cards are not new.
     @ObservationIgnored private var seeded: Set<Int> = []
     @ObservationIgnored private let defaults = UserDefaults.standard
+    /// The answers that wait for their result, by act id, with their link's id.
     @ObservationIgnored private var pending: [String: (link: Int, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
     var cards: Cards {
@@ -108,13 +114,22 @@ final class NeedsYouModel {
 
     var meters: [PhoneMeter] { links.compactMap(\.state).flatMap(\.meters) }
 
-    /// Starts a feed for each paired host that has none yet.
+    /// Starts a feed for each paired host that has none yet, and stops the feeds of hosts that
+    /// are no longer paired.
     func connect(hosts: [Host]) {
+        let paired = Set(hosts.map(\.fingerprint))
+        for link in links where !paired.contains(link.host.fingerprint) {
+            tasks.removeValue(forKey: link.id)?.cancel()
+            finishAll(link: link.id, "\(link.label) is removed; the answer was not sent")
+        }
+        links.removeAll { !paired.contains($0.host.fingerprint) }
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
                 for feed in DemoPhoneStream.load(now: now) {
                     add(host: host, label: feed.label, feed: feed)
                 }
+            } else {
+                add(host: host, label: host.label, feed: HostPhoneFeed(host: host))
             }
         }
         if clock == nil {
@@ -125,6 +140,21 @@ final class NeedsYouModel {
                 }
             }
         }
+    }
+
+    /// Opens the feed again after it stopped (a key left locked).
+    func retry(_ id: Int) {
+        guard let i = links.firstIndex(where: { $0.id == id }) else { return }
+        links[i].problem = nil
+        links[i].phase = .connecting
+        listen(links[i])
+    }
+
+    /// `desk is asleep · seen 4 min ago` for a session of a computer whose stream dropped.
+    func asleepLine(_ session: PhoneSession) -> String? {
+        guard let link = links.first(where: { $0.state?.host == session.host }),
+              case .asleep(let since) = link.phase else { return nil }
+        return "\(link.label) is asleep · seen \(CardText.ago(since, now: now))"
     }
 
     /// The paired host whose feed sent this session.
@@ -199,7 +229,7 @@ final class NeedsYouModel {
         let feed = link.feed
         let asleep = "\(link.label) is asleep; the answer was not sent"
         let outcome = await withCheckedContinuation { (done: CheckedContinuation<SendOutcome, Never>) in
-            pending[id] = (i, done)
+            pending[id] = (link.id, done)
             Task { @MainActor in
                 if await !feed.send(act, id: id) { self.finish(id, .refused(asleep)) }
             }
@@ -227,18 +257,32 @@ final class NeedsYouModel {
         pending.removeValue(forKey: id)?.done.resume(returning: outcome)
     }
 
+    private func finishAll(link: Int, _ why: String) {
+        for (act, wait) in pending where wait.link == link {
+            finish(act, .refused(why))
+        }
+    }
+
     private func add(host: Host, label: String, feed: any PhoneFeed) {
-        let id = links.count
-        links.append(Link(id: id, host: host, feed: feed, label: label))
-        tasks.append(Task { [weak self] in
+        let link = Link(id: nextID, host: host, feed: feed, label: label)
+        nextID += 1
+        links.append(link)
+        listen(link)
+    }
+
+    private func listen(_ link: Link) {
+        let id = link.id
+        let feed = link.feed
+        tasks[id]?.cancel()
+        tasks[id] = Task { [weak self] in
             for await event in feed.events() {
                 self?.handle(event, link: id)
             }
-        })
+        }
     }
 
-    private func handle(_ event: PhoneStream.Event, link id: Int) {
-        guard links.indices.contains(id) else { return }
+    private func handle(_ event: PhoneStream.Event, link: Int) {
+        guard let id = links.firstIndex(where: { $0.id == link }) else { return }
         switch event {
         case .live(let host):
             links[id].phase = .live
@@ -246,14 +290,15 @@ final class NeedsYouModel {
         case .state(let state):
             let before = Set(cards.cards.map(Self.key))
             links[id].state = state
+            links[id].problem = nil
             if !state.host.isEmpty { links[id].label = state.host }
             if !links[id].host.isDemo { loadMarks(links[id].label) }
             now = Date()
             let after = cards.cards
-            if seeded.contains(id), let new = after.first(where: { $0.kind != .done && !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
+            if seeded.contains(link), let new = after.first(where: { $0.kind != .done && !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
                 drop(new)
             }
-            seeded.insert(id)
+            seeded.insert(link)
             shown.formUnion(after.map(Self.key))
         case .result(let actID, let outcome):
             switch outcome {
@@ -261,15 +306,16 @@ final class NeedsYouModel {
             case .gone: finish(actID, .gone)
             case .failed(let why): finish(actID, .refused("\(links[id].label) refused the answer: \(why)"))
             }
-        case .error:
-            break
+        case .error(let why):
+            links[id].problem = why
         case .fallback(let outdated):
             links[id].phase = .fallback(outdated)
+            if links.allSatisfy({ $0.state == nil }) {
+                onFallback(links[id].host, Opening.fallbackLine(host: links[id].label, update: outdated))
+            }
         case .asleep(let since):
             links[id].phase = .asleep(since: since)
-            for (act, wait) in pending where wait.link == id {
-                finish(act, .refused("\(links[id].label) is asleep; the answer was not sent"))
-            }
+            finishAll(link: link, "\(links[id].label) is asleep; the answer was not sent")
         }
     }
 }

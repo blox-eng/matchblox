@@ -9,8 +9,19 @@ final class OpeningTests: XCTestCase {
 
     func testFirstRoute() {
         XCTAssertEqual(Opening.first(hosts: []), .hosts)
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")]), .console(host("ws-1"), open: nil))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")]), .hosts)
+    }
+
+    /// Needs you is the first screen for one paired host or several: their sessions on one screen.
+    func testPairedHostsOpenOnNeedsYou() {
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")]), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")]), .needsYou)
+    }
+
+    /// A host with no phone mode opens its console, as before, with the line that says what to update.
+    func testFallbackRouteIsTheConsole() {
+        XCTAssertEqual(Opening.fallback(host: host("desk")), .console(host("desk"), open: nil))
+        XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .host), "Update matchblox on desk for the native list")
+        XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .pocket), "Update Pocket for the native list of desk")
     }
 
     func testConsoleOffersHostsForASingleHostToo() {

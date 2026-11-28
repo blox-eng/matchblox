@@ -13,12 +13,21 @@ public enum Route: Equatable, Sendable {
 }
 
 public enum Opening {
-    /// No host opens home (pair or demo). One host opens its console; several ask which one.
+    /// No host opens home (pair or demo). Any paired host opens Needs you, over every host.
     public static func first(hosts: [Host]) -> Route {
-        switch hosts.count {
-        case 0: .hosts
-        case 1: .console(hosts[0], open: nil)
-        default: .hosts
+        hosts.isEmpty ? .hosts : .needsYou
+    }
+
+    /// A host whose matchblox speaks no phone mode opens its console, as before Needs you.
+    public static func fallback(host: Host) -> Route {
+        .console(host, open: nil)
+    }
+
+    /// The one line over that console: which side to update.
+    public static func fallbackLine(host: String, update: PhoneStream.Outdated) -> String {
+        switch update {
+        case .host: "Update matchblox on \(host) for the native list"
+        case .pocket: "Update Pocket for the native list of \(host)"
         }
     }
 

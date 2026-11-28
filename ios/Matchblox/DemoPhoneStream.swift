@@ -44,6 +44,13 @@ actor DemoPhoneStream: PhoneFeed {
         out.yield(.live(host: state.host))
         out.yield(.state(state))
         #if DEBUG
+        // The UI test's dropped stream: desk was last seen 4 minutes ago.
+        if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoAsleep") {
+            out.yield(.asleep(since: Date().addingTimeInterval(-4 * 60)))
+            out.finish()
+            self.out = nil
+            return
+        }
         // The UI test's new ask: a second card for the rate-limits chain, a second after the start.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoNewAsk") {
             Task {

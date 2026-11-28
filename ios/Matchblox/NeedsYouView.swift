@@ -83,6 +83,7 @@ struct NeedsYouView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
+                        notices
                         if groups.isEmpty {
                             empty(cards)
                         }
@@ -313,6 +314,7 @@ struct NeedsYouView: View {
                 open: isOpen,
                 now: model.now,
                 lit: lit,
+                asleep: { model.asleepLine($0.session) },
                 onOpenPile: { withAnimation(move) { _ = model.open.insert(group.name) } },
                 onCard: { model.sheet = $0 },
                 onOpenSession: { open($0.session) },
@@ -373,6 +375,30 @@ struct NeedsYouView: View {
                 .accessibilityHint("Opens the session")
                 .accessibilityIdentifier("other-\(line.session.name)")
                 Divider().overlay(Theme.hair)
+            }
+        }
+    }
+
+    /// A computer that needs an update, or whose key stayed locked: one line each, and a way on.
+    @ViewBuilder
+    private var notices: some View {
+        ForEach(model.links) { link in
+            if case .fallback(let outdated) = link.phase {
+                Button { onConsole(link.host) } label: {
+                    Text(Opening.fallbackLine(host: link.label, update: outdated))
+                        .foregroundStyle(Theme.warn)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityHint("Opens the console of \(link.label)")
+            } else if let problem = link.problem {
+                HStack(spacing: 12) {
+                    Text(problem)
+                        .foregroundStyle(Theme.neg)
+                    Button("Try again") { model.retry(link.id) }
+                        .foregroundStyle(Theme.accent)
+                        .frame(minHeight: 44)
+                }
             }
         }
     }

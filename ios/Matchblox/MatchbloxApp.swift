@@ -78,6 +78,8 @@ struct MatchbloxApp: App {
     @State private var linkOpens = 0
     @State private var route: Route
     @State private var needsYou = NeedsYouModel()
+    /// One line over the console, such as the update a host needs for Needs you.
+    @State private var consoleNotice: String?
     @State private var jump: SessionJump?
     @State private var scanProblem: String?
     @State private var scanNotice: String?
@@ -101,7 +103,7 @@ struct MatchbloxApp: App {
             }
         }
         #endif
-        _route = State(initialValue: Self.first(hosts: HostStore.standard.all()))
+        _route = State(initialValue: Opening.first(hosts: HostStore.standard.all()))
     }
 
     var body: some Scene {
@@ -115,7 +117,7 @@ struct MatchbloxApp: App {
                         notice: scanNotice,
                         onCode: open,
                         onDemo: store.all().contains(where: \.isDemo) ? nil : { go(.demoScan) },
-                        onCancel: store.all().isEmpty ? nil : { go(Self.first(hosts: store.all())) }
+                        onCancel: store.all().isEmpty ? nil : { go(Opening.first(hosts: store.all())) }
                     )
                 case .demoScan:
                     DemoScanView(
@@ -125,16 +127,15 @@ struct MatchbloxApp: App {
                                 go(.needsYou)
                             }
                         },
-                        onBack: { go(Self.first(hosts: store.all())) }
+                        onBack: { go(Opening.first(hosts: store.all())) }
                     )
                 case .pair(let draft):
                     PairingView(
                         draft: draft,
                         store: store,
-                        onPaired: { host in
-                            // The console slides in from the drawer side.
+                        onPaired: { _ in
                             withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.3)) {
-                                go(.console(host, open: nil))
+                                go(.needsYou)
                             }
                         },
                         onScanAgain: { go(.scan) }
@@ -161,6 +162,23 @@ struct MatchbloxApp: App {
                         layer(over, behind: host)
                             .zIndex(2)
                     }
+                    if let consoleNotice, over == nil {
+                        Text(consoleNotice)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.fg)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Theme.wash, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 8)
+                            .onTapGesture { self.consoleNotice = nil }
+                            .task {
+                                try? await Task.sleep(for: .seconds(8))
+                                self.consoleNotice = nil
+                            }
+                            .zIndex(3)
+                    }
                 case .needsYou:
                     NeedsYouView(
                         model: needsYou,
@@ -169,7 +187,13 @@ struct MatchbloxApp: App {
                         onSettings: { go(.hosts) },
                         onPair: { go(.scan) }
                     )
-                    .onAppear { needsYou.connect(hosts: store.all()) }
+                    .onAppear {
+                        needsYou.onFallback = { host, line in
+                            go(Opening.fallback(host: host))
+                            consoleNotice = line
+                        }
+                        needsYou.connect(hosts: store.all())
+                    }
                 case .hosts:
                     home(behind: nil)
                 case .reach(let host, let failure):
@@ -219,7 +243,7 @@ struct MatchbloxApp: App {
                 }
             },
             onBack: { over = nil },
-            onNeedsYou: store.all().contains(where: \.isDemo) ? { go(.needsYou) } : nil,
+            onNeedsYou: store.all().isEmpty ? nil : { go(.needsYou) },
             onPair: { go(.scan) },
             onIsland: { if live == nil { go(.island) } else { over = .island } },
             onDemo: { go(.demoScan) },
@@ -238,17 +262,11 @@ struct MatchbloxApp: App {
         over = .home
     }
 
-    /// The demo opens on Needs you; a real host opens its console.
-    private static func first(hosts: [Host]) -> Route {
-        let first = Opening.first(hosts: hosts)
-        if case .console(let host, .none) = first, host.isDemo { return .needsYou }
-        return first
-    }
-
     private func go(_ next: Route) {
         over = nil
         scanProblem = nil
         scanNotice = nil
+        consoleNotice = nil
         route = next
     }
 
@@ -269,7 +287,7 @@ struct MatchbloxApp: App {
             } else if case .console = route {
                 return
             } else {
-                go(Self.first(hosts: store.all()))
+                go(Opening.first(hosts: store.all()))
             }
             return
         }

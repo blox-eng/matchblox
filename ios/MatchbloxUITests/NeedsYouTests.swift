@@ -276,6 +276,33 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(app.buttons["card-docs-site"].exists)
     }
 
+    /// desk's stream dropped: its dot is grey, its cards stay dimmed and say since when, and a
+    /// send is refused before it leaves the phone.
+    @MainActor
+    func testAnAsleepHostDimsAndRefuses() {
+        let app = launched(extra: ["-demoAsleep", "-demoActLog"])
+        let desk = app.buttons["computer-desk"]
+        XCTAssertTrue(desk.label.contains("asleep"), desk.label)
+        XCTAssertTrue(app.buttons["computer-build-box"].label.contains("live"), app.debugDescription)
+        let card = app.buttons["card-rate-limits"]
+        XCTAssertTrue(card.label.contains("desk is asleep · seen"), card.label)
+        XCTAssertFalse(app.buttons["card-invoice-pdf"].label.contains("asleep"), "a live computer's card looks asleep")
+        keep(app, "9 asleep")
+
+        openSheet(app, "ios-native-list")
+        let first = app.buttons["option-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["tap again to send"].waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        let message = app.staticTexts["sheet-message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(message.label, "desk is asleep; the answer was not sent")
+        closeSheet(app)
+        XCTAssertEqual(app.staticTexts["demo-acts"].label, "0 acts sent")
+        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
+    }
+
     /// A slow drag from the element's right side, by `dx` points.
     @MainActor
     private func swipe(_ element: XCUIElement, by dx: CGFloat) {
