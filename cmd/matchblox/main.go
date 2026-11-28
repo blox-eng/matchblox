@@ -4,7 +4,7 @@
 //	matchblox                 open the console (starts the service if needed)
 //	matchblox <host>          open the console of a host in ~/.ssh/config
 //	matchblox connect <host>  let this console reach a host (once; again to update it)
-//	matchblox serve           run the service; --stdio speaks on stdin/stdout
+//	matchblox serve           run the service; --stdio speaks on stdin/stdout (--phone: as a phone)
 //	matchblox status          print what the service knows as JSON (for agents)
 //	matchblox status --text   the same, as a short summary
 //	matchblox pair            show a code that pairs the iPhone app
@@ -35,6 +35,7 @@ import (
 	"runtime/pprof"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -349,7 +350,7 @@ func run(args []string) error {
 	switch cmd {
 	case "serve":
 		if *stdio {
-			return serveStdio(path, os.Stdin, os.Stdout)
+			return serveStdio(path, os.Stdin, os.Stdout, *o.phone)
 		}
 		return serve(path, exeAt, func() *service.Service { return newService(cfg, *root) })
 	case "status":
@@ -384,6 +385,7 @@ type flags struct {
 	cfgPath, root         *string
 	interval              *time.Duration
 	text, stdio, noMotion *bool
+	phone                 *bool
 	json                  *bool
 	pick, lines           *int
 	why                   *string
@@ -463,6 +465,7 @@ func newFlags() (*flag.FlagSet, flags) {
 		root:       fl.String("fixtures", "", "read proc/, sys/, home/ and tmux-panes.txt from this directory instead of the live machine"),
 		text:       fl.Bool("text", false, "status: print a summary instead of JSON"),
 		stdio:      fl.Bool("stdio", false, "serve: speak on stdin and stdout, joined to the local service"),
+		phone:      fl.Bool("phone", false, "serve --stdio: the client is a phone, whatever its hello says (a phone key's gate sets it)"),
 		json:       fl.Bool("json", false, "sessions, ships, usage, agents, peek, recover, chain: print JSON instead of text"),
 		pick:       fl.Int("pick", 0, "send: answer the question the session asks with this option (from 1)"),
 		lines:      fl.Int("lines", 20, "peek: the last lines of what the session said (0: all)"),
@@ -1143,14 +1146,67 @@ func serveOn(path string, exeAt os.FileInfo, mk func() *service.Service, unit bo
 }
 
 // serveStdio joins stdin and stdout to the local service, starting it if
-// needed. Remote mode runs it over SSH.
-func serveStdio(path string, in io.Reader, out io.Writer) error {
+// needed. Remote mode runs it over SSH; a phone key's gate runs it with
+// phone set.
+func serveStdio(path string, in io.Reader, out io.Writer, phone bool) error {
 	c, err := ensureService(path)
 	if err != nil {
 		return err
 	}
+	if phone {
+		return phoneRelay(transport.Stdio(in, out), c)
+	}
 	transport.Pipe(transport.Stdio(in, out), c)
 	return nil
+}
+
+// phoneRelay joins a phone to the service as a phone, whatever the phone
+// says it is: its first envelope must be a hello, which reaches the service
+// with the client phone. The service's own hello goes to the phone at once,
+// since the phone waits for it before it says hello. It ends, and closes
+// both, when either side ends.
+func phoneRelay(phone, service transport.Conn) error {
+	var once sync.Once
+	stop := func() { once.Do(func() { _ = phone.Close(); _ = service.Close() }) }
+	defer stop()
+	down := make(chan struct{})
+	go func() {
+		defer close(down)
+		defer stop()
+		forward(phone, service)
+	}()
+	env, err := phone.Recv()
+	if err != nil {
+		return fmt.Errorf("the phone left before its hello: %w", err)
+	}
+	if env.Kind != proto.KindHello {
+		return fmt.Errorf("a phone's stream starts with a hello, not %q", env.Kind)
+	}
+	var h proto.Hello
+	if err := json.Unmarshal(env.Body, &h); err != nil {
+		return fmt.Errorf("the phone's hello: %w", err)
+	}
+	h.Client = proto.ClientPhone
+	if err := service.Send(proto.KindHello, env.ID, h); err != nil {
+		return err
+	}
+	forward(service, phone)
+	stop()
+	<-down
+	return nil
+}
+
+// forward copies envelopes from src to dst until either fails.
+func forward(dst, src transport.Conn) {
+	for {
+		env, err := src.Recv()
+		if err != nil {
+			return
+		}
+		if err := dst.Send(env.Kind, env.ID, env.Body); err != nil {
+			return
+		}
+	}
 }
 
 // ensureService connects to the local service, or starts it detached and
