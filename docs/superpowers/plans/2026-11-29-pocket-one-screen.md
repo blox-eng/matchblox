@@ -140,7 +140,7 @@ Surface: an agent's tools
 
 ### Task 11: the one screen
 - **Files:** `NeedsYouView.swift`, `PileView.swift`, `DemoPhoneStream.swift`, `project.yml`, `NeedsYouTests.swift`.
-- **Test first (UI, demo):** `testOpensOnPilesByChain` — the title reads `Needs you · 5`, a group `pocket-native` shows a `2` badge; `testPileOpensAndFolds` — tap the pile, two cards show; `Show less` folds; `testSwitchRegroups` — `Repo` shows the `billing` group; `testEverySessionShows` — each demo session name is a card or under `Other sessions`.
+- **Test first (UI, demo):** `testOpensOnPilesByChain` — the title reads `Needs you · 5`, a group `ios-native-list` shows a `2` badge (ios-native-list and pocket-belt); `testPileOpensAndFolds` — tap the pile, two cards show; `Show less` folds; `testSwitchRegroups` — `Repo` shows the `billing` group; `testEverySessionShows` — each demo session name is a card or under `Other sessions`.
 - **Run:** CI `ios-demo` job (`make -C ios uitest`). Before: fails (no such screen). After: passes.
 - **Do:** SwiftUI list with `PileLayout`, blurred cards in `Theme` tokens, `sensoryFeedback` (light on open), the scroll shrink with a soft tick per passing card, Reduce Motion fallback; the demo stream reads the bundled vector.
 - **Done when:** the four UI tests pass in CI.
@@ -165,7 +165,7 @@ Surface: an agent's tools
 
 ### Task 14: the match head, the banner and the sidebar
 - **Files:** `NeedsYouView.swift`, `SidebarView.swift`, `MatchbloxApp.swift`, `NeedsYouTests.swift`.
-- **Test first (UI, demo):** `testHeadStepsAndTapOpensTheSheet` (drag the head down twice; tap; the sheet of the highlighted card shows); `testHeadHoldOpensTheSession`; `testNewAskDropsInAsABanner` (the demo stream's launch argument `-demoNewAsk` adds `api-tests` after 1 s; its banner shows, then it is in `billing-v2`'s pile); `testSidebarShowsComputersSpacesChainsUsage`.
+- **Test first (UI, demo):** `testHeadStepsAndTapOpensTheSheet` (drag the head down twice; tap; the sheet of the highlighted card shows); `testHeadHoldOpensTheSession`; `testNewAskDropsInAsABanner` (the demo stream's launch argument `-demoNewAsk` adds `api-tests` after 1 s; its banner shows, then it is in the `rate-limits` group); `testSidebarShowsComputersSpacesChainsUsage`.
 - **Run:** CI `ios-demo`. Before: fails. After: passes.
 - **Do:** the head on the screen with `HeadStops` (push 24 pt per step, hold 0.5 s); the banner overlay; the sidebar (78% slide, 0.94 scale), home's computers and usage there.
 - **Done when:** the four UI tests pass in CI.
@@ -229,6 +229,8 @@ Surface: an agent's tools
 ## Changes during build
 
 - Task 1 (after its check): `repo` is empty outside a checkout, because a folder's base name can be the user's login (`/home/alice` → `alice`); a chain is named as the service and the desk name it, by its first member with a session name, and its count is the sessions in it. Tests: `TestPhoneRepoOutsideACheckoutIsEmpty`, `TestPhoneChainIsNamedByItsFirstMember`, and `alice` in the hostile test's leak list.
+
+- Task 2: chains are per host and named by their first member, so the vector's groups are `ios-native-list` (2 cards), `rate-limits` (1), `invoice-pdf` (1, build-box) and `No chain` (docs-site); the UI tests in Tasks 11 to 14 use these names, not the mockup's `pocket-native` and `billing-v2`.
 
 ## Calls
 
