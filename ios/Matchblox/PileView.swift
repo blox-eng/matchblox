@@ -28,39 +28,7 @@ struct PileView: View {
         let cards = group.cards
         let pile = PileLayout.pile(heights: cards.map { heights[$0.id] ?? 96 }, open: !folded)
         ZStack(alignment: .topTrailing) {
-            ZStack(alignment: .top) {
-                ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
-                    let place = pile.places[i]
-                    CardView(card: card, now: now, showsText: place.showsText, lit: lit == card.id || (i == 0 && lit == "pile " + group.name), asleep: asleep(card))
-                        .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { heights[card.id] = $0 }
-                        .contentShape(Rectangle())
-                        .onTapGesture { tap(card) }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityIdentifier("card-\(card.session.name)")
-                        .accessibilityAction(named: "Snooze") { onSnooze([card]) }
-                        .accessibilityAction(named: "Clear") { onClear([card]) }
-                        .swipeable(enabled: !folded, actions: actions(card), revealed: shows(card.id)) { onClear([card]) }
-                        .scaleEffect(CGFloat(place.scale), anchor: .bottom)
-                        .offset(y: CGFloat(place.offset))
-                        .opacity(place.visible ? 1 : 0)
-                        .zIndex(Double(cards.count - i))
-                        .accessibilityHidden(!place.visible)
-                        .animation(motion(i), value: open)
-                }
-            }
-            .frame(height: CGFloat(pile.height), alignment: .top)
-            .frame(maxWidth: .infinity)
-            .animation(motion(0), value: open)
-            .accessibilityElement(children: folded ? .ignore : .contain)
-            .accessibilityLabel(folded ? Self.pileLabel(cards) : "")
-            .accessibilityHint(folded ? "Opens the pile" : "")
-            .accessibilityAddTraits(folded ? .isButton : [])
-            .accessibilityIdentifier(folded ? "pile-\(group.name)" : "")
-            .accessibilityAction { if folded { onOpenPile() } }
-            .accessibilityAction(named: "Snooze") { if folded { onSnooze(cards) } }
-            .accessibilityAction(named: "Clear") { if folded { onClear(cards) } }
-
+            stack(cards, pile)
             if folded {
                 Text("\(cards.count)")
                     .font(.caption.weight(.bold))
@@ -73,6 +41,49 @@ struct PileView: View {
             }
         }
         .swipeable(enabled: folded, actions: pileActions(cards), revealed: shows("pile")) { onClear(cards) }
+    }
+
+    private func stack(_ cards: [Card], _ pile: PileLayout.Pile) -> some View {
+        let column = ZStack(alignment: .top) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
+                cardView(card, at: i, place: pile.places[i], count: cards.count)
+            }
+        }
+        .frame(height: CGFloat(pile.height), alignment: .top)
+        .frame(maxWidth: .infinity)
+        .animation(motion(0), value: open)
+        let element = column
+            .accessibilityElement(children: folded ? .ignore : .contain)
+            .accessibilityLabel(folded ? Self.pileLabel(cards) : "")
+            .accessibilityHint(folded ? "Opens the pile" : "")
+            .accessibilityAddTraits(folded ? .isButton : [])
+            .accessibilityIdentifier(folded ? "pile-\(group.name)" : "")
+        return element
+            .accessibilityAction { if folded { onOpenPile() } }
+            .accessibilityAction(named: "Snooze") { if folded { onSnooze(cards) } }
+            .accessibilityAction(named: "Clear") { if folded { onClear(cards) } }
+    }
+
+    private func cardView(_ card: Card, at i: Int, place: PileLayout.CardPlace, count: Int) -> some View {
+        let isLit = lit == card.id || (i == 0 && lit == "pile " + group.name)
+        let face = CardView(card: card, now: now, showsText: place.showsText, lit: isLit, asleep: asleep(card))
+            .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { heights[card.id] = $0 }
+            .contentShape(Rectangle())
+            .onTapGesture { tap(card) }
+        let spoken = face
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("card-\(card.session.name)")
+            .accessibilityAction(named: "Snooze") { onSnooze([card]) }
+            .accessibilityAction(named: "Clear") { onClear([card]) }
+        return spoken
+            .swipeable(enabled: !folded, actions: actions(card), revealed: shows(card.id)) { onClear([card]) }
+            .scaleEffect(CGFloat(place.scale), anchor: .bottom)
+            .offset(y: CGFloat(place.offset))
+            .opacity(place.visible ? 1 : 0)
+            .zIndex(Double(count - i))
+            .accessibilityHidden(!place.visible)
+            .animation(motion(i), value: open)
     }
 
     /// A tap closes the swipe actions that show; else it opens the pile, or the card's sheet.
