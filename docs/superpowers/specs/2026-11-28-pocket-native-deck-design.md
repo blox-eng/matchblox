@@ -18,7 +18,7 @@ Evidence: the owner, 2026-11-28: "the smoothness of a native list of sessions vs
 
 ### The stack: "Needs you"
 
-The stack is Pocket's first screen. Home's computers and usage move into the sidebar. A session needs the owner when it asks a question (`ask` with options), shows an approval menu (`permits`), or finished a turn the owner has not seen on this phone. A finished turn counts as seen when its card is swiped or its pane is opened; the phone keeps that mark, the host does not.
+The stack is Pocket's first screen. Home's computers and usage move into the sidebar. A session needs the owner when it asks a question (`ask` with options), shows an approval menu (`permits`), or finished a turn the owner has not seen on this phone. A finished turn counts as seen when its card is swiped, cleared or its pane is opened; the phone keeps that mark, the host does not.
 
 ```
 ┌──────────────────────────────┐
@@ -50,7 +50,11 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 ### The list
 
 - Pull down on the stack past 90 pt, or tap `≡`, and the stack spreads into the list of every session. Pull down past the top of the list by 70 pt and it gathers back into the stack.
-- Three groups: `Needs you`, `Working` (busy), and `Idle` (every other session: idle, held, out of limit, failed, each with its state word). Every session the console lists is in one group. An empty group draws nothing; the header count says it.
+- The expanded view works like the iPhone's Notification Center. The cards that need the owner sit in groups. A switch at the top groups them by **Chain** (the default), **Repo** or **Computer**. A session in no chain goes under `No chain`.
+- A group with two or more cards shows as a small stack: the newest card, one or two card edges under it, and `N more`. A tap fans the group out; `Show less` folds it back.
+- `✕` on a group header turns into `Clear`; a second tap clears the group. `✕` at the top turns into `Clear all`; a second tap clears every card. A swipe far left on one card (past 150 pt) clears that card. The cards slide out one after another with a firm haptic, and a toast says `Cleared 3. Nothing was answered.`
+- Clearing never answers and never types a key. A cleared session leaves the stack and the groups, and shows under `Other sessions` with its state word. It comes back as a card when it asks something new or finishes another turn.
+- `Other sessions` lists every session that is not a card: working, idle, held, out of limit, failed, and cleared, each with its state word. Every session the console lists is either a card or in `Other sessions`.
 - A row looks like an iPhone notification: a rounded card on a blurred material, a header line (agent mark, repo · computer, age), the session name with its state chip, and two lines of the said line or the question. A tap opens the session's pane.
 - The spread works like the iPhone's notification stack: the cards fan out from the stack one after another (about 30 ms apart, on the settle spring), with a light haptic when the pull commits. Gathering folds them back in reverse order.
 - While the owner scrolls, a card that slides under the title shrinks (to 93%) and fades, and a soft haptic marks each card that passes the top.
@@ -87,11 +91,11 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 
 1. Visibility of status: each card names its computer and its wait; a dimmed card says the computer is asleep and since when.
 2. Match with the real world: the words are the desk's words (asks, allow, done, later).
-3. User control: "later" defers without sending; a mark is undone by tapping another option; the pane is one swipe away.
+3. User control: "later" defers without sending; a mark is undone by tapping another option; `Clear` asks for a second tap; a cleared session stays reachable under `Other sessions`.
 4. Consistency: tap twice to send, as the desk's digit twice; the pane is the same terminal and belt as today.
 5. Error prevention: a swipe never answers. An answer always takes two taps on the same option. Approvals stay in the pane, where the full command shows.
 6. Recognition over recall: the options and the command are on the card; nothing needs a digit from memory.
-7. Flexibility: swipes for speed, buttons and the list for the same actions, the pane for everything else.
+7. Flexibility: swipes for speed, buttons and the list for the same actions, grouping by chain, repo or computer, the pane for everything else.
 8. Minimal design: the stack shows only what needs the owner; the rest is one pull away.
 9. Recover from errors: each failure says what happened and what to do, in plain words.
 10. Help: the empty state and the first-run stack say the gestures in one line each.
@@ -160,10 +164,12 @@ The stack is Pocket's first screen. Home's computers and usage move into the sid
 - [ ] A phone stream that sends a `kill:<pane>` act, or says hello as `console`, gets a refusal, and the session lives.
 - [ ] Against a host whose matchblox has no phone mode, Pocket shows the console and the update line.
 - [ ] Pulling down fans the cards out one after another with one light haptic; scrolling shrinks each card under the title with a soft haptic per card; a new ask drops in as a banner with a firm haptic and lands on the stack.
+- [ ] The expanded view groups the cards by chain; the switch regroups them by repo and by computer; a two-card group shows as a stack with `1 more`, fans out on a tap and folds on `Show less`.
+- [ ] `✕` then `Clear` on a group, `✕` then `Clear all`, and a long left swipe on one card each remove cards with no key sent to any session; each cleared session shows under `Other sessions` with its state.
 - [ ] With Reduce Motion on, every move is a short ease with no arc.
 
 ## Cold read
 
 2026-11-28: cold read by one fresh reader: 1 Blocker, 9 Major, 4 Nit. Fixed: the gate hand-off (`--phone`, `ClientPhone`, the hello mark), the act allowlist (`pick:` only), the client kind, approvals (now open the pane), spaces without paths, where "seen" lives, the three list groups, the stack replacing home, the fallback test, the demo stream, `kill:<pane>`, the two thresholds, the capture command. Left: none.
 
-Changed after the read: The list (notification look, fan, scroll shrink, arrival banner) and the haptics line, at the owner's request.
+Changed after the read: The list (notification look, fan, scroll shrink, arrival banner) and the haptics line, at the owner's request. Then the expanded view became Notification Center: groups by chain, repo or computer, Clear and Clear all, swipe to clear, and `Other sessions`.
