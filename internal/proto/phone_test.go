@@ -1,0 +1,166 @@
+package proto
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/limits"
+	"github.com/blox-eng/matchblox/internal/said"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
+)
+
+func TestPhoneLeavesOutPathsAndProcesses(t *testing.T) {
+	var doc state.Doc
+	doc.At = time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	doc.Sessions = []sample.Session{{
+		Number:     1,
+		Pane:       "%1",
+		Name:       "api",
+		Agent:      "claude",
+		SessionID:  "s1",
+		Cwd:        "/home/alice/secret-client/api",
+		Work:       "/home/alice/secret-client/api",
+		AccountDir: "/home/alice/.claude-max",
+		Target:     "secret-client:1.0",
+		Shells:     []sample.Shell{{PID: 7, Command: "tail -f /home/alice/log"}},
+	}}
+	doc.Top = []sample.ProcRow{{}}
+	doc.Containers = []sample.Container{{}}
+	doc.IdlePanes = []sample.IdlePane{{Pane: "%9", Path: "/home/alice/notes"}}
+	doc.Errors = []string{"/home/alice/x"}
+	doc.Git = &gitscan.Report{}
+	doc.Limits = []limits.Account{{
+		Provider: "anthropic", Account: "Max", Dir: "/home/alice/.claude-max",
+		Windows: []limits.Window{{UsedPct: 40, Minutes: 300, ResetsAt: doc.At.Add(time.Hour)}},
+	}}
+	doc.Chains = &state.ChainsView{Chains: []chains.Chain{{
+		ID: "c1", Name: "api", Repo: "/home/alice/secret-client/api",
+		Members: []chains.Member{{SessionID: "s1", Pane: "%1"}},
+	}}}
+
+	b, err := json.Marshal(Phone(doc, "desk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"/home/alice", "secret-client", ".claude-max", `"top"`, `"containers"`, `"git"`} {
+		if strings.Contains(string(b), leak) {
+			t.Errorf("phone state holds %s: %s", leak, b)
+		}
+	}
+}
+
+func TestPhoneSessionFields(t *testing.T) {
+	at := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	ended := at.Add(-2 * time.Minute)
+	var doc state.Doc
+	doc.At = at
+	doc.Git = &gitscan.Report{Repos: []gitscan.Repo{{Path: "/srv/work/api"}}}
+	doc.Sessions = []sample.Session{
+		{
+			Number: 1, Pane: "%1", Name: "asks", Agent: "claude", SessionID: "s1",
+			Cwd: "/srv/work/api/internal", StatusAt: ended,
+			Said: "one\ntwo\nthree\nfour",
+			Ask: &said.Ask{ID: "toolu_1", Questions: []said.Question{{
+				Question: "Which way?",
+				Options:  []said.Option{{Label: "Left", Description: "the short way"}, {Label: "Right"}},
+			}}},
+		},
+		{Number: 2, Pane: "%2", Name: "allow", Agent: "codex", SessionID: "s2", Cwd: "/srv/work/web", Permits: true},
+		{Number: 3, Pane: "%3", Name: "works", Agent: "claude", SessionID: "s3", Cwd: "/srv/work/api", Busy: true, StatusAt: ended},
+		{Number: 4, Pane: "%4", Name: "rests", Agent: "claude", Cwd: "/srv/work/api", StatusAt: ended},
+	}
+	doc.Limits = []limits.Account{{
+		Provider: "anthropic", Account: "alice · Max", Dir: "/srv/accounts/max",
+		Windows: []limits.Window{{UsedPct: 40, Minutes: 300, ResetsAt: at.Add(time.Hour)}},
+	}}
+	doc.Chains = &state.ChainsView{Chains: []chains.Chain{{
+		ID: "c1", Name: "build",
+		Members: []chains.Member{{Pane: "%4"}, {SessionID: "gone", Pane: "%3"}},
+	}}}
+
+	p := Phone(doc, "build-box")
+	if p.Host != "build-box" || !p.At.Equal(at) {
+		t.Errorf("host, at = %q, %v", p.Host, p.At)
+	}
+	if len(p.Sessions) != 4 {
+		t.Fatalf("sessions = %d, want 4", len(p.Sessions))
+	}
+	ask, allow, works, rests := p.Sessions[0], p.Sessions[1], p.Sessions[2], p.Sessions[3]
+
+	if ask.Number != 1 || ask.Pane != "%1" || ask.Name != "asks" || ask.Agent != "claude" || ask.Host != "build-box" {
+		t.Errorf("ask header = %+v", ask)
+	}
+	if ask.Repo != "api" {
+		t.Errorf("repo from git = %q, want api", ask.Repo)
+	}
+	if allow.Repo != "web" {
+		t.Errorf("repo from the folder = %q, want web", allow.Repo)
+	}
+	if ask.Ask == nil || ask.Ask.ID != "toolu_1" || len(ask.Ask.Questions[0].Options) != 2 ||
+		ask.Ask.Questions[0].Options[0].Description != "the short way" {
+		t.Errorf("ask = %+v", ask.Ask)
+	}
+	if strings.Join(ask.Said, "|") != "two|three|four" {
+		t.Errorf("said = %q, want the last 3 lines", ask.Said)
+	}
+	if !ask.StatusAt.Equal(ended) || !ask.TurnEnd.Equal(ended) {
+		t.Errorf("status_at, turn_end = %v, %v", ask.StatusAt, ask.TurnEnd)
+	}
+	if !allow.Permits {
+		t.Error("permits lost")
+	}
+	if !works.Busy || works.Word != "busy" || !works.TurnEnd.IsZero() {
+		t.Errorf("busy session = %+v", works)
+	}
+	if works.Chain != "" {
+		t.Errorf("a member with another session id is in chain %q", works.Chain)
+	}
+	if rests.Word != "idle" || rests.Chain != "build" {
+		t.Errorf("idle member = word %q chain %q", rests.Word, rests.Chain)
+	}
+	if len(p.Chains) != 1 || p.Chains[0] != (PhoneChain{Name: "build", Count: 2}) {
+		t.Errorf("chains = %+v", p.Chains)
+	}
+	want := PhoneMeter{Account: "alice · Max", Window: "5h", Percent: 40, Resets: at.Add(time.Hour)}
+	if len(p.Meters) != 1 || p.Meters[0] != want {
+		t.Errorf("meters = %+v, want %+v", p.Meters, want)
+	}
+
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"host"`, `"at"`, `"sessions"`, `"chains"`, `"meters"`, `"number"`, `"pane"`, `"name"`,
+		`"agent"`, `"repo"`, `"chain"`, `"word"`, `"busy"`, `"permits"`, `"ask"`, `"said"`, `"status_at"`, `"turn_end"`,
+		`"count"`, `"account"`, `"window"`, `"percent"`, `"resets"`} {
+		if !strings.Contains(string(b), key) {
+			t.Errorf("phone state has no %s: %s", key, b)
+		}
+	}
+}
+
+func TestPhoneWord(t *testing.T) {
+	at := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	var doc state.Doc
+	doc.Holds = []Hold{{SessionID: "s1", Pane: "%1"}}
+	for _, c := range []struct {
+		s    sample.Session
+		want string
+	}{
+		{sample.Session{SessionID: "s1", Pane: "%1", Busy: true}, "held"},
+		{sample.Session{SessionID: "s2", Busy: true, Retry: 2}, "retry"},
+		{sample.Session{SessionID: "s2", Busy: true, Out: at}, "busy"},
+		{sample.Session{SessionID: "s2", Out: at, Failed: "429"}, "out"},
+		{sample.Session{SessionID: "s2", Failed: "API error"}, "failed"},
+		{sample.Session{SessionID: "s2"}, "idle"},
+	} {
+		if got := phoneWord(doc, c.s); got != c.want {
+			t.Errorf("%+v: word %q, want %q", c.s, got, c.want)
+		}
+	}
+}
