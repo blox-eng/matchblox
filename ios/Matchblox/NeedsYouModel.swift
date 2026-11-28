@@ -42,6 +42,12 @@ final class NeedsYouModel {
     private(set) var now = Date()
     /// The card whose sheet is up.
     var sheet: Card?
+    /// The repo the screen shows alone, picked in the sidebar.
+    var space: String?
+    /// The match head's stop.
+    var head = 0
+    /// A new card that arrived while the screen is open, for 1.5 s.
+    private(set) var banner: Card?
     /// Counts the answers that went, for a firm tick each.
     private(set) var sends = 0
     /// Counts the clears, for a firm tick each.
@@ -62,12 +68,45 @@ final class NeedsYouModel {
     @ObservationIgnored private var clock: Task<Void, Never>?
     /// The answers that wait for their result, by act id.
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    /// The cards this screen has shown, so a new one drops in as a banner.
+    @ObservationIgnored private var shown: Set<String> = []
+    /// The links whose first state came: their cards are not new.
+    @ObservationIgnored private var seeded: Set<Int> = []
     @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var pending: [String: (link: Int, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
     var cards: Cards {
-        Cards(states: links.compactMap(\.state), marks: marks, now: now)
+        var states = links.compactMap(\.state)
+        if let space {
+            states = states.map { state in
+                var state = state
+                state.sessions = state.sessions.filter { $0.repo == space }
+                return state
+            }
+        }
+        return Cards(states: states, marks: marks, now: now)
     }
+
+    struct Space: Identifiable {
+        let name: String
+        let count: Int
+
+        var id: String { name }
+    }
+
+    /// The repos of every session, with their counts, most first.
+    var spaces: [Space] {
+        var counts: [String: Int] = [:]
+        for s in links.compactMap(\.state).flatMap(\.sessions) where !s.repo.isEmpty {
+            counts[s.repo, default: 0] += 1
+        }
+        return counts.map { Space(name: $0.key, count: $0.value) }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
+    }
+
+    var chains: [PhoneChain] { links.compactMap(\.state).flatMap(\.chains) }
+
+    var meters: [PhoneMeter] { links.compactMap(\.state).flatMap(\.meters) }
 
     /// Starts a feed for each paired host that has none yet.
     func connect(hosts: [Host]) {
@@ -169,6 +208,21 @@ final class NeedsYouModel {
         return outcome
     }
 
+    /// A card is new when its session asks a new question or finishes a new turn.
+    private static func key(_ card: Card) -> String {
+        card.id + " " + (card.session.ask?.id ?? "") + " " + (card.at.map { "\($0.timeIntervalSince1970)" } ?? "")
+    }
+
+    private func drop(_ card: Card) {
+        banner = card
+        bannerTask?.cancel()
+        bannerTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled else { return }
+            self?.banner = nil
+        }
+    }
+
     private func finish(_ id: String, _ outcome: SendOutcome) {
         pending.removeValue(forKey: id)?.done.resume(returning: outcome)
     }
@@ -190,10 +244,17 @@ final class NeedsYouModel {
             links[id].phase = .live
             if !host.isEmpty { links[id].label = host }
         case .state(let state):
+            let before = Set(cards.cards.map(Self.key))
             links[id].state = state
             if !state.host.isEmpty { links[id].label = state.host }
             if !links[id].host.isDemo { loadMarks(links[id].label) }
             now = Date()
+            let after = cards.cards
+            if seeded.contains(id), let new = after.first(where: { $0.kind != .done && !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
+                drop(new)
+            }
+            seeded.insert(id)
+            shown.formUnion(after.map(Self.key))
         case .result(let actID, let outcome):
             switch outcome {
             case .sent: finish(actID, .sent)

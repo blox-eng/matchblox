@@ -43,6 +43,36 @@ actor DemoPhoneStream: PhoneFeed {
         self.out = out
         out.yield(.live(host: state.host))
         out.yield(.state(state))
+        #if DEBUG
+        // The UI test's new ask: a second card for the rate-limits chain, a second after the start.
+        if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoNewAsk") {
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                await self.ask(Self.newAsk(now: Date()))
+            }
+        }
+        #endif
+    }
+
+    private func ask(_ session: PhoneSession) {
+        state.sessions.append(session)
+        state.at = session.statusAt
+        out?.yield(.state(state))
+    }
+
+    private static func newAsk(now: Date) -> PhoneSession {
+        PhoneSession(
+            number: 7, pane: "%7", name: "api-tests", agent: "claude", host: "desk", repo: "billing",
+            chain: "rate-limits", word: "idle",
+            ask: PhoneAsk(id: "toolu_7", questions: [
+                PhoneQuestion(question: "Run the API tests against staging?", options: [
+                    PhoneOption(label: "Yes, staging"),
+                    PhoneOption(label: "No, local only"),
+                ]),
+            ]),
+            said: ["The API tests are ready.", "Run the API tests against staging?"],
+            statusAt: now, turnEnd: now
+        )
     }
 
     /// A pick for the question the session still asks: the session takes it and works.

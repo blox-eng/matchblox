@@ -214,6 +214,68 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(log.label, "0 acts sent")
     }
 
+    /// The head's stops by chain: the ios-native-list pile, rate-limits, invoice-pdf, docs-site,
+    /// then Other sessions. Two pushes down reach invoice-pdf, and a tap raises its sheet.
+    @MainActor
+    func testHeadStepsAndTapOpensTheSheet() {
+        let app = launched()
+        let head = app.otherElements["match-head"]
+        XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["push · tap · hold"].exists)
+        let start = head.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 60)))
+        XCTAssertEqual(head.value as? String, "invoice-pdf", app.debugDescription)
+        head.tap()
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["sheet-name"].label, "invoice-pdf")
+    }
+
+    /// A hold on the head opens the highlighted session's pane: the pile's top card, here.
+    @MainActor
+    func testHeadHoldOpensTheSession() {
+        let app = launched()
+        let head = app.otherElements["match-head"]
+        XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(head.value as? String, "ios-native-list")
+        head.press(forDuration: 1.0)
+        XCTAssertTrue(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    @MainActor
+    func testNewAskDropsInAsABanner() {
+        let app = launched(extra: ["-demoNewAsk"])
+        let banner = app.descendants(matching: .any)["banner"]
+        XCTAssertTrue(banner.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(banner.label.contains("api-tests"), banner.label)
+        keep(app, "7 banner")
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 10), "the banner stayed")
+        XCTAssertTrue(app.staticTexts["Needs you · 6"].exists, app.debugDescription)
+        let pile = app.buttons["pile-rate-limits"]
+        XCTAssertTrue(pile.exists, app.debugDescription)
+        XCTAssertTrue(pile.label.hasPrefix("api-tests"), pile.label)
+    }
+
+    @MainActor
+    func testSidebarShowsComputersSpacesChainsUsage() {
+        let app = launched()
+        app.buttons["Sidebar"].tap()
+        for heading in ["Computers", "Spaces", "Chains", "Usage", "Pocket"] {
+            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5), "no \(heading): \(app.debugDescription)")
+        }
+        XCTAssertTrue(app.buttons["sidebar-computer-desk"].label.contains("live"), app.debugDescription)
+        XCTAssertTrue(app.buttons["sidebar-computer-build-box"].exists)
+        XCTAssertTrue(app.buttons["space-matchblox"].label.contains("4"), app.buttons["space-matchblox"].label)
+        XCTAssertTrue(app.buttons["space-billing"].label.contains("3"), app.buttons["space-billing"].label)
+        XCTAssertTrue(app.buttons["space-site"].label.contains("2"))
+        XCTAssertTrue(app.staticTexts["chain-ios-native-list"].label.contains("3"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["meter-Max-5h"].label.contains("42%"), app.debugDescription)
+        keep(app, "8 sidebar")
+
+        app.buttons["space-billing"].tap()
+        XCTAssertTrue(app.staticTexts["Needs you · 2"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["card-docs-site"].exists)
+    }
+
     /// A slow drag from the element's right side, by `dx` points.
     @MainActor
     private func swipe(_ element: XCUIElement, by dx: CGFloat) {

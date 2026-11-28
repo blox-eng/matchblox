@@ -165,7 +165,9 @@ struct MatchbloxApp: App {
                     NeedsYouView(
                         model: needsYou,
                         onConsole: { go(.console($0, open: nil)) },
-                        onSession: { go(.console($0, open: $1)) }
+                        onSession: { go(.console($0, open: $1)) },
+                        onSettings: { go(.hosts) },
+                        onPair: { go(.scan) }
                     )
                     .onAppear { needsYou.connect(hosts: store.all()) }
                 case .hosts:

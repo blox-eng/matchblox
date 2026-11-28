@@ -7,6 +7,8 @@ struct PileView: View {
     let group: Cards.Group
     let open: Bool
     let now: Date
+    /// What the match head highlights: `pile <name>` or a card's id.
+    let lit: String?
     let onOpenPile: () -> Void
     let onCard: (Card) -> Void
     let onOpenSession: (Card) -> Void
@@ -27,7 +29,7 @@ struct PileView: View {
             ZStack(alignment: .top) {
                 ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
                     let place = pile.places[i]
-                    CardView(card: card, now: now, showsText: place.showsText)
+                    CardView(card: card, now: now, showsText: place.showsText, lit: lit == card.id || (i == 0 && lit == "pile " + group.name))
                         .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { heights[card.id] = $0 }
                         .contentShape(Rectangle())
                         .onTapGesture { tap(card) }
@@ -123,8 +125,10 @@ struct CardView: View {
     let card: Card
     let now: Date
     var showsText = true
+    /// The match head's highlight is on it.
+    var lit = false
 
-    private let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 18, style: .continuous) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -160,7 +164,7 @@ struct CardView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.ultraThinMaterial, in: shape)
         .background(Theme.wash.opacity(0.6), in: shape)
-        .overlay(shape.strokeBorder(Theme.hair, lineWidth: 1))
+        .overlay(shape.strokeBorder(lit ? Theme.accent : Theme.hair, lineWidth: lit ? 2 : 1))
     }
 
     private var chip: some View {
@@ -199,6 +203,12 @@ enum CardText {
     static func line(_ card: Card) -> String {
         if card.kind == .asks, let q = card.session.ask?.questions.first?.question, !q.isEmpty { return q }
         return card.session.said.last ?? ""
+    }
+
+    /// `4 min ago`, or `just now`.
+    static func ago(_ at: Date, now: Date) -> String {
+        let age = age(at, now: now)
+        return age == "now" ? "just now" : age + " ago"
     }
 
     static func age(_ at: Date?, now: Date) -> String {
