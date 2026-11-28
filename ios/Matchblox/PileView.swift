@@ -9,8 +9,13 @@ struct PileView: View {
     let now: Date
     let onOpenPile: () -> Void
     let onCard: (Card) -> Void
+    let onOpenSession: (Card) -> Void
+    let onSnooze: ([Card]) -> Void
+    let onClear: ([Card]) -> Void
 
     @State private var heights: [String: Double] = [:]
+    /// The card, or `pile`, whose swipe actions show.
+    @State private var revealed: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var folded: Bool { group.cards.count > 1 && !open }
@@ -24,15 +29,18 @@ struct PileView: View {
                     let place = pile.places[i]
                     CardView(card: card, now: now, showsText: place.showsText)
                         .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { heights[card.id] = $0 }
+                        .contentShape(Rectangle())
+                        .onTapGesture { tap(card) }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("card-\(card.session.name)")
+                        .accessibilityAction(named: "Snooze") { onSnooze([card]) }
+                        .accessibilityAction(named: "Clear") { onClear([card]) }
+                        .swipeable(enabled: !folded, actions: actions(card), revealed: shows(card.id)) { onClear([card]) }
                         .scaleEffect(CGFloat(place.scale), anchor: .bottom)
                         .offset(y: CGFloat(place.offset))
                         .opacity(place.visible ? 1 : 0)
                         .zIndex(Double(cards.count - i))
-                        .contentShape(Rectangle())
-                        .onTapGesture { folded ? onOpenPile() : onCard(card) }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityIdentifier("card-\(card.session.name)")
                         .accessibilityHidden(!place.visible)
                         .animation(motion(i), value: open)
                 }
@@ -46,6 +54,8 @@ struct PileView: View {
             .accessibilityAddTraits(folded ? .isButton : [])
             .accessibilityIdentifier(folded ? "pile-\(group.name)" : "")
             .accessibilityAction { if folded { onOpenPile() } }
+            .accessibilityAction(named: "Snooze") { if folded { onSnooze(cards) } }
+            .accessibilityAction(named: "Clear") { if folded { onClear(cards) } }
 
             if folded {
                 Text("\(cards.count)")
@@ -58,6 +68,40 @@ struct PileView: View {
                     .accessibilityIdentifier("badge-\(group.name)")
             }
         }
+        .swipeable(enabled: folded, actions: pileActions(cards), revealed: shows("pile")) { onClear(cards) }
+    }
+
+    /// A tap closes the swipe actions that show; else it opens the pile, or the card's sheet.
+    private func tap(_ card: Card) {
+        if revealed != nil {
+            withAnimation(motion(0)) { revealed = nil }
+        } else if folded {
+            onOpenPile()
+        } else {
+            onCard(card)
+        }
+    }
+
+    private func shows(_ key: String) -> Binding<Bool> {
+        Binding(get: { revealed == key }, set: { revealed = $0 ? key : nil })
+    }
+
+    private func actions(_ card: Card) -> [SwipeAction] {
+        [
+            SwipeAction(title: "Snooze", tint: Theme.wash) { onSnooze([card]) },
+            card.kind == .done
+                ? SwipeAction(title: "Open", tint: Theme.hair) { onOpenSession(card) }
+                : SwipeAction(title: "Answer", tint: Theme.hair) { onCard(card) },
+            SwipeAction(title: "Clear", tint: Theme.neg) { onClear([card]) },
+        ]
+    }
+
+    private func pileActions(_ cards: [Card]) -> [SwipeAction] {
+        [
+            SwipeAction(title: "Snooze", tint: Theme.wash) { onSnooze(cards) },
+            SwipeAction(title: "Show", tint: Theme.hair) { onOpenPile() },
+            SwipeAction(title: "Clear", tint: Theme.neg) { onClear(cards) },
+        ]
     }
 
     /// Piles open and fold on a spring with the cards 30 ms apart; Reduce Motion makes it a short
@@ -166,5 +210,104 @@ enum CardText {
         case ..<1440: return "\(minutes / 60) h"
         default: return "\(minutes / 1440) d"
         }
+    }
+}
+
+/// One action behind a swiped card or pile.
+struct SwipeAction: Identifiable {
+    let title: String
+    let tint: Color
+    let run: () -> Void
+
+    var id: String { title }
+}
+
+/// A swipe left as on an iPhone notification: past 60 pt the actions show, past 290 pt it
+/// clears in one move. A swipe right rubber-bands back and does nothing.
+struct Swipeable: ViewModifier {
+    static let commit: CGFloat = 60
+    static let clear: CGFloat = 290
+    static let width: CGFloat = 76
+
+    let enabled: Bool
+    let actions: [SwipeAction]
+    let onLongSwipe: () -> Void
+    @Binding var revealed: Bool
+
+    @State private var drag: CGFloat = 0
+    @State private var past = false
+    /// Count the commit points and the long swipes, for a light and a firm tick.
+    @State private var commits = 0
+    @State private var clears = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let rest = revealed ? -Self.width * CGFloat(actions.count) : 0
+        let x = rest + drag
+        content
+            .offset(x: x)
+            .background(alignment: .trailing) {
+                if enabled && x < -1 {
+                    HStack(spacing: 6) {
+                        ForEach(actions) { action in
+                            Button {
+                                withAnimation(settle) { revealed = false }
+                                action.run()
+                            } label: {
+                                Text(action.title)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Theme.fg)
+                                    .frame(width: Self.width - 6)
+                                    .frame(maxHeight: .infinity)
+                                    .background(action.tint, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            }
+                        }
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+            .simultaneousGesture(swipe(rest: rest), including: enabled ? .all : .subviews)
+            .sensoryFeedback(.impact(weight: .light), trigger: commits)
+            .sensoryFeedback(.impact(weight: .heavy), trigger: clears)
+    }
+
+    private func swipe(rest: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 16)
+            .onChanged { value in
+                let t = value.translation
+                guard abs(t.width) > abs(t.height) else { return }
+                // Right of the resting place the card only gives a little, and springs back.
+                let moved = rest + t.width
+                drag = moved > 0 ? t.width - moved + moved * 0.15 : t.width
+                let now = rest + drag < -Self.commit
+                if now && !past { commits += 1 }
+                past = now
+            }
+            .onEnded { value in
+                let end = rest + value.translation.width
+                past = false
+                withAnimation(settle) {
+                    drag = 0
+                    if end < -Self.clear {
+                        revealed = false
+                    } else {
+                        revealed = end < -Self.commit && abs(value.translation.width) > abs(value.translation.height)
+                    }
+                }
+                if end < -Self.clear {
+                    clears += 1
+                    onLongSwipe()
+                }
+            }
+    }
+
+    private var settle: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.85)
+    }
+}
+
+extension View {
+    func swipeable(enabled: Bool, actions: [SwipeAction], revealed: Binding<Bool>, onLongSwipe: @escaping () -> Void) -> some View {
+        modifier(Swipeable(enabled: enabled, actions: actions, onLongSwipe: onLongSwipe, revealed: revealed))
     }
 }

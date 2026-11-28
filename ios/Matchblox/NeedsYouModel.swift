@@ -44,6 +44,10 @@ final class NeedsYouModel {
     var sheet: Card?
     /// Counts the answers that went, for a firm tick each.
     private(set) var sends = 0
+    /// Counts the clears, for a firm tick each.
+    private(set) var clears = 0
+    /// `Cleared 3. Nothing was answered.`, for a moment after a clear.
+    private(set) var toast: String?
 
     /// What came of an answer.
     enum SendOutcome: Equatable {
@@ -57,6 +61,8 @@ final class NeedsYouModel {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var clock: Task<Void, Never>?
     /// The answers that wait for their result, by act id.
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private let defaults = UserDefaults.standard
     @ObservationIgnored private var pending: [String: (link: Int, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
     var cards: Cards {
@@ -86,6 +92,55 @@ final class NeedsYouModel {
     func host(of session: PhoneSession) -> Host? {
         links.first(where: { $0.state?.host == session.host })?.host
     }
+
+    /// Hides the cards for 15 minutes; nothing reaches the host.
+    func snooze(_ cards: [Card]) {
+        now = Date()
+        for card in cards {
+            marks[card.session.host, default: Marks()].snooze(card.session, now: now)
+        }
+        save()
+    }
+
+    /// Removes the cards until their sessions ask again or finish another turn; nothing reaches
+    /// the host.
+    func clear(_ cards: [Card]) {
+        guard !cards.isEmpty else { return }
+        for card in cards {
+            marks[card.session.host, default: Marks()].clear(card.session)
+        }
+        save()
+        clears += 1
+        toast = "Cleared \(cards.count). Nothing was answered."
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    /// The owner opened the session: its finished turn is seen.
+    func opened(_ session: PhoneSession) {
+        marks[session.host, default: Marks()].open(session)
+        save()
+    }
+
+    /// The marks of each real computer, kept per host on this phone. The demo's are not kept.
+    private func save() {
+        for link in links where !link.host.isDemo {
+            guard let mark = marks[link.label], let data = try? JSONEncoder().encode(mark) else { continue }
+            defaults.set(data, forKey: Self.marksKey(link.label))
+        }
+    }
+
+    private func loadMarks(_ label: String) {
+        guard marks[label] == nil, let data = defaults.data(forKey: Self.marksKey(label)),
+              let mark = try? JSONDecoder().decode(Marks.self, from: data) else { return }
+        marks[label] = mark
+    }
+
+    private static func marksKey(_ host: String) -> String { "needsYou.marks." + host }
 
     /// The session as the latest state of its computer has it.
     func session(of card: Card) -> PhoneSession? {
@@ -137,6 +192,7 @@ final class NeedsYouModel {
         case .state(let state):
             links[id].state = state
             if !state.host.isEmpty { links[id].label = state.host }
+            if !links[id].host.isDemo { loadMarks(links[id].label) }
             now = Date()
         case .result(let actID, let outcome):
             switch outcome {

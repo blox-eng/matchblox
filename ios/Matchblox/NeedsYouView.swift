@@ -13,6 +13,8 @@ struct NeedsYouView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Counts the groups that scrolled past the top, for a soft tick each.
     @State private var passed = 0
+    /// The id of the ✕ tapped once. The second tap clears.
+    @State private var armed: String?
 
     var body: some View {
         let cards = model.cards
@@ -31,6 +33,14 @@ struct NeedsYouView: View {
                     if !cards.other.isEmpty {
                         other(cards.other)
                     }
+                    #if DEBUG
+                    if ProcessInfo.processInfo.arguments.contains("-demoActLog") {
+                        Text("\(DemoActs.shared.sent.count) acts sent")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.faint)
+                            .accessibilityIdentifier("demo-acts")
+                    }
+                    #endif
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -43,6 +53,21 @@ struct NeedsYouView: View {
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.5), trigger: passed)
         .sensoryFeedback(.impact(weight: .light), trigger: model.sheet?.id) { _, new in new != nil }
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.sends)
+        .sensoryFeedback(.impact(weight: .heavy), trigger: model.clears)
+        .overlay(alignment: .bottom) {
+            if let toast = model.toast {
+                Text(toast)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.fg)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
+                    .padding(.bottom, 24)
+                    .transition(.opacity)
+            }
+        }
+        .animation(move, value: model.toast)
         .sheet(item: $model.sheet) { card in
             AnswerSheet(card: card, model: model) {
                 model.sheet = nil
@@ -99,6 +124,11 @@ struct NeedsYouView: View {
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
             Spacer(minLength: 0)
+            if !model.cards.cards.isEmpty {
+                clearButton(label: "Clear all", spoken: "Clear the cards", id: "clear-all") {
+                    model.clear(model.cards.cards)
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 4)
@@ -126,6 +156,9 @@ struct NeedsYouView: View {
                     .foregroundStyle(Theme.accent)
                     .frame(minHeight: 44)
                 }
+                clearButton(label: "Clear", spoken: "Clear the group \(group.name)", id: "clear-group-\(group.name)") {
+                    model.clear(group.cards)
+                }
             }
             .frame(minHeight: 44)
             PileView(
@@ -133,7 +166,10 @@ struct NeedsYouView: View {
                 open: isOpen,
                 now: model.now,
                 onOpenPile: { withAnimation(move) { _ = model.open.insert(group.name) } },
-                onCard: { model.sheet = $0 }
+                onCard: { model.sheet = $0 },
+                onOpenSession: { open($0.session) },
+                onSnooze: { cards in withAnimation(move) { model.snooze(cards) } },
+                onClear: { cards in withAnimation(move) { model.clear(cards) } }
             )
         }
         .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < 0 } action: { above in
@@ -207,8 +243,35 @@ struct NeedsYouView: View {
     /// The session's pane: its finished turn is seen.
     private func open(_ session: PhoneSession) {
         guard let host = model.host(of: session) else { return }
-        model.marks[session.host, default: Marks()].open(session)
+        model.opened(session)
         onSession(host, session.number)
+    }
+
+    /// `✕`, which turns into its label; the second tap runs `clear`. Clearing answers nothing.
+    private func clearButton(label: String, spoken: String, id: String, clear: @escaping () -> Void) -> some View {
+        let key = id
+        let on = armed == key
+        return Button {
+            if on {
+                armed = nil
+                withAnimation(move) { clear() }
+            } else {
+                withAnimation(move) { armed = key }
+                Task {
+                    try? await Task.sleep(for: .seconds(4))
+                    if armed == key { withAnimation(move) { armed = nil } }
+                }
+            }
+        } label: {
+            Text(on ? label : "✕")
+                .font(.subheadline.weight(on ? .semibold : .regular))
+                .foregroundStyle(on ? Theme.neg : Theme.muted)
+                .padding(.horizontal, on ? 12 : 0)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(on ? label : spoken)
+        .accessibilityIdentifier(id)
     }
 
     private var move: Animation {

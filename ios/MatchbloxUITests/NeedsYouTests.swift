@@ -129,6 +129,99 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
     }
 
+    @MainActor
+    func testSwipeLeftShowsSnoozeAnswerClear() {
+        let app = launched()
+        swipe(app.buttons["card-invoice-pdf"], by: -120)
+        for action in ["Snooze", "Answer", "Clear"] {
+            XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 5), "no \(action): \(app.debugDescription)")
+        }
+        keep(app, "5 swiped")
+        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
+        app.buttons["Answer"].tap()
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["sheet-name"].label, "invoice-pdf")
+    }
+
+    @MainActor
+    func testSnoozeMovesToOther() {
+        let app = launched()
+        swipe(app.buttons["card-invoice-pdf"], by: -120)
+        let snooze = app.buttons["Snooze"]
+        XCTAssertTrue(snooze.waitForExistence(timeout: 5), app.debugDescription)
+        snooze.tap()
+        let line = app.buttons["other-invoice-pdf"]
+        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(line.label.contains("Snoozed until"), line.label)
+        XCTAssertFalse(app.buttons["card-invoice-pdf"].exists)
+        XCTAssertTrue(app.staticTexts["Needs you · 4"].exists, app.debugDescription)
+    }
+
+    /// No swipe means yes or no: a swipe right shows nothing and the card stays where it was.
+    @MainActor
+    func testSwipeRightDoesNothing() {
+        let app = launched()
+        let card = app.buttons["card-invoice-pdf"]
+        XCTAssertTrue(card.exists, app.debugDescription)
+        let before = card.frame
+        swipe(card, by: 160)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(card.frame, before)
+        for action in ["Snooze", "Answer", "Clear", "Open"] {
+            XCTAssertFalse(app.buttons[action].exists, "a swipe right showed \(action)")
+        }
+        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
+    }
+
+    @MainActor
+    func testClearAllTakesTwoTaps() {
+        let app = launched()
+        app.buttons["clear-all"].tap()
+        let clearAll = app.buttons["Clear all"]
+        XCTAssertTrue(clearAll.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists, "the first tap cleared")
+        clearAll.tap()
+        XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Cleared 5. Nothing was answered."].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Needs you · 0"].exists)
+        XCTAssertTrue(app.buttons["other-ios-native-list"].label.contains("Cleared"), app.debugDescription)
+        keep(app, "6 cleared")
+    }
+
+    /// Snooze, Clear, a group's Clear and Clear all answer nothing: the demo's feeds get no act.
+    @MainActor
+    func testClearSendsNoKey() {
+        let app = launched(extra: ["-demoActLog"])
+        let log = app.staticTexts["demo-acts"]
+        XCTAssertTrue(log.exists, app.debugDescription)
+        XCTAssertEqual(log.label, "0 acts sent")
+
+        swipe(app.buttons["card-invoice-pdf"], by: -120)
+        app.buttons["Snooze"].tap()
+        XCTAssertTrue(app.buttons["other-invoice-pdf"].waitForExistence(timeout: 5), app.debugDescription)
+
+        swipe(app.buttons["card-rate-limits"], by: -120)
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(app.buttons["other-rate-limits"].waitForExistence(timeout: 5), app.debugDescription)
+
+        app.buttons["clear-group-No chain"].tap()
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(app.buttons["other-docs-site"].waitForExistence(timeout: 5), app.debugDescription)
+
+        app.buttons["clear-all"].tap()
+        app.buttons["Clear all"].tap()
+        XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(log.label, "0 acts sent")
+    }
+
+    /// A slow drag from the element's right side, by `dx` points.
+    @MainActor
+    private func swipe(_ element: XCUIElement, by dx: CGFloat) {
+        XCTAssertTrue(element.waitForExistence(timeout: 5), "nothing to swipe")
+        let start = element.coordinate(withNormalizedOffset: CGVector(dx: dx < 0 ? 0.8 : 0.2, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
+    }
+
     /// A card in a folded pile is under the pile: the pile opens first.
     @MainActor
     private func openSheet(_ app: XCUIApplication, _ name: String) {
