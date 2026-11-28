@@ -235,6 +235,8 @@ Surface: an agent's tools
 - Task 3 (after its check): a phone's pick drops a `From` sent on the wire (`TestPhoneFromIsNotTakenFromTheWire`), so it never passes for an agent's or the stoker's pane.
 - Task 4: `phoneRelay` forwards the service's messages from the start and holds back only the phone's side until its hello, because Pocket reads the service's hello (its `phone` mark) before it sends its own; the Task 4 wording (read first, then `Pipe`) would deadlock. It uses its own `forward` loop; laptop mode keeps `transport.Pipe`.
 
+- Tasks 5 to 10 (built through CI; no Swift on the build host, so no failing run was seen before the code): `Marks` are per host (pane ids repeat across hosts) and `Cards.init(states:marks:now:timeZone:)` takes them by host; snooze does not mark a turn seen, so the card returns after 15 minutes (spec line fixed); `PickMark(session:)` with `tap(option:session:)` and an `.ignored` outcome; `HeadStops(index:)` keeps the highlight across updates; `PhoneStream` adds `.live(host:)`, `.fallback(update: .host | .pocket)` and `.result(actID:, .sent | .failed | .gone)`.
+
 ## Calls
 
 - Haptics and Reduce Motion are the owner's phone check; UI tests cannot feel a haptic.

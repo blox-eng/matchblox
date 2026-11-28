@@ -18,7 +18,7 @@ Evidence: the owner, 2026-11-28: "the smoothness of a native list of sessions vs
 
 ### One screen: "Needs you"
 
-This is Pocket's first screen. Home's computers and usage move into the sidebar. A session is a **card** when it asks a question (`ask` with options), shows an approval menu (`permits`), or finished a turn the owner has not seen on this phone. A finished turn counts as seen when its card is snoozed, cleared or its session is opened; the phone keeps that mark, the host does not.
+This is Pocket's first screen. Home's computers and usage move into the sidebar. A session is a **card** when it asks a question (`ask` with options), shows an approval menu (`permits`), or finished a turn the owner has not seen on this phone. A finished turn counts as seen when its session is opened; a cleared turn stays away until a newer turn; a snoozed card comes back after 15 minutes; the phone keeps that mark, the host does not.
 
 ```
  ☰  Needs you · 5      ● desk ● build-box
