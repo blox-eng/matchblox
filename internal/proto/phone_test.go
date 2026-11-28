@@ -28,7 +28,7 @@ func TestPhoneLeavesOutPathsAndProcesses(t *testing.T) {
 		AccountDir: "/home/alice/.claude-max",
 		Target:     "secret-client:1.0",
 		Shells:     []sample.Shell{{PID: 7, Command: "tail -f /home/alice/log"}},
-	}}
+	}, {Number: 2, Pane: "%2", Name: "notes", Agent: "codex", Cwd: "/home/alice"}}
 	doc.Top = []sample.ProcRow{{}}
 	doc.Containers = []sample.Container{{}}
 	doc.IdlePanes = []sample.IdlePane{{Pane: "%9", Path: "/home/alice/notes"}}
@@ -47,7 +47,7 @@ func TestPhoneLeavesOutPathsAndProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leak := range []string{"/home/alice", "secret-client", ".claude-max", `"top"`, `"containers"`, `"git"`} {
+	for _, leak := range []string{"alice", "secret-client", ".claude-max", `"top"`, `"containers"`, `"git"`} {
 		if strings.Contains(string(b), leak) {
 			t.Errorf("phone state holds %s: %s", leak, b)
 		}
@@ -98,8 +98,8 @@ func TestPhoneSessionFields(t *testing.T) {
 	if ask.Repo != "api" {
 		t.Errorf("repo from git = %q, want api", ask.Repo)
 	}
-	if allow.Repo != "web" {
-		t.Errorf("repo from the folder = %q, want web", allow.Repo)
+	if allow.Repo != "" {
+		t.Errorf("repo outside a checkout = %q, want empty", allow.Repo)
 	}
 	if ask.Ask == nil || ask.Ask.ID != "toolu_1" || len(ask.Ask.Questions[0].Options) != 2 ||
 		ask.Ask.Questions[0].Options[0].Description != "the short way" {
@@ -120,10 +120,10 @@ func TestPhoneSessionFields(t *testing.T) {
 	if works.Chain != "" {
 		t.Errorf("a member with another session id is in chain %q", works.Chain)
 	}
-	if rests.Word != "idle" || rests.Chain != "build" {
+	if rests.Word != "idle" || rests.Chain != "rests" {
 		t.Errorf("idle member = word %q chain %q", rests.Word, rests.Chain)
 	}
-	if len(p.Chains) != 1 || p.Chains[0] != (PhoneChain{Name: "build", Count: 2}) {
+	if len(p.Chains) != 1 || p.Chains[0] != (PhoneChain{Name: "rests", Count: 1}) {
 		t.Errorf("chains = %+v", p.Chains)
 	}
 	want := PhoneMeter{Account: "alice · Max", Window: "5h", Percent: 40, Resets: at.Add(time.Hour)}
@@ -162,5 +162,38 @@ func TestPhoneWord(t *testing.T) {
 		if got := phoneWord(doc, c.s); got != c.want {
 			t.Errorf("%+v: word %q, want %q", c.s, got, c.want)
 		}
+	}
+}
+
+// A session outside any checkout gets no repo: its folder's base name can
+// be the user's login (the home folder).
+func TestPhoneRepoOutsideACheckoutIsEmpty(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Pane: "%1", Name: "notes", Cwd: "/home/alice"}}
+	if got := Phone(doc, "desk").Sessions[0].Repo; got != "" {
+		t.Errorf("repo = %q, want empty", got)
+	}
+}
+
+// The phone names a chain as the desk and the service do: by its first
+// member that has a session name, else by its id.
+func TestPhoneChainIsNamedByItsFirstMember(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{
+		{Pane: "%1", Name: "helper", SessionID: "s1"},
+		{Pane: "%2", Name: "lead", SessionID: "s2"},
+	}
+	doc.Chains = &state.ChainsView{Chains: []chains.Chain{{
+		ID: "c1", Name: "stale",
+		Members: []chains.Member{{SessionID: "s9"}, {SessionID: "s2"}, {SessionID: "s1"}},
+	}}}
+	st := Phone(doc, "desk")
+	for _, s := range st.Sessions {
+		if s.Chain != "lead" {
+			t.Errorf("%s: chain = %q, want lead", s.Name, s.Chain)
+		}
+	}
+	if len(st.Chains) != 1 || st.Chains[0].Name != "lead" || st.Chains[0].Count != 2 {
+		t.Errorf("chains = %+v, want lead with 2", st.Chains)
 	}
 }

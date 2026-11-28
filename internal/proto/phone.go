@@ -2,9 +2,11 @@ package proto
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -86,7 +88,13 @@ func Phone(doc state.Doc, host string) PhoneState {
 	}
 	if doc.Chains != nil {
 		for _, c := range doc.Chains.Chains {
-			p.Chains = append(p.Chains, PhoneChain{Name: chainLabel(c.Name, c.ID), Count: len(c.Members)})
+			n := 0
+			for _, s := range doc.Sessions {
+				if inChain(c, s) {
+					n++
+				}
+			}
+			p.Chains = append(p.Chains, PhoneChain{Name: chainName(doc, c), Count: n})
 		}
 	}
 	for _, a := range doc.Limits {
@@ -101,39 +109,47 @@ func Phone(doc state.Doc, host string) PhoneState {
 	return p
 }
 
-// phoneRepo is the base name of the checkout cwd is in, else of cwd: the
-// phone gets a name, never the path.
+// phoneRepo is the base name of the checkout cwd is in. Outside a
+// checkout it is empty: a folder's base name can be the user's login.
 func phoneRepo(doc state.Doc, cwd string) string {
 	if repo, _, ok := RepoOf(doc.Git, cwd); ok {
 		return filepath.Base(repo)
 	}
-	if cwd == "" {
-		return ""
-	}
-	return filepath.Base(cwd)
+	return ""
 }
 
-// phoneChain is the chain s is a member of: by session id when the member
-// has one, else by pane.
+// phoneChain is the name of the chain s is a member of.
 func phoneChain(doc state.Doc, s sample.Session) string {
 	if doc.Chains == nil {
 		return ""
 	}
 	for _, c := range doc.Chains.Chains {
-		for _, m := range c.Members {
-			if m.SessionID != "" && m.SessionID == s.SessionID || m.SessionID == "" && m.Pane == s.Pane {
-				return chainLabel(c.Name, c.ID)
-			}
+		if inChain(c, s) {
+			return chainName(doc, c)
 		}
 	}
 	return ""
 }
 
-func chainLabel(name, id string) string {
-	if name == "" {
-		return id
+// chainName names c as the service and the desk do: by its first member
+// that has a session name, else by its id.
+func chainName(doc state.Doc, c chains.Chain) string {
+	for _, m := range c.Members {
+		for _, s := range doc.Sessions {
+			if s.Name != "" && memberOf(s).Same(m) {
+				return s.Name
+			}
+		}
 	}
-	return name
+	return c.ID
+}
+
+func inChain(c chains.Chain, s sample.Session) bool {
+	return slices.ContainsFunc(c.Members, memberOf(s).Same)
+}
+
+func memberOf(s sample.Session) chains.Member {
+	return chains.Member{SessionID: s.SessionID, Pane: s.Pane, PID: s.PID, Start: s.Start}
 }
 
 func phoneWord(doc state.Doc, s sample.Session) string {

@@ -226,6 +226,10 @@ Surface: an agent's tools
 | Anti-goal: an asleep card looks live | Task 15 |
 | Anti-goal: the screen drops a session | Task 6 |
 
+## Changes during build
+
+- Task 1 (after its check): `repo` is empty outside a checkout, because a folder's base name can be the user's login (`/home/alice` → `alice`); a chain is named as the service and the desk name it, by its first member with a session name, and its count is the sessions in it. Tests: `TestPhoneRepoOutsideACheckoutIsEmpty`, `TestPhoneChainIsNamedByItsFirstMember`, and `alice` in the hostile test's leak list.
+
 ## Calls
 
 - Haptics and Reduce Motion are the owner's phone check; UI tests cannot feel a haptic.
