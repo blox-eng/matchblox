@@ -28,8 +28,8 @@ final class NeedsYouModel {
         let id: Int
         let host: Host
         let feed: any PhoneFeed
-        /// The computer's name: the paired label until the host names itself.
-        var label: String
+        /// The computer's name, from its pairing: never what its stream says it is.
+        let label: String
         var phase: Phase = .connecting
         var state: PhoneState?
         /// Why the feed stopped and does not come back by itself.
@@ -68,6 +68,8 @@ final class NeedsYouModel {
 
     /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
     /// the app opens its console with the line.
+    /// Every session is claimed under the name of the link it came on, and routed by it.
+    @ObservationIgnored private var names = PhoneLinks()
     @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
     @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextID = 0
@@ -123,6 +125,9 @@ final class NeedsYouModel {
             if let feed = link.feed as? HostPhoneFeed { Task { await feed.stop() } }
             finishAll(link: link.id, "\(link.label) is removed; the answer was not sent")
         }
+        for link in links where !paired.contains(link.host.fingerprint) {
+            names.remove(id: link.id)
+        }
         links.removeAll { !paired.contains($0.host.fingerprint) }
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
@@ -163,14 +168,14 @@ final class NeedsYouModel {
 
     /// `desk is asleep · seen 4 min ago` for a session of a computer whose stream dropped.
     func asleepLine(_ session: PhoneSession) -> String? {
-        guard let link = links.first(where: { $0.state?.host == session.host }),
+        guard let link = self.link(of: session),
               case .asleep(let since) = link.phase else { return nil }
         return "\(link.label) is asleep · seen \(CardText.ago(since, now: now))"
     }
 
     /// The paired host whose feed sent this session.
     func host(of session: PhoneSession) -> Host? {
-        links.first(where: { $0.state?.host == session.host })?.host
+        link(of: session)?.host
     }
 
     /// Hides the cards for 15 minutes; nothing reaches the host.
@@ -210,29 +215,35 @@ final class NeedsYouModel {
     private func save() {
         for link in links where !link.host.isDemo {
             guard let mark = marks[link.label], let data = try? JSONEncoder().encode(mark) else { continue }
-            defaults.set(data, forKey: Self.marksKey(link.label))
+            defaults.set(data, forKey: Self.marksKey(link.host))
         }
     }
 
-    private func loadMarks(_ label: String) {
-        guard marks[label] == nil, let data = defaults.data(forKey: Self.marksKey(label)),
+    private func loadMarks(_ link: Link) {
+        guard marks[link.label] == nil, let data = defaults.data(forKey: Self.marksKey(link.host)),
               let mark = try? JSONDecoder().decode(Marks.self, from: data) else { return }
-        marks[label] = mark
+        marks[link.label] = mark
     }
 
-    private static func marksKey(_ host: String) -> String { "needsYou.marks." + host }
+    /// By the host's key fingerprint: a host that renames itself keeps its marks.
+    private static func marksKey(_ host: Host) -> String { "needsYou.marks." + host.fingerprint }
+
+    /// The link a session came on, by the name it was claimed under.
+    private func link(of session: PhoneSession) -> Link? {
+        guard let id = names.link(of: session) else { return nil }
+        return links.first(where: { $0.id == id })
+    }
 
     /// The session as the latest state of its computer has it.
     func session(of card: Card) -> PhoneSession? {
-        links.first(where: { $0.state?.host == card.session.host })?.state?.sessions.first(where: { $0.pane == card.session.pane })
+        link(of: card.session)?.state?.sessions.first(where: { $0.pane == card.session.pane })
     }
 
     /// Sends an answer, and only to a computer that is live: an asleep one refuses it here.
     func send(_ act: PhoneAct, for session: PhoneSession) async -> SendOutcome {
-        guard let i = links.firstIndex(where: { $0.state?.host == session.host }) else {
+        guard let link = self.link(of: session) else {
             return .refused("\(session.host) is not connected; the answer was not sent")
         }
-        let link = links[i]
         guard link.phase == .live else {
             return .refused("\(link.label) is asleep; the answer was not sent")
         }
@@ -275,7 +286,7 @@ final class NeedsYouModel {
     }
 
     private func add(host: Host, label: String, feed: any PhoneFeed) {
-        let link = Link(id: nextID, host: host, feed: feed, label: label)
+        let link = Link(id: nextID, host: host, feed: feed, label: names.add(id: nextID, label: label))
         nextID += 1
         links.append(link)
         listen(link)
@@ -295,15 +306,13 @@ final class NeedsYouModel {
     private func handle(_ event: PhoneStream.Event, link: Int) {
         guard let id = links.firstIndex(where: { $0.id == link }) else { return }
         switch event {
-        case .live(let host):
+        case .live:
             links[id].phase = .live
-            if !host.isEmpty { links[id].label = host }
         case .state(let state):
             let before = Set(cards.cards.map(Self.key))
-            links[id].state = state
+            links[id].state = names.claim(state, for: link)
             links[id].problem = nil
-            if !state.host.isEmpty { links[id].label = state.host }
-            if !links[id].host.isDemo { loadMarks(links[id].label) }
+            if !links[id].host.isDemo { loadMarks(links[id]) }
             now = Date()
             let after = cards.cards
             if seeded.contains(link), let new = after.first(where: { $0.kind != .done && !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
