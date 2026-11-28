@@ -1260,7 +1260,11 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
 				continue
 			}
-			// The gate's key line names the person, as a console's terminal does.
+			// The gate's key line names the person, as a console's terminal
+			// does; the pane it acts from is never the wire's.
+			if pid <= 0 {
+				a.From = ""
+			}
 			a.FromPlaced = true
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {

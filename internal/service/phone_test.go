@@ -153,6 +153,20 @@ func TestPhonePickLands(t *testing.T) {
 	}
 }
 
+// A phone cannot say which pane it acts from: a wire From is dropped, so
+// its pick never passes for an agent's or the stoker's.
+func TestPhoneFromIsNotTakenFromTheWire(t *testing.T) {
+	s, ctx, ran := phoneTest(t, "toolu_1")
+	c, _ := connectPhone(t, ctx, s)
+	res := act(t, c, "p", proto.Act{RecID: proto.PickPrefix + "%3", From: "%3", Confirm: "y", Text: phonePick("toolu_1", 1)})
+	if res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if len(ran()) != 1 {
+		t.Fatalf("ran %q", ran())
+	}
+}
+
 func TestPhonePickToAMovedOnQuestionTypesNothing(t *testing.T) {
 	s, ctx, ran := phoneTest(t, "toolu_2")
 	c, _ := connectPhone(t, ctx, s)
