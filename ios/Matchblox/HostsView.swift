@@ -8,6 +8,8 @@ struct HostsView: View {
     var backHost: Host? = nil
     let onOpen: (Host) -> Void
     let onBack: () -> Void
+    /// Back to the first screen, when it shows a paired host.
+    var onNeedsYou: (() -> Void)? = nil
     let onPair: () -> Void
     let onIsland: () -> Void
     let onDemo: () -> Void
@@ -39,6 +41,13 @@ struct HostsView: View {
                     }
                     .foregroundStyle(Theme.accent)
                     .accessibilityLabel(HomeCopy.voiceOverBack(label: backHost.label))
+                }
+                if let onNeedsYou {
+                    Button(action: onNeedsYou) {
+                        Text("Needs you")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .foregroundStyle(Theme.accent)
                 }
 
                 if let start = firstRunPlayStart {

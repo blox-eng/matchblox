@@ -77,6 +77,7 @@ struct MatchbloxApp: App {
     /// A tapped link opens a new console even when one is open.
     @State private var linkOpens = 0
     @State private var route: Route
+    @State private var needsYou = NeedsYouModel()
     @State private var jump: SessionJump?
     @State private var scanProblem: String?
     @State private var scanNotice: String?
@@ -100,7 +101,7 @@ struct MatchbloxApp: App {
             }
         }
         #endif
-        _route = State(initialValue: Opening.first(hosts: HostStore.standard.all()))
+        _route = State(initialValue: Self.first(hosts: HostStore.standard.all()))
     }
 
     var body: some Scene {
@@ -114,17 +115,17 @@ struct MatchbloxApp: App {
                         notice: scanNotice,
                         onCode: open,
                         onDemo: store.all().contains(where: \.isDemo) ? nil : { go(.demoScan) },
-                        onCancel: store.all().isEmpty ? nil : { go(Opening.first(hosts: store.all())) }
+                        onCancel: store.all().isEmpty ? nil : { go(Self.first(hosts: store.all())) }
                     )
                 case .demoScan:
                     DemoScanView(
                         store: store,
                         onDone: {
                             withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.3)) {
-                                go(.console(.demo, open: nil))
+                                go(.needsYou)
                             }
                         },
-                        onBack: { go(Opening.first(hosts: store.all())) }
+                        onBack: { go(Self.first(hosts: store.all())) }
                     )
                 case .pair(let draft):
                     PairingView(
@@ -160,6 +161,13 @@ struct MatchbloxApp: App {
                         layer(over, behind: host)
                             .zIndex(2)
                     }
+                case .needsYou:
+                    NeedsYouView(
+                        model: needsYou,
+                        onConsole: { go(.console($0, open: nil)) },
+                        onSession: { go(.console($0, open: $1)) }
+                    )
+                    .onAppear { needsYou.connect(hosts: store.all()) }
                 case .hosts:
                     home(behind: nil)
                 case .reach(let host, let failure):
@@ -209,6 +217,7 @@ struct MatchbloxApp: App {
                 }
             },
             onBack: { over = nil },
+            onNeedsYou: store.all().contains(where: \.isDemo) ? { go(.needsYou) } : nil,
             onPair: { go(.scan) },
             onIsland: { if live == nil { go(.island) } else { over = .island } },
             onDemo: { go(.demoScan) },
@@ -225,6 +234,13 @@ struct MatchbloxApp: App {
     private func openHome() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         over = .home
+    }
+
+    /// The demo opens on Needs you; a real host opens its console.
+    private static func first(hosts: [Host]) -> Route {
+        let first = Opening.first(hosts: hosts)
+        if case .console(let host, .none) = first, host.isDemo { return .needsYou }
+        return first
     }
 
     private func go(_ next: Route) {
@@ -251,7 +267,7 @@ struct MatchbloxApp: App {
             } else if case .console = route {
                 return
             } else {
-                go(Opening.first(hosts: store.all()))
+                go(Self.first(hosts: store.all()))
             }
             return
         }

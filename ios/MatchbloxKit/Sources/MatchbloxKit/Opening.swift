@@ -5,6 +5,8 @@ public enum Route: Equatable, Sendable {
     case demoScan
     case pair(PairDraft)
     case console(Host, open: Int?)
+    /// The agents that need the owner, over every paired host.
+    case needsYou
     case hosts
     case island
     case reach(Host, ConnectFailure)

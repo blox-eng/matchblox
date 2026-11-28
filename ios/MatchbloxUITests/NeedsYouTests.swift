@@ -1,0 +1,96 @@
+import XCTest
+
+/// Pocket's first screen on the demo: the bundled phone state of two computers, desk and
+/// build-box. Five sessions need the owner; four work, rest or wait under Other sessions.
+final class NeedsYouTests: XCTestCase {
+    /// Every session of the demo's vector.
+    private let sessions = [
+        "ios-native-list", "rate-limits", "pocket-belt", "billing-fix", "desk-frame", "old-spike",
+        "docs-site", "invoice-pdf", "landing-copy",
+    ]
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    /// The demo opens on the cards piled by chain: ios-native-list and pocket-belt share a chain,
+    /// so they are one pile with a 2 badge, the second card tucked under the first.
+    @MainActor
+    func testOpensOnPilesByChain() {
+        let app = launched()
+        let pile = app.buttons["pile-ios-native-list"]
+        XCTAssertTrue(pile.exists, app.debugDescription)
+        XCTAssertTrue(pile.label.contains("ios-native-list"), pile.label)
+        XCTAssertTrue(pile.label.contains("pocket-belt"), pile.label)
+        XCTAssertEqual(app.staticTexts["badge-ios-native-list"].label, "2")
+        XCTAssertFalse(app.buttons["card-pocket-belt"].exists, "the tucked card stands on its own")
+        for group in ["rate-limits", "invoice-pdf", "No chain"] {
+            XCTAssertTrue(app.staticTexts["group-\(group)"].exists, "no group \(group): \(app.debugDescription)")
+        }
+        XCTAssertGreaterThanOrEqual(pile.frame.height, 44)
+        keep(app, "1 needs you")
+    }
+
+    @MainActor
+    func testPileOpensAndFolds() {
+        let app = launched()
+        app.buttons["pile-ios-native-list"].tap()
+        XCTAssertTrue(app.buttons["card-ios-native-list"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["card-pocket-belt"].exists, app.debugDescription)
+        keep(app, "2 open pile")
+
+        app.buttons["Show less"].tap()
+        XCTAssertTrue(app.buttons["pile-ios-native-list"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["card-pocket-belt"].exists, "Show less left the cards apart")
+    }
+
+    @MainActor
+    func testSwitchRegroups() {
+        let app = launched()
+        app.buttons["Repo"].tap()
+        XCTAssertTrue(app.staticTexts["group-billing"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["group-No chain"].exists)
+
+        app.buttons["Computer"].tap()
+        XCTAssertTrue(app.staticTexts["group-build-box"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["group-desk"].exists)
+
+        app.buttons["Chain"].tap()
+        XCTAssertTrue(app.staticTexts["group-No chain"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// The anti-goal: the screen drops no session. Each one is a card, in a pile, or a line of
+    /// Other sessions.
+    @MainActor
+    func testEverySessionShows() {
+        let app = launched()
+        XCTAssertTrue(app.staticTexts["Other sessions"].exists, app.debugDescription)
+        let piles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "pile-")).allElementsBoundByIndex.map(\.label)
+        for name in sessions {
+            let shown = app.buttons["card-\(name)"].exists
+                || app.buttons["other-\(name)"].exists
+                || piles.contains(where: { $0.contains(name) })
+            XCTAssertTrue(shown, "\(name) is not on the screen: \(app.debugDescription)")
+        }
+        for name in ["billing-fix", "desk-frame", "old-spike", "landing-copy"] {
+            XCTAssertTrue(app.buttons["other-\(name)"].exists, "\(name) is not under Other sessions")
+        }
+    }
+
+    @MainActor
+    private func launched(extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost"] + extra
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Needs you · 5"].waitForExistence(timeout: 30), app.debugDescription)
+        return app
+    }
+
+    @MainActor
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
