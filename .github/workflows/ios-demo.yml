@@ -11,6 +11,7 @@ on:
       - go.mod
       - go.sum
       - testdata/demo/**
+      - testdata/phone/**
       - ios/**
       - .github/workflows/ios-demo.yml
   pull_request:
@@ -20,6 +21,7 @@ on:
       - go.mod
       - go.sum
       - testdata/demo/**
+      - testdata/phone/**
       - ios/**
       - .github/workflows/ios-demo.yml
 
