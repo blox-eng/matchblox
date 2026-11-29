@@ -51,10 +51,11 @@ actor DemoPhoneStream: PhoneFeed {
             self.out = nil
             return
         }
-        // The UI test's new ask: a second card for the rate-limits chain, a second after the start.
+        // The UI test's new ask: a second card for the rate-limits chain, 5 s after the start, so
+        // the test is on the screen before the 1.5 s banner comes and goes.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoNewAsk") {
             Task {
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(5))
                 await self.ask(Self.newAsk(now: Date()))
             }
         }
