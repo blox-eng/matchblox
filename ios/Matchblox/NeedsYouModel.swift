@@ -67,8 +67,6 @@ final class NeedsYouModel {
         case refused(String)
     }
 
-    /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
-    /// the app opens its console with the line.
     /// Every session is claimed under the name of the link it came on, and routed by it.
     @ObservationIgnored private var names = PhoneLinks()
     /// One Face ID prompt opens the keys of every computer, and keeps the console's grace.
@@ -81,6 +79,8 @@ final class NeedsYouModel {
         },
         invalidate: { $0.invalidate() }
     )
+    /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
+    /// the app opens its console with the line.
     @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
     @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextID = 0
