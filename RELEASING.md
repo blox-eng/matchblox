@@ -176,6 +176,32 @@ One-time setup on your Apple Developer account:
    - secret `APP_STORE_CONNECT_KEY_P8` — the `.p8` contents, base64
      (`base64 -i AuthKey_XXXXXXXXXX.p8 | pbcopy`).
    - variable `APPLE_TEAM_ID` — your 10-character team id.
+6. Store the signing certificates, so a run makes no new certificate.
+   Each run starts on a fresh runner; without them, Xcode makes a new
+   certificate every time until the account says `Your account has reached
+   the maximum number of certificates`.
+   1. In Keychain Access, under **My Certificates**, select your
+      `Apple Development` and `Apple Distribution` certificates for the
+      team (each with its private key). Choose **Export 2 items**, save
+      as `signing.p12`, and set a password.
+   2. Add two secrets:
+      - secret `IOS_SIGNING_P12` — the file, base64
+        (`base64 -i signing.p12 | pbcopy`).
+      - secret `IOS_SIGNING_P12_PASSWORD` — the password.
+   3. Delete `signing.p12` from the disk.
+
+   The workflow imports them into a temporary keychain and deletes it at
+   the end of the job. A run fails at once, and names what is missing,
+   when a secret or one of the two identities is missing.
+
+**Renew a certificate.** A certificate lasts one year. Before it expires,
+make a new one in Xcode (Settings → Accounts → Manage Certificates), then
+export both again and replace the two secrets.
+
+**`Your account has reached the maximum number of certificates`.** The
+stored certificates are missing, expired or revoked, so Xcode tried to
+make one. Revoke the unused certificates at developer.apple.com →
+Certificates (keep the two you stored), then check step 6.
 
 The app's entitlements are `development` in the repository, which is right
 for a build from Xcode. The workflow archives the Release configuration,
