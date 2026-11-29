@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 import MatchbloxKit
 import Observation
 
@@ -70,6 +71,16 @@ final class NeedsYouModel {
     /// the app opens its console with the line.
     /// Every session is claimed under the name of the link it came on, and routed by it.
     @ObservationIgnored private var names = PhoneLinks()
+    /// One Face ID prompt opens the keys of every computer, and keeps the console's grace.
+    @ObservationIgnored private let unlock = SharedUnlock<LAContext>(
+        evaluate: {
+            let context = LAContext()
+            context.touchIDAuthenticationAllowableReuseDuration = 10
+            _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Show what your agents need.")
+            return context
+        },
+        invalidate: { $0.invalidate() }
+    )
     @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
     @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextID = 0
@@ -122,20 +133,23 @@ final class NeedsYouModel {
         let paired = Set(hosts.map(\.fingerprint))
         for link in links where !paired.contains(link.host.fingerprint) {
             tasks.removeValue(forKey: link.id)?.cancel()
-            if let feed = link.feed as? HostPhoneFeed { Task { await feed.stop() } }
             finishAll(link: link.id, "\(link.label) is removed; the answer was not sent")
         }
         for link in links where !paired.contains(link.host.fingerprint) {
             names.remove(id: link.id)
         }
         links.removeAll { !paired.contains($0.host.fingerprint) }
+        if !hosts.contains(where: { !$0.isDemo }) {
+            let unlock = unlock
+            Task { await unlock.drop() }
+        }
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
                 for feed in DemoPhoneStream.load(now: now) {
                     add(host: host, label: feed.label, feed: feed)
                 }
             } else {
-                add(host: host, label: host.label, feed: HostPhoneFeed(host: host))
+                add(host: host, label: host.label, feed: HostPhoneFeed(host: host, unlock: unlock))
             }
         }
         if clock == nil {
@@ -148,22 +162,27 @@ final class NeedsYouModel {
         }
     }
 
-    /// Pocket left or came back to the screen: the real hosts' unlocks keep the console's grace.
+    /// Pocket left or came back to the screen: the unlock keeps the console's grace.
     func scene(active: Bool) {
-        for link in links {
-            guard let feed = link.feed as? HostPhoneFeed else { continue }
-            Task {
-                if active { await feed.returned() } else { await feed.backgrounded() }
-            }
+        let unlock = unlock
+        Task {
+            if active { await unlock.returned() } else { await unlock.backgrounded() }
         }
     }
 
-    /// Opens the feed again after it stopped (a key left locked).
-    func retry(_ id: Int) {
-        guard let i = links.firstIndex(where: { $0.id == id }) else { return }
-        links[i].problem = nil
-        links[i].phase = .connecting
-        listen(links[i])
+    /// Why feeds stopped, once each: one cancelled Face ID stops every computer with one line.
+    var problems: [String] {
+        var seen: Set<String> = []
+        return links.compactMap(\.problem).filter { seen.insert($0).inserted }
+    }
+
+    /// Opens again every feed that stopped with this problem, under one Face ID prompt.
+    func retry(_ problem: String) {
+        for i in links.indices where links[i].problem == problem {
+            links[i].problem = nil
+            links[i].phase = .connecting
+            listen(links[i])
+        }
     }
 
     /// `desk is asleep · seen 4 min ago` for a session of a computer whose stream dropped.

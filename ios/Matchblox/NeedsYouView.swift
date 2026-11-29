@@ -384,7 +384,8 @@ struct NeedsYouView: View {
         }
     }
 
-    /// A computer that needs an update, or whose key stayed locked: one line each, and a way on.
+    /// A computer that needs an update, or a feed that stopped: one line each, and a way on. A
+    /// cancelled Face ID stops every computer with one line and one Try again.
     @ViewBuilder
     private var notices: some View {
         ForEach(model.links) { link in
@@ -396,14 +397,15 @@ struct NeedsYouView: View {
                         .contentShape(Rectangle())
                 }
                 .accessibilityHint("Opens the console of \(link.label)")
-            } else if let problem = link.problem {
-                HStack(spacing: 12) {
-                    Text(problem)
-                        .foregroundStyle(Theme.neg)
-                    Button("Try again") { model.retry(link.id) }
-                        .foregroundStyle(Theme.accent)
-                        .frame(minHeight: 44)
-                }
+            }
+        }
+        ForEach(model.problems, id: \.self) { problem in
+            HStack(spacing: 12) {
+                Text(problem)
+                    .foregroundStyle(Theme.neg)
+                Button("Try again") { model.retry(problem) }
+                    .foregroundStyle(Theme.accent)
+                    .frame(minHeight: 44)
             }
         }
     }
