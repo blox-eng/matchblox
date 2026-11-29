@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.70.2] - 2026-11-29
+
 ### Fixed
 
 - **Session numbers survive a restart.** The ⌥N numbers and the push
@@ -2235,7 +2237,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.70.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.70.2...HEAD
+[0.70.2]: https://github.com/blox-eng/matchblox/compare/v0.70.1...v0.70.2
 [0.70.1]: https://github.com/blox-eng/matchblox/compare/v0.70.0...v0.70.1
 [0.70.0]: https://github.com/blox-eng/matchblox/compare/v0.69.0...v0.70.0
 [0.69.0]: https://github.com/blox-eng/matchblox/compare/v0.68.1...v0.69.0
