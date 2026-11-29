@@ -176,6 +176,8 @@ struct AnswerSheet: View {
                 case .sent:
                     model.sheet = nil
                 case .gone:
+                    // Nothing was typed: the mark stays while the sheet's question does.
+                    _ = mark.tap(option: n, session: session)
                     let latest = session
                     message = "This question is gone. \(latest.name) now says: \(latest.said.last ?? latest.word)"
                 case .refused(let why):

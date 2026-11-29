@@ -133,7 +133,7 @@ public actor PhoneStream {
             }
         case "result":
             let result = (try? decoder.decode(EnvelopeBody<ResultBody>.self, from: line))?.body ?? ResultBody()
-            out.yield(.result(actID: result.actID ?? head.id ?? "", Self.outcome(result.err)))
+            out.yield(.result(actID: result.actID ?? head.id ?? "", Self.outcome(result)))
         case "error":
             let text = (try? decoder.decode(EnvelopeBody<ErrorBody>.self, from: line))?.body.text ?? ""
             out.yield(.error(text))
@@ -144,13 +144,22 @@ public actor PhoneStream {
     }
 
     /// The service refuses a pick whose question is gone as "the session in <pane> ..." or as
-    /// another question.
-    static func outcome(_ err: String?) -> ActOutcome {
-        guard let err, !err.isEmpty else { return .sent }
-        if err.hasPrefix("the session in ") || err.contains("another question") {
-            return .gone(err)
+    /// another question. A pick its guard skipped typed nothing, and says so only in `skipped`.
+    private static func outcome(_ result: ResultBody) -> ActOutcome {
+        if let err = result.err, !err.isEmpty {
+            if err.hasPrefix("the session in ") || err.contains("another question") {
+                return .gone(err)
+            }
+            return .failed(err)
         }
-        return .failed(err)
+        let skipped = result.skipped ?? []
+        guard !skipped.isEmpty else { return .sent }
+        let why = skipped.joined(separator: "; ")
+        let ran = result.ran ?? []
+        if ran.isEmpty, skipped.contains(where: { $0.contains("no longer waits on that question") || $0.contains("does not show question") }) {
+            return .gone(why)
+        }
+        return .failed(why)
     }
 
     private static func line<B: Encodable>(_ envelope: OutEnvelope<B>) -> Data? {
@@ -193,12 +202,14 @@ private struct PhoneHello: Encodable {
 private struct ResultBody: Decodable {
     var actID: String?
     var err: String?
+    var skipped: [String]?
+    var ran: [[String]]?
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
         case actID = "act_id"
-        case err
+        case err, skipped, ran
     }
 }
 

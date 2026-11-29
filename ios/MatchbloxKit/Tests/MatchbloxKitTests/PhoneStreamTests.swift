@@ -180,6 +180,39 @@ final class PhoneStreamTests: XCTestCase {
         XCTAssertEqual(failed, .result(actID: "a9", .failed("desk refused the answer: the session is held")))
     }
 
+    /// The host's guard found the pane not showing the question: it typed nothing and said so
+    /// only in `skipped`.
+    func testASkippedPickIsNotSent() async {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        feed.yield(line(#"{"kind":"result","id":"a","body":{"act_id":"a","skipped":["the pane %3 does not show question 1"]}}"#))
+        let skipped = await events.next()
+        XCTAssertEqual(skipped, .result(actID: "a", .gone("the pane %3 does not show question 1")))
+
+        feed.yield(line(#"{"kind":"result","id":"b","body":{"act_id":"b","skipped":["the session in %3 no longer waits on that question"]}}"#))
+        let waits = await events.next()
+        XCTAssertEqual(waits, .result(actID: "b", .gone("the session in %3 no longer waits on that question")))
+    }
+
+    func testAnyOtherSkipFails() async {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        feed.yield(line(#"{"kind":"result","id":"a","body":{"act_id":"a","skipped":["the pane %3 is gone","the agent left"]}}"#))
+        let skipped = await events.next()
+        XCTAssertEqual(skipped, .result(actID: "a", .failed("the pane %3 is gone; the agent left")))
+
+        // Something was typed, so the question is not gone untouched.
+        feed.yield(line(#"{"kind":"result","id":"b","body":{"act_id":"b","ran":[["send-keys","1"]],"skipped":["the pane %3 does not show question 2"]}}"#))
+        let partly = await events.next()
+        XCTAssertEqual(partly, .result(actID: "b", .failed("the pane %3 does not show question 2")))
+    }
+
     func testNothingIsReadBeforeTheServiceHello() async {
         let (stream, feed, written) = open()
         var events = stream.events().makeAsyncIterator()
