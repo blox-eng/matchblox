@@ -324,6 +324,21 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
     }
 
+    /// desk never answered and build-box has nothing left: the screen does not say `Nothing needs
+    /// you` alone, it says desk is asleep.
+    @MainActor
+    func testAnUnreachedComputerIsNotNothingNeedsYou() {
+        let app = launched(extra: ["-demoSilent"], title: "Needs you · 2")
+        XCTAssertTrue(app.buttons["computer-desk"].label.contains("asleep"), app.debugDescription)
+        app.buttons["clear-all"].tap()
+        let clearAll = app.buttons["Clear all"]
+        XCTAssertTrue(clearAll.waitForExistence(timeout: 5), app.debugDescription)
+        clearAll.tap()
+        XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["desk is asleep · not seen yet"].exists, app.debugDescription)
+        keep(app, "10 unreached")
+    }
+
     /// A slow drag from the element's right side, by `dx` points.
     @MainActor
     private func swipe(_ element: XCUIElement, by dx: CGFloat) {

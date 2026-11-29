@@ -41,6 +41,15 @@ actor DemoPhoneStream: PhoneFeed {
 
     private func begin(_ out: AsyncStream<PhoneStream.Event>.Continuation) {
         self.out = out
+        #if DEBUG
+        // The UI test's computer that was never reached: desk sends no state at all.
+        if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoSilent") {
+            out.yield(.asleep(since: Date()))
+            out.finish()
+            self.out = nil
+            return
+        }
+        #endif
         out.yield(.live(host: state.host))
         out.yield(.state(state))
         #if DEBUG

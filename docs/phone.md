@@ -29,7 +29,9 @@ console stays one tap away.
   not a card: working, idle, held, out of limit, failed, snoozed or
   cleared. Tap a line to open its session. Each session is a card or a
   line there.
-- With no cards, the screen says `Nothing needs you`.
+- With no cards, the screen says `Nothing needs you`. Under it, each
+  computer that is asleep says so, such as `desk is asleep · not seen yet`
+  or `desk is asleep · seen 4 min ago`: its agents may be waiting.
 - A new card that comes while Pocket is open drops in from the top, then
   goes onto its pile.
 

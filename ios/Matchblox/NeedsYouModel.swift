@@ -192,6 +192,24 @@ final class NeedsYouModel {
         return "\(link.label) is asleep · seen \(CardText.ago(since, now: now))"
     }
 
+    /// `build-box is asleep · not seen yet`, for each computer that is not live, so `Nothing needs
+    /// you` never stands alone while one of them may have agents waiting.
+    var asleepLines: [String] {
+        links.compactMap { link in
+            guard link.problem == nil else { return nil }
+            switch link.phase {
+            case .asleep(let since):
+                return link.state == nil
+                    ? "\(link.label) is asleep · not seen yet"
+                    : "\(link.label) is asleep · seen \(CardText.ago(since, now: now))"
+            case .connecting where link.state == nil:
+                return "Connecting to \(link.label)…"
+            case .connecting, .live, .fallback:
+                return nil
+            }
+        }
+    }
+
     /// The paired host whose feed sent this session.
     func host(of session: PhoneSession) -> Host? {
         link(of: session)?.host

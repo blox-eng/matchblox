@@ -424,6 +424,10 @@ struct NeedsYouView: View {
                     .foregroundStyle(Theme.fg)
                 Text(working == 1 ? "1 session works." : "\(working) sessions work.")
                     .foregroundStyle(Theme.muted)
+                ForEach(model.asleepLines, id: \.self) { line in
+                    Text(line)
+                        .foregroundStyle(Theme.muted)
+                }
             }
             .padding(.vertical, 12)
         }
