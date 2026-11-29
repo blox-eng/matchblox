@@ -294,7 +294,7 @@ struct NeedsYouView: View {
                 Text("\(group.cards.count)")
                     .font(.caption)
                     .foregroundStyle(Theme.muted)
-                    .accessibilityLabel("\(group.cards.count) cards")
+                    .accessibilityLabel(group.cards.count == 1 ? "1 card" : "\(group.cards.count) cards")
                 Spacer(minLength: 8)
                 if isOpen && group.cards.count > 1 {
                     Button("Show less") {

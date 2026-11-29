@@ -219,7 +219,7 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     func testHeadStepsAndTapOpensTheSheet() {
         let app = launched()
-        let head = app.otherElements["match-head"]
+        let head = app.descendants(matching: .any)["match-head"]
         XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["push · tap · hold"].exists)
         let start = head.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -234,7 +234,7 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     func testHeadHoldOpensTheSession() {
         let app = launched()
-        let head = app.otherElements["match-head"]
+        let head = app.descendants(matching: .any)["match-head"]
         XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(head.value as? String, "ios-native-list")
         head.press(forDuration: 1.0)
@@ -243,7 +243,7 @@ final class NeedsYouTests: XCTestCase {
 
     @MainActor
     func testNewAskDropsInAsABanner() {
-        let app = launched(extra: ["-demoNewAsk"])
+        let app = launched(extra: ["-demoNewAsk"], title: nil)
         let banner = app.descendants(matching: .any)["banner"]
         XCTAssertTrue(banner.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(banner.label.contains("api-tests"), banner.label)
@@ -336,11 +336,14 @@ final class NeedsYouTests: XCTestCase {
     }
 
     @MainActor
-    private func launched(extra: [String] = []) -> XCUIApplication {
+    /// The demo on Needs you once its cards came: five, or for a test whose count moves at
+    /// launch (`title` nil), the pile that is always there.
+    private func launched(extra: [String] = [], title: String? = "Needs you · 5") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-openDemoHost"] + extra
         app.launch()
-        XCTAssertTrue(app.staticTexts["Needs you · 5"].waitForExistence(timeout: 30), app.debugDescription)
+        let shown = title.map { app.staticTexts[$0] } ?? app.buttons["pile-ios-native-list"]
+        XCTAssertTrue(shown.waitForExistence(timeout: 30), app.debugDescription)
         return app
     }
 

@@ -82,7 +82,8 @@ struct PileView: View {
             .offset(y: CGFloat(place.offset))
             .opacity(place.visible ? 1 : 0)
             .zIndex(Double(count - i))
-            .accessibilityHidden(!place.visible)
+            // Folded, the pile is the one element: its cards are not on their own.
+            .accessibilityHidden(!place.visible || folded)
             .animation(motion(i), value: open)
     }
 
