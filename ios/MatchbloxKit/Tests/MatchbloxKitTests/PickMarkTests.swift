@@ -97,4 +97,27 @@ final class PickMarkTests: XCTestCase {
         XCTAssertEqual(mark.tap(option: 1, session: s), .ignored)
         XCTAssertEqual(mark.tap(option: 1, session: s), .ignored)
     }
+
+    /// The host typed nothing because the pane hid the question (copy mode, scrolled): the
+    /// session still asks it, so the sheet keeps the mark and never says the question is gone.
+    func testAPaneThatHidesTheQuestionKeepsTheMark() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        _ = mark.tap(option: 2, session: s)
+        _ = mark.tap(option: 2, session: s)
+        XCTAssertEqual(mark.notTyped(option: 2, session: s),
+                       "The pane does not show the question now; nothing was typed. Tap again to send.")
+        XCTAssertEqual(mark.marked, 2)
+    }
+
+    func testAQuestionThatMovedOnIsGoneAfterTheSend() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        _ = mark.tap(option: 2, session: s)
+        _ = mark.tap(option: 2, session: s)
+        let next = asking("toolu_2", said: ["Now the tests?"])
+        XCTAssertEqual(mark.notTyped(option: 2, session: next),
+                       "This question is gone. ios-native-list now says: Now the tests?")
+        XCTAssertNil(mark.marked)
+    }
 }

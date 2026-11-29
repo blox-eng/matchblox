@@ -48,6 +48,9 @@ console stays one tap away.
 - If the question changed before your answer landed, the sheet says
   `This question is gone.` and what the session asks now. Nothing is
   typed.
+- If the session's pane does not show the question (it is scrolled, or in
+  copy mode), the sheet says `The pane does not show the question now;
+  nothing was typed. Tap again to send.` The mark stays.
 - If the computer refuses the answer, the sheet says why and keeps the
   mark. Tap again to send again.
 - Swipe the sheet down, or tap outside it, to close it.

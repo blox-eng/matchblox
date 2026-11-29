@@ -106,6 +106,7 @@ A new card that arrives while Pocket is open drops in from the top as a banner w
 |---|---|---|
 | A computer sleeps or the stream drops | Its dot turns grey; its cards stay, dimmed, with `desk is asleep · seen 4 min ago`. A send is refused before it leaves the phone. | Pocket reconnects by itself; the line goes when the stream is back. |
 | The question is gone before the send lands | The sheet says `This question is gone. ios-native-list now says: …` and nothing is typed. | The owner reads the new card, or opens the session. |
+| The pane hides the question (scrolled, copy mode) | The sheet says `The pane does not show the question now; nothing was typed. Tap again to send.` and keeps the mark. | The owner taps again once the pane shows it, or opens the session. |
 | The send fails | The sheet keeps the mark and says why in plain words, e.g. `desk refused the answer: the session is held`. | The owner taps again, or opens the session. |
 | A computer runs a matchblox without the phone stream | The service's hello back has no `phone` mark, so Pocket closes the stream, shows the console as today, and one line: `Update matchblox on desk for the native list`. | Update on that computer. |
 

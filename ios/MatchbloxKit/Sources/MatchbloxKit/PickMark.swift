@@ -84,4 +84,13 @@ public struct PickMark: Equatable, Sendable {
         guard let text = try? encoder.encode(answer) else { return .ignored }
         return .send(PhoneAct(recID: "pick:" + pane, text: String(decoding: text, as: UTF8.self), confirm: "y"))
     }
+
+    /// The host typed nothing for the sent `option`. While the session still asks the same
+    /// question, the pane only hid it: the mark comes back for a tap again. Else it is gone.
+    public mutating func notTyped(option: Int, session: PhoneSession) -> String {
+        switch tap(option: option, session: session) {
+        case .gone(let text): text
+        default: "The pane does not show the question now; nothing was typed. Tap again to send."
+        }
+    }
 }
