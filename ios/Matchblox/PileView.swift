@@ -73,7 +73,8 @@ struct PileView: View {
         let spoken = face
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("card-\(card.session.name)")
+            // A folded pile's cards are not cards of their own: the pile stands for them.
+            .accessibilityIdentifier(folded ? "tucked-\(card.session.name)" : "card-\(card.session.name)")
             .accessibilityAction(named: "Snooze") { onSnooze([card]) }
             .accessibilityAction(named: "Clear") { onClear([card]) }
         return spoken
