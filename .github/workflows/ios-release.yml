@@ -130,7 +130,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gym-log"
           shopt -s nullglob
           for log in ~/Library/Logs/gym/*.log; do
-            sed -e "s/${ASC_KEY_ID:-<no key id>}/***/g" -e "s/${ASC_ISSUER_ID:-<no issuer id>}/***/g" \
+            # A stored certificate is named after the account holder.
+            sed -E -e "s/${ASC_KEY_ID:-<no key id>}/***/g" -e "s/${ASC_ISSUER_ID:-<no issuer id>}/***/g" \
+              -e 's/Apple (Development|Distribution): [^"]*/Apple \1: ***/g' \
               "$log" > "$RUNNER_TEMP/gym-log/$(basename "$log")"
           done
 
