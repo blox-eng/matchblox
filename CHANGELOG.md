@@ -12,6 +12,10 @@ All notable changes to matchblox are in this file. The format follows
   long as Pocket is open, and a dropped connection comes back with no tap.
   The match strikes for each try. Only a changed or refused key, or a host
   never reached, asks you.
+- **Session numbers survive a restart.** The ⌥N numbers and the push
+  numbers on the phone no longer share one file. Each start used to move
+  the push numbers aside, and the phone named sessions from 1 again. The
+  first start after this update moves the ⌥N numbers to their own file.
 
 ## [0.70.0] - 2026-11-28
 

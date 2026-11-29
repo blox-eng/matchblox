@@ -22,21 +22,25 @@ type entry struct {
 	Number int `json:"number"`
 }
 
-// Store keeps numbers.json in a directory. An empty dir keeps them in memory.
+// Store keeps alt-numbers.json in a directory. An empty dir keeps them in
+// memory. numbers.json beside it belongs to push.
 type Store struct {
 	dir string
 	mu  sync.Mutex
 	got []entry
 }
 
-func (s *Store) path() string { return filepath.Join(s.dir, "numbers.json") }
+func (s *Store) path() string { return filepath.Join(s.dir, "alt-numbers.json") }
 
-// Open reads numbers.json. A missing file is no numbers; one that does not
-// parse is moved aside.
+// Open reads alt-numbers.json. A missing file is no numbers; one that does
+// not parse is moved aside.
 func Open(dir string) (*Store, error) {
 	s := &Store{dir: dir}
 	if dir == "" {
 		return s, nil
+	}
+	if err := s.takeOver(); err != nil {
+		return nil, err
 	}
 	b, err := os.ReadFile(s.path()) //nolint:gosec // our own state dir
 	if errors.Is(err, fs.ErrNotExist) {
@@ -53,6 +57,27 @@ func Open(dir string) (*Store, error) {
 		}
 	}
 	return s, nil
+}
+
+// takeOver moves these numbers out of numbers.json, where builds before #552
+// kept them, so that push does not misread them. A push file stays.
+func (s *Store) takeOver() error {
+	if _, err := os.Stat(s.path()); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	old := filepath.Join(s.dir, "numbers.json")
+	b, err := os.ReadFile(old) //nolint:gosec // our own state dir
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var got []entry
+	if json.Unmarshal(b, &got) != nil {
+		return nil
+	}
+	return os.Rename(old, s.path())
 }
 
 // samePlace is the same process in the same pane: it also finds a cleared
@@ -134,7 +159,7 @@ func (s *Store) save() error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, ".numbers-*.json")
+	tmp, err := os.CreateTemp(s.dir, ".alt-numbers-*.json")
 	if err != nil {
 		return err
 	}
