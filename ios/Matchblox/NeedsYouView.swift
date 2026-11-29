@@ -112,6 +112,11 @@ struct NeedsYouView: View {
                     guard let target = Self.anchor(stops.current, groups: groups) else { return }
                     withAnimation(move) { proxy.scrollTo(target, anchor: .center) }
                 }
+                // Back from a session, the highlight is where it was.
+                .onAppear {
+                    guard stops.index > 0, let target = Self.anchor(stops.current, groups: groups) else { return }
+                    proxy.scrollTo(target, anchor: .center)
+                }
             }
             HeadControl(
                 highlighted: Self.name(stops.current),

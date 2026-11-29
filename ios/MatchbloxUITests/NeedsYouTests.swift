@@ -241,6 +241,27 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 30), app.debugDescription)
     }
 
+    /// `‹` in a session opened from a card's sheet comes back to Needs you, still connected.
+    @MainActor
+    func testBackFromASessionReturnsToNeedsYou() {
+        let app = launched()
+        openSheet(app, "rate-limits")
+        app.buttons["Open session"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 30), app.debugDescription)
+        let back = app.buttons["back-needs-you"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(back.label, "Back to Needs you")
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
+        keep(app, "8 session back")
+        back.tap()
+        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Needs you · ")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["pile-ios-native-list"].exists, "the cards did not come back: \(app.debugDescription)")
+        let connecting = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
+        XCTAssertFalse(connecting.exists, "Needs you connected again")
+    }
+
     @MainActor
     func testNewAskDropsInAsABanner() {
         let app = launched(extra: ["-demoNewAsk"], title: nil)

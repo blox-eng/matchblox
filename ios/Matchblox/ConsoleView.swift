@@ -23,6 +23,8 @@ struct ConsoleView: View {
     let host: Host
     let jump: SessionJump?
     let onHosts: (() -> Void)?
+    /// `‹` back to Needs you, for a session opened from it.
+    let onNeedsYou: (() -> Void)?
     let onScanAgain: () -> Void
 
     @State private var connection: ConsoleConnection
@@ -34,24 +36,31 @@ struct ConsoleView: View {
         jump: SessionJump? = nil,
         onFailure: @escaping (ConnectFailure) -> Void,
         onHosts: (() -> Void)?,
+        onNeedsYou: (() -> Void)? = nil,
         onScanAgain: @escaping () -> Void
     ) {
         self.host = host
         self.jump = jump
         self.onHosts = onHosts
+        self.onNeedsYou = onNeedsYou
         self.onScanAgain = onScanAgain
         _connection = State(initialValue: ConsoleConnection(host: host, open: open, onFailure: onFailure))
     }
 
     var body: some View {
-        ZStack {
-            TerminalRepresentable(connection: connection, onHosts: onHosts)
-            if connection.showsCover {
-                cover
-            } else if let failure = connection.keptFailure {
-                keptFailure(failure)
-            } else if connection.reconnecting {
-                BreathingLine()
+        VStack(spacing: 0) {
+            if let onNeedsYou {
+                backBar(onNeedsYou)
+            }
+            ZStack {
+                TerminalRepresentable(connection: connection, onHosts: onHosts)
+                if connection.showsCover {
+                    cover
+                } else if let failure = connection.keptFailure {
+                    keptFailure(failure)
+                } else if connection.reconnecting {
+                    BreathingLine()
+                }
             }
         }
         .sheet(isPresented: Binding(get: { connection.invite }, set: { connection.invite = $0 })) {
@@ -75,6 +84,25 @@ struct ConsoleView: View {
             default: break
             }
         }
+    }
+
+    /// A strip over the terminal, so the `‹` hides none of its rows.
+    private func backBar(_ back: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Button(action: back) {
+                Text("‹")
+                    .font(.title2)
+                    .foregroundStyle(Theme.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Back to Needs you")
+            .accessibilityIdentifier("back-needs-you")
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .background(Theme.bg)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
     }
 
     private var cover: some View {
