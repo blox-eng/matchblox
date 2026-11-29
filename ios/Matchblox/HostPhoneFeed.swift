@@ -121,7 +121,7 @@ actor HostPhoneFeed: PhoneFeed {
 
     private func unlocked() async throws -> NIOSSHPrivateKey {
         let context: LAContext
-        if let kept = unlock.context {
+        if let kept = unlock.use(at: .now) {
             context = kept
         } else {
             context = LAContext()
