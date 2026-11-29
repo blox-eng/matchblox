@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Pocket opens on what needs you.** The first screen lists the sessions
+  that ask, wait for an approval or finished a turn, over every computer,
+  piled by chain, repo or computer. Tap a card, then an option twice, to
+  answer. Swipe left to snooze or clear, push the match head to step, and
+  hold it to open the session. A computer with an older matchblox opens
+  its console, with a line to update it.
+
 ### Fixed
 
 - **Pocket keeps trying.** A host it reached before is tried again for as

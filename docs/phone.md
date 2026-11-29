@@ -4,6 +4,105 @@ On a phone, the console is the control pane: you connect to it, not to
 tmux. You see who waits, the context of each session and the load. You go
 into a pane and back without tmux keys.
 
+## Needs you
+
+Pocket opens on **Needs you**, over every paired computer. It shows the
+sessions that need you, and you answer them from this one screen. The
+console stays one tap away.
+
+- A session is a card when it asks a question, shows an approval, or
+  finished a turn that you did not see on this phone. A card shows its
+  agent, repo and computer, its age, its name, its state (`Asks`,
+  `Allow?` or `Done`) and two lines of what it says.
+- The header says `Needs you · N`. Each computer has a dot: live or
+  asleep.
+- The switch under the header groups the cards by **Chain**, **Repo** or
+  **Computer**. Chain is the default. A session in no chain goes under
+  `No chain`. Each group shows its name and its count.
+- A group with two or more cards is a pile. The newest card is on top,
+  with a count badge. Tap the pile to open it into a column. `Show less`
+  folds it again.
+- Under the groups, `Other sessions` has one line for each session that is
+  not a card: working, idle, held, out of limit, failed, snoozed or
+  cleared. Tap a line to open its session. Each session is a card or a
+  line there.
+- With no cards, the screen says `Nothing needs you`.
+- A new card that comes while Pocket is open drops in from the top, then
+  goes onto its pile.
+
+### Answer in two taps
+
+- Tap a card. A sheet opens with the question or the last words, the last
+  lines of output, and `Open session ▸`.
+- For a question, the sheet lists the options. Tap an option to mark it:
+  the sheet says `tap again to send`. Tap the same option again to send
+  it. The card leaves its pile. A tap on another option moves the mark.
+- For an approval, the sheet has no answer buttons. Approvals are answered
+  in the session, where the full command shows. Tap `Open session ▸`.
+- For a finished turn, the sheet shows what the session said.
+- If the question changed before your answer landed, the sheet says
+  `This question is gone.` and what the session asks now. Nothing is
+  typed.
+- If the computer refuses the answer, the sheet says why and keeps the
+  mark. Tap again to send again.
+- Swipe the sheet down, or tap outside it, to close it.
+- `Open session ▸` opens the session's pane in the console. Opening a
+  session marks its finished turn as seen.
+
+### Swipe, snooze and clear
+
+- Swipe left on a card to show **Snooze**, **Answer** and **Clear**. On a
+  finished turn, **Answer** is **Open**. Tap the card to close them.
+- **Snooze** hides the card for 15 minutes. The session shows under
+  `Other sessions` as `Snoozed until` and the time. Then the card comes
+  back.
+- **Answer** opens the sheet. **Open** opens the session.
+- **Clear** removes the card. A long swipe left clears it in one move.
+- On a folded pile, the swipe shows **Snooze**, **Show** and **Clear** for
+  the whole group. **Show** opens the pile.
+- Swipe right does nothing. No swipe answers yes or no.
+- `✕` on a group header turns into `Clear`. Tap it again to clear the
+  group. `✕` beside the switch turns into `Clear all`. Tap it again to
+  clear every card. A note says, for example,
+  `Cleared 3. Nothing was answered.`
+- Snooze and clear never answer and never type a key. A cleared session
+  comes back as a card when it asks something new or finishes another
+  turn. The phone keeps these marks. The computer does not get them.
+
+### The match head on Needs you
+
+The match head stays at the bottom of the screen, under your thumb.
+
+- Push it up or down. A highlight steps from card to card, with a soft tap
+  for each step. A folded pile is one step. An open pile has one step for
+  each card. Each line of `Other sessions` is a step.
+- Tap the head to open the highlighted card's sheet, or the highlighted
+  pile.
+- Hold the head for half a second to open the highlighted session.
+
+### The sidebar
+
+Tap `☰`, or swipe in from the left edge. The sidebar shows:
+
+- **Computers**: each paired computer, live or asleep, and when it was
+  last seen. Tap one to open its console.
+- **Spaces**: the repos and the count of sessions in each. Tap one to show
+  only its sessions.
+- **Chains**: each chain and its count of sessions.
+- **Usage**: the meters of each account.
+- **Pocket**: `Settings`, and `Pair a computer`.
+
+### When a computer is asleep or out of date
+
+- When a computer sleeps or its connection drops, its dot turns grey. Its
+  cards stay, dimmed, with a line such as `desk is asleep · seen 4 min ago`.
+  Pocket does not send an answer to it. Pocket connects again by itself.
+- A computer needs this version of matchblox for Needs you. An older one
+  opens in the console, as before, with one line:
+  `Update matchblox on desk for the native list`. Update matchblox on that
+  computer. When Pocket is the older side, the line says
+  `Update Pocket for the native list of desk`.
+
 ## The matchblox app
 
 **Matchblox Pocket** — the matchblox app for iPhone and iPad — is in beta on
@@ -84,11 +183,12 @@ terminal.`
 
 - Each time the app opens, Face ID or the passcode unlocks the key. The key
   stays in the Secure Enclave of the device. Each host has its own key.
-- With no host, home opens: pair a host or try the demo. With one host,
-  the app opens straight into its console. With two or more, home lists
-  the hosts. Tap a host to open its console, or `+ pair a host` to add
-  one. From a live console, pull the drawer and tap `BOX` (or tap
-  `Hosts` on the cover) to open home. `‹ host` returns to that console.
+- With no host, home opens: pair a host or try the demo. With a host,
+  the app opens on [Needs you](#needs-you). `Settings` in its sidebar
+  opens home, which lists the hosts. Tap a host to open its console, or
+  `+ pair a host` to add one. From a live console, pull the drawer and
+  tap `BOX` (or tap `Hosts` on the cover) to open home. `‹ host` returns
+  to that console.
   Home also holds Live Activity, text size, demo, privacy and sponsor.
 - If the app says `Can't reach <host>.` and `New address?`, type the
   address that the device can reach, then tap `Try again`. The pairing
@@ -162,7 +262,11 @@ camera and asks for no permission. On a fresh install, home opens first;
 `try the demo` works with or without the camera. Then the app saves a host
 called `demo`.
 
-The demo runs the real console on a made-up machine inside the app. It needs no
+The demo opens on Needs you, with the sessions of two made-up computers,
+desk and build-box. An answer there makes its session work. Tap a computer
+in the sidebar for the console demo.
+
+The console demo runs the real console on a made-up machine inside the app. It needs no
 network and starts fresh each time it opens. The list opens with
 flint-auth first in `NEEDS YOU`. Tap it to open its chat, with the options of
 its question. Tap an option to mark it, then tap it again to send it.
