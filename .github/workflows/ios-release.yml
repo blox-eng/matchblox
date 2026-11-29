@@ -74,10 +74,11 @@ jobs:
         run: make -C ios gen
 
       - name: Import the signing certificates
-        # Automatic signing on a fresh runner made a new certificate each run
-        # until the account hit its limit (#298). One stored .p12 holds the
-        # Apple Development identity the archive signs with and the Apple
-        # Distribution identity the export signs with, so Xcode makes none.
+        # The archive signs with an Apple Development identity. A fresh runner
+        # had none, so automatic signing made a new "Created via API"
+        # certificate each run until the account hit its limit (#298). The
+        # stored .p12 brings one. The export keeps Apple's cloud-managed
+        # distribution certificate, which creates nothing.
         env:
           SIGNING_P12: ${{ secrets.IOS_SIGNING_P12 }}
           SIGNING_P12_PASSWORD: ${{ secrets.IOS_SIGNING_P12_PASSWORD }}
@@ -101,13 +102,11 @@ jobs:
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           # Count only: the identity names carry the team's name, and the log is public.
           ids=$(security find-identity -v -p codesigning "$keychain")
-          for kind in "Apple Development" "Apple Distribution"; do
-            if ! printf '%s' "$ids" | grep -q "\"$kind: "; then
-              echo "::error::the .p12 has no $kind identity, so Xcode would make a new certificate: export both, as RELEASING.md says"
-              exit 1
-            fi
-          done
-          echo "Imported the Apple Development and Apple Distribution identities"
+          if ! printf '%s' "$ids" | grep -q '"Apple Development: '; then
+            echo "::error::the .p12 has no Apple Development identity with its key, so Xcode would make a new certificate: RELEASING.md, iOS TestFlight, says how to export it"
+            exit 1
+          fi
+          echo "Imported the Apple Development identity"
 
       - name: Build and upload to TestFlight
         working-directory: ios
