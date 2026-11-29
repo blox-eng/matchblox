@@ -1,6 +1,6 @@
 /// One Face ID unlock kept for the reconnects of a stream, under the console's grace: it holds
 /// while Pocket is on the screen and for `UnlockGrace.window` after it leaves. Past the window,
-/// or when the stream stops, the unlock is invalidated and the next connect asks again.
+/// or when the last feed lets it go (`drop`), the unlock is invalidated and the next connect asks again.
 public struct KeptUnlock<Context> {
     public private(set) var context: Context?
     /// When Pocket left the screen, while it is away.
