@@ -79,12 +79,15 @@ type Hello struct {
 	Host    string `json:"host"`
 	OS      string `json:"os"`
 	Arch    string `json:"arch"`
-	// Client is what says hello to the service: ClientConsole, or
-	// ClientCLI for a matchblox command. Empty: a command.
+	// Client is what says hello to the service: ClientConsole, ClientPhone,
+	// or ClientCLI for a matchblox command. Empty: a command.
 	Client string `json:"client,omitempty"`
 	// Tmux is the service's tmux version, as tmux -V says it without
 	// "tmux ", or "none". "": an older service, which does not say.
 	Tmux string `json:"tmux,omitempty"`
+	// Phone, in the service's hello: it serves a phone PhoneState and
+	// pick: acts only. False: an older service, which sends State.
+	Phone bool `json:"phone,omitempty"`
 }
 
 // The kinds of client in a hello. Only a console is a person at the keys.

@@ -176,6 +176,38 @@ One-time setup on your Apple Developer account:
    - secret `APP_STORE_CONNECT_KEY_P8` — the `.p8` contents, base64
      (`base64 -i AuthKey_XXXXXXXXXX.p8 | pbcopy`).
    - variable `APPLE_TEAM_ID` — your 10-character team id.
+6. Store one Apple Development certificate, so a run makes no new one.
+   The archive signs with it. Each run starts on a fresh runner; without
+   it, Xcode makes a new `Created via API` Development certificate every
+   time, until the account says `Your account has reached the maximum
+   number of certificates`. The export needs nothing stored: it signs with
+   Apple's cloud-managed distribution certificate (`Distribution Managed`).
+   1. In Keychain Access, choose **Certificate Assistant → Request a
+      Certificate From a Certificate Authority**, and save the request to
+      disk.
+   2. At developer.apple.com → Certificates, add an **Apple Development**
+      certificate from that request. Download it and double-click it.
+   3. In Keychain Access, under **My Certificates**, select it (it shows
+      its private key under it). Choose **Export**, save as `signing.p12`,
+      and set a password.
+   4. Add two secrets:
+      - secret `IOS_SIGNING_P12` — the file, base64
+        (`base64 -i signing.p12 | pbcopy`).
+      - secret `IOS_SIGNING_P12_PASSWORD` — the password.
+   5. Delete `signing.p12` from the disk.
+
+   The workflow imports them into a temporary keychain and deletes it at
+   the end of the job. A run fails at once, and names what is missing,
+   when a secret or the Apple Development identity is missing.
+
+**Renew a certificate.** A certificate lasts one year. Before it expires,
+make a new one as in step 6, then export it and replace the two secrets.
+
+**`Your account has reached the maximum number of certificates`.** The
+stored certificates are missing, expired or revoked, so Xcode tried to
+make one. Revoke the `Created via API` Development certificates at
+developer.apple.com → Certificates (keep the one you stored and the
+`Distribution Managed` one), then check step 6.
 
 The app's entitlements are `development` in the repository, which is right
 for a build from Xcode. The workflow archives the Release configuration,

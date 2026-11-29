@@ -9,8 +9,19 @@ final class OpeningTests: XCTestCase {
 
     func testFirstRoute() {
         XCTAssertEqual(Opening.first(hosts: []), .hosts)
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")]), .console(host("ws-1"), open: nil))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")]), .hosts)
+    }
+
+    /// Needs you is the first screen for one paired host or several: their sessions on one screen.
+    func testPairedHostsOpenOnNeedsYou() {
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")]), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")]), .needsYou)
+    }
+
+    /// A host with no phone mode opens its console, as before, with the line that says what to update.
+    func testFallbackRouteIsTheConsole() {
+        XCTAssertEqual(Opening.fallback(host: host("desk")), .console(host("desk"), open: nil))
+        XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .host), "Update matchblox on desk for the native list")
+        XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .pocket), "Update Pocket for the native list of desk")
     }
 
     func testConsoleOffersHostsForASingleHostToo() {
@@ -83,5 +94,15 @@ final class OpeningTests: XCTestCase {
             Opening.message(for: .refused, host: "ws-1"),
             Pairing.message(for: .refused, host: "ws-1", address: "ws-1.local")
         )
+    }
+
+    /// A feed stops only on what the person must fix, and the line says the fix.
+    func testFeedStopLines() {
+        XCTAssertEqual(Opening.feedStopLine(.hostKeyChanged, host: "desk"),
+                       "desk has a new host key. Run matchblox pair on desk again.")
+        XCTAssertEqual(Opening.feedStopLine(.refused, host: "desk"),
+                       "The key of this device no longer opens desk. Run matchblox pair on desk, then scan the new code.")
+        XCTAssertEqual(Opening.feedStopLine(.unreachable, host: "build-box"),
+                       "Can't reach build-box. Open it to check its address, then tap Try again.")
     }
 }

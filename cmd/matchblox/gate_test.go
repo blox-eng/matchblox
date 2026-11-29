@@ -26,8 +26,8 @@ func TestGateRunsOnlyItsCommands(t *testing.T) {
 		want           []string
 	}{
 		{"", "", remote.ServeCommand, []string{"serve", "--stdio"}},
-		{"phone", "", remote.ServeCommand, []string{"serve", "--stdio"}},
-		{"phone", id, remote.ServeCommand, []string{"serve", "--stdio"}},
+		{"phone", "", remote.ServeCommand, []string{"serve", "--stdio", "--phone"}},
+		{"phone", id, remote.ServeCommand, []string{"serve", "--stdio", "--phone"}},
 		{"phone", "", remote.ConsoleCommand, []string{}},
 		{"phone", id, remote.ConsoleCommand, []string{}},
 		{"phone", id, "matchblox push register", []string{"push", "register", id}},
@@ -104,6 +104,23 @@ func TestGateRunsOnlyItsCommands(t *testing.T) {
 					t.Errorf("gateDecision(%q, %q, %q) let it run", mode, i, orig)
 				}
 			}
+		}
+	}
+}
+
+// A phone key's service stream is a phone's, by the key line alone; a
+// laptop key's stays the raw stream.
+func TestGatePhoneServeIsPhone(t *testing.T) {
+	for _, c := range []struct {
+		mode, id string
+		want     []string
+	}{
+		{"phone", "0123456789ab", []string{"serve", "--stdio", "--phone"}},
+		{"phone", "", []string{"serve", "--stdio", "--phone"}},
+		{"", "", []string{"serve", "--stdio"}},
+	} {
+		if got, err := gateDecision(c.mode, c.id, remote.ServeCommand); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("gateDecision(%q, %q, serve) = %q, %v; want %q", c.mode, c.id, got, err, c.want)
 		}
 	}
 }
@@ -268,7 +285,7 @@ func TestGatePhoneServeStreamWritesNoNote(t *testing.T) {
 	t.Cleanup(func() { os.Args, gateRun = oldArgs, oldRun })
 	var ran []string
 	gateRun = func(argv []string) error { ran = argv; return nil }
-	if err := gateMain([]string{"phone", id}); err != nil || !slices.Equal(ran, []string{"serve", "--stdio"}) {
+	if err := gateMain([]string{"phone", id}); err != nil || !slices.Equal(ran, []string{"serve", "--stdio", "--phone"}) {
 		t.Fatalf("gateMain = %v, ran %q", err, ran)
 	}
 	if gotAt, tty, ok := setup.DeviceIn(home, id); !ok || tty != "/dev/ttys004" || !gotAt.Equal(at) {

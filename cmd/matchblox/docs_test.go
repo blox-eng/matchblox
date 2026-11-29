@@ -27,7 +27,7 @@ var commandFlags = map[string][]string{
 	"devices":  {},
 	"update":   {},
 	"pair":     {"address", "port", "name"},
-	"serve":    {"config", "interval", "fixtures", "stdio"},
+	"serve":    {"config", "interval", "fixtures", "stdio", "phone"},
 	"status":   {"config", "interval", "fixtures", "text"},
 	"sessions": {"json"},
 	"ships":    {"json"},

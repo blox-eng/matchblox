@@ -73,6 +73,41 @@ jobs:
         # links and bundles them.
         run: make -C ios gen
 
+      - name: Import the signing certificates
+        # The archive signs with an Apple Development identity. A fresh runner
+        # had none, so automatic signing made a new "Created via API"
+        # certificate each run until the account hit its limit (#298). The
+        # stored .p12 brings one. The export keeps Apple's cloud-managed
+        # distribution certificate, which creates nothing.
+        env:
+          SIGNING_P12: ${{ secrets.IOS_SIGNING_P12 }}
+          SIGNING_P12_PASSWORD: ${{ secrets.IOS_SIGNING_P12_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_P12" ] || [ -z "$SIGNING_P12_PASSWORD" ]; then
+            echo "::error::set the secrets IOS_SIGNING_P12 and IOS_SIGNING_P12_PASSWORD: RELEASING.md, iOS TestFlight, says how"
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          p12="$RUNNER_TEMP/signing.p12"
+          pass=$(openssl rand -base64 24)
+          echo "::add-mask::$pass"
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          printf '%s' "$SIGNING_P12" | base64 --decode > "$p12"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$p12" -k "$keychain" -P "$SIGNING_P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+          rm -f "$p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # Count only: the identity names carry the team's name, and the log is public.
+          ids=$(security find-identity -v -p codesigning "$keychain")
+          if ! printf '%s' "$ids" | grep -q '"Apple Development: '; then
+            echo "::error::the .p12 has no Apple Development identity with its key, so Xcode would make a new certificate: RELEASING.md, iOS TestFlight, says how to export it"
+            exit 1
+          fi
+          echo "Imported the Apple Development identity"
+
       - name: Build and upload to TestFlight
         working-directory: ios
         env:
@@ -95,7 +130,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gym-log"
           shopt -s nullglob
           for log in ~/Library/Logs/gym/*.log; do
-            sed -e "s/${ASC_KEY_ID:-<no key id>}/***/g" -e "s/${ASC_ISSUER_ID:-<no issuer id>}/***/g" \
+            # A stored certificate is named after the account holder.
+            sed -E -e "s/${ASC_KEY_ID:-<no key id>}/***/g" -e "s/${ASC_ISSUER_ID:-<no issuer id>}/***/g" \
+              -e 's/Apple (Development|Distribution): [^"]*/Apple \1: ***/g' \
               "$log" > "$RUNNER_TEMP/gym-log/$(basename "$log")"
           done
 
@@ -111,4 +148,6 @@ jobs:
         if: always()
         run: |
           security delete-keychain fastlane_tmp_keychain 2>/dev/null || true
+          if [ -n "${SIGNING_KEYCHAIN:-}" ]; then security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true; fi
+          rm -f "$RUNNER_TEMP/signing.p12"
           find . -name '*.p8' -delete 2>/dev/null || true

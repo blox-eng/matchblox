@@ -5,18 +5,38 @@ public enum Route: Equatable, Sendable {
     case demoScan
     case pair(PairDraft)
     case console(Host, open: Int?)
+    /// The agents that need the owner, over every paired host.
+    case needsYou
     case hosts
     case island
     case reach(Host, ConnectFailure)
 }
 
 public enum Opening {
-    /// No host opens home (pair or demo). One host opens its console; several ask which one.
+    /// No host opens home (pair or demo). Any paired host opens Needs you, over every host.
     public static func first(hosts: [Host]) -> Route {
-        switch hosts.count {
-        case 0: .hosts
-        case 1: .console(hosts[0], open: nil)
-        default: .hosts
+        hosts.isEmpty ? .hosts : .needsYou
+    }
+
+    /// A host whose matchblox speaks no phone mode opens its console, as before Needs you.
+    public static func fallback(host: Host) -> Route {
+        .console(host, open: nil)
+    }
+
+    /// Why a Needs you feed stopped trying: the console's words for a key the person must fix,
+    /// and for a host never reached, whose address its console can change.
+    public static func feedStopLine(_ failure: ConnectFailure, host: String) -> String {
+        switch failure {
+        case .hostKeyChanged, .refused: message(for: failure, host: host)
+        case .unreachable, .closed: "Can't reach \(host). Open it to check its address, then tap Try again."
+        }
+    }
+
+    /// The one line over that console: which side to update.
+    public static func fallbackLine(host: String, update: PhoneStream.Outdated) -> String {
+        switch update {
+        case .host: "Update matchblox on \(host) for the native list"
+        case .pocket: "Update Pocket for the native list of \(host)"
         }
     }
 

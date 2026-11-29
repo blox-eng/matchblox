@@ -1037,7 +1037,9 @@ type client struct {
 	// console: the hello said a console. from is where its process runs:
 	// a copy goes to it only while that is no agent's pane (aConsole).
 	console bool
-	from    proto.Act
+	// phone: the hello said a phone. It gets PhoneState and may only pick.
+	phone bool
+	from  proto.Act
 	// watch is the pane this console streams; screenKick wakes watchLoop
 	// before its next tick.
 	watch      atomic.Pointer[watched]
@@ -1102,6 +1104,28 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	return st, true
 }
 
+// phoneOnlyPicks refuses every act of a phone but pick:.
+const phoneOnlyPicks = "a phone answers questions only; open the session for the rest"
+
+// phoneStateFor is the next snapshot for a phone: only what its cards show.
+func (s *Service) phoneStateFor() (proto.PhoneState, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.have {
+		return proto.PhoneState{}, false
+	}
+	return proto.Phone(s.cur, s.hostName()), true
+}
+
+// hostName is the host name in the hello and the phone's state.
+func (s *Service) hostName() string {
+	if s.Host != "" {
+		return s.Host
+	}
+	host, _ := os.Hostname()
+	return host
+}
+
 // Handle serves one console until it leaves or ctx ends.
 func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 	return s.HandlePeer(ctx, c, 0)
@@ -1115,12 +1139,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	stop := context.AfterFunc(ctx, func() { c.Close() })
 	defer stop()
 
-	host := s.Host
-	if host == "" {
-		host, _ = os.Hostname()
-	}
 	if err := c.Send(proto.KindHello, "", proto.Hello{
-		Version: proto.Version, Binary: s.Binary, Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
+		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
+		Phone: true,
 	}); err != nil {
 		return err
 	}
@@ -1179,8 +1200,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		from.From, from.FromPlaced = s.callerPane(pid)
 		from.FromKnown = true
 	}
+	phone := h.Client == proto.ClientPhone
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, from: from}
+		console: h.Client == proto.ClientConsole, phone: phone, from: from}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
@@ -1193,6 +1215,13 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			case <-done:
 				return
 			case <-cl.kick:
+			}
+			if phone {
+				if st, ok := s.phoneStateFor(); ok && c.Send(proto.KindSnapshot, "", st) != nil {
+					c.Close()
+					return
+				}
+				continue
 			}
 			if st, ok := s.stateFor(cl); ok {
 				if c.Send(proto.KindSnapshot, "", st) != nil {
@@ -1225,6 +1254,18 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		if pid > 0 {
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown = true
+		}
+		if phone {
+			if !strings.HasPrefix(a.RecID, proto.PickPrefix) {
+				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
+				continue
+			}
+			// The gate's key line names the person, as a console's terminal
+			// does; the pane it acts from is never the wire's.
+			if pid <= 0 {
+				a.From = ""
+			}
+			a.FromPlaced = true
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {
 			res := s.watchAct(cl, h.Client, a, pane)
