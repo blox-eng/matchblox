@@ -88,6 +88,12 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         self.turnEnd = turnEnd
     }
 
+    /// The session among its host's: its pane, or its number for an agent outside tmux, which
+    /// has no pane.
+    public var key: String {
+        pane.isEmpty ? "#" + (number.map(String.init) ?? name) : pane
+    }
+
     enum CodingKeys: String, CodingKey {
         case number, pane, name, agent, host, repo, chain, word, busy, permits, ask, said
         case statusAt = "status_at"

@@ -273,7 +273,7 @@ final class NeedsYouModel {
 
     /// The session as the latest state of its computer has it.
     func session(of card: Card) -> PhoneSession? {
-        link(of: card.session)?.state?.sessions.first(where: { $0.pane == card.session.pane })
+        link(of: card.session)?.state?.sessions.first(where: { $0.key == card.session.key })
     }
 
     /// Sends an answer, and only to a computer that is live: an asleep one refuses it here.

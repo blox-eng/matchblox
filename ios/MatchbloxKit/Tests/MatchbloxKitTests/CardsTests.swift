@@ -155,6 +155,25 @@ final class CardsTests: XCTestCase {
         XCTAssertTrue(next.cards.map(\.session.name).contains("pocket-belt"))
     }
 
+    /// The host lists agents outside tmux with no pane: each is still its own card, line and mark.
+    func testPanelessSessionsStayApart() {
+        let state = PhoneState(host: "desk", sessions: [
+            PhoneSession(number: 4, pane: "", name: "outside-a", host: "desk", word: "idle", turnEnd: at("09:30")),
+            PhoneSession(number: 5, pane: "", name: "outside-b", host: "desk", word: "idle", turnEnd: at("09:31")),
+            PhoneSession(number: 6, pane: "", name: "outside-c", host: "desk", word: "busy"),
+            PhoneSession(number: 7, pane: "", name: "outside-d", host: "desk", word: "busy"),
+        ])
+        let c = Cards(state: state, now: at("09:41"), timeZone: utc)
+        XCTAssertEqual(Set(c.cards.map(\.id)).count, 2)
+        XCTAssertEqual(Set(c.other.map(\.id)).count, 2)
+
+        var marks = Marks()
+        marks.clear(state.sessions[0])
+        let cleared = Cards(state: state, marks: marks, now: at("09:41"), timeZone: utc)
+        XCTAssertEqual(cleared.cards.map(\.session.name), ["outside-b"])
+        XCTAssertEqual(word("outside-a", in: cleared), "Cleared")
+    }
+
     func testMarksRoundTrip() throws {
         let states = try hosts()
         var marks = Marks()

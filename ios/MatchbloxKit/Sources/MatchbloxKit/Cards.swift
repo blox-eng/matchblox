@@ -14,7 +14,7 @@ public struct Card: Equatable, Sendable, Identifiable {
     /// When the session last changed: the newest card tops its pile.
     public let at: Date?
 
-    public var id: String { session.host + " " + session.pane }
+    public var id: String { session.host + " " + session.key }
 }
 
 /// A session that is not a card, with the word Other sessions shows for it.
@@ -22,11 +22,11 @@ public struct OtherLine: Equatable, Sendable, Identifiable {
     public let session: PhoneSession
     public let word: String
 
-    public var id: String { session.host + " " + session.pane }
+    public var id: String { session.host + " " + session.key }
 }
 
-/// What the owner did with one host's cards, kept on the phone per pane: the host keeps no
-/// seen mark. Snoozing and clearing never reach the host.
+/// What the owner did with one host's cards, kept on the phone per session (`PhoneSession.key`):
+/// the host keeps no seen mark. Snoozing and clearing never reach the host.
 public struct Marks: Codable, Equatable, Sendable {
     public struct Pane: Codable, Equatable, Sendable {
         /// The last finished turn the owner saw.
@@ -48,21 +48,21 @@ public struct Marks: Codable, Equatable, Sendable {
     }
 
     public mutating func snooze(_ s: PhoneSession, now: Date) {
-        panes[s.pane, default: Pane()].snoozedUntil = now.addingTimeInterval(Self.snooze)
+        panes[s.key, default: Pane()].snoozedUntil = now.addingTimeInterval(Self.snooze)
     }
 
     public mutating func clear(_ s: PhoneSession) {
-        var p = panes[s.pane] ?? Pane()
+        var p = panes[s.key] ?? Pane()
         p.clearedAsk = s.ask?.id
         p.clearedTurn = s.turnEnd ?? s.statusAt
         p.snoozedUntil = nil
-        panes[s.pane] = p
+        panes[s.key] = p
     }
 
     /// The owner opened the session, or its sheet: its finished turn is seen.
     public mutating func open(_ s: PhoneSession) {
         guard let end = s.turnEnd else { return }
-        panes[s.pane, default: Pane()].seen = end
+        panes[s.key, default: Pane()].seen = end
     }
 }
 
@@ -103,7 +103,7 @@ public struct Cards: Equatable, Sendable {
         var other: [OtherLine] = []
         for state in states {
             for s in state.sessions {
-                let mark = marks[s.host]?.panes[s.pane] ?? Marks.Pane()
+                let mark = marks[s.host]?.panes[s.key] ?? Marks.Pane()
                 switch Self.place(s, mark: mark, now: now) {
                 case .card(let kind):
                     found.append(Card(session: s, kind: kind, at: s.turnEnd ?? s.statusAt))
