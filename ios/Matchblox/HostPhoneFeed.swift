@@ -57,6 +57,7 @@ actor HostPhoneFeed: PhoneFeed {
                 key: key,
                 hostKeyFingerprint: host.fingerprint
             )
+            let opened = ContinuousClock.now
             var sawState = false
             var failure = ConnectFailure.closed("the stream ended")
             do {
@@ -93,7 +94,9 @@ actor HostPhoneFeed: PhoneFeed {
             stream = nil
             await session.close()
             guard !Task.isCancelled else { break }
-            if sawState { // a stream that drew starts its tries over
+            // A stream that drew and lasted starts its tries over; a host that drops each stream
+            // at once goes on to the longer waits, as the console does.
+            if sawState, ContinuousClock.now - opened >= ReconnectDelay.steady {
                 quiet = QuietRetry(reachedBefore: true)
             }
             switch quiet.next(after: failure, at: .now) {
