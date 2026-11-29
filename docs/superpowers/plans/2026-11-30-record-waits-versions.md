@@ -583,4 +583,18 @@ This section amends the tasks above. Where a task and this section differ, this 
 
 ## Cold read
 
-(pending)
+Cold read: 2026-11-30, 2 fresh reader(s). Blocker 2, major 22, nit 10. Fixed 32, contested 0, for the person 0, declined 2 (hand-run checks; line-number nits already right). Second read: 21 left.
+
+Second read, left for the person, each with a recommendation:
+
+- Blocker: `storeOff` is unexported but called from `cmd/matchblox`. Recommendation: export it as `Service.StoreOff`.
+- Blocker: `recordTitle` ends with a blank line, so `Form: 2` sits on line 3. Recommendation: `Form: 2` is the first non-empty line after the title; tests assert that.
+- Major: `a` and `n` in the chat. Recommendation: they answer only when the chat's input line is empty; any typed text keeps them as letters.
+- Major: who owns the off state. Recommendation: `statefile.Write` refuses on every write by reading the head, so a fixed file works again with no restart; drop `chainsOff`, `t.off` and the "while off" skips.
+- Major: Request on a switch. Recommendation: copy the outgoing Request when it is Form 2; otherwise Request holds the outgoing launch block, quoted, and `launch` is that text.
+- Major: the key of `s.records`. Recommendation: the session id, so a `/clear` gives a fresh notice.
+- Major: Codex keys. Recommendation: only Claude Code in this PR.
+- Major: a permission wait. Recommendation: `Permits` or a queue item in state permission.
+- Major: the plan menu wording waits for the live fixture (task 14). Recommendation: the builder captures it first and writes the rule from it.
+- Major: tasks 19 and 23 run Swift only in CI. Recommendation: the builder pushes the branch for those two tasks and quotes the CI run.
+- Nits: the belt string depends on the option count; `stoker.ReadMode` from setup reads only; the off prefixes are the file names; one type name, `sealedLine`; `answerMain` skips snapshots; three guard checks cannot fail.
