@@ -103,8 +103,9 @@ device before a release. `ws-1` is the host.
    you used last.
 5. Quit and open the app again. You see one Face ID, then the console.
    With one host, there is no hosts list.
-6. Change the address of the host to a wrong one. You see
-   `Can't reach ws-1.` Type the right address. You see
+6. Change the address of the host to a wrong one. The match strikes for
+   each try; after 20 s you see `Can't reach ws-1 yet. Trying again.` and
+   `Change address`. Tap it, type the right address. You see
    `Connecting to ws-1`, then the console.
 7. Scan the same code again. You see
    "This code was used or expired. Run matchblox pair on ws-1 again."
@@ -123,7 +124,8 @@ device before a release. `ws-1` is the host.
 13. Put the app in the background and open it again. You see one Face ID,
     then the console.
 14. Change the network while the console is open (for example, Wi-Fi to
-    mobile data). The app has no keepalive yet: write down what you see.
+    mobile data). The screen stays, the line breathes over its top, and the
+    console comes back with no tap.
 15. Pair two hosts. Swipe to remove one. The app says how to remove its
     key on the host.
 16. Select a session in tmux and tap `A switch` under it. Switch agent

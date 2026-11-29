@@ -81,9 +81,17 @@ struct ConsoleView: View {
         VStack(alignment: .leading, spacing: 20) {
             switch connection.phase {
             case .connecting, .live:
-                Text("Connecting to \(host.label)")
+                MatchBox(pose: .open(connection.strike))
+                    .frame(width: 120)
+                    .accessibilityHidden(true)
+                Text(connection.stillTrying ? connection.stillTryingMessage : "Connecting to \(host.label)")
                     .foregroundStyle(Theme.muted)
-                hostsButton
+                HStack(spacing: 24) {
+                    if connection.stillTrying { // the tries go on behind it
+                        Button("Change address") { connection.changeAddress() }
+                    }
+                    hostsButton
+                }
             case .failed(let message, let scanAgain):
                 Text(message)
                     .foregroundStyle(Theme.neg)
@@ -121,15 +129,17 @@ struct ConsoleView: View {
         .background(Theme.bg)
     }
 
-    /// Past the quiet retries the kept screen says what happened, over its top: no new page.
+    /// The kept screen says over its top why it stopped, or that it still tries: no new page.
     private func keptFailure(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(message)
                 .foregroundStyle(Theme.fg)
             HStack(spacing: 24) {
-                Button("Try again") { connection.retry() }
-                    .buttonStyle(.borderedProminent)
-                    .foregroundStyle(Theme.bg)
+                if connection.phase != .connecting {
+                    Button("Try again") { connection.retry() }
+                        .buttonStyle(.borderedProminent)
+                        .foregroundStyle(Theme.bg)
+                }
                 hostsButton
             }
         }
@@ -138,6 +148,11 @@ struct ConsoleView: View {
         .padding(.vertical, 10)
         .background(Theme.wash)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
+        .overlay {
+            if connection.phase == .connecting {
+                BreathingLine()
+            }
+        }
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
@@ -633,7 +648,8 @@ final class ConsoleConnection {
 
     private enum Ending {
         case failed(ConnectFailure)
-        case ended(sawOutput: Bool)
+        /// `exited`: the host sent an exit status. With none, the network dropped the session.
+        case ended(sawOutput: Bool, exited: Bool)
     }
 
     private struct UnlockFailed: Error {
@@ -641,6 +657,10 @@ final class ConsoleConnection {
     }
 
     private(set) var phase = Phase.connecting
+    /// When this connect began: the match on the cover strikes once for each one.
+    private(set) var strike = Date()
+    /// The tries ran past `QuietRetry.window`: the console says it is still trying.
+    private(set) var stillTrying = false
     /// The invite shows over the console. It turns true once for each opening of the demo.
     var invite = false
 
@@ -751,11 +771,17 @@ final class ConsoleConnection {
     /// The kept screen shows while the console connects again: a line breathes over it.
     var reconnecting: Bool { phase == .connecting && wasLive && !away }
 
-    /// The failure that the kept screen says, past the quiet retries.
+    /// What the kept screen says over its top: a failure, or that it is still trying.
     var keptFailure: String? {
-        guard !showsCover, case .failed(let message, scanAgain: false) = phase else { return nil }
-        return message
+        guard !showsCover else { return nil }
+        switch phase {
+        case .failed(let message, scanAgain: false): return message
+        case .connecting where stillTrying: return stillTryingMessage
+        default: return nil
+        }
     }
+
+    var stillTryingMessage: String { "Can't reach \(host.label) yet. Trying again." }
 
     var showsCover: Bool {
         let page = switch phase {
@@ -768,6 +794,12 @@ final class ConsoleConnection {
     func retry() {
         cancel()
         start()
+    }
+
+    /// The host moved: the Reach screen takes its new address.
+    func changeAddress() {
+        cancel()
+        onFailure(.unreachable)
     }
 
     func goHome() {
@@ -792,6 +824,7 @@ final class ConsoleConnection {
         // Keys held for the session that went are never sent to the next one.
         held.drop()
         phase = .connecting
+        stillTrying = false
         invite = false
     }
 
@@ -801,9 +834,11 @@ final class ConsoleConnection {
             return
         }
         var delay = ReconnectDelay()
-        var quiet = QuietRetry(keptScreen: wasLive)
+        var reached = reachedBefore
+        var quiet = QuietRetry(reachedBefore: reached)
         while !Task.isCancelled {
             phase = .connecting
+            strike = Date()
             let key: NIOSSHPrivateKey
             do {
                 key = try await unlockKey()
@@ -841,26 +876,27 @@ final class ConsoleConnection {
             }
             await session.close()
             guard !Task.isCancelled else { return }
+            let failure: ConnectFailure
             switch ending {
-            case .failed(let failure):
-                consoleLog.error("connect failed: \(String(describing: failure), privacy: .public)")
-                switch quiet.next(after: failure, at: .now) {
-                case .retry(let wait):
-                    phase = .connecting
-                    try? await Task.sleep(for: wait)
-                case .say:
-                    phase = .failed(Opening.message(for: .unreachable, host: host.label), scanAgain: false)
-                    return
-                case .leave:
-                    onFailure(failure)
-                    return
+            case .failed(let failed):
+                consoleLog.error("connect failed: \(String(describing: failed), privacy: .public)")
+                failure = failed
+            case .ended(sawOutput: _, exited: false):
+                consoleLog.error("session dropped with no exit status")
+                // The session opened, so the address is right. One that lasted starts its tries
+                // over; a host that drops each session at once goes on to the longer waits.
+                if !reached || ContinuousClock.now - opened >= ReconnectDelay.steady {
+                    reached = true
+                    quiet = QuietRetry(reachedBefore: true)
                 }
-            case .ended(let sawOutput):
-                quiet = QuietRetry(keptScreen: wasLive)
+                failure = .closed("the connection dropped")
+            case .ended(sawOutput: let sawOutput, exited: true):
+                quiet = QuietRetry(reachedBefore: reachedBefore)
                 switch delay.next(after: ContinuousClock.now - opened, sawOutput: sawOutput) {
                 case .reconnect(let wait):
                     phase = .connecting
                     try? await Task.sleep(for: wait)
+                    continue
                 case .ended:
                     markSeenCleanEnd()
                     phase = .ended
@@ -870,7 +906,21 @@ final class ConsoleConnection {
                     return
                 }
             }
+            switch quiet.next(after: failure, at: .now) {
+            case .retry(let wait, let says):
+                stillTrying = says
+                try? await Task.sleep(for: wait)
+            case .leave:
+                onFailure(failure)
+                return
+            }
         }
+    }
+
+    /// A host Pocket opened a session on before: its address is right, so a failed connect is
+    /// the network's and is tried again.
+    private var reachedBefore: Bool {
+        wasLive || HostSight().reached(host.fingerprint)
     }
 
     /// The demo has no key and no host to reach, so one run is all there is: a quit shows the
@@ -938,8 +988,9 @@ final class ConsoleConnection {
         } catch {
             return .failed(error)
         }
-        guard !Task.isCancelled else { return .ended(sawOutput: false) }
-        return .ended(sawOutput: await serve(session, output: output, openedAt: size))
+        guard !Task.isCancelled else { return .ended(sawOutput: false, exited: false) }
+        let sawOutput = await serve(session, output: output, openedAt: size)
+        return .ended(sawOutput: sawOutput, exited: await session.exitStatus != nil)
     }
 
     /// Runs one source until its output ends, and says whether it drew anything.
@@ -969,6 +1020,7 @@ final class ConsoleConnection {
             terminal?.forgetScrollBack()
         }
         phase = .live
+        stillTrying = false
         // The demo starts over each time it opens: it keeps no screen.
         wasLive = !host.isDemo
         var sight = HostSight()

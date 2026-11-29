@@ -28,6 +28,11 @@ public struct HostSight {
         defaults.set(date.timeIntervalSince1970, forKey: Self.failPrefix + fingerprint)
     }
 
+    /// Pocket opened a session on this host once: its address is right.
+    public func reached(_ fingerprint: String) -> Bool {
+        date(for: Self.seenPrefix + fingerprint) != nil
+    }
+
     public func status(fingerprint: String, liveFingerprint: String?) -> HostRowStatus {
         if liveFingerprint == fingerprint { return .live }
         let fail = date(for: Self.failPrefix + fingerprint)

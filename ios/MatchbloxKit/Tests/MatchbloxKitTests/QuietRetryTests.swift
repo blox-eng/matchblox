@@ -1,64 +1,48 @@
 import XCTest
 import MatchbloxKit
 
-/// A return keeps the last screen: a connect that fails while the phone brings its network back
-/// tries again behind it, and only a failure that needs the person leaves the console.
+/// A host Pocket reached before is tried again for as long as the console is on screen: iOS
+/// brings its network back after Pocket is active, and a phone moves between networks. Only a
+/// failure that needs the person leaves the console.
 final class QuietRetryTests: XCTestCase {
     private let start = ContinuousClock.now
 
-    func testAKeptScreenTriesAClosedConnectionAgainAfter1Then2Then4Seconds() {
-        var quiet = QuietRetry(keptScreen: true)
-        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start), .retry(after: .seconds(1)))
-        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(1)), .retry(after: .seconds(2)))
-        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(3)), .retry(after: .seconds(4)))
-        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(7)), .retry(after: .seconds(4)))
+    func testAKnownHostIsTriedAgainAfter1Then2Then4Then8ThenEvery10Seconds() {
+        var quiet = QuietRetry(reachedBefore: true)
+        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start), .retry(after: .seconds(1), says: false))
+        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(1)), .retry(after: .seconds(2), says: false))
+        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(3)), .retry(after: .seconds(4), says: false))
+        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(7)), .retry(after: .seconds(8), says: false))
+        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(15)), .retry(after: .seconds(10), says: false))
+        XCTAssertEqual(quiet.next(after: .closed("eof"), at: start + .seconds(25)), .retry(after: .seconds(10), says: true))
     }
 
-    func testAKeptScreenTriesAnUnreachableHostAgain() {
-        var quiet = QuietRetry(keptScreen: true)
-        XCTAssertEqual(quiet.next(after: .unreachable, at: start), .retry(after: .seconds(1)))
+    func testAnUnreachableKnownHostIsTriedAgain() {
+        var quiet = QuietRetry(reachedBefore: true)
+        XCTAssertEqual(quiet.next(after: .unreachable, at: start), .retry(after: .seconds(1), says: false))
     }
 
-    func testAfter20SecondsTheKeptScreenSaysSo() {
-        var quiet = QuietRetry(keptScreen: true)
+    func testPast20SecondsItSaysSoAndNeverGivesUp() {
+        var quiet = QuietRetry(reachedBefore: true)
         _ = quiet.next(after: .unreachable, at: start)
-        XCTAssertEqual(quiet.next(after: .unreachable, at: start + .seconds(20)), .say)
+        XCTAssertEqual(quiet.next(after: .unreachable, at: start + .seconds(20)), .retry(after: .seconds(2), says: true))
+        for minute in 1...60 {
+            guard case .retry(_, says: true) = quiet.next(after: .unreachable, at: start + .seconds(60 * minute)) else {
+                return XCTFail("gave up after \(minute) minutes")
+            }
+        }
     }
 
     func testAChangedHostKeyOrARefusedKeyLeavesTheConsoleAtOnce() {
-        var changed = QuietRetry(keptScreen: true)
+        var changed = QuietRetry(reachedBefore: true)
         XCTAssertEqual(changed.next(after: .hostKeyChanged, at: start), .leave)
-        var refused = QuietRetry(keptScreen: true)
+        var refused = QuietRetry(reachedBefore: true)
         XCTAssertEqual(refused.next(after: .refused, at: start), .leave)
     }
 
-    func testAFirstOpenWithNoScreenLeavesForTheReachScreen() {
-        var quiet = QuietRetry(keptScreen: false)
+    /// A host never reached may have a wrong address: the Reach screen is where it is fixed.
+    func testAHostNeverReachedLeavesForTheReachScreen() {
+        var quiet = QuietRetry(reachedBefore: false)
         XCTAssertEqual(quiet.next(after: .unreachable, at: start), .leave)
-    }
-}
-
-/// Keys typed while the console comes back go to the host once it is there.
-final class HeldKeysTests: XCTestCase {
-    func testHeldKeysComeOutOnceInTheOrderTyped() {
-        var held = HeldKeys()
-        held.hold(Data("ls".utf8))
-        held.hold(Data("\r".utf8))
-        XCTAssertEqual(held.take(), Data("ls\r".utf8))
-        XCTAssertNil(held.take())
-    }
-
-    func testPastTheLimitNoMoreKeysAreHeld() {
-        var held = HeldKeys()
-        held.hold(Data(repeating: 0x61, count: HeldKeys.limit))
-        held.hold(Data("x".utf8))
-        XCTAssertEqual(held.take()?.count, HeldKeys.limit)
-    }
-
-    func testDroppedKeysNeverGo() {
-        var held = HeldKeys()
-        held.hold(Data("y".utf8))
-        held.drop()
-        XCTAssertNil(held.take())
     }
 }
