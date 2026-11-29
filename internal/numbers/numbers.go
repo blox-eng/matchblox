@@ -60,11 +60,9 @@ func Open(dir string) (*Store, error) {
 }
 
 // takeOver moves these numbers out of numbers.json, where builds before #552
-// kept them, so that push does not misread them. A push file stays.
+// keep them, so that push does not misread them. Only such a build writes
+// that shape, so its numbers are the newest. A push file stays.
 func (s *Store) takeOver() error {
-	if _, err := os.Stat(s.path()); !errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	old := filepath.Join(s.dir, "numbers.json")
 	b, err := os.ReadFile(old) //nolint:gosec // our own state dir
 	if errors.Is(err, fs.ErrNotExist) {

@@ -144,6 +144,26 @@ func TestItsOwnOldFileIsTakenOver(t *testing.T) {
 	}
 }
 
+// TestAnOldBuildsFileIsTakenOverAgain: a build before #552 runs once after
+// this one and writes its numbers to numbers.json again. They are the newest.
+func TestAnOldBuildsFileIsTakenOverAgain(t *testing.T) {
+	dir := t.TempDir()
+	assign(t, open(t, dir), mem("a"))
+	old, err := json.Marshal([]entry{{Member: mem("a"), Number: 6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := assign(t, open(t, dir), mem("a")); !slices.Equal(got, []int{6}) {
+		t.Fatalf("numbers = %v, want [6]", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json")); !os.IsNotExist(err) {
+		t.Fatalf("numbers.json is still there for push to misread: %v", err)
+	}
+}
+
 // TestTwoSessionsWithOneIDKeepTheirNumbers: a resumed chat in a second pane
 // reports the first one's session id. Each keeps its own number when the
 // list re-sorts.
