@@ -158,10 +158,10 @@ final class CardsTests: XCTestCase {
     /// The host lists agents outside tmux with no pane: each is still its own card, line and mark.
     func testPanelessSessionsStayApart() {
         let state = PhoneState(host: "desk", sessions: [
-            PhoneSession(number: 4, pane: "", name: "outside-a", host: "desk", word: "idle", turnEnd: at("09:30")),
-            PhoneSession(number: 5, pane: "", name: "outside-b", host: "desk", word: "idle", turnEnd: at("09:31")),
-            PhoneSession(number: 6, pane: "", name: "outside-c", host: "desk", word: "busy"),
-            PhoneSession(number: 7, pane: "", name: "outside-d", host: "desk", word: "busy"),
+            PhoneSession(id: "e4", number: 4, pane: "", name: "outside-a", host: "desk", word: "idle", turnEnd: at("09:30")),
+            PhoneSession(id: "e5", number: 5, pane: "", name: "outside-b", host: "desk", word: "idle", turnEnd: at("09:31")),
+            PhoneSession(id: "e6", number: 6, pane: "", name: "outside-c", host: "desk", word: "busy"),
+            PhoneSession(id: "e7", number: 7, pane: "", name: "outside-d", host: "desk", word: "busy"),
         ])
         let c = Cards(state: state, now: at("09:41"), timeZone: utc)
         XCTAssertEqual(Set(c.cards.map(\.id)).count, 2)
@@ -172,6 +172,21 @@ final class CardsTests: XCTestCase {
         let cleared = Cards(state: state, marks: marks, now: at("09:41"), timeZone: utc)
         XCTAssertEqual(cleared.cards.map(\.session.name), ["outside-b"])
         XCTAssertEqual(word("outside-a", in: cleared), "Cleared")
+    }
+
+    /// Past 9 agents the host sends no number, and each agent outside tmux is named claude: only
+    /// the id tells them apart.
+    func testPanelessSessionsWithNoNumberStayApart() {
+        let state = PhoneState(host: "desk", sessions: [
+            PhoneSession(id: "a1f0", pane: "", name: "claude", host: "desk", word: "idle", turnEnd: at("09:30")),
+            PhoneSession(id: "b2e1", pane: "", name: "claude", host: "desk", word: "idle", turnEnd: at("09:31")),
+        ])
+        XCTAssertNotEqual(state.sessions[0].key, state.sessions[1].key)
+
+        var marks = Marks()
+        marks.clear(state.sessions[0])
+        let cleared = Cards(state: state, marks: marks, now: at("09:41"), timeZone: utc)
+        XCTAssertEqual(cleared.cards.map(\.session.id), ["b2e1"])
     }
 
     func testMarksRoundTrip() throws {

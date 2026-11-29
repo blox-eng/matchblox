@@ -9,6 +9,7 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertEqual(hosts[1].sessions.count, 3)
 
         let list = hosts[0].sessions[0]
+        XCTAssertEqual(list.id, "0826bd707857")
         XCTAssertEqual(list.name, "ios-native-list")
         XCTAssertEqual(list.number, 1)
         XCTAssertEqual(list.pane, "%1")

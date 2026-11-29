@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,7 +140,7 @@ func TestPhoneSessionFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"host"`, `"at"`, `"sessions"`, `"chains"`, `"meters"`, `"number"`, `"pane"`, `"name"`,
+	for _, key := range []string{`"id"`, `"host"`, `"at"`, `"sessions"`, `"chains"`, `"meters"`, `"number"`, `"pane"`, `"name"`,
 		`"agent"`, `"repo"`, `"chain"`, `"word"`, `"busy"`, `"permits"`, `"ask"`, `"said"`, `"status_at"`, `"turn_end"`,
 		`"count"`, `"account"`, `"window"`, `"percent"`, `"resets"`} {
 		if !strings.Contains(string(b), key) {
@@ -318,5 +319,29 @@ func TestPhoneGoldenMatchesTheVector(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Errorf("phone state differs from %s; run with -update if the change is meant:\n%s", phoneVector, got)
+	}
+}
+
+// TestPhoneSessionsOutsideTmuxHaveDistinctIDs: past 9 agents the host gives
+// no number, and every agent outside tmux is named claude, so only the id
+// keeps their cards and marks apart. It names the process, never shows it.
+func TestPhoneSessionsOutsideTmuxHaveDistinctIDs(t *testing.T) {
+	var doc state.Doc
+	for i := range 12 {
+		doc.Sessions = append(doc.Sessions, sample.Session{Name: "claude", Agent: "claude", PID: 4100 + i, Start: 88000 + uint64(i)})
+	}
+	p := Phone(doc, "desk")
+	ids := map[string]bool{}
+	for i, s := range p.Sessions {
+		if s.ID == "" || strings.Contains(s.ID, fmt.Sprint(4100+i)) || strings.Contains(s.ID, fmt.Sprint(88000+i)) {
+			t.Errorf("id %q is empty or shows the process", s.ID)
+		}
+		ids[s.ID] = true
+	}
+	if len(ids) != 12 {
+		t.Errorf("ids = %d distinct, want 12", len(ids))
+	}
+	if again := Phone(doc, "desk"); again.Sessions[3].ID != p.Sessions[3].ID {
+		t.Errorf("id changed between snapshots: %q, %q", p.Sessions[3].ID, again.Sessions[3].ID)
 	}
 }

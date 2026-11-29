@@ -52,6 +52,8 @@ public struct PhoneState: Codable, Equatable, Sendable {
 /// One session: a card, or a line of Other sessions. `word` is the console's state word
 /// (`busy`, `idle`, `held`, `out`, `failed`, `retry`); `turnEnd` is set when it is not busy.
 public struct PhoneSession: Codable, Equatable, Sendable {
+    /// The host's name for the agent's process, for as long as it runs.
+    public var id: String
     public var number: Int?
     public var pane: String
     public var name: String
@@ -68,10 +70,11 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var turnEnd: Date?
 
     public init(
-        number: Int? = nil, pane: String, name: String, agent: String = "", host: String, repo: String = "",
+        id: String = "", number: Int? = nil, pane: String, name: String, agent: String = "", host: String, repo: String = "",
         chain: String? = nil, word: String, busy: Bool = false, permits: Bool = false, ask: PhoneAsk? = nil,
         said: [String] = [], statusAt: Date? = nil, turnEnd: Date? = nil
     ) {
+        self.id = id
         self.number = number
         self.pane = pane
         self.name = name
@@ -88,20 +91,21 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         self.turnEnd = turnEnd
     }
 
-    /// The session among its host's: its pane, or its number for an agent outside tmux, which
-    /// has no pane.
+    /// The session among its host's: its pane, or its id for an agent outside tmux, which has no
+    /// pane, and past 9 no number either.
     public var key: String {
-        pane.isEmpty ? "#" + (number.map(String.init) ?? name) : pane
+        pane.isEmpty ? "#" + id : pane
     }
 
     enum CodingKeys: String, CodingKey {
-        case number, pane, name, agent, host, repo, chain, word, busy, permits, ask, said
+        case id, number, pane, name, agent, host, repo, chain, word, busy, permits, ask, said
         case statusAt = "status_at"
         case turnEnd = "turn_end"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
         number = try c.decodeIfPresent(Int.self, forKey: .number)
         pane = try c.decodeIfPresent(String.self, forKey: .pane) ?? ""
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
@@ -121,6 +125,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
         try c.encodeIfPresent(number, forKey: .number)
         try c.encode(pane, forKey: .pane)
         try c.encode(name, forKey: .name)

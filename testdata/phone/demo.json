@@ -4,6 +4,7 @@
     "at": "2026-11-29T09:41:00Z",
     "sessions": [
       {
+        "id": "0826bd707857",
         "number": 1,
         "pane": "%1",
         "name": "ios-native-list",
@@ -45,6 +46,7 @@
         "turn_end": "2026-11-29T09:41:00Z"
       },
       {
+        "id": "7f8905ec3101",
         "number": 2,
         "pane": "%2",
         "name": "rate-limits",
@@ -62,6 +64,7 @@
         "turn_end": "2026-11-29T09:40:00Z"
       },
       {
+        "id": "7acd9832c4cd",
         "number": 3,
         "pane": "%3",
         "name": "pocket-belt",
@@ -79,6 +82,7 @@
         "turn_end": "2026-11-29T09:39:00Z"
       },
       {
+        "id": "8aaf2a20f33d",
         "number": 4,
         "pane": "%4",
         "name": "billing-fix",
@@ -94,6 +98,7 @@
         "status_at": "2026-11-29T09:35:00Z"
       },
       {
+        "id": "ca2072e9a66c",
         "number": 5,
         "pane": "%5",
         "name": "desk-frame",
@@ -109,6 +114,7 @@
         "status_at": "2026-11-29T09:38:00Z"
       },
       {
+        "id": "081be73d8119",
         "number": 6,
         "pane": "%6",
         "name": "old-spike",
@@ -148,6 +154,7 @@
     "at": "2026-11-29T09:41:00Z",
     "sessions": [
       {
+        "id": "0826bd707857",
         "number": 1,
         "pane": "%1",
         "name": "docs-site",
@@ -164,6 +171,7 @@
         "turn_end": "2026-11-29T09:37:00Z"
       },
       {
+        "id": "7f8905ec3101",
         "number": 2,
         "pane": "%2",
         "name": "invoice-pdf",
@@ -196,6 +204,7 @@
         "turn_end": "2026-11-29T09:40:00Z"
       },
       {
+        "id": "7acd9832c4cd",
         "number": 3,
         "pane": "%3",
         "name": "landing-copy",

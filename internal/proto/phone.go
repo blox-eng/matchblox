@@ -1,6 +1,9 @@
 package proto
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -29,6 +32,9 @@ type PhoneState struct {
 // Word is the console's state word; TurnEnd is when a session that is not
 // busy last changed its status, so the phone tells an unseen finished turn.
 type PhoneSession struct {
+	// ID names the agent's process for as long as it runs. It keeps cards
+	// apart where the pane and the number do not: outside tmux, past 9.
+	ID       string    `json:"id"`
 	Number   int       `json:"number,omitempty"`
 	Pane     string    `json:"pane"`
 	Name     string    `json:"name"`
@@ -67,6 +73,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 	p := PhoneState{Host: host, At: doc.At, Sessions: []PhoneSession{}}
 	for _, s := range doc.Sessions {
 		ps := PhoneSession{
+			ID:       phoneID(s),
 			Number:   s.Number,
 			Pane:     s.Pane,
 			Name:     s.Name,
@@ -107,6 +114,12 @@ func Phone(doc state.Doc, host string) PhoneState {
 		}
 	}
 	return p
+}
+
+// phoneID is a hash, so the phone never learns the process id.
+func phoneID(s sample.Session) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s/%d/%d", s.Pane, s.PID, s.Start))
+	return hex.EncodeToString(sum[:6])
 }
 
 // phoneRepo is the base name of the checkout cwd is in. Outside a
