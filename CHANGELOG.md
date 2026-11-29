@@ -16,6 +16,15 @@ All notable changes to matchblox are in this file. The format follows
   with no tap, as the console does. A computer with an older matchblox
   opens its console, with a line to update it.
 
+### Fixed
+
+- **Session numbers survive a restart.** The ⌥N numbers and the push
+  numbers on the phone no longer share one file. Each start used to move
+  the push numbers aside, and the phone named sessions from 1 again. The
+  first start after this update moves the ⌥N numbers to their own file,
+  and push takes back every number it gave before, so no new session gets
+  an old one.
+
 ## [0.70.1] - 2026-11-29
 
 ### Fixed

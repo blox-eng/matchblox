@@ -1,6 +1,7 @@
 package numbers
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/push"
 )
 
 func mem(id string) chains.Member {
@@ -91,16 +93,89 @@ func TestAClearedChatKeepsItsNumber(t *testing.T) {
 
 func TestACorruptFileStartsEmpty(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "numbers.json"), []byte("{not json"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "alt-numbers.json"), []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s := open(t, dir)
 	if got := assign(t, s, mem("z")); !slices.Equal(got, []int{1}) {
 		t.Fatalf("numbers = %v, want [1]", got)
 	}
-	bad, err := filepath.Glob(filepath.Join(dir, "numbers.json.bad-*"))
+	bad, err := filepath.Glob(filepath.Join(dir, "alt-numbers.json.bad-*"))
 	if err != nil || len(bad) != 1 {
 		t.Fatalf("moved aside = %v, %v", bad, err)
+	}
+}
+
+// TestThePushNumbersStayWhole: numbers.json belongs to push. Before #552 this
+// store read it too, moved it aside and push numbered from 1 again.
+func TestThePushNumbersStayWhole(t *testing.T) {
+	dir := t.TempDir()
+	pushed := []byte(`{"next_session":159,"next_account":3,"sessions":{"s1":158},"accounts":{}}`)
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json"), pushed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assign(t, open(t, dir), mem("a"))
+	if got := assign(t, open(t, dir), mem("b"), mem("a")); !slices.Equal(got, []int{2, 1}) {
+		t.Fatalf("numbers after a restart = %v, want [2 1]", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "numbers.json")); err != nil || string(b) != string(pushed) {
+		t.Fatalf("numbers.json changed: %q, %v", b, err)
+	}
+	if bad, _ := filepath.Glob(filepath.Join(dir, "*.bad-*")); len(bad) != 0 {
+		t.Fatalf("moved aside: %v", bad)
+	}
+}
+
+// TestItsOwnOldFileIsTakenOver: a build before #552 kept these numbers in
+// numbers.json. The first start after it moves them to their own file.
+func TestItsOwnOldFileIsTakenOver(t *testing.T) {
+	dir := t.TempDir()
+	old, err := json.Marshal([]entry{{Member: mem("a"), Number: 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := assign(t, open(t, dir), mem("a")); !slices.Equal(got, []int{4}) {
+		t.Fatalf("numbers = %v, want [4]", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json")); !os.IsNotExist(err) {
+		t.Fatalf("numbers.json is still there for push to misread: %v", err)
+	}
+}
+
+// TestPushOpensAfterTheTakeOver: push reads numbers.json next, as main does.
+func TestPushOpensAfterTheTakeOver(t *testing.T) {
+	dir := t.TempDir()
+	for _, old := range []string{`[{"session_id":"a","number":4}]`, `null`} {
+		if err := os.WriteFile(filepath.Join(dir, "numbers.json"), []byte(old), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		open(t, dir)
+		if _, err := push.OpenNumbers(dir); err != nil {
+			t.Fatalf("push after taking over %s: %v", old, err)
+		}
+	}
+}
+
+// TestAnOldBuildsFileIsTakenOverAgain: a build before #552 runs once after
+// this one and writes its numbers to numbers.json again. They are the newest.
+func TestAnOldBuildsFileIsTakenOverAgain(t *testing.T) {
+	dir := t.TempDir()
+	assign(t, open(t, dir), mem("a"))
+	old, err := json.Marshal([]entry{{Member: mem("a"), Number: 6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := assign(t, open(t, dir), mem("a")); !slices.Equal(got, []int{6}) {
+		t.Fatalf("numbers = %v, want [6]", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json")); !os.IsNotExist(err) {
+		t.Fatalf("numbers.json is still there for push to misread: %v", err)
 	}
 }
 

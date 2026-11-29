@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -71,7 +72,48 @@ func OpenNumbers(dir string) (*Numbers, error) {
 		return nil, err
 	}
 	n.st.fix()
+	n.recover()
 	return n, nil
+}
+
+// recover takes back the numbers in numbers.json.bad-* files: builds before
+// #552 moved numbers.json aside there and numbered from 1 again. A number
+// in numbers.json wins. A file that is not push's shape stays as it is. A
+// taken-back file becomes .recovered-* once numbers.json holds its numbers.
+func (n *Numbers) recover() {
+	bad, _ := filepath.Glob(filepath.Join(n.dir, "numbers.json.bad-*"))
+	var took []string
+	for _, f := range slices.Backward(bad) {
+		b, err := os.ReadFile(f) //nolint:gosec // our own state dir
+		if err != nil {
+			continue
+		}
+		var old numState
+		if json.Unmarshal(b, &old) != nil {
+			continue
+		}
+		for _, m := range []struct{ to, from map[string]int }{{n.st.Sessions, old.Sessions}, {n.st.Accounts, old.Accounts}, {n.st.Chains, old.Chains}} {
+			for k, v := range m.from {
+				if _, ok := m.to[k]; !ok {
+					m.to[k] = v
+				}
+			}
+		}
+		n.st.NextSession = max(n.st.NextSession, old.NextSession)
+		n.st.NextAccount = max(n.st.NextAccount, old.NextAccount)
+		n.st.NextChain = max(n.st.NextChain, old.NextChain)
+		took = append(took, f)
+	}
+	if len(took) == 0 {
+		return
+	}
+	n.st.fix()
+	if n.save() != nil {
+		return
+	}
+	for _, f := range took {
+		_ = os.Rename(f, strings.Replace(f, ".bad-", ".recovered-", 1))
+	}
 }
 
 func accountKey(provider, account string) string { return provider + "\x00" + account }
