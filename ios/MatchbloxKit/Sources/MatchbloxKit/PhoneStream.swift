@@ -31,8 +31,10 @@ public actor PhoneStream {
         case error(String)
         /// The host speaks no phone mode: open the console instead. The stream ends.
         case fallback(update: Outdated)
-        /// The stream ended. The events end after it.
-        case asleep(since: Date)
+        /// The stream ended, last seen at `since`, and the feed tries again. `says`: the tries ran
+        /// past `QuietRetry.window`, so the screen says it cannot reach the host. The events of
+        /// one stream end after it.
+        case reaching(since: Date, says: Bool)
     }
 
     private let input: AsyncStream<Data>
@@ -86,7 +88,7 @@ public actor PhoneStream {
             }
         }
         live = false
-        out.yield(.asleep(since: now()))
+        out.yield(.reaching(since: now(), says: false))
         out.finish()
     }
 

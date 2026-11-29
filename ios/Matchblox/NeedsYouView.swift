@@ -319,7 +319,7 @@ struct NeedsYouView: View {
                 open: isOpen,
                 now: model.now,
                 lit: lit,
-                asleep: { model.asleepLine($0.session) },
+                away: { model.reachLine($0.session) },
                 onOpenPile: { withAnimation(move) { _ = model.open.insert(group.name) } },
                 onCard: { model.sheet = $0 },
                 onOpenSession: { open($0.session) },
@@ -424,7 +424,7 @@ struct NeedsYouView: View {
                     .foregroundStyle(Theme.fg)
                 Text(working == 1 ? "1 session works." : "\(working) sessions work.")
                     .foregroundStyle(Theme.muted)
-                ForEach(model.asleepLines, id: \.self) { line in
+                ForEach(model.reachLines, id: \.self) { line in
                     Text(line)
                         .foregroundStyle(Theme.muted)
                 }
@@ -474,16 +474,16 @@ struct NeedsYouView: View {
     static func dot(_ phase: NeedsYouModel.Phase) -> Color {
         switch phase {
         case .live: Theme.accent
-        case .connecting: Theme.muted
-        case .asleep, .fallback: Theme.faint
+        case .connecting, .reaching(_, says: false): Theme.muted
+        case .reaching(_, says: true), .fallback: Theme.faint
         }
     }
 
     static func word(_ phase: NeedsYouModel.Phase) -> String {
         switch phase {
         case .live: "live"
-        case .connecting: "connecting"
-        case .asleep: "asleep"
+        case .connecting, .reaching(_, says: false): "connecting"
+        case .reaching(_, says: true): "can't reach yet"
         case .fallback: "needs an update"
         }
     }

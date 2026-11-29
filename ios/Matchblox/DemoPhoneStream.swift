@@ -44,7 +44,7 @@ actor DemoPhoneStream: PhoneFeed {
         #if DEBUG
         // The UI test's computer that was never reached: desk sends no state at all.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoSilent") {
-            out.yield(.asleep(since: Date()))
+            out.yield(.reaching(since: Date(), says: true))
             out.finish()
             self.out = nil
             return
@@ -53,9 +53,9 @@ actor DemoPhoneStream: PhoneFeed {
         out.yield(.live(host: state.host))
         out.yield(.state(state))
         #if DEBUG
-        // The UI test's dropped stream: desk was last seen 4 minutes ago.
+        // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoAsleep") {
-            out.yield(.asleep(since: Date().addingTimeInterval(-4 * 60)))
+            out.yield(.reaching(since: Date().addingTimeInterval(-4 * 60), says: true))
             out.finish()
             self.out = nil
             return

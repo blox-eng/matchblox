@@ -20,7 +20,9 @@ final class NeedsYouModel {
     enum Phase: Equatable {
         case connecting
         case live
-        case asleep(since: Date)
+        /// The stream dropped, last seen at `since`, and the feed tries again. `says`: past
+        /// `QuietRetry.window`, so the screen says it; before it the screen stays quiet.
+        case reaching(since: Date, says: Bool)
         case fallback(PhoneStream.Outdated)
     }
 
@@ -185,26 +187,27 @@ final class NeedsYouModel {
         }
     }
 
-    /// `desk is asleep · seen 4 min ago` for a session of a computer whose stream dropped.
-    func asleepLine(_ session: PhoneSession) -> String? {
+    /// `Can't reach desk yet · seen 4 min ago` for a session of a computer that the feed has
+    /// tried to reach for longer than `QuietRetry.window`. A shorter drop says nothing.
+    func reachLine(_ session: PhoneSession) -> String? {
         guard let link = self.link(of: session),
-              case .asleep(let since) = link.phase else { return nil }
-        return "\(link.label) is asleep · seen \(CardText.ago(since, now: now))"
+              case .reaching(let since, says: true) = link.phase else { return nil }
+        return "Can't reach \(link.label) yet · seen \(CardText.ago(since, now: now))"
     }
 
-    /// `build-box is asleep · not seen yet`, for each computer that is not live, so `Nothing needs
-    /// you` never stands alone while one of them may have agents waiting.
-    var asleepLines: [String] {
+    /// `Can't reach build-box yet · trying again`, for each computer that is not live, so
+    /// `Nothing needs you` never stands alone while one of them may have agents waiting.
+    var reachLines: [String] {
         links.compactMap { link in
             guard link.problem == nil else { return nil }
             switch link.phase {
-            case .asleep(let since):
+            case .reaching(let since, says: true):
                 return link.state == nil
-                    ? "\(link.label) is asleep · not seen yet"
-                    : "\(link.label) is asleep · seen \(CardText.ago(since, now: now))"
-            case .connecting where link.state == nil:
+                    ? "Can't reach \(link.label) yet · trying again"
+                    : "Can't reach \(link.label) yet · seen \(CardText.ago(since, now: now))"
+            case .connecting where link.state == nil, .reaching(_, says: false) where link.state == nil:
                 return "Connecting to \(link.label)…"
-            case .connecting, .live, .fallback:
+            case .connecting, .reaching, .live, .fallback:
                 return nil
             }
         }
@@ -276,21 +279,19 @@ final class NeedsYouModel {
         link(of: card.session)?.state?.sessions.first(where: { $0.key == card.session.key })
     }
 
-    /// Sends an answer, and only to a computer that is live: an asleep one refuses it here.
+    /// Sends an answer, and only to a computer that is live: one it cannot reach refuses it here.
     func send(_ act: PhoneAct, for session: PhoneSession) async -> SendOutcome {
         guard let link = self.link(of: session) else {
             return .refused("\(session.host) is not connected; the answer was not sent")
         }
-        guard link.phase == .live else {
-            return .refused("\(link.label) is asleep; the answer was not sent")
-        }
+        let unreached = "Can't reach \(link.label) yet; the answer was not sent"
+        guard link.phase == .live else { return .refused(unreached) }
         let id = UUID().uuidString
         let feed = link.feed
-        let asleep = "\(link.label) is asleep; the answer was not sent"
         let outcome = await withCheckedContinuation { (done: CheckedContinuation<SendOutcome, Never>) in
             pending[id] = (link.id, done)
             Task { @MainActor in
-                if await !feed.send(act, id: id) { self.finish(id, .refused(asleep)) }
+                if await !feed.send(act, id: id) { self.finish(id, .refused(unreached)) }
             }
         }
         if outcome == .sent { sends += 1 }
@@ -370,9 +371,9 @@ final class NeedsYouModel {
             if links.allSatisfy({ $0.state == nil }) {
                 onFallback(links[id].host, Opening.fallbackLine(host: links[id].label, update: outdated))
             }
-        case .asleep(let since):
-            links[id].phase = .asleep(since: since)
-            finishAll(link: link, "\(links[id].label) is asleep; the answer was not sent")
+        case .reaching(let since, let says):
+            links[id].phase = .reaching(since: since, says: says)
+            finishAll(link: link, "Can't reach \(links[id].label) yet; the answer was not sent")
         }
     }
 }

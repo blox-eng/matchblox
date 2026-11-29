@@ -17,8 +17,8 @@ console stays one tap away.
 - One Face ID prompt opens every paired computer. If you cancel it, the
   screen says `Face ID did not unlock, so your agents stay hidden.` Tap
   `Try again` to ask once more for all of them.
-- The header says `Needs you · N`. Each computer has a dot: live or
-  asleep.
+- The header says `Needs you · N`. Each computer has a dot: live,
+  connecting, or out of reach.
 - The switch under the header groups the cards by **Chain**, **Repo** or
   **Computer**. Chain is the default. A session in no chain goes under
   `No chain`. Each group shows its name and its count.
@@ -30,8 +30,9 @@ console stays one tap away.
   cleared. Tap a line to open its session. Each session is a card or a
   line there.
 - With no cards, the screen says `Nothing needs you`. Under it, each
-  computer that is asleep says so, such as `desk is asleep · not seen yet`
-  or `desk is asleep · seen 4 min ago`: its agents may be waiting.
+  computer Pocket cannot reach says so, such as
+  `Can't reach desk yet · trying again` or
+  `Can't reach desk yet · seen 4 min ago`: its agents may be waiting.
 - A new card that comes while Pocket is open drops in from the top, then
   goes onto its pile.
 
@@ -92,19 +93,28 @@ The match head stays at the bottom of the screen, under your thumb.
 
 Tap `☰`, or swipe in from the left edge. The sidebar shows:
 
-- **Computers**: each paired computer, live or asleep, and when it was
-  last seen. Tap one to open its console.
+- **Computers**: each paired computer, live, connecting or out of reach,
+  and when it was last seen. Tap one to open its console.
 - **Spaces**: the repos and the count of sessions in each. Tap one to show
   only its sessions.
 - **Chains**: each chain and its count of sessions.
 - **Usage**: the meters of each account.
 - **Pocket**: `Settings`, and `Pair a computer`.
 
-### When a computer is asleep or out of date
+### When a computer is out of reach or out of date
 
-- When a computer sleeps or its connection drops, its dot turns grey. Its
-  cards stay, dimmed, with a line such as `desk is asleep · seen 4 min ago`.
-  Pocket does not send an answer to it. Pocket connects again by itself.
+- When a computer sleeps or its connection drops, Pocket tries again as the
+  console does: 1, 2, 4, 8 s apart, then every 10 s, for as long as it is
+  open. For the first 20 s the computer says `connecting` and its cards
+  stay as they are. After that its dot turns grey, and its cards stay,
+  dimmed, with a line such as `Can't reach desk yet · seen 4 min ago`.
+  Pocket sends no answer to a computer that is not connected. The cards
+  come back to life with no tap when the computer answers.
+- Pocket stops trying only for what you must fix, and says the fix with
+  `Try again`: a new host key (`desk has a new host key. Run matchblox pair
+  on desk again.`), a key the computer refuses, or a computer it never
+  reached (`Can't reach build-box. Open it to check its address, then tap
+  Try again.`).
 - A computer needs this version of matchblox for Needs you. An older one
   opens in the console, as before, with one line:
   `Update matchblox on desk for the native list`. Update matchblox on that

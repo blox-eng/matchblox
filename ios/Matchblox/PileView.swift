@@ -9,8 +9,8 @@ struct PileView: View {
     let now: Date
     /// What the match head highlights: `pile <name>` or a card's id.
     let lit: String?
-    /// `desk is asleep · seen 4 min ago` for a card of a computer whose stream dropped.
-    let asleep: (Card) -> String?
+    /// `Can't reach desk yet · seen 4 min ago` for a card of a computer the feed cannot reach.
+    let away: (Card) -> String?
     let onOpenPile: () -> Void
     let onCard: (Card) -> Void
     let onOpenSession: (Card) -> Void
@@ -66,7 +66,7 @@ struct PileView: View {
 
     private func cardView(_ card: Card, at i: Int, place: PileLayout.CardPlace, count: Int) -> some View {
         let isLit = lit == card.id || (i == 0 && lit == "pile " + group.name)
-        let face = CardView(card: card, now: now, showsText: place.showsText, lit: isLit, asleep: asleep(card))
+        let face = CardView(card: card, now: now, showsText: place.showsText, lit: isLit, away: away(card))
             .onGeometryChange(for: Double.self) { Double($0.size.height) } action: { heights[card.id] = $0 }
             .contentShape(Rectangle())
             .onTapGesture { tap(card) }
@@ -142,8 +142,8 @@ struct CardView: View {
     var showsText = true
     /// The match head's highlight is on it.
     var lit = false
-    /// The card's computer is asleep: the card dims and says since when.
-    var asleep: String?
+    /// The card's computer cannot be reached: the card dims and says since when.
+    var away: String?
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 18, style: .continuous) }
 
@@ -175,13 +175,13 @@ struct CardView: View {
                 .foregroundStyle(Theme.muted)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let asleep {
-                Text(asleep)
+            if let away {
+                Text(away)
                     .font(.caption)
                     .foregroundStyle(Theme.faint)
             }
         }
-        .opacity(showsText ? (asleep == nil ? 1 : 0.55) : 0)
+        .opacity(showsText ? (away == nil ? 1 : 0.55) : 0)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.ultraThinMaterial, in: shape)

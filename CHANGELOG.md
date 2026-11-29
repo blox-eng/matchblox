@@ -12,8 +12,9 @@ All notable changes to matchblox are in this file. The format follows
   that ask, wait for an approval or finished a turn, over every computer,
   piled by chain, repo or computer. Tap a card, then an option twice, to
   answer. Swipe left to snooze or clear, push the match head to step, and
-  hold it to open the session. A computer with an older matchblox opens
-  its console, with a line to update it.
+  hold it to open the session. A computer out of reach is tried again
+  with no tap, as the console does. A computer with an older matchblox
+  opens its console, with a line to update it.
 
 ### Fixed
 

@@ -40,7 +40,7 @@ This is Pocket's first screen. Home's computers and usage move into the sidebar.
                    ●   ← the match head
 ```
 
-- The header says `Needs you · N` and shows each computer with a live or asleep dot.
+- The header says `Needs you · N` and shows each computer with a live, connecting or out-of-reach dot.
 - **A card** looks like an iPhone notification: a rounded card on a blurred material, a header line (agent mark, repo · computer, age), the session name with its state chip (`Asks`, `Allow?`, `Done`), and two lines of the question or the said line.
 - **Groups.** The cards sit in groups. A switch under the header groups them by **Chain** (always the default), **Repo** or **Computer**. A session in no chain goes under `No chain`. The group header shows the name and the count.
 - **A pile.** A group with two or more cards is a real pile, as on the iPhone: the newest card on top, the next two tucked under it (each 11 pt lower and 5.5% narrower, their text hidden), and a count badge on the top card's corner. Cards past the third stay hidden in the pile. A tap on the pile slides the cards apart into a column, one after another; `Show less` slides them back under the top card.
@@ -84,7 +84,7 @@ A new card that arrives while Pocket is open drops in from the top as a banner w
 
 `☰`, or a swipe in from the left edge, slides the screen right (78% across, scaled to 94%) and shows:
 
-- **Computers**: each paired computer, live or asleep, with the last time it was seen.
+- **Computers**: each paired computer, live, connecting or out of reach, with the last time it was seen.
 - **Spaces**: the repos, with the count of sessions in each. The host sends each session's repo name (the base name of its git top level), never its folder path. A tap filters the screen.
 - **Chains**: each chain and its count of sessions.
 - **Usage**: each account's meters, as home shows them.
@@ -104,7 +104,8 @@ A new card that arrives while Pocket is open drops in from the top as a banner w
 
 | Situation | What the owner sees | The fix |
 |---|---|---|
-| A computer sleeps or the stream drops | Its dot turns grey; its cards stay, dimmed, with `desk is asleep · seen 4 min ago`. A send is refused before it leaves the phone. | Pocket reconnects by itself; the line goes when the stream is back. |
+| A computer sleeps or the stream drops | For 20 s nothing changes but the word `connecting`. Then its dot turns grey; its cards stay, dimmed, with `Can't reach desk yet · seen 4 min ago`. A send is refused before it leaves the phone. | Pocket tries again as the console does (1, 2, 4, 8, then every 10 s) while it is open; the line goes when the stream is back. |
+| The host key changed, the key is refused, or the computer was never reached | The feed stops with the console's words and the fix, such as `desk has a new host key. Run matchblox pair on desk again.`, and `Try again`. | The owner pairs again or fixes the address in the console, then taps `Try again`. |
 | The question is gone before the send lands | The sheet says `This question is gone. ios-native-list now says: …` and nothing is typed. | The owner reads the new card, or opens the session. |
 | The pane hides the question (scrolled, copy mode) | The sheet says `The pane does not show the question now; nothing was typed. Tap again to send.` and keeps the mark. | The owner taps again once the pane shows it, or opens the session. |
 | The send fails | The sheet keeps the mark and says why in plain words, e.g. `desk refused the answer: the session is held`. | The owner taps again, or opens the session. |
@@ -112,7 +113,7 @@ A new card that arrives while Pocket is open drops in from the top as a banner w
 
 ### The 10 heuristics
 
-1. Visibility of status: each card names its computer and its wait; the header dots and dimmed cards say which computer is asleep and since when.
+1. Visibility of status: each card names its computer and its wait; the header dots and dimmed cards say which computer is out of reach and since when.
 2. Match with the real world: the desk's words (asks, allow, done), and the iPhone's notification actions (Snooze, Clear).
 3. User control: the sheet closes with a swipe down; Snooze and Clear send nothing; `Clear` asks for a second tap; a cleared session stays reachable under `Other sessions`.
 4. Consistency: tap twice to send, as the desk's digit twice; the pane is the same terminal and belt as today; piles behave like iPhone notification groups.
@@ -138,7 +139,7 @@ A new card that arrives while Pocket is open drops in from the top as a banner w
 - An answer reaches a question other than the one in the sheet (the session moved on, and the old option is typed into the new question).
 - The phone receives folder paths, process lists, containers or git reports that it does not show.
 - A phone's stream runs an act other than `pick:` (a kill, a paste, keys, a menu choice), or gets console rights.
-- A dimmed card from a sleeping computer looks live, or a lost stream shows `Nothing needs you` instead of "asleep".
+- A dimmed card from a sleeping computer looks live, or a lost stream shows `Nothing needs you` instead of "can't reach".
 - The screen drops a session that the console shows.
 
 ## Surfaces
@@ -160,6 +161,7 @@ A new card that arrives while Pocket is open drops in from the top as a banner w
 - 2026-11-29 — The match head steps a highlight through the cards: push moves, tap opens the sheet, hold opens the session. — because it is Pocket's one-thumb control everywhere. — the owner.
 - 2026-11-28 — The look borrows no source name: the piles, motion and numbers above are Pocket's own design. — the owner.
 - 2026-11-29: spec approved. Decided by: the owner.
+- 2026-11-29: Needs you tries a computer again by the console's keep-trying rule (`QuietRetry`), with its words, in place of "asleep" and a 30 s back-off. Reason: the owner asked that the console's retry fix be handled the same way on the native screen. Decided by: the owner.
 
 ## Left to the builder
 
@@ -185,8 +187,8 @@ A new card that arrives while Pocket is open drops in from the top as a banner w
 - [ ] Every session the console lists is either a card or under `Other sessions`.
 - [ ] Pushing the match head steps the highlight with a soft haptic per step; a tap opens the highlighted card's sheet; a hold opens its session's pane with the belt.
 - [ ] A new ask drops in as a banner with a firm haptic and lands on its pile.
-- [ ] The sidebar shows each paired computer as live or asleep, the spaces with counts, the chains and the usage meters.
-- [ ] With the host's network cut, its dot turns grey, its cards dim and say `asleep · seen …`, and a send is refused on the phone.
+- [ ] The sidebar shows each paired computer as live, connecting or out of reach, the spaces with counts, the chains and the usage meters.
+- [ ] With the host's network cut, after 20 s its dot turns grey, its cards dim and say `Can't reach desk yet · seen …`, and a send is refused on the phone. With the network back, the cards come back with no tap.
 - [ ] On the host, `matchblox serve --stdio --phone` prints a stream that holds no folder path, process list, container or git report.
 - [ ] A phone stream that sends a `kill:<pane>` act, or says hello as `console`, gets a refusal, and the session lives.
 - [ ] Against a host whose matchblox has no phone mode, Pocket shows the console and the update line.

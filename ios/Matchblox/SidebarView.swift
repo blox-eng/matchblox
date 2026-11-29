@@ -129,8 +129,8 @@ struct SidebarView: View {
     private func status(_ link: NeedsYouModel.Link) -> String {
         switch link.phase {
         case .live: "live"
-        case .connecting: "connecting"
-        case .asleep(let since): "asleep · seen \(CardText.ago(since, now: model.now))"
+        case .connecting, .reaching(_, says: false): "connecting"
+        case .reaching(let since, says: true): "can't reach yet · seen \(CardText.ago(since, now: model.now))"
         case .fallback: "needs an update"
         }
     }

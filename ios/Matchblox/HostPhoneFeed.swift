@@ -7,13 +7,12 @@ import os
 private let feedLog = Logger(subsystem: "matchblox", category: "phone")
 
 /// A paired host's phone state: `matchblox serve --stdio` over SSH, which the host's gate runs
-/// in phone mode for this device's key. A stream that drops says the host is asleep and opens
-/// again by itself; a host with no phone mode ends the feed with its fallback. Every feed opens
-/// its key with the one unlock of the screen (`SharedUnlock`).
+/// in phone mode for this device's key. A host Pocket reached before is tried again by the
+/// console's rule (`QuietRetry`) for as long as the screen is open; a changed or refused key, or
+/// a host never reached, stops the feed with the fix. A host with no phone mode ends the feed
+/// with its fallback. Every feed opens its key with the one unlock of the screen (`SharedUnlock`).
 actor HostPhoneFeed: PhoneFeed {
     static let command = "matchblox serve --stdio"
-    /// The wait after a short session that keeps ending: the host is reached again, slowly.
-    static let stoppedWait = Duration.seconds(30)
     /// Face ID was cancelled or failed: every feed stops with this line, and one Try again opens them all.
     static let lockedLine = "Face ID did not unlock, so your agents stay hidden."
 
@@ -39,7 +38,7 @@ actor HostPhoneFeed: PhoneFeed {
     }
 
     private func run(_ out: AsyncStream<PhoneStream.Event>.Continuation) async {
-        var delay = ReconnectDelay()
+        var quiet = QuietRetry(reachedBefore: HostSight().reached(host.fingerprint))
         var seen: Date?
         while !Task.isCancelled {
             let key: NIOSSHPrivateKey
@@ -47,7 +46,7 @@ actor HostPhoneFeed: PhoneFeed {
                 key = try await unlocked()
             } catch {
                 out.yield(.error(error is LAError ? Self.lockedLine : "The key of \(host.label) is still locked. Open its console to unlock it."))
-                out.yield(.asleep(since: seen ?? Date()))
+                out.yield(.reaching(since: seen ?? Date(), says: true))
                 out.finish()
                 return
             }
@@ -58,8 +57,8 @@ actor HostPhoneFeed: PhoneFeed {
                 key: key,
                 hostKeyFingerprint: host.fingerprint
             )
-            let opened = ContinuousClock.now
             var sawState = false
+            var failure = ConnectFailure.closed("the stream ended")
             do {
                 let input = try await session.open(command: Self.command, pty: nil)
                 let phone = PhoneStream(input: input, write: { data in await session.write(data) })
@@ -72,9 +71,13 @@ actor HostPhoneFeed: PhoneFeed {
                         await session.close()
                         out.finish()
                         return
-                    case .asleep:
+                    case .reaching:
                         break
                     case .state:
+                        if !sawState {
+                            var sight = HostSight()
+                            sight.markSeen(host.fingerprint)
+                        }
                         sawState = true
                         seen = Date()
                         out.yield(event)
@@ -85,19 +88,23 @@ actor HostPhoneFeed: PhoneFeed {
                 }
             } catch {
                 feedLog.error("phone stream failed: \(String(describing: error), privacy: .public)")
+                failure = ConnectFailure.classify(error)
             }
             stream = nil
             await session.close()
             guard !Task.isCancelled else { break }
-            out.yield(.asleep(since: seen ?? Date()))
-            switch delay.next(after: ContinuousClock.now - opened, sawOutput: sawState) {
-            case .reconnect(let wait):
+            if sawState { // a stream that drew starts its tries over
+                quiet = QuietRetry(reachedBefore: true)
+            }
+            switch quiet.next(after: failure, at: .now) {
+            case .retry(let wait, let says):
+                out.yield(.reaching(since: seen ?? Date(), says: says))
                 try? await Task.sleep(for: wait)
-            case .ended:
-                try? await Task.sleep(for: .seconds(1))
-            case .stop:
-                delay = ReconnectDelay()
-                try? await Task.sleep(for: Self.stoppedWait)
+            case .leave:
+                out.yield(.error(Opening.feedStopLine(failure, host: host.label)))
+                out.yield(.reaching(since: seen ?? Date(), says: true))
+                out.finish()
+                return
             }
         }
         out.finish()

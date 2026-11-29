@@ -297,18 +297,18 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(app.buttons["card-docs-site"].exists)
     }
 
-    /// desk's stream dropped: its dot is grey, its cards stay dimmed and say since when, and a
-    /// send is refused before it leaves the phone.
+    /// desk's stream dropped and its tries ran past 20 s: its dot is grey, its cards stay dimmed
+    /// and say since when, and a send is refused before it leaves the phone.
     @MainActor
-    func testAnAsleepHostDimsAndRefuses() {
+    func testAnUnreachableHostDimsAndRefuses() {
         let app = launched(extra: ["-demoAsleep", "-demoActLog"])
         let desk = app.buttons["computer-desk"]
-        XCTAssertTrue(desk.label.contains("asleep"), desk.label)
+        XCTAssertTrue(desk.label.contains("can't reach yet"), desk.label)
         XCTAssertTrue(app.buttons["computer-build-box"].label.contains("live"), app.debugDescription)
         let card = app.buttons["card-rate-limits"]
-        XCTAssertTrue(card.label.contains("desk is asleep · seen"), card.label)
-        XCTAssertFalse(app.buttons["card-invoice-pdf"].label.contains("asleep"), "a live computer's card looks asleep")
-        keep(app, "9 asleep")
+        XCTAssertTrue(card.label.contains("Can't reach desk yet · seen"), card.label)
+        XCTAssertFalse(app.buttons["card-invoice-pdf"].label.contains("reach"), "a live computer's card looks unreachable")
+        keep(app, "9 can't reach")
 
         openSheet(app, "ios-native-list")
         let first = app.buttons["option-1"]
@@ -318,24 +318,24 @@ final class NeedsYouTests: XCTestCase {
         first.tap()
         let message = app.staticTexts["sheet-message"]
         XCTAssertTrue(message.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(message.label, "desk is asleep; the answer was not sent")
+        XCTAssertEqual(message.label, "Can't reach desk yet; the answer was not sent")
         closeSheet(app)
         XCTAssertEqual(app.staticTexts["demo-acts"].label, "0 acts sent")
         XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
     }
 
     /// desk never answered and build-box has nothing left: the screen does not say `Nothing needs
-    /// you` alone, it says desk is asleep.
+    /// you` alone, it says desk cannot be reached yet.
     @MainActor
     func testAnUnreachedComputerIsNotNothingNeedsYou() {
         let app = launched(extra: ["-demoSilent"], title: "Needs you · 2")
-        XCTAssertTrue(app.buttons["computer-desk"].label.contains("asleep"), app.debugDescription)
+        XCTAssertTrue(app.buttons["computer-desk"].label.contains("can't reach yet"), app.debugDescription)
         app.buttons["clear-all"].tap()
         let clearAll = app.buttons["Clear all"]
         XCTAssertTrue(clearAll.waitForExistence(timeout: 5), app.debugDescription)
         clearAll.tap()
         XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["desk is asleep · not seen yet"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Can't reach desk yet · trying again"].exists, app.debugDescription)
         keep(app, "10 unreached")
     }
 

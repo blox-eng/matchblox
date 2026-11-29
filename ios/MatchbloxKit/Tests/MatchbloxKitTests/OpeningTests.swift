@@ -95,4 +95,14 @@ final class OpeningTests: XCTestCase {
             Pairing.message(for: .refused, host: "ws-1", address: "ws-1.local")
         )
     }
+
+    /// A feed stops only on what the person must fix, and the line says the fix.
+    func testFeedStopLines() {
+        XCTAssertEqual(Opening.feedStopLine(.hostKeyChanged, host: "desk"),
+                       "desk has a new host key. Run matchblox pair on desk again.")
+        XCTAssertEqual(Opening.feedStopLine(.refused, host: "desk"),
+                       "The key of this device no longer opens desk. Run matchblox pair on desk, then scan the new code.")
+        XCTAssertEqual(Opening.feedStopLine(.unreachable, host: "build-box"),
+                       "Can't reach build-box. Open it to check its address, then tap Try again.")
+    }
 }

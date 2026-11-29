@@ -10,12 +10,12 @@ private actor Written {
 }
 
 final class PhoneStreamTests: XCTestCase {
-    private let asleepAt = ISO8601DateFormatter().date(from: "2026-11-29T09:45:00Z")!
+    private let endedAt = ISO8601DateFormatter().date(from: "2026-11-29T09:45:00Z")!
 
     private func open() -> (PhoneStream, AsyncStream<Data>.Continuation, Written) {
         let (input, feed) = AsyncStream<Data>.makeStream()
         let written = Written()
-        let at = asleepAt
+        let at = endedAt
         let stream = PhoneStream(input: input, write: { await written.add($0) }, now: { at })
         return (stream, feed, written)
     }
@@ -143,15 +143,15 @@ final class PhoneStreamTests: XCTestCase {
         XCTAssertEqual(error, .error("bad act"))
     }
 
-    func testAStreamEndMarksTheHostAsleep() async {
+    func testAStreamEndSaysTheFeedReachesAgain() async {
         let (stream, feed, _) = open()
         var events = stream.events().makeAsyncIterator()
         feed.yield(phoneHello())
         _ = await events.next()
 
         feed.finish()
-        let asleep = await events.next()
-        XCTAssertEqual(asleep, .asleep(since: asleepAt))
+        let ended = await events.next()
+        XCTAssertEqual(ended, .reaching(since: endedAt, says: false))
         let end = await events.next()
         XCTAssertNil(end)
         let sent = await stream.send(PhoneAct(recID: "pick:%1", text: "{}", confirm: "y"), id: "a1")

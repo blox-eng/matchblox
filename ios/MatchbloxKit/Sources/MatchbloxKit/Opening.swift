@@ -23,6 +23,15 @@ public enum Opening {
         .console(host, open: nil)
     }
 
+    /// Why a Needs you feed stopped trying: the console's words for a key the person must fix,
+    /// and for a host never reached, whose address its console can change.
+    public static func feedStopLine(_ failure: ConnectFailure, host: String) -> String {
+        switch failure {
+        case .hostKeyChanged, .refused: message(for: failure, host: host)
+        case .unreachable, .closed: "Can't reach \(host). Open it to check its address, then tap Try again."
+        }
+    }
+
     /// The one line over that console: which side to update.
     public static func fallbackLine(host: String, update: PhoneStream.Outdated) -> String {
         switch update {
