@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.70.1] - 2026-11-29
+
 ### Fixed
 
 - **Pocket keeps trying.** A host it reached before is tried again for as
@@ -2224,7 +2226,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.70.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.70.1...HEAD
+[0.70.1]: https://github.com/blox-eng/matchblox/compare/v0.70.0...v0.70.1
 [0.70.0]: https://github.com/blox-eng/matchblox/compare/v0.69.0...v0.70.0
 [0.69.0]: https://github.com/blox-eng/matchblox/compare/v0.68.1...v0.69.0
 [0.68.1]: https://github.com/blox-eng/matchblox/compare/v0.68.0...v0.68.1
