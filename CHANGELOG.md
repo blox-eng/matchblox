@@ -15,7 +15,9 @@ All notable changes to matchblox are in this file. The format follows
 - **Session numbers survive a restart.** The ⌥N numbers and the push
   numbers on the phone no longer share one file. Each start used to move
   the push numbers aside, and the phone named sessions from 1 again. The
-  first start after this update moves the ⌥N numbers to their own file.
+  first start after this update moves the ⌥N numbers to their own file,
+  and push takes back every number it gave before, so no new session gets
+  an old one.
 
 ## [0.70.0] - 2026-11-28
 

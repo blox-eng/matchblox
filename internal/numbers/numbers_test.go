@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/push"
 )
 
 func mem(id string) chains.Member {
@@ -141,6 +142,20 @@ func TestItsOwnOldFileIsTakenOver(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "numbers.json")); !os.IsNotExist(err) {
 		t.Fatalf("numbers.json is still there for push to misread: %v", err)
+	}
+}
+
+// TestPushOpensAfterTheTakeOver: push reads numbers.json next, as main does.
+func TestPushOpensAfterTheTakeOver(t *testing.T) {
+	dir := t.TempDir()
+	for _, old := range []string{`[{"session_id":"a","number":4}]`, `null`} {
+		if err := os.WriteFile(filepath.Join(dir, "numbers.json"), []byte(old), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		open(t, dir)
+		if _, err := push.OpenNumbers(dir); err != nil {
+			t.Fatalf("push after taking over %s: %v", old, err)
+		}
 	}
 }
 

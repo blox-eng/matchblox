@@ -60,22 +60,23 @@ func Open(dir string) (*Store, error) {
 }
 
 // takeOver moves these numbers out of numbers.json, where builds before #552
-// keep them, so that push does not misread them. Only such a build writes
-// that shape, so its numbers are the newest. A push file stays.
+// keep them, so that push does not misread them. Only such a build writes an
+// array or null, so its numbers are the newest, even when it saw no session.
+// A push file stays. A numbers.json that cannot be read is push's to report.
 func (s *Store) takeOver() error {
 	old := filepath.Join(s.dir, "numbers.json")
 	b, err := os.ReadFile(old) //nolint:gosec // our own state dir
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
-		return err
+		return nil
 	}
 	var got []entry
 	if json.Unmarshal(b, &got) != nil {
 		return nil
 	}
-	return os.Rename(old, s.path())
+	if err := os.Rename(old, s.path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // samePlace is the same process in the same pane: it also finds a cleared
