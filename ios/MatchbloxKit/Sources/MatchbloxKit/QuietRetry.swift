@@ -1,26 +1,26 @@
 import Foundation
 
-/// What the console does when a connect fails. On a return the last screen stays: iOS brings
-/// the network back after Pocket is active, so the first connect can fail at once, and the
-/// console tries again behind the screen. After `window` it says so on that screen. A changed
-/// host key or a refused key needs the person, and a first open has no screen to keep: those
-/// leave for the Reach screen at once.
+/// What the console does when a connect fails. iOS brings the network back after Pocket is
+/// active, and a phone moves between networks, so a host Pocket reached before is tried again
+/// for as long as the console is on screen: no tap brings it back. Past `window` the console
+/// says that it is still trying. A changed host key or a refused key needs the person, and a
+/// host never reached may have a wrong address: those leave for the Reach screen at once.
 public struct QuietRetry: Equatable, Sendable {
     public enum Next: Equatable, Sendable {
-        case retry(after: Duration)
-        case say
+        /// `says`: the tries have run past `window`, so the console says it is still trying.
+        case retry(after: Duration, says: Bool)
         case leave
     }
 
     public static let window = Duration.seconds(20)
-    private static let waits: [Duration] = [.seconds(1), .seconds(2), .seconds(4)]
+    private static let waits: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(10)]
 
-    private let keptScreen: Bool
+    private let reachedBefore: Bool
     private var tries = 0
     private var firstFailure: ContinuousClock.Instant?
 
-    public init(keptScreen: Bool) {
-        self.keptScreen = keptScreen
+    public init(reachedBefore: Bool) {
+        self.reachedBefore = reachedBefore
     }
 
     public mutating func next(after failure: ConnectFailure, at now: ContinuousClock.Instant) -> Next {
@@ -28,13 +28,12 @@ public struct QuietRetry: Equatable, Sendable {
         case .hostKeyChanged, .refused: return .leave
         case .unreachable, .closed: break
         }
-        guard keptScreen else { return .leave }
+        guard reachedBefore else { return .leave }
         let first = firstFailure ?? now
         firstFailure = first
-        guard now - first < Self.window else { return .say }
         let wait = Self.waits[min(tries, Self.waits.count - 1)]
         tries += 1
-        return .retry(after: wait)
+        return .retry(after: wait, says: now - first >= Self.window)
     }
 }
 

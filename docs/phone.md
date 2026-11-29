@@ -234,9 +234,14 @@ Nothing connects to a host from the background.
 - **A tap goes back:** when that host's console is open behind the island,
   a tap brings it back and jumps to the session the island shows. The screen
   stays while the app connects again, with a thin line that breathes over
-  the top, and keys you type then go once it is back. If the host stays out
-  of reach for 20 s, the screen says `Can't reach <host>.` with `Try again`.
-  Face ID asks again only after 5 minutes away.
+  the top, and keys you type then go once it is back. The app keeps trying
+  for as long as it is open, 1, 2, 4, 8 s apart and then every 10 s; a
+  connection that drops comes back the same way. With no screen yet, the
+  match strikes for each try. After 20 s the screen says
+  `Can't reach <host> yet. Trying again.`, and the cover adds
+  `Change address`. Only a changed host key, a refused key or a host never
+  reached opens the Reach screen. Face ID asks again only after 5 minutes
+  away.
 - **The setting:** the `Live Activity` row on home (real hosts only). The
   `show` line under it picks `sessions`, `usage` or `auto` with one tap.
   `Follow` is the one host that has the island (the host opened last). `Show`

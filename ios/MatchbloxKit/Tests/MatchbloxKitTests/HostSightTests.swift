@@ -48,4 +48,14 @@ final class HostSightTests: XCTestCase {
             XCTFail("expected lastSeen, got \(status)")
         }
     }
+
+    func testReachedOnlyAfterAMarkSeenAndAFailureDoesNotUndoIt() {
+        var sight = HostSight(defaults: defaults)
+        XCTAssertFalse(sight.reached(fp))
+        sight.markFailed(fp, at: Date(timeIntervalSince1970: 1_000))
+        XCTAssertFalse(sight.reached(fp))
+        sight.markSeen(fp, at: Date(timeIntervalSince1970: 2_000))
+        sight.markFailed(fp, at: Date(timeIntervalSince1970: 3_000))
+        XCTAssertTrue(sight.reached(fp))
+    }
 }

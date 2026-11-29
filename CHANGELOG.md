@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pocket keeps trying.** A host it reached before is tried again for as
+  long as Pocket is open, and a dropped connection comes back with no tap.
+  The match strikes for each try. Only a changed or refused key, or a host
+  never reached, asks you.
+
 ## [0.70.0] - 2026-11-28
 
 ### Added
