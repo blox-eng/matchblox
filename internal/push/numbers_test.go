@@ -160,3 +160,40 @@ func TestANumbersFileThatDoesNotParseIsAnError(t *testing.T) {
 func writeFile(dir, s string) error {
 	return os.WriteFile(filepath.Join(dir, "numbers.json"), []byte(s), 0o600)
 }
+
+// TestNumbersMovedAsideComeBack: builds before #552 moved numbers.json aside
+// and push numbered from 1 again. Each number given before still counts.
+func TestNumbersMovedAsideComeBack(t *testing.T) {
+	dir := t.TempDir()
+	put := func(name, s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("numbers.json", `{"next_session":5,"next_account":2,"sessions":{"s9":4},"accounts":{"a\u0000x":1}}`)
+	put("numbers.json.bad-20261126T213030", `{"next_session":159,"next_account":3,"sessions":{"s1":158,"s9":7},"accounts":{"a\u0000y":2}}`)
+	put("numbers.json.bad-20261127T130004", `[{"session_id":"z","number":1}]`)
+	n := openNumbers(t, dir)
+	if got := n.Session("s1"); got != 158 {
+		t.Fatalf("s1 = %d, want 158 from the moved file", got)
+	}
+	if got := n.Session("s9"); got != 4 {
+		t.Fatalf("s9 = %d, want 4: the current file wins", got)
+	}
+	if got := n.Session("new"); got != 159 {
+		t.Fatalf("new = %d, want 159", got)
+	}
+	if got := n.Account("a", "z"); got != 3 {
+		t.Fatalf("new account = %d, want 3", got)
+	}
+	if again := openNumbers(t, dir); again.Session("new") != 159 || again.Session("later") != 160 {
+		t.Fatal("the recovered numbers were not kept")
+	}
+	if bad, _ := filepath.Glob(filepath.Join(dir, "numbers.json.bad-2026112[6]*")); len(bad) != 0 {
+		t.Fatalf("a recovered file is still waiting: %v", bad)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json.bad-20261127T130004")); err != nil {
+		t.Fatalf("a file of the other store was touched: %v", err)
+	}
+}

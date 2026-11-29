@@ -958,6 +958,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	} else {
 		fmt.Fprintln(os.Stderr, "matchblox: parking is off:", err)
 	}
+	// Before wirePush: Open moves an old build's numbers out of push's file.
 	if n, err := numbers.Open(filepath.Dir(s.StatePath)); err == nil {
 		s.Numbers = n
 	} else {
