@@ -223,3 +223,27 @@ func TestAPhoneRejectsAPlanWithEsc(t *testing.T) {
 		t.Fatalf("Esc on a permission: %+v, ran %q", res, *ran)
 	}
 }
+
+// TestAPhoneHelloRunsNoOtherAct: any local process can say hello as the
+// phone. Outside every pane, that hello answers a menu by ticket and does
+// nothing else: it types no message and no answer, which a command from
+// there may not either.
+func TestAPhoneHelloRunsNoOtherAct(t *testing.T) {
+	for _, a := range []proto.Act{
+		{RecID: "message:%3", Confirm: "y", Text: "rm -rf build/"},
+		{RecID: "answer:%3", Confirm: "y", Text: "yes"},
+	} {
+		x := flintAuth()
+		x.Busy, x.Status, x.Agent = false, "idle", "claude"
+		s, ran := holdsTest(t, x)
+		s.PeerPane = func(int) string { return "" }
+		s.TTYPane = func(int) (string, bool) { return "", false } // detached: no pane, no terminal
+		a.PID, a.Start = x.PID, x.Start
+		if res := actOver(t, s, 555, proto.ClientCLI, a); res.Err == "" || len(*ran) != 0 {
+			t.Fatalf("%s from a command: %+v, ran %q", a.RecID, res, *ran)
+		}
+		if res := phoneOver(t, s, 555, phone, a); res.Err == "" || len(*ran) != 0 {
+			t.Errorf("%s: %+v, ran %q", a.RecID, res, *ran)
+		}
+	}
+}

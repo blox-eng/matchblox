@@ -1246,6 +1246,10 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown = true
 		}
+		if h.Client == proto.ClientPhone && (!strings.HasPrefix(a.RecID, proto.ChoosePrefix) || a.Ticket == "") {
+			_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneAnswersOnly})
+			continue
+		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {
 			res := s.watchAct(cl, h.Client, a, pane)
 			res.ActID = env.ID
