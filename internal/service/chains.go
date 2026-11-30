@@ -533,33 +533,47 @@ func (s *Service) sampleMissedLocked() bool {
 
 // chainsLocked is the store, read from ChainsPath at first use. A file that
 // does not read stays where it is and is named on the doc; the chains live
-// in memory. Callers hold mu.
+// in memory until the file reads again. Callers hold mu.
 func (s *Service) chainsLocked() *chains.Store {
-	if s.Chains == nil {
-		var err error
-		if s.Chains, err = loadChains(s.ChainsPath); err != nil {
-			s.StoreOff("chains", err)
-		}
+	if s.Chains == nil || s.storeIsOff("chains") {
+		s.readChainsLocked()
 	}
 	return s.Chains
 }
 
-func loadChains(path string) (*chains.Store, error) {
-	if path == "" {
-		return &chains.Store{}, nil
+// readChainsLocked reads ChainsPath, and takes its store only when it reads.
+// It tells if it did. Callers hold mu.
+func (s *Service) readChainsLocked() bool {
+	if s.ChainsPath == "" {
+		s.Chains = &chains.Store{}
+		return true
 	}
-	st, err := chains.Load(path)
+	st, err := chains.Load(s.ChainsPath)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "matchblox: chains.json did not read, so chains start empty:", err)
+		if s.Chains == nil {
+			fmt.Fprintln(os.Stderr, "matchblox: chains.json did not read, so chains start empty:", err)
+			s.Chains = st
+		}
+		s.StoreOff("chains", err)
+		return false
 	}
-	return st, err
+	s.Chains = st
+	s.StoreOff("chains", nil)
+	return true
 }
 
+// saveChainsLocked never writes a store that is off: the file it would
+// replace may read again by now.
 func (s *Service) saveChainsLocked() error {
 	if s.ChainsPath == "" {
 		return nil
 	}
-	return s.Chains.Save(s.ChainsPath)
+	if s.storeIsOff("chains") {
+		if s.readChainsLocked() {
+			return errors.New("chains.json reads again and holds its own chains: run that once more")
+		}
+	}
+	return s.Chains.Save(s.ChainsPath) // off: an unchanged store skips, a changed one statefile refuses
 }
 
 // chainsView copies what the doc shows, so a later change to the store does

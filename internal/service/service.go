@@ -1258,14 +1258,25 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 }
 
 // StoreOff names a store that is off on the doc: its feature stays off, and
-// the service runs on.
+// the service runs on. A nil err clears the name.
 func (s *Service) StoreOff(name string, err error) {
 	s.offMu.Lock()
 	defer s.offMu.Unlock()
+	if err == nil {
+		delete(s.off, name)
+		return
+	}
 	if s.off == nil {
 		s.off = map[string]string{}
 	}
 	s.off[name] = name + ": " + err.Error()
+}
+
+func (s *Service) storeIsOff(name string) bool {
+	s.offMu.Lock()
+	defer s.offMu.Unlock()
+	_, ok := s.off[name]
+	return ok
 }
 
 func (s *Service) offLines() []string {

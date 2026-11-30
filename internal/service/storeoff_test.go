@@ -28,3 +28,14 @@ func TestStoreOffKeepsTheServiceRunning(t *testing.T) {
 		t.Fatal("no doc published")
 	}
 }
+
+func TestStoreOffWithNoErrorClearsItsLine(t *testing.T) {
+	s := newTest(t, time.Hour)
+	s.StoreOff("holds", &statefile.BrokenError{File: "holds.v2.json"})
+	s.StoreOff("chains", &statefile.BrokenError{File: "chains.json"})
+	s.StoreOff("chains", nil)
+	want := []string{"holds: holds.v2.json does not parse. Move it away, and matchblox starts it empty."}
+	if got := s.offLines(); !slices.Equal(got, want) {
+		t.Fatalf("off %q, want %q", got, want)
+	}
+}
