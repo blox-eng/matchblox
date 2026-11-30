@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **The desk keeps its rows and ways back.** The header and the bar stay
+  one row each when the window grows. `Ctrl+M` and prefix `m` from an
+  agent give the keys to the list, not the bar. From Machine, a tap on
+  `SESSIONS`, `esc` or `,` brings back the sessions, after a tap on ⚙ too.
+
 ## [0.71.0] - 2026-11-30
 
 ### Added
