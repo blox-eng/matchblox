@@ -142,8 +142,12 @@ const runsConsole = "#{==:#{pane_current_command}," + Home + "}"
 
 // isConsolePane is runsConsole, or the pane the window names as its console
 // (@matchblox_console): an agent beside the list runs a nested tmux, so the
-// console is found by that option when the agent pane has the keys.
-const isConsolePane = "#{||:" + runsConsole + ",#{==:#{pane_id},#{" + sample.ConsoleOption + "}}}"
+// console is found by that option when the agent pane has the keys. The
+// desk's header and bar run matchblox as frames: they are not the console.
+const isConsolePane = "#{||:#{&&:" + runsConsole + "," + notFramePane + "},#{==:#{pane_id},#{" + sample.ConsoleOption + "}}}"
+
+// notFramePane is true on any pane but the desk's header and bar.
+const notFramePane = "#{&&:#{!=:#{pane_id},#{" + sample.HeaderOption + "}},#{!=:#{pane_id},#{" + sample.BarOption + "}}}"
 
 // goHome is the way back, as the words of a tmux if-shell: on a console's pane
 // the key goes on to that console, whole, so the console reads it itself; a

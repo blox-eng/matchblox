@@ -214,6 +214,40 @@ func TestTheWayBackFromAShellPane(t *testing.T) {
 	}
 }
 
+// TestTheWayBackFromTheDeskAgentGoesToTheList: in the desk, the header and
+// the bar run matchblox too, as frames. Prefix m and the home key from the
+// agent beside the list give the keys to the list, never to a frame.
+func TestTheWayBackFromTheDeskAgentGoesToTheList(t *testing.T) {
+	for name, press := range map[string]func(*testing.T, *os.File){"prefix m": pressPrefixM, "the home key": pressHomeKey} {
+		t.Run(name, func(t *testing.T) {
+			sock, tmux, _ := consolePane(t)
+			list := tmux("display-message", "-p", "-t", "="+Home+":", "#{pane_id}")
+			frame := t.TempDir() + "/" + Home
+			if err := os.Symlink("/bin/sleep", frame); err != nil {
+				t.Fatal(err)
+			}
+			header := tmux("split-window", "-v", "-b", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
+			bar := tmux("split-window", "-v", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
+			agent := tmux("split-window", "-h", "-t", list, "-P", "-F", "#{pane_id}", "sleep", "100")
+			for k, v := range map[string]string{"@matchblox_console": list, "@matchblox_beside": agent, "@matchblox_header": header, "@matchblox_bar": bar} {
+				tmux("set-option", "-w", "-t", list, k, v)
+			}
+			waitFor(t, func() bool {
+				return tmux("display-message", "-p", "-t", bar, "#{pane_current_command}") == Home
+			})
+			tmux(HomeKeyArgv()[1:]...)
+			term := attach(t, sock, Home)
+			waitFor(t, func() bool { return tmux("list-clients", "-F", "#{client_session}") == Home })
+			time.Sleep(100 * time.Millisecond)
+			press(t, term)
+			time.Sleep(300 * time.Millisecond)
+			if got := tmux("display-message", "-p", "-t", "="+Home+":", "#{pane_id}"); got != list {
+				t.Errorf("the keys went to %s, want the list %s (header %s, bar %s, agent %s)", got, list, header, bar, agent)
+			}
+		})
+	}
+}
+
 // TestPrefixMGivesTheKeysBackAtHome presses prefix m in a real client in the
 // console's session: the console reads the home key, whole and alone, so its
 // chat gives the keys back. tmux's own m, which marks a pane, is gone.
