@@ -306,6 +306,9 @@ type Service struct {
 	ways waysCache
 	// works are the work folders of the task records, filled by workLoop.
 	works workCache
+	// records are the task record checks published at each session's last
+	// rest, by session id: a /clear starts afresh.
+	records map[string]recordSeen
 	// fam are the stokers: the host, then one for each chain that has one.
 	fam stokerFamily
 	// sentAt is when a command or a compact last went to a pane, by pane:

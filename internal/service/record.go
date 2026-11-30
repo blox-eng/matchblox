@@ -80,3 +80,9 @@ func checkRecord(text string) (flag, fix string) {
 	}
 	return "", ""
 }
+
+// recordSeen is a session's task record as checked at its last rest.
+type recordSeen struct {
+	sum  [32]byte
+	flag string
+}

@@ -70,8 +70,11 @@ type Session struct {
 	// once it has checked the record; until then Work is "" and Cwd stands.
 	Work        string `json:"work,omitempty"`
 	WorkRefused string `json:"work_refused,omitempty"`
-	Busy        bool   `json:"busy"`
-	Status      string `json:"status"` // as the agent reports it: busy, idle, ...
+	// Record is what the match's Form 2 task record misses, as the service
+	// checked it at the agent's last rest: "record: no Next step".
+	Record string `json:"record,omitempty"`
+	Busy   bool   `json:"busy"`
+	Status string `json:"status"` // as the agent reports it: busy, idle, ...
 	// Reported: Status is the agent's own report (Claude Code's session
 	// file, the OpenCode plugin's), not a guess from its pane. WaitingFor is
 	// why a waiting agent waits, in its words: "permission prompt", "input
