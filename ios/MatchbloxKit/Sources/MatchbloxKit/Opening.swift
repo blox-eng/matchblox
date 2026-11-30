@@ -83,6 +83,13 @@ public enum Opening {
         "matchblox console on \(host) stops at once. Run matchblox console on the host to see why, then tap Try again."
     }
 
+    /// How long an opened console may draw nothing before Pocket says so.
+    public static let firstDrawWait = Duration.seconds(15)
+
+    public static func silentMessage(host: String) -> String {
+        "matchblox console on \(host) opened but shows nothing. Tap Try again."
+    }
+
     public static func endedMessage(host: String) -> String {
         "matchblox console on \(host) ended."
     }

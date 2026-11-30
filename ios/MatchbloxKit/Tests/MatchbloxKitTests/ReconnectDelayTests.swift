@@ -37,6 +37,15 @@ final class ReconnectDelayTests: XCTestCase {
         )
     }
 
+    /// A console that opens and draws nothing left a blank screen with no way out but the host.
+    func testSilentMessageNamesTheFix() {
+        XCTAssertEqual(
+            Opening.silentMessage(host: "ws-1"),
+            "matchblox console on ws-1 opened but shows nothing. Tap Try again."
+        )
+        XCTAssertEqual(Opening.firstDrawWait, .seconds(15))
+    }
+
     func testEndedMessage() {
         XCTAssertEqual(Opening.endedMessage(host: "ws-1"), "matchblox console on ws-1 ended.")
     }

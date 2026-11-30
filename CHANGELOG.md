@@ -11,6 +11,9 @@ All notable changes to matchblox are in this file. The format follows
 - **Pocket opens the session you tap.** A session past the ninth, with
   no number, opened the console's list instead, and a numbered one could
   open another session. Update matchblox on the computer and Pocket.
+- **A silent console offers Try again.** A console that opened and drew
+  nothing left Pocket on a blank screen. After 15 s it now says so, with
+  Try again.
 - **The demo leaves once you pair.** Pocket offered the demo beside a real
   computer and listed it as a machine. Only a phone with no computer offers
   it now.

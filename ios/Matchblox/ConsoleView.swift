@@ -678,6 +678,8 @@ final class ConsoleConnection {
         case failed(ConnectFailure)
         /// `exited`: the host sent an exit status. With none, the network dropped the session.
         case ended(sawOutput: Bool, exited: Bool)
+        /// The session opened and the console drew nothing within `Opening.firstDrawWait`.
+        case silent
     }
 
     private struct UnlockFailed: Error {
@@ -685,6 +687,8 @@ final class ConsoleConnection {
     }
 
     private(set) var phase = Phase.connecting
+    /// The session open now drew nothing in time: it was closed, so a blank screen never stays.
+    @ObservationIgnored private var silent = false
     /// When this connect began: the match on the cover strikes once for each one.
     private(set) var strike = Date()
     /// The tries ran past `QuietRetry.window`: the console says it is still trying.
@@ -909,6 +913,10 @@ final class ConsoleConnection {
             case .failed(let failed):
                 consoleLog.error("connect failed: \(String(describing: failed), privacy: .public)")
                 failure = failed
+            case .silent:
+                consoleLog.error("console drew nothing")
+                phase = .failed(Opening.silentMessage(host: host.label), scanAgain: false)
+                return
             case .ended(sawOutput: _, exited: false):
                 consoleLog.error("session dropped with no exit status")
                 // The session opened, so the address is right. One that lasted starts its tries
@@ -1018,6 +1026,7 @@ final class ConsoleConnection {
         }
         guard !Task.isCancelled else { return .ended(sawOutput: false, exited: false) }
         let sawOutput = await serve(session, output: output, openedAt: size)
+        if silent { return .silent }
         return .ended(sawOutput: sawOutput, exited: await session.exitStatus != nil)
     }
 
@@ -1047,14 +1056,18 @@ final class ConsoleConnection {
             terminal?.getTerminal().resetToInitialState()
             terminal?.forgetScrollBack()
         }
-        phase = .live
-        stillTrying = false
-        // The demo starts over each time it opens: it keeps no screen.
-        wasLive = !host.isDemo
         var sight = HostSight()
         sight.markSeen(host.fingerprint)
-        // Teach BOX once after the first console land (pair or demo) on the visible belt.
-        onBecameLive()
+        // The console is live once it draws: until then the cover says it connects. One that
+        // draws nothing in time is closed and says so, never a blank screen.
+        silent = false
+        let watch = Task { [weak self] in
+            try? await Task.sleep(for: Opening.firstDrawWait)
+            guard let self, !Task.isCancelled else { return }
+            self.silent = true
+            await source.close()
+        }
+        defer { watch.cancel() }
         let opened = openSession != nil
         openSession = nil
         let now = terminalSize
@@ -1075,6 +1088,15 @@ final class ConsoleConnection {
         onAgent(nil)
         onBoard("")
         for await chunk in output {
+            if !sawOutput {
+                watch.cancel()
+                phase = .live
+                stillTrying = false
+                // The demo starts over each time it opens: it keeps no screen.
+                wasLive = !host.isDemo
+                // Teach BOX once after the first console land (pair or demo) on the visible belt.
+                onBecameLive()
+            }
             sawOutput = true
             let (pass, raw, board) = signal.feed(ArraySlice(chunk))
             if !pass.isEmpty {
