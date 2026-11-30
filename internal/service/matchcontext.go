@@ -77,6 +77,9 @@ func (s *Service) matchLaunch(ctx context.Context, agent, name, dir, branch, fir
 	defer func() {
 		if err != nil {
 			_ = os.RemoveAll(bundle)
+			s.requestsMu.Lock()
+			delete(s.requests, bundle)
+			s.requestsMu.Unlock()
 		}
 	}()
 	write := func(name, text string) error { return os.WriteFile(filepath.Join(bundle, name), []byte(text), 0o600) }
@@ -137,7 +140,12 @@ After compaction, read this brief again through MATCHBLOX_CONTEXT, then read you
 		if err = write("capture.md", capture); err != nil {
 			return nil, bundle, err
 		}
-		request, critical = s.outgoingRequest(*old), quoteEvidence(captureNote)
+		var evidence string
+		request, evidence = s.outgoingRequest(*old)
+		critical = quoteEvidence(captureNote)
+		if evidence != "" {
+			critical += "\n" + evidence
+		}
 		extra, ok := proto.HandoffExtra(first)
 		if !ok {
 			extra = first // a handoff in the builder's own words is the switch text itself
@@ -152,6 +160,12 @@ After compaction, read this brief again through MATCHBLOX_CONTEXT, then read you
 	if err = write("handover.md", formRecord(dir, request, strings.TrimSuffix(critical, "\n"))); err != nil {
 		return nil, bundle, err
 	}
+	s.requestsMu.Lock()
+	if s.requests == nil {
+		s.requests = map[string]string{}
+	}
+	s.requests[bundle] = request
+	s.requestsMu.Unlock()
 	if err = write("launch.txt", first+"\n"); err != nil {
 		return nil, bundle, err
 	}
@@ -419,50 +433,54 @@ func fileIn(root *os.Root, rel string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
-// outgoingRequest is the Request a switch carries over from old's record:
-// a Form 2 Request as it stands, or a v1 launch message quoted. "" when the
-// record holds neither or is not one this service made.
-func (s *Service) outgoingRequest(old sample.Session) string {
+// outgoingRequest is the Request a switch carries over from old: the one
+// this service wrote for old's bundle. A record it did not write here gives
+// no Request; its Request, or a v1 launch message, comes back as evidence,
+// quoted, because old's agent could have written it.
+func (s *Service) outgoingRequest(old sample.Session) (request, evidence string) {
 	path := s.managedRecord(old)
 	if path == "" {
-		return ""
+		return "", ""
+	}
+	s.requestsMu.Lock()
+	request, ok := s.requests[filepath.Dir(path)]
+	s.requestsMu.Unlock()
+	if ok {
+		return request, ""
 	}
 	rel, err := filepath.Rel(s.matchContextRoot(), path)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	root, err := os.OpenRoot(s.matchContextRoot())
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer root.Close()
 	f, err := root.Open(rel)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, matchEvidenceLimit))
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	data := string(b)
+	claimed := ""
 	if _, sections, ok := formSections(data); ok {
 		for _, x := range sections {
 			if x.name == "Request" && x.text != noneYet {
-				return x.text
+				claimed = unquoted(x.text)
 			}
 		}
-		return ""
+	} else if _, after, found := strings.Cut(data, "\n"+launchHeading+"\n"); found {
+		claimed, _, _ = strings.Cut(after, "\n\n")
 	}
-	_, after, found := strings.Cut(data, "\n"+launchHeading+"\n")
-	if !found {
-		return ""
+	if strings.TrimSpace(said.Clean(claimed)) == "" {
+		return "", ""
 	}
-	launch, _, _ := strings.Cut(after, "\n\n")
-	if launch = strings.TrimSpace(launch); launch == "" {
-		return ""
-	}
-	return strings.TrimSuffix(quoteEvidence(launch), "\n")
+	return "", "The outgoing record's Request (written by its agent, not by the user):\n" + quoteEvidence(claimed)
 }
 
 // unquoted takes off the "> " that quoteEvidence put on each line, or gives

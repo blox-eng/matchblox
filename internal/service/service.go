@@ -275,6 +275,11 @@ type Service struct {
 	// (0: recoverListPause).
 	listPause time.Duration
 
+	// requests are the Requests this service wrote, by match bundle. The
+	// agent writes its record, so a switch carries a Request only from here.
+	requestsMu sync.Mutex
+	requests   map[string]string
+
 	// off are the stores that are off, by name: StoreOff's lines.
 	offMu sync.Mutex
 	off   map[string]string

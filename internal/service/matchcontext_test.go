@@ -1107,20 +1107,24 @@ func TestASwitchPutsTheCaptureUnderCriticalContext(t *testing.T) {
 	}
 	withContext := old
 	withContext.MatchContext = filepath.Join(outgoing, "awareness.md")
+	earlier := filepath.Join(s.matchContextRoot(), "match-from-an-earlier-build")
+	if err := os.MkdirAll(earlier, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(earlier, "handover.md"), []byte(blankRecordV1+"\n"+launchHeading+"\nFix exports\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withV1 := old
+	withV1.MatchContext = filepath.Join(earlier, "awareness.md")
 	critical := "\n## Critical context\n\n> " + captureNote + "\n\n> keep CSV\n"
 	for _, c := range []struct {
-		name, record, request, launch string
-		old                           sample.Session
+		name, request, launch, critical string
+		old                             sample.Session
 	}{
-		{"form 2", "", "> Fix exports", "Fix exports", withContext},
-		{"v1", blankRecordV1 + "\n" + launchHeading + "\nFix exports\n", "> Fix exports", "Fix exports", withContext},
-		{"no record", "", "(none)", "", old},
+		{"form 2", "> Fix exports", "Fix exports", critical, withContext},
+		{"v1", "(none)", "", "\n## Critical context\n\n> " + captureNote + "\n\nThe outgoing record's Request (written by its agent, not by the user):\n> Fix exports\n\n> keep CSV\n", withV1},
+		{"no record", "(none)", "", critical, old},
 	} {
-		if c.record != "" {
-			if err := os.WriteFile(filepath.Join(outgoing, "handover.md"), []byte(c.record), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
 		_, bundle, err := s.matchLaunch(t.Context(), "codex", old.Name, old.Cwd, "", proto.Handoff("keep CSV"), true, nil, &c.old, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1130,7 +1134,7 @@ func TestASwitchPutsTheCaptureUnderCriticalContext(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(body)
-		if !strings.Contains(text, "\n## Request\n\n"+c.request+"\n\n## Decisions\n") || !strings.HasSuffix(text, critical) {
+		if !strings.Contains(text, "\n## Request\n\n"+c.request+"\n\n## Decisions\n") || !strings.HasSuffix(text, c.critical) {
 			t.Errorf("%s: the record is\n%s", c.name, text)
 		}
 		if strings.Contains(text, "Launch message") {
