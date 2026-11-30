@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-11-30
+
 ### Added
 
 - **Approve a tool call from your phone.** A waiting row says what it
@@ -2289,7 +2291,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.2...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.72.0...HEAD
+[0.72.0]: https://github.com/blox-eng/matchblox/compare/v0.71.2...v0.72.0
 [0.71.2]: https://github.com/blox-eng/matchblox/compare/v0.71.1...v0.71.2
 [0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1
 [0.71.0]: https://github.com/blox-eng/matchblox/compare/v0.70.2...v0.71.0
