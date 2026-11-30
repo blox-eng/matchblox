@@ -24,6 +24,28 @@ final class OpeningTests: XCTestCase {
         XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .pocket), "Update Pocket for the native list of desk")
     }
 
+    /// A tap on a card opens that session by its id when the host reads ids: the numbers stop
+    /// at 9, and a card's number is not the island's. An older host gets the number, and a
+    /// session with neither opens the console on its list.
+    func testATappedSessionOpensByIDWhenTheHostReadsIDs() {
+        let numbered = PhoneSession(id: "0826bd707857", number: 3, pane: "%1", name: "api", host: "desk", word: "idle")
+        let past9 = PhoneSession(id: "1f2e3d4c5b6a", pane: "%12", name: "web", host: "desk", word: "idle")
+        XCTAssertEqual(Opening.target(of: numbered, opensByID: true), .id("0826bd707857"))
+        XCTAssertEqual(Opening.target(of: past9, opensByID: true), .id("1f2e3d4c5b6a"))
+        XCTAssertEqual(Opening.target(of: numbered, opensByID: false), .number(3))
+        XCTAssertNil(Opening.target(of: past9, opensByID: false))
+        let noID = PhoneSession(pane: "%2", name: "old", host: "desk", word: "idle")
+        XCTAssertNil(Opening.target(of: noID, opensByID: true))
+    }
+
+    /// The gate reads 12 lowercase hex digits as an id; anything else opens the plain console.
+    func testTheConsoleCommandOpensASessionByID() {
+        XCTAssertEqual(Opening.consoleCommand(host: host("desk"), open: .id("0826bd707857")), "matchblox console --open 0826bd707857")
+        for bad in ["0826BD707857", "0826bd70785", "0826bd707857 ; x", ""] {
+            XCTAssertEqual(Opening.consoleCommand(host: host("desk"), open: .id(bad)), "matchblox console", bad)
+        }
+    }
+
     func testConsoleOffersHostsForASingleHostToo() {
         // A single host used to have no way to be removed: the console offered
         // the Hosts screen (where a swipe removes one) only with two or more.

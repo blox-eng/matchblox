@@ -1,5 +1,6 @@
 [
   {
+    "opens_by_id": true,
     "host": "desk",
     "at": "2026-11-29T09:41:00Z",
     "sessions": [
@@ -150,6 +151,7 @@
     ]
   },
   {
+    "opens_by_id": true,
     "host": "build-box",
     "at": "2026-11-29T09:41:00Z",
     "sessions": [

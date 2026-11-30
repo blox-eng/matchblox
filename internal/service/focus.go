@@ -16,27 +16,30 @@ import (
 var focusFor = 10 * time.Second
 
 // focusPrefix starts the act that opens a session on the consoles: a tap on
-// the island or a buzz runs `matchblox console --open <n>` through the gate.
+// the island or a buzz runs `matchblox console --open <n>` through the gate,
+// a tap on a card `matchblox console --open <id>`.
 const focusPrefix = "focus:"
 
-// FocusAct is the act that focuses the session of island number n.
-func FocusAct(n int) string { return focusPrefix + strconv.Itoa(n) }
+// FocusAct is the act that focuses the session of target: an island number,
+// or a phone id (proto.PhoneID) for a session the numbers left out.
+func FocusAct(target string) string { return focusPrefix + target }
 
-// focus puts the session of the act's number in the doc, with its pane, the
+// focus puts the session of the act's number or phone id in the doc, with its pane, the
 // tmux client to move there (Act.Text, the phone's tty) and the console
 // that moves it (Act.Session, the phone's own), or
-// Gone when the number's session ended or the number was never given. It
+// Gone when its session ended or the number was never given. It
 // changes nothing else, and the stoker goes on resting.
 func (s *Service) focus(a proto.Act) proto.Result {
 	v := strings.TrimPrefix(a.RecID, focusPrefix)
+	byID := proto.IsPhoneID(v)
 	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 || strconv.Itoa(n) != v {
+	if !byID && (err != nil || n < 1 || strconv.Itoa(n) != v) {
 		return proto.Result{Err: "the session number does not read: " + v}
 	}
 	if _, ok := s.sessionAt(a.From); ok {
 		return proto.Result{Err: notTheBuilders}
 	}
-	if s.PushNumbers == nil {
+	if !byID && s.PushNumbers == nil {
 		// No numbers (push could not open numbers.json): nothing to resolve.
 		// Saying "That session ended." of a session that may well run would
 		// be wrong, so the consoles just open where they are.
@@ -49,11 +52,15 @@ func (s *Service) focus(a proto.Act) proto.Result {
 	if remote.ConsoleSession(a.Session) {
 		f.Console = a.Session
 	}
-	id, known := s.PushNumbers.SessionOf(n)
+	var id string
+	known := false
+	if !byID {
+		id, known = s.PushNumbers.SessionOf(n)
+	}
 	s.mu.Lock()
 	for _, x := range s.cur.Sessions {
-		if known && x.SessionID == id {
-			f.SessionID, f.Pane = id, x.Pane
+		if byID && proto.PhoneID(x) == v || known && x.SessionID == id {
+			f.SessionID, f.Pane = x.SessionID, x.Pane
 		}
 	}
 	f.Gone = f.SessionID == ""

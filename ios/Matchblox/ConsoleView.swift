@@ -32,7 +32,7 @@ struct ConsoleView: View {
 
     init(
         host: Host,
-        open: Int? = nil,
+        open: SessionTarget? = nil,
         jump: SessionJump? = nil,
         onFailure: @escaping (ConnectFailure) -> Void,
         onHosts: (() -> Void)?,
@@ -75,7 +75,7 @@ struct ConsoleView: View {
         .onAppear { connection.start() }
         .onDisappear { connection.stop() }
         .onChange(of: jump) { _, jump in
-            if let jump { connection.jump(to: jump.session) }
+            if let jump { connection.jump(to: .number(jump.session)) }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -726,7 +726,7 @@ final class ConsoleConnection {
     /// Cancelled with the console: nothing registers from the background.
     @ObservationIgnored private var registration: Task<Void, Never>?
     /// The session a tapped link opens; the console opens plainly once it has been live.
-    @ObservationIgnored private var openSession: Int?
+    @ObservationIgnored private var openSession: SessionTarget?
     private let host: Host
     private let onFailure: (ConnectFailure) -> Void
     #if DEBUG
@@ -744,7 +744,7 @@ final class ConsoleConnection {
         ProcessInfo.processInfo.arguments.contains("-demoSlowInvite") ? .seconds(20) : .seconds(2)
     }
 
-    init(host: Host, open: Int?, onFailure: @escaping (ConnectFailure) -> Void) {
+    init(host: Host, open: SessionTarget?, onFailure: @escaping (ConnectFailure) -> Void) {
         self.host = host
         self.openSession = open
         self.onFailure = onFailure
@@ -789,7 +789,7 @@ final class ConsoleConnection {
 
     /// A tap on the island for a session of this host: the console connects again on it, with
     /// its screen and its unlock. Away from the screen, `resumed()` connects on it.
-    func jump(to session: Int) {
+    func jump(to session: SessionTarget) {
         openSession = session
         guard !away else { return }
         cancel()

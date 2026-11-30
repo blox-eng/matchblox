@@ -140,7 +140,10 @@ func TestPhoneSessionFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"id"`, `"host"`, `"at"`, `"sessions"`, `"chains"`, `"meters"`, `"number"`, `"pane"`, `"name"`,
+	if !p.OpensByID {
+		t.Error("the phone state does not say the host opens a session by its id")
+	}
+	for _, key := range []string{`"opens_by_id"`, `"id"`, `"host"`, `"at"`, `"sessions"`, `"chains"`, `"meters"`, `"number"`, `"pane"`, `"name"`,
 		`"agent"`, `"repo"`, `"chain"`, `"word"`, `"busy"`, `"permits"`, `"ask"`, `"said"`, `"status_at"`, `"turn_end"`,
 		`"count"`, `"account"`, `"window"`, `"percent"`, `"resets"`} {
 		if !strings.Contains(string(b), key) {
@@ -333,7 +336,7 @@ func TestPhoneSessionsOutsideTmuxHaveDistinctIDs(t *testing.T) {
 	p := Phone(doc, "desk")
 	ids := map[string]bool{}
 	for i, s := range p.Sessions {
-		if s.ID == "" || strings.Contains(s.ID, fmt.Sprint(4100+i)) || strings.Contains(s.ID, fmt.Sprint(88000+i)) {
+		if !IsPhoneID(s.ID) || strings.Contains(s.ID, fmt.Sprint(4100+i)) || strings.Contains(s.ID, fmt.Sprint(88000+i)) {
 			t.Errorf("id %q is empty or shows the process", s.ID)
 		}
 		ids[s.ID] = true

@@ -1,10 +1,17 @@
 import Foundation
 
+/// The session a console opens on: an island number, from a link, or a session's id, from a
+/// tap on Needs you.
+public enum SessionTarget: Equatable, Sendable {
+    case number(Int)
+    case id(String)
+}
+
 public enum Route: Equatable, Sendable {
     case scan
     case demoScan
     case pair(PairDraft)
-    case console(Host, open: Int?)
+    case console(Host, open: SessionTarget?)
     /// The agents that need the owner, over every paired host.
     case needsYou
     case hosts
@@ -16,6 +23,19 @@ public enum Opening {
     /// No host opens home (pair or demo). Any paired host opens Needs you, over every host.
     public static func first(hosts: [Host]) -> Route {
         hosts.isEmpty ? .hosts : .needsYou
+    }
+
+    /// The session a tap on Needs you opens: by its id when the host reads ids, since numbers
+    /// stop at 9 and a card's number is not the island's; else by its number; else none, and the
+    /// console opens on its list.
+    public static func target(of session: PhoneSession, opensByID: Bool) -> SessionTarget? {
+        if opensByID, isSessionID(session.id) { return .id(session.id) }
+        return session.number.map(SessionTarget.number)
+    }
+
+    /// 12 lowercase hex digits: the form the host's gate reads as an id.
+    static func isSessionID(_ s: String) -> Bool {
+        s.utf8.count == 12 && s.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
     }
 
     /// A host whose matchblox speaks no phone mode opens its console, as before Needs you.

@@ -55,8 +55,10 @@ console stays one tap away.
 - If the computer refuses the answer, the sheet says why and keeps the
   mark. Tap again to send again.
 - Swipe the sheet down, or tap outside it, to close it.
-- `Open session ▸` opens the session's pane in the console. Opening a
-  session marks its finished turn as seen.
+- `Open session ▸` opens the session's pane in the console, also a
+  session with no ⌥N number. Opening a session marks its finished turn as
+  seen. A computer with an older matchblox opens only a numbered
+  session; any other opens its console on the list.
 
 ### Swipe, snooze and clear
 

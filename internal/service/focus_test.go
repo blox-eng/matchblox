@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -38,7 +39,7 @@ func focusOf(s *Service) *state.Focus {
 func TestTheFocusActNamesTheSession(t *testing.T) {
 	s, n, now := focusService(t)
 	num := n.Session("sess-a")
-	if res := s.act(context.Background(), proto.Act{RecID: FocusAct(num), Text: "/dev/ttys004", Session: "matchblox-2"}); res.Err != "" {
+	if res := s.act(context.Background(), proto.Act{RecID: FocusAct(strconv.Itoa(num)), Text: "/dev/ttys004", Session: "matchblox-2"}); res.Err != "" {
 		t.Fatal(res.Err)
 	}
 	if f := focusOf(s); f == nil || *f != (state.Focus{SessionID: "sess-a", Pane: "%1", Client: "/dev/ttys004", Console: "matchblox-2", At: *now}) {
@@ -46,13 +47,13 @@ func TestTheFocusActNamesTheSession(t *testing.T) {
 	}
 	// A name that is no console's session names none: the first console takes it.
 	*now = now.Add(time.Second)
-	s.act(context.Background(), proto.Act{RecID: FocusAct(num), Text: "/dev/ttys004", Session: "work;kill-server"})
+	s.act(context.Background(), proto.Act{RecID: FocusAct(strconv.Itoa(num)), Text: "/dev/ttys004", Session: "work;kill-server"})
 	if f := focusOf(s); f == nil || f.Console != "" {
 		t.Fatalf("focus = %+v", f)
 	}
 	// A client that is not a tty name moves no client.
 	*now = now.Add(time.Second)
-	s.act(context.Background(), proto.Act{RecID: FocusAct(num), Text: "/dev/tty;kill-server"})
+	s.act(context.Background(), proto.Act{RecID: FocusAct(strconv.Itoa(num)), Text: "/dev/tty;kill-server"})
 	if f := focusOf(s); f == nil || f.Client != "" || f.Pane != "%1" {
 		t.Fatalf("focus = %+v", f)
 	}
@@ -64,7 +65,7 @@ func TestTheFocusOfAnEndedSessionIsGone(t *testing.T) {
 	ended := n.Session("sess-old")
 	for _, num := range []int{ended, 99} {
 		*now = now.Add(time.Second)
-		if res := s.act(context.Background(), proto.Act{RecID: FocusAct(num)}); res.Err != "" {
+		if res := s.act(context.Background(), proto.Act{RecID: FocusAct(strconv.Itoa(num))}); res.Err != "" {
 			t.Fatal(res.Err)
 		}
 		f := focusOf(s)
@@ -79,7 +80,7 @@ func TestTheFocusOfAnEndedSessionIsGone(t *testing.T) {
 func TestTheFocusWithoutNumbersDoesNothing(t *testing.T) {
 	s, _, _ := focusService(t)
 	s.PushNumbers = nil
-	if res := s.act(context.Background(), proto.Act{RecID: FocusAct(1)}); res.Err != "" {
+	if res := s.act(context.Background(), proto.Act{RecID: FocusAct(strconv.Itoa(1))}); res.Err != "" {
 		t.Fatal(res.Err)
 	}
 	if f := focusOf(s); f != nil {
@@ -89,7 +90,7 @@ func TestTheFocusWithoutNumbersDoesNothing(t *testing.T) {
 
 func TestTheFocusActRefusesABadNumber(t *testing.T) {
 	s, _, _ := focusService(t)
-	for _, id := range []string{"focus:", "focus:x", "focus:0", "focus:-1", "focus:012", "focus:1 2"} {
+	for _, id := range []string{"focus:", "focus:x", "focus:0", "focus:-1", "focus:012", "focus:1 2", "focus:0123456789AB", "focus:0123456789a", "focus:0123456789abc"} {
 		if res := s.act(context.Background(), proto.Act{RecID: id}); res.Err == "" {
 			t.Errorf("%q: no error", id)
 		}
@@ -103,7 +104,7 @@ func TestTheFocusActRefusesABadNumber(t *testing.T) {
 // it does not move.
 func TestTheFocusEndsAfterAWhile(t *testing.T) {
 	s, n, now := focusService(t)
-	s.act(context.Background(), proto.Act{RecID: FocusAct(n.Session("sess-a"))})
+	s.act(context.Background(), proto.Act{RecID: FocusAct(strconv.Itoa(n.Session("sess-a")))})
 	*now = now.Add(focusFor - time.Second)
 	s.publish(sample.Snapshot{At: *now}, func(state.Doc) {})
 	if focusOf(s) == nil {
@@ -113,5 +114,28 @@ func TestTheFocusEndsAfterAWhile(t *testing.T) {
 	s.publish(sample.Snapshot{At: *now}, func(state.Doc) {})
 	if f := focusOf(s); f != nil {
 		t.Fatalf("focus = %+v after %v", f, focusFor+time.Second)
+	}
+}
+
+// A session past the numbers has none: a tap on its card names it by its
+// phone id, and the focus finds it without the numbers.
+func TestTheFocusFindsASessionByItsPhoneID(t *testing.T) {
+	s, _, now := focusService(t)
+	s.PushNumbers = nil
+	s.mu.Lock()
+	s.cur.Sessions = append(s.cur.Sessions, sample.Session{Pane: "%7", Name: "web", SessionID: "sess-b", PID: 42, Start: 9})
+	id := proto.PhoneID(s.cur.Sessions[1])
+	s.mu.Unlock()
+	if res := s.act(context.Background(), proto.Act{RecID: FocusAct(id), Text: "/dev/ttys004", Session: "matchblox-2"}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if f := focusOf(s); f == nil || *f != (state.Focus{SessionID: "sess-b", Pane: "%7", Client: "/dev/ttys004", Console: "matchblox-2", At: *now}) {
+		t.Fatalf("focus = %+v", f)
+	}
+	// An id no session has is gone.
+	*now = now.Add(time.Second)
+	s.act(context.Background(), proto.Act{RecID: FocusAct("0123456789ab")})
+	if f := focusOf(s); f == nil || !f.Gone || f.Pane != "" {
+		t.Fatalf("focus = %+v", f)
 	}
 }
