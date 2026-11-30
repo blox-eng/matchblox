@@ -209,6 +209,8 @@ func (m Model) lineKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 			break
 		}
 		return m.answerFromChat(k.Text)
+	case ok && text == "" && bkey.Matches(k, m.keys.board.Approve, m.keys.board.Reject) && m.answersByKey(s):
+		return m.answerKey(s, bkey.Matches(k, m.keys.board.Approve))
 	case printsText(k):
 		return m.linePaste(k.Text)
 	case bkey.Matches(k, mk.NextTab, mk.PrevTab):

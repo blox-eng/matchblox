@@ -14,6 +14,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/keycmd"
 	"github.com/blox-eng/matchblox/internal/logos"
+	"github.com/blox-eng/matchblox/internal/menu"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -995,7 +996,7 @@ func TestAChangedMenuSaysTheQuestionChanged(t *testing.T) {
 	m, _ := promptConsole(t, promptScreen)
 	s, _ := m.sideChosen()
 	m.screen.Gone = true
-	if cmd, why := m.sendAnswer(s, 1, map[int]string{1: "Yes"}); cmd != nil || why != proto.QuestionChanged {
+	if cmd, why := m.sendAnswer(s, menu.Pick{N: 1}, map[int]string{1: "Yes"}); cmd != nil || why != proto.QuestionChanged {
 		t.Fatalf("why %q", why)
 	}
 	if got := sent(m); len(got) != 0 {

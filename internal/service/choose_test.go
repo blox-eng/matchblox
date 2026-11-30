@@ -1,6 +1,7 @@
 package service
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -33,7 +34,7 @@ func chooseAct(pane, text string) proto.Act {
 func chooseTest(t *testing.T, screen string) (*Service, *[][]string) {
 	t.Helper()
 	x := flintAuth()
-	x.Permits, x.Busy, x.Status = true, false, "waiting"
+	x.Permits, x.Busy, x.Status, x.Agent = true, false, "waiting", "claude"
 	s, _ := holdsTest(t, x)
 	was := chooseSettle
 	chooseSettle = 50 * time.Millisecond // a screen that never redraws holds the pane this long
@@ -201,5 +202,60 @@ func TestASecondChooseWaitsForTheRedraw(t *testing.T) {
 	defer mu.Unlock()
 	if res.Err != proto.QuestionChanged || len(ran) != 1 {
 		t.Fatalf("the second: %+v, ran %q", res, ran)
+	}
+}
+
+func planScreen(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../testdata/menus/claude-plan-2.1.332.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// escOf is a choose: act's text that rejects with Esc the menu on screen.
+func escOf(screen string) string { return "Escape\x00\x00" + menu.Sign(screen) }
+
+func TestChooseSendsEscToAPlan(t *testing.T) {
+	plan := planScreen(t)
+	s, ran := chooseTest(t, plan)
+	if res := s.act(t.Context(), chooseAct("%3", escOf(plan))); res.Err != "" || len(res.Ran) != 1 {
+		t.Fatalf("%+v", res)
+	}
+	if want := []string{"tmux", "send-keys", "-t", "%3", "Escape"}; len(*ran) != 1 || !slices.Equal((*ran)[0], want) {
+		t.Fatalf("ran %q, want %q", *ran, want)
+	}
+}
+
+func TestChooseSendsNoEscToAPermission(t *testing.T) {
+	s, ran := chooseTest(t, chooseScreen)
+	if res := s.act(t.Context(), chooseAct("%3", escOf(chooseScreen))); res.Err == "" || len(*ran) != 0 {
+		t.Fatalf("%+v, ran %q", res, *ran)
+	}
+}
+
+func TestChooseSendsNoEscToAChangedPlan(t *testing.T) {
+	plan := planScreen(t)
+	s, ran := chooseTest(t, strings.ReplaceAll(plan, "hello.txt", "rm.txt"))
+	if res := s.act(t.Context(), chooseAct("%3", escOf(plan))); res.Err != proto.QuestionChanged || len(*ran) != 0 {
+		t.Fatalf("%+v, ran %q", res, *ran)
+	}
+}
+
+func TestChooseEscNeedsTheConsoleAndConfirm(t *testing.T) {
+	plan := planScreen(t)
+	s, ran := chooseTest(t, plan)
+	a := chooseAct("%3", escOf(plan))
+	a.Console = false
+	b := chooseAct("%3", escOf(plan))
+	b.Confirm = ""
+	for _, act := range []proto.Act{a, b, chooseAct("%3", "Escape\x00Yes\x00"+menu.Sign(plan)), chooseAct("%3", "Escape\x00\x00")} {
+		if res := s.act(t.Context(), act); res.Err == "" {
+			t.Errorf("%+v: %+v", act, res)
+		}
+	}
+	if len(*ran) != 0 {
+		t.Fatalf("ran %q", *ran)
 	}
 }
