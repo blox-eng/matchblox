@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.71.2] - 2026-11-30
+
 ### Changed
 
 - **The landing lights the idea again.** The headline, the page title and
@@ -2263,7 +2265,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.2...HEAD
+[0.71.2]: https://github.com/blox-eng/matchblox/compare/v0.71.1...v0.71.2
 [0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1
 [0.71.0]: https://github.com/blox-eng/matchblox/compare/v0.70.2...v0.71.0
 [0.70.2]: https://github.com/blox-eng/matchblox/compare/v0.70.1...v0.70.2
