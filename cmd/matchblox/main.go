@@ -68,6 +68,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/statefile"
 	"github.com/blox-eng/matchblox/internal/stoker"
 	"github.com/blox-eng/matchblox/internal/transport"
 	selfupdate "github.com/blox-eng/matchblox/internal/update"
@@ -78,7 +79,10 @@ import (
 // gave it: the module version from go install, the commit in a checkout.
 var version = "dev"
 
-func init() { version = buildVersion(version, debug.ReadBuildInfo) }
+func init() {
+	version = buildVersion(version, debug.ReadBuildInfo)
+	statefile.Build = strings.TrimPrefix(version, "v")
+}
 
 func buildVersion(stamp string, read func() (*debug.BuildInfo, bool)) string {
 	if stamp != "dev" {
