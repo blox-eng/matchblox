@@ -212,15 +212,12 @@ func TestReadBackIsFinalAndShowsAfterAnAck(t *testing.T) {
 	}
 }
 
-// A broken file never turns the stoker off: a bad stoker.json is moved
-// aside, and a bad or huge line of stoker.jsonl is skipped.
-func TestABrokenStoreStillOpens(t *testing.T) {
+// A bad or huge line of stoker.jsonl is skipped: it never turns the
+// stoker off.
+func TestABrokenLogStillOpens(t *testing.T) {
 	dir := t.TempDir()
 	good, _ := json.Marshal(Entry{ID: "a", At: time.Now(), Result: Sent})
 	huge := `{"id":"h","resume":"` + strings.Repeat("x", 2<<20) + `"}`
-	if err := os.WriteFile(filepath.Join(dir, "stoker.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(dir, "stoker.jsonl"), []byte("garbage\n"+huge+"\n"+string(good)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -230,9 +227,6 @@ func TestABrokenStoreStillOpens(t *testing.T) {
 	}
 	if es := s.Entries(); len(es) != 1 || es[0].ID != "a" {
 		t.Fatalf("entries %+v", es)
-	}
-	if bad, _ := filepath.Glob(filepath.Join(dir, "stoker.json.bad-*")); len(bad) != 1 {
-		t.Fatalf("the bad file was not kept aside: %v", bad)
 	}
 	if err := s.Set(on()); err != nil {
 		t.Fatal(err)

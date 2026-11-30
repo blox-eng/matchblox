@@ -961,6 +961,7 @@ func (s *Service) shipsLoop(ctx context.Context) {
 		sessions, git := append([]sample.Session(nil), s.cur.Sessions...), s.cur.Git
 		s.mu.Unlock()
 		r := s.Ships(ctx, sessions, git)
+		s.StoreOff("ships", r.Off)
 		s.mu.Lock()
 		s.cur.Ships = &r
 		s.setReasons()

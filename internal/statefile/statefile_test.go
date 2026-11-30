@@ -340,3 +340,29 @@ func TestAMissingFileIsNotExist(t *testing.T) {
 		t.Errorf("Read = %v, want fs.ErrNotExist", err)
 	}
 }
+
+func TestPeekNeverWrites(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "x.json", `{"a":1}`)
+	f := File{Dir: dir, Name: "x.json", Format: 2}
+	var v doc
+	if err := f.Peek(&v); err != nil || v.A != 1 {
+		t.Fatalf("Peek: %+v, %v", v, err)
+	}
+	if got := names(t, dir); len(got) != 1 || get(t, dir, "x.json") != `{"a":1}` {
+		t.Fatalf("Peek wrote: %v", got)
+	}
+	put(t, dir, "x.json", `{"format":3,"written_by":"0.72.0","a":2}`)
+	var newer *NewerError
+	if err := f.Peek(&v); !errors.As(err, &newer) {
+		t.Fatalf("a newer file: %v", err)
+	}
+	put(t, dir, "x.json", `{nope`)
+	var broken *BrokenError
+	if err := f.Peek(&v); !errors.As(err, &broken) {
+		t.Fatalf("a broken file: %v", err)
+	}
+	if err := (File{Dir: dir, Name: "y.json", Format: 2}).Peek(&v); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a missing file: %v", err)
+	}
+}

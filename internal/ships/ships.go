@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 // Report is every ship to show, the ones in flight first.
@@ -33,6 +35,9 @@ type Report struct {
 	// Errors are the repositories whose last poll failed, and why. Their
 	// ships keep the state read before.
 	Errors []string `json:"errors,omitempty"`
+	// Off says why ships.json does not read: the tracker runs in memory and
+	// never writes over it.
+	Off error `json:"-"`
 }
 
 // Ship is a pull request a session drives.
@@ -134,6 +139,7 @@ type Tracker struct {
 	backoff    map[string]backoff // repository -> when a failing one is asked again
 	tried      map[string]bool    // PRs asked for at least once since start
 	dirty      bool
+	off        error // why ships.json did not read: read again before each scan
 }
 
 // remote is a directory's repository: "" when it is not on GitHub. A read
@@ -208,20 +214,55 @@ type store struct {
 	Paused      time.Time              `json:"paused,omitzero"`
 }
 
-func (t *Tracker) path() string { return filepath.Join(t.Dir, "ships.json") }
+func (t *Tracker) file() statefile.File {
+	return statefile.File{
+		Dir: t.Dir, Name: "ships.json", Format: 2,
+		Steps: map[int]func([]byte) ([]byte, error){1: func(b []byte) ([]byte, error) { return b, nil }},
+	}
+}
 
 func (t *Tracker) load() {
 	t.st = &store{}
-	if t.Dir != "" {
-		if b, err := os.ReadFile(t.path()); err == nil {
-			_ = json.Unmarshal(b, t.st) // a broken file starts over: transcripts are read again
-		}
+	if st, err := t.read(); err == nil {
+		t.st = st
+	} else {
+		t.off = err // transcripts are read again
 	}
+	t.tidy()
+	t.repos, t.pushPolled = map[string]remote{}, map[string]time.Time{}
+	t.failed, t.tried, t.backoff = map[string]string{}, map[string]bool{}, map[string]backoff{}
+}
+
+// reread takes ships.json once it reads again: a file repaired in place
+// wins over what the tracker held while it was off.
+func (t *Tracker) reread() {
+	st, err := t.read()
+	if err != nil {
+		t.off = err
+		return
+	}
+	t.st, t.off, t.dirty = st, nil, false
+	t.tidy()
+}
+
+// read reads ships.json: a missing file, or no Dir, is an empty store.
+func (t *Tracker) read() (*store, error) {
+	st := &store{}
+	if t.Dir == "" {
+		return st, nil
+	}
+	if err := t.file().Read(st); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return st, nil
+}
+
+// tidy fills the maps and lowers the keys: GitHub names a repository in
+// any case. A file from before keeps one PR per key, the stronger claim.
+func (t *Tracker) tidy() {
 	if t.st.Transcripts == nil {
 		t.st.Transcripts = map[string]*transcript{}
 	}
-	// Keys are lower case: GitHub names a repository in any case. A file
-	// from before keeps one PR per key, the stronger claim.
 	prs := map[string]*pr{}
 	for _, p := range t.st.PRs {
 		p.Repo = strings.ToLower(p.Repo)
@@ -234,37 +275,14 @@ func (t *Tracker) load() {
 	for i := range t.st.Pushes {
 		t.st.Pushes[i].Repo = strings.ToLower(t.st.Pushes[i].Repo)
 	}
-	t.repos, t.pushPolled = map[string]remote{}, map[string]time.Time{}
-	t.failed, t.tried, t.backoff = map[string]string{}, map[string]bool{}, map[string]backoff{}
 }
 
-// save replaces ships.json atomically.
+// save replaces ships.json atomically, unless it is off.
 func (t *Tracker) save() error {
-	if t.Dir == "" || !t.dirty {
+	if t.Dir == "" || !t.dirty || t.off != nil {
 		return nil
 	}
-	b, err := json.Marshal(t.st)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(t.Dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(t.Dir, ".ships-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), t.path()); err != nil {
-		os.Remove(tmp.Name())
+	if err := t.file().Write(t.st); err != nil {
 		return err
 	}
 	t.dirty = false
@@ -281,8 +299,11 @@ func (t *Tracker) now() time.Time {
 // Scan reads the new bytes of every live session's transcripts, reads
 // GitHub when a poll is due, and reports.
 func (t *Tracker) Scan(ctx context.Context, in Input) Report {
-	if t.st == nil {
+	switch {
+	case t.st == nil:
 		t.load()
+	case t.off != nil:
+		t.reread()
 	}
 	now := t.now()
 	t.resolve(ctx, now)
@@ -303,6 +324,7 @@ func (t *Tracker) Scan(ctx context.Context, in Input) Report {
 	t.own(ctx, in, now)
 	rep := t.report(now)
 	_ = t.save() // a full disk loses the offsets, not the ships on screen
+	rep.Off = t.off
 	return rep
 }
 

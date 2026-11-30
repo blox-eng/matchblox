@@ -79,6 +79,20 @@ func (f File) Read(v any) error {
 	return json.Unmarshal(b, v)
 }
 
+// Peek decodes the file into v as it is, and never writes: for a reader
+// beside the writer, where a migration could put back what the writer just
+// changed. It fits a file whose older bodies decode as the newest.
+func (f File) Peek(v any) error {
+	b, err := os.ReadFile(filepath.Join(f.Dir, f.Name))
+	if err != nil {
+		return err
+	}
+	if _, err := f.head(f.Name, b); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
 // Write stamps v with the format and this build, and writes it atomically.
 // It refuses when the file on disk is newer or does not parse.
 func (f File) Write(v any) error {
