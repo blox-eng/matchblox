@@ -113,3 +113,15 @@ func (s *Service) takeTicket(pane string, a proto.Act) bool {
 	}
 	return false
 }
+
+// MintAnswer is mintTicket for the session with id sessionID, as the push
+// sender knows a wait.
+func (s *Service) MintAnswer(sessionID, device string) (push.Answer, bool) {
+	s.mu.Lock()
+	x, ok := s.hookSessionLocked(sessionID)
+	s.mu.Unlock()
+	if !ok {
+		return push.Answer{}, false
+	}
+	return s.mintTicket(x.Pane, device)
+}

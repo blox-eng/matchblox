@@ -247,3 +247,19 @@ func TestAPhoneHelloRunsNoOtherAct(t *testing.T) {
 		}
 	}
 }
+
+// TestMintAnswerFindsTheSessionByID: the push sender knows a wait by its
+// session id; the ticket is for that session's pane and the device asked.
+func TestMintAnswerFindsTheSessionByID(t *testing.T) {
+	s, _ := chooseTest(t, chooseScreen)
+	ans, ok := s.MintAnswer("s1", phone)
+	if !ok || ans.Pane != "%3" || ans.PID != 9 || ans.Start != 3 || len(ans.Ticket) != 32 {
+		t.Fatalf("answer %+v, %v", ans, ok)
+	}
+	if _, ok := s.MintAnswer("nobody", phone); ok {
+		t.Fatal("a ticket for a session that does not exist")
+	}
+	if _, ok := s.MintAnswer("", phone); ok {
+		t.Fatal("a ticket for no session id")
+	}
+}

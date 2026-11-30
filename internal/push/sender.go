@@ -16,6 +16,8 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/queue"
+	"github.com/blox-eng/matchblox/internal/said"
+	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/statefile"
 )
@@ -30,6 +32,9 @@ const (
 	// restartAfter is when an activity is started again: 30 minutes before
 	// the 8 hours iOS keeps one.
 	restartAfter = 8*time.Hour - 30*time.Minute
+	// menuDraw is how long a buzz waits for the menu its permission hook
+	// fired before: a hook comes first, and an unread menu has no answer.
+	menuDraw = 5 * time.Second
 	// retryAfter is how long a start that failed for another reason than a
 	// dead token, or a channel update that failed, waits before the same is
 	// tried again.
@@ -52,6 +57,10 @@ type Sender struct {
 	HostLabel string
 	// Timeout is how long one send may take; zero is DefaultTimeout.
 	Timeout time.Duration
+	// Answers mints the answer to the menu that session waits at, for the
+	// paired device only; ok is false when it offers none. Nil: no buzz
+	// carries an answer.
+	Answers func(sessionID, device string) (Answer, bool)
 
 	relay  Relay
 	phones Phones
@@ -288,6 +297,8 @@ type buzzBody struct {
 
 // buzz sends one buzz when a session starts to wait or finishes its turn, at
 // most each 30 s; one held back by the 30 s goes with the next doc after it.
+// An approval's or a plan's buzz waits up to 5 s for its menu to draw, and
+// seals the answer to it for each phone that registered Answers.
 func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 	set := map[string]bool{}
 	var fresh *queue.Item
@@ -317,13 +328,25 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 	if num == 0 {
 		return // no number kept for it yet: the wait goes with a later doc
 	}
+	x := sessionOf(doc, fresh.SessionID)
+	if x.MenuUnread && now.Sub(fresh.Since) < menuDraw {
+		return // the next doc carries the drawn menu's answer
+	}
 	s.buzzAt, s.buzzSet = now, set
 	line := BuzzLine(s.HostLabel, *fresh, doc.Chains)
+	answerable := s.Answers != nil && waits(*fresh) && !x.MenuUnread &&
+		(x.Wait == said.Approval.String() || x.Wait == said.Plan.String())
 	for _, r := range regs {
 		if !r.Buzz || r.DeviceToken == "" {
 			continue
 		}
-		sealed, err := Seal(r.NotifyKey, []byte(line))
+		var answer *Answer
+		if answerable && r.Answers {
+			if a, ok := s.Answers(fresh.SessionID, r.Device); ok {
+				answer = &a
+			}
+		}
+		sealed, err := Seal(r.NotifyKey, sealedLine(line, answer))
 		if err != nil {
 			s.fail("notify key")
 			continue
@@ -334,6 +357,15 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 		pl, _ := json.Marshal(b)
 		_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
 	}
+}
+
+func sessionOf(doc state.Doc, id string) sample.Session {
+	for _, x := range doc.Sessions {
+		if x.SessionID == id {
+			return x
+		}
+	}
+	return sample.Session{}
 }
 
 // liveBody is the APNs liveactivity body. An update:

@@ -90,12 +90,14 @@ type Buzz struct {
 // RegisterRequest is what the phone sends a host to be pushed to. Grants maps
 // "<kind>:<target>" (device:<token>, start:<token>, channel:<id>) to the
 // grant the relay checks, as Sender.send looks it up; NotifyKey is the X25519
-// public key the buzz is sealed to.
+// public key the buzz is sealed to. Answers: the app can answer a menu from
+// the notification, so an approval's buzz seals the Answer with the line.
 type RegisterRequest struct {
 	DeviceToken string            `json:"device_token"`
 	Grants      map[string]string `json:"grants"`
 	NotifyKey   []byte            `json:"notify_key"`
 	Buzz        bool              `json:"buzz"`
+	Answers     bool              `json:"answers,omitempty"`
 	Island      *IslandReg        `json:"island,omitempty"`
 }
 
