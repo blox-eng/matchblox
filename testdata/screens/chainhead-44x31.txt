@@ -4,7 +4,7 @@
  NEEDS YOU · 1  −
  ≋ hearth                   step 1 of 3 · 3
 ▌  ├ ╿ kindle-web                       1m ✻
-   │   Do you want to proceed?
+   │   waits: approval · Bash · Do you want…
    ├ ✦ hearth-api                          ✻
    └ ✓ ember-billing                    3m ✻
        said The invoice export is done and …

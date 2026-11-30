@@ -5,12 +5,12 @@
 ▌  ╿ spark-search         #4548 ci 31m ✻│
      CI failed · lint, twice            │
    ╿ kindle-web         #4556 green 9m ✻│
-     #4556 waits for your merge         │
+     waits: approval · Bash · #4556 wai…│
    ╿ hearth-api                     4m ✻│
-     The plan changes 2 records and rem…│
+     waits: approval · The plan changes…│
  ≋ login                step 1 of 3 · 3 │
    ├ ╿ flint-auth                   2m ✻│
-   │   Which way do we fix the login?   │
+   │   waits: question · Which way do w…│
    ├ ✦ flint-ui                        ✻│
    └ ✓ flint-api          #4560 ci 40m ✻│
        said Opened #4560 and asked for …│

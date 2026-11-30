@@ -9,7 +9,7 @@
    ╿ ember-billing                  4m ✻││ first  › fix the flaky ships test▏                          │
      #4552 waits for your merge         │╰─ ⏎ start ─ tab next ─ esc ──────────────────────────────────╯
    ╿ kindle-web                     1m ✻│
-     Do you want to proceed?            │
+     waits: approval · Bash · Do you wa…│
    ╿ cinder-ci                     now ❋│
      I am moving the cache key to the g…│
    ╿ wick-mobile                   now ▣│

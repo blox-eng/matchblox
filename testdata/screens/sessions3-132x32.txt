@@ -9,11 +9,11 @@
    ╿ ember-billing                  4m ✻│
      #4552 waits for your merge         │
    │ train-loop@gpu-1               4m ✻│
-     I rewrote the quick start and the …│
+     waits: approval · I rewrote the qu…│
    ╿ kindle-web                     1m ✻│
-     Do you want to proceed?            │
+     waits: approval · Bash · Do you wa…│
    │ api-auth@ws-1                  1m ✻│
-     I rewrote the quick start and the …│
+     waits: question · I rewrote the qu…│
    ╿ cinder-ci                     now ❋│
      I am moving the cache key to the g…│
    ╿ wick-mobile                   now ▣│

@@ -300,8 +300,9 @@ func TestTwoSessionsOutsideTmuxKeepTheirOwnWords(t *testing.T) {
 }
 
 // TestAnEstimatedRowShowsWhatTheAgentAsked: a session without hooks that
-// waits on a question shows the question on its opened row, so `a`
-// answers what it reads. A desk shows the pane itself.
+// waits on a question shows the question on its opened row, after the
+// kind of the wait, so `a` answers what it reads. A desk shows the pane
+// itself.
 func TestAnEstimatedRowShowsWhatTheAgentAsked(t *testing.T) {
 	st := queueState()
 	q := "Should a refresh also rotate the token?"
@@ -309,7 +310,7 @@ func TestAnEstimatedRowShowsWhatTheAgentAsked(t *testing.T) {
 	const w = 44
 	m, _ := loadedWith(t, w, st)
 	next := selectPane(t, m, "%2")
-	if out := strings.Join(strings.Fields(ansi.Strip(next.(Model).render())), " "); !strings.Contains(out, q) {
+	if out := strings.Join(strings.Fields(ansi.Strip(next.(Model).render())), " "); !strings.Contains(out, "waits: question · "+q[:17]) {
 		t.Fatalf("width %d: the session lacks the question:\n%s", w, ansi.Strip(next.(Model).render()))
 	}
 }
