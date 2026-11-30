@@ -198,7 +198,7 @@ func (m *Model) sendAnswer(s sample.Session, n int, texts map[int]string) (tea.C
 	} else {
 		sign := m.screenSign(s)
 		if texts[n] == "" || sign == "" {
-			return nil, "not sent: " + m.cardName(s) + "'s menu changed — look again"
+			return nil, proto.QuestionChanged
 		}
 		act.Text = strconv.Itoa(n) + "\x00" + texts[n] + "\x00" + sign
 	}

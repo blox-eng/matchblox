@@ -988,3 +988,17 @@ func TestATabsSpanPressesNoKey(t *testing.T) {
 		t.Errorf("a tap on machine: tab %d, sent %+v", nm.tab, boardFake(nm).acts())
 	}
 }
+
+// TestAChangedMenuSaysTheQuestionChanged: a pick from a screen the chat no
+// longer shows goes nowhere, in the words the service uses.
+func TestAChangedMenuSaysTheQuestionChanged(t *testing.T) {
+	m, _ := promptConsole(t, promptScreen)
+	s, _ := m.sideChosen()
+	m.screen.Gone = true
+	if cmd, why := m.sendAnswer(s, 1, map[int]string{1: "Yes"}); cmd != nil || why != proto.QuestionChanged {
+		t.Fatalf("why %q", why)
+	}
+	if got := sent(m); len(got) != 0 {
+		t.Fatalf("sent %+v", got)
+	}
+}

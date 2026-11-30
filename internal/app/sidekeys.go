@@ -895,7 +895,7 @@ func (m Model) answerResult(r proto.Result) (Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	m.peekSent, m.peekSentAsk, m.peekSentPane = 0, "", ""
-	if !strings.HasPrefix(why, "not sent: ") {
+	if why != proto.QuestionChanged && !strings.HasPrefix(why, "not sent: ") {
 		why = "not sent: " + why
 	}
 	return m, m.notice(why), true

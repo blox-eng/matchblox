@@ -87,6 +87,10 @@ type Hello struct {
 	Tmux string `json:"tmux,omitempty"`
 }
 
+// QuestionChanged refuses an answer to a menu that is not the one the
+// owner saw: the console, Pocket and a notification all say it.
+const QuestionChanged = "The question changed. Open the match to see it."
+
 // The kinds of client in a hello. Only a console is a person at the keys.
 const (
 	ClientConsole = "console"

@@ -81,7 +81,7 @@ func TestChooseTwiceToTwoMenus(t *testing.T) {
 func TestChooseRefusesAChangedMenu(t *testing.T) {
 	s, ran := chooseTest(t, "Do you want to proceed?\n❯ 1. Yes\n  2. No\n")
 	res := s.act(t.Context(), chooseAct("%3", pickOf("2", "Yes, and don't ask again for go test commands", chooseScreen)))
-	if res.Err != "not sent: flint-auth's menu changed — look again" || len(*ran) != 0 {
+	if res.Err != proto.QuestionChanged || len(*ran) != 0 {
 		t.Fatalf("%+v, ran %q", res, *ran)
 	}
 }
@@ -139,7 +139,7 @@ func TestChooseRefusesABadText(t *testing.T) {
 func TestChooseRefusesAnotherCommand(t *testing.T) {
 	s, ran := chooseTest(t, strings.Replace(chooseScreen, "go test ./...", "rm -rf build/", 1))
 	res := s.act(t.Context(), chooseAct("%3", pickOf("1", "Yes", chooseScreen)))
-	if res.Err != "not sent: flint-auth's menu changed — look again" || len(*ran) != 0 {
+	if res.Err != proto.QuestionChanged || len(*ran) != 0 {
 		t.Fatalf("%+v, ran %q", res, *ran)
 	}
 }
@@ -149,7 +149,7 @@ func TestChooseRefusesAnotherCommand(t *testing.T) {
 func TestChooseNeedsTheWholeText(t *testing.T) {
 	s, ran := chooseTest(t, chooseScreen)
 	res := s.act(t.Context(), chooseAct("%3", pickOf("2", "Yes, and", chooseScreen)))
-	if res.Err != "not sent: flint-auth's menu changed — look again" || len(*ran) != 0 {
+	if res.Err != proto.QuestionChanged || len(*ran) != 0 {
 		t.Fatalf("%+v, ran %q", res, *ran)
 	}
 }
@@ -199,7 +199,7 @@ func TestASecondChooseWaitsForTheRedraw(t *testing.T) {
 	res := s.act(t.Context(), chooseAct("%3", pickOf("2", "Yes, and don't ask again for go test commands", chooseScreen)))
 	mu.Lock()
 	defer mu.Unlock()
-	if res.Err != "not sent: flint-auth's menu changed — look again" || len(ran) != 1 {
+	if res.Err != proto.QuestionChanged || len(ran) != 1 {
 		t.Fatalf("the second: %+v, ran %q", res, ran)
 	}
 }
