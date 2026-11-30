@@ -81,8 +81,9 @@ func TestTheLandingNeedsNoInstructions(t *testing.T) {
 func TestTheLandingHasAPreviewCard(t *testing.T) {
 	page := landingPage(t)
 	for _, s := range []string{
-		"<title>matchblox · Every repo. Every agent. One desk.</title>",
-		`<meta property="og:title" content="`,
+		"<title>matchblox · Light an idea. Keep it burning.</title>",
+		`<meta property="og:title" content="Light an idea. Keep it burning.">`,
+		"<h1>Light an idea. Keep it burning.</h1>",
 		`<meta property="og:description" content="`,
 		`<meta property="og:url" content="https://matchblox.com/">`,
 		`<meta property="og:image" content="https://matchblox.com/assets/og.png">`,

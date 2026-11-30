@@ -140,17 +140,24 @@ const homeUserKey = "900"
 // console under another name is not one to tmux (NamedConsole).
 const runsConsole = "#{==:#{pane_current_command}," + Home + "}"
 
-// isConsolePane is runsConsole, or the pane the window names as its console
+// runsList is runsConsole on any pane but the desk's header and bar, which
+// run matchblox as frames: they are not the console and drop the home key.
+const runsList = "#{&&:" + runsConsole + "," + notFramePane + "}"
+
+// isConsolePane is runsList, or the pane the window names as its console
 // (@matchblox_console): an agent beside the list runs a nested tmux, so the
 // console is found by that option when the agent pane has the keys.
-const isConsolePane = "#{||:" + runsConsole + ",#{==:#{pane_id},#{" + sample.ConsoleOption + "}}}"
+const isConsolePane = "#{||:" + runsList + ",#{==:#{pane_id},#{" + sample.ConsoleOption + "}}}"
+
+// notFramePane is true on any pane but the desk's header and bar.
+const notFramePane = "#{&&:#{!=:#{pane_id},#{" + sample.HeaderOption + "}},#{!=:#{pane_id},#{" + sample.BarOption + "}}}"
 
 // goHome is the way back, as the words of a tmux if-shell: on a console's pane
 // the key goes on to that console, whole, so the console reads it itself; a
 // pane in copy mode leaves it first, as copy mode would read the key's bytes
 // as its own commands. From any other pane it is goTo.
 var goHome = [3]string{
-	runsConsole,
+	runsList,
 	`if-shell -F "#{pane_in_mode}" "send-keys -X cancel" ; send-keys -H ` + hexKeys(HomeKey),
 	goTo,
 }
@@ -167,7 +174,7 @@ var goHome = [3]string{
 var goTo = `run-shell -C "set-option -g ` + goToOption + ` ` + consoleOf + `" ; if-shell -F "` + toAlive + `" { run-shell -C "` + jumpTo + `" } { ` +
 	`if-shell -F "` + homeExists + `" { switch-client -t =` + Home + " ; run-shell -C -t =" + Home + `: "#{W:#{P:#{?` + isConsolePane +
 	`,select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}}" } { if-shell -F "` + consoleExists +
-	`" { run-shell -C "#{S:#{W:#{P:#{?` + runsConsole + `,switch-client -t #{pane_id} ; ,}}}}" } { display-message "` + NoHome + `" } } }`
+	`" { run-shell -C "#{S:#{W:#{P:#{?` + runsList + `,switch-client -t #{pane_id} ; ,}}}}" } { display-message "` + NoHome + `" } } }`
 
 // goToOption is the console the way back goes to, as goTo found it.
 const goToOption = "@matchblox_to"
@@ -187,7 +194,7 @@ const jumpTo = "#{S:#{?#{==:#{session_name},#{" + goToOption + "}},switch-client
 const homeExists = "#{S:#{?#{==:#{session_name}," + Home + "},1,}}"
 
 // consoleExists is not empty while a pane of any session runs a console.
-const consoleExists = "#{S:#{W:#{P:#{?" + runsConsole + ",1,}}}}"
+const consoleExists = "#{S:#{W:#{P:#{?" + runsList + ",1,}}}}"
 
 // NoHome is what the way back says when no pane runs a console.
 const NoHome = "No matchblox console here: run matchblox in a shell to open one"

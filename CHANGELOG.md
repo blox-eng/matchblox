@@ -12,6 +12,22 @@ All notable changes to matchblox are in this file. The format follows
   no number, opened the console's list instead, and a numbered one could
   open another session. Update matchblox on the computer and Pocket.
 
+## [0.71.2] - 2026-11-30
+
+### Changed
+
+- **The landing lights the idea again.** The headline, the page title and
+  the share card say "Light an idea. Keep it burning." once more.
+
+## [0.71.1] - 2026-11-30
+
+### Fixed
+
+- **The desk keeps its rows and ways back.** The header and the bar stay
+  one row each when the window grows. `Ctrl+M` and prefix `m` from an
+  agent give the keys to the list, not the bar. From Machine, a tap on
+  `SESSIONS`, `esc` or `,` brings back the sessions, after a tap on ⚙ too.
+
 ## [0.71.0] - 2026-11-30
 
 ### Added
@@ -2255,7 +2271,9 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.2...HEAD
+[0.71.2]: https://github.com/blox-eng/matchblox/compare/v0.71.1...v0.71.2
+[0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1
 [0.71.0]: https://github.com/blox-eng/matchblox/compare/v0.70.2...v0.71.0
 [0.70.2]: https://github.com/blox-eng/matchblox/compare/v0.70.1...v0.70.2
 [0.70.1]: https://github.com/blox-eng/matchblox/compare/v0.70.0...v0.70.1
