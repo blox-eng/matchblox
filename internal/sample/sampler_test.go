@@ -617,3 +617,35 @@ func TestUnsupportedBootIsNoError(t *testing.T) {
 		t.Fatalf("a failed boot read says no error: %q", failed.Errors)
 	}
 }
+
+// TestReadMenusSetsTheWaitKind: a drawn menu tells what kind of answer it
+// waits for, and the tool it asks about; a plain prompt tells neither.
+func TestReadMenusSetsTheWaitKind(t *testing.T) {
+	menu := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("../../testdata/menus", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	screens := map[string]string{
+		"%1": menu("claude-bash-2.1.330.txt"),
+		"%2": menu("claude-plan-2.1.332.txt"),
+		"%3": "> \n",
+	}
+	want := map[string][2]string{"%1": {"approval", "Bash"}, "%2": {"plan", ""}, "%3": {"", ""}}
+	s := &Sampler{Capture: func([]string) map[string]string { return screens }}
+	read := map[string]func([]Session, []int){
+		"readMenus": s.readMenus,
+		"readPanes": func(ss []Session, idx []int) { s.readPanes(ss, idx, fixtureNow) },
+	}
+	for name, fill := range read {
+		sessions := []Session{{Pane: "%1", Reported: true}, {Pane: "%2", Reported: true}, {Pane: "%3", Reported: true}}
+		fill(sessions, []int{0, 1, 2})
+		for _, sess := range sessions {
+			if got := [2]string{sess.Wait, sess.WaitTool}; got != want[sess.Pane] {
+				t.Errorf("%s %s: wait %q, tool %q; want %q", name, sess.Pane, got[0], got[1], want[sess.Pane])
+			}
+		}
+	}
+}

@@ -161,7 +161,8 @@ func letGo(t *testing.T, m Model, at point) Model {
 	return mouse(t, m, tea.MouseReleaseMsg{X: at.x, Y: at.y, Button: tea.MouseLeft})
 }
 
-// cellsIn is cellsOf with each row cut to the cells x0 to x1 of a column.
+// cellsIn is cellsOf with each row cut to the cells x0 to x1 of a column,
+// without the … that ends a cut line.
 func cellsIn(frame string, a, b point, x0, x1 int) string {
 	lines := strings.Split(frame, "\n")
 	var out []string
@@ -173,7 +174,7 @@ func cellsIn(frame string, a, b point, x0, x1 int) string {
 		if y == b.y {
 			to = min(b.x+1, x1)
 		}
-		out = append(out, strings.TrimRight(ansi.Cut(lines[y], from, max(from, to)), " "))
+		out = append(out, strings.TrimSuffix(strings.TrimRight(ansi.Cut(lines[y], from, max(from, to)), " "), "…"))
 	}
 	return strings.TrimRight(strings.Join(out, "\n"), "\n")
 }

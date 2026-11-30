@@ -143,6 +143,7 @@ enum Registration {
             grants: grants,
             notifyKey: want.notifyKey,
             buzz: want.buzz,
+            answers: true,
             island: want.island
         )
         let reply = try await exchange(request, host: host, key: key)

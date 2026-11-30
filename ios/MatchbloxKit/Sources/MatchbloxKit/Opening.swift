@@ -13,9 +13,11 @@ public enum Route: Equatable, Sendable {
 }
 
 public enum Opening {
-    /// No host opens home (pair or demo). Any paired host opens Needs you, over every host.
-    public static func first(hosts: [Host]) -> Route {
-        hosts.isEmpty ? .hosts : .needsYou
+    /// No host opens home (pair or demo). The console Pocket left from opens again while its
+    /// host is paired. Any other paired host opens Needs you, over every host.
+    public static func first(hosts: [Host], last: LastPlace = LastPlace()) -> Route {
+        if hosts.isEmpty { return .hosts }
+        return last.route(hosts: hosts) ?? .needsYou
     }
 
     /// A host whose matchblox speaks no phone mode opens its console, as before Needs you.

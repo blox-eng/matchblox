@@ -2,9 +2,14 @@ package holds
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 func TestHoldsRoundTrip(t *testing.T) {
@@ -123,5 +128,49 @@ func TestRebindRoundTripsThroughJSONAndAPlainHoldHasNoKey(t *testing.T) {
 	b, _ = json.Marshal(Hold{SessionID: "a"})
 	if strings.Contains(string(b), "rebind") {
 		t.Fatalf("plain hold: %s", b)
+	}
+}
+
+// TestHoldsMigrateToANewName: a holds.json array moves into holds.v2.json,
+// and the old file stays for an older build.
+func TestHoldsMigrateToANewName(t *testing.T) {
+	statefile.Build = "test"
+	dir := t.TempDir()
+	old := []byte(`[{"session_id":"s1","pane":"%1","name":"a","by":"you","at":"2026-10-13T09:00:00Z"}]`)
+	if err := os.WriteFile(filepath.Join(dir, "holds.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := s.Of("s1"); !ok || h.Name != "a" {
+		t.Fatalf("the hold is %+v, %v", h, ok)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "holds.v2.json"))
+	if err != nil || !strings.Contains(string(b), `"format":2`) || !strings.Contains(string(b), `"holds":[`) {
+		t.Fatalf("holds.v2.json = %s, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "holds.json")); err != nil || string(b) != string(old) {
+		t.Fatalf("holds.json = %s, %v; want it unchanged", b, err)
+	}
+}
+
+// TestABrokenHoldsFileTurnsParkingOff: Open says the file does not parse,
+// and the file stays where it is.
+func TestABrokenHoldsFileTurnsParkingOff(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "holds.v2.json"), []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(dir)
+	if be := (*statefile.BrokenError)(nil); !errors.As(err, &be) || be.File != "holds.v2.json" {
+		t.Fatalf("Open = %v, want a BrokenError for holds.v2.json", err)
+	}
+	if names, _ := filepath.Glob(filepath.Join(dir, "*")); len(names) != 1 {
+		t.Fatalf("files in the dir: %v", names)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "holds.v2.json")); string(b) != "{nope" {
+		t.Fatalf("holds.v2.json = %s", b)
 	}
 }

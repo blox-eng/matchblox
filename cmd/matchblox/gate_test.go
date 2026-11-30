@@ -31,6 +31,7 @@ func TestGateRunsOnlyItsCommands(t *testing.T) {
 		{"phone", "", remote.ConsoleCommand, []string{}},
 		{"phone", id, remote.ConsoleCommand, []string{}},
 		{"phone", id, "matchblox push register", []string{"push", "register", id}},
+		{"phone", id, "matchblox push answer", []string{"push", "answer", id}},
 		{"phone", id, "matchblox console --open 12", []string{}},
 		{"phone", "", "matchblox console --open 12", []string{}},
 	} {
@@ -46,19 +47,21 @@ func TestGateRunsOnlyItsCommands(t *testing.T) {
 	if argv, err := gateDecision("", id, "matchblox console --open 12"); err == nil || argv != nil {
 		t.Errorf("a laptop key opened a session: %q", argv)
 	}
-	for _, orig := range []string{remote.ServeCommand, remote.ConsoleCommand, remote.PushRegisterCommand, ""} {
+	for _, orig := range []string{remote.ServeCommand, remote.ConsoleCommand, remote.PushRegisterCommand, "matchblox push answer", ""} {
 		if argv, err := gateDecision("pair", id, orig); err == nil || argv != nil {
 			t.Errorf("unknown mode ran %q", orig)
 		}
 	}
-	// Only a phone registers, and only one whose line has its id.
-	for _, c := range []struct{ mode, id, want string }{
-		{"phone", "", "this phone's key line is old; open matchblox serve once, then try again"},
-		{"", "", "this key starts only the matchblox stream; use your own ssh login for a shell"},
-		{"", id, "this key starts only the matchblox stream; use your own ssh login for a shell"},
-	} {
-		if argv, err := gateDecision(c.mode, c.id, remote.PushRegisterCommand); err == nil || argv != nil || err.Error() != c.want {
-			t.Errorf("gateDecision(%q, %q, register) = %q, %v; want %q", c.mode, c.id, argv, err, c.want)
+	// Only a phone registers or answers, and only one whose line has its id.
+	for _, orig := range []string{remote.PushRegisterCommand, "matchblox push answer"} {
+		for _, c := range []struct{ mode, id, want string }{
+			{"phone", "", "this phone's key line is old; open matchblox serve once, then try again"},
+			{"", "", "this key starts only the matchblox stream; use your own ssh login for a shell"},
+			{"", id, "this key starts only the matchblox stream; use your own ssh login for a shell"},
+		} {
+			if argv, err := gateDecision(c.mode, c.id, orig); err == nil || argv != nil || err.Error() != c.want {
+				t.Errorf("gateDecision(%q, %q, %q) = %q, %v; want %q", c.mode, c.id, orig, argv, err, c.want)
+			}
 		}
 	}
 	last := func(a []string) string { return a[len(a)-1] }
@@ -84,6 +87,13 @@ func TestGateRunsOnlyItsCommands(t *testing.T) {
 		"matchblox push register; id",
 		"matchblox push",
 		"matchblox push unregister",
+		"matchblox push answer x",
+		"matchblox push answer " + id,
+		"matchblox push answer ",
+		"matchblox push  answer",
+		"matchblox push answer; id",
+		"matchblox push answer;id",
+		"matchblox push answer\n",
 		"matchblox console --open x",
 		"matchblox console --open 12 13",
 		"matchblox console --open -1",

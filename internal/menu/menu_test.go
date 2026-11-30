@@ -125,3 +125,75 @@ func TestSignTellsTwoPromptsApart(t *testing.T) {
 		t.Fatal("a screen with no menu signs")
 	}
 }
+
+func TestDontAskAgainIsNeverApprove(t *testing.T) {
+	opts := map[int]string{1: "Yes, and don't ask again for rm commands", 2: "No"}
+	if approve, reject, ok := Answers(opts, "claude"); ok {
+		t.Fatalf("got approve %v, reject %v", approve, reject)
+	}
+}
+
+func TestAutoModeIsNeverApproveOnAPlan(t *testing.T) {
+	opts := map[int]string{1: "Yes, and use auto mode", 2: "No"}
+	if approve, reject, ok := Answers(opts, "claude"); ok {
+		t.Fatalf("got approve %v, reject %v", approve, reject)
+	}
+	approve, _, ok := Answers(fixtureMenu(t, "claude-plan-2.1.332.txt"), "claude")
+	if !ok || approve.N == 1 {
+		t.Fatalf("got approve %v, ok %v", approve, ok)
+	}
+}
+
+func TestAnswersPickAllowOnce(t *testing.T) {
+	approve, reject, ok := Answers(fixtureMenu(t, "claude-bash-2.1.330.txt"), "claude")
+	if !ok || approve != (Pick{1, "Yes"}) || reject != (Pick{4, "No"}) {
+		t.Fatalf("got approve %v, reject %v, ok %v", approve, reject, ok)
+	}
+	if approve.Key() != "1" || reject.Key() != "4" {
+		t.Fatalf("keys %q and %q", approve.Key(), reject.Key())
+	}
+}
+
+func TestAnswersOnAPlanKeepManualEdits(t *testing.T) {
+	approve, reject, ok := Answers(fixtureMenu(t, "claude-plan-2.1.332.txt"), "claude")
+	if !ok || approve != (Pick{2, "Yes, manually approve edits"}) || reject != (Pick{}) {
+		t.Fatalf("got approve %v, reject %v, ok %v", approve, reject, ok)
+	}
+	if !reject.Esc() || reject.Key() != "Escape" {
+		t.Fatalf("reject %v sends %q", reject, reject.Key())
+	}
+}
+
+func TestAMenuWithNoNoGetsNoKeys(t *testing.T) {
+	if approve, reject, ok := Answers(map[int]string{1: "Yes", 2: "Maybe"}, "claude"); ok {
+		t.Fatalf("got approve %v, reject %v", approve, reject)
+	}
+	if _, _, ok := Answers(map[int]string{1: "Yes", 2: "Not now"}, "claude"); ok {
+		t.Fatal(`"Not now" read as "No"`)
+	}
+}
+
+func TestOpencodeGetsNoKeys(t *testing.T) {
+	if approve, reject, ok := Answers(map[int]string{1: "Allow once", 2: "Allow always", 3: "Reject"}, "opencode"); ok {
+		t.Fatalf("got approve %v, reject %v", approve, reject)
+	}
+}
+
+func TestCodexGetsNoKeys(t *testing.T) {
+	if approve, reject, ok := Answers(map[int]string{1: "Yes", 2: "No"}, "codex"); ok {
+		t.Fatalf("got approve %v, reject %v", approve, reject)
+	}
+}
+
+func fixtureMenu(t *testing.T, name string) map[int]string {
+	t.Helper()
+	b, err := os.ReadFile("../../testdata/menus/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := Read(string(b))
+	if opts == nil {
+		t.Fatalf("%s: no menu read", name)
+	}
+	return opts
+}

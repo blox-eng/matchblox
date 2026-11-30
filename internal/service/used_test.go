@@ -1,6 +1,8 @@
 package service
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,15 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/state"
 )
+
+func readUsed(t *testing.T, path string) state.Used {
+	t.Helper()
+	u, err := state.ReadUsed(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("used.json: %v", err)
+	}
+	return u
+}
 
 func usedPaths(u state.Used) []string {
 	var out []string
@@ -29,7 +40,7 @@ func TestNewSessionRecordsWhereItStarted(t *testing.T) {
 	if res := s.act(t.Context(), newAct(t, proto.NewSession{Where: api + "/", Agent: "claude", Name: "fresh"})); res.Err != "" {
 		t.Fatal(res.Err)
 	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); !slices.Equal(got, []string{api}) {
+	if got := usedPaths(readUsed(t, s.UsedPath)); !slices.Equal(got, []string{api}) {
 		t.Fatalf("used.json %q", got)
 	}
 	st, _ := s.stateFor(&client{})
@@ -40,7 +51,7 @@ func TestNewSessionRecordsWhereItStarted(t *testing.T) {
 	if res := s.act(t.Context(), newAct(t, proto.NewSession{Where: filepath.Join(api, "nope"), Agent: "claude", Name: "x"})); res.Err == "" {
 		t.Fatal("not refused")
 	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); !slices.Equal(got, []string{api}) {
+	if got := usedPaths(readUsed(t, s.UsedPath)); !slices.Equal(got, []string{api}) {
 		t.Fatalf("used.json after a refusal %q", got)
 	}
 }
@@ -62,7 +73,7 @@ func TestNewSessionWithABranchRecordsRepoAndWorktree(t *testing.T) {
 		t.Fatal(res.Err)
 	}
 	wt := filepath.Join(tmp, "api-feat-1-x")
-	got := usedPaths(state.ReadUsed(s.UsedPath))
+	got := usedPaths(readUsed(t, s.UsedPath))
 	if len(got) != 2 || !slices.Contains(got, repo) || !slices.Contains(got, wt) {
 		t.Fatalf("used.json %q", got)
 	}
@@ -103,7 +114,54 @@ func TestUsedNeedsNoScanConsent(t *testing.T) {
 	if st.Used == nil || !slices.Equal(usedPaths(*st.Used), []string{"/src/new", "/src/old"}) {
 		t.Fatalf("%+v", st.Used)
 	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); len(got) != 2 {
+	if got := usedPaths(readUsed(t, s.UsedPath)); len(got) != 2 {
 		t.Fatalf("used.json %q", got)
+	}
+}
+
+// A used.json that does not read keeps its bytes, nothing is moved aside,
+// and the list in memory still ranks.
+func TestABrokenUsedFileIsNotWrittenOver(t *testing.T) {
+	s, _ := cloneTest(t)
+	if err := os.WriteFile(s.UsedPath, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.loadUsed()
+	s.addUsed("/a")
+	if b, _ := os.ReadFile(s.UsedPath); string(b) != "{nope" {
+		t.Fatalf("used.json = %q, want it kept", b)
+	}
+	if _, err := os.Stat(s.UsedPath + ".broken"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("used.json.broken: %v, want none", err)
+	}
+	st, _ := s.stateFor(&client{})
+	if st.Used == nil || !slices.Equal(usedPaths(*st.Used), []string{"/a"}) {
+		t.Fatalf("used in memory %+v", st.Used)
+	}
+	want := []string{"used: used.json does not parse. Move it away, and matchblox starts it empty."}
+	if off := s.offLines(); !slices.Equal(off, want) {
+		t.Fatalf("off = %q, want %q", off, want)
+	}
+}
+
+// A used.json repaired in place is read again: its places are kept, the
+// ones held in memory while it was off are not written over them.
+func TestARepairedUsedFileIsReadAgain(t *testing.T) {
+	s, _ := cloneTest(t)
+	if err := os.WriteFile(s.UsedPath, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.loadUsed()
+	s.addUsed("/a")
+	fixed := `{"repos":[{"path":"/src/old","at":"2026-11-30T09:00:00Z"}]}`
+	if err := os.WriteFile(s.UsedPath, []byte(fixed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.addUsed("/b")
+	if got := usedPaths(readUsed(t, s.UsedPath)); !slices.Equal(got, []string{"/b", "/src/old"}) {
+		t.Fatalf("used.json %q, want /b then /src/old", got)
+	}
+	if off := s.offLines(); len(off) != 0 {
+		t.Fatalf("off = %q, want none", off)
 	}
 }

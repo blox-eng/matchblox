@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"regexp"
 	"strconv"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
@@ -42,7 +44,8 @@ func (m Model) cardSays(s sample.Session) (word, says string) {
 	return word, says
 }
 
-// cardSaid is cardSays for a match in a pane.
+// cardSaid is cardSays for a match in a pane. A match that waits for you
+// says first what kind of answer it needs.
 func (m Model) cardSaid(s sample.Session) (word, says string) {
 	w, _ := m.rowWord(s)
 	word = ansi.Strip(w)
@@ -52,6 +55,35 @@ func (m Model) cardSaid(s sample.Session) (word, says string) {
 		}
 		return word, ""
 	}
+	word, says = m.cardText(s, word)
+	if s.Permits || !s.ReportsWork() && (s.Wait != "" || m.waitsFor(s)) {
+		says = strings.TrimSuffix(m.waitWords(s)+" · "+cmp.Or(says, m.askedOf(s)), " · ")
+	}
+	return word, says
+}
+
+// toolName is a tool name as a menu draws it. The name comes off the
+// agent's screen, so anything else shows no tool.
+var toolName = regexp.MustCompile(`^\w+$`)
+
+// waitWords name the kind of answer s waits for: an approval, with its
+// tool when the menu names one, a plan, or a question.
+func (m Model) waitWords(s sample.Session) string {
+	it, queued := m.waitOf(s)
+	switch {
+	case s.Wait == said.Plan.String():
+		return "waits: plan"
+	case s.Wait == said.Approval.String() || s.Permits || queued && it.State == queue.StatePermission:
+		if toolName.MatchString(s.WaitTool) {
+			return "waits: approval · " + s.WaitTool
+		}
+		return "waits: approval"
+	}
+	return "waits: question"
+}
+
+// cardText is cardSaid's word and text, before the kind of a wait.
+func (m Model) cardText(s sample.Session, word string) (string, string) {
 	switch {
 	case s.Status == sample.StatusRetry:
 		return word, "retrying · attempt " + strconv.Itoa(s.Retry)

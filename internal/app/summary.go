@@ -64,6 +64,9 @@ func Summary(s state.Doc) string {
 	for _, c := range s.Stokers {
 		fmt.Fprintf(&b, "  chain %s (%s): %s\n", c.Name, c.ID, chainStokerLine(c.View))
 	}
+	for _, line := range s.Off {
+		fmt.Fprintln(&b, line)
+	}
 	for _, a := range s.Alerts {
 		fmt.Fprintf(&b, "alert %s: %s (%s)\n", a.Level, a.Title, a.Evidence)
 	}

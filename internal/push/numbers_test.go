@@ -3,6 +3,7 @@ package push
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/limits"
@@ -195,5 +196,97 @@ func TestNumbersMovedAsideComeBack(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "numbers.json.bad-20261127T130004")); err != nil {
 		t.Fatalf("a file of the other store was touched: %v", err)
+	}
+}
+
+func TestNumbersWithNoVersionKeepTheirValues(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":159,"next_account":1,"sessions":{"a":158},"accounts":{}}`); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if got := n.Session("a"); got != 158 {
+		t.Fatalf("a = %d, want 158", got)
+	}
+	if got := n.Session("b"); got != 159 {
+		t.Fatalf("b = %d, want 159", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json.v1")); err != nil {
+		t.Fatalf("no copy of the old file: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "numbers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"format":2`) {
+		t.Fatalf("numbers.json = %s, want format 2", b)
+	}
+}
+
+// A guard: an old numbers.json that migrates still takes back the numbers of
+// the files that builds before #552 moved aside.
+func TestRecoverStillTakesBackBadFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":2,"sessions":{"a":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json.bad-20261126T213030"), []byte(`{"next_session":159,"sessions":{"s1":158}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if got := n.Session("s1"); got != 158 {
+		t.Fatalf("s1 = %d, want 158 from the moved file", got)
+	}
+	if got := n.Session("a"); got != 1 {
+		t.Fatalf("a = %d, want 1", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json.recovered-20261126T213030")); err != nil {
+		t.Fatalf("the moved file was not taken back: %v", err)
+	}
+}
+
+// A moved-aside file numbered from 1 again, so its numbers collide with the
+// ones numbers.json gave since. A number taken back for a second session
+// opened the wrong session from the phone.
+func TestRecoverNeverGivesOneNumberToTwoSessions(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":2,"sessions":{"a":1},"next_account":2,"accounts":{"x\u0000":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	moved := `{"next_session":159,"sessions":{"b":1,"c":158},"next_account":2,"accounts":{"y\u0000":1}}`
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json.bad-20261126T213030"), []byte(moved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if id, _ := n.SessionOf(1); id != "a" {
+		t.Fatalf("number 1 opens %q, want a", id)
+	}
+	if got := n.Session("c"); got != 158 {
+		t.Fatalf("c = %d, want 158 from the moved file", got)
+	}
+	if got := n.Session("b"); got == 1 || got == 158 {
+		t.Fatalf("b = %d, a number another session holds", got)
+	}
+	if got := n.Account("y", ""); got == 1 {
+		t.Fatalf("account y = 1, the number account x holds")
+	}
+}
+
+// A file that already gives one number to several sessions gives it to none:
+// the phone cannot know which one the number meant.
+func TestASharedNumberOpensNoSession(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":6,"sessions":{"a":4,"b":4,"c":5}}`); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if id, ok := n.SessionOf(4); ok {
+		t.Fatalf("number 4 opens %q, want no session", id)
+	}
+	if got := n.Session("c"); got != 5 {
+		t.Fatalf("c = %d, want 5", got)
+	}
+	if got := n.Session("a"); got < 6 {
+		t.Fatalf("a = %d, want a new number", got)
 	}
 }

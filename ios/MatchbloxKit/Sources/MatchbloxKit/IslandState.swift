@@ -260,18 +260,34 @@ public struct RegisterRequest: Codable, Hashable, Sendable {
     public var grants: [String: String]
     public var notifyKey: Data
     public var buzz: Bool
+    /// The app answers a menu from the notification, so an approval's buzz seals the answer too.
+    public var answers: Bool
     public var island: IslandReg?
 
-    public init(deviceToken: String, grants: [String: String], notifyKey: Data, buzz: Bool, island: IslandReg? = nil) {
+    public init(
+        deviceToken: String, grants: [String: String], notifyKey: Data, buzz: Bool, answers: Bool = false,
+        island: IslandReg? = nil
+    ) {
         self.deviceToken = deviceToken; self.grants = grants; self.notifyKey = notifyKey
-        self.buzz = buzz; self.island = island
+        self.buzz = buzz; self.answers = answers; self.island = island
     }
 
     enum CodingKeys: String, CodingKey {
         case deviceToken = "device_token"
         case grants
         case notifyKey = "notify_key"
-        case buzz, island
+        case buzz, answers, island
+    }
+
+    /// A request with no `answers` is from an app that cannot answer.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        deviceToken = try c.decode(String.self, forKey: .deviceToken)
+        grants = try c.decode([String: String].self, forKey: .grants)
+        notifyKey = try c.decode(Data.self, forKey: .notifyKey)
+        buzz = try c.decode(Bool.self, forKey: .buzz)
+        answers = try c.decodeIfPresent(Bool.self, forKey: .answers) ?? false
+        island = try c.decodeIfPresent(IslandReg.self, forKey: .island)
     }
 }
 

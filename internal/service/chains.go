@@ -531,36 +531,49 @@ func (s *Service) sampleMissedLocked() bool {
 	})
 }
 
-// chainsLocked is the store, read from ChainsPath at first use. Callers hold mu.
+// chainsLocked is the store, read from ChainsPath at first use. A file that
+// does not read stays where it is and is named on the doc; the chains live
+// in memory until the file reads again. Callers hold mu.
 func (s *Service) chainsLocked() *chains.Store {
-	if s.Chains == nil {
-		s.Chains = loadChains(s.ChainsPath)
+	if s.Chains == nil || s.storeIsOff("chains") {
+		s.readChainsLocked()
 	}
 	return s.Chains
 }
 
-// loadChains reads path. A file that does not read is moved aside to
-// path.bad, and the chains start empty.
-func loadChains(path string) *chains.Store {
-	if path == "" {
-		return &chains.Store{}
+// readChainsLocked reads ChainsPath, and takes its store only when it reads.
+// It tells if it did. Callers hold mu.
+func (s *Service) readChainsLocked() bool {
+	if s.ChainsPath == "" {
+		s.Chains = &chains.Store{}
+		return true
 	}
-	st, err := chains.Load(path)
-	if err == nil {
-		return st
+	st, err := chains.Load(s.ChainsPath)
+	if err != nil {
+		if s.Chains == nil {
+			fmt.Fprintln(os.Stderr, "matchblox: chains.json did not read, so chains start empty:", err)
+			s.Chains = st
+		}
+		s.StoreOff("chains", err)
+		return false
 	}
-	fmt.Fprintln(os.Stderr, "matchblox: chains.json did not read, so chains start empty:", err)
-	if err := os.Rename(path, path+".bad"); err != nil {
-		fmt.Fprintln(os.Stderr, "matchblox: chains.json:", err)
-	}
-	return &chains.Store{}
+	s.Chains = st
+	s.StoreOff("chains", nil)
+	return true
 }
 
+// saveChainsLocked never writes a store that is off: the file it would
+// replace may read again by now.
 func (s *Service) saveChainsLocked() error {
 	if s.ChainsPath == "" {
 		return nil
 	}
-	return s.Chains.Save(s.ChainsPath)
+	if s.storeIsOff("chains") {
+		if s.readChainsLocked() {
+			return errors.New("chains.json reads again and holds its own chains: run that once more")
+		}
+	}
+	return s.Chains.Save(s.ChainsPath) // off: an unchanged store skips, a changed one statefile refuses
 }
 
 // chainsView copies what the doc shows, so a later change to the store does

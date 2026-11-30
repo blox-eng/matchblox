@@ -533,7 +533,7 @@ func (m Model) viewOf(host string) Model {
 	}
 	if i := m.peerAt(host); i >= 0 {
 		l := m.peers[i]
-		m.snap, m.history, m.hist, m.push = l.st.Snapshot, l.cpu, l.hist, l.st.Push
+		m.snap, m.history, m.hist, m.push, m.off = l.st.Snapshot, l.cpu, l.hist, l.st.Push, l.st.Off
 		m.all.sessions = l.st.Sessions
 	}
 	return m

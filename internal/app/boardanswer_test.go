@@ -97,6 +97,11 @@ func TestANewQuestionRefusesTheDigit(t *testing.T) {
 	if f := plainFrame(m); !strings.Contains(f, "Which test goes first?") || strings.Contains(f, "sent 1 ·") {
 		t.Errorf("the board does not show the new question:\n%s", f)
 	}
+	for _, s := range m.all.sessions {
+		if _, says := m.cardSays(s); s.Name == "flint-auth" && says != "waits: question · Which test goes first?" {
+			t.Errorf("flint-auth says %q, want the new question", says)
+		}
+	}
 }
 
 func TestADigitOnACardThatDoesNotAskDoesNothing(t *testing.T) {

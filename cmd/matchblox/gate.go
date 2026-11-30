@@ -107,7 +107,8 @@ const phoneMode = "phone"
 // the shared home session, where goHome already decides tmux or in place. An
 // unknown mode gets nothing. A phone also registers for pushes, by the id of
 // its key line (id), never by anything in the request; a phone line from
-// before ids is refused until the service gives it one. A phone that opens
+// before ids is refused until the service gives it one; it answers a menu
+// from a notification by that id too. A phone that opens
 // one session (`matchblox console --open <n>`, from the island or a buzz)
 // gets the console too; a laptop key never does. A phone's service stream
 // runs with --phone, so the service hears a phone whatever the phone says.
@@ -118,7 +119,9 @@ func gateDecision(mode, id, orig string) (argv []string, err error) {
 	switch {
 	case orig == remote.PushRegisterCommand && mode == phoneMode && setup.ValidPairID(id):
 		return []string{"push", "register", id}, nil
-	case orig == remote.PushRegisterCommand && mode == phoneMode:
+	case orig == remote.PushAnswerCommand && mode == phoneMode && setup.ValidPairID(id):
+		return []string{"push", "answer", id}, nil
+	case (orig == remote.PushRegisterCommand || orig == remote.PushAnswerCommand) && mode == phoneMode:
 		return nil, errors.New("this phone's key line is old; open matchblox serve once, then try again")
 	case orig == remote.ServeCommand && mode == phoneMode:
 		return []string{"serve", "--stdio", "--phone"}, nil

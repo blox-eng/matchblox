@@ -44,9 +44,9 @@ func pushSender(cfg config.Push, home, dir, hostKeyPath string, n *push.Numbers)
 func wirePush(s *service.Service, cfg config.Push, home, dir, hostKeyPath string) {
 	n, err := push.OpenNumbers(dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "matchblox: push is off: numbers:", err)
+		fmt.Fprintln(os.Stderr, "matchblox: push is off:", err)
 		if !cfg.Off {
-			s.PushOff = "push: numbers: " + err.Error()
+			s.PushOff = "push: " + err.Error()
 		}
 		return
 	}
@@ -57,5 +57,12 @@ func wirePush(s *service.Service, cfg config.Push, home, dir, hostKeyPath string
 		s.PushOff = "push: " + err.Error()
 		return
 	}
+	if p == nil {
+		return
+	}
+	p.Answers = s.MintAnswer
 	s.Push = p
+	if err := p.StartsErr(); err != nil {
+		fmt.Fprintln(os.Stderr, "matchblox: island starts are off:", err)
+	}
 }

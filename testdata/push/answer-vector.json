@@ -1,0 +1,25 @@
+{
+  "note": "An approval's buzz: plain is the JSON sealed with the seal-vector.json suite and info. A Reject with n 0 is the Esc key.",
+  "private_key": "sLGys7S1tre4ubq7vL2+v8DBwsPExcbHyMnKy8zNzs8=",
+  "public_key": "Pz5fbYaSbJwSjPhFgVdPloQNmO5atTsew7duK7JblF4=",
+  "input": {
+    "line": "work-1 · desk asks: \"Bash\"",
+    "answer": {
+      "pane": "%3",
+      "pid": 4242,
+      "start": 917,
+      "sign": "5f0c2d9a7e31b864",
+      "approve": {
+        "n": 1,
+        "text": "Yes"
+      },
+      "reject": {
+        "n": 3,
+        "text": "No, and tell the agent what to do differently"
+      },
+      "ticket": "c0ffee00c0ffee00c0ffee00c0ffee00"
+    }
+  },
+  "plain": "{\"line\":\"work-1 · desk asks: \\\"Bash\\\"\",\"answer\":{\"pane\":\"%3\",\"pid\":4242,\"start\":917,\"sign\":\"5f0c2d9a7e31b864\",\"approve\":{\"n\":1,\"text\":\"Yes\"},\"reject\":{\"n\":3,\"text\":\"No, and tell the agent what to do differently\"},\"ticket\":\"c0ffee00c0ffee00c0ffee00c0ffee00\"}}",
+  "sealed": "ZBbUhS6Tx04zjcz1zIamZcnO077SuVD0zWUFZSUaLjpcVTq5+6srjeqvdFIEZSBZ7QREvQmgelFupXyCuomjbLAssthRI15MIpK6iGfbWDmv0v0sUMFCECxa5Gwz1KuOL4xC+h7gTwA4n2rQPjKe4lcsXYqhC7VIIcapibjzu7dnSmPntYOw1iEjCxE/wkzFNbbD0RWcirrjl3qmKewgnxwjFFupwe3A1d+TitEHgZ1wLfJCuAdPjYsuy3Jo7Ia8SyyhBjTHjjZ4ZL6Wb4ed8LbKdA4VMGN+8zTSWgQRwG5yPHASQUNJ1vtarygX1hLYL4SQ3FxDbxLKWdgDwkx4QTnxzyZyzbt3UIDA3+GS1hy9lbY/FZbrdwWyTCRNjyd/BsCzYjLLcRku0YeW5O89Zf8pOg=="
+}

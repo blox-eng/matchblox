@@ -195,11 +195,11 @@ func (s *Service) loadFamily() error {
 		}
 		dir := stoker.FamilyDir(state, id)
 		st, err := stoker.Open(dir)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("stoker %s: %w", id, err))
-			continue
+		var l stoker.Link
+		if err == nil {
+			l, err = stoker.ReadLink(dir)
 		}
-		l, err := stoker.ReadLink(dir)
+		s.StoreOff("stokers/"+id, err)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("stoker %s: %w", id, err))
 			continue

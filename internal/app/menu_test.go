@@ -76,7 +76,7 @@ func TestARefusedPickSaysWhy(t *testing.T) {
 	m, _ := promptConsole(t, promptScreen)
 	m = pressOn(m, "1", "1")
 	s, _ := m.sideChosen()
-	why := "not sent: kindle-web's menu changed — look again"
+	why := proto.QuestionChanged
 	m = upd(t, m, resultMsg{ActID: "a" + strconv.Itoa(m.acts), Err: why})
 	if _, n := m.chatMarks(s); n != 0 || m.noticeText != why {
 		t.Fatalf("sent %d, notice %q", n, m.noticeText)

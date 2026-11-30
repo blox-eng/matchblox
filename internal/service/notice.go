@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -26,6 +27,10 @@ type delivery struct {
 	taken   chains.Taken
 	notices map[pair][2]string
 	cleared string // the session id told its chain after a /clear
+	record  struct {
+		session string
+		sum     [32]byte
+	}
 }
 
 // newsHeardWait is how long the service holds news a hook took before it
@@ -33,8 +38,9 @@ type delivery struct {
 var newsHeardWait = 200 * time.Millisecond
 
 // news is what the match in n.Pane has not heard yet, in blocks: its inbox,
-// then the same-repo matches it can chain with. It empties the inbox; heard marks the rest as told, unheard gives
-// the inbox back.
+// its task record's fix, then the same-repo matches it can chain with. It
+// empties the inbox; heard marks the rest as told, unheard gives the inbox
+// back.
 func (s *Service) news(n proto.News) delivery {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -61,6 +67,13 @@ func (s *Service) news(n proto.News) delivery {
 	}
 	if texts := d.taken.Texts(); len(texts) > 0 {
 		blocks = append(blocks, "[matchblox] since your last turn:\n  "+strings.Join(texts, "\n  "))
+	}
+	// Codex runs no hooks, so it never asks for news: the row's flag is all
+	// it shows.
+	id := cmp.Or(x.SessionID, x.Pane)
+	if r := s.records[id]; r.flag != "" && !r.told && !r.held {
+		d.record.session, d.record.sum = id, r.sum
+		blocks = append(blocks, "[matchblox] your task "+r.flag+". "+r.fix)
 	}
 	if !slices.ContainsFunc(st.Off, d.me.Same) && s.ChainsNotice {
 		var notices []string
@@ -95,6 +108,10 @@ func (s *Service) holdLocked(d delivery, held bool) {
 			delete(s.heldCleared, d.cleared)
 		}
 	}
+	if r, ok := s.records[d.record.session]; ok && r.sum == d.record.sum {
+		r.held = held
+		s.records[d.record.session] = r
+	}
 }
 
 // heard marks d's notices as told, and tells the sender of each line in
@@ -105,6 +122,10 @@ func (s *Service) heard(d delivery) {
 	s.holdLocked(d, false)
 	s.toldSendersLocked(d)
 	delete(s.cleared, d.cleared)
+	if r, ok := s.records[d.record.session]; ok && r.sum == d.record.sum {
+		r.told = true
+		s.records[d.record.session] = r
+	}
 	for p, b := range d.notices {
 		if s.noticed == nil {
 			s.noticed = map[pair][2]string{}

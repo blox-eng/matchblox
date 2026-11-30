@@ -332,12 +332,14 @@ func TestADrivenPaneGivesNoGo(t *testing.T) {
 // TestAConsoleClaimFailsClosedWithoutDrivenJSON: Ruling AN. With
 // driven.json broken during a run, mid-run or across a restart of the
 // service, a console claim from a pane the stoker drove is still no
-// console: it frees nothing, and the mark comes back.
+// console: it frees nothing. The broken file stays, so the guard stays
+// closed; once it is moved away, the mark comes back.
 func TestAConsoleClaimFailsClosedWithoutDrivenJSON(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		s, _ := drivenPaneTest(t)
 		mustAct(t, s, fromStokerAct("message:%2", "rebase on main"))
-		if err := os.WriteFile(filepath.Join(s.Stoker.Dir(), "driven.json"), []byte("{broken"), 0o600); err != nil {
+		path := filepath.Join(s.Stoker.Dir(), "driven.json")
+		if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if restart {
@@ -346,12 +348,26 @@ func TestAConsoleClaimFailsClosedWithoutDrivenJSON(t *testing.T) {
 			ds.d = nil // what the service knew is gone with it
 			ds.mu.Unlock()
 		}
-		if res := actOver(t, s, 100, proto.ClientConsole, proto.Act{RecID: "message:%2", Confirm: "y", Text: "merge it"}); res.Err != "" {
-			t.Fatalf("restart %v: %q", restart, res.Err)
+		claim := func() {
+			t.Helper()
+			if res := actOver(t, s, 100, proto.ClientConsole, proto.Act{RecID: "message:%2", Confirm: "y", Text: "merge it"}); res.Err != "" {
+				t.Fatalf("restart %v: %q", restart, res.Err)
+			}
+			if res := actOver(t, s, 100, proto.ClientConsole, proto.Act{RecID: "park:%2"}); res.Err == "" {
+				t.Fatalf("restart %v: the driven pane parked %%2 as a console", restart)
+			}
 		}
-		if res := actOver(t, s, 100, proto.ClientConsole, proto.Act{RecID: "park:%2"}); res.Err == "" {
-			t.Fatalf("restart %v: the driven pane parked %%2 as a console", restart)
+		claim()
+		if b, _ := os.ReadFile(path); string(b) != "{broken" {
+			t.Fatalf("restart %v: the broken driven.json was written over: %s", restart, b)
 		}
+		if !denies(t, s, "%2", "gh pr merge 5") {
+			t.Errorf("restart %v: a broken driven.json let a merge through", restart)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		claim()
 		d, err := stoker.ReadDriven(s.Stoker.Dir())
 		if err != nil {
 			t.Fatalf("restart %v: driven.json was not written again: %v", restart, err)

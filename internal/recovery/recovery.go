@@ -10,17 +10,21 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
-// File is the record's name in matchblox's state folder.
-const File = "recover.json"
+// File is the record's name in matchblox's state folder. oldFile is its
+// name before it had a format, which older builds still read.
+const (
+	File    = "recover.v2.json"
+	oldFile = "recover.json"
+)
 
 // ExpireAfter is how long the entry of a lost server stays in the record.
 const ExpireAfter = 14 * 24 * time.Hour
@@ -88,43 +92,47 @@ type Checkout struct {
 	Unread              bool
 }
 
-// Store keeps recover.json in a directory. An empty dir keeps it in memory.
+// Store keeps the record in a directory. An empty dir keeps it in memory.
 type Store struct {
 	// Git reads the checkout of a folder (nil: ReadCheckout).
 	Git func(dir string) Checkout
-	// Moved is where Open moved a record that did not parse ("": none).
-	Moved string
-	dir   string
-	mu    sync.Mutex
-	by    map[string]Entry
+	dir string
+	mu  sync.Mutex
+	by  map[string]Entry
 }
 
-func (s *Store) path() string { return filepath.Join(s.dir, File) }
+type recordFile struct {
+	statefile.Head
+	Entries []Entry `json:"entries"`
+}
 
-// Open reads the record. A missing file is an empty record; one that does
-// not parse is moved aside, so a broken file never stops the service.
+func (s *Store) file() statefile.File {
+	return statefile.File{
+		Dir: s.dir, Name: File, Old: oldFile, Format: 2,
+		Steps: map[int]func([]byte) ([]byte, error){1: wrapEntries},
+	}
+}
+
+func wrapEntries(b []byte) ([]byte, error) {
+	var f recordFile
+	if err := json.Unmarshal(b, &f.Entries); err != nil {
+		return nil, err
+	}
+	return json.Marshal(f)
+}
+
+// Open reads the record, or migrates recover.json into it. A missing file
+// is an empty record. A newer or broken one is an error and stays.
 func Open(dir string) (*Store, error) {
 	s := &Store{dir: dir, by: map[string]Entry{}}
 	if dir == "" {
 		return s, nil
 	}
-	b, err := os.ReadFile(s.path()) //nolint:gosec // our own state dir
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	var f recordFile
+	if err := s.file().Read(&f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	var list []Entry
-	if err := json.Unmarshal(b, &list); err != nil {
-		bad := s.path() + ".bad-" + time.Now().UTC().Format("20060102T150405")
-		if err := os.Rename(s.path(), bad); err != nil {
-			return nil, err
-		}
-		s.Moved = bad
-		return s, nil
-	}
-	for _, e := range list {
+	for _, e := range f.Entries {
 		s.by[e.key()] = e
 	}
 	return s, nil
@@ -295,8 +303,7 @@ func (s *Store) List() []Entry {
 	return out
 }
 
-// save writes the record atomically, readable by its owner only. Callers
-// hold mu.
+// save writes the record, readable by its owner only. Callers hold mu.
 func (s *Store) save() error {
 	if s.dir == "" {
 		return nil
@@ -306,30 +313,5 @@ func (s *Store) save() error {
 		list = append(list, e)
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].key() < list[j].key() })
-	b, err := json.MarshalIndent(list, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.dir, ".recover-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Sync(); err != nil { // a power loss must not leave an empty record
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), s.path())
+	return s.file().Write(recordFile{Entries: list})
 }

@@ -132,3 +132,47 @@ func prefix(s string, n int) string {
 	}
 	return s
 }
+
+// Wait is the kind of answer a waiting screen needs.
+type Wait int
+
+const (
+	// Other is a question, or no wait.
+	Other Wait = iota
+	// Approval is a tool's permission menu.
+	Approval
+	// Plan is the menu that ends plan mode.
+	Plan
+)
+
+func (w Wait) String() string { return [...]string{"", "approval", "plan"}[w] }
+
+// toolRe is the header a permission menu draws above itself, naming the tool.
+var toolRe = regexp.MustCompile(`^(?:(\w+) command|(Edit|Write|Read) file)$`)
+
+// WaitOf sorts a waiting screen: a plan when its menu holds the yes that
+// keeps manual approval of edits, an approval when Explain reads a
+// permission prompt. The tool is the header nearest above the menu, or "".
+func WaitOf(screen string) (Wait, string) {
+	ls := menuLines(screen)
+	for _, l := range ls {
+		if _, label, ok := option(l); ok && strings.HasPrefix(label, "Yes") && strings.Contains(label, "manually approve edits") {
+			return Plan, ""
+		}
+	}
+	if Explain(screen).Kind != Permits {
+		return Other, ""
+	}
+	first := len(ls)
+	for i, l := range ls {
+		if n, _, ok := option(l); ok && n == 1 {
+			first = i
+		}
+	}
+	for i := first - 1; i >= 0; i-- {
+		if m := toolRe.FindStringSubmatch(ls[i]); m != nil {
+			return Approval, m[1] + m[2]
+		}
+	}
+	return Approval, ""
+}

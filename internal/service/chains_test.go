@@ -159,21 +159,126 @@ func TestChainsSurviveARestart(t *testing.T) {
 	}
 }
 
-func TestACorruptChainsFileStartsEmpty(t *testing.T) {
+// A format 1 chains.json keeps its chains, gets a version, and leaves a copy.
+func TestChainsWithNoVersionAreKept(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "chains.json")
-	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+	old := `{"chains":[{"id":"%a#1","name":"a","repo":"","members":[{"session_id":"a"},{"session_id":"b"}]},` +
+		`{"id":"%c#1","name":"c","repo":"","members":[{"session_id":"c"},{"session_id":"d"}]}]}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newTest(t, time.Hour) // no sample: it would prune the chains' members
+	s.ChainsPath = path
+	s.mu.Lock()
+	n := len(s.chainsLocked().Chains)
+	s.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("chains = %d, want 2", n)
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), `"format":2`) {
+		t.Fatalf("chains.json = %s, %v", b, err)
+	}
+	if b, err := os.ReadFile(path + ".v1"); err != nil || string(b) != old {
+		t.Fatalf("chains.json.v1 = %s, %v", b, err)
+	}
+}
+
+// chainsStay loads the chains from a file that must not change, makes a
+// chain, and returns the doc's off lines.
+func chainsStay(t *testing.T, body string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "chains.json")
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s := chainTest(t, path)
-	if doc := chainSample(s, chainSessions...); doc.Chains != nil {
-		t.Fatalf("from a corrupt file: %+v", doc.Chains)
-	}
-	if b, err := os.ReadFile(path + ".bad"); err != nil || string(b) != "{not json" {
-		t.Fatalf("chains.json.bad = %q, %v", b, err)
+	s.mu.Lock()
+	err := s.saveChainsLocked()
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatalf("an unchanged store saved: %v", err)
 	}
 	chainFrom(t, s, "%1", proto.ChainPrefix+"%2")
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("the empty store did not save: %v", err)
+	doc := chainSample(s, chainSessions...)
+	if b, err := os.ReadFile(path); err != nil || string(b) != body {
+		t.Fatalf("chains.json = %q, %v; want %q", b, err, body)
+	}
+	if names, _ := filepath.Glob(filepath.Join(dir, "*")); len(names) != 1 {
+		t.Fatalf("files = %q, want only chains.json", names)
+	}
+	return doc.Off
+}
+
+func TestABrokenChainsFileStays(t *testing.T) {
+	off := chainsStay(t, "{nope")
+	want := "chains: chains.json does not parse. Move it away, and matchblox starts it empty."
+	if !slices.Contains(off, want) {
+		t.Fatalf("off = %q, want %q", off, want)
+	}
+}
+
+func TestNewerChainsAreNotWritten(t *testing.T) {
+	off := chainsStay(t, `{"format":3,"written_by":"v9.0.0","chains":[]}`)
+	want := "chains: chains.json was written by matchblox v9.0.0 (format 3, this build knows 2)."
+	if !slices.ContainsFunc(off, func(l string) bool { return strings.HasPrefix(l, want) }) {
+		t.Fatalf("off = %q, want %q", off, want)
+	}
+}
+
+// A chains.json repaired in place is read again with no restart, and the
+// empty store that was off never writes over it.
+func TestARepairedChainsFileIsReadAgain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chains.json")
+	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := chainTest(t, path)
+	if res := chainFrom(t, s, "%1", proto.ChainPrefix+"%2"); res.Err == "" {
+		t.Fatalf("a chain over a broken file = %+v, want refused", res)
+	}
+	fixed := `{"chains":[{"id":"%a#1","name":"a","repo":"","members":[{"session_id":"a"},{"session_id":"b"}]},` +
+		`{"id":"%c#1","name":"c","repo":"","members":[{"session_id":"c"},{"session_id":"d"}]}]}`
+	if err := os.WriteFile(path, []byte(fixed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	n := len(s.chainsLocked().Chains)
+	err := s.saveChainsLocked()
+	s.mu.Unlock()
+	if n != 2 || err != nil {
+		t.Fatalf("chains = %d, save %v; want 2, nil", n, err)
+	}
+	if st, err := chains.Load(path); err != nil || len(st.Chains) != 2 {
+		t.Fatalf("chains.json holds %+v, %v; want both chains", st, err)
+	}
+	if off := s.offLines(); len(off) != 0 {
+		t.Fatalf("off = %q, want none", off)
+	}
+}
+
+// A save of a store that is off reads the file first: one repaired since
+// is taken, not written over.
+func TestASaveOverARepairedChainsFileReadsItFirst(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "chains.json")
+	if err := os.WriteFile(path, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := chainTest(t, path)
+	fixed := `{"format":2,"chains":[{"id":"%a#1","name":"a","repo":"","members":[{"session_id":"a"},{"session_id":"b"}]}]}`
+	s.mu.Lock()
+	s.chainsLocked().SetOff(chains.Member{SessionID: "s9"}, true)
+	if err := os.WriteFile(path, []byte(fixed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := s.saveChainsLocked()
+	n := len(s.Chains.Chains)
+	s.mu.Unlock()
+	if err == nil || n != 1 {
+		t.Fatalf("save = %v, chains %d; want an error and the file's one chain", err, n)
+	}
+	if b, _ := os.ReadFile(path); string(b) != fixed {
+		t.Fatalf("chains.json = %s, want it as repaired", b)
 	}
 }
 

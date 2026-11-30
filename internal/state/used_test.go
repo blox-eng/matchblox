@@ -1,7 +1,9 @@
 package state
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,17 +23,17 @@ func TestUsedAddKeepsTheNewestFirstOnce(t *testing.T) {
 	}
 }
 
-func TestUsedReadsAMissingOrBrokenFileAsEmpty(t *testing.T) {
+func TestUsedReadsAMissingFileAsEmpty(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "used.json")
-	if u := ReadUsed(p); len(u.Repos) != 0 {
-		t.Fatalf("%+v", u)
+	if u, err := ReadUsed(p); len(u.Repos) != 0 || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("%+v, %v", u, err)
 	}
 	u := Used{}.Add(time.Date(2026, 10, 24, 9, 0, 0, 0, time.UTC), "/src/a")
 	if err := WriteUsed(p, u); err != nil {
 		t.Fatal(err)
 	}
-	if got := ReadUsed(p); len(got.Repos) != 1 || got.Repos[0].Path != "/src/a" {
+	if got, err := ReadUsed(p); err != nil || len(got.Repos) != 1 || got.Repos[0].Path != "/src/a" {
 		t.Fatalf("%+v", got)
 	}
 }
