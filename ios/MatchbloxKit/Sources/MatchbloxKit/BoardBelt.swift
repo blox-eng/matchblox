@@ -6,7 +6,8 @@ import Foundation
 /// keys that are off, and `;chat` after them while the chat takes the whole screen. Home is
 /// `◂` (back to the list), the session's keys (at most three), then `↑ ↓ ⏎`; the tail has the
 /// list's keys. A key that is off is dim and sends nothing. A token
-/// the app does not know is not drawn.
+/// the app does not know is not drawn. The card's `a` and `n` are no belt keys: they raise the
+/// Approve and Reject strip over the belt.
 public struct BoardBelt: Equatable, Sendable {
     public enum Shape: Equatable, Sendable { case board, box, menu }
 
@@ -19,6 +20,10 @@ public struct BoardBelt: Equatable, Sendable {
     public let dim: Set<String>
     /// The chat takes the whole screen: the list and its row menu are not on it.
     public let chat: Bool
+    /// The chosen session waits for an approval, and `a` approves it.
+    public let approve: Bool
+    /// The chosen session waits for an approval, and `n` rejects it.
+    public let reject: Bool
 
     /// The app's answer to each value it takes while its belt shows Board (`keycmd.BeltKey`).
     public static let answer = Array("\u{1b}_matchblox;belt\u{1b}\\".utf8)
@@ -36,12 +41,15 @@ public struct BoardBelt: Equatable, Sendable {
     /// The console's cog token is `comma`: "," separates tokens.
     private static let tail = ["c", "ctrl+o", "s", "g", "/", "m", "z", "N", "tab", "x", "?", ",", "t", "D"]
 
-    private init(shape: Shape, card: [String], armed: String?, dim: Set<String>, chat: Bool = false) {
+    private init(shape: Shape, card: [String], armed: String?, dim: Set<String>, chat: Bool = false,
+                 approve: Bool = false, reject: Bool = false) {
         self.shape = shape
         self.card = card
         self.armed = armed
         self.dim = dim
         self.chat = chat
+        self.approve = approve
+        self.reject = reject
     }
 
     /// The board a value says, or nil for the empty value: the console left the board. A value
@@ -61,10 +69,14 @@ public struct BoardBelt: Equatable, Sendable {
             let list = { (part: Substring) in part.split(separator: ",").map(String.init) }
             var card: [String] = []
             var armed: String?
+            var approve = false
+            var reject = false
             for token in list(value[..<split]) {
                 let starred = token.hasSuffix("*")
                 let raw = starred ? String(token.dropLast()) : token
                 let key = raw == "comma" ? "," : raw
+                if key == "a" { approve = true }
+                if key == "n" { reject = true }
                 guard Self.cardTokens.contains(key), !card.contains(key) else { continue }
                 card.append(key)
                 if starred { armed = key }
@@ -72,7 +84,8 @@ public struct BoardBelt: Equatable, Sendable {
             let dim = list(value[value.index(after: split)...]).map { $0 == "comma" ? "," : $0 }
             let off = dim.filter { Self.cardTokens.contains($0) && !card.contains($0) }
             card += off
-            self.init(shape: .board, card: Array(card.prefix(Self.maxCard)), armed: armed, dim: Set(dim), chat: chat)
+            self.init(shape: .board, card: Array(card.prefix(Self.maxCard)), armed: armed, dim: Set(dim), chat: chat,
+                      approve: approve, reject: reject)
         }
     }
 
@@ -161,6 +174,7 @@ public struct BoardBelt: Equatable, Sendable {
             "x": act("x", "x kill", "kill"),
             "?": act("?", "?", "keys"), ",": act(",", ",", "machine"),
             "t": act("t", "t", "shell"), "D": act("D", "D", "diff"),
+            "a": act("a", "Approve", "approve"), "n": act("n", "Reject", "reject"),
             "runs": word("runs", "y runs", "y, run", Array("y".utf8)),
             "cancels": word("cancels", "esc cancels", "escape, cancel", [esc]),
             "do": word("do", "⏎ do", "return, do", [0x0d]), "close": word("close", "esc close", "escape, close", [esc]),

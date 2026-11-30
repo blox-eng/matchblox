@@ -116,3 +116,55 @@ func TestNStillStopsTheNightElsewhere(t *testing.T) {
 		t.Fatalf("n in the list: sent %+v, sheet %+v", sent(m), m.sheet)
 	}
 }
+
+// beltTapOn is a tap on the belt's act key key from the client on tty.
+func beltTapOn(t *testing.T, m Model, key, tty string) Model {
+	t.Helper()
+	next, cmd := m.Update(tapFrom(key, tty))
+	return fed(next, cmd).(Model)
+}
+
+func TestATapFromAnotherTerminalDoesNothing(t *testing.T) {
+	m := waitConsole(t, "approval", menuFile(t, "claude-bash-2.1.330.txt"))
+	pocketAndDesk(&m)
+	for _, k := range []string{"a", "n"} {
+		if got := beltTapOn(t, m, k, beltDesk); len(sent(got)) != 0 || got.noticeText != "a belt tap from a terminal that is not on its Board layout" {
+			t.Errorf("%s from the desk: sent %+v, notice %q", k, sent(got), got.noticeText)
+		}
+	}
+}
+
+func TestATapApprovesAtOnce(t *testing.T) {
+	screen := menuFile(t, "claude-bash-2.1.330.txt")
+	for _, focus := range []string{"line", "list"} {
+		for key, want := range map[string]string{"a": "1\x00Yes\x00", "n": "4\x00No\x00"} {
+			m := waitConsole(t, "approval", screen)
+			pocketOnly(&m)
+			if focus == "list" {
+				m.toList()
+			}
+			oneChoose(t, beltTapOn(t, m, key, beltPhone), want+menu.Sign(screen))
+		}
+	}
+}
+
+func TestBeltSaysApproveAndReject(t *testing.T) {
+	m := waitConsole(t, "approval", menuFile(t, "claude-bash-2.1.330.txt"))
+	if got := m.beltValue(); got != "a,n,1,2,3;s,g" {
+		t.Errorf("an approval: %q, want a,n,1,2,3;s,g", got)
+	}
+	if got := typeLine(m, "h").beltValue(); got != ";a,n,1,2,3,up,down,s,g" {
+		t.Errorf("an approval, the line holds text: %q", got)
+	}
+	if got := waitConsole(t, "", "Which way?\n❯ 1. Yes\n  2. No\n").beltValue(); got != "1,2;s,g" {
+		t.Errorf("a question: %q, want 1,2;s,g", got)
+	}
+}
+
+func TestATapOnRejectWithNoApprovalStopsNoNight(t *testing.T) {
+	m := waitConsole(t, "", "Which way?\n❯ 1. Yes\n  2. No\n")
+	pocketOnly(&m)
+	if got := beltTapOn(t, m, "n", beltPhone); len(sent(got)) != 0 || got.sheet != nil || got.noticeText != "no approval waits here" {
+		t.Errorf("n on a question: sent %+v, sheet %+v, notice %q", sent(got), got.sheet, got.noticeText)
+	}
+}

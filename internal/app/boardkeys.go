@@ -542,14 +542,20 @@ func (m Model) beltKeys() []beltKey {
 	)
 }
 
-// cardBelt are the chosen session's keys on the belt: the digits of the
-// options it asks (at most three; off on another host, which takes no
-// digit, and off while its line holds text, where a digit types), or p for
-// the ship that waits for its merge and y for the go that waits.
+// cardBelt are the chosen session's keys on the belt: a and n for an
+// approval or a plan with known options, then the digits of the options it
+// asks (at most three; off on another host, which takes no digit, and off
+// while its line holds text, where a digit types), or p for the ship that
+// waits for its merge and y for the go that waits.
 func (m Model) cardBelt(s sample.Session, typed bool) []beltKey {
 	var ks []beltKey
 	if q, _, answers := m.digitMenu(s); answers {
 		if _, sent := m.chatMarks(s); sent == 0 {
+			if m.answersByKey(s) {
+				yes, no := beltOf(m.keys.board.Approve, "", "approve", !typed), beltOf(m.keys.board.Reject, "", "reject", !typed)
+				yes.Act, no.Act = true, true
+				ks = append(ks, yes, no)
+			}
 			for i := range min(len(q.Options), 3) {
 				n := strconv.Itoa(i + 1)
 				ks = append(ks, beltKey{Key: n, Face: n, Word: "answer", On: !typed, Act: true})

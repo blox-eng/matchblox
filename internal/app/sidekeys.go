@@ -243,6 +243,11 @@ func (m Model) listKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 		return m.askShell()
 	case (m.deskFrame || m.tapping) && bkey.Matches(k, m.keys.desk.Diff):
 		return m.askReview()
+	case m.tapping && bkey.Matches(k, bk.Approve, bk.Reject):
+		if ok && m.lines[paneOf(s)] == "" && m.answersByKey(s) {
+			return m.answerKey(s, bkey.Matches(k, bk.Approve))
+		}
+		cmd = m.notice("no approval waits here")
 	case m.footAt > 0 && bkey.Matches(k, append([]bkey.Binding{mk.Park, bk.Copy, bk.Chain, bk.Menu}, m.rowActKeys()...)...):
 		cmd = m.notice(strings.Join([]string{mk.Park.Help().Key, bk.Copy.Help().Key, bk.Chain.Help().Key, bk.Menu.Help().Key}, " ") +
 			" act on a session · " + sk.Up.Help().Key + " chooses one")
@@ -367,7 +372,7 @@ func (m Model) noRowWhy() string {
 func (m Model) beltActs() []bkey.Binding {
 	bk, mk := m.keys.board, m.keys.main
 	dk := m.keys.desk
-	return []bkey.Binding{bk.Copy, bk.Menu, bk.Chain, bk.Host, bk.Merge, mk.Second, mk.Search, mk.Park, mk.Grant, mk.New, dk.Question, dk.Cog, dk.Shell, dk.Diff}
+	return []bkey.Binding{bk.Copy, bk.Menu, bk.Chain, bk.Host, bk.Merge, mk.Second, mk.Search, mk.Park, mk.Grant, mk.New, dk.Question, dk.Cog, dk.Shell, dk.Diff, bk.Approve, bk.Reject}
 }
 
 // beltTap is a tap on an act key of Pocket's belt, from the client on tty

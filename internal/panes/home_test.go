@@ -478,3 +478,14 @@ func TestAGuardedPaneIsNoConsole(t *testing.T) {
 		t.Errorf("with only a guarded Cursor on the server, a console exists = %q, want none", got)
 	}
 }
+
+// TestTapKeysArgvBindsApprove: approve and reject take the slots after the
+// old taps, so the app's old taps keep theirs.
+func TestTapKeysArgvBindsApprove(t *testing.T) {
+	line := strings.Join(TapKeysArgv(), " ")
+	for slot, k := range map[string]string{"966": "a", "967": "n"} {
+		if want := "user-keys[" + slot + "] " + keycmd.TapKey(k); !strings.Contains(line, want) {
+			t.Errorf("TapKeysArgv lacks %q", want)
+		}
+	}
+}

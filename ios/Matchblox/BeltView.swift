@@ -79,6 +79,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
             guard layout != oldValue else { return }
             if savesLayout { layout.savePick(inDemo: isDemo, to: .standard) }
             runOff()
+            showStrip()
         }
     }
     /// False while the belt turns as the console's board asks: that turn is no pick.
@@ -89,6 +90,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     var board = BoardBelt.away {
         didSet {
             guard board != oldValue else { return }
+            showStrip()
             if layout != .board || Self.catalog.keys(.board, agent: agent, mine: [], board: board) == builtKeys {
                 paintKeys()
                 spoken = nil
@@ -169,6 +171,9 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     private let pull = UIPanGestureRecognizer()
     private let drawer = UIView()
     private lazy var drawerHeight: NSLayoutConstraint = drawer.heightAnchor.constraint(equalToConstant: 0)
+    /// Approve and Reject, over the belt on Board while the chosen session waits for an approval.
+    private let strip = AnswerStrip()
+    private lazy var stripHeight: NSLayoutConstraint = strip.heightAnchor.constraint(equalToConstant: 0)
     private let trayModel: TrayModel
     private let trayHost: UIHostingController<MatchTrayView>
     /// Counts each open, close and pick, so a close that was due after a pick knows it is stale.
@@ -226,6 +231,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         model.onBox = { [weak self] in self?.boxTapped() }
         buildHandle()
         buildDrawer()
+        buildStrip()
         buildBelt()
         updateName()
     }
@@ -328,6 +334,33 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         ])
     }
 
+    /// Shut, the strip has no height; it opens while Board says Approve or Reject answers.
+    private func buildStrip() {
+        strip.isHidden = true
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        strip.onSend = { [weak self] bytes in self?.onSend(bytes) }
+        addSubview(strip)
+        NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: drawer.bottomAnchor),
+            strip.leadingAnchor.constraint(equalTo: leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stripHeight,
+        ])
+    }
+
+    /// The strip shows on Board only: the console takes a tap from the app while its belt shows
+    /// Board (`beltTap` in Go).
+    private func showStrip() {
+        strip.show(approve: board.approve, reject: board.reject)
+        let shows = layout == .board && (board.approve || board.reject)
+        guard shows == strip.isHidden else { return }
+        strip.isHidden = !shows
+        stripHeight.constant = shows ? AnswerStrip.height : 0
+        spoken = nil
+        invalidateIntrinsicContentSize()
+        UIAccessibility.post(notification: .layoutChanged, argument: nil)
+    }
+
     private func buildBelt() {
         belt.backgroundColor = BeltLook.sleeve
         belt.clipsToBounds = true
@@ -362,7 +395,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         let bottom = belt.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor)
         bottom.priority = .init(999)
         NSLayoutConstraint.activate([
-            belt.topAnchor.constraint(equalTo: drawer.bottomAnchor),
+            belt.topAnchor.constraint(equalTo: strip.bottomAnchor),
             // In landscape the keys stay clear of the notch and the rounded corners.
             belt.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
             belt.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
@@ -1076,6 +1109,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
             }
             var elements: [Any] = [name, keyboardButton]
             if trayOpen { elements.append(trayHost.view as Any) }
+            if !strip.isHidden { elements.append(strip) }
             guard let motion else {
                 spoken = elements
                 return elements

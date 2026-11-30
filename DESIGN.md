@@ -377,7 +377,15 @@ the head's speckles stand still; its heat colour still shows.
   `↑ ↓ ⏎`; the tail `c copy`, `m menu`, `g chain`, `v one line`, `s
   hosts`, `u strip`, `⇥ machine`, `x kill`, `←`, `→`, `]`, `[`, `/`,
   `z park`). Under the consent box the belt is `◂`, `y runs`, `esc
-  cancels`.
+  cancels`. While the chosen card waits for an approval or a plan whose
+  options matchblox knows, a strip of two flat keys sits above the belt:
+  `Approve` in the accent and `Reject` in the stamp's ink, each with the
+  stamp's edge (`BeltLook.stampEdge`), 44 pt high, side by side. One tap
+  answers; the console's `a` and `n` do the same. Nielsen: the strip shows
+  the wait as it is (visibility of status); it shows only for a known
+  allow-once, never for "don't ask again", and the service still checks the
+  screen (error prevention); the words are on the keys (recognition over
+  recall); `Reject` is always beside `Approve` (user control).
 - **Machine:** the other tab, a list of rows: `stoker`, `git`, `history`,
   `panes` (`⏎` opens the view over the body, `esc` comes back to its row),
   then usage, the machine, the detached busy loops (their rows, `⏎` and
