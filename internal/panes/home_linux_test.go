@@ -217,34 +217,67 @@ func TestTheWayBackFromAShellPane(t *testing.T) {
 // TestTheWayBackFromTheDeskAgentGoesToTheList: in the desk, the header and
 // the bar run matchblox too, as frames. Prefix m and the home key from the
 // agent beside the list give the keys to the list, never to a frame.
+// deskWindow splits the console's window as the desk does: a 1-row header
+// and bar that run matchblox as frames, and an agent beside the list. It
+// returns the list, header, bar and agent panes.
+func deskWindow(t *testing.T, tmux func(...string) string, target string) (list, header, bar, agent string) {
+	t.Helper()
+	list = tmux("display-message", "-p", "-t", target, "#{pane_id}")
+	frame := t.TempDir() + "/" + Home
+	if err := os.Symlink("/bin/sleep", frame); err != nil {
+		t.Fatal(err)
+	}
+	header = tmux("split-window", "-v", "-b", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
+	bar = tmux("split-window", "-v", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
+	agent = tmux("split-window", "-h", "-t", list, "-P", "-F", "#{pane_id}", "sleep", "100")
+	for k, v := range map[string]string{"@matchblox_console": list, "@matchblox_beside": agent, "@matchblox_header": header, "@matchblox_bar": bar} {
+		tmux("set-option", "-w", "-t", list, k, v)
+	}
+	waitFor(t, func() bool {
+		return tmux("display-message", "-p", "-t", bar, "#{pane_current_command}") == Home
+	})
+	return list, header, bar, agent
+}
+
+// The way back from the desk's agent, or from its header or bar after a tap
+// there, gives the keys to the list: the frames run matchblox too, and
+// neither reads the home key.
 func TestTheWayBackFromTheDeskAgentGoesToTheList(t *testing.T) {
 	for name, press := range map[string]func(*testing.T, *os.File){"prefix m": pressPrefixM, "the home key": pressHomeKey} {
-		t.Run(name, func(t *testing.T) {
-			sock, tmux, _ := consolePane(t)
-			list := tmux("display-message", "-p", "-t", "="+Home+":", "#{pane_id}")
-			frame := t.TempDir() + "/" + Home
-			if err := os.Symlink("/bin/sleep", frame); err != nil {
-				t.Fatal(err)
-			}
-			header := tmux("split-window", "-v", "-b", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
-			bar := tmux("split-window", "-v", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
-			agent := tmux("split-window", "-h", "-t", list, "-P", "-F", "#{pane_id}", "sleep", "100")
-			for k, v := range map[string]string{"@matchblox_console": list, "@matchblox_beside": agent, "@matchblox_header": header, "@matchblox_bar": bar} {
-				tmux("set-option", "-w", "-t", list, k, v)
-			}
-			waitFor(t, func() bool {
-				return tmux("display-message", "-p", "-t", bar, "#{pane_current_command}") == Home
+		for _, from := range []string{"agent", "header", "bar"} {
+			t.Run(name+" from the "+from, func(t *testing.T) {
+				sock, tmux, _ := consolePane(t)
+				list, header, bar, agent := deskWindow(t, tmux, "="+Home+":")
+				tmux("select-pane", "-t", map[string]string{"agent": agent, "header": header, "bar": bar}[from])
+				tmux(HomeKeyArgv()[1:]...)
+				term := attach(t, sock, Home)
+				waitFor(t, func() bool { return tmux("list-clients", "-F", "#{client_session}") == Home })
+				time.Sleep(100 * time.Millisecond)
+				press(t, term)
+				time.Sleep(300 * time.Millisecond)
+				if got := tmux("display-message", "-p", "-t", "="+Home+":", "#{pane_id}"); got != list {
+					t.Errorf("the keys went to %s, want the list %s (header %s, bar %s, agent %s)", got, list, header, bar, agent)
+				}
 			})
-			tmux(HomeKeyArgv()[1:]...)
-			term := attach(t, sock, Home)
-			waitFor(t, func() bool { return tmux("list-clients", "-F", "#{client_session}") == Home })
-			time.Sleep(100 * time.Millisecond)
-			press(t, term)
-			time.Sleep(300 * time.Millisecond)
-			if got := tmux("display-message", "-p", "-t", "="+Home+":", "#{pane_id}"); got != list {
-				t.Errorf("the keys went to %s, want the list %s (header %s, bar %s, agent %s)", got, list, header, bar, agent)
-			}
-		})
+		}
+	}
+}
+
+// With no session named as the first console, the way back goes to a
+// console in another session: on a desk, its list, never its bar.
+func TestTheWayBackWithNoHomeSkipsTheDeskFrames(t *testing.T) {
+	sock, tmux, _ := consolePane(t)
+	tmux("rename-session", "-t", "="+Home, Home+"-2")
+	list, header, bar, _ := deskWindow(t, tmux, "="+Home+"-2:")
+	tmux("new-session", "-d", "-s", "work")
+	tmux(HomeKeyArgv()[1:]...)
+	term := attach(t, sock, "work")
+	waitFor(t, func() bool { return tmux("list-clients", "-F", "#{client_session}") == "work" })
+	time.Sleep(100 * time.Millisecond)
+	pressPrefixM(t, term)
+	time.Sleep(300 * time.Millisecond)
+	if got := tmux("display-message", "-p", "#{pane_id}"); got != list {
+		t.Errorf("the keys went to %s, want the list %s (header %s, bar %s)", got, list, header, bar)
 	}
 }
 
