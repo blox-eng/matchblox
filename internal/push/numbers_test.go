@@ -3,6 +3,7 @@ package push
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/limits"
@@ -195,5 +196,51 @@ func TestNumbersMovedAsideComeBack(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "numbers.json.bad-20261127T130004")); err != nil {
 		t.Fatalf("a file of the other store was touched: %v", err)
+	}
+}
+
+func TestNumbersWithNoVersionKeepTheirValues(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":159,"next_account":1,"sessions":{"a":158},"accounts":{}}`); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if got := n.Session("a"); got != 158 {
+		t.Fatalf("a = %d, want 158", got)
+	}
+	if got := n.Session("b"); got != 159 {
+		t.Fatalf("b = %d, want 159", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json.v1")); err != nil {
+		t.Fatalf("no copy of the old file: %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "numbers.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"format":2`) {
+		t.Fatalf("numbers.json = %s, want format 2", b)
+	}
+}
+
+// A guard: an old numbers.json that migrates still takes back the numbers of
+// the files that builds before #552 moved aside.
+func TestRecoverStillTakesBackBadFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":2,"sessions":{"a":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json.bad-20261126T213030"), []byte(`{"next_session":159,"sessions":{"s1":158}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if got := n.Session("s1"); got != 158 {
+		t.Fatalf("s1 = %d, want 158 from the moved file", got)
+	}
+	if got := n.Session("a"); got != 1 {
+		t.Fatalf("a = %d, want 1", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "numbers.json.recovered-20261126T213030")); err != nil {
+		t.Fatalf("the moved file was not taken back: %v", err)
 	}
 }

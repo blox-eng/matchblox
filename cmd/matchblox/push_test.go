@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 // fakeRelay is a relay on this machine that counts the sends and answers
@@ -147,7 +147,7 @@ func TestUnreadableNumbersKeepPushOff(t *testing.T) {
 	if s.Push != nil || s.PushNumbers != nil {
 		t.Fatalf("push on with a bad numbers.json: %v, %v", s.Push, s.PushNumbers)
 	}
-	if !strings.HasPrefix(s.PushOff, "push: numbers: ") {
+	if s.PushOff != "push: numbers.json does not parse. Move it away, and matchblox starts it empty." {
 		t.Fatalf("push line %q", s.PushOff)
 	}
 	if n := hits.Load(); n != 0 {
@@ -160,4 +160,31 @@ func TestUnreadableNumbersKeepPushOff(t *testing.T) {
 		t.Fatalf("push off with a good dir: %q", good.PushOff)
 	}
 	good.Push.Close()
+}
+
+// A numbers.json from a newer build stays as it is and keeps push off; the
+// push line names the build and the way back.
+func TestNumbersFromANewerBuildStay(t *testing.T) {
+	statefile.Build = "test"
+	url, hits := fakeRelay(t, http.StatusOK)
+	dir := t.TempDir()
+	newer := []byte(`{"format":3,"written_by":"0.72.0","sessions":{"a":4}}`)
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json"), newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &service.Service{}
+	wirePush(s, config.Push{Relay: url}, registered(t), dir, hostKey(t))
+	want := "push: numbers.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`."
+	if s.PushOff != want {
+		t.Fatalf("push line %q, want %q", s.PushOff, want)
+	}
+	if s.Push != nil || s.PushNumbers != nil || hits.Load() != 0 {
+		t.Fatal("push is on with a newer numbers.json")
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "numbers.json")); err != nil || string(b) != string(newer) {
+		t.Fatalf("numbers.json = %s, %v; want it unchanged", b, err)
+	}
+	if extra, _ := filepath.Glob(filepath.Join(dir, "numbers.json.*")); len(extra) != 0 {
+		t.Fatalf("new files beside numbers.json: %v", extra)
+	}
 }

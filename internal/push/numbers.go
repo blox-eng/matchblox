@@ -2,7 +2,8 @@ package push
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 // Numbers gives each session and each account one small number for life, so a
@@ -25,6 +27,7 @@ type Numbers struct {
 }
 
 type numState struct {
+	statefile.Head
 	NextSession int            `json:"next_session"`
 	NextAccount int            `json:"next_account"`
 	NextChain   int            `json:"next_chain,omitempty"`
@@ -58,17 +61,12 @@ func (s *numState) fix() {
 }
 
 // OpenNumbers reads numbers.json in dir. A missing file is an empty set. A
-// file that cannot be read or does not parse is an error: starting again at 1
-// would give old numbers, and their names on the phone, to new sessions.
+// file that cannot be read, does not parse or comes from a newer build is an
+// error: starting again at 1 would give old numbers, and their names on the
+// phone, to new sessions.
 func OpenNumbers(dir string) (*Numbers, error) {
 	n := &Numbers{dir: dir}
-	b, err := os.ReadFile(filepath.Join(dir, "numbers.json")) //nolint:gosec // our own state dir
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(b, &n.st); err != nil {
-			return nil, fmt.Errorf("numbers.json: %w", err)
-		}
-	case !os.IsNotExist(err):
+	if err := n.file().Read(&n.st); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	n.st.fix()
@@ -253,13 +251,15 @@ func chainName(c chains.Chain) string {
 	return c.ID
 }
 
+func (n *Numbers) file() statefile.File {
+	return statefile.File{Dir: n.dir, Name: "numbers.json", Format: 2, Steps: map[int]func([]byte) ([]byte, error){
+		1: func(b []byte) ([]byte, error) { return b, nil },
+	}}
+}
+
 // save writes numbers.json whole. The caller holds mu.
 func (n *Numbers) save() error {
-	b, err := json.Marshal(n.st)
-	if err != nil {
-		return err
-	}
-	return writeAtomic(n.dir, "numbers.json", b)
+	return n.file().Write(n.st)
 }
 
 // writeAtomic writes name in dir whole, through a temporary file and a

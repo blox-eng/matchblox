@@ -219,7 +219,7 @@ type Service struct {
 	// ([push] off, or a fixture).
 	Push *push.Sender
 	// PushOff is the Machine tab's push line while Push is nil because push
-	// could not start (`push: numbers: <why>`); "" when it is off by choice.
+	// could not start (`push: <why>`); "" when it is off by choice.
 	PushOff string
 	// Chains are the chains of this host, under mu. Nil: loaded from
 	// ChainsPath at first use.
