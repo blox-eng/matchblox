@@ -8,9 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/tmuxtest"
@@ -84,6 +87,25 @@ func TestDeskFrameOpensFourPanes(t *testing.T) {
 	r := e.agentStart(m.beside)
 	if strings.Contains(r, "frame") || !strings.Contains(r, "env") {
 		t.Fatalf("the agent pane is not ViewArgv: %q", r)
+	}
+}
+
+// TestDeskFrameKeepsOneRowWhenTheWindowGrows: tmux spreads a taller
+// window's rows over every pane; the header and the bar stay one row each.
+func TestDeskFrameKeepsOneRowWhenTheWindowGrows(t *testing.T) {
+	e := newDeskEnv(t, "160", "40")
+	m := e.start(t)
+	header, bar := e.option(sample.HeaderOption), e.option(sample.BarOption)
+	e.tmux("resize-window", "-t", e.console, "-x", "160", "-y", "60")
+	if e.height(header) == 1 && e.height(bar) == 1 {
+		t.Fatal("tmux kept the frame at one row: the test proves nothing")
+	}
+	_ = feed(t, m, func() tea.Msg { return tea.WindowSizeMsg{Width: 40, Height: 56} })
+	if h := e.height(header); h != 1 {
+		t.Errorf("header is %d rows, want 1", h)
+	}
+	if h := e.height(bar); h != 1 {
+		t.Errorf("bar is %d rows, want 1", h)
 	}
 }
 
@@ -193,6 +215,11 @@ func (e deskEnv) startCommands() []string {
 func (e deskEnv) option(name string) string {
 	out, _ := e.run("show-option", "-wqv", "-t", e.console, name)
 	return strings.TrimSpace(out)
+}
+
+func (e deskEnv) height(pane string) int {
+	n, _ := strconv.Atoi(e.tmux("display", "-p", "-t", pane, "#{pane_height}"))
+	return n
 }
 
 func (e deskEnv) agentStart(pane string) string {

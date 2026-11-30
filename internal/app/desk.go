@@ -31,6 +31,16 @@ func liveOption(run func(args ...string) (string, error), console, name string) 
 	return pane
 }
 
+// keepFrameRows sets the header and the bar back to one row: tmux spreads
+// the rows of a taller window over every pane, theirs too.
+func keepFrameRows(run func(args ...string) (string, error), console string) {
+	for _, name := range []string{sample.HeaderOption, sample.BarOption} {
+		if pane := liveOption(run, console, name); pane != "" {
+			_, _ = run("resize-pane", "-t", pane, "-y", "1")
+		}
+	}
+}
+
 func writeMode(run func(args ...string) (string, error), console, mode string) {
 	_, _ = run("set-option", "-w", "-t", console, sample.ModeOption, mode)
 }
