@@ -27,6 +27,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/remote"
 	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/setup"
+	"github.com/blox-eng/matchblox/internal/statefile"
 	"github.com/blox-eng/matchblox/internal/transport"
 
 	"github.com/blox-eng/matchblox/internal/testhome"
@@ -1083,6 +1084,38 @@ func TestFixturesRunNoTmuxOnPaste(t *testing.T) {
 	}
 }
 
+// A store read only at start, whose file does not parse, says to restart
+// once the file is moved away: until then the store stays off. A newer file
+// keeps its words, since its fix (install again, or update) restarts.
+func TestAStoreReadOnlyAtStartSaysRestart(t *testing.T) {
+	statefile.Build = "test"
+	dir := t.TempDir()
+	for _, name := range []string{"stoker.json", "holds.v2.json", "alt-numbers.v2.json", "recover.v2.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{nope"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var stderr bytes.Buffer
+	openStores(&service.Service{}, dir, &stderr)
+	want := "matchblox: the stoker is off: stoker.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n" +
+		"matchblox: parking is off: holds.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n" +
+		"matchblox: session numbers are off: alt-numbers.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n" +
+		"matchblox: the recovery record is off: recover.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr\n%s\nwant\n%s", stderr.String(), want)
+	}
+
+	newer := t.TempDir()
+	if err := os.WriteFile(filepath.Join(newer, "holds.v2.json"), []byte(`{"format":3,"written_by":"0.72.0","holds":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	openStores(&service.Service{}, newer, &stderr)
+	if want := "matchblox: parking is off: holds.v2.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`.\n"; stderr.String() != want {
+		t.Fatalf("stderr %q, want %q", stderr.String(), want)
+	}
+}
+
 // TestBrokenHoldsAndRecoveryStayAndSayWhy: a holds or recovery file that
 // does not parse stays where it is; the service runs without parking or
 // the record, and says so with the file's words.
@@ -1097,8 +1130,8 @@ func TestBrokenHoldsAndRecoveryStayAndSayWhy(t *testing.T) {
 	var stderr bytes.Buffer
 	openStores(s, dir, &stderr)
 	for _, want := range []string{
-		"matchblox: parking is off: holds.v2.json does not parse. Move it away, and matchblox starts it empty.\n",
-		"matchblox: the recovery record is off: recover.v2.json does not parse. Move it away, and matchblox starts it empty.\n",
+		"matchblox: parking is off: holds.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n",
+		"matchblox: the recovery record is off: recover.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n",
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr %q lacks %q", stderr.String(), want)
