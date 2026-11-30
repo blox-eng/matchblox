@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.71.1] - 2026-11-30
+
 ### Fixed
 
 - **The desk keeps its rows and ways back.** The header and the bar stay
@@ -2256,7 +2258,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.1...HEAD
+[0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1
 [0.71.0]: https://github.com/blox-eng/matchblox/compare/v0.70.2...v0.71.0
 [0.70.2]: https://github.com/blox-eng/matchblox/compare/v0.70.1...v0.70.2
 [0.70.1]: https://github.com/blox-eng/matchblox/compare/v0.70.0...v0.70.1
