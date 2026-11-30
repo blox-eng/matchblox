@@ -1,8 +1,6 @@
 package state
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -45,27 +43,14 @@ func (u Used) Add(at time.Time, paths ...string) Used {
 // UsedPath holds the Used, next to state.json.
 func UsedPath() string { return filepath.Join(filepath.Dir(Path()), "used.json") }
 
-// ReadUsed is empty for a missing or broken file.
-func ReadUsed(path string) Used {
+// ReadUsed reads a used.json of any older format, which it moves to this
+// one first. A missing file is empty, with an error errors.Is matches with
+// fs.ErrNotExist.
+func ReadUsed(path string) (Used, error) {
 	var u Used
-	if readJSON(path, &u) != nil {
-		return Used{}
-	}
-	return u
+	err := versioned(path).Read(&u)
+	return u, err
 }
 
-func WriteUsed(path string, u Used) error { return writeJSON(path, u) }
-
-// KeepBrokenUsed moves a Used file that is there but does not read to
-// path.broken, over an older one, so the next write does not lose it.
-func KeepBrokenUsed(path string) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil // missing, or not to be read: a write says why
-	}
-	var u Used
-	if json.Unmarshal(b, &u) == nil {
-		return nil
-	}
-	return os.Rename(path, path+".broken")
-}
+// WriteUsed refuses a file from a newer build and one that does not parse.
+func WriteUsed(path string, u Used) error { return versioned(path).Write(u) }

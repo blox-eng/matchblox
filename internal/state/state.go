@@ -18,6 +18,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/ships"
+	"github.com/blox-eng/matchblox/internal/statefile"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
 
@@ -186,7 +187,17 @@ func Path() string {
 }
 
 // Write replaces the file atomically so a reader never sees half a snapshot.
-func Write(path string, doc Doc) error { return writeJSON(path, doc) }
+// It refuses a file from a newer build and one that does not parse.
+func Write(path string, doc Doc) error { return versioned(path).Write(doc) }
+
+// versioned is a file of format 2: format 1 had no head, and its body is
+// the same.
+func versioned(path string) statefile.File {
+	return statefile.File{
+		Dir: filepath.Dir(path), Name: filepath.Base(path), Format: 2,
+		Steps: map[int]func([]byte) ([]byte, error){1: func(b []byte) ([]byte, error) { return b, nil }},
+	}
+}
 
 // writeJSON replaces path atomically with v, readable by its owner only.
 func writeJSON(path string, v any) error {
