@@ -6,6 +6,24 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Approve a tool call from your phone.** A waiting row says what it
+  needs: an approval, a plan or a question. One key in the console, one
+  tap above Pocket's belt, or Approve on the buzz answers it, and iOS asks
+  for the unlock first. If the question changed since you saw it, nothing
+  is typed and you see "The question changed."
+- **The task record has one form.** A new match's record has eight fixed
+  sections. Its row says when one is missing or the record runs past 600
+  words, and the agent hears the fix once.
+
+### Fixed
+
+- **A newer build's state stays put.** Each state file names its format
+  and the build that wrote it. An older build leaves a newer file as it is
+  and says which build to install. A file that does not parse stays where
+  it is, and the console names it with the fix.
+
 ## [0.71.2] - 2026-11-30
 
 ### Changed
