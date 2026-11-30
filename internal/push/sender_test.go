@@ -21,6 +21,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/statefile"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
 
@@ -724,7 +725,7 @@ func TestARestartDoesNotStartASecondIsland(t *testing.T) {
 		t.Fatalf("no new start at 7h30: %+v", ev)
 	}
 	// A starts file that does not parse is no start: the island starts.
-	if err := os.WriteFile(filepath.Join(dir, "starts.json"), []byte("{nope"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "starts.v2.json"), []byte("{nope"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s2 := NewSender(r, phones{p}, openNumbers(t, dir), dir, fp, c.now)
@@ -1140,5 +1141,71 @@ func TestAParkedSessionDoesNotBuzz(t *testing.T) {
 	s.handle(d)
 	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
 		t.Fatalf("a parked session buzzed: %+v", ev)
+	}
+}
+
+// starts.json is an old build's: the starts move to starts.v2.json, and
+// starts.json keeps its bytes for that build, even after a save.
+func TestStartsMoveToANewName(t *testing.T) {
+	statefile.Build = "test"
+	dir := t.TempDir()
+	key := startKey("start-a")
+	old := []byte(`{"` + key + `":"2026-11-30T10:00:00Z"}`)
+	if err := os.WriteFile(filepath.Join(dir, "starts.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	got, err := loadStarts(dir)
+	if err != nil || !got[key].Equal(at) {
+		t.Fatalf("loadStarts = %v, %v; want %s at %s", got, err, key, at)
+	}
+	var v2 struct {
+		Format    int                  `json:"format"`
+		WrittenBy string               `json:"written_by"`
+		Starts    map[string]time.Time `json:"starts"`
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "starts.v2.json"))
+	if err != nil || json.Unmarshal(b, &v2) != nil {
+		t.Fatalf("starts.v2.json = %s, %v", b, err)
+	}
+	if v2.Format != 2 || v2.WrittenBy != "test" || !v2.Starts[key].Equal(at) {
+		t.Fatalf("starts.v2.json = %s", b)
+	}
+
+	c := &clock{t: at.Add(time.Hour)}
+	s := NewSender(&fakeRelay{}, phones{}, openNumbers(t, t.TempDir()), dir, fp, c.now)
+	t.Cleanup(s.Close)
+	s.started[startKey("start-b")] = c.t
+	s.saveStarts(c.t)
+	if b, err := os.ReadFile(filepath.Join(dir, "starts.json")); err != nil || string(b) != string(old) {
+		t.Fatalf("starts.json = %s, %v; want it unchanged", b, err)
+	}
+	if st := s.Status(); st != "" {
+		t.Fatalf("status %q", st)
+	}
+}
+
+// A starts.v2.json from a newer build is never written, and the status says why.
+func TestNewerStartsAreNotWritten(t *testing.T) {
+	statefile.Build = "test"
+	dir := t.TempDir()
+	newer := []byte(`{"format":3,"written_by":"0.72.0","starts":{}}`)
+	if err := os.WriteFile(filepath.Join(dir, "starts.v2.json"), newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{t: t0}
+	s := NewSender(&fakeRelay{}, phones{}, openNumbers(t, t.TempDir()), dir, fp, c.now)
+	t.Cleanup(s.Close)
+	want := "starts: starts.v2.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`."
+	if st := s.Status(); st != want {
+		t.Fatalf("status %q, want %q", st, want)
+	}
+	s.started[startKey("start-a")] = c.t
+	s.saveStarts(c.t)
+	if b, err := os.ReadFile(filepath.Join(dir, "starts.v2.json")); err != nil || string(b) != string(newer) {
+		t.Fatalf("starts.v2.json = %s, %v; want it unchanged", b, err)
+	}
+	if st := s.Status(); st != want {
+		t.Fatalf("status after a save %q, want %q", st, want)
 	}
 }

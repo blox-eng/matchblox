@@ -6,10 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 // The rates, from design 0010 §3.6.
@@ -56,7 +56,7 @@ type Sender struct {
 	relay  Relay
 	phones Phones
 	n      *Numbers
-	dir    string // where starts.json keeps the good starts across restarts
+	dir    string // where starts.v2.json keeps the good starts across restarts
 	hostFP string
 	now    func() time.Time
 
@@ -69,6 +69,7 @@ type Sender struct {
 	mu     sync.Mutex
 	status string // push: <why>, or ""
 	renew  bool
+	starts error // why starts.v2.json did not read or write, or nil
 
 	// Only the worker touches what follows.
 	buzzSet map[string]bool // the waits and finishes the last buzz saw, by session and kind
@@ -76,7 +77,7 @@ type Sender struct {
 	last    *ContentState // the last state sent to the island
 	pctAt   time.Time
 	usageAt time.Time
-	started map[string]time.Time // push-to-start token -> last good start, kept in starts.json
+	started map[string]time.Time // push-to-start token -> last good start, kept in starts.v2.json
 	tried   map[string]time.Time // push-to-start token -> last failed start
 	dead    map[string]bool      // push-to-start tokens the relay answered 410
 	follows map[string]string    // device -> its push-to-start token at the last doc, "" for none
@@ -85,35 +86,56 @@ type Sender struct {
 }
 
 // NewSender starts the sender's one worker; Close stops it. dir is the state
-// dir: starts.json there keeps when each island started, so a restart of the
-// service does not start a second one.
+// dir: starts.v2.json there keeps when each island started, so a restart of
+// the service does not start a second one.
 func NewSender(r Relay, p Phones, n *Numbers, dir, hostFP string, now func() time.Time) *Sender {
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // Close calls cancel
+	started, err := loadStarts(dir)
 	s := &Sender{relay: r, phones: p, n: n, dir: dir, hostFP: hostFP, now: now,
 		in: make(chan state.Doc, 1), ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		started: loadStarts(dir), tried: map[string]time.Time{}, dead: map[string]bool{}, follows: map[string]string{}}
+		started: started, starts: err, tried: map[string]time.Time{}, dead: map[string]bool{}, follows: map[string]string{}}
 	go s.run()
 	return s
 }
 
 // startsFile is the good starts by push-to-start token, as the SHA-256 of the
 // token in hex: the file needs no token to say a start happened.
-const startsFile = "starts.json"
+type startsFile struct {
+	statefile.Head
+	Starts map[string]time.Time `json:"starts"`
+}
+
+// startsStore is starts.v2.json. An older build keeps its own starts.json,
+// a bare map, which format 1 wraps.
+func startsStore(dir string) statefile.File {
+	return statefile.File{Dir: dir, Name: "starts.v2.json", Old: "starts.json", Format: 2,
+		Steps: map[int]func([]byte) ([]byte, error){
+			1: func(b []byte) ([]byte, error) {
+				return json.Marshal(struct {
+					Starts json.RawMessage `json:"starts"`
+				}{b})
+			},
+		}}
+}
 
 func startKey(tok string) string {
 	sum := sha256.Sum256([]byte(tok))
 	return hex.EncodeToString(sum[:])
 }
 
-// loadStarts reads starts.json. A missing or bad file is no start: at worst
-// an island starts once more.
-func loadStarts(dir string) map[string]time.Time {
-	out := map[string]time.Time{}
-	b, err := os.ReadFile(filepath.Join(dir, startsFile)) //nolint:gosec // our own state dir
-	if err != nil || json.Unmarshal(b, &out) != nil {
-		return map[string]time.Time{}
+// loadStarts reads starts.v2.json, or an older build's starts.json. A file
+// that is missing or does not read is no start: at worst an island starts
+// once more. The error says why it did not read.
+func loadStarts(dir string) (map[string]time.Time, error) {
+	var f startsFile
+	err := startsStore(dir).Read(&f)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]time.Time{}, nil
 	}
-	return out
+	if err != nil || f.Starts == nil {
+		return map[string]time.Time{}, err
+	}
+	return f.Starts, nil
 }
 
 // saveStarts writes the starts that still count (within 8 hours); the worker
@@ -124,10 +146,17 @@ func (s *Sender) saveStarts(now time.Time) {
 			delete(s.started, k)
 		}
 	}
-	b, _ := json.Marshal(s.started)
-	if err := writeAtomic(s.dir, startsFile, b); err != nil {
-		s.fail("starts: " + err.Error())
-	}
+	err := startsStore(s.dir).Write(startsFile{Starts: s.started})
+	s.mu.Lock()
+	s.starts = err
+	s.mu.Unlock()
+}
+
+// StartsErr is why starts.v2.json did not read or write, or nil.
+func (s *Sender) StartsErr() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starts
 }
 
 // OnDoc hands a doc to the worker and never blocks: the one slot keeps the
@@ -154,7 +183,8 @@ func (s *Sender) Close() {
 
 // Status is "" or the one line the Machine tab shows: a new number that
 // could not be written down as `push: numbers: <why>` (nothing that needs
-// it is sent), else the last failure as `push: <why>`, cleared by a success
+// it is sent), else a starts file that does not read or write as
+// `starts: <why>`, else the last failure as `push: <why>`, cleared by a success
 // or once no phone wants a buzz or the island, or else the renewal copy while
 // the phone's push-to-start token is dead.
 func (s *Sender) Status() string {
@@ -163,6 +193,9 @@ func (s *Sender) Status() string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.starts != nil {
+		return "starts: " + s.starts.Error()
+	}
 	if s.status != "" {
 		return s.status
 	}
