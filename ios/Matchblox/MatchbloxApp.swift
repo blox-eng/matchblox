@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     /// Approve or Decline sends the buzz's answer to its host, with the app left in the
-    /// background (`PhoneAnswer`). A tapped buzz opens its session through the link handling of
+    /// background (`NotificationAnswer`). A tapped buzz opens its session through the link handling of
     /// a tapped island: `userInfo["open"]`, which the buzz extension sets, else the buzz's host
     /// and number.
     nonisolated func userNotificationCenter(
@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
            let host = BuzzPayload.event(userInfo)?.host {
             let name = BuzzAnswer.name(line: response.notification.request.content.body)
             Task { @MainActor in
-                await PhoneAnswer.send(choice, answer: answer, host: host, name: name)
+                await NotificationAnswer.send(choice, answer: answer, host: host, name: name)
                 completionHandler()
             }
             return

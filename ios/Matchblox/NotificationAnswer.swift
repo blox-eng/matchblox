@@ -13,7 +13,7 @@ private let answerLog = Logger(subsystem: "matchblox", category: "answer")
 /// with a prompt of its own. The result comes back as a local notification. Nothing here
 /// logs the ticket or the answer.
 @MainActor
-enum PhoneAnswer {
+enum NotificationAnswer {
     enum Failure: Error {
         case noHost, locked, noReply, refused(String)
     }
