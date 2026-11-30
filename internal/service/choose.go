@@ -50,18 +50,20 @@ func (s *Service) awaitRedraw(ctx context.Context, pane, sign string) {
 const badPick = "not sent: a pick is a number from 1 to 9 and its option's text, or Escape, then its screen's signature"
 
 // choose picks option n of the menu the agent in pane draws, for the
-// owner at a console: it types the number, or presses Esc where Esc is
-// the menu's reject (a plan's). Under the pane's lock it reads
-// the screen again. The number goes only while option n says exactly the
+// owner at a console, or at the paired phone by a ticket minted for that
+// menu, which stands for the confirm. It types the number, or presses Esc
+// where Esc is the menu's reject (a plan's). Under the pane's lock it
+// reads the screen again. The number goes only while option n says exactly the
 // text the console showed, the menu and the lines above it (its question,
 // the command it asks about) sign as the console's screen did, and the
 // same agent runs. Else the owner looks again. At a hooked permission
 // wait, a rule must read the menu on that screen too.
 func (s *Service) choose(ctx context.Context, pane string, a proto.Act) proto.Result {
-	if !s.aConsole(a.Console, a) {
-		return proto.Result{Err: "not sent: only the console picks from a menu"}
+	console := s.aConsole(a.Console, a)
+	if !console && !s.takeTicket(pane, a) {
+		return proto.Result{Err: "not sent: only the console or your paired phone answers a menu"}
 	}
-	if a.Confirm != "y" {
+	if console && a.Confirm != "y" {
 		return proto.Result{Err: "needs confirm"}
 	}
 	parts := strings.Split(a.Text, "\x00")

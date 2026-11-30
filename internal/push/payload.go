@@ -140,3 +140,22 @@ func Host8(fingerprint string) string {
 	}
 	return hex.EncodeToString(sum[:4])
 }
+
+// Answer is what the phone needs to answer the menu a buzz names: the
+// agent's pane and process, the menu's signature, the two picks it offers
+// and the one-use ticket. It travels only inside the sealed buzz.
+type Answer struct {
+	Pane    string `json:"pane"`
+	PID     int    `json:"pid"`
+	Start   uint64 `json:"start"`
+	Sign    string `json:"sign"`
+	Approve Pick   `json:"approve"`
+	Reject  Pick   `json:"reject"`
+	Ticket  string `json:"ticket"`
+}
+
+// Pick is option N of a menu, whose text is Text, or, with N 0, Esc.
+type Pick struct {
+	N    int    `json:"n"`
+	Text string `json:"text"`
+}

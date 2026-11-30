@@ -284,6 +284,11 @@ type Service struct {
 	offMu sync.Mutex
 	off   map[string]string
 
+	// tickets are the phone's answer tickets, by id: memory only.
+	ticketMu sync.Mutex
+	tickets  map[string]ticket
+	ticketN  uint64
+
 	mu  sync.Mutex
 	cur state.Doc
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
@@ -1258,7 +1263,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			// A console in a pane the stoker drove, or in the stoker's own,
 			// is an agent that says it is one.
 			a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
-			a.FromPlaced = a.FromPlaced || a.Console
+			a.Phone = s.phoneOf(h, pid, a)
+			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""
 			res := s.act(actCtx, a)
 			res.ActID = id
 			_ = c.Send(proto.KindResult, id, res)
