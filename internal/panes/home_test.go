@@ -154,7 +154,7 @@ func TestWayBackParses(t *testing.T) {
 	// tmux 3.8 pads list-keys with a column of its own: "bind-key  -T".
 	out = regexp.MustCompile(` {2,}`).ReplaceAll(out, []byte(" "))
 	for _, want := range []string{
-		`bind-key -T prefix m if-shell -F "#{==:#{pane_current_command},matchblox}"`,
+		`bind-key -T prefix m if-shell -F "#{&&:#{==:#{pane_current_command},matchblox},`,
 		`bind-key -T root MouseDown1Status if-shell -F "#{==:#{mouse_status_range},matchblox}"`,
 		"switch-client -t #{pane_id} ;",
 		"#[range=user|matchblox] ◂ matchblox #[norange]",
@@ -181,9 +181,9 @@ func TestHomeKeyArgvBindsPrefixMAsTheKey(t *testing.T) {
 	if len(cmds) != 4 {
 		t.Fatalf("%d commands in %q", len(cmds), argv)
 	}
-	ifHome := []string{"if-shell", "-F", "#{==:#{pane_current_command},matchblox}",
+	ifHome := []string{"if-shell", "-F", "#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}}",
 		`if-shell -F "#{pane_in_mode}" "send-keys -X cancel" ; send-keys -H 1b 5f 6d 61 74 63 68 62 6c 6f 78 1b 5c`,
-		"run-shell -C \"set-option -g @matchblox_to #{?#{||:#{@matchblox_home},#{==:#{session_name},matchblox}},#{session_name},#{?#{!=:#{@matchblox_back},},#{@matchblox_back},matchblox}}\" ; if-shell -F \"#{S:#{?#{&&:#{==:#{session_name},#{@matchblox_to}},#{||:#{@matchblox_home},#{==:#{session_name},matchblox}}},1,}}\" { run-shell -C \"#{S:#{?#{==:#{session_name},#{@matchblox_to}},switch-client -t #{session_id} ; #{W:#{P:#{?#{||:#{==:#{pane_current_command},matchblox},#{==:#{pane_id},#{@matchblox_console}}},select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}},}}\" } { if-shell -F \"#{S:#{?#{==:#{session_name},matchblox},1,}}\" { switch-client -t =matchblox ; run-shell -C -t =matchblox: \"#{W:#{P:#{?#{||:#{==:#{pane_current_command},matchblox},#{==:#{pane_id},#{@matchblox_console}}},select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}}\" } { if-shell -F \"#{S:#{W:#{P:#{?#{==:#{pane_current_command},matchblox},1,}}}}\" { run-shell -C \"#{S:#{W:#{P:#{?#{==:#{pane_current_command},matchblox},switch-client -t #{pane_id} ; ,}}}}\" } { display-message \"No matchblox console here: run matchblox in a shell to open one\" } } }"}
+		"run-shell -C \"set-option -g @matchblox_to #{?#{||:#{@matchblox_home},#{==:#{session_name},matchblox}},#{session_name},#{?#{!=:#{@matchblox_back},},#{@matchblox_back},matchblox}}\" ; if-shell -F \"#{S:#{?#{&&:#{==:#{session_name},#{@matchblox_to}},#{||:#{@matchblox_home},#{==:#{session_name},matchblox}}},1,}}\" { run-shell -C \"#{S:#{?#{==:#{session_name},#{@matchblox_to}},switch-client -t #{session_id} ; #{W:#{P:#{?#{||:#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},#{==:#{pane_id},#{@matchblox_console}}},select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}},}}\" } { if-shell -F \"#{S:#{?#{==:#{session_name},matchblox},1,}}\" { switch-client -t =matchblox ; run-shell -C -t =matchblox: \"#{W:#{P:#{?#{||:#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},#{==:#{pane_id},#{@matchblox_console}}},select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}}\" } { if-shell -F \"#{S:#{W:#{P:#{?#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},1,}}}}\" { run-shell -C \"#{S:#{W:#{P:#{?#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},switch-client -t #{pane_id} ; ,}}}}\" } { display-message \"No matchblox console here: run matchblox in a shell to open one\" } } }"}
 	if want := append([]string{"bind-key", "-n", "User900"}, ifHome...); !slices.Equal(cmds[1], want) {
 		t.Errorf("the home key:\n got %q\nwant %q", cmds[1], want)
 	}

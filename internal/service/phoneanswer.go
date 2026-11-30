@@ -11,10 +11,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/setup"
 )
 
-// phoneAnswersOnly refuses every act of a phone hello but a ticketed
-// answer: any local process can say it is the phone.
-const phoneAnswersOnly = "not sent: the phone answers a menu, by the ticket its notification carried, and nothing else"
-
 // maxTickets is how many answer tickets the service keeps; a newer one
 // pushes out the oldest.
 const maxTickets = 64

@@ -51,6 +51,7 @@ final class DemoConsoleTests: XCTestCase {
 
         tryADemo.tap()
         keep(app, "2 demo scan")
+        toTheConsole(app)
         expectTheConsole(in: app)
         keep(app, "3 console")
         XCTAssertFalse(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.exists)
@@ -59,6 +60,7 @@ final class DemoConsoleTests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
+        toTheConsole(app)
         expectTheConsole(in: app)
     }
 
@@ -491,7 +493,16 @@ final class DemoConsoleTests: XCTestCase {
         // once a second, and the closing text must be seen before the invite covers it.
         app.launchArguments = ["-openDemoHost", "-demoSlowInvite"] + extra
         app.launch()
+        toTheConsole(app)
         return app
+    }
+
+    /// The demo opens on Needs you; a computer's name in its header opens the console.
+    @MainActor
+    private func toTheConsole(_ app: XCUIApplication) {
+        let desk = app.buttons["computer-desk"]
+        XCTAssertTrue(desk.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
+        desk.tap()
     }
 
     @MainActor

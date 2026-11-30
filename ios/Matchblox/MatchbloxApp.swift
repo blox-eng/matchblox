@@ -96,11 +96,17 @@ struct MatchbloxApp: App {
     /// A tapped link opens a new console even when one is open.
     @State private var linkOpens = 0
     @State private var route: Route
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var needsYou = NeedsYouModel()
+    /// One line over the console, such as the update a host needs for Needs you.
+    @State private var consoleNotice: String?
     @State private var jump: SessionJump?
     @State private var scanProblem: String?
     @State private var scanNotice: String?
     /// Home, or Live Activity from it, drawn over the live console: `‹ host` finds it as it was.
     @State private var over: Over?
+    /// The console is a session opened from Needs you: its `‹` goes back there.
+    @State private var fromNeedsYou = false
 
     private enum Over { case home, island }
 
@@ -140,7 +146,7 @@ struct MatchbloxApp: App {
                         store: store,
                         onDone: {
                             withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.3)) {
-                                go(.console(.demo, open: nil))
+                                go(.needsYou)
                             }
                         },
                         onBack: { go(Opening.first(hosts: store.all())) }
@@ -149,10 +155,9 @@ struct MatchbloxApp: App {
                     PairingView(
                         draft: draft,
                         store: store,
-                        onPaired: { host in
-                            // The console slides in from the drawer side.
+                        onPaired: { _ in
                             withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.3)) {
-                                go(.console(host, open: nil))
+                                go(.needsYou)
                             }
                         },
                         onScanAgain: { go(.scan) }
@@ -169,6 +174,7 @@ struct MatchbloxApp: App {
                             go(.reach(host, failure))
                         },
                         onHosts: Opening.consoleOffersHosts(hostCount: store.all().count) ? { openHome() } : nil,
+                        onNeedsYou: fromNeedsYou ? { go(.needsYou) } : nil,
                         onScanAgain: { go(.scan) }
                     )
                     .id("\(host.fingerprint)#\(linkOpens)")
@@ -178,6 +184,41 @@ struct MatchbloxApp: App {
                     if let over {
                         layer(over, behind: host)
                             .zIndex(2)
+                    }
+                    if let consoleNotice, over == nil {
+                        Text(consoleNotice)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.fg)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .background(Theme.wash, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 8)
+                            .onTapGesture { self.consoleNotice = nil }
+                            .task {
+                                try? await Task.sleep(for: .seconds(8))
+                                self.consoleNotice = nil
+                            }
+                            .zIndex(3)
+                    }
+                case .needsYou:
+                    NeedsYouView(
+                        model: needsYou,
+                        onConsole: { go(.console($0, open: nil)) },
+                        onSession: { host, session in
+                            go(.console(host, open: session))
+                            fromNeedsYou = true
+                        },
+                        onSettings: { go(.hosts) },
+                        onPair: { go(.scan) }
+                    )
+                    .onAppear {
+                        needsYou.onFallback = { host, line in
+                            go(Opening.fallback(host: host))
+                            consoleNotice = line
+                        }
+                        needsYou.connect(hosts: store.all())
                     }
                 case .hosts:
                     home(behind: nil)
@@ -198,6 +239,13 @@ struct MatchbloxApp: App {
             .tint(Theme.accent)
             .preferredColorScheme(.dark)
             .onOpenURL(perform: open)
+            .onChange(of: scenePhase) { _, phase in
+                switch phase {
+                case .background: needsYou.scene(active: false)
+                case .active: needsYou.scene(active: true)
+                default: break
+                }
+            }
         }
     }
 
@@ -228,6 +276,7 @@ struct MatchbloxApp: App {
                 }
             },
             onBack: { over = nil },
+            onNeedsYou: store.all().isEmpty ? nil : { go(.needsYou) },
             onPair: { go(.scan) },
             onIsland: { if live == nil { go(.island) } else { over = .island } },
             onDemo: { go(.demoScan) },
@@ -250,6 +299,8 @@ struct MatchbloxApp: App {
         over = nil
         scanProblem = nil
         scanNotice = nil
+        consoleNotice = nil
+        fromNeedsYou = false
         route = next
     }
 

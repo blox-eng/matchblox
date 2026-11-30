@@ -689,8 +689,8 @@ the head's speckles stand still; its heat colour still shows.
   each view:** only the hero's match burns; other motifs are the box, the
   drawer and the striker.
 - **The first screen:** the header; the hero, with the news line ("New ·
-  <what is new> · Changelog →", to `CHANGELOG.md`), the line ("Every repo.
-  Every agent. One desk."), one sentence and the install block on the left
+  <what is new> · Changelog →", to `CHANGELOG.md`), the line ("Light an idea.
+  Keep it burning."), one sentence and the install block on the left
   and the strike canvas on the right; and at the bottom centre the invite
   to scroll: a closed matchbox whose drawer slides out, over "Open the box".
   On a phone the canvas comes first and the invite follows the install.

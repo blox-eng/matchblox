@@ -547,7 +547,7 @@ func TestServeStdioRelaysToService(t *testing.T) {
 	serveInProcess(t, path)
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
-	go serveStdio(path, inR, outW) //nolint:errcheck // ends with the test
+	go serveStdio(path, inR, outW, false) //nolint:errcheck // ends with the test
 	c := transport.Stdio(outR, inW)
 	defer c.Close()
 	if h := hello(t, c); h.Version != proto.Version {

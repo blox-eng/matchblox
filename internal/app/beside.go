@@ -118,7 +118,7 @@ func (m Model) sizeCmd(paneW int) tea.Cmd {
 	if m.beside == "" || run == nil {
 		return nil
 	}
-	console := m.opt.Pane
+	console, framed := m.opt.Pane, m.deskFrame
 	return func() tea.Msg {
 		w, h := windowSize(run, console)
 		if w == 0 {
@@ -134,6 +134,9 @@ func (m Model) sizeCmd(paneW int) tea.Cmd {
 		// A resize ends a zoom, so it runs only where the window is not one.
 		_, _ = run(remote.ZoomArgv(console, false)[1:]...)
 		_, _ = run(remote.ListWidthArgv(console, m.listWidth(w, h))[1:]...)
+		if framed {
+			keepFrameRows(run, console)
+		}
 		return besideSizeMsg{w, h}
 	}
 }

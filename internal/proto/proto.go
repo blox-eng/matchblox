@@ -79,14 +79,17 @@ type Hello struct {
 	Host    string `json:"host"`
 	OS      string `json:"os"`
 	Arch    string `json:"arch"`
-	// Client is what says hello to the service: ClientConsole,
-	// ClientCLI for a matchblox command, or ClientPhone. Empty: a command.
+	// Client is what says hello to the service: ClientConsole, ClientPhone,
+	// or ClientCLI for a matchblox command. Empty: a command.
 	Client string `json:"client,omitempty"`
 	// Device is the paired phone's id, for a ClientPhone hello.
 	Device string `json:"device,omitempty"`
 	// Tmux is the service's tmux version, as tmux -V says it without
 	// "tmux ", or "none". "": an older service, which does not say.
 	Tmux string `json:"tmux,omitempty"`
+	// Phone, in the service's hello: it serves a phone PhoneState and
+	// pick: acts only. False: an older service, which sends State.
+	Phone bool `json:"phone,omitempty"`
 }
 
 // QuestionChanged refuses an answer to a menu that is not the one the
@@ -94,11 +97,11 @@ type Hello struct {
 const QuestionChanged = "The question changed. Open the match to see it."
 
 // The kinds of client in a hello. Only a console is a person at the keys;
-// a phone answers a menu only with the ticket its notification carried.
+// a phone answers a question, or a menu with the ticket its notification
+// carried.
 const (
 	ClientConsole = "console"
 	ClientCLI     = "cli"
-	ClientPhone   = "phone"
 )
 
 // State is what the console draws. History is set only in the first

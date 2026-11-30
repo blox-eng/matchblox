@@ -26,7 +26,7 @@ func (m Model) tap(ms tea.Mouse) (tea.Model, tea.Cmd) {
 	case m.pair.owns() || m.asking(): // the pair page and an ssh prompt take keys only
 		return m, nil
 	case m.keySheet != nil || m.cogSheet != nil: // a sheet covers the list; a click does not reach the rows
-		return m, nil
+		return m.sheetTap(ms)
 	case m.spaceMenu != nil && m.boardShown():
 		return m.spaceMenuTap(ms)
 	case m.menu != nil && m.boardShown():
@@ -264,4 +264,18 @@ func (m Model) overView() bool {
 		sc = m.draw(w)
 	}
 	return sc.placeFull
+}
+
+// sheetTap is a tap while a sheet covers the list: on the sessions tab it
+// closes the sheet, and nothing else answers it.
+func (m Model) sheetTap(ms tea.Mouse) (tea.Model, tea.Cmd) {
+	if ms.Button != tea.MouseLeft || ms.Y != 1 {
+		return m, nil
+	}
+	sc := m.draw(max(m.width, minWidth))
+	if s, ok := spanAt(sc.tabs, ms.X); ok && s.press == tabPress(tabSessions) {
+		m.keySheet, m.cogSheet = nil, nil
+		return m, m.syncDeskMode()
+	}
+	return m, nil
 }

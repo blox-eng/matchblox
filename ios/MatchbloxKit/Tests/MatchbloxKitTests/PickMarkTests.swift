@@ -1,0 +1,123 @@
+import XCTest
+import MatchbloxKit
+
+final class PickMarkTests: XCTestCase {
+    private func asking(_ id: String, said: [String] = ["Which way?"], questions: [PhoneQuestion]? = nil) -> PhoneSession {
+        let one = [PhoneQuestion(question: "Which way?", options: [
+            PhoneOption(label: "Left"), PhoneOption(label: "Right"), PhoneOption(label: "Back"),
+        ])]
+        return PhoneSession(
+            number: 3, pane: "%3", name: "ios-native-list", host: "desk", word: "idle",
+            ask: PhoneAsk(id: id, questions: questions ?? one), said: said
+        )
+    }
+
+    func testOneTapSendsNothing() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        XCTAssertEqual(mark.tap(option: 1, session: s), .marked)
+        XCTAssertEqual(mark.marked, 1)
+    }
+
+    func testATapOnAnotherOptionMovesTheMark() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        XCTAssertEqual(mark.tap(option: 1, session: s), .marked)
+        XCTAssertEqual(mark.tap(option: 2, session: s), .marked)
+        XCTAssertEqual(mark.marked, 2)
+        XCTAssertEqual(mark.tap(option: 1, session: s), .marked)
+        XCTAssertEqual(mark.marked, 1)
+    }
+
+    func testTheSecondTapOnTheSameOptionSends() throws {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        XCTAssertEqual(mark.tap(option: 1, session: s), .marked)
+        guard case .send(let act) = mark.tap(option: 1, session: s) else {
+            return XCTFail("the second tap on the same option sends")
+        }
+        XCTAssertEqual(act.recID, "pick:%3")
+        XCTAssertEqual(act.confirm, "y")
+        let answer = try JSONDecoder().decode(PhoneAnswer.self, from: Data(act.text.utf8))
+        XCTAssertEqual(answer, PhoneAnswer(id: "toolu_1", choices: [PhoneChoice(picks: [1])]))
+
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(act)) as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "pick:%3")
+        XCTAssertEqual(body["confirm"] as? String, "y")
+        let text = try XCTUnwrap(body["text"] as? String)
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        XCTAssertEqual(parsed["id"] as? String, "toolu_1")
+        let choices = try XCTUnwrap(parsed["choices"] as? [[String: Any]])
+        XCTAssertEqual(choices.count, 1)
+        XCTAssertEqual(choices[0]["picks"] as? [Int], [1])
+
+        XCTAssertNil(mark.marked)
+    }
+
+    func testAMarkDiesWhenTheAskChanges() {
+        var mark = PickMark(session: asking("toolu_1"))
+        XCTAssertEqual(mark.tap(option: 1, session: asking("toolu_1")), .marked)
+        let moved = asking("toolu_2", said: ["Tests pass.", "Ship it now?"])
+        XCTAssertEqual(
+            mark.tap(option: 1, session: moved),
+            .gone("This question is gone. ios-native-list now says: Ship it now?")
+        )
+        XCTAssertNil(mark.marked)
+        XCTAssertEqual(mark.tap(option: 1, session: moved), .gone("This question is gone. ios-native-list now says: Ship it now?"))
+    }
+
+    func testAMarkDiesWhenTheSessionNoLongerAsks() {
+        var mark = PickMark(session: asking("toolu_1"))
+        XCTAssertEqual(mark.tap(option: 2, session: asking("toolu_1")), .marked)
+        var working = asking("toolu_1", said: ["Reading the list."])
+        working.ask = nil
+        working.busy = true
+        working.word = "busy"
+        XCTAssertEqual(mark.tap(option: 2, session: working), .gone("This question is gone. ios-native-list now says: Reading the list."))
+    }
+
+    func testAnOptionTheQuestionLacksSendsNothing() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        XCTAssertEqual(mark.tap(option: 4, session: s), .ignored)
+        XCTAssertEqual(mark.tap(option: 0, session: s), .ignored)
+        XCTAssertNil(mark.marked)
+    }
+
+    func testSeveralQuestionsOpenTheSession() {
+        let q = PhoneQuestion(question: "Which?", options: [PhoneOption(label: "A"), PhoneOption(label: "B")])
+        let multi = PhoneQuestion(question: "Which ones?", options: [PhoneOption(label: "A"), PhoneOption(label: "B")], multiSelect: true)
+        XCTAssertTrue(PickMark.answerable(PhoneAsk(id: "toolu_1", questions: [q])))
+        XCTAssertFalse(PickMark.answerable(PhoneAsk(id: "toolu_1", questions: [q, q])))
+        XCTAssertFalse(PickMark.answerable(PhoneAsk(id: "toolu_1", questions: [multi])))
+        XCTAssertFalse(PickMark.answerable(PhoneAsk(id: "toolu_1", questions: [])))
+
+        let s = asking("toolu_1", questions: [q, q])
+        var mark = PickMark(session: s)
+        XCTAssertEqual(mark.tap(option: 1, session: s), .ignored)
+        XCTAssertEqual(mark.tap(option: 1, session: s), .ignored)
+    }
+
+    /// The host typed nothing because the pane hid the question (copy mode, scrolled): the
+    /// session still asks it, so the sheet keeps the mark and never says the question is gone.
+    func testAPaneThatHidesTheQuestionKeepsTheMark() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        _ = mark.tap(option: 2, session: s)
+        _ = mark.tap(option: 2, session: s)
+        XCTAssertEqual(mark.notTyped(option: 2, session: s),
+                       "The pane does not show the question now; nothing was typed. Tap again to send.")
+        XCTAssertEqual(mark.marked, 2)
+    }
+
+    func testAQuestionThatMovedOnIsGoneAfterTheSend() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        _ = mark.tap(option: 2, session: s)
+        _ = mark.tap(option: 2, session: s)
+        let next = asking("toolu_2", said: ["Now the tests?"])
+        XCTAssertEqual(mark.notTyped(option: 2, session: next),
+                       "This question is gone. ios-native-list now says: Now the tests?")
+        XCTAssertNil(mark.marked)
+    }
+}

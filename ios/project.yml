@@ -32,6 +32,9 @@ targets:
       # The demo's machine, packed by make demolib from testdata/demo.
       - path: Matchblox/Demo/machine.tar
         buildPhase: resources
+      # The demo's phone state: Needs you on the demo draws it. Go's golden test writes it.
+      - path: ../testdata/phone/demo.json
+        buildPhase: resources
     info:
       path: Matchblox/Info.plist
       properties:
