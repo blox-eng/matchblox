@@ -229,3 +229,59 @@ func TestBarChipOpensCogOnThatLoop(t *testing.T) {
 		t.Fatalf("esc: sheet open %v, row %v, want %v", m.cogSheet != nil, m.sideAt, row)
 	}
 }
+
+// TestTapOnSessionsClosesMachine: with Machine open over the desk's list, a
+// tap on the sessions tab goes back to the sessions.
+func TestTapOnSessionsClosesMachine(t *testing.T) {
+	m, tm := keysDesk(t)
+	m = pressOn(m, ",")
+	if m.cogSheet == nil {
+		t.Fatal(", did not open Machine")
+	}
+	sc := m.draw(max(m.width, minWidth))
+	i := slices.IndexFunc(sc.tabs, func(s span) bool { return s.press == tabPress(tabSessions) })
+	if i < 0 {
+		t.Fatalf("no sessions tab on the tab line: %v", sc.tabs)
+	}
+	next, cmd := m.Update(tea.MouseClickMsg{X: sc.tabs[i].x0, Y: 1, Button: tea.MouseLeft})
+	drain(cmd)
+	m = next.(Model)
+	if m.cogSheet != nil {
+		t.Fatal("a tap on sessions left Machine open")
+	}
+	if tm.mode != "LIST" {
+		t.Fatalf("after the tap the bar says %q, want LIST", tm.mode)
+	}
+}
+
+// TestCommaSwitchesBetweenSessionsAndMachine: in the desk, `,` goes to
+// Machine and back, as tab switches the two tabs on the sidebar.
+func TestCommaSwitchesBetweenSessionsAndMachine(t *testing.T) {
+	m, tm := keysDesk(t)
+	m = pressOn(m, ",")
+	if m.cogSheet == nil || tm.mode != "MACHINE" {
+		t.Fatalf(", did not open Machine: sheet %v, bar %q", m.cogSheet != nil, tm.mode)
+	}
+	m = pressOn(m, ",")
+	if m.cogSheet != nil || tm.mode != "LIST" {
+		t.Fatalf(", did not go back to the sessions: sheet %v, bar %q", m.cogSheet != nil, tm.mode)
+	}
+}
+
+// TestHeaderCogGivesTheKeysToTheList: a tap on ⚙ puts the keys in the
+// header pane, which reads none: Machine takes them to the list, so its
+// keys work.
+func TestHeaderCogGivesTheKeysToTheList(t *testing.T) {
+	var cog string
+	m, tm := keysDesk(t)
+	m.opt.Tmux = cogTmux(tm.run, &cog)
+	cog = "open"
+	next, cmd := m.Update(m.watchDeskMode()())
+	drain(cmd)
+	if next.(Model).cogSheet == nil {
+		t.Fatal("the header's tap did not open Machine")
+	}
+	if !slices.ContainsFunc(tm.calls, func(c []string) bool { return slices.Equal(c, []string{"select-pane", "-t", m.opt.Pane}) }) {
+		t.Fatalf("the keys stayed where the tap was: %q", tm.calls)
+	}
+}

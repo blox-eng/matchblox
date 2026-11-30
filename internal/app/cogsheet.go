@@ -19,12 +19,13 @@ type cogSheet struct {
 }
 
 // cogSheetKey is a key while Machine is open over the list.
-// esc and ctrl+q close it. The list's row stays where it was.
+// esc, ctrl+q and `,`, the key that opened it, close it. The list's row
+// stays where it was.
 func (m Model) cogSheetKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.cogSheet == nil {
 		return m, nil
 	}
-	if bkey.Matches(k, m.keys.side.Flip) || bkey.Matches(k, m.keys.main.Back) {
+	if bkey.Matches(k, m.keys.side.Flip, m.keys.main.Back, m.keys.desk.Cog) {
 		m.cogSheet = nil
 	}
 	return m, nil
@@ -235,5 +236,19 @@ func (m *Model) takeCog(act string) tea.Cmd {
 		act = ""
 	}
 	m.cogSheet = &cogSheet{part: act}
-	return tea.Batch(m.syncDeskMode(), clear)
+	return tea.Batch(m.syncDeskMode(), clear, m.keysToList())
+}
+
+// keysToList selects the list's pane. A tap on the header or the bar
+// leaves the keys in that frame, which reads none.
+func (m Model) keysToList() tea.Cmd {
+	run := m.tmuxRun()
+	if run == nil || m.opt.Pane == "" {
+		return nil
+	}
+	console := m.opt.Pane
+	return func() tea.Msg {
+		_, _ = run("select-pane", "-t", console)
+		return nil
+	}
 }
