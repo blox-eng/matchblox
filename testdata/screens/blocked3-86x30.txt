@@ -11,7 +11,7 @@
    ╿ kindle-web             1m ✻│
      waits: approval · Bash · D…│
    │ api-auth@ws-1          1m ✻│
-     waits: question · I rewrot…│
+     I rewrote the quick start …│
    ╿ cinder-ci             now ❋│
      I am moving the cache key …│
    ╿ wick-mobile           now ▣│

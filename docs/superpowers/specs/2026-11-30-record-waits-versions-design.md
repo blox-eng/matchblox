@@ -31,7 +31,7 @@ Evidence: one busy host over three weeks (measured, from #552). 87 task records,
 **2. A waiting match says what kind of answer it needs.**
 
 - matchblox sorts each wait into one kind: **approval** (a tool permission menu), **plan** (the plan-mode exit menu) or **question** (every other wait, the ask-user tool's menu too).
-- The row shows the kind: `waits: approval · Bash`, `waits: plan`, `waits: question`. The tool name shows only when the menu text names it.
+- The row shows the kind: `waits: approval · Bash`, `waits: plan`, `waits: question`. The tool name shows only when the menu text names it. A row too narrow to show the question after `waits: question · ` shows the question alone; an approval and a plan keep their words.
 - Approve picks the option that allows this one call: "Yes", never "Yes, and don't ask again". On a plan, Approve picks the yes that keeps manual approval of edits. Reject picks the "No" option. A menu with no such option gets no keys.
 - On an approval or a plan, the console shows its approve and reject keys. One key press answers.
 - In Pocket, when the row under the cursor waits for an approval or a plan, Approve and Reject appear above the belt. They use the belt's look and feel (`DESIGN.md`). One tap answers.

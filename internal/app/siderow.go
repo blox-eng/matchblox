@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"strconv"
+	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -105,9 +106,28 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	}
 	pad := "   " + cont + "  "
 	room = max(w-lipgloss.Width(pad), 0)
-	text := withRecord(says, s.Record, room)
+	text := withRecord(questionFits(says, room), s.Record, room)
 	text = ansi.Truncate(text, room, "…")
 	return []string{line, fit(pad+m.st.faint.Render(text), w)}
+}
+
+// questionWords lead a question's line; minQuestion is the room a question
+// needs after them, or the line drops them to show the question.
+const (
+	questionWords = "waits: question · "
+	minQuestion   = 24
+)
+
+// questionFits drops the question's wait words from says when the line
+// would cut the question and leaves it fewer than minQuestion columns:
+// what it asks tells more than that it asks. An approval and a plan keep
+// theirs.
+func questionFits(says string, room int) string {
+	i := strings.Index(says, questionWords)
+	if i < 0 || lipgloss.Width(says) <= room || room-lipgloss.Width(says[:i+len(questionWords)]) >= minQuestion {
+		return says
+	}
+	return says[:i] + says[i+len(questionWords):]
 }
 
 // withRecord joins the record flag after says, unless the two do not fit

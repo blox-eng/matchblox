@@ -94,7 +94,7 @@ func TestANewQuestionRefusesTheDigit(t *testing.T) {
 	if head := strings.Split(plainFrame(m), "\n")[0]; strings.Contains(head, "not sent") {
 		t.Errorf("the header shows the refusal: %q", head)
 	}
-	if f := plainFrame(m); !strings.Contains(f, "waits: question · Which") || strings.Contains(f, "sent 1 ·") {
+	if f := plainFrame(m); !strings.Contains(f, "Which test goes first?") || strings.Contains(f, "sent 1 ·") {
 		t.Errorf("the board does not show the new question:\n%s", f)
 	}
 	for _, s := range m.all.sessions {

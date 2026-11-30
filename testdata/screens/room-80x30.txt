@@ -8,7 +8,7 @@
 ▌  ├ ╿ hearth-api           8h ✻│   ✓ step
    │   waits: approval · permis…│   ▸ step · waits for your go
    └ ╿ ember-billing        8h ✻│     step
-       waits: question · which …│   ↓ 2 more
+       which branch?            │   ↓ 2 more
                                 │
                                 │ › tell hearth's stoker…
                                 │

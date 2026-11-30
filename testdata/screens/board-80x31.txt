@@ -10,7 +10,7 @@
      waits: approval · The plan…│
  ≋ login        step 1 of 3 · 3 │
    ├ ╿ flint-auth           2m ✻│
-   │   waits: question · Which …│
+   │   Which way do we fix the …│
    ├ ✦ flint-ui                ✻│
    └ ✓ flint-api  #4560 ci 40m ✻│
        said Opened #4560 and as…│
