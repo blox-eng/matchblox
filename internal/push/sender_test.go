@@ -1186,7 +1186,8 @@ func TestStartsMoveToANewName(t *testing.T) {
 	}
 }
 
-// A starts.v2.json from a newer build is never written, and the status says why.
+// A starts.v2.json from a newer build is never written, and StartsErr says
+// why; the push line stays for push failures.
 func TestNewerStartsAreNotWritten(t *testing.T) {
 	statefile.Build = "test"
 	dir := t.TempDir()
@@ -1197,17 +1198,17 @@ func TestNewerStartsAreNotWritten(t *testing.T) {
 	c := &clock{t: t0}
 	s := NewSender(&fakeRelay{}, phones{}, openNumbers(t, t.TempDir()), dir, fp, c.now)
 	t.Cleanup(s.Close)
-	want := "starts: starts.v2.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`."
-	if st := s.Status(); st != want {
-		t.Fatalf("status %q, want %q", st, want)
+	want := "starts.v2.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`."
+	if err := s.StartsErr(); err == nil || err.Error() != want || s.Status() != "" {
+		t.Fatalf("starts %v, push line %q; want %q and no push line", err, s.Status(), want)
 	}
 	s.started[startKey("start-a")] = c.t
 	s.saveStarts(c.t)
 	if b, err := os.ReadFile(filepath.Join(dir, "starts.v2.json")); err != nil || string(b) != string(newer) {
 		t.Fatalf("starts.v2.json = %s, %v; want it unchanged", b, err)
 	}
-	if st := s.Status(); st != want {
-		t.Fatalf("status after a save %q, want %q", st, want)
+	if err := s.StartsErr(); err == nil || err.Error() != want {
+		t.Fatalf("starts after a save %v, want %q", err, want)
 	}
 }
 

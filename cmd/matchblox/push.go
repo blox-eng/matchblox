@@ -64,6 +64,5 @@ func wirePush(s *service.Service, cfg config.Push, home, dir, hostKeyPath string
 	s.Push = p
 	if err := p.StartsErr(); err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: island starts are off:", err)
-		s.StoreOff("starts", err)
 	}
 }

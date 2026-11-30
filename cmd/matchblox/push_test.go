@@ -190,7 +190,7 @@ func TestNumbersFromANewerBuildStay(t *testing.T) {
 }
 
 // A starts.v2.json from a newer build stays as it is; the buzz still goes,
-// and the push line names the starts file and the way back.
+// and the starts error names the file and the way back.
 func TestNewerStartsStayAndPushRuns(t *testing.T) {
 	statefile.Build = "test"
 	url, _ := fakeRelay(t, http.StatusOK)
@@ -205,9 +205,9 @@ func TestNewerStartsStayAndPushRuns(t *testing.T) {
 		t.Fatalf("push off with a newer starts.v2.json: %q", s.PushOff)
 	}
 	defer s.Push.Close()
-	want := "starts: starts.v2.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`."
-	if st := s.Push.Status(); st != want {
-		t.Fatalf("push line %q, want %q", st, want)
+	want := "starts.v2.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`."
+	if err := s.Push.StartsErr(); err == nil || err.Error() != want {
+		t.Fatalf("starts %v, want %q", err, want)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "starts.v2.json")); err != nil || string(b) != string(newer) {
 		t.Fatalf("starts.v2.json = %s, %v; want it unchanged", b, err)

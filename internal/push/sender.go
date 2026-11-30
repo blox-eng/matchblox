@@ -192,8 +192,7 @@ func (s *Sender) Close() {
 
 // Status is "" or the one line the Machine tab shows: a new number that
 // could not be written down as `push: numbers: <why>` (nothing that needs
-// it is sent), else a starts file that does not read or write as
-// `starts: <why>`, else the last failure as `push: <why>`, cleared by a success
+// it is sent), else the last failure as `push: <why>`, cleared by a success
 // or once no phone wants a buzz or the island, or else the renewal copy while
 // the phone's push-to-start token is dead.
 func (s *Sender) Status() string {
@@ -202,9 +201,6 @@ func (s *Sender) Status() string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.starts != nil {
-		return "starts: " + s.starts.Error()
-	}
 	if s.status != "" {
 		return s.status
 	}

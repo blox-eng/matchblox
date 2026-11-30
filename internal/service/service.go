@@ -762,10 +762,11 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	s.expireFocus(s.now())
 	s.cur.Push = s.PushOff
-	s.cur.Off = s.offLines()
 	if s.Push != nil {
+		s.StoreOff("starts", s.Push.StartsErr())
 		s.cur.Push = s.Push.Status() // the last send's: this doc's goes after
 	}
+	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
 	s.joinedOut(joined)
