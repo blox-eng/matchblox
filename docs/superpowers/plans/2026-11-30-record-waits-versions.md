@@ -490,6 +490,12 @@ Surface: authentication.
 - Do: check each done-when line and each anti-goal against the table below. Run the hand checks for done-when lines 4 to 6 on a paired phone.
 - Done when: the review has no open blocker.
 
+## Changes during build
+
+- Task 14: the live plan menu (`testdata/menus/claude-plan-2.1.332.txt`) has no "No" option. Approve is option 2, "Yes, manually approve edits". Reject on a plan is the Esc key, not a digit (spec ruling of 2026-11-30). `menu.Answers` returns the reject as a key, so a plan's reject is Esc. `choose` sends it only after the same signature check. Every later task that sends Reject (18 to 23) uses that key.
+- Task 7: a store that came up off re-reads its file before a write and never writes over a repaired file (43b5329f); tasks 8 and 9 follow the same rule.
+- Task 10/11: the launch Request is quoted with `> `, and a switch carries a Request only from the service's memory (875a37d7).
+
 ## Lens findings
 
 **Engineering**

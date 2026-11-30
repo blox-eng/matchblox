@@ -77,6 +77,7 @@ Evidence: one busy host over three weeks (measured, from #552). 87 task records,
 - 2026-11-30 — Every answer path goes through the `choose` signature check. — because it already refuses a changed menu (`internal/service/choose.go`). — the owner, with the spec.
 - 2026-11-30 — Each recommendation under Calls to check is taken, and the chain night rule `never` is cut. — because the owner approved the spec with them. — the owner.
 - 2026-11-30: spec approved. Decided by: the owner.
+- 2026-11-30 — On a plan, Reject sends Esc. Ways shown: Esc, Approve only, option 3 ("Tell Claude what to change"). — because Claude Code 2.1.332's plan menu has no "No" option, and Esc there prints "Rejected Claude's plan" and leaves the agent in plan mode with an empty prompt (live capture). Esc goes through the same signature check as a digit. — the owner.
 
 ## Left to the builder
 
