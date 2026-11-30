@@ -6,6 +6,11 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The landing lights the idea again.** The headline, the page title and
+  the share card say "Light an idea. Keep it burning." once more.
+
 ## [0.71.1] - 2026-11-30
 
 ### Fixed
