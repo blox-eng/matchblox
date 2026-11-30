@@ -1046,7 +1046,7 @@ func TestLaunchWritesTheFormTwoRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "# Task record\n\nForm: 2\nWorkspace: " + dir + "\n" +
-		"\n## Request\n\nFix exports\n" +
+		"\n## Request\n\n> Fix exports\n" +
 		"\n## Decisions\n\n(none)\n" +
 		"\n## Files\n\n(none)\n" +
 		"\n## Errors and fixes\n\n(none)\n" +
@@ -1112,7 +1112,7 @@ func TestASwitchPutsTheCaptureUnderCriticalContext(t *testing.T) {
 		name, record, request, launch string
 		old                           sample.Session
 	}{
-		{"form 2", "", "Fix exports", "Fix exports", withContext},
+		{"form 2", "", "> Fix exports", "Fix exports", withContext},
 		{"v1", blankRecordV1 + "\n" + launchHeading + "\nFix exports\n", "> Fix exports", "Fix exports", withContext},
 		{"no record", "", "(none)", "", old},
 	} {
@@ -1143,7 +1143,7 @@ func TestASwitchPutsTheCaptureUnderCriticalContext(t *testing.T) {
 }
 
 func TestUnwrittenRecordKnowsBothTemplates(t *testing.T) {
-	blank := formRecord("/w/main", "Fix exports", "")
+	blank := formRecord("/w/main", "> Fix exports", "")
 	if launch, ok := unwrittenRecord(blank); !ok || launch != "Fix exports" {
 		t.Errorf("a Form 2 blank: %q %v", launch, ok)
 	}

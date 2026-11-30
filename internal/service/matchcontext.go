@@ -128,7 +128,10 @@ After compaction, read this brief again through MATCHBLOX_CONTEXT, then read you
 	if err = write("awareness.md", brief); err != nil {
 		return nil, bundle, err
 	}
-	request, critical := said.Clean(first), ""
+	request, critical := "", ""
+	if strings.TrimSpace(said.Clean(first)) != "" {
+		request = strings.TrimSuffix(quoteEvidence(first), "\n")
+	}
 	if old != nil && first != "" {
 		capture := s.captureMatch(ctx, *old, refresh)
 		if err = write("capture.md", capture); err != nil {
@@ -414,38 +417,6 @@ func (s *Service) captureMatch(ctx context.Context, old sample.Session, refresh 
 func fileIn(root *os.Root, rel string) bool {
 	st, err := root.Lstat(rel)
 	return err == nil && st.Mode().IsRegular()
-}
-
-type recordSection struct{ name, text string }
-
-// formSections splits a Form 2 record at its `## ` lines. head is the text
-// between the title and the first section. ok is false when the first line
-// after the title is not the Form: 2 line.
-func formSections(data string) (head string, sections []recordSection, ok bool) {
-	body, found := strings.CutPrefix(data, recordTitle)
-	if !found || !strings.HasPrefix(strings.TrimLeft(body, "\n"), formLine+"\n") {
-		return "", nil, false
-	}
-	var cur []string
-	flush := func() {
-		text := strings.TrimSpace(strings.Join(cur, "\n"))
-		if sections == nil {
-			head = text
-		} else {
-			sections[len(sections)-1].text = text
-		}
-		cur = nil
-	}
-	for _, l := range strings.Split(body, "\n") {
-		if name, found := strings.CutPrefix(l, "## "); found {
-			flush()
-			sections = append(sections, recordSection{name: name})
-			continue
-		}
-		cur = append(cur, l)
-	}
-	flush()
-	return head, sections, true
 }
 
 // outgoingRequest is the Request a switch carries over from old's record:
