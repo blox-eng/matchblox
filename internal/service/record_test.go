@@ -148,3 +148,13 @@ func TestCheckRecordLeavesTheFileAsItIs(t *testing.T) {
 		t.Fatalf("the check changed the record: mod time %v, want %v; bytes equal %v", fi.ModTime(), old, string(b) == record)
 	}
 }
+
+// TestAnExtraSectionNameCannotDriveTheTerminal: an agent writes the
+// section name, and the row and the notice show it.
+func TestAnExtraSectionNameCannotDriveTheTerminal(t *testing.T) {
+	blank := formRecord("/w/main", "> Fix exports", "")
+	flag, _ := checkRecord(blank + "\n## No\x1b]52;c;cHduZWQ=\x07tes\x1b[2J\n\nmore\n")
+	if flag != "record: extra section Notes" {
+		t.Fatalf("flag = %q, want the name with no escape sequence", flag)
+	}
+}

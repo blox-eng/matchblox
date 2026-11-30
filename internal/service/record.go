@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/blox-eng/matchblox/internal/said"
 )
 
 type recordSection struct{ name, text string }
@@ -60,7 +62,7 @@ func checkRecord(text string) (flag, fix string) {
 	}
 	for _, x := range sections {
 		if !slices.Contains(recordSections, x.name) {
-			return "record: extra section " + x.name, "Move it under one of the eight sections."
+			return "record: extra section " + said.Clean(x.name), "Move it under one of the eight sections."
 		}
 	}
 	lines := strings.Split(head, "\n")
