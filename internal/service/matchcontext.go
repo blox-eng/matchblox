@@ -456,7 +456,7 @@ func (s *Service) outgoingRequest(old sample.Session) (request, evidence string)
 	if err != nil {
 		return "", ""
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	f, err := root.Open(rel)
 	if err != nil {
 		return "", ""

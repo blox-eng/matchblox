@@ -1404,26 +1404,26 @@ func openStores(s *service.Service, dir string, stderr io.Writer) {
 	if st, err := stoker.Open(dir); err == nil {
 		s.Stoker = st
 	} else {
-		fmt.Fprintln(stderr, "matchblox: the stoker is off:", err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the stoker is off:", err)
 		s.StoreOff("stoker", err)
 	}
 	if h, err := holds.Open(dir); err == nil {
 		s.Holds = h
 	} else {
-		fmt.Fprintln(stderr, "matchblox: parking is off:", err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: parking is off:", err)
 		s.StoreOff("holds", err)
 	}
 	// Before wirePush: Open moves an old build's numbers out of push's file.
 	if n, err := numbers.Open(dir); err == nil {
 		s.Numbers = n
 	} else {
-		fmt.Fprintln(stderr, "matchblox: session numbers are off:", err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: session numbers are off:", err)
 		s.StoreOff("alt-numbers", err)
 	}
 	if r, err := recovery.Open(dir); err == nil {
 		s.Recovery = r
 	} else {
-		fmt.Fprintln(stderr, "matchblox: the recovery record is off:", err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the recovery record is off:", err)
 		s.StoreOff("recover", err)
 	}
 }
