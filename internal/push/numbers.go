@@ -46,6 +46,9 @@ func (s *numState) fix() {
 	if s.Chains == nil {
 		s.Chains = map[string]int{}
 	}
+	dropShared(s.Sessions)
+	dropShared(s.Accounts)
+	dropShared(s.Chains)
 	s.NextSession = max(s.NextSession, 1)
 	s.NextAccount = max(s.NextAccount, 1)
 	s.NextChain = max(s.NextChain, 1)
@@ -76,7 +79,8 @@ func OpenNumbers(dir string) (*Numbers, error) {
 
 // recover takes back the numbers in numbers.json.bad-* files: builds before
 // #552 moved numbers.json aside there and numbered from 1 again. A number
-// in numbers.json wins. A file that is not push's shape stays as it is. A
+// in numbers.json wins, and a number another session already holds is not
+// taken back. A file that is not push's shape stays as it is. A
 // taken-back file becomes .recovered-* once numbers.json holds its numbers.
 func (n *Numbers) recover() {
 	bad, _ := filepath.Glob(filepath.Join(n.dir, "numbers.json.bad-*"))
@@ -91,9 +95,13 @@ func (n *Numbers) recover() {
 			continue
 		}
 		for _, m := range []struct{ to, from map[string]int }{{n.st.Sessions, old.Sessions}, {n.st.Accounts, old.Accounts}, {n.st.Chains, old.Chains}} {
+			held := map[int]bool{}
+			for _, v := range m.to {
+				held[v] = true
+			}
 			for k, v := range m.from {
-				if _, ok := m.to[k]; !ok {
-					m.to[k] = v
+				if _, ok := m.to[k]; !ok && !held[v] {
+					m.to[k], held[v] = v, true
 				}
 			}
 		}
@@ -111,6 +119,21 @@ func (n *Numbers) recover() {
 	}
 	for _, f := range took {
 		_ = os.Rename(f, strings.Replace(f, ".bad-", ".recovered-", 1))
+	}
+}
+
+// dropShared takes a number away from every key that shares it: a number
+// opens one session from the phone, and nothing says which one it meant.
+// Those keys get new numbers at next sight.
+func dropShared(m map[string]int) {
+	holders := map[int]int{}
+	for _, v := range m {
+		holders[v]++
+	}
+	for k, v := range m {
+		if holders[v] > 1 {
+			delete(m, k)
+		}
 	}
 }
 

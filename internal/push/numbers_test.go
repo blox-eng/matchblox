@@ -244,3 +244,49 @@ func TestRecoverStillTakesBackBadFiles(t *testing.T) {
 		t.Fatalf("the moved file was not taken back: %v", err)
 	}
 }
+
+// A moved-aside file numbered from 1 again, so its numbers collide with the
+// ones numbers.json gave since. A number taken back for a second session
+// opened the wrong session from the phone.
+func TestRecoverNeverGivesOneNumberToTwoSessions(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":2,"sessions":{"a":1},"next_account":2,"accounts":{"x\u0000":1}}`); err != nil {
+		t.Fatal(err)
+	}
+	moved := `{"next_session":159,"sessions":{"b":1,"c":158},"next_account":2,"accounts":{"y\u0000":1}}`
+	if err := os.WriteFile(filepath.Join(dir, "numbers.json.bad-20261126T213030"), []byte(moved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if id, _ := n.SessionOf(1); id != "a" {
+		t.Fatalf("number 1 opens %q, want a", id)
+	}
+	if got := n.Session("c"); got != 158 {
+		t.Fatalf("c = %d, want 158 from the moved file", got)
+	}
+	if got := n.Session("b"); got == 1 || got == 158 {
+		t.Fatalf("b = %d, a number another session holds", got)
+	}
+	if got := n.Account("y", ""); got == 1 {
+		t.Fatalf("account y = 1, the number account x holds")
+	}
+}
+
+// A file that already gives one number to several sessions gives it to none:
+// the phone cannot know which one the number meant.
+func TestASharedNumberOpensNoSession(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeFile(dir, `{"next_session":6,"sessions":{"a":4,"b":4,"c":5}}`); err != nil {
+		t.Fatal(err)
+	}
+	n := openNumbers(t, dir)
+	if id, ok := n.SessionOf(4); ok {
+		t.Fatalf("number 4 opens %q, want no session", id)
+	}
+	if got := n.Session("c"); got != 5 {
+		t.Fatalf("c = %d, want 5", got)
+	}
+	if got := n.Session("a"); got < 6 {
+		t.Fatalf("a = %d, want a new number", got)
+	}
+}
