@@ -531,29 +531,28 @@ func (s *Service) sampleMissedLocked() bool {
 	})
 }
 
-// chainsLocked is the store, read from ChainsPath at first use. Callers hold mu.
+// chainsLocked is the store, read from ChainsPath at first use. A file that
+// does not read stays where it is and is named on the doc; the chains live
+// in memory. Callers hold mu.
 func (s *Service) chainsLocked() *chains.Store {
 	if s.Chains == nil {
-		s.Chains = loadChains(s.ChainsPath)
+		var err error
+		if s.Chains, err = loadChains(s.ChainsPath); err != nil {
+			s.StoreOff("chains", err)
+		}
 	}
 	return s.Chains
 }
 
-// loadChains reads path. A file that does not read is moved aside to
-// path.bad, and the chains start empty.
-func loadChains(path string) *chains.Store {
+func loadChains(path string) (*chains.Store, error) {
 	if path == "" {
-		return &chains.Store{}
+		return &chains.Store{}, nil
 	}
 	st, err := chains.Load(path)
-	if err == nil {
-		return st
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "matchblox: chains.json did not read, so chains start empty:", err)
 	}
-	fmt.Fprintln(os.Stderr, "matchblox: chains.json did not read, so chains start empty:", err)
-	if err := os.Rename(path, path+".bad"); err != nil {
-		fmt.Fprintln(os.Stderr, "matchblox: chains.json:", err)
-	}
-	return &chains.Store{}
+	return st, err
 }
 
 func (s *Service) saveChainsLocked() error {
