@@ -340,7 +340,7 @@ func (s *Service) setWorks() {
 					if s.records == nil {
 						s.records = map[string]recordSeen{}
 					}
-					s.records[id] = recordSeen{sum: a.sum, flag: a.record}
+					s.records[id] = recordSeen{sum: a.sum, flag: a.record, fix: a.fix}
 				}
 			}
 		}

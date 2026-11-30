@@ -158,3 +158,75 @@ func TestAnExtraSectionNameCannotDriveTheTerminal(t *testing.T) {
 		t.Fatalf("flag = %q, want the name with no escape sequence", flag)
 	}
 }
+
+const noNextStepNotice = "[matchblox] your task record: no Next step. Add the section `## Next step`."
+
+func TestRecordNoticeComesOncePerChange(t *testing.T) {
+	s := newTest(t, time.Hour)
+	go s.workLoop(t.Context())
+	x, path := recordMatch(t, s, noNextStep(t))
+	mergeRecord(s, x)
+	d := s.news(proto.News{Pane: x.Pane})
+	if d.text != noNextStepNotice {
+		t.Fatalf("news %q; want %q", d.text, noNextStepNotice)
+	}
+	s.heard(d)
+	if d := s.news(proto.News{Pane: x.Pane}); d.text != "" {
+		t.Fatalf("news after heard %q; want nothing", d.text)
+	}
+	if err := os.WriteFile(path, []byte(noNextStep(t)+"\nmore\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mergeRecord(s, x)
+	if d := s.news(proto.News{Pane: x.Pane}); d.text != noNextStepNotice {
+		t.Fatalf("news after a new write %q; want %q", d.text, noNextStepNotice)
+	}
+}
+
+func TestAnUnheardRecordNoticeComesBack(t *testing.T) {
+	s := newTest(t, time.Hour)
+	go s.workLoop(t.Context())
+	x, _ := recordMatch(t, s, noNextStep(t))
+	mergeRecord(s, x)
+	d := s.news(proto.News{Pane: x.Pane})
+	if d.text != noNextStepNotice {
+		t.Fatalf("news %q; want %q", d.text, noNextStepNotice)
+	}
+	if d := s.news(proto.News{Pane: x.Pane}); d.text != "" {
+		t.Fatalf("news while held %q; want nothing", d.text)
+	}
+	s.unheard(d)
+	if d := s.news(proto.News{Pane: x.Pane}); d.text != noNextStepNotice {
+		t.Fatalf("news after unheard %q; want %q", d.text, noNextStepNotice)
+	}
+}
+
+func TestAFixedRecordSaysNothing(t *testing.T) {
+	s := newTest(t, time.Hour)
+	go s.workLoop(t.Context())
+	x, _ := recordMatch(t, s, formRecord("/w", "Fix exports", ""))
+	mergeRecord(s, x)
+	if d := s.news(proto.News{Pane: x.Pane}); d.text != "" {
+		t.Fatalf("news %q for a fixed record; want nothing", d.text)
+	}
+}
+
+func TestTheRecordCheckNeverTypes(t *testing.T) {
+	s := newTest(t, time.Hour)
+	var ran [][]string
+	s.Actions.Run = func(argv []string) error { ran = append(ran, argv); return nil }
+	go s.workLoop(t.Context())
+	x, path := recordMatch(t, s, noNextStep(t))
+	mergeRecord(s, x)
+	d := s.news(proto.News{Pane: x.Pane})
+	s.unheard(d)
+	s.heard(s.news(proto.News{Pane: x.Pane}))
+	if err := os.WriteFile(path, []byte(formRecord("/w", "Fix exports", "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mergeRecord(s, x)
+	s.news(proto.News{Pane: x.Pane})
+	if len(ran) > 0 {
+		t.Fatalf("the record check ran %q; want nothing typed", ran)
+	}
+}
