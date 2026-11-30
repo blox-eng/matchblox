@@ -1,7 +1,7 @@
 Spec: docs/superpowers/specs/2026-11-30-record-waits-versions-design.md
 Spec approved: 2026-11-30
 Test command: go test ./...  (iOS tasks also run `swift test --package-path ios/MatchbloxKit` and `make -C ios build`, which runs xcodebuild. Both come from .github/workflows/ios.yml.)
-Plan approved: no
+Plan approved: 2026-11-30 by the owner
 Next: builder:build
 
 ## Notes read before the plan
@@ -585,7 +585,7 @@ This section amends the tasks above. Where a task and this section differ, this 
 
 Cold read: 2026-11-30, 2 fresh reader(s). Blocker 2, major 22, nit 10. Fixed 32, contested 0, for the person 0, declined 2 (hand-run checks; line-number nits already right). Second read: 21 left.
 
-Second read, left for the person, each with a recommendation:
+Second read: 2026-11-30, the owner took each recommendation below. Each one wins over the task text and over "Changes after the cold read". A push for the CI run of tasks 19 and 23 still waits for its own yes.
 
 - Blocker: `storeOff` is unexported but called from `cmd/matchblox`. Recommendation: export it as `Service.StoreOff`.
 - Blocker: `recordTitle` ends with a blank line, so `Form: 2` sits on line 3. Recommendation: `Form: 2` is the first non-empty line after the title; tests assert that.
