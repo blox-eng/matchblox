@@ -7,7 +7,8 @@ import UserNotifications
 /// Opens the sealed buzz (internal/push/sender.go buzzBody): the alert names nothing, and
 /// `buzz.sealed` holds the line, sealed to the notify key the app keeps in the shared
 /// keychain group. The opened line becomes the body, and `userInfo["open"]` the link a tap
-/// opens. If anything fails, the placeholder alert goes as it came: never the ciphertext.
+/// opens; an approval's answer goes to `userInfo["answer"]` for Approve and Decline. If
+/// anything fails, the placeholder alert goes as it came: never the ciphertext.
 final class NotificationService: UNNotificationServiceExtension {
     override func didReceive(
         _ request: UNNotificationRequest,
@@ -22,8 +23,12 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         content.body = opened.body
         // A locked phone that hides previews shows the category's placeholder, not the line.
-        content.categoryIdentifier = BuzzPayload.category
+        // A buzz with an answer gets Approve and Decline, which need the unlock.
+        content.categoryIdentifier = BuzzPayload.categoryIdentifier(opened.answer)
         content.userInfo["open"] = opened.link.absoluteString
+        if let answer = opened.answer {
+            content.userInfo[BuzzAnswer.userInfoKey] = answer.userInfoValue
+        }
         contentHandler(content)
     }
 

@@ -2,8 +2,8 @@ import MatchbloxKit
 import SwiftUI
 import UserNotifications
 
-/// Asks iOS for the push tokens at launch, names the buzz category and ends stray activities.
-/// Nothing here connects to a host.
+/// Asks iOS for the push tokens at launch, names the buzz categories and ends stray activities.
+/// Nothing here connects to a host, except an Approve or Decline from a notification.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(
         _ application: UIApplication,
@@ -17,7 +17,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             hiddenPreviewsBodyPlaceholder: BuzzPayload.hiddenBody,
             options: []
         )
-        UNUserNotificationCenter.current().setNotificationCategories([buzz])
+        let answer = UNNotificationCategory(
+            identifier: BuzzPayload.answerCategory,
+            actions: BuzzAnswer.actions.map(\.notificationAction),
+            intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: BuzzPayload.hiddenBody,
+            options: []
+        )
+        UNUserNotificationCenter.current().setNotificationCategories([buzz, answer])
         MainActor.assumeIsolated {
             PushTokens.shared.begin()
             IslandSettings.endStrayActivities()
@@ -37,14 +44,26 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         islandLog.error("no device token: \(String(describing: error), privacy: .public)")
     }
 
-    /// A tapped buzz opens its session through the link handling of a tapped island:
-    /// `userInfo["open"]`, which the buzz extension sets, else the buzz's host and number.
+    /// Approve or Decline sends the buzz's answer to its host, with the app left in the
+    /// background (`PhoneAnswer`). A tapped buzz opens its session through the link handling of
+    /// a tapped island: `userInfo["open"]`, which the buzz extension sets, else the buzz's host
+    /// and number.
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         let userInfo = response.notification.request.content.userInfo
+        if let choice = BuzzAnswer.choice(action: response.actionIdentifier),
+           let answer = BuzzAnswer(userInfo: userInfo),
+           let host = BuzzPayload.event(userInfo)?.host {
+            let name = BuzzAnswer.name(line: response.notification.request.content.body)
+            Task { @MainActor in
+                await PhoneAnswer.send(choice, answer: answer, host: host, name: name)
+                completionHandler()
+            }
+            return
+        }
         let url = (userInfo["open"] as? String).flatMap(URL.init(string:)).flatMap(OpenLink.init(url:))?.url
             ?? BuzzPayload.event(userInfo).flatMap { OpenLink(host: $0.host, session: $0.n) }?.url
         if let url {
