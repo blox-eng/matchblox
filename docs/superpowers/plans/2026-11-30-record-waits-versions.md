@@ -492,6 +492,7 @@ Surface: authentication.
 
 ## Changes during build
 
+- After the hand check (2026-12-01): a tapped notification opened another session, because the push numbers taken back from moved-aside files could stand for two sessions (86f2a18c, tests in `internal/push/numbers_test.go`). Pocket now reopens the console it left from (`LastPlace`, tests in `OpeningTests.swift`), as the owner ruled.
 - Task 14: the live plan menu (`testdata/menus/claude-plan-2.1.332.txt`) has no "No" option. Approve is option 2, "Yes, manually approve edits". Reject on a plan is the Esc key, not a digit (spec ruling of 2026-11-30). `menu.Answers` returns the reject as a key, so a plan's reject is Esc. `choose` sends it only after the same signature check. Every later task that sends Reject (18 to 23) uses that key.
 - Task 7: a store that came up off re-reads its file before a write and never writes over a repaired file (43b5329f); tasks 8 and 9 follow the same rule.
 - Task 10/11: the launch Request is quoted with `> `, and a switch carries a Request only from the service's memory (875a37d7).

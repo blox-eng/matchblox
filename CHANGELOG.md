@@ -16,6 +16,9 @@ All notable changes to matchblox are in this file. The format follows
 - **The task record has one form.** A new match's record has eight fixed
   sections. Its row says when one is missing or the record runs past 600
   words, and the agent hears the fix once.
+- **Pocket reopens where you left it.** Leave Pocket from a host's
+  console, and the next launch opens that console again, on its session.
+  Its `‹` goes back to Needs you. Leave from Needs you, and it opens there.
 
 ### Fixed
 
@@ -23,9 +26,9 @@ All notable changes to matchblox are in this file. The format follows
   and the build that wrote it. An older build leaves a newer file as it is
   and says which build to install. A file that does not parse stays where
   it is, and the console names it with the fix.
-- **A tap opens the session you tapped.** A phone tap could open another
-  session: numbers taken back after a restart could stand for two sessions.
-  Each number now stands for one session; a shared number gets a new one.
+- **A notification opens its own session.** A tapped notification could
+  open another session: a number taken back after a restart could stand
+  for two sessions. Each number now stands for one session.
 
 ## [0.71.2] - 2026-11-30
 

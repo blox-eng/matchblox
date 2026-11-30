@@ -125,7 +125,10 @@ struct MatchbloxApp: App {
             }
         }
         #endif
-        _route = State(initialValue: Opening.first(hosts: HostStore.standard.all()))
+        let first = Opening.first(hosts: HostStore.standard.all())
+        _route = State(initialValue: first)
+        // The console Pocket left from opens again; its `‹` goes back to Needs you.
+        if case .console = first { _fromNeedsYou = State(initialValue: true) }
     }
 
     var body: some Scene {
@@ -239,6 +242,7 @@ struct MatchbloxApp: App {
             .tint(Theme.accent)
             .preferredColorScheme(.dark)
             .onOpenURL(perform: open)
+            .onChange(of: route) { _, route in LastPlace().remember(route) }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
                 case .background: needsYou.scene(active: false)
@@ -313,6 +317,7 @@ struct MatchbloxApp: App {
                 if Opening.keepsConsole(for: link, current: route) {
                     if let session = Opening.jump(for: link, current: route) {
                         jump = SessionJump(session: session, tap: (jump?.tap ?? 0) + 1)
+                        if case .console(let host, _) = route { LastPlace().remember(.console(host, open: session)) }
                     }
                     return
                 }

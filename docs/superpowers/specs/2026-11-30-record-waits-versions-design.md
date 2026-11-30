@@ -78,6 +78,7 @@ Evidence: one busy host over three weeks (measured, from #552). 87 task records,
 - 2026-11-30 — Each recommendation under Calls to check is taken, and the chain night rule `never` is cut. — because the owner approved the spec with them. — the owner.
 - 2026-11-30: spec approved. Decided by: the owner.
 - 2026-11-30 — On a plan, Reject sends Esc. Ways shown: Esc, Approve only, option 3 ("Tell Claude what to change"). — because Claude Code 2.1.332's plan menu has no "No" option, and Esc there prints "Rejected Claude's plan" and leaves the agent in plan mode with an empty prompt (live capture). Esc goes through the same signature check as a digit. — the owner.
+- 2026-12-01 — Pocket reopens the console it left from, on its session; Needs you or the hosts screen forgets it. Ways shown: reopen the console, keep the Needs you grouping and filter, both. — because the owner's hand check found that each launch started again from Needs you over every host. This changes the launch rule of the one-screen spec (2026-11-28) for a console left open. — the owner.
 
 ## Left to the builder
 
@@ -110,6 +111,8 @@ Evidence: one busy host over three weeks (measured, from #552). 87 task records,
 - [ ] Restart the service. The push numbers and the ⌥N numbers keep their values, and no file moves aside.
 - [ ] Write `numbers.json` with a version higher than the build knows. Start the build. The file is unchanged, and the console says which build wrote it and how to go back.
 - [ ] Start this build on a `chains.json` with no version. The chains are all there, and the file now has a version.
+- [ ] In Pocket, open a session's console, then quit and relaunch Pocket. The same console opens, on that session, and `‹` goes to Needs you.
+- [ ] Tap a notification for a session. That session opens, and no other.
 
 ## Cold read
 
