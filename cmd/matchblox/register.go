@@ -22,11 +22,14 @@ const maxRegisterRequest = 4096
 // tests shorten it.
 var registerReadTimeout = 30 * time.Second
 
-// pushCmd is `matchblox push register <id>`, which the gate runs for a phone
-// key with the id of its line.
+// pushCmd is `matchblox push register <id>` or `matchblox push answer <id>`,
+// which the gate runs for a phone key with the id of its line.
 func pushCmd(args []string) error {
-	if len(args) != 2 || args[0] != "register" {
-		return errors.New("usage: matchblox push register <device id>; a phone runs it through the gate")
+	if len(args) != 2 || args[0] != "register" && args[0] != "answer" {
+		return errors.New("usage: matchblox push register|answer <device id>; a phone runs it through the gate")
+	}
+	if args[0] == "answer" {
+		return answerMain(transport.SocketPath(), os.Stdin, os.Stdout, args[1])
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -42,31 +45,10 @@ func pushCmd(args []string) error {
 // and replies the names of the numbers. A request without the island takes
 // this phone's island off this host. It never echoes the request.
 func registerMain(home string, in io.Reader, out io.Writer, id string, names func() (map[int]string, map[int]string, map[int]string)) error {
-	reply := func(r any) error {
-		b, _ := json.Marshal(r)
-		_, err := fmt.Fprintf(out, "%s\n", b)
-		return err
-	}
-	refuse := func(msg string) error {
-		return reply(struct {
-			OK    bool   `json:"ok"`
-			Error string `json:"error"`
-		}{false, msg})
-	}
-
-	// stdin is a pipe from sshd, which has no read deadline: wait in a
-	// goroutine, as gate pair does.
-	lines := make(chan string, 1)
-	go func() {
-		line, _ := bufio.NewReaderSize(io.LimitReader(in, maxRegisterRequest+1), maxRegisterRequest+1).ReadString('\n')
-		lines <- line
-	}()
-	var line string
-	timer := time.NewTimer(registerReadTimeout)
-	defer timer.Stop()
-	select {
-	case line = <-lines:
-	case <-timer.C:
+	reply := func(r any) error { return replyLine(out, r) }
+	refuse := func(msg string) error { return refuseLine(out, msg) }
+	line, ok := requestLine(in)
+	if !ok {
 		return refuse("too slow")
 	}
 	var req push.RegisterRequest
@@ -96,6 +78,39 @@ func registerMain(home string, in io.Reader, out io.Writer, id string, names fun
 		as = map[int]string{}
 	}
 	return reply(push.RegisterReply{OK: true, Sessions: ss, Accounts: as, Chains: cs})
+}
+
+// requestLine reads the phone's one request line, at most one byte over
+// maxRegisterRequest; ok is false when none comes within registerReadTimeout.
+// stdin is a pipe from sshd, which has no read deadline: wait in a
+// goroutine, as gate pair does.
+func requestLine(in io.Reader) (line string, ok bool) {
+	lines := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReaderSize(io.LimitReader(in, maxRegisterRequest+1), maxRegisterRequest+1).ReadString('\n')
+		lines <- line
+	}()
+	timer := time.NewTimer(registerReadTimeout)
+	defer timer.Stop()
+	select {
+	case line = <-lines:
+		return line, true
+	case <-timer.C:
+		return "", false
+	}
+}
+
+func replyLine(out io.Writer, r any) error {
+	b, _ := json.Marshal(r)
+	_, err := fmt.Fprintf(out, "%s\n", b)
+	return err
+}
+
+func refuseLine(out io.Writer, msg string) error {
+	return replyLine(out, struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}{false, msg})
 }
 
 // namesWait is how long push register waits for the service's names: the
