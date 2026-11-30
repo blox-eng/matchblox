@@ -32,10 +32,6 @@ public enum HomeCopy {
         return q
     }
 
-    public static func showDemoInFooter(hosts: [Host]) -> Bool {
-        !hosts.isEmpty && !hosts.contains(where: \.isDemo)
-    }
-
     /// One line for the Live Activity row: host · buzz. The show choice has its own line.
     public static func liveActivityRow(prefs: IslandPrefs, hosts: [Host]) -> String {
         let byFP = Dictionary(uniqueKeysWithValues: hosts.map { ($0.fingerprint, $0) })

@@ -3,9 +3,8 @@ import XCTest
 import struct MatchbloxKit.Host
 
 final class HomeCopyTests: XCTestCase {
-    private func host(_ label: String, demo: Bool = false) -> Host {
-        if demo { return .demo }
-        return Host(label: label, address: "\(label).local", port: 22, user: "dev", fingerprint: "SHA256:\(label)")
+    private func host(_ label: String) -> Host {
+        Host(label: label, address: "\(label).local", port: 22, user: "dev", fingerprint: "SHA256:\(label)")
     }
 
     func testHostRowSpokenLive() {
@@ -53,18 +52,6 @@ final class HomeCopyTests: XCTestCase {
         let q = HomeCopy.removeQuestion(label: "work-1", isLive: false)
         XCTAssertTrue(q.contains("remove work-1?"), q)
         XCTAssertFalse(q.contains("its console closes"), q)
-    }
-
-    /// First-run home already offers `try the demo`: a second `Try the demo` in the footer
-    /// gave VoiceOver and the UI test two controls with one name.
-    func testFooterHidesDemoOnFirstRun() {
-        XCTAssertFalse(HomeCopy.showDemoInFooter(hosts: []))
-    }
-
-    func testFooterHidesDemoWhenDemoPaired() {
-        XCTAssertTrue(HomeCopy.showDemoInFooter(hosts: [host("work-1")]))
-        XCTAssertFalse(HomeCopy.showDemoInFooter(hosts: [host("ws-1", demo: true)]))
-        XCTAssertFalse(HomeCopy.showDemoInFooter(hosts: [host("work-1"), host("ws-1", demo: true)]))
     }
 
     func testVoiceOverBack() {

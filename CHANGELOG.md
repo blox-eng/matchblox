@@ -11,6 +11,9 @@ All notable changes to matchblox are in this file. The format follows
 - **Pocket opens the session you tap.** A session past the ninth, with
   no number, opened the console's list instead, and a numbered one could
   open another session. Update matchblox on the computer and Pocket.
+- **The demo leaves once you pair.** Pocket offered the demo beside a real
+  computer and listed it as a machine. Only a phone with no computer offers
+  it now.
 
 ## [0.71.2] - 2026-11-30
 

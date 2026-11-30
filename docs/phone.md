@@ -210,7 +210,7 @@ terminal.`
   `+ pair a host` to add one. From a live console, pull the drawer and
   tap `BOX` (or tap `Hosts` on the cover) to open home. `‹ host` returns
   to that console.
-  Home also holds Live Activity, text size, demo, privacy and sponsor.
+  Home also holds Live Activity, text size, privacy and sponsor.
 - If the app says `Can't reach <host>.` and `New address?`, type the
   address that the device can reach, then tap `Try again`. The pairing
   stays.
@@ -277,8 +277,9 @@ terminal.`
 
 ### Try a demo
 
-With no host, home shows `try the demo` under pair. With a host but no demo,
-the home footer offers `demo`. The demo's own scan turns on no
+Only a phone with no host offers the demo: home shows `try the demo` under
+pair, and the scan shows `Try a demo`. Once a real host is paired, the demo is
+gone and no screen offers it again. The demo's own scan turns on no
 camera and asks for no permission. On a fresh install, home opens first;
 `try the demo` works with or without the camera. Then the app saves a host
 called `demo`.
@@ -309,7 +310,7 @@ computer`.
 The phone cannot go into tmux, connect to another host, pair a device, update,
 merge, make a worktree, clone, or send `^C` in the demo. The demo answers
 `This is a demo. Install matchblox to do that.` Pairing a real host removes
-`demo`.
+`demo`, and the demo never shows beside a real host.
 
 ### Remove a device
 
