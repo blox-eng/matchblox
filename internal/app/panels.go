@@ -74,6 +74,9 @@ func (m Model) machine(w int) []string {
 	if m.push != "" {
 		out = append(out, fit(" "+st.warn.Render(m.push), w))
 	}
+	for _, line := range m.off {
+		out = append(out, fit(" "+st.warn.Render(line), w))
+	}
 
 	out = append(out, m.region("cpu", w)...)
 	out = append(out, fit(" "+st.text.Render(fmt.Sprintf("%3.0f%%", mc.CPU))+st.muted.Render(fmt.Sprintf(

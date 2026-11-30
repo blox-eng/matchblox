@@ -75,6 +75,9 @@ type Doc struct {
 	// after a failed send, or the island's renewal. Empty: all is well, or
 	// no sender ([push] off).
 	Push string `json:"push,omitempty"`
+	// Off are the state files the service does not read or write, sorted:
+	// `<store>: <why>`, for the Machine tab and `matchblox status`.
+	Off []string `json:"off,omitempty"`
 	// SignIns say, by pane (or by tmux session name when its pane was not
 	// found), how the sign-in of a new account goes: "by hand" when
 	// matchblox gave up driving it.

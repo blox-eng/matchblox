@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -273,6 +274,10 @@ type Service struct {
 	// listPause is how long recover waits between ListStrict errors
 	// (0: recoverListPause).
 	listPause time.Duration
+
+	// off are the stores that are off, by name: StoreOff's lines.
+	offMu sync.Mutex
+	off   map[string]string
 
 	mu  sync.Mutex
 	cur state.Doc
@@ -744,6 +749,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	s.expireFocus(s.now())
 	s.cur.Push = s.PushOff
+	s.cur.Off = s.offLines()
 	if s.Push != nil {
 		s.cur.Push = s.Push.Status() // the last send's: this doc's goes after
 	}
@@ -1249,4 +1255,24 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			_ = c.Send(proto.KindResult, id, res)
 		}(env.ID)
 	}
+}
+
+// StoreOff names a store that is off on the doc: its feature stays off, and
+// the service runs on.
+func (s *Service) StoreOff(name string, err error) {
+	s.offMu.Lock()
+	defer s.offMu.Unlock()
+	if s.off == nil {
+		s.off = map[string]string{}
+	}
+	s.off[name] = name + ": " + err.Error()
+}
+
+func (s *Service) offLines() []string {
+	s.offMu.Lock()
+	defer s.offMu.Unlock()
+	if len(s.off) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Values(s.off))
 }

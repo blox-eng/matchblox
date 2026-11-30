@@ -956,17 +956,20 @@ func newService(cfg config.Config, root string) *service.Service {
 		s.Stoker = st
 	} else {
 		fmt.Fprintln(os.Stderr, "matchblox: the stoker is off:", err)
+		s.StoreOff("stoker", err)
 	}
 	if h, err := holds.Open(filepath.Dir(s.StatePath)); err == nil {
 		s.Holds = h
 	} else {
 		fmt.Fprintln(os.Stderr, "matchblox: parking is off:", err)
+		s.StoreOff("holds", err)
 	}
 	// Before wirePush: Open moves an old build's numbers out of push's file.
 	if n, err := numbers.Open(filepath.Dir(s.StatePath)); err == nil {
 		s.Numbers = n
 	} else {
 		fmt.Fprintln(os.Stderr, "matchblox: session numbers are off:", err)
+		s.StoreOff("alt-numbers", err)
 	}
 	if r, err := recovery.Open(filepath.Dir(s.StatePath)); err == nil {
 		s.Recovery = r
@@ -975,6 +978,7 @@ func newService(cfg config.Config, root string) *service.Service {
 		}
 	} else {
 		fmt.Fprintln(os.Stderr, "matchblox: the recovery record is off:", err)
+		s.StoreOff("recover", err)
 	}
 	s.Ships = shipsSource(cfg, filepath.Dir(s.StatePath))
 	if home, err := os.UserHomeDir(); err == nil {
