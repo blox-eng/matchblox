@@ -223,12 +223,14 @@ func TestTheWayBackFromAShellPane(t *testing.T) {
 func deskWindow(t *testing.T, tmux func(...string) string, target string) (list, header, bar, agent string) {
 	t.Helper()
 	list = tmux("display-message", "-p", "-t", target, "#{pane_id}")
-	frame := t.TempDir() + "/" + Home
-	if err := os.Symlink("/bin/sleep", frame); err != nil {
-		t.Fatal(err)
+	// The frames run the test binary as matchblox, as the console does: a
+	// link to /bin/sleep named matchblox exits at once where sleep is a
+	// multi-call binary that reads its name.
+	frame := func(where ...string) string {
+		return tmux(append(append([]string{"split-window", "-v"}, where...), "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}",
+			"-e", decodeTo+"="+t.TempDir()+"/events", consoleBinary(t), "-test.run=^TestDecodePane$")...)
 	}
-	header = tmux("split-window", "-v", "-b", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
-	bar = tmux("split-window", "-v", "-d", "-l", "1", "-t", list, "-P", "-F", "#{pane_id}", frame, "100")
+	header, bar = frame("-b"), frame()
 	agent = tmux("split-window", "-h", "-t", list, "-P", "-F", "#{pane_id}", "sleep", "100")
 	for k, v := range map[string]string{"@matchblox_console": list, "@matchblox_beside": agent, "@matchblox_header": header, "@matchblox_bar": bar} {
 		tmux("set-option", "-w", "-t", list, k, v)
