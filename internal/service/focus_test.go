@@ -139,3 +139,18 @@ func TestTheFocusFindsASessionByItsPhoneID(t *testing.T) {
 		t.Fatalf("focus = %+v", f)
 	}
 }
+
+// An agent whose session id is not read yet (a hook or transcript still to
+// come) runs all the same: a tap by its phone id finds its pane, never
+// "That session ended."
+func TestTheFocusFindsASessionWithNoSessionIDByItsPhoneID(t *testing.T) {
+	s, _, _ := focusService(t)
+	s.mu.Lock()
+	s.cur.Sessions = append(s.cur.Sessions, sample.Session{Pane: "%9", Name: "fresh", PID: 7, Start: 3})
+	id := proto.PhoneID(s.cur.Sessions[1])
+	s.mu.Unlock()
+	s.act(context.Background(), proto.Act{RecID: FocusAct(id)})
+	if f := focusOf(s); f == nil || f.Gone || f.Pane != "%9" {
+		t.Fatalf("focus = %+v", f)
+	}
+}

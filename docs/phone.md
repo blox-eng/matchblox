@@ -58,7 +58,8 @@ console stays one tap away.
 - `Open session ▸` opens the session's pane in the console, also a
   session with no ⌥N number. Opening a session marks its finished turn as
   seen. A computer with an older matchblox opens only a numbered
-  session; any other opens its console on the list.
+  session, and may open another one: update matchblox there. Any other
+  session opens its console on the list.
 
 ### Swipe, snooze and clear
 

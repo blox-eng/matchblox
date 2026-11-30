@@ -57,13 +57,15 @@ func (s *Service) focus(a proto.Act) proto.Result {
 	if !byID {
 		id, known = s.PushNumbers.SessionOf(n)
 	}
+	found := false
 	s.mu.Lock()
 	for _, x := range s.cur.Sessions {
 		if byID && proto.PhoneID(x) == v || known && x.SessionID == id {
-			f.SessionID, f.Pane = x.SessionID, x.Pane
+			// An agent whose session id is not read yet has its pane.
+			f.SessionID, f.Pane, found = x.SessionID, x.Pane, true
 		}
 	}
-	f.Gone = f.SessionID == ""
+	f.Gone = !found
 	s.cur.Focus = f
 	s.mu.Unlock()
 	s.broadcast()
