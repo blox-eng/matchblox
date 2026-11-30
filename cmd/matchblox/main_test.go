@@ -1082,3 +1082,32 @@ func TestFixturesRunNoTmuxOnPaste(t *testing.T) {
 		t.Fatal("a fixture's paste reached tmux")
 	}
 }
+
+// TestBrokenHoldsAndRecoveryStayAndSayWhy: a holds or recovery file that
+// does not parse stays where it is; the service runs without parking or
+// the record, and says so with the file's words.
+func TestBrokenHoldsAndRecoveryStayAndSayWhy(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"holds.v2.json", "recover.v2.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("{nope"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &service.Service{}
+	var stderr bytes.Buffer
+	openStores(s, dir, &stderr)
+	for _, want := range []string{
+		"matchblox: parking is off: holds.v2.json does not parse. Move it away, and matchblox starts it empty.\n",
+		"matchblox: the recovery record is off: recover.v2.json does not parse. Move it away, and matchblox starts it empty.\n",
+	} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr %q lacks %q", stderr.String(), want)
+		}
+	}
+	if s.Holds != nil || s.Recovery != nil {
+		t.Fatal("parking or the recovery record is on with a broken file")
+	}
+	if bad, _ := filepath.Glob(filepath.Join(dir, "*.bad-*")); len(bad) != 0 {
+		t.Fatalf("files moved aside: %v", bad)
+	}
+}
