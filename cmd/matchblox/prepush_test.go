@@ -870,3 +870,47 @@ func TestHoldLeavesTheRecordedDefault(t *testing.T) {
 		t.Fatalf("the hold moved the recorded default to %s, want %s", got[w.remote].SHA[:7], start[:7])
 	}
 }
+
+// Others' ci change lands on main; the agent merges main into feat. The
+// change is not the match's: the push does not wait for it.
+func TestHoldMergedDefaultIsNotTheMatchs(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change waits: %v\n%s", err, out)
+	}
+	other := filepath.Join(filepath.Dir(w.repo), "other")
+	w.git(w.env, filepath.Dir(w.repo), "clone", "-q", w.remote, other)
+	w.commit(other, ".github/workflows/x.yml")
+	w.git(w.env, other, "push", "-q", "origin", "main")
+	w.git(w.env, w.repo, "fetch", "-q", "origin")
+	w.git(w.env, w.repo, "merge", "-q", "--no-edit", "origin/main")
+	head := w.git(w.env, w.repo, "rev-parse", "HEAD")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("others' change merged from main waits: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != head {
+		t.Fatal("origin does not have the merge")
+	}
+}
+
+// Hostile: a merge of main does not hide the match's own ci change made
+// before it.
+func TestHoldMergeHidesNoOwnChange(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change waits: %v\n%s", err, out)
+	}
+	w.commit(w.repo, ".github/workflows/own.yml")
+	other := filepath.Join(filepath.Dir(w.repo), "other")
+	w.git(w.env, filepath.Dir(w.repo), "clone", "-q", w.remote, other)
+	w.commit(other, "notes.txt")
+	w.git(w.env, other, "push", "-q", "origin", "main")
+	w.git(w.env, w.repo, "fetch", "-q", "origin")
+	w.git(w.env, w.repo, "merge", "-q", "--no-edit", "origin/main")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "why: ci") {
+		t.Fatalf("the match's ci change went under a merge: %v\n%s", err, out)
+	}
+}

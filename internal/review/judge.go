@@ -61,9 +61,9 @@ type Judgment struct {
 	Done    bool
 }
 
-// Judge measures in.SHA from its newest ancestor that is approved or that
-// the hold let go to in.Ref, else from where it leaves the remote's default
-// branch, and decides if it waits. The pre-push hold and the service's scan
+// Judge measures in.SHA from the newer of its newest ancestor that is
+// approved or that the hold let go to in.Ref, and where it leaves the
+// remote's default branch, and decides if it waits. The pre-push hold and the service's scan
 // both decide with it.
 func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (Judgment, error) {
 	git := func(args ...string) (string, error) {
@@ -127,6 +127,14 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 				base = c
 				break
 			}
+		}
+	}
+	if base != "" && defaultSHA != "" && has(defaultSHA) {
+		// What came in from the default branch since base is not the match's.
+		// Measured from either, every change of the match since base shows;
+		// the default branch's wins unless base came after it.
+		if mb, err := git("merge-base", "--end-of-options", sha, defaultSHA); err == nil && mb != base && !ancestor(mb, base) {
+			base = mb
 		}
 	}
 	if base == "" {
