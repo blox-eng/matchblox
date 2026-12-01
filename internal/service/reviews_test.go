@@ -313,6 +313,8 @@ func reviewActWorld(t *testing.T) (*scanWorld, *muxtest.Fake) {
 		t.Fatal(err)
 	}
 	w.s.Holds = hs
+	home, _ := os.UserHomeDir()
+	pairPocket(t, home) // the scan world's own HOME
 	w.s.mu.Lock()
 	w.s.cur.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%0", Cwd: w.repo, PID: 9, Start: 3, SessionID: "s0"}}
 	w.s.mu.Unlock()

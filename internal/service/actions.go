@@ -128,11 +128,17 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 		if _, fromMatch := s.sessionAt(a.From); !a.Console && a.Phone == "" || fromMatch {
 			return proto.Result{Err: noReview} // an agent never reviews, nor approves its own push
 		}
+		if a.Phone != "" && !s.pairedPhone(a.Phone) {
+			return proto.Result{Err: notPaired}
+		}
 		return s.reviewAct(ctx, a, prefix, pane)
 	}
 	if id, yes, ok := proposalActOf(a.RecID); ok {
 		if _, fromMatch := s.sessionAt(a.From); !a.Console && a.Phone == "" || fromMatch {
 			return proto.Result{Err: noReview} // an agent never makes its own rules
+		}
+		if a.Phone != "" && !s.pairedPhone(a.Phone) {
+			return proto.Result{Err: notPaired}
 		}
 		return s.proposalAct(ctx, a, id, yes)
 	}

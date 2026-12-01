@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -15,6 +17,19 @@ import (
 const pocketDevice = "0123456789ab"
 
 var pocketHello = proto.Hello{Version: proto.Version, Client: proto.ClientPhone, Device: pocketDevice, Reads: []string{proto.ReadReview}}
+
+// pairPocket writes the phone key line of pocketDevice to home's
+// authorized_keys, as matchblox pair leaves it.
+func pairPocket(t *testing.T, home string) {
+	t.Helper()
+	line := `command="'/opt/matchblox' gate phone ` + pocketDevice + `" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPocket0 matchblox:phone:pocket` + "\n"
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "authorized_keys"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // helloConn joins a client that says hello as h.
 func helloConn(t *testing.T, s *Service, pid int, h proto.Hello) transport.Conn {
@@ -111,6 +126,8 @@ func firstSnapshot(t *testing.T, s *Service, h proto.Hello) map[string]json.RawM
 // gets no review in its snapshots. One that reads reviews gets them.
 func TestOlderConsoleGetsNoReviews(t *testing.T) {
 	s, _ := reviewTest(t, 1)
+	s.Home = t.TempDir()
+	pairPocket(t, s.Home)
 	s.scanReviews(t.Context())
 	s.mu.Lock()
 	s.have = true
@@ -219,5 +236,55 @@ func TestPocketSendsItsComments(t *testing.T) {
 	}
 	if res := reviewActAs(t, w, pocketHello, proto.ReviewSendPrefix, proto.ReviewAct{Head: head, Dir: read.Dir}); res.Err == "" {
 		t.Fatal("a send with nothing to send went")
+	}
+}
+
+// A phone whose key line was removed is no longer the owner's: its open
+// stream reads no review, acts on none and gets no review cards.
+func TestARevokedPhoneReadsNoReview(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("a.go")
+	c := helloConn(t, w.s, 0, pocketHello)
+	read := func() proto.Result {
+		go func() { _ = c.Send(proto.KindAct, "x", proto.Act{RecID: proto.ReviewPrefix + "%0"}) }()
+		var res proto.Result
+		if err := json.Unmarshal(next(t, c, proto.KindResult).Body, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := read(); res.Err != "" {
+		t.Fatalf("the paired phone's read: %+v", res)
+	}
+	home, _ := os.UserHomeDir()
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "authorized_keys"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res := read(); res.Err == "" || len(res.Body) != 0 {
+		t.Fatalf("a revoked phone read a review: %+v", res)
+	}
+	raw, _ := json.Marshal(proto.ReviewAct{Head: head, Dir: proto.PhoneToken(w.repo), Comment: reviewComment("a.go", 1, "x")})
+	go func() {
+		_ = c.Send(proto.KindAct, "y", proto.Act{RecID: proto.ReviewCommentPrefix + "%0", Text: string(raw)})
+	}()
+	var res proto.Result
+	if err := json.Unmarshal(next(t, c, proto.KindResult).Body, &res); err != nil || res.Err == "" {
+		t.Fatalf("a revoked phone commented: %+v %v", res, err)
+	}
+	s, _ := reviewTest(t, 1)
+	s.Home = t.TempDir()
+	pairPocket(t, s.Home)
+	s.scanReviews(t.Context())
+	s.mu.Lock()
+	s.have = true
+	s.mu.Unlock()
+	if keys := firstSnapshot(t, s, pocketHello); len(keys["reviews"]) < 3 {
+		t.Fatal("the paired phone got no review cards")
+	}
+	if err := os.WriteFile(filepath.Join(s.Home, ".ssh", "authorized_keys"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if keys := firstSnapshot(t, s, pocketHello); len(keys["reviews"]) > 0 {
+		t.Errorf("a revoked phone got review cards: %s", keys["reviews"])
 	}
 }

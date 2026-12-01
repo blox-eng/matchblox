@@ -1076,7 +1076,9 @@ type client struct {
 	phone bool
 	// reviews: the hello reads reviews. Else its snapshots hold none.
 	reviews bool
-	from    proto.Act
+	// device: a phone's paired id, from its gate's key line.
+	device string
+	from   proto.Act
 	// watch is the pane this console streams; screenKick wakes watchLoop
 	// before its next tick.
 	watch      atomic.Pointer[watched]
@@ -1249,7 +1251,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	}
 	phone := h.Client == proto.ClientPhone
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), from: from}
+		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
@@ -1264,7 +1266,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			case <-cl.kick:
 			}
 			if phone {
-				if st, ok := s.phoneStateFor(cl.reviews); ok && c.Send(proto.KindSnapshot, "", st) != nil {
+				if st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device)); ok && c.Send(proto.KindSnapshot, "", st) != nil {
 					c.Close()
 					return
 				}

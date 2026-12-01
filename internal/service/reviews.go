@@ -22,6 +22,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/setup"
 )
 
 // reviewsEvery is how often the scan looks at each match's checkout. A
@@ -618,6 +619,15 @@ func fileStamp(path string) string {
 // noReview refuses a review act that is not the owner's, at a console or
 // on a paired phone.
 const noReview = "only you review, at a console"
+
+// notPaired refuses a review act of a phone whose key line is gone.
+const notPaired = "this phone is not paired with this host any more · pair it again"
+
+// pairedPhone: id is the id of a phone key line the gate still lets in.
+// The gate passes the id of the key line a phone came in by.
+func (s *Service) pairedPhone(id string) bool {
+	return setup.PairedPhone(s.home(), id)
+}
 
 // reviewActOf is the review act recID names, and its pane.
 func reviewActOf(recID string) (prefix, pane string, ok bool) {
