@@ -17,6 +17,10 @@ func deleted(path string) File {
 	return File{Old: path, Status: "deleted", Removed: 1}
 }
 
+func renamed(old, new string) File {
+	return File{Old: old, New: new, Status: "renamed"}
+}
+
 func TestGateTable(t *testing.T) {
 	surfaces := config.Review{}.SurfacesOrDefault()
 	one := Review{Files: []File{changed("a.go", 1, 0)}}
@@ -35,6 +39,8 @@ func TestGateTable(t *testing.T) {
 		{"deleted _test file", "sensitive", Review{Files: []File{deleted("limits/sources_test.go")}}, Facts{}, true, []Reason{{"tests", "limits/sources_test.go"}}},
 		{"deleted file in test folder", "sensitive", Review{Files: []File{deleted("foo/test/x.js")}}, Facts{}, true, []Reason{{"tests", "foo/test/x.js"}}},
 		{"deleted testing.go is no test", "sensitive", Review{Files: []File{deleted("src/testing.go")}}, Facts{}, false, nil},
+		{"test renamed out of the suite", "sensitive", Review{Files: []File{renamed("x_test.go", "x_disabled.go")}}, Facts{}, true, []Reason{{"tests", "x_test.go"}}},
+		{"test renamed to a test", "sensitive", Review{Files: []File{renamed("a_test.go", "b_test.go")}}, Facts{}, false, nil},
 		{"rewrites at sensitive", "sensitive", one, Facts{Rewrites: true}, true, []Reason{{"history", ""}}},
 		{"rewrites at off", "off", one, Facts{Rewrites: true}, false, nil},
 		{"301 lines at careful", "careful", Review{Files: []File{changed("big.go", 200, 101)}}, Facts{}, true, []Reason{{"size", ""}}},

@@ -60,7 +60,7 @@ func Decide(stop string, r Review, f Facts, surfaces map[string][]string) Verdic
 					}
 				}
 			}
-			if file.Status == "deleted" && isTest(file.Old) {
+			if leavesSuite(file) {
 				add("tests", file.Old)
 			}
 		}
@@ -124,6 +124,18 @@ func pathsOf(f File) []string {
 		}
 	}
 	return out
+}
+
+// leavesSuite: the change takes a test out of the suite, by a delete or by a
+// rename to a name that is no test.
+func leavesSuite(f File) bool {
+	switch f.Status {
+	case "deleted":
+		return isTest(f.Old)
+	case "renamed":
+		return isTest(f.Old) && !isTest(f.New)
+	}
+	return false
 }
 
 // isTest: the base name is *_test.*, *.test.* or *.spec.*, or a path
