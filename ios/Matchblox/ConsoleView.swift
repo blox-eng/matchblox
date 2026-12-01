@@ -897,7 +897,9 @@ final class ConsoleConnection {
     private func cancel() {
         task?.cancel()
         task = nil
-        if opening.ended() { forgetTarget() }
+        // A console that closes (back, a tap on the island, the background) keeps the place
+        // as the route left it: only a live connect's own ending may forget the target.
+        _ = opening.ended()
         outgoing?.finish()
         outgoing = nil
         // Keys held for the session that went are never sent to the next one.
