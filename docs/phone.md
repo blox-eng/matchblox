@@ -368,9 +368,13 @@ Nothing connects to a host from the background.
   `Can't reach <host> yet. Trying again.`, and the cover adds
   `Change address`. Only a changed host key, a refused key or a host never
   reached opens the Reach screen. Face ID asks again only after 5 minutes
-  away. A console that opens but draws nothing for 15 s closes, and the
-  screen says `matchblox console on <host> opened but shows nothing. Tap Try
-  again.` with `Try again`.
+  away. A console is live once matchblox answers in it, not at its first
+  byte: an old tmux screen can draw with nothing under it. With no answer in
+  15 s, the screen says `matchblox on <host> doesn't answer. Trying again in
+  10 s.`, counts down and tries once on its own; `Try again` tries at once.
+  After that one try it says `matchblox on <host> still doesn't answer. Tap
+  Try again.` A console that drew shows under the line, and a key you send
+  hides it. matchblox answers through tmux 3.3 or later.
 - **The setting:** the `Live Activity` row on home (real hosts only). The
   `show` line under it picks `sessions`, `usage` or `auto` with one tap.
   `Follow` is the one host that has the island (the host opened last). `Show`

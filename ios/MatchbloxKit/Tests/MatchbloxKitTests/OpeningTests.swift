@@ -143,7 +143,7 @@ final class OpeningTests: XCTestCase {
         let failures: [ConnectFailure] = [.unreachable, .hostKeyChanged, .refused, .closed("x")]
         let messages = failures.map { Opening.message(for: $0, host: "ws-1") }
             + [Opening.removedNotice([host("ws-1")]), Opening.endedMessage(host: "ws-1"), Opening.stopsAtOnceMessage(host: "ws-1"),
-               Opening.silentMessage(host: "ws-1")]
+               Opening.noAnswerMessage(host: "ws-1", retryIn: 10), Opening.noAnswerMessage(host: "ws-1", retryIn: nil)]
         XCTAssertEqual(Set(messages).count, messages.count)
         for message in messages {
             XCTAssertFalse(message.replacingOccurrences(of: "iPhone", with: "").lowercased().contains("phone"), message)

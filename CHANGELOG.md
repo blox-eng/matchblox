@@ -12,9 +12,10 @@ All notable changes to matchblox are in this file. The format follows
   no number, opened the console's list instead, and a numbered one could
   open another session. Try again, Open again and a reconnect open the
   same session too. Update matchblox on the computer and Pocket.
-- **A silent console offers Try again.** A console that opened and drew
-  nothing left Pocket on a blank screen. After 15 s it now says so, with
-  Try again.
+- **A silent console tries again.** A console that drew nothing, or only
+  an old tmux screen, left Pocket on a blinking cursor. Pocket now waits
+  for matchblox to answer. After 15 s it says so, counts down 10 s and
+  tries once on its own, and Try again works at any time.
 - **The demo leaves once you pair.** Pocket offered the demo beside a real
   computer and listed it as a machine. Only a phone with no computer offers
   it now.

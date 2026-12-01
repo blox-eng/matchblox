@@ -85,11 +85,17 @@ public enum Opening {
         "matchblox console on \(host) stops at once. Run matchblox console on the host to see why, then tap Try again."
     }
 
-    /// How long an opened console may draw nothing before Pocket says so.
-    public static let firstDrawWait = Duration.seconds(15)
+    /// How long an opened console may go without matchblox's answer (its first signal) before
+    /// Pocket says so: a stale tmux screen draws, but nothing answers under it.
+    public static let answerWait = Duration.seconds(15)
+    /// The seconds Pocket counts down to its own try after no answer.
+    public static let retryCount = 10
 
-    public static func silentMessage(host: String) -> String {
-        "matchblox console on \(host) opened but shows nothing. Tap Try again."
+    /// The line for a console that does not answer: the seconds to Pocket's own try, or, once
+    /// that try is spent, the button alone.
+    public static func noAnswerMessage(host: String, retryIn: Int?) -> String {
+        guard let retryIn else { return "matchblox on \(host) still doesn't answer. Tap Try again." }
+        return "matchblox on \(host) doesn't answer. Trying again in \(retryIn) s."
     }
 
     public static func endedMessage(host: String) -> String {
