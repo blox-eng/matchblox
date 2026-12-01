@@ -82,6 +82,9 @@ const (
 	// TappedPrefix is what a tap's binding hands the console, then the key,
 	// ";", the tty of the client that tapped, then ESC \.
 	TappedPrefix = "\x1b_matchblox;tapped="
+	// ClosePrefix is what prefix x in the console's window hands the
+	// console, then the id of the pane that had the keys, then ESC \.
+	ClosePrefix = "\x1b_matchblox;close="
 )
 
 // TapKeys are the act keys of the app's belt. A tap on one sends TapKey,
@@ -104,6 +107,22 @@ func ParseTapped(apc string) (key, tty string, ok bool) {
 	}
 	key, tty, ok = strings.Cut(body, ";")
 	return key, tty, ok && key != "" && tty != ""
+}
+
+// ParseClose reads what prefix x hands the console: a tmux pane id.
+func ParseClose(apc string) (pane string, ok bool) {
+	body, ok := strings.CutPrefix(apc, ClosePrefix)
+	if !ok {
+		return "", false
+	}
+	if body, ok = strings.CutSuffix(body, "\x1b\\"); !ok {
+		return "", false
+	}
+	digits, ok := strings.CutPrefix(body, "%")
+	if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return "", false
+	}
+	return body, true
 }
 
 // OtherAgent is the agent signal's id for a pane whose agent has no

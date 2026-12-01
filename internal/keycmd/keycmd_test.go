@@ -168,6 +168,17 @@ func TestEachBeltTapHasItsOwnKey(t *testing.T) {
 	}
 }
 
+func TestParseCloseReadsOnePaneID(t *testing.T) {
+	if pane, ok := ParseClose(ClosePrefix + "%12\x1b\\"); !ok || pane != "%12" {
+		t.Errorf("ParseClose = %q %v", pane, ok)
+	}
+	for _, bad := range []string{ClosePrefix + "12\x1b\\", ClosePrefix + "%12;x\x1b\\", ClosePrefix + "\x1b\\", ClosePrefix + "%12", TappedPrefix + "%12\x1b\\"} {
+		if _, ok := ParseClose(bad); ok {
+			t.Errorf("ParseClose(%q) reads a pane", bad)
+		}
+	}
+}
+
 // TestTheAppsBeltSendsEachTap: the app's belt (ios BoardBelt.swift) sends
 // TapKey for each key of TapKeys, and for no other key.
 func TestTheAppsBeltSendsEachTap(t *testing.T) {
