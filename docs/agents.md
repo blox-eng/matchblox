@@ -372,7 +372,9 @@ Codex writes its context and limits to its rollout, a file under
 session holds open. When it holds none open, and always on macOS, the
 rollout is the one in Codex's directory (the one `-C` names, else the
 pane's) that began and was written since the session started. The rollout also gives the session its id,
-so `z` parks it. Only the CLI's own sessions count: not a `codex exec`
+so `z` parks that conversation. When no rollout can be told apart, `z`
+still parks the pane, and a later sample that sees an id keeps the park
+on that conversation. Only the CLI's own sessions count: not a `codex exec`
 run's, a thread of the Codex app or an editor, nor a subagent's.
 `codex resume <id>` finds its rollout by the id. When no open file names the rollout, these
 show `—` and "not measured", and have no id:

@@ -14,6 +14,10 @@ All notable changes to matchblox are in this file. The format follows
   servers for that invocation only, and the first prompt runs. Stdio MCP
   servers stay. The account's configuration is not written. The new
   Folder access screen reads as a permission prompt.
+- **`z` parks a Codex session that has no id.** When matchblox cannot tell
+  which rollout is the pane's (two Codex in one directory, a `/new`, or
+  before the first turn), `z` still parks that pane. A later sample that
+  sees an id keeps the park on that conversation.
 
 ## [0.72.0] - 2026-11-30
 
