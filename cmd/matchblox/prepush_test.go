@@ -748,3 +748,25 @@ func TestHoldApprovedRewriteOverWhatItReplaces(t *testing.T) {
 		})
 	}
 }
+
+// Hostile: the hold lets P go, the remote refuses it. A later push that
+// leaves P out is no rewrite: the remote never had P.
+func TestHoldRefusedPushLeavesNoMark(t *testing.T) {
+	w := newHookWorld(t)
+	w.hook(filepath.Join(w.remote, "hooks"), "pre-receive", "exit 1\n")
+	w.commit(w.repo, "docs/p.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err == nil {
+		t.Fatalf("the remote took P:\n%s", out)
+	}
+	if err := os.Remove(filepath.Join(w.remote, "hooks", "pre-receive")); err != nil {
+		t.Fatal(err)
+	}
+	w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
+	q := w.commit(w.repo, "docs/q.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs push waits on a push the remote refused: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != q {
+		t.Fatal("origin does not have Q")
+	}
+}

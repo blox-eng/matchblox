@@ -42,6 +42,9 @@ type JudgeInput struct {
 	// Seen are heads judged on their own: SHA is measured from the newest
 	// of them it descends from, as from an approval.
 	Seen []string
+	// Held are commits the remote is known to have held at Ref, such as
+	// the reflog of a remote-tracking ref: a pass to one of them was taken.
+	Held []string
 	// Fetch brings the remote's default branch into the clone; nil when
 	// the judge may not use the network.
 	Fetch func(ctx context.Context) error
@@ -85,7 +88,7 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	if in.RemoteSHA != "" && !has(in.RemoteSHA) {
 		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))
 	}
-	marks, passed, last := k.marks(in.Remote.URL, in.Ref)
+	marks, passed, last := k.marks(in.Remote.URL, in.Ref, remoteHolds(git, in.Remote, in.Held))
 	rewrites := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha) ||
 		last != "" && last != sha && !ancestor(last, sha)
 	// An ok settles a rewrite only when given over the remote head it replaces.
@@ -175,17 +178,51 @@ func newCommits(git func(...string) (string, error), sha, base string, v RemoteV
 }
 
 // marks are the heads approved or passed to ref on the remote at url,
-// passed those passed, and last the newest pass.
-func (k kept) marks(url, ref string) (marks, passed map[string]bool, last string) {
+// passed those passed, and last the newest pass. A pass is pending until
+// the remote holds its head: one the remote refused counts for nothing.
+func (k kept) marks(url, ref string, holds func(string) bool) (marks, passed map[string]bool, last string) {
 	marks, passed = map[string]bool{}, map[string]bool{}
 	for head := range k.Approvals {
 		marks[head] = true
 	}
-	for _, p := range k.Passes[passKey(url, ref)] { // oldest first
-		marks[p.Head], passed[p.Head] = true, true
-		last = p.Head
+	passes := k.Passes[passKey(url, ref)] // oldest first
+	for i := len(passes) - 1; i >= 0; i-- {
+		head := passes[i].Head
+		if passed[head] || !holds(head) {
+			continue
+		}
+		marks[head], passed[head] = true, true
+		if last == "" {
+			last = head
+		}
 	}
 	return marks, passed, last
+}
+
+// remoteHolds tells whether a branch of v, or a commit of held, is sha or
+// a descendant of it. A commit the clone lacks is not held.
+func remoteHolds(git func(...string) (string, error), v RemoteView, held []string) func(string) bool {
+	var tops []string
+	for _, h := range v.Heads {
+		if h != "" {
+			tops = append(tops, h)
+		}
+	}
+	tops = append(tops, held...)
+	known := map[string]bool{}
+	return func(sha string) bool {
+		if ok, seen := known[sha]; seen {
+			return ok
+		}
+		ok := slices.Contains(tops, sha)
+		if !ok && len(tops) > 0 {
+			args := append([]string{"rev-list", "--max-count=1", "--ancestry-path", "--ignore-missing"}, tops...)
+			out, err := git(append(args, "--not", sha)...)
+			ok = err == nil && out != ""
+		}
+		known[sha] = ok
+		return ok
+	}
 }
 
 func short(sha string) string { return sha[:min(7, len(sha))] }

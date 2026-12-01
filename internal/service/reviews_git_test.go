@@ -251,3 +251,19 @@ func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want %q with a reason", got, want)
 	}
 }
+
+// Hostile: the hold kept a pass for P, which the remote refused. The
+// remote's Q, which leaves P out, is no rewrite.
+func TestScanRefusedPassIsNoRewrite(t *testing.T) {
+	w := newScanWorld(t, "main")
+	p := w.commit("docs/p.md")
+	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", p); err != nil {
+		t.Fatal(err)
+	}
+	w.git(w.repo, "reset", "-q", "--hard", "main")
+	w.commit("docs/q.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none", got)
+	}
+}

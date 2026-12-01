@@ -192,6 +192,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		Branch: m.branch, Ref: "refs/heads/" + m.branch, RemoteSHA: view.Heads[m.branch],
 		Remote: view, Repo: m.repo, Store: m.store, Stop: cfg.StopFor(m.repo), Surfaces: cfg.SurfacesOrDefault(),
 	}
+	if out, err := run(ctx, dir, "reflog", "show", "--format=%H", "-n", "100", "--end-of-options", "refs/remotes/origin/"+m.branch); err == nil {
+		in.Held = strings.Fields(string(out)) // what pushes that the remote took left
+	}
 	var sums []review.Summary
 	// judge lists sha when it waits, or when it cannot be judged.
 	judge := func(sha, state string) (bool, error) {
