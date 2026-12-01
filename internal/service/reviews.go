@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io/fs"
@@ -17,7 +19,9 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
 )
 
 // reviewsEvery is how often the scan looks at each match's checkout. A
@@ -603,4 +607,137 @@ func fileStamp(path string) string {
 		return "-"
 	}
 	return fmt.Sprintf("%d:%d", fi.ModTime().UnixNano(), fi.Size())
+}
+
+// noReview refuses a review act that is not the owner's, at a console.
+const noReview = "only you review, at a console"
+
+// reviewActOf is the review act recID names, and its pane.
+func reviewActOf(recID string) (prefix, pane string, ok bool) {
+	for _, p := range []string{proto.ReviewCommentPrefix, proto.ReviewCommentsPrefix, proto.ReviewOKPrefix, proto.ReviewDiscardPrefix, proto.ReviewSentPrefix} {
+		if pane, ok := strings.CutPrefix(recID, p); ok {
+			return p, pane, true
+		}
+	}
+	return "", "", false
+}
+
+// reviewAct serves the review pane's act on the session in pane: only
+// while the pane holds the session in the folder the review read, at the
+// head it read. The comments and the ok go to the review's store.
+func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane string) proto.Result {
+	var in proto.ReviewAct
+	if json.Unmarshal([]byte(a.Text), &in) != nil || in.Head == "" || in.Dir == "" {
+		return proto.Result{Err: "the review act does not read"}
+	}
+	x, ok := s.sessionAt(pane)
+	switch {
+	case !ok:
+		return proto.Result{Err: "no agent session in " + pane + " any more"}
+	case filepath.Clean(in.Dir) != filepath.Clean(x.Cwd):
+		return proto.Result{Err: x.Name + " is not in the folder this review read · open the review again"}
+	}
+	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
+	defer cancel()
+	run := s.reviewGit()
+	git := func(args ...string) (string, error) {
+		out, err := run(ctx, x.Cwd, args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	head, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}")
+	if err != nil {
+		return proto.Result{Err: "git cannot read the head of " + x.Name}
+	}
+	if head != in.Head {
+		return proto.Result{Err: x.Name + " has a newer commit · review it first"}
+	}
+	branch, err := git("symbolic-ref", "--short", "-q", "HEAD")
+	if err != nil || branch == "" {
+		return proto.Result{Err: x.Name + " is on no branch: a review is kept per branch"}
+	}
+	store, err := review.Open(s.reviewsRoot(), review.RepoKey(ctx, run, x.Cwd), branch)
+	if err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	switch prefix {
+	case proto.ReviewCommentPrefix:
+		c := in.Comment
+		if c == nil || c.File == "" || c.Line < 1 || c.Side != "old" && c.Side != "new" {
+			return proto.Result{Err: "the comment names no line"}
+		}
+		c.Head, c.At = head, s.now().UTC()
+		return errResult(store.Comment(*c))
+	case proto.ReviewCommentsPrefix:
+		body := proto.ReviewComments{Unsent: store.Unsent(head)}
+		for _, e := range store.History() {
+			if e.Kind == "send" && e.Branch == branch && e.Head != head {
+				body.Sent = append(body.Sent, e)
+			}
+		}
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return proto.Result{Err: err.Error()}
+		}
+		return proto.Result{Body: raw}
+	case proto.ReviewDiscardPrefix:
+		return errResult(store.Discard(head, in.Typed))
+	case proto.ReviewSentPrefix:
+		if err := store.Sent(head); err != nil && !errors.Is(err, review.ErrNothingToSend) {
+			return proto.Result{Err: err.Error()}
+		}
+		return proto.Result{}
+	}
+	return s.reviewOK(ctx, git, x, store, head, branch)
+}
+
+// reviewOK approves head for a push of branch to its push remote, over
+// the remote head the clone knows, which is what the hold's Judge looks
+// for, and tells the agent in one line.
+func (s *Service) reviewOK(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head, branch string) proto.Result {
+	if n := len(store.Unsent(head)); n > 0 {
+		are := "are"
+		if n == 1 {
+			are = "is"
+		}
+		return proto.Result{Err: fmt.Sprintf("%d %s %s not sent · discard them first", n, plural(n, "comment"), are)}
+	}
+	remote := pushRemote(git, branch)
+	urls, err := pushURLs(ctx, s.reviewGit(), x.Cwd)
+	if err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	url := urls[remote]
+	if url == "" {
+		return proto.Result{Err: x.Name + " has no remote to push " + branch + " to"}
+	}
+	over, _ := git("rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/"+remote+"/"+branch+"^{commit}")
+	if err := store.Approve(head, "desk", review.Target{URL: url, Ref: "refs/heads/" + branch, Over: over}); err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	s.typingActs.add()
+	defer s.typingActs.done()
+	short := head[:min(7, len(head))]
+	res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: "review ok · push " + short})
+	if res.Err != "" {
+		return proto.Result{Note: "ok to push " + short + " is kept · " + x.Name + " was not told: " + res.Err}
+	}
+	return res
+}
+
+// pushRemote is the remote git pushes branch to: its pushRemote, the
+// pushDefault, its remote, else origin.
+func pushRemote(git func(...string) (string, error), branch string) string {
+	for _, key := range []string{"branch." + branch + ".pushRemote", "remote.pushDefault", "branch." + branch + ".remote"} {
+		if out, err := git("config", "--get", key); err == nil && out != "" {
+			return out
+		}
+	}
+	return "origin"
+}
+
+func errResult(err error) proto.Result {
+	if err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	return proto.Result{}
 }

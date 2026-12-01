@@ -40,6 +40,7 @@ type keymaps struct {
 	board    boardKeys
 	side     sideKeys
 	desk     deskKeys
+	review   reviewKeys
 }
 
 type shellKeymaps struct {
@@ -62,6 +63,7 @@ var shadowsMain = map[string]map[string]bool{
 	"ask":      {"esc": true, "enter": true, "c": true},
 	"board":    {"c": true, "s": true, "a": true, "n": true},
 	"side":     {"enter": true, "esc": true, "up": true, "down": true},
+	"review":   {"n": true, "s": true, "y": true},
 }
 
 func defaultKeys() keymaps {
@@ -185,6 +187,13 @@ func defaultKeys() keymaps {
 			HideList: bind(ks("ctrl+l"), "ctrl+l", "list"),
 			Jump:     bind(ks("alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9"), "⌥1-9", "jump"),
 			Flip:     bind(ks("ctrl+q"), "ctrl+q", "agent"),
+		},
+		review: reviewKeys{
+			NextHunk: bind(ks("n"), "n", "next hunk"),
+			PrevHunk: bind(ks("p"), "p", "previous hunk"),
+			Viewed:   bind(ks("v"), "v", "viewed"),
+			Side:     bind(ks("s"), "s", "side by side"),
+			OK:       bind(ks("y"), "y", "ok to push"),
 		},
 		// desk names the keys the sheet lists that no other layer owns.
 		// bindings() is the four the belt and the docs name. The shell's
@@ -329,6 +338,15 @@ func (k boardKeys) bindings() []bkey.Binding {
 // screen; HideList hides or shows the list, from either place. Jump
 // chooses the session with that number on the chosen session's host.
 type sideKeys struct{ Enter, Erase, Leave, Up, Down, Unhide, List, HideList, Jump, Flip bkey.Binding }
+
+// reviewKeys are the review pane's own: n and p go from hunk to hunk, v
+// marks the file viewed, s draws old and new side by side, and y says the
+// head is ok to push.
+type reviewKeys struct{ NextHunk, PrevHunk, Viewed, Side, OK bkey.Binding }
+
+func (k reviewKeys) bindings() []bkey.Binding {
+	return []bkey.Binding{k.NextHunk, k.PrevHunk, k.Viewed, k.Side, k.OK}
+}
 
 // deskKeys are the desk keys no other layer owns: ? opens the keys sheet,
 // , opens Machine, t asks for the shell, D is the diff, and ctrl+d

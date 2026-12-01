@@ -22,6 +22,7 @@ var ErrNothingToSend = errors.New("review: no unsent comments")
 // Comment is one remark on one line of a change.
 type Comment struct {
 	File string    `json:"file"`
+	Old  string    `json:"old,omitempty"` // the file's name before a rename
 	Line int       `json:"line"`
 	Side string    `json:"side"` // "old" or "new"
 	Code string    `json:"code"` // the source line
@@ -122,13 +123,26 @@ func (s *Store) Base() string {
 	return k.Base
 }
 
-// Comment keeps c unsent at its head.
+// Comment keeps c unsent at its head, in the place of the line's comment
+// at that head. A comment with no text takes the line's comment away.
 func (s *Store) Comment(c Comment) error {
 	if c.Head == "" {
 		return errors.New("review: a comment needs its head")
 	}
 	return s.update(func(k *kept) (bool, *Entry, error) {
-		k.Comments = append(k.Comments, c)
+		i := slices.IndexFunc(k.Comments, func(o Comment) bool {
+			return o.Head == c.Head && o.File == c.File && o.Line == c.Line && o.Side == c.Side
+		})
+		switch {
+		case i < 0 && c.Text == "":
+			return false, nil, nil
+		case i < 0:
+			k.Comments = append(k.Comments, c)
+		case c.Text == "":
+			k.Comments = slices.Delete(k.Comments, i, i+1)
+		default:
+			k.Comments[i] = c
+		}
 		return true, nil, nil
 	})
 }

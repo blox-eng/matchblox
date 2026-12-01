@@ -53,9 +53,12 @@ type reviewPane struct {
 	note      string
 	done      bool // the list or the service has not answered yet
 	ticks     int
-	wait      int    // the ticks it waits for that answer
-	sentID    string // the act id of the paste in flight; "" when none
-	n         int    // the comments in that paste
+	wait      int               // the ticks it waits for that answer
+	sentID    string            // the act id of the paste in flight; "" when none
+	n         int               // the comments in that paste
+	pending   map[string]string // the review acts in flight: their prefix by act id
+	confirm   *string           // what the owner types to discard the comments and push; nil when not asked
+	sent      []review.Entry    // the sends of the branch at earlier heads
 }
 
 // rkeys are the keys the review names in its words, each from its binding.
@@ -119,7 +122,7 @@ func (m frameModel) reviewMode(mode string) tea.Cmd {
 }
 
 // reviewTake is what the review pane does with its own messages.
-func (m frameModel) reviewTake(msg tea.Msg) (tea.Cmd, bool) {
+func (m *frameModel) reviewTake(msg tea.Msg) (tea.Cmd, bool) {
 	r := m.rev
 	switch msg := msg.(type) {
 	case reviewLoaded:
@@ -127,6 +130,7 @@ func (m frameModel) reviewTake(msg tea.Msg) (tea.Cmd, bool) {
 		if msg.diff != nil {
 			r.at, r.filesView = 0, msg.diff.big
 			r.cur = r.firstLine()
+			return m.reviewSendAct(proto.ReviewCommentsPrefix, proto.ReviewAct{}), true
 		}
 	case reviewFileLoaded:
 		if r.diff == nil || msg.at >= len(r.diff.files) {
@@ -142,10 +146,19 @@ func (m frameModel) reviewTake(msg tea.Msg) (tea.Cmd, bool) {
 		}
 	case fromConn:
 		res, ok := msg.msg.(resultMsg)
-		if !ok || msg.conn != m.conn || r.sentID == "" || proto.Result(res).ActID != r.sentID {
+		if !ok || msg.conn != m.conn {
 			return nil, false // the console's own messages: Model takes them
 		}
-		return m.reviewSentResult(proto.Result(res)), true
+		id := proto.Result(res).ActID
+		if r.sentID != "" && id == r.sentID {
+			return m.reviewSentResult(proto.Result(res)), true
+		}
+		prefix, mine := r.pending[id]
+		if !mine {
+			return nil, false
+		}
+		delete(r.pending, id)
+		return m.reviewAnswer(prefix, proto.Result(res)), true
 	case reviewHandFailed:
 		r.done = false
 		r.note = "the list was not told: tmux refused. " + m.rkeys().esc + " tries again"
@@ -158,7 +171,7 @@ func (m frameModel) reviewTake(msg tea.Msg) (tea.Cmd, bool) {
 // reviewSentResult is the service's answer to the paste. A refusal stays
 // in the pane, with its comments, and says why. Else the pane tells the list,
 // which gives the keys and restores the agent view.
-func (m frameModel) reviewSentResult(res proto.Result) tea.Cmd {
+func (m *frameModel) reviewSentResult(res proto.Result) tea.Cmd {
 	r := m.rev
 	r.sentID = ""
 	if why := cmp.Or(res.Err, lastOf(res.Skipped)); why != "" {
@@ -166,9 +179,117 @@ func (m frameModel) reviewSentResult(res proto.Result) tea.Cmd {
 		r.note = "not sent: " + reviewClip(reviewVisible(why), 200)
 		return nil
 	}
-	_, cmd := m.reviewHand(reviewAct{Act: "sent", Host: r.spec.host, Pane: r.spec.pane, N: r.n})
+	sent := m.reviewSendAct(proto.ReviewSentPrefix, proto.ReviewAct{}) // the kept comments are sent now
+	_, hand := m.reviewHand(reviewAct{Act: "sent", Host: r.spec.host, Pane: r.spec.pane, N: r.n})
+	return func() tea.Msg { // the mark goes out before the list ends the pane
+		var lost tea.Msg
+		if sent != nil {
+			lost = sent()
+		}
+		if hand != nil {
+			if failed := hand(); failed != nil {
+				return failed
+			}
+		}
+		return lost
+	}
+}
+
+// reviewKeeps: the service keeps this review's comments and ok: a review
+// of this machine, read at a commit, with a conn to the service.
+func (m *frameModel) reviewKeeps() bool {
+	r := m.rev
+	return m.conn != nil && r.spec.host == "" && r.diff != nil && r.diff.head != ""
+}
+
+// reviewSendAct sends a review act on the pane's own conn, at the head and
+// in the folder the review read; nil when the service keeps nothing of
+// this review.
+func (m *frameModel) reviewSendAct(prefix string, in proto.ReviewAct) tea.Cmd {
+	r := m.rev
+	if !m.reviewKeeps() {
+		return nil
+	}
+	in.Head, in.Dir = r.diff.head, r.spec.dir
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return nil
+	}
+	id, cmd := m.sendOn(m.conn, proto.Act{RecID: prefix + r.spec.pane, Text: string(raw)})
+	if r.pending == nil {
+		r.pending = map[string]string{}
+	}
+	r.pending[id] = prefix
 	return cmd
 }
+
+// reviewAnswer is the service's answer to a review act.
+func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
+	r := m.rev
+	why := reviewClip(reviewVisible(res.Err), 200)
+	switch prefix {
+	case proto.ReviewCommentsPrefix:
+		var kept proto.ReviewComments
+		if res.Err != "" || json.Unmarshal(res.Body, &kept) != nil {
+			r.note = "the kept comments did not read: " + cmp.Or(why, "the answer does not read")
+			return nil
+		}
+		for _, c := range kept.Unsent {
+			key := storedKey(c)
+			if _, here := r.comments[key]; !here && c.Head == r.diff.head {
+				r.comments[key] = reviewComment{path: c.File, old: c.Old, line: c.Line, removed: c.Side == "old", src: c.Code, text: c.Text}
+			}
+		}
+		r.sent = kept.Sent
+	case proto.ReviewCommentPrefix:
+		if res.Err != "" {
+			r.note = "the comment is here only: " + why
+		}
+	case proto.ReviewDiscardPrefix:
+		if res.Err != "" {
+			r.note = "the comments stay: " + why
+			return nil
+		}
+		clear(r.comments)
+		return m.reviewSendAct(proto.ReviewOKPrefix, proto.ReviewAct{})
+	case proto.ReviewOKPrefix:
+		switch {
+		case res.Err != "":
+			r.note = "not ok to push: " + why
+		case res.Note != "":
+			r.note = reviewClip(reviewVisible(res.Note), 200)
+		default:
+			r.note = "ok to push " + reviewShort(r.diff.head)
+			if n := r.diff.dirty; n > 0 {
+				stay := " stay out of it"
+				if n == 1 {
+					stay = " stays out of it"
+				}
+				r.note += " · " + plural(n, "file") + " not committed" + stay
+			}
+		}
+	}
+	return nil
+}
+
+// storedKey is the commentKey of a kept comment.
+func storedKey(c review.Comment) string {
+	if c.Side == "old" {
+		return commentKey(c.File, reviewLine{kind: '-', old: c.Line})
+	}
+	return commentKey(c.File, reviewLine{kind: '+', new: c.Line})
+}
+
+// kept is c as the service keeps it.
+func (c reviewComment) kept() *review.Comment {
+	side := "new"
+	if c.removed {
+		side = "old"
+	}
+	return &review.Comment{File: c.path, Old: c.old, Line: c.line, Side: side, Code: c.src, Text: c.text}
+}
+
+func reviewShort(sha string) string { return sha[:min(7, len(sha))] }
 
 func lastOf(s []string) string {
 	if len(s) == 0 {
@@ -257,6 +378,9 @@ func (m frameModel) reviewKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if r.field != nil {
 		return m.fieldKey(k)
 	}
+	if r.confirm != nil {
+		return m.confirmKey(k)
+	}
 	r.note = ""
 	if m.leaves(k) {
 		return m.reviewHand(reviewAct{Act: "leave"})
@@ -265,9 +389,25 @@ func (m frameModel) reviewKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if !r.ready || f == nil {
 		return m, nil
 	}
-	mk, bk := m.keys.main, m.keys.board
+	mk, bk, rk := m.keys.main, m.keys.board, m.keys.review
 	page := max(m.height-5, 1)
 	switch {
+	case bkey.Matches(k, rk.NextHunk):
+		return m, r.hunk(1)
+	case bkey.Matches(k, rk.PrevHunk):
+		return m, r.hunk(-1)
+	case bkey.Matches(k, rk.Viewed):
+		f.viewed = !f.viewed
+		return m, nil
+	case bkey.Matches(k, rk.Side):
+		if !r.side && m.width < reviewSideMin {
+			r.note = "side by side needs " + strconv.Itoa(reviewSideMin) + " columns"
+			return m, nil
+		}
+		r.side = !r.side
+		return m, nil
+	case bkey.Matches(k, rk.OK):
+		return m.reviewOK()
 	case bkey.Matches(k, mk.Up):
 		return m, r.move(-1)
 	case bkey.Matches(k, mk.Down):
@@ -288,6 +428,92 @@ func (m frameModel) reviewKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, r.open(r.spec)
 		}
 		return m.reviewSend()
+	}
+	return m, nil
+}
+
+// hunk moves the cursor to the first line of the next hunk (d 1) or of
+// the hunk before (d -1) in the file shown.
+func (r *reviewPane) hunk(d int) tea.Cmd {
+	f := r.file()
+	if r.filesView || f == nil {
+		return nil
+	}
+	first := func(at int) int { // the first line of the hunk whose head is at
+		for i := at + 1; i < len(f.lines); i++ {
+			if f.lines[i].commentable() {
+				return i
+			}
+		}
+		return -1
+	}
+	to := -1
+	for i, l := range f.lines {
+		if l.kind != '@' {
+			continue
+		}
+		at := first(i)
+		switch {
+		case at < 0:
+		case d > 0 && at > r.cur:
+			r.cur = at
+			return nil
+		case d < 0 && at < r.cur:
+			to = at
+		}
+	}
+	if to >= 0 {
+		r.cur = to
+	}
+	return nil
+}
+
+// reviewOK is y: the head is ok to push. Comments not sent are discarded
+// first, when the owner types yes.
+func (m frameModel) reviewOK() (tea.Model, tea.Cmd) {
+	r, k := m.rev, m.rkeys()
+	switch {
+	case r.spec.host != "":
+		r.note = "not ok: " + hostName(r.spec.host) + " is another machine: this pane reaches only this machine's service. " + k.esc + " leaves"
+		return m, nil
+	case m.conn == nil:
+		r.note = "not ok: no service · " + k.esc + " leaves"
+		return m, nil
+	case r.diff.head == "":
+		r.note = "not ok: " + reviewVisible(r.spec.name) + " has no commit to push"
+		return m, nil
+	case len(r.comments) > 0:
+		typed := ""
+		r.confirm = &typed
+		return m, nil
+	}
+	return m, m.reviewSendAct(proto.ReviewOKPrefix, proto.ReviewAct{})
+}
+
+// confirmKey takes the keys while the owner types yes: yes discards the
+// comments, then approves; anything else keeps them.
+func (m frameModel) confirmKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	r := m.rev
+	switch {
+	case m.leaves(k):
+		r.confirm = nil
+		return m, nil
+	case bkey.Matches(k, m.keys.side.Erase):
+		if rs := []rune(*r.confirm); len(rs) > 0 {
+			*r.confirm = string(rs[:len(rs)-1])
+		}
+		return m, nil
+	case bkey.Matches(k, m.keys.side.Enter):
+		typed := strings.TrimSpace(*r.confirm)
+		r.confirm = nil
+		if typed != "yes" {
+			r.note = "the comments stay · nothing is ok to push"
+			return m, nil
+		}
+		return m, m.reviewSendAct(proto.ReviewDiscardPrefix, proto.ReviewAct{Typed: typed})
+	}
+	if k.Text != "" && len([]rune(*r.confirm)) < 10 {
+		*r.confirm += reviewVisible(k.Text)
 	}
 	return m, nil
 }
@@ -361,20 +587,23 @@ func (m frameModel) fieldKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case bkey.Matches(k, m.keys.side.Enter):
 		text := strings.TrimSpace(*r.field)
 		r.field = nil
+		var keep tea.Cmd
 		if f != nil && r.cur < len(f.lines) {
 			l := f.lines[r.cur]
 			key := commentKey(f.path, l)
+			n := l.new
+			if l.kind == '-' {
+				n = l.old
+			}
+			c := reviewComment{path: f.path, old: f.old, line: n, removed: l.kind == '-', src: l.text, text: text}
 			if text == "" {
 				delete(r.comments, key) // an empty comment takes the line's comment away
 			} else {
-				n := l.new
-				if l.kind == '-' {
-					n = l.old
-				}
-				r.comments[key] = reviewComment{path: f.path, old: f.old, line: n, removed: l.kind == '-', src: l.text, text: text}
+				r.comments[key] = c
 			}
+			keep = m.reviewSendAct(proto.ReviewCommentPrefix, proto.ReviewAct{Comment: c.kept()})
 		}
-		return m, m.reviewMode("REVIEW")
+		return m, tea.Batch(m.reviewMode("REVIEW"), keep)
 	}
 	if k.Text != "" && len([]rune(*r.field)) < reviewField {
 		*r.field += reviewVisible(k.Text)
@@ -482,6 +711,7 @@ func (m frameModel) reviewDiffRows(w, h int, name string) []string {
 			rows = append(rows, " "+m.st.warn.Render(line))
 		}
 	}
+	rows = append(rows, m.reviewSentRows(w)...)
 	if r.filesView {
 		rows = append(rows, " "+m.st.muted.Render("these files open one at a time: they are large"))
 	} else if f != nil {
@@ -489,6 +719,9 @@ func (m frameModel) reviewDiffRows(w, h int, name string) []string {
 		fresh := ""
 		if f.untrack {
 			fresh = m.st.muted.Render(" new")
+		}
+		if f.viewed {
+			fresh += m.st.muted.Render(" ✓ viewed")
 		}
 		rows = append(rows, " "+m.st.text.Bold(true).Render(reviewVisible(f.name()))+fresh+"  "+m.litCounts(lipgloss.NewStyle(), f.add, f.del)+pos)
 	}
@@ -507,6 +740,27 @@ func (m frameModel) reviewDiffRows(w, h int, name string) []string {
 		rows = append(rows, "")
 	}
 	return append(rows[:h-1], m.reviewFoot(w))
+}
+
+// reviewSentMax is the most rows the earlier sends take under the head.
+const reviewSentMax = 6
+
+// reviewSentRows are the comments sent at earlier heads, newest send
+// first, each under the head it was sent at.
+func (m frameModel) reviewSentRows(w int) []string {
+	var rows []string
+	for i := len(m.rev.sent) - 1; i >= 0 && len(rows) < reviewSentMax; i-- {
+		e := m.rev.sent[i]
+		rows = append(rows, " "+m.st.muted.Render("sent at "+reviewVisible(reviewShort(e.Head))+" · "+plural(len(e.Comments), "comment")))
+		for _, c := range e.Comments {
+			if len(rows) >= reviewSentMax {
+				break
+			}
+			where := reviewComment{path: c.File, old: c.Old, line: c.Line, removed: c.Side == "old"}.where()
+			rows = append(rows, m.st.faint.Render(fit("   "+reviewVisible(where)+" · "+reviewClip(reviewVisible(c.Text), 200), w)))
+		}
+	}
+	return rows
 }
 
 // reviewNotes are the lines under the head: the base that is gone, and a
@@ -827,6 +1081,8 @@ func (m frameModel) reviewFoot(w int) string {
 		return " " + m.st.warn.Render(r.note)
 	case r.done:
 		return " " + m.st.muted.Render("handing the review to the list…")
+	case r.confirm != nil:
+		return " " + m.st.warn.Render("discard "+plural(len(r.comments), "comment")+" and push? type yes") + m.st.text.Render(" › "+*r.confirm)
 	case r.field != nil:
 		return " " + m.st.muted.Render("a comment for this line · "+k.enter+" with nothing typed takes the line's comment away")
 	case r.filesView:

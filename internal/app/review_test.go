@@ -542,6 +542,9 @@ func TestTwoCommentsSendOnePaste(t *testing.T) {
 
 	f = d.answer(t, f, proto.Result{})
 	_ = f
+	if sent := d.actsOn(proto.ReviewSentPrefix); len(sent) != 1 || sent[0].RecID != proto.ReviewSentPrefix+"%7" {
+		t.Fatalf("the kept comments were not marked sent: %+v", sent)
+	}
 	d.poll(t)
 	if got := d.m.flash; got != "sent a review of 2 comments to ux-pass · now in WORKING" {
 		t.Fatalf("said %q", got)
@@ -1522,4 +1525,240 @@ func contrast(a, b color.Color) float64 {
 		la, lb = lb, la
 	}
 	return (la + 0.05) / (lb + 0.05)
+}
+
+// actsOn are the acts the review pane sent whose rec id starts with prefix.
+func (d *reviewDesk) actsOn(prefix string) []proto.Act {
+	var out []proto.Act
+	for _, a := range d.pane.allActs() {
+		if strings.HasPrefix(a.RecID, prefix) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// answerLast is the service's answer to the review pane's last act whose
+// rec id starts with prefix.
+func (d *reviewDesk) answerLast(t *testing.T, f frameModel, prefix string, r proto.Result) frameModel {
+	t.Helper()
+	d.pane.mu.Lock()
+	id := ""
+	for _, e := range d.pane.sent {
+		var a proto.Act
+		if e.Kind == proto.KindAct && json.Unmarshal(e.Body, &a) == nil && strings.HasPrefix(a.RecID, prefix) {
+			id = e.ID
+		}
+	}
+	d.pane.mu.Unlock()
+	if id == "" {
+		t.Fatalf("the review pane sent no %s act: %+v", prefix, d.pane.allActs())
+	}
+	r.ActID = id
+	next, cmd := f.Update(fromConn{d.pane, resultMsg(r)})
+	return frameRun(t, next.(frameModel), cmd)
+}
+
+// reviewOf is the ReviewAct an act carries.
+func reviewOf(t *testing.T, a proto.Act) proto.ReviewAct {
+	t.Helper()
+	var in proto.ReviewAct
+	if err := json.Unmarshal([]byte(a.Text), &in); err != nil {
+		t.Fatalf("%s: %v", a.Text, err)
+	}
+	return in
+}
+
+// openedReview is D on ux-pass in dir, its pane, and the read of the kept
+// comments answered with body.
+func openedReview(t *testing.T, d *reviewDesk, body proto.ReviewComments) frameModel {
+	t.Helper()
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := d.frame(t)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.answerLast(t, f, proto.ReviewCommentsPrefix, proto.Result{Body: raw})
+}
+
+func TestReviewNewKeys(t *testing.T) {
+	f := litFrame(t, "sources", 120, 30)
+	var hunks []int
+	for i, l := range f.rev.file().lines {
+		if l.kind == '@' {
+			hunks = append(hunks, i)
+		}
+	}
+	if len(hunks) != 2 {
+		t.Fatalf("hunks at %v, want two", hunks)
+	}
+	f.rev.cur = hunks[0] + 1
+	f = frameKey(t, f, "n")
+	if f.rev.cur != hunks[1]+1 {
+		t.Fatalf("n: cursor on %d, want %d, the second hunk's first line", f.rev.cur, hunks[1]+1)
+	}
+	f = frameKey(t, f, "p")
+	if f.rev.cur != hunks[0]+1 {
+		t.Fatalf("p: cursor on %d, want %d", f.rev.cur, hunks[0]+1)
+	}
+
+	f = frameKey(t, f, "s")
+	if f.rev.side || !strings.Contains(lastLine(frameText(f)), "side by side needs 160 columns") {
+		t.Fatalf("s at 120 columns: side %v, foot %q", f.rev.side, lastLine(frameText(f)))
+	}
+	wide := frameKey(t, litFrame(t, "sources", 160, 30), "s")
+	if !wide.rev.side {
+		t.Fatal("s at 160 columns is not side by side")
+	}
+	if wide = frameKey(t, wide, "s"); wide.rev.side {
+		t.Fatal("s again is still side by side")
+	}
+
+	files := frameKey(t, litFrame(t, "files", 120, 16), "v")
+	if !files.rev.diff.files[0].viewed {
+		t.Fatal("v did not mark the file viewed")
+	}
+	files.rev.filesView = true
+	litRow(t, files, "✓", "limits/sources.go")
+	files.rev.filesView = false
+	if files = frameKey(t, files, "v"); files.rev.diff.files[0].viewed {
+		t.Fatal("v again: still viewed")
+	}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return lines[len(lines)-1]
+}
+
+// Comments go to the service as they are made, and a review opened again
+// reads them back: esc loses none of them.
+func TestCommentsOutliveThePane(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	f := reviewTwoComments(t, openedReview(t, d, proto.ReviewComments{}))
+	reads := d.actsOn(proto.ReviewCommentsPrefix)
+	if len(reads) != 1 || reads[0].RecID != proto.ReviewCommentsPrefix+"%7" || reviewOf(t, reads[0]).Head != head || reviewOf(t, reads[0]).Dir != dir {
+		t.Fatalf("the read %+v, want one for %%7 at %s in %s", reads, head[:7], dir)
+	}
+	kept := d.actsOn(proto.ReviewCommentPrefix + "%")
+	if len(kept) != 2 {
+		t.Fatalf("comments sent to the service: %+v, want two", kept)
+	}
+	var stored []review.Comment
+	for _, a := range kept {
+		in := reviewOf(t, a)
+		if in.Head != head || in.Comment == nil {
+			t.Fatalf("comment act %+v", in)
+		}
+		stored = append(stored, *in.Comment)
+	}
+	if c := stored[0]; c.File != "a.go" || c.Line != 1 || c.Side != "new" || c.Text != "name this" || c.Code != "package a" {
+		t.Fatalf("first comment %+v", c)
+	}
+	if c := stored[1]; c.File != "b.go" || c.Line != 3 || c.Text != "why 1" {
+		t.Fatalf("second comment %+v", c)
+	}
+	f = frameKey(t, f, "esc")
+	_ = f
+	d.poll(t)
+	if d.m.reviewing != nil {
+		t.Fatal("esc did not end the review")
+	}
+
+	for i := range stored {
+		stored[i].Head = head
+	}
+	again := openedReview(t, d, proto.ReviewComments{Unsent: stored})
+	if text := frameText(again); !strings.Contains(text, "name this") || !strings.Contains(lastLine(text), "2 comments") {
+		t.Fatalf("the comments are not back:\n%s", text)
+	}
+	if len(d.pastes()) != 0 {
+		t.Fatal("a comment was sent to the agent")
+	}
+}
+
+func TestYWithNoCommentApproves(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{}), "y")
+	oks := d.actsOn(proto.ReviewOKPrefix)
+	if len(oks) != 1 || oks[0].RecID != proto.ReviewOKPrefix+"%7" || reviewOf(t, oks[0]).Head != head {
+		t.Fatalf("ok acts %+v, want one for %%7 at %s", oks, head[:7])
+	}
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "ok to push "+head[:7]) || strings.Contains(foot, "stay out") {
+		t.Fatalf("foot %q", foot)
+	}
+	if len(d.pastes()) != 0 || len(d.actsOn(proto.ReviewDiscardPrefix)) != 0 {
+		t.Fatal("y sent more than the ok")
+	}
+}
+
+func TestYWithCommentsAsks(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	f := reviewTwoComments(t, openedReview(t, d, proto.ReviewComments{}))
+	f = frameKey(t, f, "y")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "discard 2 comments and push? type yes") {
+		t.Fatalf("foot %q", foot)
+	}
+	f = frameType(t, f, "no")
+	f = frameKey(t, f, "enter")
+	if len(d.actsOn(proto.ReviewDiscardPrefix)) != 0 || len(d.actsOn(proto.ReviewOKPrefix)) != 0 || len(f.rev.comments) != 2 {
+		t.Fatalf("anything but yes: acts %+v, comments %d", d.pane.allActs(), len(f.rev.comments))
+	}
+	f = frameKey(t, f, "y")
+	f = frameType(t, f, "yes")
+	f = frameKey(t, f, "enter")
+	discards := d.actsOn(proto.ReviewDiscardPrefix)
+	if len(discards) != 1 || reviewOf(t, discards[0]).Typed != "yes" || reviewOf(t, discards[0]).Head != head {
+		t.Fatalf("discards %+v", discards)
+	}
+	if len(d.actsOn(proto.ReviewOKPrefix)) != 0 {
+		t.Fatal("the ok went before the discard was done")
+	}
+	f = d.answerLast(t, f, proto.ReviewDiscardPrefix, proto.Result{})
+	if len(f.rev.comments) != 0 || len(d.actsOn(proto.ReviewOKPrefix)) != 1 {
+		t.Fatalf("after the discard: comments %d, acts %+v", len(f.rev.comments), d.pane.allActs())
+	}
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "ok to push "+head[:7]) {
+		t.Fatalf("foot %q", foot)
+	}
+}
+
+func TestYSaysWhatStaysOut(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	reviewWrite(t, dir, "notes.txt", "one\ntwo\nthree\nfour\n")
+	reviewWrite(t, dir, "c.go", "package a\n")
+	d := newReviewDesk(t, dir, "main")
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{}), "y")
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot, want := lastLine(frameText(f)), "ok to push "+head[:7]+" · 2 files not committed stay out of it"; !strings.Contains(foot, want) {
+		t.Fatalf("foot %q, want %q", foot, want)
+	}
+}
+
+func TestNewHeadShowsSentComments(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	old := "3f9a2c1d00000000000000000000000000000000"
+	f := openedReview(t, d, proto.ReviewComments{Sent: []review.Entry{{
+		Head: old, Kind: "send",
+		Comments: []review.Comment{{File: "a.go", Line: 1, Side: "new", Text: "name this", Head: old}, {File: "b.go", Line: 3, Side: "new", Text: "why 1", Head: old}},
+	}}})
+	text := frameText(f)
+	at := strings.Index(text, "sent at 3f9a2c1")
+	if at < 0 || !strings.Contains(text[at:], "a.go:1") || !strings.Contains(text[at:], "name this") || !strings.Contains(text[at:], "why 1") {
+		t.Fatalf("the earlier comments are not under sent at 3f9a2c1:\n%s", text)
+	}
+	if len(f.rev.comments) != 0 {
+		t.Fatal("a sent comment is unsent again")
+	}
 }

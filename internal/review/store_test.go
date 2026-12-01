@@ -220,3 +220,23 @@ func TestRecordedDefaultIsNeverOverwritten(t *testing.T) {
 		t.Fatalf("Defaults = %+v, want u kept at main aaa and v added", got)
 	}
 }
+
+// A second comment on a line takes the first one's place, and a comment
+// with no text takes the line's comment away, as in the review pane.
+func TestACommentReplacesItsLine(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
+	for _, c := range []Comment{comment("3f9a2c1", "main.go", 12, "first"), comment("3f9a2c1", "main.go", 12, "second"), comment("3f9a2c1", "app.go", 4, "keep")} {
+		if err := s.Comment(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u := s.Unsent("3f9a2c1"); len(u) != 2 || u[0].Text != "second" || u[1].Text != "keep" {
+		t.Fatalf("unsent %+v, want second and keep", u)
+	}
+	if err := s.Comment(comment("3f9a2c1", "main.go", 12, "")); err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Unsent("3f9a2c1"); len(u) != 1 || u[0].Text != "keep" {
+		t.Fatalf("unsent %+v, want keep only", u)
+	}
+}

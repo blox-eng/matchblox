@@ -19,6 +19,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/panes"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/stoker"
@@ -255,6 +256,37 @@ const (
 	MaxPaste    = 16384
 )
 
+// The review acts name the pane of the session reviewed after the colon;
+// their Text is a ReviewAct. Only a console sends them. A comment keeps
+// or, with no text, takes away the comment on a line; comments reads the
+// unsent comments and the earlier sends; ok approves the head for a push
+// and tells the agent; discard drops the unsent comments; sent moves them
+// to the history after the review's paste went.
+const (
+	ReviewCommentPrefix  = "review-comment:"
+	ReviewCommentsPrefix = "review-comments:"
+	ReviewOKPrefix       = "review-ok:"
+	ReviewDiscardPrefix  = "review-discard:"
+	ReviewSentPrefix     = "review-sent:"
+)
+
+// ReviewAct is the Text of a review act: the head the review read and the
+// folder it read it in. The service acts only while both are the
+// session's now.
+type ReviewAct struct {
+	Head    string          `json:"head"`
+	Dir     string          `json:"dir"`
+	Comment *review.Comment `json:"comment,omitempty"`
+	Typed   string          `json:"typed,omitempty"` // discard: what the owner typed to confirm
+}
+
+// ReviewComments is the Body of a review-comments read: the comments at
+// the head not sent yet, and the sends of the branch at earlier heads.
+type ReviewComments struct {
+	Unsent []review.Comment `json:"unsent,omitempty"`
+	Sent   []review.Entry   `json:"sent,omitempty"`
+}
+
 // SwitchNowPrefix starts an act that switches the pane after it at once,
 // with no record refresh first.
 const SwitchNowPrefix = "switchnow:"
@@ -310,6 +342,9 @@ type Result struct {
 	// WorkRefused is why a switch did not start in the folder its record
 	// named, and started in StartedIn instead.
 	WorkRefused string `json:"work_refused,omitempty"`
+	// Body is the answer of an act that reads: a review-comments read's
+	// ReviewComments.
+	Body json.RawMessage `json:"body,omitempty"`
 }
 
 // Recover is the Text of a "recover" act: reopen the conversations of the
