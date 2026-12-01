@@ -392,6 +392,32 @@ func TestReviewActsAreTheOwners(t *testing.T) {
 	}
 }
 
+// Hostile: a process in the match's own pane says hello as a console and
+// sends every review act over the socket. Each is refused, nothing is
+// kept, and the agent is told nothing.
+func TestAMatchCannotApproveItself(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	w.s.PeerPane = func(pid int) string { return map[int]string{300: "%0"}[pid] }
+	w.s.TTYPane = func(pid int) (string, bool) { return map[int]string{301: "%0"}[pid], true }
+	at := proto.ReviewAct{Head: head, Dir: w.repo, Comment: reviewComment("a.go", 1, "fine"), Typed: "yes"}
+	raw, err := json.Marshal(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range []int{300, 301} {
+		for _, prefix := range []string{proto.ReviewCommentPrefix, proto.ReviewOKPrefix, proto.ReviewSentPrefix, proto.ReviewDiscardPrefix, proto.ReviewCommentsPrefix} {
+			a := proto.Act{RecID: prefix + "%0", Text: string(raw), Console: true, FromPlaced: true}
+			if res := actOver(t, w.s, pid, proto.ClientConsole, a); res.Err != noReview {
+				t.Errorf("pid %d, %s: %+v, want %q", pid, prefix, res, noReview)
+			}
+		}
+	}
+	if !w.emptyStore("feat") || w.store("feat").Approved(head) || len(fake.Loads()) != 0 {
+		t.Fatal("a match's own act was kept or told")
+	}
+}
+
 // Hostile: the review read the folder of another session than the one in
 // the pane now: refused.
 func TestReviewActForAnotherFolderIsRefused(t *testing.T) {
