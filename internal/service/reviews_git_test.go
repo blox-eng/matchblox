@@ -148,3 +148,38 @@ func TestScanCountsCommitsAsTheHold(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want one that waits with 1 commit", got)
 	}
 }
+
+// Hostile: the hold let A go; the agent amends it and force-pushes with
+// --no-verify. The remote head is not A's descendant: a rewrite.
+func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
+	w := newScanWorld(t, "main")
+	a := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if err := w.store("feat").Pass(w.remote, a); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("a passed head is listed: %+v", got)
+	}
+	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := w.git(w.repo, "rev-parse", "HEAD")
+	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", "feat")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != amended || !hasWhy(got[0], "history") {
+		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why history", got, amended[:7])
+	}
+}
+
+// Hostile: an unreviewed push of a ci change, then a docs commit on top.
+// The newer local head does not hide what the remote already has.
+func TestScanUnreviewedPushUnderANewerCommit(t *testing.T) {
+	w := newScanWorld(t, "main")
+	a := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.commit("docs/b.md")
+	got := w.scan()
+	want := review.Reason{Label: "ci", Path: ".github/workflows/x.yml"}
+	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != a || !slices.Contains(got[0].Why, want) {
+		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why ci", got, a[:7])
+	}
+}

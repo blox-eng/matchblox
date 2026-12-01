@@ -55,8 +55,8 @@ func (s *Service) reviewsLoop(ctx context.Context) {
 }
 
 // scanReviews decides, for each match in a checkout on a branch, whether
-// its push waits, with the hold's own decision, and publishes those that
-// wait or pushed without an approval.
+// its push waits and whether origin has a head that skipped the hold, with
+// the hold's own decision, and publishes what it finds.
 func (s *Service) scanReviews(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
@@ -163,8 +163,8 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, dir st
 	return next
 }
 
-// judgeMatch judges the match's local head as the hold would judge its
-// push to origin.
+// judgeMatch judges what origin has of the match's branch, when no
+// approval or pass covers it, and the local head when it is not that one.
 func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir string, m reviewSeen) ([]review.Summary, error) {
 	out, err := run(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}")
 	if err != nil {
@@ -183,16 +183,31 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		Branch: m.branch, Ref: "refs/heads/" + m.branch, RemoteSHA: view.Heads[m.branch],
 		Remote: view, Repo: m.repo, Store: m.store, Stop: cfg.StopFor(m.repo), Surfaces: cfg.SurfacesOrDefault(),
 	}
-	in.SHA = head
-	j, err := review.Judge(ctx, run, dir, in)
-	if err != nil || j.Done || !j.Verdict.Waits {
-		return nil, err
+	var sums []review.Summary
+	judge := func(sha, state string) (bool, error) {
+		in.SHA = sha
+		j, err := review.Judge(ctx, run, dir, in)
+		if err != nil || j.Done || !j.Verdict.Waits {
+			return false, err
+		}
+		sums = append(sums, review.SummaryOf(name, j.Review, j.Verdict, state))
+		return true, nil
 	}
-	state := "waits"
-	if head == in.RemoteSHA {
-		state = "pushed-unreviewed"
+	if in.RemoteSHA != "" {
+		flagged, err := judge(in.RemoteSHA, "pushed-unreviewed")
+		if err != nil {
+			return nil, err
+		}
+		if flagged {
+			in.Seen = []string{in.RemoteSHA} // the local head adds to what is listed already
+		}
 	}
-	return []review.Summary{review.SummaryOf(name, j.Review, j.Verdict, state)}, nil
+	if head != in.RemoteSHA {
+		if _, err := judge(head, "waits"); err != nil {
+			return nil, err
+		}
+	}
+	return sums, nil
 }
 
 // trackingView is what the clone last saw of origin, at url: its
