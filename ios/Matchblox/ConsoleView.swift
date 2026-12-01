@@ -725,8 +725,8 @@ final class ConsoleConnection {
     @ObservationIgnored private var registered = false
     /// Cancelled with the console: nothing registers from the background.
     @ObservationIgnored private var registration: Task<Void, Never>?
-    /// The session a tapped link opens; the console opens plainly once it has been live.
-    @ObservationIgnored private var openSession: SessionTarget?
+    /// The session a tapped link opens, until the console says the person left it.
+    @ObservationIgnored private var opening: OpenTarget
     private let host: Host
     private let onFailure: (ConnectFailure) -> Void
     #if DEBUG
@@ -746,7 +746,7 @@ final class ConsoleConnection {
 
     init(host: Host, open: SessionTarget?, onFailure: @escaping (ConnectFailure) -> Void) {
         self.host = host
-        self.openSession = open
+        self.opening = OpenTarget(open)
         self.onFailure = onFailure
     }
 
@@ -790,9 +790,9 @@ final class ConsoleConnection {
     /// A tap on the island for a session of this host: the console connects again on it, with
     /// its screen and its unlock. Away from the screen, `resumed()` connects on it.
     func jump(to session: SessionTarget) {
-        openSession = session
+        if !away { cancel() }
+        opening.jump(to: session)
         guard !away else { return }
-        cancel()
         start()
     }
 
@@ -847,6 +847,7 @@ final class ConsoleConnection {
     private func cancel() {
         task?.cancel()
         task = nil
+        if opening.ended() { forgetTarget() }
         outgoing?.finish()
         outgoing = nil
         // Keys held for the session that went are never sent to the next one.
@@ -897,6 +898,7 @@ final class ConsoleConnection {
                 hostKeyFingerprint: host.fingerprint
             )
             let opened = ContinuousClock.now
+            opening.connecting()
             let ending = await withTaskCancellationHandler {
                 await connect(session)
             } onCancel: {
@@ -904,6 +906,7 @@ final class ConsoleConnection {
             }
             await session.close()
             guard !Task.isCancelled else { return }
+            if opening.ended() { forgetTarget() }
             let failure: ConnectFailure
             switch ending {
             case .failed(let failed):
@@ -1012,7 +1015,7 @@ final class ConsoleConnection {
         let size = terminalSize
         let output: AsyncStream<Data>
         do {
-            output = try await session.open(command: Opening.consoleCommand(host: host, open: openSession), pty: size)
+            output = try await session.open(command: Opening.consoleCommand(host: host, open: opening.session), pty: size)
         } catch {
             return .failed(error)
         }
@@ -1055,8 +1058,8 @@ final class ConsoleConnection {
         sight.markSeen(host.fingerprint)
         // Teach BOX once after the first console land (pair or demo) on the visible belt.
         onBecameLive()
-        // The target stays: a reconnect, Try again or Open again opens the same session, never the list.
-        let opened = openSession != nil
+        opening.becameLive()
+        let opened = opening.session != nil
         let now = terminalSize
         if now != size {
             sink.yield(.resize(cols: now.cols, rows: now.rows))
@@ -1092,6 +1095,7 @@ final class ConsoleConnection {
     }
 
     private func heard(_ signal: ConsoleSignal) {
+        if opening.heard(signal) { forgetTarget() }
         if signal.marks { consoleMarks = true }
         guard signal.pane != nil else { return }
         paneAgent.signal(signal, at: ContinuousClock.now)
@@ -1111,6 +1115,11 @@ final class ConsoleConnection {
             self.settling = nil
             self.paneSeen(self.terminal?.inTmuxPane == true)
         }
+    }
+
+    /// The person left the tapped session: a relaunch or Try again opens the console where it is.
+    private func forgetTarget() {
+        LastPlace().remember(.console(host, open: nil))
     }
 
     private var terminalSize: (cols: Int, rows: Int) {
