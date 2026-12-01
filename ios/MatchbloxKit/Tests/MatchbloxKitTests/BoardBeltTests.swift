@@ -116,6 +116,38 @@ final class BoardBeltTests: XCTestCase {
         XCTAssertFalse(board("menu").keys.contains { board("menu").isDim($0.id) })
     }
 
+    // MARK: Approve and Reject
+
+    /// An approval with known options: `a` and `n` raise the strip over the belt, and the card
+    /// keeps its digits.
+    func testABeltWithApproveShowsTheStrip() {
+        let b = board("a,n,1,2,3;up")
+        XCTAssertTrue(b.approve)
+        XCTAssertTrue(b.reject)
+        XCTAssertEqual(b.card, ["1", "2", "3"])
+        XCTAssertEqual(b.keys.map(\.id).prefix(5), ["◂", "board.1", "board.2", "board.3", "↑"])
+        XCTAssertFalse(b.keys.contains { $0.id == "board.a" || $0.id == "board.n" })
+        XCTAssertEqual(BoardBelt.bytes(for: "board.a"), Array("\u{1b}_matchblox;tap=a\u{1b}\\".utf8))
+        XCTAssertEqual(BoardBelt.bytes(for: "board.n"), Array("\u{1b}_matchblox;tap=n\u{1b}\\".utf8))
+    }
+
+    func testApproveAndRejectFromTheValue() {
+        let b = board("a,n,1;up")
+        XCTAssertTrue(b.approve)
+        XCTAssertTrue(b.reject)
+        XCTAssertEqual(b.card, ["1"])
+    }
+
+    /// A console from before the strip, a question, and a line that holds text raise no strip.
+    func testAnOldValueHasNoStrip() {
+        for value in ["1,2,3;s,g", "1,2;", ";a,n,1,2,3,up,down", "box", "menu"] {
+            let b = board(value)
+            XCTAssertFalse(b.approve, value)
+            XCTAssertFalse(b.reject, value)
+        }
+        XCTAssertEqual(board(";a,n,1,2,3,up,down").card, ["1", "2", "3"])
+    }
+
     func testAnUnknownTokenIsNotShown() throws {
         XCTAssertEqual(try labels("1,q,c;w,zz"), ["◂", "1"] + arrows + tail)
         XCTAssertTrue(board("1;w").dim.contains("w"))

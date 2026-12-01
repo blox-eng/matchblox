@@ -169,3 +169,18 @@ func TestServiceNamesWithoutAServiceAreEmpty(t *testing.T) {
 		t.Fatalf("names = %v, %v", ss, as)
 	}
 }
+
+// TestRegisterKeepsAnswers: a phone that can answer a menu says so, and the
+// host keeps it, so its buzz carries the sealed answer.
+func TestRegisterKeepsAnswers(t *testing.T) {
+	home := homeWithPhoneID(t)
+	register(t, home, regID, registerLine(t, push.RegisterRequest{DeviceToken: "tok", Buzz: true, Answers: true}), noNames)
+	rs, err := setup.Registrations(home)
+	if err != nil || len(rs) != 1 || !rs[0].Answers {
+		t.Fatalf("registrations = %+v, %v", rs, err)
+	}
+	register(t, home, regID, registerLine(t, push.RegisterRequest{DeviceToken: "tok", Buzz: true}), noNames)
+	if rs, _ := setup.Registrations(home); len(rs) != 1 || rs[0].Answers {
+		t.Fatalf("an older app's registration kept answers: %+v", rs)
+	}
+}

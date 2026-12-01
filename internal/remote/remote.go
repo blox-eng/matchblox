@@ -46,6 +46,10 @@ const ConsoleCommand = "matchblox console"
 // pushed to: one request line in, one reply line out.
 const PushRegisterCommand = "matchblox push register"
 
+// PushAnswerCommand is what a phone asks the host's gate to run to answer a
+// menu from a notification: one request line in, one reply line out.
+const PushAnswerCommand = "matchblox push answer"
+
 // install is the one install command, with no data in it. MATCHBLOX_NO_START
 // keeps the script from starting a console inside this one.
 const install = "curl -fsSL https://matchblox.sh | MATCHBLOX_NO_START=1 sh"

@@ -111,7 +111,7 @@ func refreshTest(t *testing.T, change func(*sample.Session)) *refreshFake {
 		t.Fatal(err)
 	}
 	f.record = filepath.Join(bundle, "handover.md")
-	if err := os.WriteFile(f.record, []byte(blankRecord), 0o600); err != nil {
+	if err := os.WriteFile(f.record, []byte(formRecord("/work/app", "> Fix exports", "")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	hourAgo := time.Now().Add(-time.Hour)

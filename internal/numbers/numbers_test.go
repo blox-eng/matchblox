@@ -2,6 +2,7 @@ package numbers
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/push"
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 func mem(id string) chains.Member {
@@ -91,18 +93,58 @@ func TestAClearedChatKeepsItsNumber(t *testing.T) {
 	}
 }
 
-func TestACorruptFileStartsEmpty(t *testing.T) {
+func TestAltNumbersSurviveARestart(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "alt-numbers.json"), []byte("{not json"), 0o600); err != nil {
+	assign(t, open(t, dir), mem("a"), mem("b"), mem("c"))
+	if got := open(t, dir).Peek([]chains.Member{mem("a"), mem("b"), mem("c")}); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("after a restart = %v, want [1 2 3]", got)
+	}
+	if bad, _ := filepath.Glob(filepath.Join(dir, "*.bad-*")); len(bad) != 0 {
+		t.Fatalf("moved aside: %v", bad)
+	}
+}
+
+func TestOldAltNumbersMigrateAndStay(t *testing.T) {
+	dir := t.TempDir()
+	old, err := json.Marshal([]entry{{Member: mem("a"), Number: 4}})
+	if err != nil {
 		t.Fatal(err)
 	}
-	s := open(t, dir)
-	if got := assign(t, s, mem("z")); !slices.Equal(got, []int{1}) {
-		t.Fatalf("numbers = %v, want [1]", got)
+	if err := os.WriteFile(filepath.Join(dir, "alt-numbers.json"), old, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	bad, err := filepath.Glob(filepath.Join(dir, "alt-numbers.json.bad-*"))
-	if err != nil || len(bad) != 1 {
-		t.Fatalf("moved aside = %v, %v", bad, err)
+	if got := open(t, dir).Peek([]chains.Member{mem("a")}); !slices.Equal(got, []int{4}) {
+		t.Fatalf("numbers = %v, want [4]", got)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "alt-numbers.v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var head statefile.Head
+	if err := json.Unmarshal(b, &head); err != nil || head.Format != 2 {
+		t.Fatalf("alt-numbers.v2.json head = %+v, %v; want format 2", head, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "alt-numbers.json")); err != nil || string(b) != string(old) {
+		t.Fatalf("alt-numbers.json changed: %q, %v", b, err)
+	}
+}
+
+func TestABrokenAltNumbersFileTurnsNumbersOff(t *testing.T) {
+	dir := t.TempDir()
+	body := []byte("{not json")
+	if err := os.WriteFile(filepath.Join(dir, "alt-numbers.v2.json"), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(dir)
+	var broken *statefile.BrokenError
+	if !errors.As(err, &broken) {
+		t.Fatalf("Open = %v, want a BrokenError", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "alt-numbers.v2.json")); err != nil || string(b) != string(body) {
+		t.Fatalf("alt-numbers.v2.json changed: %q, %v", b, err)
+	}
+	if bad, _ := filepath.Glob(filepath.Join(dir, "*.bad-*")); len(bad) != 0 {
+		t.Fatalf("moved aside: %v", bad)
 	}
 }
 
@@ -160,7 +202,8 @@ func TestPushOpensAfterTheTakeOver(t *testing.T) {
 }
 
 // TestAnOldBuildsFileIsTakenOverAgain: a build before #552 runs once after
-// this one and writes its numbers to numbers.json again. They are the newest.
+// this one and writes its numbers to numbers.json again. They move to
+// alt-numbers.json, out of push's way; this build keeps reading its v2 file.
 func TestAnOldBuildsFileIsTakenOverAgain(t *testing.T) {
 	dir := t.TempDir()
 	assign(t, open(t, dir), mem("a"))
@@ -171,11 +214,14 @@ func TestAnOldBuildsFileIsTakenOverAgain(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "numbers.json"), old, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := assign(t, open(t, dir), mem("a")); !slices.Equal(got, []int{6}) {
-		t.Fatalf("numbers = %v, want [6]", got)
+	if got := assign(t, open(t, dir), mem("a")); !slices.Equal(got, []int{1}) {
+		t.Fatalf("numbers = %v, want [1]", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "numbers.json")); !os.IsNotExist(err) {
 		t.Fatalf("numbers.json is still there for push to misread: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "alt-numbers.json")); err != nil || string(b) != string(old) {
+		t.Fatalf("alt-numbers.json = %q, %v; want the old build's numbers", b, err)
 	}
 }
 

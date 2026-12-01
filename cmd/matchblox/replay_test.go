@@ -664,8 +664,8 @@ func replayAt(t *testing.T, z replaySize) {
 			// Beside the list, the preview of kindle-web's pane comes a
 			// moment after the last arrow; a slow run reads the screen
 			// before it. The phone shows no chat beside the list. The row
-			// says the question of the menu a rule reads.
-			return chosen("kindle-web")(s) && has("Do you want to proceed?")(s) && (phone || has("one-tap checkout")(s))
+			// says the kind of the wait and the tool the menu names.
+			return chosen("kindle-web")(s) && has("waits: approval · Bash")(s) && (phone || has("Do you want to proceed?", "one-tap checkout")(s))
 		}},
 		// g opens kindle-web's chain, login: the list shows only the chain,
 		// and its room takes the chat's place. esc closes it.

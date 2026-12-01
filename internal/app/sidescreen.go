@@ -603,10 +603,14 @@ func (m Model) sideHints() (string, []hint) {
 	if ok && m.sideIn == paneOf(s) {
 		return "went into " + name, []hint{{key: m.backKeys(), label: "back"}, hintFor(mk.Jump, "expand"), hintFor(sk.Enter, "")}
 	}
-	if one { // the way back to the list first: a phone's line is short
-		return "writing to " + name, []hint{hintFor(sk.List, ""), hintFor(sk.Enter, ""), choose, hintFor(mk.Jump, "expand")}
+	var answer []hint
+	if ok && m.lines[paneOf(s)] == "" && m.answersByKey(s) {
+		answer = []hint{hintFor(bk.Approve, ""), hintFor(bk.Reject, "")}
 	}
-	return "writing to " + name, []hint{hintFor(sk.Enter, ""), choose, hintFor(sk.Leave, ""), hintFor(mk.Jump, "expand"), hintFor(mk.NextTab, "Machine")}
+	if one { // the way back to the list first: a phone's line is short
+		return "writing to " + name, append(answer, hintFor(sk.List, ""), hintFor(sk.Enter, ""), choose, hintFor(mk.Jump, "expand"))
+	}
+	return "writing to " + name, append(answer, hintFor(sk.Enter, ""), choose, hintFor(sk.Leave, ""), hintFor(mk.Jump, "expand"), hintFor(mk.NextTab, "Machine"))
 }
 
 // sideKeyWords is the key line's words: where the keys go, then the keys.

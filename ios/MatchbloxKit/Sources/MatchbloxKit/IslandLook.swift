@@ -232,7 +232,13 @@ public enum BuzzPayload {
     /// The category of an opened buzz. A locked phone that hides previews shows
     /// `hiddenBody` in place of the line.
     public static let category = "buzz"
+    /// The category of a buzz that carries an answer: Approve and Decline (`BuzzAnswer.actions`).
+    public static let answerCategory = "buzz-answer"
     public static let hiddenBody = "An agent needs you"
+
+    public static func categoryIdentifier(_ answer: BuzzAnswer?) -> String {
+        answer == nil ? category : answerCategory
+    }
 
     /// The buzz event of a notification's userInfo, or nil if it is not one.
     public static func event(_ userInfo: [AnyHashable: Any]) -> BuzzEvent? {
@@ -244,12 +250,38 @@ public enum BuzzPayload {
         return BuzzEvent(host: host, n: n, sealed: sealed)
     }
 
-    /// The line to show and the link a tap opens; nil when anything fails, and the
-    /// placeholder alert goes as it came (never the ciphertext).
-    public static func open(_ userInfo: [AnyHashable: Any], open: (Data) throws -> String) -> (body: String, link: URL)? {
+    /// The line to show, the link a tap opens and the answer, if the buzz carries one; nil when
+    /// anything fails, and the placeholder alert goes as it came (never the ciphertext).
+    public static func open(
+        _ userInfo: [AnyHashable: Any],
+        open: (Data) throws -> String
+    ) -> (body: String, link: URL, answer: BuzzAnswer?)? {
         guard let e = event(userInfo), let link = OpenLink(host: e.host, session: e.n),
-              let line = try? open(e.sealed), !line.isEmpty
+              let text = try? open(e.sealed)
         else { return nil }
-        return (line, link.url)
+        let (line, answer) = sealed(text)
+        guard !line.isEmpty else { return nil }
+        return (line, link.url, answer)
+    }
+
+    /// The opened text of a buzz (internal/push/seal.go sealedLine): the line alone, or
+    /// `{"line":…,"answer":{…}}`. An answer that does not read leaves the line with no answer.
+    static func sealed(_ text: String) -> (line: String, answer: BuzzAnswer?) {
+        guard text.hasPrefix("{"), let s = try? JSONDecoder().decode(SealedBuzz.self, from: Data(text.utf8))
+        else { return (text, nil) }
+        return (s.line, s.answer)
+    }
+
+    private struct SealedBuzz: Decodable {
+        let line: String
+        let answer: BuzzAnswer?
+
+        enum CodingKeys: String, CodingKey { case line, answer }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            line = try c.decode(String.self, forKey: .line)
+            answer = try? c.decodeIfPresent(BuzzAnswer.self, forKey: .answer)
+        }
     }
 }

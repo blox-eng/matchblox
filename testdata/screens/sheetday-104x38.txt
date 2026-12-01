@@ -9,7 +9,7 @@
    ╿ ember-billing                  4m ✻│
      #4552 waits for your merge         │
    ╿ kindle-web                     1m ✻│
-     Do you want to proceed?            │
+     waits: approval · Bash · Do you wa…│
    ╿ cinder-ci                     now ❋│
      I am moving the cache key to the g…│
    ╿ wick-mobile     ╭─ New order ────────────────────────────────────────────────╮

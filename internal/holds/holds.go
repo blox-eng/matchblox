@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 const (
@@ -33,7 +33,8 @@ type Hold struct {
 	At        time.Time `json:"at"`
 }
 
-// Store keeps holds.json in a directory. An empty dir keeps them in memory.
+// Store keeps holds.v2.json in a directory. An empty dir keeps them in
+// memory.
 type Store struct {
 	dir  string
 	mu   sync.Mutex
@@ -41,32 +42,39 @@ type Store struct {
 	seen map[string]time.Time // when the session was last in a snapshot; not persisted
 }
 
-func (s *Store) path() string { return filepath.Join(s.dir, "holds.json") }
+type holdsFile struct {
+	statefile.Head
+	Holds []Hold `json:"holds"`
+}
 
-// Open reads holds.json. A missing file is no holds; one that does not
-// parse is moved aside, so a broken file never keeps a session locked.
+func (s *Store) file() statefile.File {
+	return statefile.File{
+		Dir: s.dir, Name: "holds.v2.json", Old: "holds.json", Format: 2,
+		Steps: map[int]func([]byte) ([]byte, error){1: wrapHolds},
+	}
+}
+
+func wrapHolds(b []byte) ([]byte, error) {
+	var f holdsFile
+	if err := json.Unmarshal(b, &f.Holds); err != nil {
+		return nil, err
+	}
+	return json.Marshal(f)
+}
+
+// Open reads holds.v2.json, or migrates holds.json into it. A missing file
+// is no holds. A newer or broken one is an error and stays.
 func Open(dir string) (*Store, error) {
 	s := &Store{dir: dir, by: map[string]Hold{}, seen: map[string]time.Time{}}
 	if dir == "" {
 		return s, nil
 	}
-	b, err := os.ReadFile(s.path()) //nolint:gosec // our own state dir
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	var f holdsFile
+	if err := s.file().Read(&f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	var list []Hold
-	if err := json.Unmarshal(b, &list); err != nil {
-		bad := s.path() + ".bad-" + time.Now().UTC().Format("20060102T150405")
-		if err := os.Rename(s.path(), bad); err != nil {
-			return nil, err
-		}
-		return s, nil
-	}
 	now := time.Now()
-	for _, h := range list {
+	for _, h := range f.Holds {
 		if h.SessionID != "" {
 			s.by[h.SessionID] = h
 			s.seen[h.SessionID] = now
@@ -220,30 +228,10 @@ func (s *Store) Prune(present map[string]bool, now time.Time) error {
 	return s.save()
 }
 
-// save writes holds.json atomically. Callers hold mu.
+// save writes holds.v2.json. Callers hold mu.
 func (s *Store) save() error {
 	if s.dir == "" {
 		return nil
 	}
-	b, err := json.MarshalIndent(s.list(), "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.dir, ".holds-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), s.path())
+	return s.file().Write(holdsFile{Holds: s.list()})
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"strconv"
+	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -34,7 +35,8 @@ func linkOf(i, n int, twoLines bool) (first, rest string) {
 // sideRow is a session's row: line 1 holds the selection mark, the number,
 // the link, the match, the name, the wait or the badge, and the agent's
 // mark. A second line shows what a session that needs you asks, or what
-// the chosen session does, or why a held one is held. The row of a host
+// the chosen session does, or why a held one is held, and then what its
+// task record misses. The row of a host
 // that does not answer is its last state, dimmed.
 func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []string {
 	h := m.sideStateOf(s)
@@ -59,7 +61,10 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	case pending.kind == actPark:
 		says = "letting go"
 	}
-	two := says != "" && (h == sideNeed || h == sideDone || chosen || isPending)
+	if h != sideNeed && h != sideDone && !chosen && !isPending {
+		says = ""
+	}
+	two := says != "" || s.Record != ""
 
 	mark, name, rest := " ", m.st.text, m.st.muted
 	if m.stale(s.Host) || isPending { // its host does not answer, or an act on it waits for the sample: dimmed
@@ -100,8 +105,43 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 		return []string{line}
 	}
 	pad := "   " + cont + "  "
-	text := ansi.Truncate(says, max(w-lipgloss.Width(pad), 0), "…")
+	room = max(w-lipgloss.Width(pad), 0)
+	text := withRecord(questionFits(says, room), s.Record, room)
+	text = ansi.Truncate(text, room, "…")
 	return []string{line, fit(pad+m.st.faint.Render(text), w)}
+}
+
+// questionWords lead a question's line; minQuestion is the room a question
+// needs after them, or the line drops them to show the question.
+const (
+	questionWords = "waits: question · "
+	minQuestion   = 24
+)
+
+// questionFits drops the question's wait words from says when the line
+// would cut the question and leaves it fewer than minQuestion columns:
+// what it asks tells more than that it asks. An approval and a plan keep
+// theirs.
+func questionFits(says string, room int) string {
+	i := strings.Index(says, questionWords)
+	if i < 0 || lipgloss.Width(says) <= room || room-lipgloss.Width(says[:i+len(questionWords)]) >= minQuestion {
+		return says
+	}
+	return says[:i] + says[i+len(questionWords):]
+}
+
+// withRecord joins the record flag after says, unless the two do not fit
+// in room: then the flag is cut first.
+func withRecord(says, record string, room int) string {
+	switch {
+	case record == "":
+		return says
+	case says == "":
+		return record
+	case lipgloss.Width(says+" · "+record) <= room:
+		return says + " · " + record
+	}
+	return says
 }
 
 // sideRight is the wait of a session, or its pull request's badge when it

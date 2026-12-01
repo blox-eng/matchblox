@@ -11,12 +11,13 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 // InboxMax is how many items an inbox holds; the oldest go first.
@@ -602,6 +603,7 @@ func (s *Store) GiveBack(m Member, t Taken) {
 // before inboxes were) loads with empty ones; an older matchblox ignores
 // the inbox of a newer file.
 type saved struct {
+	statefile.Head
 	*plainStore
 	Inbox   map[string][]Item `json:"inbox,omitempty"`
 	Dropped map[string]int    `json:"dropped,omitempty"`
@@ -609,9 +611,27 @@ type saved struct {
 
 type plainStore Store // Store's fields, with no MarshalJSON
 
+const format = 2
+
+func file(path string) statefile.File {
+	return statefile.File{
+		Dir: filepath.Dir(path), Name: filepath.Base(path), Format: format,
+		Steps: map[int]func([]byte) ([]byte, error){1: resave},
+	}
+}
+
+// resave turns format 1 into 2: the same body, less what this build drops.
+func resave(b []byte) ([]byte, error) {
+	var s Store
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, err
+	}
+	return json.Marshal(&s)
+}
+
 // MarshalJSON saves the exported fields and the inboxes.
 func (s *Store) MarshalJSON() ([]byte, error) {
-	return json.Marshal(saved{(*plainStore)(s), s.inbox, s.dropped})
+	return json.Marshal(saved{statefile.Head{Format: format, WrittenBy: statefile.Build}, (*plainStore)(s), s.inbox, s.dropped})
 }
 
 // UnmarshalJSON loads what MarshalJSON saved. Each item is numbered again
@@ -637,26 +657,26 @@ func (s *Store) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Load reads path. A missing file is an empty store, which Save does not
-// write there. Save writes to path only what differs from what Load read.
+// Load reads path, migrating an older format. A missing file is an empty
+// store, which Save does not write there. A file that is newer or does not
+// read gives its error and an empty store; Save writes that store only once
+// it changes, and statefile refuses while the file is newer or broken. Save
+// writes to path only what differs from what Load read.
 func Load(path string) (*Store, error) {
 	s := &Store{}
-	b, err := os.ReadFile(path) //nolint:gosec // our own state dir
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		b, err = json.Marshal(s)
-		if err != nil {
-			return nil, err
-		}
-	case err != nil:
-		return nil, err
-	default:
-		if err := json.Unmarshal(b, s); err != nil {
-			return s, err
-		}
+	err := file(path).Read(s)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		s = &Store{}
+	}
+	b, merr := json.Marshal(s)
+	if merr != nil {
+		return nil, merr
 	}
 	s.wrote, s.wroteTo = string(b), path
-	return s, nil
+	return s, err
 }
 
 // Save replaces path atomically, when the store changed since it last
@@ -669,20 +689,7 @@ func (s *Store) Save(path string) error {
 	if path == s.wroteTo && string(b) == s.wrote {
 		return nil
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(b)
-	if err := errors.Join(werr, f.Chmod(0o600), f.Close()); err != nil {
-		_ = os.Remove(f.Name())
-		return err
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := file(path).Write(json.RawMessage(b)); err != nil {
 		return err
 	}
 	s.wrote, s.wroteTo = string(b), path

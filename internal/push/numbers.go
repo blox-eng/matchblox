@@ -2,7 +2,8 @@ package push
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 // Numbers gives each session and each account one small number for life, so a
@@ -25,6 +27,7 @@ type Numbers struct {
 }
 
 type numState struct {
+	statefile.Head
 	NextSession int            `json:"next_session"`
 	NextAccount int            `json:"next_account"`
 	NextChain   int            `json:"next_chain,omitempty"`
@@ -43,6 +46,9 @@ func (s *numState) fix() {
 	if s.Chains == nil {
 		s.Chains = map[string]int{}
 	}
+	dropShared(s.Sessions)
+	dropShared(s.Accounts)
+	dropShared(s.Chains)
 	s.NextSession = max(s.NextSession, 1)
 	s.NextAccount = max(s.NextAccount, 1)
 	s.NextChain = max(s.NextChain, 1)
@@ -58,17 +64,12 @@ func (s *numState) fix() {
 }
 
 // OpenNumbers reads numbers.json in dir. A missing file is an empty set. A
-// file that cannot be read or does not parse is an error: starting again at 1
-// would give old numbers, and their names on the phone, to new sessions.
+// file that cannot be read, does not parse or comes from a newer build is an
+// error: starting again at 1 would give old numbers, and their names on the
+// phone, to new sessions.
 func OpenNumbers(dir string) (*Numbers, error) {
 	n := &Numbers{dir: dir}
-	b, err := os.ReadFile(filepath.Join(dir, "numbers.json")) //nolint:gosec // our own state dir
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(b, &n.st); err != nil {
-			return nil, fmt.Errorf("numbers.json: %w", err)
-		}
-	case !os.IsNotExist(err):
+	if err := n.file().Read(&n.st); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	n.st.fix()
@@ -78,7 +79,8 @@ func OpenNumbers(dir string) (*Numbers, error) {
 
 // recover takes back the numbers in numbers.json.bad-* files: builds before
 // #552 moved numbers.json aside there and numbered from 1 again. A number
-// in numbers.json wins. A file that is not push's shape stays as it is. A
+// in numbers.json wins, and a number another session already holds is not
+// taken back. A file that is not push's shape stays as it is. A
 // taken-back file becomes .recovered-* once numbers.json holds its numbers.
 func (n *Numbers) recover() {
 	bad, _ := filepath.Glob(filepath.Join(n.dir, "numbers.json.bad-*"))
@@ -93,9 +95,13 @@ func (n *Numbers) recover() {
 			continue
 		}
 		for _, m := range []struct{ to, from map[string]int }{{n.st.Sessions, old.Sessions}, {n.st.Accounts, old.Accounts}, {n.st.Chains, old.Chains}} {
+			held := map[int]bool{}
+			for _, v := range m.to {
+				held[v] = true
+			}
 			for k, v := range m.from {
-				if _, ok := m.to[k]; !ok {
-					m.to[k] = v
+				if _, ok := m.to[k]; !ok && !held[v] {
+					m.to[k], held[v] = v, true
 				}
 			}
 		}
@@ -113,6 +119,21 @@ func (n *Numbers) recover() {
 	}
 	for _, f := range took {
 		_ = os.Rename(f, strings.Replace(f, ".bad-", ".recovered-", 1))
+	}
+}
+
+// dropShared takes a number away from every key that shares it: a number
+// opens one session from the phone, and nothing says which one it meant.
+// Those keys get new numbers at next sight.
+func dropShared(m map[string]int) {
+	holders := map[int]int{}
+	for _, v := range m {
+		holders[v]++
+	}
+	for k, v := range m {
+		if holders[v] > 1 {
+			delete(m, k)
+		}
 	}
 }
 
@@ -253,37 +274,13 @@ func chainName(c chains.Chain) string {
 	return c.ID
 }
 
-// save writes numbers.json whole. The caller holds mu.
-func (n *Numbers) save() error {
-	b, err := json.Marshal(n.st)
-	if err != nil {
-		return err
-	}
-	return writeAtomic(n.dir, "numbers.json", b)
+func (n *Numbers) file() statefile.File {
+	return statefile.File{Dir: n.dir, Name: "numbers.json", Format: 2, Steps: map[int]func([]byte) ([]byte, error){
+		1: func(b []byte) ([]byte, error) { return b, nil },
+	}}
 }
 
-// writeAtomic writes name in dir whole, through a temporary file and a
-// rename, as the stoker does.
-func writeAtomic(dir, name string, b []byte) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+strings.TrimSuffix(name, ".json")+"-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, name)); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+// save writes numbers.json whole. The caller holds mu.
+func (n *Numbers) save() error {
+	return n.file().Write(n.st)
 }

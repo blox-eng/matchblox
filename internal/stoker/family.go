@@ -1,7 +1,6 @@
 package stoker
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -113,33 +112,13 @@ type Link struct {
 	Name string `json:"name,omitempty"`
 }
 
-// ReadLink reads link.json. A missing file is fs.ErrNotExist.
+// ReadLink reads link.json as it is: the merge guard reads it beside the
+// service, so a read never writes. A missing file is fs.ErrNotExist.
 func ReadLink(dir string) (Link, error) {
 	var l Link
-	b, err := os.ReadFile(filepath.Join(dir, linkName)) //nolint:gosec // our own state dir
-	if err != nil {
-		return l, err
-	}
-	return l, json.Unmarshal(b, &l)
+	return l, versioned(dir, linkName).Peek(&l)
 }
 
-// WriteLink replaces link.json atomically.
-func WriteLink(dir string, l Link) error {
-	b, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, linkName+".*")
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(b)
-	if err := errors.Join(werr, f.Close()); err != nil {
-		_ = os.Remove(f.Name())
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(dir, linkName))
-}
+// WriteLink replaces link.json atomically. It refuses a file that is newer
+// or does not parse.
+func WriteLink(dir string, l Link) error { return versioned(dir, linkName).Write(l) }

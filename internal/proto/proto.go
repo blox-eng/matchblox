@@ -82,6 +82,8 @@ type Hello struct {
 	// Client is what says hello to the service: ClientConsole, ClientPhone,
 	// or ClientCLI for a matchblox command. Empty: a command.
 	Client string `json:"client,omitempty"`
+	// Device is the paired phone's id, for a ClientPhone hello.
+	Device string `json:"device,omitempty"`
 	// Tmux is the service's tmux version, as tmux -V says it without
 	// "tmux ", or "none". "": an older service, which does not say.
 	Tmux string `json:"tmux,omitempty"`
@@ -90,7 +92,13 @@ type Hello struct {
 	Phone bool `json:"phone,omitempty"`
 }
 
-// The kinds of client in a hello. Only a console is a person at the keys.
+// QuestionChanged refuses an answer to a menu that is not the one the
+// owner saw: the console, Pocket and a notification all say it.
+const QuestionChanged = "The question changed. Open the match to see it."
+
+// The kinds of client in a hello. Only a console is a person at the keys;
+// a phone answers a question, or a menu with the ticket its notification
+// carried.
 const (
 	ClientConsole = "console"
 	ClientCLI     = "cli"
@@ -154,6 +162,11 @@ type Act struct {
 	PID int `json:"pid,omitempty"`
 	// Start is that agent's process start, which tells a reused pid apart.
 	Start uint64 `json:"start,omitempty"`
+	// Ticket is the one-use answer ticket a phone's choose: act carries.
+	Ticket string `json:"ticket,omitempty"`
+	// Phone is the paired device the act came from. The service sets it
+	// from the hello; it never comes over the wire.
+	Phone string `json:"-"`
 	// Console: the act came from a console, a person at the keys. The
 	// service sets it from the hello; it never comes over the wire.
 	Console bool `json:"-"`

@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,6 +150,72 @@ func TestPublishHandsTheDocToTheSender(t *testing.T) {
 	}
 	if st := s.State(); st.Push != "push: relay 503" {
 		t.Fatalf("state push %q", st.Push)
+	}
+}
+
+// A starts.v2.json that does not parse shows once, on its own line, and hides
+// no push failure; once it is moved away and a start saves, the line goes.
+func TestAStartsFileOffHidesNoPushFailure(t *testing.T) {
+	var mu sync.Mutex
+	down := true
+	r := &pushRelay{fail: func(push.Event) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if down {
+			return &push.RelayError{Code: http.StatusServiceUnavailable}
+		}
+		return nil
+	}}
+	dir := t.TempDir()
+	starts := filepath.Join(dir, "starts.v2.json")
+	if err := os.WriteFile(starts, []byte("{nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newTest(t, time.Hour)
+	c := &pushClock{t: time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)}
+	s.Now = c.now
+	n, err := push.OpenNumbers(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PushNumbers = n
+	s.Push = push.NewSender(r, pushPhones{islandPhone()}, n, dir, pushFP, c.now)
+	t.Cleanup(s.Push.Close)
+	var got state.Doc
+	rec := func(d state.Doc) { got = d }
+	machine := func() []string { return append([]string{got.Push}, got.Off...) }
+	const off = "starts: starts.v2.json does not parse. Move it away, and matchblox starts it empty."
+
+	s.publish(burns(40, c.now()), rec)
+	r.waitFor(t, 1)
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.HasPrefix(s.Push.Status(), "push: relay") && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.publish(burns(40, c.now()), rec)
+	if got.Push != "push: relay 503" {
+		t.Fatalf("push line %q, want the relay failure; Machine tab %q", got.Push, machine())
+	}
+	if strings.Count(strings.Join(machine(), "\n"), off) != 1 {
+		t.Fatalf("Machine tab %q: want the starts line once", machine())
+	}
+
+	if err := os.Remove(starts); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	down = false
+	mu.Unlock()
+	c.add(2 * time.Minute)
+	s.publish(burns(40, c.now()), rec)
+	r.waitFor(t, 2)
+	deadline = time.Now().Add(5 * time.Second)
+	for s.Push.StartsErr() != nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	s.publish(burns(40, c.now()), rec)
+	if slices.Contains(machine(), off) {
+		t.Fatalf("Machine tab %q: the starts line stayed after a good save", machine())
 	}
 }
 

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 // Store keeps the mode in stoker.json and every step in stoker.jsonl, so
@@ -51,15 +53,27 @@ type View struct {
 // Dir holds stoker.json and stoker.jsonl.
 func (s *Store) Dir() string { return s.dir }
 
-func (s *Store) modePath() string { return filepath.Join(s.dir, "stoker.json") }
+const modeName = "stoker.json"
+
 func (s *Store) logPath() string  { return filepath.Join(s.dir, "stoker.jsonl") }
 func (s *Store) runsPath() string { return filepath.Join(s.dir, "stoker-runs.jsonl") }
 
-// ReadMode reads stoker.json alone: cheap enough for every sample. A
-// missing file is the stoker that never ran.
+// versioned is a stoker file of format 2: format 1 had no head, and its
+// body is the same.
+func versioned(dir, name string) statefile.File {
+	return statefile.File{
+		Dir: dir, Name: name, Format: 2,
+		Steps: map[int]func([]byte) ([]byte, error){1: func(b []byte) ([]byte, error) { return b, nil }},
+	}
+}
+
+// ReadMode reads stoker.json alone, as it is: cheap enough for every
+// sample. It never migrates or writes, because the merge guard and setup
+// read it beside the service; a newer file's run that is on counts as on.
+// A missing file is the stoker that never ran.
 func ReadMode(dir string) (Mode, error) {
 	var m Mode
-	b, err := os.ReadFile(filepath.Join(dir, "stoker.json")) //nolint:gosec // our own state dir
+	b, err := os.ReadFile(filepath.Join(dir, modeName)) //nolint:gosec // our own state dir
 	if errors.Is(err, fs.ErrNotExist) {
 		return m, nil
 	}
@@ -72,21 +86,13 @@ func ReadMode(dir string) (Mode, error) {
 // maxLine bounds one line of stoker.jsonl; a longer line is not ours.
 const maxLine = 1 << 20
 
-// Open reads the files in dir. Missing files are an empty store. A
-// stoker.json that does not parse is moved aside, and a log line that does
-// not parse is skipped: a broken file never turns the stoker off.
+// Open reads the files in dir, migrating an older stoker.json. Missing
+// files are an empty store. A stoker.json that is newer or does not parse
+// stays as it is, and the stoker is off; a log line that does not parse is
+// skipped.
 func Open(dir string) (*Store, error) {
-	m, err := ReadMode(dir)
-	var syntax *json.SyntaxError
-	var typ *json.UnmarshalTypeError
-	switch {
-	case errors.As(err, &syntax), errors.As(err, &typ):
-		bad := filepath.Join(dir, "stoker.json.bad-"+time.Now().UTC().Format("20060102T150405"))
-		if err := os.Rename(filepath.Join(dir, "stoker.json"), bad); err != nil {
-			return nil, err
-		}
-		m = Mode{}
-	case err != nil:
+	var m Mode
+	if err := versioned(dir, modeName).Read(&m); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	s := &Store{dir: dir, mode: m}
@@ -188,32 +194,11 @@ func (s *Store) Runs() ([]Card, error) {
 }
 
 func (s *Store) set(m Mode) error {
-	b, err := json.Marshal(m)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.dir, ".stoker-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
+	if err := versioned(s.dir, modeName).Write(m); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.Rename(tmp.Name(), s.modePath()); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
 	s.mode = m
 	s.prune()
 	return nil

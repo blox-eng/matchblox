@@ -9,7 +9,7 @@
    ╿ ember-billing                  4m ✻│
      #4552 waits╭─ ssh ws-1 asks ──────────────────────────────────────────────────────╮
    ╿ kindle-web │                                                                      │
-     Do you want│   The authenticity of host 'ws-1' can't be established.              │
+     waits: appr│   The authenticity of host 'ws-1' can't be established.              │
    ╿ cinder-ci  │   ED25519 key fingerprint is                                         │
      I am moving│   SHA256:Hx1T4cGQ0bZp6Yd3lq9m0f8aJk2sWvR7uNcE5yXoLtI.                │
    ╿ wick-mobile│   +--[ED25519 256]--+                                                │

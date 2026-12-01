@@ -1068,8 +1068,8 @@ final class ConsoleConnection {
             await source.close()
         }
         defer { watch.cancel() }
+        // The target stays: a reconnect, Try again or Open again opens the same session, never the list.
         let opened = openSession != nil
-        openSession = nil
         let now = terminalSize
         if now != size {
             sink.yield(.resize(cols: now.cols, rows: now.rows))

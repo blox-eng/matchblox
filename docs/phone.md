@@ -220,7 +220,8 @@ terminal.`
   gets the same message, and the app shows the Address field: the address
   reaches another machine.
 - When you quit the console, the app says that the console ended. Tap
-  `Open again` to open it, or `Hosts` to go to the list.
+  `Open again` to open it, or `Hosts` to go to the list. `Open again`,
+  `Try again` and a reconnect open the session you tapped, not the list.
 - The console opens on the list. Tap a row to open its chat, and `◂` to
   come back. Tap an option of its question to mark it, and tap it again to
   send it. Long-press a row for its menu. See

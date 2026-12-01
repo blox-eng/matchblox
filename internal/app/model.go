@@ -338,7 +338,8 @@ type Model struct {
 	tallW       int // the width the tallest height was seen at
 	tallH       int // the tallest height seen at tallW: the screen's shape
 	snap        sample.Snapshot
-	push        string // the push sender's line for the Machine tab, or ""
+	push        string   // the push sender's line for the Machine tab, or ""
+	off         []string // the state files that are off, for the Machine tab
 	have        bool
 	at          time.Time     // the last stateMsg
 	gap         time.Duration // between the last two states on conn, 0: not known
@@ -1123,7 +1124,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.wrepos, m.wfrom = m.whereRepos(m.opt.Host), from
 		}
 		m.clones, m.refreshes = st.Clones, st.Refreshes
-		m.push = st.Push
+		m.push, m.off = st.Push, st.Off
 		var again, started tea.Cmd
 		if m.lost { // the clone acts' answers went with the connection
 			again = m.cloneAgain()

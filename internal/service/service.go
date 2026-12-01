@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -218,7 +219,7 @@ type Service struct {
 	// ([push] off, or a fixture).
 	Push *push.Sender
 	// PushOff is the Machine tab's push line while Push is nil because push
-	// could not start (`push: numbers: <why>`); "" when it is off by choice.
+	// could not start (`push: <why>`); "" when it is off by choice.
 	PushOff string
 	// Chains are the chains of this host, under mu. Nil: loaded from
 	// ChainsPath at first use.
@@ -274,6 +275,20 @@ type Service struct {
 	// (0: recoverListPause).
 	listPause time.Duration
 
+	// requests are the Requests this service wrote, by match bundle. The
+	// agent writes its record, so a switch carries a Request only from here.
+	requestsMu sync.Mutex
+	requests   map[string]string
+
+	// off are the stores that are off, by name: StoreOff's lines.
+	offMu sync.Mutex
+	off   map[string]string
+
+	// tickets are the phone's answer tickets, by id: memory only.
+	ticketMu sync.Mutex
+	tickets  map[string]ticket
+	ticketN  uint64
+
 	mu  sync.Mutex
 	cur state.Doc
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
@@ -296,6 +311,9 @@ type Service struct {
 	ways waysCache
 	// works are the work folders of the task records, filled by workLoop.
 	works workCache
+	// records are the task record checks published at each session's last
+	// rest, by session id: a /clear starts afresh.
+	records map[string]recordSeen
 	// fam are the stokers: the host, then one for each chain that has one.
 	fam stokerFamily
 	// sentAt is when a command or a compact last went to a pane, by pane:
@@ -745,8 +763,10 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.expireFocus(s.now())
 	s.cur.Push = s.PushOff
 	if s.Push != nil {
+		s.StoreOff("starts", s.Push.StartsErr())
 		s.cur.Push = s.Push.Status() // the last send's: this doc's goes after
 	}
+	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
 	s.joinedOut(joined)
@@ -955,6 +975,7 @@ func (s *Service) shipsLoop(ctx context.Context) {
 		sessions, git := append([]sample.Session(nil), s.cur.Sessions...), s.cur.Git
 		s.mu.Unlock()
 		r := s.Ships(ctx, sessions, git)
+		s.StoreOff("ships", r.Off)
 		s.mu.Lock()
 		s.cur.Ships = &r
 		s.setReasons()
@@ -1104,8 +1125,9 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	return st, true
 }
 
-// phoneOnlyPicks refuses every act of a phone but pick:.
-const phoneOnlyPicks = "a phone answers questions only; open the session for the rest"
+// phoneOnlyPicks refuses every act of a phone but pick:, and choose: with
+// the ticket its notification carried.
+const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
 // phoneStateFor is the next snapshot for a phone: only what its cards show.
 func (s *Service) phoneStateFor() (proto.PhoneState, bool) {
@@ -1256,7 +1278,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			a.FromKnown = true
 		}
 		if phone {
-			if !strings.HasPrefix(a.RecID, proto.PickPrefix) {
+			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
+			if !ticketed && !strings.HasPrefix(a.RecID, proto.PickPrefix) {
 				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
 				continue
 			}
@@ -1284,10 +1307,42 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			// A console in a pane the stoker drove, or in the stoker's own,
 			// is an agent that says it is one.
 			a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
-			a.FromPlaced = a.FromPlaced || a.Console
+			a.Phone = s.phoneOf(h, pid, a)
+			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""
 			res := s.act(actCtx, a)
 			res.ActID = id
 			_ = c.Send(proto.KindResult, id, res)
 		}(env.ID)
 	}
+}
+
+// StoreOff names a store that is off on the doc: its feature stays off, and
+// the service runs on. A nil err clears the name.
+func (s *Service) StoreOff(name string, err error) {
+	s.offMu.Lock()
+	defer s.offMu.Unlock()
+	if err == nil {
+		delete(s.off, name)
+		return
+	}
+	if s.off == nil {
+		s.off = map[string]string{}
+	}
+	s.off[name] = name + ": " + err.Error()
+}
+
+func (s *Service) storeIsOff(name string) bool {
+	s.offMu.Lock()
+	defer s.offMu.Unlock()
+	_, ok := s.off[name]
+	return ok
+}
+
+func (s *Service) offLines() []string {
+	s.offMu.Lock()
+	defer s.offMu.Unlock()
+	if len(s.off) == 0 {
+		return nil
+	}
+	return slices.Sorted(maps.Values(s.off))
 }

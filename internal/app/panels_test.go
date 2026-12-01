@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,5 +43,33 @@ func TestTheMachineTabShowsAPushFailureOnce(t *testing.T) {
 	m.setTab(tabMachine)
 	if out := screen(m); strings.Contains(out, "push:") {
 		t.Fatalf("a push line without a failure:\n%s", out)
+	}
+}
+
+// A state file that is off shows on the Machine tab, under the push line.
+func TestAnOffStoreShowsOnMachine(t *testing.T) {
+	const line = "chains: chains.json does not parse. Move it away, and matchblox starts it empty."
+	st := fixtureState()
+	st.Push = "push: relay 503"
+	st.Off = []string{line}
+	m, _ := loadedWith(t, 200, st)
+	m.setTab(tabMachine)
+	if n := strings.Count(screen(m), line); n != 1 {
+		t.Fatalf("the off line shows %d times:\n%s", n, screen(m))
+	}
+	lines := m.machine(200)
+	if p := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(ansi.Strip(l), "push: relay 503") }); p < 0 ||
+		p+1 >= len(lines) || strings.TrimSpace(ansi.Strip(lines[p+1])) != line {
+		t.Fatalf("want the off line under the push line:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+// `matchblox status --text` names a state file that is off in the console's words.
+func TestStatusTextNamesAnOffStore(t *testing.T) {
+	const line = "chains: chains.json does not parse. Move it away, and matchblox starts it empty."
+	st := fixtureState()
+	st.Off = []string{line}
+	if out := Summary(st.Doc); !strings.Contains(out, "\n"+line+"\n") {
+		t.Fatalf("no %q in\n%s", line, out)
 	}
 }
