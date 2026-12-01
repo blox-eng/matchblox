@@ -89,11 +89,15 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))
 	}
 	marks, passed, last := k.marks(in.Remote.URL, in.Ref, remoteHolds(git, in.Remote, in.Held))
-	rewrites := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha) ||
-		last != "" && last != sha && !ancestor(last, sha)
-	// An ok settles a rewrite only when given over the remote head it replaces.
+	rewritesRemote := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha)
+	rewritesLast := last != "" && last != sha && !ancestor(last, sha)
+	rewrites := rewritesRemote || rewritesLast
+	// An ok settles a rewrite only where it was given: the remote, the ref
+	// and the remote head it replaces, which is also the last pass.
 	a, approved := k.Approvals[sha]
-	if approved && (!rewrites || a.Over == in.RemoteSHA) || in.RemoteSHA == sha && passed[sha] {
+	settles := a.Over.SHA != "" && a.Over == OverHead{URL: in.Remote.URL, Ref: in.Ref, SHA: in.RemoteSHA} &&
+		(!rewritesLast || last == in.RemoteSHA)
+	if approved && (!rewrites || settles) || in.RemoteSHA == sha && passed[sha] {
 		return Judgment{Done: true}, nil
 	}
 	defaultSHA := in.Remote.DefaultSHA()

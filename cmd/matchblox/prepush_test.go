@@ -134,9 +134,14 @@ func (w *hookWorld) hook(dir, name, body string) {
 	}
 }
 
-// approve is the owner's ok of head, given over what the remote had of
-// the branch then ("" none).
+// approve is the owner's ok of head, given over what origin had of the
+// branch then ("" none).
 func (w *hookWorld) approve(dir, branch, head, over string) {
+	w.t.Helper()
+	w.approveOver(dir, branch, head, review.OverHead{URL: w.remote, Ref: "refs/heads/" + branch, SHA: over})
+}
+
+func (w *hookWorld) approveOver(dir, branch, head string, over review.OverHead) {
 	w.t.Helper()
 	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
@@ -713,42 +718,6 @@ func TestHoldApprovedFastForwardGoes(t *testing.T) {
 	}
 }
 
-// The owner's ok, given over the remote head it replaces, lets a reviewed
-// force push go; an ok given over another remote head does not.
-func TestHoldApprovedRewriteOverWhatItReplaces(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		over func(before string) string
-		goes bool
-	}{
-		{"over the replaced head", func(before string) string { return before }, true},
-		{"over another head", func(string) string { return strings.Repeat("b", 40) }, false},
-		{"over nothing", func(string) string { return "" }, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			w := newHookWorld(t)
-			w.commit(w.repo, "docs/a.md")
-			if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
-				t.Fatalf("a docs change waits: %v\n%s", err, out)
-			}
-			before := w.remoteHas("feat")
-			w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
-			head := w.commit(w.repo, "docs/b.md")
-			w.approve(w.repo, "feat", head, c.over(before))
-			out, err := w.try(w.match(), w.repo, "push", "--force", "origin", "feat")
-			if c.goes {
-				if err != nil || w.remoteHas("feat") != head {
-					t.Fatalf("a rewrite approved over %s waits: %v\n%s", before[:7], err, out)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(out, "why: history · head "+head[:7]) || w.remoteHas("feat") != before {
-				t.Fatalf("a rewrite approved over another head went: %v\n%s", err, out)
-			}
-		})
-	}
-}
-
 // Hostile: the hold lets P go, the remote refuses it. A later push that
 // leaves P out is no rewrite: the remote never had P.
 func TestHoldRefusedPushLeavesNoMark(t *testing.T) {
@@ -768,5 +737,76 @@ func TestHoldRefusedPushLeavesNoMark(t *testing.T) {
 	}
 	if w.remoteHas("feat") != q {
 		t.Fatal("origin does not have Q")
+	}
+}
+
+// The owner's ok, given over the remote head a force push replaces, lets
+// it go to that remote and ref only.
+func TestHoldApprovedRewriteOverWhatItReplaces(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		over func(w *hookWorld, before string) review.OverHead
+		to   string // the remote pushed to
+		goes bool
+	}{
+		{"over the replaced head", func(w *hookWorld, before string) review.OverHead {
+			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat", SHA: before}
+		}, "origin", true},
+		{"over another head", func(w *hookWorld, _ string) review.OverHead {
+			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat", SHA: strings.Repeat("b", 40)}
+		}, "origin", false},
+		{"over nothing", func(w *hookWorld, _ string) review.OverHead {
+			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat"}
+		}, "origin", false},
+		{"given for origin, pushed to upstream", func(w *hookWorld, before string) review.OverHead {
+			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat", SHA: before}
+		}, "upstream", false},
+		{"given for origin's main", func(w *hookWorld, before string) review.OverHead {
+			return review.OverHead{URL: w.remote, Ref: "refs/heads/main", SHA: before}
+		}, "origin", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHookWorld(t)
+			w.commit(w.repo, "docs/a.md")
+			if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+				t.Fatalf("a docs change waits: %v\n%s", err, out)
+			}
+			before := w.remoteHas("feat")
+			upstream := filepath.Join(filepath.Dir(w.repo), "upstream", "remote.git")
+			w.git(w.env, filepath.Dir(w.repo), "clone", "-q", "--bare", w.remote, upstream)
+			w.git(w.env, w.repo, "remote", "add", "upstream", upstream)
+			w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
+			head := w.commit(w.repo, "docs/b.md")
+			w.approveOver(w.repo, "feat", head, c.over(w, before))
+			out, err := w.try(w.match(), w.repo, "push", "--force", c.to, "feat")
+			if c.goes {
+				if err != nil || w.remoteHas("feat") != head {
+					t.Fatalf("a rewrite approved over %s waits: %v\n%s", before[:7], err, out)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(out, "why: history · head "+head[:7]) {
+				t.Fatalf("a rewrite went on an ok given elsewhere: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+// Hostile: the hold let A go to feat; feat is deleted on the remote, which
+// keeps A on another branch. An ok given over no remote head does not let
+// a feat that leaves A out go.
+func TestHoldOkOverNothingIsNoRewriteOk(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change waits: %v\n%s", err, out)
+	}
+	w.git(w.env, w.repo, "push", "-q", "origin", "feat:keep", ":feat")
+	w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
+	head := w.commit(w.repo, "docs/b.md")
+	w.approve(w.repo, "feat", head, "")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "why: history · head "+head[:7]) {
+		t.Fatalf("a rewrite went on an ok over nothing: %v\n%s", err, out)
 	}
 }

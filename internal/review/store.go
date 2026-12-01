@@ -68,7 +68,7 @@ const maxPasses = 100
 
 type approval struct {
 	From string    `json:"from"`
-	Over string    `json:"over,omitempty"` // the remote head it replaces
+	Over OverHead  `json:"over,omitzero"` // the remote head it replaces
 	At   time.Time `json:"at"`
 }
 
@@ -170,10 +170,18 @@ func (s *Store) Sent(head string) error {
 	})
 }
 
+// OverHead is the head a ref had on the remote at URL when the owner
+// gave an ok: SHA "" when it had none.
+type OverHead struct {
+	URL string `json:"url,omitempty"`
+	Ref string `json:"ref,omitempty"`
+	SHA string `json:"sha,omitempty"`
+}
+
 // Approve says head is ok to push. from is "desk" or "pocket"; over is the
-// remote head the owner was shown it replaces, "" none. Approving the same
-// head over the same remote head again changes nothing.
-func (s *Store) Approve(head, from, over string) error {
+// remote head the owner was shown it replaces. Approving the same head
+// over the same remote head again changes nothing.
+func (s *Store) Approve(head, from string, over OverHead) error {
 	if from != "desk" && from != "pocket" {
 		return fmt.Errorf("review: an approval comes from desk or pocket, not %q", from)
 	}

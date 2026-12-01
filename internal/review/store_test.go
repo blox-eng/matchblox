@@ -22,7 +22,7 @@ func comment(head, file string, line int, text string) Comment {
 
 func TestApprovalBindsOneHead(t *testing.T) {
 	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
-	if err := s.Approve("3f9a2c1", "desk", ""); err != nil {
+	if err := s.Approve("3f9a2c1", "desk", OverHead{}); err != nil {
 		t.Fatal(err)
 	}
 	if !s.Approved("3f9a2c1") {
@@ -35,7 +35,7 @@ func TestApprovalBindsOneHead(t *testing.T) {
 
 func TestApprovalNamesItsSource(t *testing.T) {
 	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
-	if err := s.Approve("3f9a2c1", "phone", ""); err == nil {
+	if err := s.Approve("3f9a2c1", "phone", OverHead{}); err == nil {
 		t.Fatal("Approve from an unknown source: no error")
 	}
 }
@@ -117,7 +117,7 @@ func TestTwoApprovalsAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs[i] = a.s.Approve("3f9a2c1", a.from, "")
+			errs[i] = a.s.Approve("3f9a2c1", a.from, OverHead{})
 		}()
 	}
 	wg.Wait()
@@ -156,7 +156,7 @@ func TestDiscardNeedsYes(t *testing.T) {
 func TestHistoryIsPerRepo(t *testing.T) {
 	root := t.TempDir()
 	shop := openStore(t, root, "acme/shop", "ux-pass")
-	if err := shop.Approve("3f9a2c1", "desk", ""); err != nil {
+	if err := shop.Approve("3f9a2c1", "desk", OverHead{}); err != nil {
 		t.Fatal(err)
 	}
 	web := openStore(t, root, "acme/web", "ux-pass")
