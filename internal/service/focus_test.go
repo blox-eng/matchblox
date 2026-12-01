@@ -59,6 +59,26 @@ func TestTheFocusActNamesTheSession(t *testing.T) {
 	}
 }
 
+// A buzz names its session by its island number, which numbers.json keeps
+// past 9 (the ⌥N of a card stops there): a tap on the buzz of the twelfth
+// session opens that session, not the list (#572).
+func TestTheFocusOfANumberPastNineNamesItsSession(t *testing.T) {
+	s, n, _ := focusService(t)
+	for i := range 11 {
+		n.Session("old-" + strconv.Itoa(i))
+	}
+	num := n.Session("sess-a")
+	if num <= 9 {
+		t.Fatalf("number = %d, want one past 9", num)
+	}
+	if res := s.act(context.Background(), proto.Act{RecID: FocusAct(strconv.Itoa(num))}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if f := focusOf(s); f == nil || f.Gone || f.SessionID != "sess-a" || f.Pane != "%1" {
+		t.Fatalf("focus = %+v", f)
+	}
+}
+
 // A number of a session that ended, or one never given, is gone.
 func TestTheFocusOfAnEndedSessionIsGone(t *testing.T) {
 	s, n, now := focusService(t)
