@@ -51,15 +51,19 @@ final class ReconnectDelayTests: XCTestCase {
         XCTAssertEqual(Opening.answerWait, .seconds(15))
     }
 
-    /// Pocket tries once on its own, then leaves it to the button: a console that never
-    /// answers (a tmux before 3.3 passes no signal) is not reopened forever. An answer resets it.
-    func testPocketTriesOnceOnItsOwnUntilAnAnswer() {
+    /// Pocket keeps trying on its own for 2 minutes from the first silence, then leaves it to
+    /// the button: a console that never answers is not reopened forever. An answer resets it.
+    func testPocketTriesOnItsOwnForTwoMinutesUntilAnAnswer() {
         var tries = NoAnswer()
-        XCTAssertEqual(tries.count, 10)
-        tries.retried()
-        XCTAssertNil(tries.count)
+        let first = ContinuousClock.now
+        XCTAssertEqual(tries.count(at: first), 10)
+        XCTAssertEqual(tries.count(at: first + .seconds(25)), 10)
+        XCTAssertEqual(tries.count(at: first + .seconds(119)), 10)
+        XCTAssertNil(tries.count(at: first + .seconds(120)))
+        XCTAssertNil(tries.count(at: first + .seconds(500)))
         tries.answered()
-        XCTAssertEqual(tries.count, 10)
+        XCTAssertEqual(tries.count(at: first + .seconds(600)), 10)
+        XCTAssertEqual(Opening.retryFor, .seconds(120))
     }
 
     func testEndedMessage() {

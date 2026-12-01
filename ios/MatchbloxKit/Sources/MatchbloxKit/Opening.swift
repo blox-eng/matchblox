@@ -90,6 +90,8 @@ public enum Opening {
     public static let answerWait = Duration.seconds(15)
     /// The seconds Pocket counts down to its own try after no answer.
     public static let retryCount = 10
+    /// How long Pocket keeps trying on its own after the first silence.
+    public static let retryFor = Duration.seconds(120)
 
     /// The line for a console that does not answer: the seconds to Pocket's own try, or, once
     /// that try is spent, the button alone.

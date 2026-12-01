@@ -840,17 +840,16 @@ final class ConsoleConnection {
         start()
     }
 
-    /// Counts down to Pocket's own try, once until matchblox answers again; each second the
-    /// line says what is left.
+    /// Counts down to Pocket's next own try, for `Opening.retryFor` from the first silence;
+    /// each second the line says what is left.
     private func countDown() {
-        retryIn = tries.count
+        retryIn = tries.count(at: .now)
         guard retryIn != nil else { return }
         countdown = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled, let left = self.retryIn else { return }
                 if left <= 1 {
-                    self.tries.retried()
                     self.retry()
                     return
                 }
