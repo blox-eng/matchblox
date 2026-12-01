@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/setup"
+	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // reviewsEvery is how often the scan looks at each match's checkout. A
@@ -648,7 +650,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	phone := a.Phone != ""
 	dirOf := func(dir string) string {
 		if phone {
-			return proto.PhoneToken(filepath.Clean(dir))
+			return s.phoneToken(filepath.Clean(dir))
 		}
 		return filepath.Clean(dir)
 	}
@@ -707,7 +709,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		body := proto.ReviewComments{Unsent: store.Unsent(head), Older: store.Older(head)}
 		if to, err := s.reviewFor(ctx, git, x, store, branch); err == nil {
 			if phone {
-				to = phoneFor(to)
+				to = s.phoneFor(to)
 			}
 			body.For = &to
 		}
@@ -737,7 +739,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	}
 	seen := to
 	if phone {
-		seen = phoneFor(to)
+		seen = s.phoneFor(to)
 	}
 	if in.ReviewFor != seen {
 		return changed
@@ -753,10 +755,62 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 }
 
 // phoneFor is to as a phone sees it: the remote's url, which can hold a
-// token or a path, by its PhoneToken.
-func phoneFor(to proto.ReviewFor) proto.ReviewFor {
-	to.URL = proto.PhoneToken(to.URL)
+// token or a path, by its phone token.
+func (s *Service) phoneFor(to proto.ReviewFor) proto.ReviewFor {
+	to.URL = s.phoneToken(to.URL)
 	return to
+}
+
+// phoneKeyFile holds the host's phone token secret, in the matchblox state.
+const phoneKeyFile = "phone-token.key"
+
+// phoneToken is v's proto.PhoneToken under the host's secret: 32 random
+// bytes made once and kept owner-only. A host that cannot keep it uses a
+// secret of this run: the phone reads the review again after a restart.
+func (s *Service) phoneToken(v string) string {
+	s.phoneKeyOnce.Do(func() {
+		path := s.StatePath
+		if path == "" {
+			path = state.Path()
+		}
+		key, err := phoneKey(filepath.Join(filepath.Dir(path), phoneKeyFile))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "matchblox: phone token key:", err)
+			key = make([]byte, 32)
+			_, _ = rand.Read(key)
+		}
+		s.phoneKey = key
+	})
+	return proto.PhoneToken(s.phoneKey, v)
+}
+
+// phoneKey reads the 32-byte secret at path, or makes it there, 0600.
+func phoneKey(path string) ([]byte, error) {
+	if key, err := os.ReadFile(path); err == nil && len(key) == 32 {
+		return key, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		if key, err := os.ReadFile(path); err == nil && len(key) == 32 {
+			return key, nil // another run made it first
+		}
+		return nil, fmt.Errorf("%s is not a key: remove it and matchblox makes a new one", path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := f.Write(key); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return key, f.Close()
 }
 
 // reviewReadMaxLines bounds a file a review: read sends whole; a longer

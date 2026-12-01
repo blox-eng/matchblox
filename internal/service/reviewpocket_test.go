@@ -263,7 +263,7 @@ func TestARevokedPhoneReadsNoReview(t *testing.T) {
 	if res := read(); res.Err == "" || len(res.Body) != 0 {
 		t.Fatalf("a revoked phone read a review: %+v", res)
 	}
-	raw, _ := json.Marshal(proto.ReviewAct{Head: head, Dir: proto.PhoneToken(w.repo), Comment: reviewComment("a.go", 1, "x")})
+	raw, _ := json.Marshal(proto.ReviewAct{Head: head, Dir: w.s.phoneToken(w.repo), Comment: reviewComment("a.go", 1, "x")})
 	go func() {
 		_ = c.Send(proto.KindAct, "y", proto.Act{RecID: proto.ReviewCommentPrefix + "%0", Text: string(raw)})
 	}()

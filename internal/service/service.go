@@ -101,6 +101,9 @@ type Service struct {
 	// Home is the builder's home directory, where the accounts live. Empty:
 	// os.UserHomeDir().
 	Home string
+	// phoneKey keys the phone tokens of this host; phoneToken makes it once.
+	phoneKey     []byte
+	phoneKeyOnce sync.Once
 	// GOOS is the system the codex socket check is for. Empty: runtime.GOOS.
 	GOOS string
 	// Setup is the machine the doors are for. Nil: no doors (fixtures).

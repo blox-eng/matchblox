@@ -1,6 +1,7 @@
 package proto
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -101,10 +102,12 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 }
 
 // PhoneToken stands for a folder or a remote's url on the phone: the
-// phone names it back, and the host compares the token of its own.
-func PhoneToken(s string) string {
-	sum := sha256.Sum256([]byte("matchblox-phone-token\x00" + s))
-	return "t:" + hex.EncodeToString(sum[:12])
+// phone names it back, and the host compares the token of its own. key is
+// the host's own secret, so a guessed path or url cannot be checked.
+func PhoneToken(key []byte, s string) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(s))
+	return "t:" + hex.EncodeToString(mac.Sum(nil)[:12])
 }
 
 // PhoneSession is one session as a card or a line of Other sessions.
