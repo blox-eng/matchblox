@@ -702,3 +702,42 @@ func TestAnOkWithNothingToGoOverSaysFetchFirst(t *testing.T) {
 		t.Fatal("an ok over nothing known was kept or told")
 	}
 }
+
+// Someone else pushed R2 on top of the agent's last push P; the agent
+// fetches, amends P and force-pushes over R2 after y, given over R2. The
+// ok settles that push: P, the last pass, is under what it replaces.
+func TestAnOkHoldsWhenOthersPushedOnTop(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	p := w.commit("a.go")
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(p)); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatal("the first push waits after y")
+	}
+	other := filepath.Join(filepath.Dir(w.repo), "teammate")
+	w.git(filepath.Dir(w.repo), "clone", "-q", "--branch", "feat", w.remote, other)
+	if err := os.WriteFile(filepath.Join(other, "b.go"), []byte("b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.git(other, "add", "-A")
+	w.git(other, "commit", "-q", "-m", "on top")
+	w.git(other, "push", "-q", "origin", "feat")
+	r2 := w.git(other, "rev-parse", "HEAD")
+	w.git(w.repo, "fetch", "-q", "origin")
+	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := w.git(w.repo, "rev-parse", "HEAD")
+	ok := w.okAt(amended)
+	if ok.Over != r2 {
+		t.Fatalf("the ok goes over %q, want %s", ok.Over, r2[:7])
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatal("the force push over what the owner saw waits after y")
+	}
+	if got := w.git(w.remote, "rev-parse", "refs/heads/feat"); got != amended {
+		t.Fatalf("origin has %s, want %s", got[:7], amended[:7])
+	}
+}

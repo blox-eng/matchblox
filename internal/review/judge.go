@@ -99,9 +99,10 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	rewritesLast := last != "" && last != sha && !ancestor(last, sha)
 	rewrites := rewritesRemote || rewritesLast
 	// An ok settles a rewrite only where it was given: the remote, the ref
-	// and the remote head it replaces, which is also the last pass.
+	// and the remote head it replaces, which is the last pass or others'
+	// work on top of it.
 	a, approved := k.Approvals[sha]
-	settles := a.For.Over != "" && a.For.Over == in.RemoteSHA && (!rewritesLast || last == in.RemoteSHA)
+	settles := a.For.Over != "" && a.For.Over == in.RemoteSHA && (!rewritesLast || last == in.RemoteSHA || ancestor(last, in.RemoteSHA))
 	if approved && (!rewrites || settles) || in.RemoteSHA == sha && passed[sha] {
 		return Judgment{Done: true}, nil
 	}
