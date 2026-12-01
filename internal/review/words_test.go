@@ -1,7 +1,9 @@
 package review
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +52,25 @@ func TestMarksPairInOrder(t *testing.T) {
 		if got := marked(l); !reflect.DeepEqual(got, want[i]) {
 			t.Errorf("line %d %q marks %q, want %q", i, l.Text, got, want[i])
 		}
+	}
+}
+
+func TestMarkSkipsHugePairs(t *testing.T) {
+	var old, new strings.Builder
+	for i := range 10_000 {
+		fmt.Fprintf(&old, "w%d ", i)
+		if i%100 == 0 {
+			fmt.Fprintf(&new, "x%d ", i)
+		} else {
+			fmt.Fprintf(&new, "w%d ", i)
+		}
+	}
+	h := testHunk(del("a := 1"), del(old.String()), add("a := 2"), add(new.String()))
+	Mark(h)
+	if h.Lines[1].Marks != nil || h.Lines[3].Marks != nil {
+		t.Errorf("huge pair marks %d and %d spans, want none", len(h.Lines[1].Marks), len(h.Lines[3].Marks))
+	}
+	if got, want := marked(h.Lines[0]), []string{"1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("normal pair marks %q, want %q", got, want)
 	}
 }

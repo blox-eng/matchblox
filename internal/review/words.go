@@ -5,6 +5,9 @@ import "unicode"
 // minShared is the part of a line's words that must stay for its changes to be marked.
 const minShared = 0.4
 
+// maxCells caps a pair's LCS table, which grows as the product of the token counts.
+const maxCells = 250_000
+
 type token struct {
 	from, to int
 	space    bool
@@ -35,6 +38,9 @@ func Mark(h *Hunk) {
 
 func markPair(old, new *Line) {
 	a, b := tokens(old.Text), tokens(new.Text)
+	if len(a)*len(b) > maxCells {
+		return
+	}
 	keptA, keptB, shared := common(old.Text, new.Text, a, b)
 	if float64(shared) < minShared*float64(max(words(a), words(b))) {
 		return
