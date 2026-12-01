@@ -48,7 +48,11 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 	if !gate {
 		return 0
 	}
-	if why := holdPush(ctx, in, getenv("MATCHBLOX_REVIEWS")); why != "" {
+	var remoteName, remoteURL string
+	if len(args) >= 2 {
+		remoteName, remoteURL = args[0], args[1]
+	}
+	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), remoteName, remoteURL); why != "" {
 		fmt.Fprintln(stderr, why)
 		return 1
 	}
@@ -139,27 +143,36 @@ func withoutOwnHooksPair(env []string) []string {
 	return out
 }
 
-// holdPush is why a match's push waits, "" when it goes. refs is git's
-// pre-push stdin: one line per ref, local ref and sha, remote ref and sha.
-func holdPush(ctx context.Context, refs []byte, reviews string) string {
+// holdPush is why a match's push to the remote called name at url waits,
+// "" when it goes. refs is git's pre-push stdin: one line per ref, local
+// ref and sha, remote ref and sha. What the remote has comes from the
+// remote itself, never from refs the agent can move in this clone.
+func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, name, url string) string {
 	if !filepath.IsAbs(reviews) {
 		return "push waits: MATCHBLOX_REVIEWS names no reviews folder"
 	}
-	run := gitscan.Git
 	dir := "."
 	if top, err := run(ctx, dir, "rev-parse", "--show-toplevel"); err == nil {
 		dir = strings.TrimSpace(string(top))
 	}
+	remote, err := askRemote(ctx, run, dir, name, url)
+	if err != nil {
+		return remote.unseen()
+	}
 	cfg, _ := config.Load(config.Path()) // a broken config: the default gate
-	repo := review.RepoKey(ctx, run, dir)
-	stop := cfg.Review.StopFor(repo)
+	h := hold{
+		run: run, dir: dir, reviews: reviews, remote: remote,
+		repo:     review.RepoKey(ctx, run, dir),
+		surfaces: cfg.Review.SurfacesOrDefault(),
+	}
+	h.stop = cfg.Review.StopFor(h.repo)
 	sc := bufio.NewScanner(bytes.NewReader(refs))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		if len(f) != 4 {
 			continue
 		}
-		local, remoteRef, remote := f[1], f[2], f[3]
+		local, remoteRef, remoteSHA := f[1], f[2], f[3]
 		if local == zeroSHA {
 			continue // a delete sends no change
 		}
@@ -168,44 +181,121 @@ func holdPush(ctx context.Context, refs []byte, reviews string) string {
 			if !strings.HasPrefix(remoteRef, "refs/tags/") {
 				return "push waits: matchblox reviews branches and tags only · " + remoteRef
 			}
-			branch = tagStore(ctx, run, dir)
+			branch = tagStore(ctx, run, dir, remote.defaultBranch)
 		}
-		if why := holdRef(ctx, run, dir, reviews, repo, branch, local, remoteRef, remote, stop, cfg.Review.SurfacesOrDefault()); why != "" {
+		if why := h.ref(ctx, branch, local, remoteRef, remoteSHA); why != "" {
 			return why
 		}
 	}
 	return ""
 }
 
+// remoteView is what the pushed remote says it has: the branch its HEAD
+// names, that branch's commit, and the commit of every branch.
+type remoteView struct {
+	name, url                 string
+	defaultBranch, defaultSHA string
+	shas                      []string
+}
+
+func (v remoteView) unseen() string {
+	return "push waits: the review cannot see what " + v.name + " has: fetch it"
+}
+
+// askRemote asks the remote at url, once, for its HEAD and branches.
+func askRemote(ctx context.Context, run gitscan.Runner, dir, name, url string) (remoteView, error) {
+	v := remoteView{name: name, url: url}
+	if v.name == "" {
+		v.name = "the remote"
+	}
+	if url == "" {
+		return v, errors.New("no remote url")
+	}
+	out, err := run(ctx, dir, "ls-remote", "--symref", "--", url, "HEAD", "refs/heads/*")
+	if err != nil {
+		return v, err
+	}
+	bySHA := map[string]string{}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		left, ref, ok := strings.Cut(line, "\t")
+		if !ok {
+			continue
+		}
+		if target, isSym := strings.CutPrefix(left, "ref: "); isSym {
+			if ref == "HEAD" {
+				v.defaultBranch, _ = strings.CutPrefix(target, "refs/heads/")
+			}
+			continue
+		}
+		if !isSHA(left) {
+			return v, fmt.Errorf("ls-remote answered %q", line)
+		}
+		bySHA[ref] = left
+		if !slices.Contains(v.shas, left) {
+			v.shas = append(v.shas, left)
+		}
+	}
+	if v.defaultBranch != "" {
+		v.defaultSHA = bySHA["refs/heads/"+v.defaultBranch]
+	}
+	return v, nil
+}
+
+func isSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
 // tagStore is the review a tag push is read in: the branch checked out,
 // else the remote's default branch.
-func tagStore(ctx context.Context, run gitscan.Runner, dir string) string {
+func tagStore(ctx context.Context, run gitscan.Runner, dir, remoteDefault string) string {
 	if out, err := run(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
 		if b := strings.TrimSpace(string(out)); b != "" {
 			return b
 		}
 	}
-	return review.DefaultBranch(ctx, run, dir)
+	return remoteDefault
 }
 
-// holdRef decides one pre-push line: local goes to remoteRef, which origin
-// has at remote. branch names the review it is read in.
-func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch, local, remoteRef, remote, stop string, surfaces map[string][]string) string {
+// hold is what every line of one push is decided with.
+type hold struct {
+	run                      gitscan.Runner
+	dir, reviews, repo, stop string
+	surfaces                 map[string][]string
+	remote                   remoteView
+}
+
+func (h hold) git(ctx context.Context, args ...string) (string, error) {
+	out, err := h.run(ctx, h.dir, args...)
+	return string(out), err
+}
+
+func (h hold) has(ctx context.Context, sha string) bool {
+	_, err := h.git(ctx, "cat-file", "-e", "--end-of-options", sha+"^{commit}")
+	return err == nil
+}
+
+// ref decides one pre-push line: local goes to remoteRef, which the remote
+// has at remoteSHA. branch names the review it is read in.
+func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA string) string {
 	cannot := func(err error) string {
 		return fmt.Sprintf("push waits: the review cannot read %s for %s: %v · head %s", branch, remoteRef, err, local[:7])
 	}
 	if branch == "" {
 		return cannot(errors.New("no branch to read it in"))
 	}
-	store, err := review.Open(reviews, repo, branch)
+	store, err := review.Open(h.reviews, h.repo, branch)
 	if err != nil {
 		return cannot(err)
 	}
-	git := func(args ...string) (string, error) {
-		out, err := run(ctx, dir, args...)
-		return string(out), err
-	}
-	head, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", local+"^{commit}")
+	head, err := h.git(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", local+"^{commit}")
 	if err != nil {
 		return cannot(errors.New("it sends no commit"))
 	}
@@ -213,26 +303,44 @@ func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch
 	if store.Approved(local) {
 		return ""
 	}
-	base, err := pushBase(ctx, run, dir, git, remote, local)
+	var base string
+	if remoteSHA != zeroSHA {
+		if !h.has(ctx, remoteSHA) {
+			return cannot(fmt.Errorf("%s's %s is not in this clone: fetch it", h.remote.name, remoteSHA[:7]))
+		}
+		base = remoteSHA
+	} else {
+		if h.remote.defaultSHA == "" {
+			return cannot(fmt.Errorf("%s has no default branch to measure it from", h.remote.name))
+		}
+		if !h.has(ctx, h.remote.defaultSHA) {
+			_, _ = h.git(ctx, "fetch", "--no-tags", "--quiet", "--", h.remote.url, "refs/heads/"+h.remote.defaultBranch)
+			if !h.has(ctx, h.remote.defaultSHA) {
+				return h.remote.unseen()
+			}
+		}
+		out, err := h.git(ctx, "merge-base", "--end-of-options", local, h.remote.defaultSHA)
+		if err != nil {
+			return cannot(fmt.Errorf("it shares no history with %s's %s", h.remote.name, h.remote.defaultBranch))
+		}
+		base = strings.TrimSpace(out)
+	}
+	r, err := review.LoadAt(ctx, h.run, h.dir, base, local)
 	if err != nil {
 		return cannot(err)
 	}
-	r, err := review.LoadAt(ctx, run, dir, base, local)
-	if err != nil {
-		return cannot(err)
-	}
-	if remote == zeroSHA {
-		if r.Commits, err = newCommits(git, local); err != nil {
+	if remoteSHA == zeroSHA {
+		if r.Commits, err = h.newCommits(ctx, local); err != nil {
 			return cannot(err)
 		}
 	}
-	r.Repo, r.Branch = repo, branch
+	r.Repo, r.Branch = h.repo, branch
 	history, herr := store.ReadHistory()
-	facts := review.FactsFor(ctx, run, dir, r, history)
+	facts := review.FactsFor(ctx, h.run, h.dir, r, history)
 	facts.NoHistory = herr != nil
-	facts.Rewrites = remote != zeroSHA && !ancestor(ctx, run, dir, remote, local)
-	facts.ToDefault = remoteRef == "refs/heads/"+review.DefaultBranch(ctx, run, dir)
-	v := review.Decide(stop, r, facts, surfaces)
+	facts.Rewrites = remoteSHA != zeroSHA && !ancestor(ctx, h.run, h.dir, remoteSHA, local)
+	facts.ToDefault = h.remote.defaultBranch == "" || remoteRef == "refs/heads/"+h.remote.defaultBranch
+	v := review.Decide(h.stop, r, facts, h.surfaces)
 	if !v.Waits {
 		return ""
 	}
@@ -243,28 +351,11 @@ func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch
 	return "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:7]
 }
 
-// pushBase is the commit a push is measured from: what origin has, never a
-// local branch the agent can move. An update is measured from the ref's
-// commit on origin; a new ref from where it leaves origin's default branch.
-func pushBase(ctx context.Context, run gitscan.Runner, dir string, git func(args ...string) (string, error), remote, local string) (string, error) {
-	if remote != zeroSHA {
-		out, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", remote+"^{commit}")
-		if err != nil {
-			return "", fmt.Errorf("origin's %s is not in this clone: fetch it", remote[:7])
-		}
-		return strings.TrimSpace(out), nil
-	}
-	tracking := "refs/remotes/origin/" + review.DefaultBranch(ctx, run, dir)
-	out, err := git("merge-base", "--end-of-options", local, tracking)
-	if err != nil {
-		return "", fmt.Errorf("nothing from origin to measure it from: fetch %s", strings.TrimPrefix(tracking, "refs/remotes/"))
-	}
-	return strings.TrimSpace(out), nil
-}
-
-// newCommits are the commits of local that origin has on no ref.
-func newCommits(git func(args ...string) (string, error), local string) ([]review.Commit, error) {
-	out, err := git("log", "--reverse", "--format=%h%x00%s", "--not", "--remotes=origin", "--not", "--end-of-options", local)
+// newCommits are the commits of local that the remote has on no branch.
+func (h hold) newCommits(ctx context.Context, local string) ([]review.Commit, error) {
+	args := []string{"log", "--reverse", "--format=%h%x00%s", "--ignore-missing", "--not"}
+	args = append(args, h.remote.shas...)
+	out, err := h.git(ctx, append(args, "--not", "--end-of-options", local)...)
 	if err != nil {
 		return nil, err
 	}

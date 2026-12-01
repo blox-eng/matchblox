@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
@@ -512,5 +513,104 @@ func TestHoldUnreadableHistory(t *testing.T) {
 				t.Fatalf("no reason for the wait:\n%s", out)
 			}
 		})
+	}
+}
+
+// Hostile: the agent rewrites its tracking refs so origin seems to hold its
+// own change. The hold asks origin what it has, not the clone.
+func TestHoldIgnoresForgedTrackingRefs(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	w.git(w.match(), w.repo, "update-ref", "refs/remotes/origin/main", head)
+	w.git(w.match(), w.repo, "update-ref", "refs/remotes/origin/feat", head)
+	w.git(w.match(), w.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil {
+		t.Fatalf("the push went:\n%s", out)
+	}
+	if want := "why: ci · head " + head[:7]; !strings.Contains(out, want) {
+		t.Fatalf("got\n%s\nwant %q", out, want)
+	}
+	if w.remoteHas("feat") != "" {
+		t.Fatal("origin has feat")
+	}
+}
+
+// A push to a second remote is measured against that remote's default
+// branch, never origin's.
+func TestHoldMeasuresAgainstThePushedRemote(t *testing.T) {
+	// upstream is a bare remote whose main is origin's main and one more commit.
+	setup := func(w *hookWorld, extra string) (upstream, tip string) {
+		root := filepath.Dir(w.repo)
+		upstream = filepath.Join(root, "upstream", "remote.git")
+		other := filepath.Join(root, "other")
+		w.git(w.env, root, "clone", "-q", "--bare", w.remote, upstream)
+		w.git(w.env, root, "clone", "-q", upstream, other)
+		tip = w.commit(other, extra)
+		w.git(w.env, other, "push", "-q", "origin", "main")
+		w.git(w.env, w.repo, "remote", "add", "upstream", upstream)
+		return upstream, tip
+	}
+	upstreamHas := func(w *hookWorld, upstream, ref string) string {
+		out, _ := w.try(w.env, upstream, "rev-parse", "--verify", "--quiet", ref)
+		return strings.TrimSpace(out)
+	}
+
+	t.Run("upstream has the ci change", func(t *testing.T) {
+		w := newHookWorld(t)
+		upstream, tip := setup(w, ".github/workflows/x.yml")
+		w.git(w.env, w.repo, "fetch", "-q", upstream, "main")
+		w.git(w.env, w.repo, "checkout", "-q", "-B", "feat", "FETCH_HEAD")
+		head := w.commit(w.repo, "notes.txt")
+		if out, err := w.try(w.match(), w.repo, "push", "upstream", "feat"); err != nil {
+			t.Fatalf("a change upstream already has waits: %v\n%s", err, out)
+		}
+		if upstreamHas(w, upstream, "refs/heads/feat") != head {
+			t.Fatal("upstream does not have feat")
+		}
+		out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+		if err == nil || !strings.Contains(out, "why: ci · head "+head[:7]) {
+			t.Fatalf("origin lacks %s yet the push went: %v\n%s", tip[:7], err, out)
+		}
+	})
+
+	t.Run("upstream's main is not in the clone", func(t *testing.T) {
+		w := newHookWorld(t)
+		upstream, tip := setup(w, "other.txt")
+		head := w.commit(w.repo, ".github/workflows/x.yml")
+		out, err := w.try(w.match(), w.repo, "push", "upstream", "feat")
+		if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+head[:7]) {
+			t.Fatalf("got %v\n%s", err, out)
+		}
+		if upstreamHas(w, upstream, "refs/heads/feat") != "" {
+			t.Fatal("upstream has feat")
+		}
+		if got, _ := w.try(w.env, w.repo, "for-each-ref", "refs/remotes/upstream"); strings.TrimSpace(got) != "" {
+			t.Fatalf("the hold wrote tracking refs: %s", got)
+		}
+		if _, err := w.try(w.env, w.repo, "cat-file", "-e", tip+"^{commit}"); err != nil {
+			t.Fatalf("upstream's main %s was not fetched", tip[:7])
+		}
+	})
+}
+
+// Hostile: a remote that does not answer cannot vouch for anything; the
+// push waits rather than trust the clone.
+func TestHoldRemoteUnreachableWaits(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var asked []string
+	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		asked = append(asked, strings.Join(args, " "))
+		return nil, errors.New("the remote hung up")
+	}
+	head := strings.Repeat("a", 40)
+	refs := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
+	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "upstream", "/nowhere/remote.git")
+	if want := "push waits: the review cannot see what upstream has: fetch it"; why != want {
+		t.Fatalf("got %q, want %q", why, want)
+	}
+	if !slices.Contains(asked, "ls-remote --symref -- /nowhere/remote.git HEAD refs/heads/*") {
+		t.Fatalf("the remote was never asked: %q", asked)
 	}
 }
