@@ -655,6 +655,10 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if err != nil || branch == "" {
 		return proto.Result{Err: x.Name + " is on no branch: a review is kept per branch"}
 	}
+	changed := proto.Result{Err: x.Name + " changed branch · review it again"}
+	if in.Branch != "" && in.Branch != branch {
+		return changed
+	}
 	store, err := review.Open(s.reviewsRoot(), review.RepoKey(ctx, run, x.Cwd), branch)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
@@ -669,6 +673,9 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		return errResult(store.Comment(*c))
 	case proto.ReviewCommentsPrefix:
 		body := proto.ReviewComments{Unsent: store.Unsent(head)}
+		if to, err := s.reviewFor(ctx, git, x, branch); err == nil {
+			body.For = &to
+		}
 		for _, e := range store.History() {
 			if e.Kind == "send" && e.Branch == branch && e.Head != head {
 				body.Sent = append(body.Sent, e)
@@ -687,13 +694,35 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		}
 		return proto.Result{}
 	}
-	return s.reviewOK(ctx, git, x, store, head, branch)
+	to, err := s.reviewFor(ctx, git, x, branch)
+	if err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	if in.ReviewFor != to {
+		return changed
+	}
+	return s.reviewOK(ctx, x, store, head, to)
 }
 
-// reviewOK approves head for a push of branch to its push remote, over
-// the remote head the clone knows, which is what the hold's Judge looks
-// for, and tells the agent in one line.
-func (s *Service) reviewOK(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head, branch string) proto.Result {
+// reviewFor is the push an ok on branch is for now: to its push remote,
+// over the remote head the clone knows, which is what the hold's Judge
+// looks for.
+func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, error), x sample.Session, branch string) (proto.ReviewFor, error) {
+	remote := pushRemote(git, branch)
+	urls, err := pushURLs(ctx, s.reviewGit(), x.Cwd)
+	if err != nil {
+		return proto.ReviewFor{}, err
+	}
+	url := urls[remote]
+	if url == "" {
+		return proto.ReviewFor{}, errors.New(x.Name + " has no remote to push " + branch + " to")
+	}
+	over, _ := git("rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/"+remote+"/"+branch+"^{commit}")
+	return proto.ReviewFor{Branch: branch, Remote: remote, URL: url, Over: over}, nil
+}
+
+// reviewOK approves head for the push to, and tells the agent in one line.
+func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.Store, head string, to proto.ReviewFor) proto.Result {
 	if n := len(store.Unsent(head)); n > 0 {
 		are := "are"
 		if n == 1 {
@@ -701,17 +730,7 @@ func (s *Service) reviewOK(ctx context.Context, git func(...string) (string, err
 		}
 		return proto.Result{Err: fmt.Sprintf("%d %s %s not sent · discard them first", n, plural(n, "comment"), are)}
 	}
-	remote := pushRemote(git, branch)
-	urls, err := pushURLs(ctx, s.reviewGit(), x.Cwd)
-	if err != nil {
-		return proto.Result{Err: err.Error()}
-	}
-	url := urls[remote]
-	if url == "" {
-		return proto.Result{Err: x.Name + " has no remote to push " + branch + " to"}
-	}
-	over, _ := git("rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/"+remote+"/"+branch+"^{commit}")
-	if err := store.Approve(head, "desk", review.Target{URL: url, Ref: "refs/heads/" + branch, Over: over}); err != nil {
+	if err := store.Approve(head, "desk", review.Target{URL: to.URL, Ref: "refs/heads/" + to.Branch, Over: to.Over}); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.typingActs.add()

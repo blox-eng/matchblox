@@ -274,20 +274,33 @@ const (
 )
 
 // ReviewAct is the Text of a review act: the head the review read and the
-// folder it read it in. The service acts only while both are the
-// session's now.
+// folder it read it in, and once the read answered, the push the review
+// showed. The service acts only while all of them are the session's now.
 type ReviewAct struct {
 	Head    string          `json:"head"`
 	Dir     string          `json:"dir"`
 	Comment *review.Comment `json:"comment,omitempty"`
 	Typed   string          `json:"typed,omitempty"` // discard: what the owner typed to confirm
+	ReviewFor
+}
+
+// ReviewFor is the push an ok is for: the branch checked out, its push
+// remote and that remote's url, and the remote head the push goes over,
+// "" none.
+type ReviewFor struct {
+	Branch string `json:"branch,omitempty"`
+	Remote string `json:"remote,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Over   string `json:"over,omitempty"`
 }
 
 // ReviewComments is the Body of a review-comments read: the comments at
-// the head not sent yet, and the sends of the branch at earlier heads.
+// the head not sent yet, the sends of the branch at earlier heads, and
+// the push an ok would be for.
 type ReviewComments struct {
 	Unsent []review.Comment `json:"unsent,omitempty"`
 	Sent   []review.Entry   `json:"sent,omitempty"`
+	For    *ReviewFor       `json:"for,omitempty"`
 }
 
 // SwitchNowPrefix starts an act that switches the pane after it at once,

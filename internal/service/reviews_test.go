@@ -418,6 +418,65 @@ func TestAMatchCannotApproveItself(t *testing.T) {
 	}
 }
 
+// read is the review-comments read at head, as the pane makes it when the
+// diff is read.
+func (w *scanWorld) read(head string) proto.ReviewComments {
+	w.t.Helper()
+	res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: w.repo})
+	var body proto.ReviewComments
+	if res.Err != "" || json.Unmarshal(res.Body, &body) != nil {
+		w.t.Fatalf("read: %+v", res)
+	}
+	return body
+}
+
+// okAt is the pane's ok at head: for the push its read showed.
+func (w *scanWorld) okAt(head string) proto.ReviewAct {
+	w.t.Helper()
+	body := w.read(head)
+	if body.For == nil {
+		w.t.Fatal("the read names no push")
+	}
+	return proto.ReviewAct{Head: head, Dir: w.repo, ReviewFor: *body.For}
+}
+
+// Hostile: the owner reads feat, and the agent checks out another branch
+// at the same head before y. The ok is refused and kept nowhere; so is an
+// ok whose remote or remote head is not the clone's now.
+func TestAnOkLandsOnlyOnTheBranchTheOwnerSaw(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	ok := w.okAt(head)
+	if ok.Branch != "feat" || ok.Remote != "origin" || ok.URL != w.remote || ok.Over != "" {
+		t.Fatalf("the read showed %+v", ok.ReviewFor)
+	}
+	want := "ux-pass changed branch · review it again"
+	w.git(w.repo, "checkout", "-q", "-b", "other")
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != want {
+		t.Fatalf("ok after the switch: %+v, want %q", res, want)
+	}
+	c := ok
+	c.Comment = reviewComment("a.go", 1, "why")
+	if res := w.reviewAct(proto.ReviewCommentPrefix, c); res.Err != want {
+		t.Fatalf("a comment after the switch: %+v, want %q", res, want)
+	}
+	w.git(w.repo, "checkout", "-q", "feat")
+	elsewhere, over := ok, ok
+	elsewhere.URL = "/elsewhere.git"
+	over.Over = head
+	for _, in := range []proto.ReviewAct{elsewhere, over} {
+		if res := w.reviewAct(proto.ReviewOKPrefix, in); res.Err != want {
+			t.Errorf("ok for %+v: %+v, want %q", in.ReviewFor, res, want)
+		}
+	}
+	if !w.emptyStore("feat") || !w.emptyStore("other") || len(fake.Loads()) != 0 {
+		t.Fatal("a refused ok was kept or told")
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "" || !w.store("feat").Approved(head) {
+		t.Fatalf("the ok on the branch the owner saw: %+v", res)
+	}
+}
+
 // Hostile: the review read the folder of another session than the one in
 // the pane now: refused.
 func TestReviewActForAnotherFolderIsRefused(t *testing.T) {
@@ -436,7 +495,7 @@ func TestReviewActForAnotherFolderIsRefused(t *testing.T) {
 func TestYWithNoCommentApproves(t *testing.T) {
 	w, fake := reviewActWorld(t)
 	head := w.commit("a.go")
-	res := w.reviewAct(proto.ReviewOKPrefix, proto.ReviewAct{Head: head, Dir: w.repo})
+	res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(head))
 	if res.Err != "" || res.Note != "" {
 		t.Fatalf("%+v", res)
 	}
@@ -477,7 +536,7 @@ func TestYSettlesTheHoldsPush(t *testing.T) {
 	if j := judge(); j.Done || !j.Verdict.Waits {
 		t.Fatalf("before y the force push goes: %+v", j)
 	}
-	if res := w.reviewAct(proto.ReviewOKPrefix, proto.ReviewAct{Head: amended, Dir: w.repo}); res.Err != "" {
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(amended)); res.Err != "" {
 		t.Fatal(res.Err)
 	}
 	if j := judge(); !j.Done {
@@ -490,7 +549,7 @@ func TestYSettlesTheHoldsPush(t *testing.T) {
 func TestYWithCommentsAsks(t *testing.T) {
 	w, fake := reviewActWorld(t)
 	head := w.commit("a.go")
-	at := proto.ReviewAct{Head: head, Dir: w.repo}
+	at := w.okAt(head)
 	for _, c := range []*review.Comment{reviewComment("a.go", 1, "name this"), reviewComment("a.go", 3, "why 1")} {
 		in := at
 		in.Comment = c

@@ -1699,6 +1699,24 @@ func TestYWithNoCommentApproves(t *testing.T) {
 	}
 }
 
+// y carries the push the read showed, and the foot names its branch and
+// remote: the service refuses an ok for any other.
+func TestYCarriesThePushTheReadShowed(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	to := proto.ReviewFor{Branch: "ux-pass", Remote: "origin", URL: "/srv/app.git", Over: "8b0e4d2"}
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{For: &to}), "y")
+	oks := d.actsOn(proto.ReviewOKPrefix)
+	if len(oks) != 1 || reviewOf(t, oks[0]).ReviewFor != to {
+		t.Fatalf("ok acts %+v, want one for %+v", oks, to)
+	}
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot, want := lastLine(frameText(f)), "ok to push "+head[:7]+" to ux-pass on origin"; !strings.Contains(foot, want) {
+		t.Fatalf("foot %q, want %q", foot, want)
+	}
+}
+
 func TestYWithCommentsAsks(t *testing.T) {
 	dir := reviewRepo(t)
 	head := reviewGitIn(t, dir, "rev-parse", "HEAD")

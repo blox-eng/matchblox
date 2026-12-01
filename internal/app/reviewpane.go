@@ -59,6 +59,7 @@ type reviewPane struct {
 	pending   map[string]string // the review acts in flight: their prefix by act id
 	confirm   *string           // what the owner types to discard the comments and push; nil when not asked
 	sent      []review.Entry    // the sends of the branch at earlier heads
+	to        *proto.ReviewFor  // the push an ok is for, as the service read it; nil until it answers
 }
 
 // rkeys are the keys the review names in its words, each from its binding.
@@ -211,6 +212,9 @@ func (m *frameModel) reviewSendAct(prefix string, in proto.ReviewAct) tea.Cmd {
 		return nil
 	}
 	in.Head, in.Dir = r.diff.head, r.spec.dir
+	if r.to != nil {
+		in.ReviewFor = *r.to
+	}
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return nil
@@ -240,7 +244,7 @@ func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 				r.comments[key] = reviewComment{path: c.File, old: c.Old, line: c.Line, removed: c.Side == "old", src: c.Code, text: c.Text}
 			}
 		}
-		r.sent = kept.Sent
+		r.sent, r.to = kept.Sent, kept.For
 	case proto.ReviewCommentPrefix:
 		if res.Err != "" {
 			r.note = "the comment is here only: " + why
@@ -260,6 +264,9 @@ func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 			r.note = reviewClip(reviewVisible(res.Note), 200)
 		default:
 			r.note = "ok to push " + reviewShort(r.diff.head)
+			if r.to != nil {
+				r.note += " to " + reviewVisible(r.to.Branch) + " on " + reviewVisible(r.to.Remote)
+			}
 			if n := r.diff.dirty; n > 0 {
 				stay := " stay out of it"
 				if n == 1 {
