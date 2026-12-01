@@ -1,0 +1,317 @@
+package review
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/filelock"
+)
+
+// ErrNothingToSend means the head has no unsent comments.
+var ErrNothingToSend = errors.New("review: no unsent comments")
+
+// Comment is one remark on one line of a change.
+type Comment struct {
+	File string    `json:"file"`
+	Line int       `json:"line"`
+	Side string    `json:"side"` // "old" or "new"
+	Code string    `json:"code"` // the source line
+	Text string    `json:"text"`
+	Head string    `json:"head"`
+	At   time.Time `json:"at"`
+}
+
+// Entry is one send or one approval in a repository's history.
+type Entry struct {
+	Repo     string    `json:"repo"`
+	Branch   string    `json:"branch"`
+	Head     string    `json:"head"`
+	Files    []string  `json:"files,omitempty"`
+	Comments []Comment `json:"comments,omitempty"`
+	Kind     string    `json:"kind"` // "send" or "ok"
+	At       time.Time `json:"at"`
+}
+
+// Store keeps the approvals and comments of one repository and branch
+// outside any match, so a relaunched match, the desk, Pocket and the push
+// hook all read the same record. Each process opens its own Store; a file
+// lock per repository orders their writes.
+type Store struct {
+	repo, branch string
+	dir, file    string
+}
+
+type kept struct {
+	Base      string              `json:"base,omitempty"`
+	Approvals map[string]approval `json:"approvals,omitempty"`
+	Comments  []Comment           `json:"comments,omitempty"`
+}
+
+type approval struct {
+	From string    `json:"from"`
+	At   time.Time `json:"at"`
+}
+
+// Open opens the store of repo and branch under root, the service's
+// reviews folder.
+func Open(root, repo, branch string) (*Store, error) {
+	r, err := storeName(repo)
+	if err != nil {
+		return nil, err
+	}
+	b, err := storeName(branch)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(root, r)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Store{repo: repo, branch: branch, dir: dir, file: filepath.Join(dir, b+".json")}
+	if _, err := s.read(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// storeName is name as one file name. A name with an empty, "." or ".."
+// part is refused: it is no repository or branch, and it could leave root.
+func storeName(name string) (string, error) {
+	for part := range strings.SplitSeq(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			return "", fmt.Errorf("review: %q is not a repository or branch name", name)
+		}
+	}
+	return url.PathEscape(name), nil
+}
+
+// SetBase keeps base as the branch the change is measured against, unless
+// one is kept already.
+func (s *Store) SetBase(base string) error {
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		if k.Base != "" {
+			return false, nil, nil
+		}
+		k.Base = base
+		return true, nil, nil
+	})
+}
+
+func (s *Store) Base() string {
+	k, _ := s.locked()
+	return k.Base
+}
+
+// Comment keeps c unsent at its head.
+func (s *Store) Comment(c Comment) error {
+	if c.Head == "" {
+		return errors.New("review: a comment needs its head")
+	}
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		k.Comments = append(k.Comments, c)
+		return true, nil, nil
+	})
+}
+
+// Unsent is the comments made at head and not yet sent.
+func (s *Store) Unsent(head string) []Comment {
+	k, _ := s.locked()
+	var out []Comment
+	for _, c := range k.Comments {
+		if c.Head == head {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Sent moves the unsent comments of head into the history, sent at head.
+func (s *Store) Sent(head string) error {
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		var sent, rest []Comment
+		for _, c := range k.Comments {
+			if c.Head == head {
+				sent = append(sent, c)
+			} else {
+				rest = append(rest, c)
+			}
+		}
+		if len(sent) == 0 {
+			return false, nil, ErrNothingToSend
+		}
+		k.Comments = rest
+		var files []string
+		for _, c := range sent {
+			if !slices.Contains(files, c.File) {
+				files = append(files, c.File)
+			}
+		}
+		return true, &Entry{Head: head, Files: files, Comments: sent, Kind: "send"}, nil
+	})
+}
+
+// Approve says head is ok to push. from is "desk" or "pocket". A second
+// approval of the same head changes nothing.
+func (s *Store) Approve(head, from string) error {
+	if from != "desk" && from != "pocket" {
+		return fmt.Errorf("review: an approval comes from desk or pocket, not %q", from)
+	}
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		if _, ok := k.Approvals[head]; ok {
+			return false, nil, nil
+		}
+		if k.Approvals == nil {
+			k.Approvals = map[string]approval{}
+		}
+		k.Approvals[head] = approval{From: from, At: time.Now().UTC()}
+		return true, &Entry{Head: head, Kind: "ok"}, nil
+	})
+}
+
+func (s *Store) Approved(head string) bool {
+	k, _ := s.locked()
+	_, ok := k.Approvals[head]
+	return ok
+}
+
+// Discard drops the unsent comments of head. typed is what the owner typed
+// to confirm; only "yes" discards.
+func (s *Store) Discard(head, typed string) error {
+	if typed != "yes" {
+		return errors.New("review: type yes to discard the comments")
+	}
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		n := len(k.Comments)
+		k.Comments = slices.DeleteFunc(k.Comments, func(c Comment) bool { return c.Head == head })
+		return len(k.Comments) != n, nil, nil
+	})
+}
+
+// History is this repository's sends and approvals, oldest first. A line
+// that does not parse, such as one cut short by a crash, is skipped.
+func (s *Store) History() []Entry {
+	unlock, err := s.lock()
+	if err != nil {
+		return nil
+	}
+	defer unlock()
+	b, err := os.ReadFile(s.historyFile())
+	if err != nil {
+		return nil
+	}
+	var out []Entry
+	for line := range bytes.SplitSeq(b, []byte{'\n'}) {
+		var e Entry
+		if json.Unmarshal(line, &e) == nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (s *Store) historyFile() string { return filepath.Join(s.dir, "history.jsonl") }
+
+func (s *Store) lock() (func(), error) {
+	f, err := filelock.Lock(filepath.Join(s.dir, ".lock"))
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		if f != nil {
+			_ = f.Close()
+		}
+	}, nil
+}
+
+func (s *Store) locked() (kept, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return kept{}, err
+	}
+	defer unlock()
+	return s.read()
+}
+
+func (s *Store) read() (kept, error) {
+	var k kept
+	b, err := os.ReadFile(s.file)
+	if errors.Is(err, os.ErrNotExist) {
+		return k, nil
+	}
+	if err != nil {
+		return k, err
+	}
+	if err := json.Unmarshal(b, &k); err != nil {
+		return kept{}, fmt.Errorf("review: %s does not parse: %w", s.file, err)
+	}
+	return k, nil
+}
+
+// update changes the kept record under the lock. change reports whether
+// the record changed, and the history entry to add, if any.
+func (s *Store) update(change func(*kept) (bool, *Entry, error)) error {
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	k, err := s.read()
+	if err != nil {
+		return err
+	}
+	changed, e, err := change(&k)
+	if err != nil || !changed {
+		return err
+	}
+	if err := s.write(k); err != nil {
+		return err
+	}
+	if e == nil {
+		return nil
+	}
+	e.Repo, e.Branch, e.At = s.repo, s.branch, time.Now().UTC()
+	return s.appendHistory(*e)
+}
+
+func (s *Store) write(k kept) error {
+	b, err := json.MarshalIndent(k, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if err = errors.Join(err, tmp.Close()); err == nil {
+		err = os.Rename(tmp.Name(), s.file)
+	}
+	if err != nil {
+		return errors.Join(err, os.Remove(tmp.Name()))
+	}
+	return nil
+}
+
+func (s *Store) appendHistory(e Entry) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.historyFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // our own state dir
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(b, '\n'))
+	return errors.Join(err, f.Close())
+}
