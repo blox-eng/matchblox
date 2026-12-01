@@ -37,8 +37,11 @@ type JudgeInput struct {
 	Remote    RemoteView
 	Repo      string
 	Store     *Store
-	Stop      string
-	Surfaces  map[string][]string
+	// OkStores are other reviews whose approvals count too, such as the
+	// local branch's when it goes to a remote branch of another name.
+	OkStores []*Store
+	Stop     string
+	Surfaces map[string][]string
 	// Seen are heads judged on their own: SHA is measured from the newest
 	// of them it descends from, as from an approval.
 	Seen []string
@@ -84,6 +87,20 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	k, err := in.Store.locked()
 	if err != nil {
 		return Judgment{}, err
+	}
+	for _, st := range in.OkStores {
+		other, err := st.locked()
+		if err != nil {
+			return Judgment{}, err
+		}
+		for head, a := range other.Approvals {
+			if _, ok := k.Approvals[head]; !ok {
+				if k.Approvals == nil {
+					k.Approvals = map[string]approval{}
+				}
+				k.Approvals[head] = a
+			}
+		}
 	}
 	if in.RemoteSHA != "" && !has(in.RemoteSHA) {
 		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))

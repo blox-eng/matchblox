@@ -810,3 +810,17 @@ func TestHoldOkOverNothingIsNoRewriteOk(t *testing.T) {
 		t.Fatalf("a rewrite went on an ok over nothing: %v\n%s", err, out)
 	}
 }
+
+// The owner's ok of feat's head holds when the agent pushes it to a
+// remote branch of another name.
+func TestHoldOkHoldsUnderAnotherRemoteName(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	w.approve(w.repo, "feat", head, "")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat:topic"); err != nil {
+		t.Fatalf("an approved head waits under another name: %v\n%s", err, out)
+	}
+	if w.remoteHas("topic") != head {
+		t.Fatal("origin does not have topic")
+	}
+}

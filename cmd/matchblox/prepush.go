@@ -173,7 +173,7 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, nam
 		if len(f) != 4 {
 			continue
 		}
-		local, remoteRef, remoteSHA := f[1], f[2], f[3]
+		localRef, local, remoteRef, remoteSHA := f[0], f[1], f[2], f[3]
 		if local == zeroSHA {
 			continue // a delete sends no change
 		}
@@ -184,7 +184,8 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, nam
 			}
 			branch = tagStore(ctx, run, dir, remote.DefaultBranch)
 		}
-		p, why := h.ref(ctx, branch, local, remoteRef, remoteSHA)
+		localBranch, _ := strings.CutPrefix(localRef, "refs/heads/")
+		p, why := h.ref(ctx, branch, localBranch, local, remoteRef, remoteSHA)
 		if why != "" {
 			return why
 		}
@@ -274,9 +275,10 @@ type hold struct {
 }
 
 // ref decides one pre-push line: local goes to remoteRef, which the remote
-// has at remoteSHA. branch names the review it is read in. A line that
-// goes comes back as the pass to keep once the whole push goes.
-func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA string) (passed, string) {
+// has at remoteSHA. branch names the review it is read in; the owner's ok
+// in the review of localBranch, the branch it goes from, counts too. A line
+// that goes comes back as the pass to keep once the whole push goes.
+func (h hold) ref(ctx context.Context, branch, localBranch, local, remoteRef, remoteSHA string) (passed, string) {
 	cannot := func(err error) string {
 		return fmt.Sprintf("push waits: the review cannot read %s for %s: %v · head %s", branch, remoteRef, err, local[:7])
 	}
@@ -287,12 +289,20 @@ func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA strin
 	if err != nil {
 		return passed{}, cannot(err)
 	}
+	var okStores []*review.Store
+	if localBranch != "" && localBranch != branch {
+		other, err := review.Open(h.reviews, h.repo, localBranch)
+		if err != nil {
+			return passed{}, cannot(err)
+		}
+		okStores = append(okStores, other)
+	}
 	if remoteSHA == zeroSHA {
 		remoteSHA = ""
 	}
 	j, err := review.Judge(ctx, h.run, h.dir, review.JudgeInput{
 		SHA: local, Branch: branch, Ref: remoteRef, RemoteSHA: remoteSHA,
-		Remote: h.remote, Repo: h.repo, Store: store, Stop: h.stop, Surfaces: h.surfaces,
+		Remote: h.remote, Repo: h.repo, Store: store, OkStores: okStores, Stop: h.stop, Surfaces: h.surfaces,
 		Fetch: func(ctx context.Context) error {
 			_, err := h.run(ctx, h.dir, "fetch", "--no-tags", "--quiet", "--", h.remote.URL, "refs/heads/"+h.remote.DefaultBranch)
 			return err
