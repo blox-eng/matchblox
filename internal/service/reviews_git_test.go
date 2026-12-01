@@ -58,6 +58,10 @@ func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
 	w.s.mu.Lock()
 	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo}}
 	w.s.mu.Unlock()
+	// a service that watched this repository before: no branch starts quiet
+	if err := review.MarkStarted(w.s.reviewsRoot(), review.RepoKey(context.Background(), gitscan.Git, w.repo)); err != nil {
+		t.Fatal(err)
+	}
 	return w
 }
 
@@ -417,5 +421,50 @@ func TestScanReadsAgainWhenTheDefaultMoves(t *testing.T) {
 	w.git(w.repo, "fetch", "-q", "origin", "main")
 	if got := w.scan(); len(got) != 0 {
 		t.Fatalf("Reviews = %+v, want none once main has feat", got)
+	}
+}
+
+// The owner's ruling, 2026-12-01: start quiet but careful. A branch
+// pushed before the review, with no record at all, is kept as it is on
+// the first scan, said once at the list's foot; what comes after is
+// judged.
+func TestScanStartsQuietOnOldBranches(t *testing.T) {
+	w := newScanWorld(t, "main")
+	repo := review.RepoKey(context.Background(), gitscan.Git, w.repo)
+	if err := os.Remove(filepath.Join(w.s.reviewsRoot(), url.PathEscape(repo), "started%.json")); err != nil {
+		t.Fatal(err) // as before the upgrade
+	}
+	old := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v on the first scan, want none", got)
+	}
+	if !w.store("feat").Passed(w.remote, "refs/heads/feat", old) {
+		t.Fatal("no baseline kept")
+	}
+	if got := w.s.State().ReviewNote; got != "review watches 1 pushed branches from today" {
+		t.Fatalf("ReviewNote = %q", got)
+	}
+	w.scan()
+	if got := w.s.State().ReviewNote; got != "" {
+		t.Fatalf("ReviewNote = %q on the next scan, want none", got)
+	}
+	next := w.commit(".github/workflows/y.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if got := w.scan(); !pushedUnreviewed(got, "feat", next) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed feat at %s", got, next[:7])
+	}
+}
+
+// Hostile: once the review watches a repository, a new branch pushed past
+// the hold is no baseline, though its store is empty.
+func TestScanNewBranchAfterStartIsJudged(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.scan()
+	w.git(w.repo, "checkout", "-q", "-b", "fresh")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "fresh")
+	if got := w.scan(); !pushedUnreviewed(got, "fresh", head) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed fresh at %s", got, head[:7])
 	}
 }

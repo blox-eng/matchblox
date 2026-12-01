@@ -206,6 +206,12 @@ func (s *Store) Approved(head string) bool {
 	return ok
 }
 
+// Empty: the store has no pass, no approval and no comment.
+func (s *Store) Empty() (bool, error) {
+	k, err := s.locked()
+	return len(k.Passes) == 0 && len(k.Approvals) == 0 && len(k.Comments) == 0, err
+}
+
 // Pass keeps that the hold let head go to ref on the remote at url. A pass
 // is no approval: it is where the next push to that ref is measured from.
 func (s *Store) Pass(url, ref, head string) error {

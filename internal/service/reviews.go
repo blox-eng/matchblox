@@ -48,6 +48,7 @@ type reviewSeen struct {
 	repo                   string
 	remotes                map[string]string // push url by remote name
 	sums                   []review.Summary
+	quiet                  []string // remote refs this read kept as they were
 }
 
 // reviewsLoop keeps Doc.Reviews. A service with no binary writes no hooks,
@@ -111,14 +112,20 @@ func (s *Service) scanReviews(ctx context.Context) {
 	}
 	seen := make(map[string]reviewSeen, len(jobs))
 	var sums []review.Summary
+	var quiet []string
 	for _, j := range jobs {
 		seen[j.name] = j.next
 		sums = append(sums, j.next.sums...)
+		quiet = append(quiet, j.next.quiet...)
 	}
 	sc.seen = seen
+	note := ""
+	if slices.Sort(quiet); len(quiet) > 0 {
+		note = fmt.Sprintf("review watches %d pushed branches from today", len(slices.Compact(quiet)))
+	}
 	s.mu.Lock()
-	same := reflect.DeepEqual(s.cur.Reviews, sums)
-	s.cur.Reviews = sums
+	same := reflect.DeepEqual(s.cur.Reviews, sums) && s.cur.ReviewNote == note
+	s.cur.Reviews, s.cur.ReviewNote = sums, note
 	s.mu.Unlock()
 	if !same {
 		s.broadcast()
@@ -179,11 +186,11 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, dir st
 		next.sums = last.sums
 		return next
 	}
-	sums, err := s.judgeMatch(ctx, run, name, dir, next)
+	sums, quiet, err := s.judgeMatch(ctx, run, name, dir, next)
 	if err != nil {
 		return cannot(err)
 	}
-	next.sums = sums
+	next.sums, next.quiet = sums, quiet
 	if slices.ContainsFunc(next.sums, func(r review.Summary) bool { return r.State == "cannot-read" }) {
 		next.stamp = "" // read it again next scan
 	}
@@ -228,26 +235,31 @@ type reviewRef struct {
 // remote's default branch, when no approval or pass covers it, and the
 // local head of the branch checked out when it is not what origin has.
 // A remote's default branch and its commit come from the record made
-// without the agent (recordRemoteDefaults, the hold) when there is one.
-func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir string, m reviewSeen) ([]review.Summary, error) {
+// without the agent (recordRemoteDefaults) when there is one.
+//
+// The first read of a repository starts quiet (the owner's ruling,
+// 2026-12-01): a remote ref whose review has no record at all was pushed
+// before the review, and its head is kept as a pass, not judged. quiet
+// names those refs. From then on every ref is judged.
+func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir string, m reviewSeen) (sums []review.Summary, quiet []string, err error) {
 	headFile, err := os.ReadFile(filepath.Join(m.gitDir, "HEAD"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	branch, onBranch := strings.CutPrefix(strings.TrimSpace(string(headFile)), "ref: refs/heads/")
 	head := ""
 	if out, err := run(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"); err == nil {
 		head = strings.TrimSpace(string(out))
 	} else if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	local, tracking, err := refViews(ctx, run, dir, m.remotes)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recorded, err := review.Defaults(s.reviewsRoot(), m.repo)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	views := map[string]review.RemoteView{} // what Judge measures from
 	var trusted []string
@@ -269,7 +281,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 	}
 	mine, err := madeHere(ctx, run, dir, trusted)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var watch []reviewRef
 	for _, r := range sortedKeys(tracking) {
@@ -283,7 +295,6 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		}
 	}
 	cfg := s.reviewScan.cfg
-	var sums []review.Summary
 	// judge lists in.SHA when it waits, or when it cannot be judged.
 	judge := func(in review.JudgeInput, state string) (bool, error) {
 		in.Repo, in.Stop, in.Surfaces = m.repo, cfg.StopFor(m.repo), cfg.SurfacesOrDefault()
@@ -315,15 +326,26 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 	if _, ok := views[ownRemote]; !ok {
 		ownRemote = sortedKeys(views)[0]
 	}
+	started := review.Started(s.reviewsRoot(), m.repo)
 	var seen []string // remote heads of the branch checked out that are listed
 	for _, w := range watch {
+		if !started {
+			kept, err := s.startQuiet(m.repo, views[w.remote].URL, w)
+			if err != nil {
+				return nil, nil, err
+			}
+			if kept {
+				quiet = append(quiet, m.repo+" "+views[w.remote].URL+" "+w.ref)
+				continue
+			}
+		}
 		in := review.JudgeInput{SHA: w.sha, Branch: w.branch, Ref: w.ref, RemoteSHA: w.sha, Remote: views[w.remote]}
 		if out, err := run(ctx, dir, "reflog", "show", "--format=%H", "-n", "100", "--end-of-options", "refs/remotes/"+w.remote+"/"+w.branch); err == nil {
 			in.Held = strings.Fields(string(out)) // what pushes that the remote took left
 		}
 		listed, err := judge(in, "pushed-unreviewed")
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if listed && w.remote == ownRemote && w.ref == "refs/heads/"+branch {
 			seen = append(seen, w.sha)
@@ -334,11 +356,33 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		if remoteSHA := tracking[ownRemote].Heads[branch]; head != remoteSHA {
 			in := review.JudgeInput{SHA: head, Branch: branch, Ref: "refs/heads/" + branch, RemoteSHA: remoteSHA, Remote: v, Seen: seen}
 			if _, err := judge(in, "waits"); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
-	return sums, nil
+	if !started {
+		if err := review.MarkStarted(s.reviewsRoot(), m.repo); err != nil {
+			return nil, nil, err
+		}
+	}
+	return sums, quiet, nil
+}
+
+// startQuiet keeps w's head as a pass when its review has no record at
+// all: a branch pushed before the review.
+func (s *Service) startQuiet(repo, url string, w reviewRef) (bool, error) {
+	store, err := review.Open(s.reviewsRoot(), repo, w.branch)
+	if err != nil {
+		return false, err
+	}
+	if empty, err := store.Empty(); err != nil || !empty {
+		return false, err
+	}
+	if err := store.Pass(url, w.ref, w.sha); err != nil {
+		return false, err
+	}
+	fmt.Fprintf(os.Stderr, "matchblox: review: %s %s starts quiet at %s, pushed before the review\n", repo, w.ref, w.sha[:min(7, len(w.sha))])
+	return true, nil
 }
 
 // refViews is the local branches of the checkout in dir, and what it last

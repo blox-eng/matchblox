@@ -105,6 +105,9 @@ type Doc struct {
 	// that pushed a head that waited without an approval. The diff's text
 	// is not here: a console asks for it.
 	Reviews []review.Summary `json:"reviews,omitempty"`
+	// ReviewNote is one muted line for the list's foot, from the scan that
+	// started watching branches pushed before the review; "" after it.
+	ReviewNote string `json:"review_note,omitempty"`
 }
 
 // UpdateView is the [update] mode, this build's release and the latest one

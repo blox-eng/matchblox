@@ -103,3 +103,40 @@ func readDefaults(dir string) (map[string]RemoteDefault, error) {
 	}
 	return kept, nil
 }
+
+// startedFile marks a repository the review has watched: its branches with
+// no record were kept as they were then, and from then on are judged.
+const startedFile = "started%.json"
+
+// Started: the review has watched repo under root before.
+func Started(root, repo string) bool {
+	dir, err := repoDir(root, repo)
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(filepath.Join(dir, startedFile))
+	return err == nil
+}
+
+// MarkStarted keeps that the review watches repo under root from now.
+func MarkStarted(root, repo string) error {
+	dir, err := repoDir(root, repo)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(struct {
+		At time.Time `json:"at"`
+	}{time.Now().UTC()})
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, startedFile), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // our own state dir
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	return errors.Join(err, f.Close())
+}

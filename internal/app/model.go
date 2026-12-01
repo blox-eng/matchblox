@@ -417,6 +417,7 @@ type Model struct {
 	gave         map[paneKey]time.Time // when this console gave the pane the keys: a session with no id has no KeysAt
 	reviewing    *reviewOn             // the review that has the agent seat, nil: none
 	homeStart    map[string]string     // the branch each session of this host started from, by name
+	reviewNote   string                // the scan's one line for the foot: the review starts quiet
 	chains       *state.ChainsView
 	chainIx      chainIndex // worked out in refresh
 	room         *room      // the chain room on screen; nil when none
@@ -1099,7 +1100,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shipReport = st.Ships
 		m.holds, m.reasons, m.chains = st.Holds, st.Reasons, st.Chains
 		m.takeKeysAt(m.homeAll.sessions, st)
-		m.homeStart = st.StartBranch
+		m.homeStart, m.reviewNote = st.StartBranch, st.ReviewNote
 		m.agents, m.renames, m.accounts, m.signIns = st.Agents, st.Renames, st.Accounts, st.SignIns
 		m.skipped = st.AccountsSkipped
 		m.lastAccount, m.keptAgent = st.LastAccount, st.LastAgent

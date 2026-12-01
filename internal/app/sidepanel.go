@@ -148,6 +148,9 @@ func (m Model) sideFoot(w int) (string, []span) {
 		}
 		line, x = line+text, x+pw
 	}
+	if m.reviewNote != "" { // said, not chosen: no part of the foot
+		line += st.faint.Render(" · ") + st.muted.Render(m.reviewNote)
+	}
 	return fit(line, w), spans
 }
 

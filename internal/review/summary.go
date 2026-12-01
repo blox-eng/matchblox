@@ -68,7 +68,7 @@ func StoresStamp(root, repo string) string {
 	}
 	stamp := ""
 	for _, e := range entries {
-		if fi, err := e.Info(); err == nil && !e.IsDir() && !strings.HasPrefix(e.Name(), ".") { // not .lock nor .tmp-*
+		if fi, err := e.Info(); err == nil && !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != startedFile { // not .lock, .tmp-* nor the start mark
 			stamp += fmt.Sprintf("%s:%d:%d;", e.Name(), fi.ModTime().UnixNano(), fi.Size())
 		}
 	}
