@@ -109,7 +109,7 @@ struct ConsoleView: View {
         VStack(alignment: .leading, spacing: 20) {
             switch connection.phase {
             case .connecting, .live:
-                MatchBox(pose: .open(connection.strike))
+                MatchBox(pose: connection.litAt.map { BoxPose.open($0.addingTimeInterval(-MatchBox.strikeAt)) } ?? BoxPose.striking(connection.strike))
                     .frame(width: 120)
                     .accessibilityHidden(true)
                 Text(connection.stillTrying ? connection.stillTryingMessage : "Connecting to \(host.label)")
@@ -121,6 +121,11 @@ struct ConsoleView: View {
                     hostsButton
                 }
             case .failed(let message, let scanAgain):
+                if connection.retryIn != nil { // Pocket's own tries go on
+                    MatchBox(pose: .striking(connection.strike))
+                        .frame(width: 120)
+                        .accessibilityHidden(true)
+                }
                 Text(message)
                     .foregroundStyle(Theme.neg)
                 HStack(spacing: 24) {
@@ -678,6 +683,8 @@ final class ConsoleConnection {
         case failed(ConnectFailure)
         /// `exited`: the host sent an exit status. With none, the network dropped the session.
         case ended(sawOutput: Bool, exited: Bool)
+        /// The session opened and the console drew nothing within `Opening.answerWait`.
+        case silent
     }
 
     private struct UnlockFailed: Error {
@@ -685,8 +692,25 @@ final class ConsoleConnection {
     }
 
     private(set) var phase = Phase.connecting
-    /// When this connect began: the match on the cover strikes once for each one.
+    /// The session open now drew nothing in time: it was closed, so a blank screen never stays.
+    @ObservationIgnored private var silent = false
+    /// The session open now drew a byte.
+    @ObservationIgnored private var drew = false
+    /// matchblox answered in the session open now: its first signal came.
+    @ObservationIgnored private var answered = false
+    /// The console drew, but matchblox did not answer in `Opening.answerWait`: the screen shows
+    /// under a line that says so. A key from the person hides it: the screen works for them.
+    private(set) var noAnswer = false
+    /// The seconds to Pocket's own try after no answer; nil while no count runs.
+    private(set) var retryIn: Int?
+    @ObservationIgnored private var tries = NoAnswer()
+    @ObservationIgnored private var countdown: Task<Void, Never>?
+    /// When this connect began: the match on the cover strikes from then, unlit.
     private(set) var strike = Date()
+    /// When the console answered on the cover: the match lights, and the cover goes after
+    /// `Opening.lightTime`.
+    private(set) var litAt: Date?
+    @ObservationIgnored private var lighting: Task<Void, Never>?
     /// The tries ran past `QuietRetry.window`: the console says it is still trying.
     private(set) var stillTrying = false
     /// The invite shows over the console. It turns true once for each opening of the demo.
@@ -753,6 +777,7 @@ final class ConsoleConnection {
     func start() {
         guard task == nil else { return }
         phase = .connecting
+        strike = Date()
         task = Task { await run() }
     }
 
@@ -802,6 +827,7 @@ final class ConsoleConnection {
     /// What the kept screen says over its top: a failure, or that it is still trying.
     var keptFailure: String? {
         guard !showsCover else { return nil }
+        if noAnswer { return Opening.noAnswerMessage(host: host.label, retryIn: retryIn) }
         switch phase {
         case .failed(let message, scanAgain: false): return message
         case .connecting where stillTrying: return stillTryingMessage
@@ -816,12 +842,57 @@ final class ConsoleConnection {
         case .ended, .failed(_, scanAgain: true): true
         case .connecting, .live, .failed(_, scanAgain: false): false
         }
-        return Opening.coverShows(live: phase == .live, page: page, wasLive: wasLive, away: away)
+        return Opening.coverShows(live: phase == .live, page: page, wasLive: wasLive, away: away, lighting: litAt != nil)
     }
 
     func retry() {
         cancel()
         start()
+    }
+
+    /// Counts down to Pocket's next own try, for `Opening.retryFor` from the first silence;
+    /// each second the line says what is left.
+    private func countDown() {
+        retryIn = tries.count(at: .now)
+        guard retryIn != nil else { return }
+        countdown = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, let left = self.retryIn else { return }
+                if left <= 1 {
+                    self.retry()
+                    return
+                }
+                self.retryIn = left - 1
+                self.sayNoAnswer()
+            }
+        }
+    }
+
+    /// A closed console's page says the count too.
+    private func sayNoAnswer() {
+        if case .failed(_, scanAgain: false) = phase {
+            phase = .failed(Opening.noAnswerMessage(host: host.label, retryIn: retryIn), scanAgain: false)
+        }
+    }
+
+    /// The person sent a key: the screen works for them, so the line and its count go.
+    /// The match on the cover lights for `Opening.lightTime`, then the console shows.
+    private func light() {
+        litAt = Date()
+        lighting?.cancel()
+        lighting = Task { [weak self] in
+            try? await Task.sleep(for: Opening.lightTime)
+            guard let self, !Task.isCancelled else { return }
+            self.litAt = nil
+        }
+    }
+
+    private func stopNoAnswer() {
+        countdown?.cancel()
+        countdown = nil
+        retryIn = nil
+        noAnswer = false
     }
 
     /// The host moved: the Reach screen takes its new address.
@@ -854,6 +925,10 @@ final class ConsoleConnection {
         outgoing = nil
         // Keys held for the session that went are never sent to the next one.
         held.drop()
+        stopNoAnswer()
+        lighting?.cancel()
+        lighting = nil
+        litAt = nil
         phase = .connecting
         stillTrying = false
         invite = false
@@ -869,7 +944,6 @@ final class ConsoleConnection {
         var quiet = QuietRetry(reachedBefore: reached)
         while !Task.isCancelled {
             phase = .connecting
-            strike = Date()
             let key: NIOSSHPrivateKey
             do {
                 key = try await unlockKey()
@@ -914,6 +988,11 @@ final class ConsoleConnection {
             case .failed(let failed):
                 consoleLog.error("connect failed: \(String(describing: failed), privacy: .public)")
                 failure = failed
+            case .silent:
+                consoleLog.error("console drew nothing")
+                countDown()
+                phase = .failed(Opening.noAnswerMessage(host: host.label, retryIn: retryIn), scanAgain: false)
+                return
             case .ended(sawOutput: _, exited: false):
                 consoleLog.error("session dropped with no exit status")
                 // The session opened, so the address is right. One that lasted starts its tries
@@ -1023,6 +1102,7 @@ final class ConsoleConnection {
         }
         guard !Task.isCancelled else { return .ended(sawOutput: false, exited: false) }
         let sawOutput = await serve(session, output: output, openedAt: size)
+        if silent { return .silent }
         return .ended(sawOutput: sawOutput, exited: await session.exitStatus != nil)
     }
 
@@ -1052,15 +1132,32 @@ final class ConsoleConnection {
             terminal?.getTerminal().resetToInitialState()
             terminal?.forgetScrollBack()
         }
-        phase = .live
-        stillTrying = false
-        // The demo starts over each time it opens: it keeps no screen.
-        wasLive = !host.isDemo
         var sight = HostSight()
         sight.markSeen(host.fingerprint)
-        // Teach BOX once after the first console land (pair or demo) on the visible belt.
-        onBecameLive()
-        opening.becameLive()
+        // The console is live once matchblox answers (its first signal), not at its first byte:
+        // a stale tmux screen draws with nothing under it. Until then the cover says it connects.
+        // A host that never answered (tmux before 3.3, an older matchblox) is live at its first
+        // byte, as the demo is.
+        let waits = !host.isDemo && sight.answers(host.fingerprint)
+        // With no answer in time, a console that drew shows under a line that counts down to a
+        // try; one that drew nothing is closed and says so, never a blank screen.
+        silent = false
+        drew = false
+        answered = false
+        let watch = Task { [weak self] in
+            try? await Task.sleep(for: Opening.answerWait)
+            guard let self, !Task.isCancelled, !self.answered else { return }
+            guard self.drew else {
+                self.silent = true
+                await source.close()
+                return
+            }
+            self.phase = .live
+            self.stillTrying = false
+            self.noAnswer = true
+            self.countDown()
+        }
+        defer { watch.cancel() }
         let opened = opening.session != nil
         let now = terminalSize
         if now != size {
@@ -1081,7 +1178,24 @@ final class ConsoleConnection {
         onBoard("")
         for await chunk in output {
             sawOutput = true
+            drew = true
             let (pass, raw, board) = signal.feed(ArraySlice(chunk))
+            let answer = raw != nil || board != nil
+            if answer && !waits && !host.isDemo { sight.markAnswered(host.fingerprint) }
+            if !answered && (!waits || answer) {
+                answered = true
+                watch.cancel()
+                stopNoAnswer()
+                tries.answered()
+                if showsCover && !away { light() }
+                phase = .live
+                opening.becameLive()
+                stillTrying = false
+                // The demo starts over each time it opens: it keeps no screen.
+                wasLive = !host.isDemo
+                // Teach BOX once after the first console land (pair or demo) on the visible belt.
+                onBecameLive()
+            }
             if !pass.isEmpty {
                 terminal?.feed(byteArray: pass[...])
             }
@@ -1177,6 +1291,7 @@ extension ConsoleConnection: @preconcurrency TerminalViewDelegate {
         if isDemo { countClicks(in: data) }
         #endif
         // Every key reaches this: the soft and the hardware keyboard's, the belt's, and taps.
+        if noAnswer { stopNoAnswer() }
         let marked = consoleMarks && terminal?.inTmuxPane == false
         if marked { paneAgent.marked(at: ContinuousClock.now) }
         let keys = Data(InputMark.sent(data, marked: marked))

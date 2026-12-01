@@ -13,6 +13,15 @@ All notable changes to matchblox are in this file. The format follows
   open another session. Try again, Open again and a reconnect open the
   same session too, until you leave it. Update matchblox on the computer
   and Pocket.
+- **A silent console tries again.** A console that drew nothing, or only
+  an old tmux screen, left Pocket on a blinking cursor. Pocket now waits
+  for matchblox to answer on a computer where it answered before. After
+  15 s it says so, counts down 10 s and tries again, for 2 minutes; Try
+  again tries at once. The match strikes while Pocket tries and lights
+  only when the console answers.
+- **The demo leaves once you pair.** Pocket offered the demo beside a real
+  computer and listed it as a machine. Only a phone with no computer offers
+  it now.
 - **A switch to Codex starts its first prompt.** Codex 0.172's TUI dropped
   the launch prompt while an HTTP MCP server was connecting: the pane sat
   idle and Enter queued. A start or a switch now disables those HTTP

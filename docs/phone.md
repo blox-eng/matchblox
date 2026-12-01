@@ -210,7 +210,7 @@ terminal.`
   `+ pair a host` to add one. From a live console, pull the drawer and
   tap `BOX` (or tap `Hosts` on the cover) to open home. `‹ host` returns
   to that console.
-  Home also holds Live Activity, text size, demo, privacy and sponsor.
+  Home also holds Live Activity, text size, privacy and sponsor.
 - If the app says `Can't reach <host>.` and `New address?`, type the
   address that the device can reach, then tap `Try again`. The pairing
   stays.
@@ -279,8 +279,9 @@ terminal.`
 
 ### Try a demo
 
-With no host, home shows `try the demo` under pair. With a host but no demo,
-the home footer offers `demo`. The demo's own scan turns on no
+Only a phone with no host offers the demo: home shows `try the demo` under
+pair, and the scan shows `Try a demo`. Once a real host is paired, the demo is
+gone and no screen offers it again. The demo's own scan turns on no
 camera and asks for no permission. On a fresh install, home opens first;
 `try the demo` works with or without the camera. Then the app saves a host
 called `demo`.
@@ -311,7 +312,7 @@ computer`.
 The phone cannot go into tmux, connect to another host, pair a device, update,
 merge, make a worktree, clone, or send `^C` in the demo. The demo answers
 `This is a demo. Install matchblox to do that.` Pairing a real host removes
-`demo`.
+`demo`, and the demo never shows beside a real host.
 
 ### Remove a device
 
@@ -364,11 +365,21 @@ Nothing connects to a host from the background.
   the top, and keys you type then go once it is back. The app keeps trying
   for as long as it is open, 1, 2, 4, 8 s apart and then every 10 s; a
   connection that drops comes back the same way. With no screen yet, the
-  match strikes for each try. After 20 s the screen says
+  match strikes again and again but does not light; it lights when the
+  console answers, and the console shows a moment later. It strikes on the
+  countdown to Pocket's own try too. After 20 s the screen says
   `Can't reach <host> yet. Trying again.`, and the cover adds
   `Change address`. Only a changed host key, a refused key or a host never
   reached opens the Reach screen. Face ID asks again only after 5 minutes
-  away.
+  away. A console that draws nothing in 15 s closes and says so. On a host
+  whose matchblox answered once, a console is live only once matchblox
+  answers in it, not at its first byte: an old tmux screen can draw with
+  nothing under it. With no answer in 15 s, the screen says `matchblox on <host> doesn't answer. Trying again in
+  10 s.`, counts down and tries again on its own; `Try again` tries at once.
+  It keeps trying for 2 minutes, then says `matchblox on <host> still
+  doesn't answer. Tap Try again.` A console that drew shows under the line, and a key you send
+  hides it. matchblox answers through tmux 3.3 or later: on a host with an
+  older tmux or matchblox, the console is live at its first byte.
 - **The setting:** the `Live Activity` row on home (real hosts only). The
   `show` line under it picks `sessions`, `usage` or `auto` with one tap.
   `Follow` is the one host that has the island (the host opened last). `Show`

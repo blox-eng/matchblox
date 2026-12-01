@@ -18,6 +18,19 @@ final class HostSightTests: XCTestCase {
 
     private let fp = "SHA256:work-1"
 
+    /// Pocket waits for matchblox's answer only on a host that answered once: a host on tmux 3.2
+    /// or an older matchblox never answers, and its console is live at its first byte.
+    func testAHostIsWaitedForOnlyOnceItAnswered() {
+        var sight = HostSight(defaults: defaults)
+        sight.markSeen(fp)
+        XCTAssertFalse(sight.answers(fp))
+        sight.markAnswered(fp)
+        XCTAssertTrue(sight.answers(fp))
+        XCTAssertFalse(sight.answers("SHA256:work-2"))
+        sight.markSeen(fp)
+        XCTAssertTrue(HostSight(defaults: defaults).answers(fp))
+    }
+
     func testSightLiveBeatsLastSeen() {
         var sight = HostSight(defaults: defaults)
         sight.markSeen(fp, at: Date(timeIntervalSince1970: 1_000))

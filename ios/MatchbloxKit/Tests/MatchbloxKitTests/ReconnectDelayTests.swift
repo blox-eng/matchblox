@@ -37,6 +37,35 @@ final class ReconnectDelayTests: XCTestCase {
         )
     }
 
+    /// A console that drew nothing, or only a stale tmux screen, left a blinking cursor with no
+    /// way out but the host. The line counts down to Pocket's own try, then names the button.
+    func testNoAnswerMessageCountsThenNamesTheFix() {
+        XCTAssertEqual(
+            Opening.noAnswerMessage(host: "ws-1", retryIn: 7),
+            "matchblox on ws-1 doesn't answer. Trying again in 7 s."
+        )
+        XCTAssertEqual(
+            Opening.noAnswerMessage(host: "ws-1", retryIn: nil),
+            "matchblox on ws-1 still doesn't answer. Tap Try again."
+        )
+        XCTAssertEqual(Opening.answerWait, .seconds(15))
+    }
+
+    /// Pocket keeps trying on its own for 2 minutes from the first silence, then leaves it to
+    /// the button: a console that never answers is not reopened forever. An answer resets it.
+    func testPocketTriesOnItsOwnForTwoMinutesUntilAnAnswer() {
+        var tries = NoAnswer()
+        let first = ContinuousClock.now
+        XCTAssertEqual(tries.count(at: first), 10)
+        XCTAssertEqual(tries.count(at: first + .seconds(25)), 10)
+        XCTAssertEqual(tries.count(at: first + .seconds(119)), 10)
+        XCTAssertNil(tries.count(at: first + .seconds(120)))
+        XCTAssertNil(tries.count(at: first + .seconds(500)))
+        tries.answered()
+        XCTAssertEqual(tries.count(at: first + .seconds(600)), 10)
+        XCTAssertEqual(Opening.retryFor, .seconds(120))
+    }
+
     func testEndedMessage() {
         XCTAssertEqual(Opening.endedMessage(host: "ws-1"), "matchblox console on ws-1 ended.")
     }
