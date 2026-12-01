@@ -1182,3 +1182,35 @@ func TestReviewMarksChangedWords(t *testing.T) {
 		t.Fatalf("added line marks %v, want none", added.marks)
 	}
 }
+
+// A removed line of a renamed file is a line of the old file: its number
+// counts there, so the comment names the old file.
+func TestCommentOnRemovedLineOfRenamedFileNamesTheOldFile(t *testing.T) {
+	repo := reviewRepo(t)
+	reviewGitIn(t, repo, "mv", "notes.txt", "list.txt")
+	reviewWrite(t, repo, "list.txt", "one\nthree\n")
+	reviewGitIn(t, repo, "commit", "-q", "-am", "rename")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := frameKey(t, d.frame(t), "]", "]")
+	if fl := f.rev.file(); fl == nil || fl.old != "notes.txt" || fl.path != "list.txt" {
+		t.Fatalf("not on the rename: %+v", fl)
+	}
+	for i := 0; f.rev.file().lines[f.rev.cur].kind != '-'; i++ {
+		if i > 10 {
+			t.Fatalf("no removed line in %+v", f.rev.file().lines)
+		}
+		f = frameKey(t, f, "down")
+	}
+	f = frameKey(t, f, "c")
+	f = frameType(t, f, "why gone")
+	f = frameKey(t, f, "enter", "enter")
+	pastes := d.pastes()
+	if len(pastes) != 1 {
+		t.Fatalf("pastes %+v, want one", pastes)
+	}
+	if text := pastes[0].Text; !strings.Contains(text, "notes.txt:2 (a removed line)") || strings.Contains(text, "list.txt:2") {
+		t.Fatalf("the comment does not name notes.txt:2:\n%s", text)
+	}
+}

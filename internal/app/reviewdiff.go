@@ -469,9 +469,11 @@ func reviewVisibleMarks(s string, marks []review.Span) (string, []review.Span) {
 }
 
 // reviewComment is a comment on a line of source. removed: the line is one
-// the diff takes away, and line is its number before.
+// the diff takes away, and line is its number before, in old when the file
+// had another name.
 type reviewComment struct {
 	path    string
+	old     string
 	line    int
 	removed bool
 	src     string
@@ -480,7 +482,11 @@ type reviewComment struct {
 
 func (c reviewComment) where() string {
 	if c.removed {
-		return c.path + ":" + strconv.Itoa(c.line) + " (a removed line)"
+		path := c.path
+		if c.old != "" {
+			path = c.old
+		}
+		return path + ":" + strconv.Itoa(c.line) + " (a removed line)"
 	}
 	return c.path + ":" + strconv.Itoa(c.line)
 }

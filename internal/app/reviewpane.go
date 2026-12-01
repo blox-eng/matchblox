@@ -364,7 +364,7 @@ func (m frameModel) fieldKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				if l.kind == '-' {
 					n = l.old
 				}
-				r.comments[key] = reviewComment{path: f.path, line: n, removed: l.kind == '-', src: l.text, text: text}
+				r.comments[key] = reviewComment{path: f.path, old: f.old, line: n, removed: l.kind == '-', src: l.text, text: text}
 			}
 		}
 		return m, m.reviewMode("REVIEW")
