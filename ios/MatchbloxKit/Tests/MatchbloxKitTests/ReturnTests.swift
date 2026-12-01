@@ -55,6 +55,14 @@ final class ReturnTests: XCTestCase {
         XCTAssertTrue(Opening.coverShows(live: false, page: true, wasLive: true, away: false))
     }
 
+    /// The match on the cover strikes on each try and lights only once the console answers: the
+    /// cover stays for that moment, then shows the console.
+    func testTheCoverStaysWhileTheMatchLights() {
+        XCTAssertTrue(Opening.coverShows(live: true, page: false, wasLive: true, away: false, lighting: true))
+        XCTAssertFalse(Opening.coverShows(live: true, page: false, wasLive: true, away: false, lighting: false))
+        XCTAssertEqual(Opening.lightTime, .milliseconds(600))
+    }
+
     func testLiveShowsNoCover() {
         XCTAssertFalse(Opening.coverShows(live: true, page: false, wasLive: true, away: false))
     }

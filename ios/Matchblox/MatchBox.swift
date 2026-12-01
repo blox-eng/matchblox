@@ -8,6 +8,9 @@ enum BoxPose: Equatable {
     case shut
     /// The opening of §5 from this date. It ends on the standing, burning match.
     case open(Date)
+    /// A connect from this date: the drawer opens and the match strikes again and again. It
+    /// sparks but does not light: only a connect that succeeds lights it (`open`).
+    case striking(Date)
     /// The box stays shut. The label shows the failure.
     case failed
 }
@@ -49,6 +52,12 @@ struct MatchBox: View {
                 }
             case .open:
                 layers(fit, Frame(at: .infinity, still: true))
+            case .striking(let start) where !reduceMotion:
+                TimelineView(.animation) { ctx in
+                    layers(fit, Frame(striking: ctx.date.timeIntervalSince(start) * 1000))
+                }
+            case .striking:
+                layers(fit, Frame(striking: .infinity, still: true))
             case .outline, .shut, .failed:
                 layers(fit, nil)
             }
@@ -178,6 +187,8 @@ private enum Step {
     static let shut = 260.0 // the drawer, while the match stands
     static let flame = 240.0
     static let spark = 260.0
+    static let back = 380.0 // the match goes back along the striker for the next strike
+    static let rest = 250.0
 }
 
 /// The site's `#match` svg (viewBox 0 0 100 66), made taller so the sleeve
@@ -297,6 +308,43 @@ private struct Frame {
         flame = p < 0.6 ? 1.25 * p / 0.6 : 1.25 - 0.25 * (p - 0.6) / 0.4
         let pulse = (lit / 1600).truncatingRemainder(dividingBy: 1)
         halo = easeOut(lit / Step.flame) * (pulse < 0.5 ? 1 - 0.25 * easeInOut(pulse / 0.5) : 0.75 + 0.25 * easeInOut((pulse - 0.5) / 0.5))
+    }
+
+    /// A connect at t ms: the drawer opens, the match comes out, then strikes again and again.
+    /// Each strike sparks, smaller than the lighting one, and nothing burns.
+    init(striking t: Double, still: Bool = false) {
+        let openEnd = Step.open, outEnd = openEnd + Step.out
+        if still {
+            drawer = 1
+            match = (Geom.strikeFrom, 1)
+            return
+        }
+        switch t {
+        case ..<openEnd:
+            drawer = ease(t / Step.open)
+            return
+        case ..<outEnd:
+            drawer = 1
+            let p = ease((t - openEnd) / Step.out)
+            match = p < 0.2 ? (Geom.boxed, p / 0.2) : (Geom.boxed.lerp(Geom.strikeFrom, (p - 0.2) / 0.8), 1)
+            return
+        default:
+            drawer = 1
+        }
+        let sparkEnd = Step.strike + Step.spark, backEnd = sparkEnd + Step.back
+        let c = (t - outEnd).truncatingRemainder(dividingBy: backEnd + Step.rest)
+        switch c {
+        case ..<Step.strike:
+            match = (Geom.strikeFrom.lerp(Geom.strikeTo, easeIn(c / Step.strike)), 1)
+        case ..<sparkEnd:
+            match = (Geom.strikeTo, 1)
+            let u = (c - Step.strike) / Step.spark
+            spark = u < 0.3 ? (0.8 * u / 0.3, 0.4 + 0.5 * u / 0.3) : (0.8 * (1 - (u - 0.3) / 0.7), 0.9)
+        case ..<backEnd:
+            match = (Geom.strikeTo.lerp(Geom.strikeFrom, ease((c - sparkEnd) / Step.back)), 1)
+        default:
+            match = (Geom.strikeFrom, 1)
+        }
     }
 
     /// The site's flicker: the scale of a tongue at ms into the burn.

@@ -17,7 +17,8 @@ All notable changes to matchblox are in this file. The format follows
   an old tmux screen, left Pocket on a blinking cursor. Pocket now waits
   for matchblox to answer on a computer where it answered before. After
   15 s it says so, counts down 10 s and tries again, for 2 minutes; Try
-  again tries at once.
+  again tries at once. The match strikes while Pocket tries and lights
+  only when the console answers.
 - **The demo leaves once you pair.** Pocket offered the demo beside a real
   computer and listed it as a machine. Only a phone with no computer offers
   it now.

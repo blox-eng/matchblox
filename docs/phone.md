@@ -365,7 +365,9 @@ Nothing connects to a host from the background.
   the top, and keys you type then go once it is back. The app keeps trying
   for as long as it is open, 1, 2, 4, 8 s apart and then every 10 s; a
   connection that drops comes back the same way. With no screen yet, the
-  match strikes for each try. After 20 s the screen says
+  match strikes again and again but does not light; it lights when the
+  console answers, and the console shows a moment later. It strikes on the
+  countdown to Pocket's own try too. After 20 s the screen says
   `Can't reach <host> yet. Trying again.`, and the cover adds
   `Change address`. Only a changed host key, a refused key or a host never
   reached opens the Reach screen. Face ID asks again only after 5 minutes

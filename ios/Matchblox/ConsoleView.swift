@@ -109,7 +109,7 @@ struct ConsoleView: View {
         VStack(alignment: .leading, spacing: 20) {
             switch connection.phase {
             case .connecting, .live:
-                MatchBox(pose: .open(connection.strike))
+                MatchBox(pose: connection.litAt.map { BoxPose.open($0.addingTimeInterval(-MatchBox.strikeAt)) } ?? BoxPose.striking(connection.strike))
                     .frame(width: 120)
                     .accessibilityHidden(true)
                 Text(connection.stillTrying ? connection.stillTryingMessage : "Connecting to \(host.label)")
@@ -121,6 +121,11 @@ struct ConsoleView: View {
                     hostsButton
                 }
             case .failed(let message, let scanAgain):
+                if connection.retryIn != nil { // Pocket's own tries go on
+                    MatchBox(pose: .striking(connection.strike))
+                        .frame(width: 120)
+                        .accessibilityHidden(true)
+                }
                 Text(message)
                     .foregroundStyle(Theme.neg)
                 HStack(spacing: 24) {
@@ -700,8 +705,12 @@ final class ConsoleConnection {
     private(set) var retryIn: Int?
     @ObservationIgnored private var tries = NoAnswer()
     @ObservationIgnored private var countdown: Task<Void, Never>?
-    /// When this connect began: the match on the cover strikes once for each one.
+    /// When this connect began: the match on the cover strikes from then, unlit.
     private(set) var strike = Date()
+    /// When the console answered on the cover: the match lights, and the cover goes after
+    /// `Opening.lightTime`.
+    private(set) var litAt: Date?
+    @ObservationIgnored private var lighting: Task<Void, Never>?
     /// The tries ran past `QuietRetry.window`: the console says it is still trying.
     private(set) var stillTrying = false
     /// The invite shows over the console. It turns true once for each opening of the demo.
@@ -768,6 +777,7 @@ final class ConsoleConnection {
     func start() {
         guard task == nil else { return }
         phase = .connecting
+        strike = Date()
         task = Task { await run() }
     }
 
@@ -832,7 +842,7 @@ final class ConsoleConnection {
         case .ended, .failed(_, scanAgain: true): true
         case .connecting, .live, .failed(_, scanAgain: false): false
         }
-        return Opening.coverShows(live: phase == .live, page: page, wasLive: wasLive, away: away)
+        return Opening.coverShows(live: phase == .live, page: page, wasLive: wasLive, away: away, lighting: litAt != nil)
     }
 
     func retry() {
@@ -867,6 +877,17 @@ final class ConsoleConnection {
     }
 
     /// The person sent a key: the screen works for them, so the line and its count go.
+    /// The match on the cover lights for `Opening.lightTime`, then the console shows.
+    private func light() {
+        litAt = Date()
+        lighting?.cancel()
+        lighting = Task { [weak self] in
+            try? await Task.sleep(for: Opening.lightTime)
+            guard let self, !Task.isCancelled else { return }
+            self.litAt = nil
+        }
+    }
+
     private func stopNoAnswer() {
         countdown?.cancel()
         countdown = nil
@@ -905,6 +926,9 @@ final class ConsoleConnection {
         // Keys held for the session that went are never sent to the next one.
         held.drop()
         stopNoAnswer()
+        lighting?.cancel()
+        lighting = nil
+        litAt = nil
         phase = .connecting
         stillTrying = false
         invite = false
@@ -920,7 +944,6 @@ final class ConsoleConnection {
         var quiet = QuietRetry(reachedBefore: reached)
         while !Task.isCancelled {
             phase = .connecting
-            strike = Date()
             let key: NIOSSHPrivateKey
             do {
                 key = try await unlockKey()
@@ -1164,6 +1187,7 @@ final class ConsoleConnection {
                 watch.cancel()
                 stopNoAnswer()
                 tries.answered()
+                if showsCover && !away { light() }
                 phase = .live
                 opening.becameLive()
                 stillTrying = false
