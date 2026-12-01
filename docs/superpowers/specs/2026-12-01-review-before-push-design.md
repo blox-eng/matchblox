@@ -55,11 +55,11 @@ gate = "sensitive"            # off | sensitive | careful | every
 gate = "careful"
 
 [review.surfaces]             # labels and path globs; these are the defaults
-auth    = ["**/auth/**", "**/login/**", "**/session*"]
+auth    = ["**/auth/**", "**/login/**", "**/session*", "**/session*/**"]
 money   = ["**/billing/**", "**/payment*/**"]
 uploads = ["**/upload*/**"]
 webhooks = ["**/webhook*/**"]
-secrets = ["**/.env*", "**/*secret*", "**/*.pem", "**/*.key"]
+secrets = ["**/.env*", "**/*secret*", "**/*secret*/**", "**/*.pem", "**/*.key"]
 ci      = [".github/workflows/**", ".gitlab-ci.yml", ".circleci/**"]
 agent-tools = ["**/.claude/**", "AGENTS.md", "CLAUDE.md", "**/hooks/**"]
 personal-data = ["**/users/**", "**/people/**"]

@@ -37,6 +37,8 @@ func TestGateTable(t *testing.T) {
 		{"ci at off", "off", Review{Files: []File{changed(".github/workflows/test.yml", 1, 1)}}, Facts{}, false, nil},
 		{"lockfile at any depth", "sensitive", Review{Files: []File{changed("web/package-lock.json", 5, 5)}}, Facts{}, true, []Reason{{"lockfiles", "web/package-lock.json"}}},
 		{"auth at the root", "sensitive", Review{Files: []File{changed("auth/token.go", 2, 0)}}, Facts{}, true, []Reason{{"auth", "auth/token.go"}}},
+		{"session folder", "sensitive", Review{Files: []File{changed("src/session/store.go", 2, 0)}}, Facts{}, true, []Reason{{"auth", "src/session/store.go"}}},
+		{"secrets folder", "sensitive", Review{Files: []File{changed("config/secrets/prod.yaml", 2, 0)}}, Facts{}, true, []Reason{{"secrets", "config/secrets/prod.yaml"}}},
 		{"deleted _test file", "sensitive", Review{Files: []File{deleted("limits/sources_test.go")}}, Facts{}, true, []Reason{{"tests", "limits/sources_test.go"}}},
 		{"deleted file in test folder", "sensitive", Review{Files: []File{deleted("foo/test/x.js")}}, Facts{}, true, []Reason{{"tests", "foo/test/x.js"}}},
 		{"deleted testing.go is no test", "sensitive", Review{Files: []File{deleted("src/testing.go")}}, Facts{}, false, nil},

@@ -256,11 +256,11 @@ func TestReviewDefaults(t *testing.T) {
 		t.Fatalf("default review.gate %q", c.Review.Gate)
 	}
 	want := map[string][]string{
-		"auth":          {"**/auth/**", "**/login/**", "**/session*"},
+		"auth":          {"**/auth/**", "**/login/**", "**/session*", "**/session*/**"},
 		"money":         {"**/billing/**", "**/payment*/**"},
 		"uploads":       {"**/upload*/**"},
 		"webhooks":      {"**/webhook*/**"},
-		"secrets":       {"**/.env*", "**/*secret*", "**/*.pem", "**/*.key"},
+		"secrets":       {"**/.env*", "**/*secret*", "**/*secret*/**", "**/*.pem", "**/*.key"},
 		"ci":            {".github/workflows/**", ".gitlab-ci.yml", ".circleci/**"},
 		"agent-tools":   {"**/.claude/**", "AGENTS.md", "CLAUDE.md", "**/hooks/**"},
 		"personal-data": {"**/users/**", "**/people/**"},
@@ -283,7 +283,7 @@ func TestReviewLabelReplaces(t *testing.T) {
 	if !reflect.DeepEqual(s["ci"], []string{"build/**"}) {
 		t.Fatalf("ci = %v", s["ci"])
 	}
-	if !reflect.DeepEqual(s["auth"], []string{"**/auth/**", "**/login/**", "**/session*"}) {
+	if !reflect.DeepEqual(s["auth"], []string{"**/auth/**", "**/login/**", "**/session*", "**/session*/**"}) {
 		t.Fatalf("auth lost its default: %v", s["auth"])
 	}
 	if d := Default().Review.SurfacesOrDefault(); !reflect.DeepEqual(d["ci"], []string{".github/workflows/**", ".gitlab-ci.yml", ".circleci/**"}) {
