@@ -670,9 +670,12 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 			return proto.Result{Err: "the comment names no line"}
 		}
 		c.Head, c.At = head, s.now().UTC()
+		if in.Was != nil {
+			return errResult(store.Move(*in.Was, *c))
+		}
 		return errResult(store.Comment(*c))
 	case proto.ReviewCommentsPrefix:
-		body := proto.ReviewComments{Unsent: store.Unsent(head)}
+		body := proto.ReviewComments{Unsent: store.Unsent(head), Older: store.Older(head)}
 		if to, err := s.reviewFor(ctx, git, x, store, branch); err == nil {
 			body.For = &to
 		}
@@ -687,7 +690,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		}
 		return proto.Result{Body: raw}
 	case proto.ReviewDiscardPrefix:
-		return errResult(store.Discard(head, in.Typed))
+		return errResult(store.Discard(in.Typed))
 	case proto.ReviewSentPrefix:
 		if err := store.Sent(head); err != nil && !errors.Is(err, review.ErrNothingToSend) {
 			return proto.Result{Err: err.Error()}
@@ -755,7 +758,7 @@ func tracks(git func(...string) (string, error), remote, ref string) bool {
 
 // reviewOK approves head for the push to, and tells the agent in one line.
 func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.Store, head string, to proto.ReviewFor) proto.Result {
-	if n := len(store.Unsent(head)); n > 0 {
+	if n := len(store.Unsent(head)) + len(store.Older(head)); n > 0 {
 		are := "are"
 		if n == 1 {
 			are = "is"

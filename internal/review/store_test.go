@@ -139,13 +139,13 @@ func TestDiscardNeedsYes(t *testing.T) {
 	if err := s.Comment(comment("3f9a2c1", "main.go", 1, "a")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Discard("3f9a2c1", ""); err == nil {
+	if err := s.Discard(""); err == nil {
 		t.Fatal("Discard without yes: no error")
 	}
 	if u := s.Unsent("3f9a2c1"); len(u) != 1 {
 		t.Fatalf("comments after a refused discard: %+v", u)
 	}
-	if err := s.Discard("3f9a2c1", "yes"); err != nil {
+	if err := s.Discard("yes"); err != nil {
 		t.Fatal(err)
 	}
 	if u := s.Unsent("3f9a2c1"); len(u) != 0 {

@@ -1794,3 +1794,63 @@ func TestNewHeadShowsSentComments(t *testing.T) {
 		t.Fatal("a sent comment is unsent again")
 	}
 }
+
+// Comments not sent at an older head come back at the new one, each on
+// the line of the new head with its text: the service keeps it there, in
+// place of the old.
+func TestUnsentCommentsFollowTheChange(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	old := "3f9a2c1d00000000000000000000000000000000"
+	older := []review.Comment{
+		{File: "a.go", Line: 3, Side: "new", Code: "package a", Text: "name this", Head: old},
+		{File: "a.go", Line: 2, Side: "new", Code: "func B() int {", Text: "why B", Head: old},
+	}
+	f := openedReview(t, d, proto.ReviewComments{Older: older})
+	if len(f.rev.comments) != 2 || len(f.rev.older) != 0 {
+		t.Fatalf("comments %+v, older %+v", f.rev.comments, f.rev.older)
+	}
+	for _, want := range []struct {
+		line int
+		text string
+	}{{1, "name this"}, {7, "why B"}} {
+		c, ok := f.rev.comments[commentKey("a.go", reviewLine{kind: '+', new: want.line})]
+		if !ok || c.text != want.text {
+			t.Fatalf("a.go:%d: %+v, want %q", want.line, c, want.text)
+		}
+	}
+	moves := d.actsOn(proto.ReviewCommentPrefix + "%")
+	if len(moves) != 2 {
+		t.Fatalf("moves %+v, want two", moves)
+	}
+	for _, a := range moves {
+		in := reviewOf(t, a)
+		if in.Was == nil || in.Was.Head != old || in.Comment == nil || in.Comment.Text != in.Was.Text {
+			t.Fatalf("move %+v", in)
+		}
+	}
+	if text := frameText(f); strings.Contains(text, "unsent at") || !strings.Contains(lastLine(text), "2 comments") {
+		t.Fatalf("the pane:\n%s", text)
+	}
+}
+
+// A comment whose line is gone at the new head shows under the head it
+// was made at, and y counts it before it approves.
+func TestAnUnsentCommentWhoseLineIsGone(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	old := "3f9a2c1d00000000000000000000000000000000"
+	f := openedReview(t, d, proto.ReviewComments{Older: []review.Comment{
+		{File: "a.go", Line: 5, Side: "new", Code: "return 42", Text: "magic number", Head: old},
+	}})
+	text := frameText(f)
+	at := strings.Index(text, "unsent at 3f9a2c1")
+	if at < 0 || !strings.Contains(text[at:], "magic number") || len(f.rev.comments) != 0 {
+		t.Fatalf("the comment is not under unsent at 3f9a2c1:\n%s", text)
+	}
+	f = frameKey(t, f, "y")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "discard 1 comment and push? type yes") {
+		t.Fatalf("foot %q", foot)
+	}
+	if len(d.actsOn(proto.ReviewOKPrefix)) != 0 {
+		t.Fatal("y approved without asking")
+	}
+}

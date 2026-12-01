@@ -130,21 +130,45 @@ func (s *Store) Comment(c Comment) error {
 		return errors.New("review: a comment needs its head")
 	}
 	return s.update(func(k *kept) (bool, *Entry, error) {
-		i := slices.IndexFunc(k.Comments, func(o Comment) bool {
-			return o.Head == c.Head && o.File == c.File && o.Line == c.Line && o.Side == c.Side
-		})
-		switch {
-		case i < 0 && c.Text == "":
+		return k.comment(c), nil, nil
+	})
+}
+
+// Move keeps c, the comment was made at an older head, at c's head, and
+// takes was away, in one write. A was no longer kept moves nothing.
+func (s *Store) Move(was, c Comment) error {
+	if c.Head == "" || c.Text == "" || was.Head == c.Head {
+		return errors.New("review: a comment moves to a newer head, with its text")
+	}
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		i := slices.IndexFunc(k.Comments, was.sameLine)
+		if i < 0 {
 			return false, nil, nil
-		case i < 0:
-			k.Comments = append(k.Comments, c)
-		case c.Text == "":
-			k.Comments = slices.Delete(k.Comments, i, i+1)
-		default:
-			k.Comments[i] = c
 		}
+		k.Comments = slices.Delete(k.Comments, i, i+1)
+		k.comment(c)
 		return true, nil, nil
 	})
+}
+
+func (c Comment) sameLine(o Comment) bool {
+	return o.Head == c.Head && o.File == c.File && o.Line == c.Line && o.Side == c.Side
+}
+
+// comment keeps c as Comment does, and reports whether k changed.
+func (k *kept) comment(c Comment) bool {
+	i := slices.IndexFunc(k.Comments, c.sameLine)
+	switch {
+	case i < 0 && c.Text == "":
+		return false
+	case i < 0:
+		k.Comments = append(k.Comments, c)
+	case c.Text == "":
+		k.Comments = slices.Delete(k.Comments, i, i+1)
+	default:
+		k.Comments[i] = c
+	}
+	return true
 }
 
 // Unsent is the comments made at head and not yet sent.
@@ -153,6 +177,18 @@ func (s *Store) Unsent(head string) []Comment {
 	var out []Comment
 	for _, c := range k.Comments {
 		if c.Head == head {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// Older is the comments made at heads other than head and not yet sent.
+func (s *Store) Older(head string) []Comment {
+	k, _ := s.locked()
+	var out []Comment
+	for _, c := range k.Comments {
+		if c.Head != head {
 			out = append(out, c)
 		}
 	}
@@ -263,16 +299,16 @@ func (s *Store) LastPass(url, ref string) string {
 	return passes[len(passes)-1].Head
 }
 
-// Discard drops the unsent comments of head. typed is what the owner typed
-// to confirm; only "yes" discards.
-func (s *Store) Discard(head, typed string) error {
+// Discard drops the unsent comments, at every head. typed is what the
+// owner typed to confirm; only "yes" discards.
+func (s *Store) Discard(typed string) error {
 	if typed != "yes" {
 		return errors.New("review: type yes to discard the comments")
 	}
 	return s.update(func(k *kept) (bool, *Entry, error) {
-		n := len(k.Comments)
-		k.Comments = slices.DeleteFunc(k.Comments, func(c Comment) bool { return c.Head == head })
-		return len(k.Comments) != n, nil, nil
+		changed := len(k.Comments) > 0
+		k.Comments = nil
+		return changed, nil, nil
 	})
 }
 

@@ -281,6 +281,9 @@ type ReviewAct struct {
 	Dir     string          `json:"dir"`
 	Comment *review.Comment `json:"comment,omitempty"`
 	Typed   string          `json:"typed,omitempty"` // discard: what the owner typed to confirm
+	// Was: a comment kept unsent at an older head that Comment, its line
+	// found again at this head, takes the place of.
+	Was *review.Comment `json:"was,omitempty"`
 	ReviewFor
 }
 
@@ -297,10 +300,12 @@ type ReviewFor struct {
 }
 
 // ReviewComments is the Body of a review-comments read: the comments at
-// the head not sent yet, the sends of the branch at earlier heads, and
-// the push an ok would be for.
+// the head not sent yet, those of the branch's older heads not sent
+// either, the sends of the branch at earlier heads, and the push an ok
+// would be for.
 type ReviewComments struct {
 	Unsent []review.Comment `json:"unsent,omitempty"`
+	Older  []review.Comment `json:"older,omitempty"`
 	Sent   []review.Entry   `json:"sent,omitempty"`
 	For    *ReviewFor       `json:"for,omitempty"`
 }

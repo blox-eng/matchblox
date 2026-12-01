@@ -104,6 +104,15 @@ type reviewLine struct {
 // commentable: a line of source, where c opens a comment.
 func (l reviewLine) commentable() bool { return l.kind == '+' || l.kind == '-' || l.kind == ' ' }
 
+// number is the line's number a comment names: before the change for a
+// line the diff takes away, after it for any other.
+func (l reviewLine) number() int {
+	if l.kind == '-' {
+		return l.old
+	}
+	return l.new
+}
+
 // reviewFile is one file of the diff. loaded: lines are its diff. A file of
 // a diff too large to show at once loads when it opens. cut: only its first
 // reviewMaxLines lines are kept.

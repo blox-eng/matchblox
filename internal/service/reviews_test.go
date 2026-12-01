@@ -741,3 +741,47 @@ func TestAnOkHoldsWhenOthersPushedOnTop(t *testing.T) {
 		t.Fatalf("origin has %s, want %s", got[:7], amended[:7])
 	}
 }
+
+// Comments not sent at an older head are read at the new one; one moved
+// to its line at the new head leaves the old head, and the rest still
+// keep the ok back until they are discarded.
+func TestUnsentCommentsFollowTheChange(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	old := w.commit("a.go")
+	for _, c := range []*review.Comment{reviewComment("a.go", 1, "name this"), reviewComment("b.go", 3, "why 1")} {
+		if res := w.reviewAct(proto.ReviewCommentPrefix, proto.ReviewAct{Head: old, Dir: w.repo, Comment: c}); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+	}
+	head := w.commit("c.go")
+	got := w.read(head)
+	if len(got.Unsent) != 0 || len(got.Older) != 2 || got.Older[0].Head != old || got.Older[0].Text != "name this" {
+		t.Fatalf("read at the new head: %+v", got)
+	}
+	moved := got.Older[0]
+	moved.Line = 2
+	at := w.okAt(head)
+	in := at
+	in.Comment, in.Was = &moved, &got.Older[0]
+	if res := w.reviewAct(proto.ReviewCommentPrefix, in); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	got = w.read(head)
+	if len(got.Unsent) != 1 || got.Unsent[0].Line != 2 || got.Unsent[0].Head != head || len(got.Older) != 1 || got.Older[0].File != "b.go" {
+		t.Fatalf("after the move: %+v", got)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, at); res.Err != "2 comments are not sent · discard them first" {
+		t.Fatalf("ok with an older comment: %+v", res)
+	}
+	yes := at
+	yes.Typed = "yes"
+	if res := w.reviewAct(proto.ReviewDiscardPrefix, yes); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if got = w.read(head); len(got.Unsent) != 0 || len(got.Older) != 0 {
+		t.Fatalf("after the discard: %+v", got)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, at); res.Err != "" {
+		t.Fatalf("ok after the discard: %+v", res)
+	}
+}
