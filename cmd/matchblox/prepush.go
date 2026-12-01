@@ -1,0 +1,187 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/review"
+)
+
+const zeroSHA = "0000000000000000000000000000000000000000"
+
+// prepush is what each forwarder of a match's hooks folder runs: the
+// repository's own hook of that name first, with git's args and stdin,
+// then, for a pre-push of a match, the gate. It answers with the exit code.
+// It never asks the service: the hold decides when the service is down.
+func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "matchblox prepush: needs a hook name")
+		return 1
+	}
+	name, args := args[0], args[1:]
+	ctx := context.Background()
+	gate := name == "pre-push" && getenv("MATCHBLOX_MATCH") != ""
+	var in []byte
+	if gate {
+		var err error
+		if in, err = io.ReadAll(stdin); err != nil {
+			fmt.Fprintln(stderr, "matchblox prepush:", err)
+			return 1
+		}
+		stdin = bytes.NewReader(in)
+	}
+	if code := runRepoHook(ctx, name, args, stdin, stdout, stderr); code != 0 {
+		return code
+	}
+	if !gate {
+		return 0
+	}
+	if why := holdPush(ctx, in, getenv("MATCHBLOX_REVIEWS")); why != "" {
+		fmt.Fprintln(stderr, why)
+		return 1
+	}
+	return 0
+}
+
+// runRepoHook runs the repository's own hook called name, if it has one
+// that is not ours.
+func runRepoHook(ctx context.Context, name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	dir := ownHooksDir(ctx)
+	if dir == "" {
+		return 0
+	}
+	hook := filepath.Join(dir, name)
+	if fi, err := os.Stat(hook); err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 || review.IsForwarder(hook) {
+		return 0
+	}
+	cmd := exec.CommandContext(ctx, hook, args...) //nolint:gosec // the hook git itself would run
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0
+	case errors.As(err, &exit) && exit.ExitCode() > 0:
+		return exit.ExitCode()
+	default:
+		fmt.Fprintf(stderr, "matchblox prepush: %s: %v\n", hook, err)
+		return 1
+	}
+}
+
+// ownHooksDir is the hooks folder git would use without the match's
+// GIT_CONFIG_COUNT: core.hooksPath from any config, relative to the top of
+// the working tree, else the hooks of the common git folder.
+func ownHooksDir(ctx context.Context) string {
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_CONFIG_COUNT=") })
+	git := func(args ...string) string {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Env = env
+		out, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if p := git("config", "--path", "core.hooksPath"); p != "" {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		top := git("rev-parse", "--show-toplevel")
+		if top == "" {
+			top, _ = os.Getwd()
+		}
+		return filepath.Join(top, p)
+	}
+	if common := git("rev-parse", "--path-format=absolute", "--git-common-dir"); common != "" {
+		return filepath.Join(common, "hooks")
+	}
+	return ""
+}
+
+// holdPush is why a match's push waits, "" when it goes. refs is git's
+// pre-push stdin: one line per ref, local ref and sha, remote ref and sha.
+func holdPush(ctx context.Context, refs []byte, reviews string) string {
+	if !filepath.IsAbs(reviews) {
+		return "push waits: MATCHBLOX_REVIEWS names no reviews folder"
+	}
+	run := gitscan.Git
+	dir := "."
+	if top, err := run(ctx, dir, "rev-parse", "--show-toplevel"); err == nil {
+		dir = strings.TrimSpace(string(top))
+	}
+	cfg, _ := config.Load(config.Path()) // a broken config: the default gate
+	repo := review.RepoKey(ctx, run, dir)
+	stop := cfg.Review.StopFor(repo)
+	sc := bufio.NewScanner(bytes.NewReader(refs))
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) != 4 || f[1] == zeroSHA {
+			continue // a delete sends no change
+		}
+		branch, ok := strings.CutPrefix(f[0], "refs/heads/")
+		if !ok {
+			continue
+		}
+		if why := holdRef(ctx, run, dir, reviews, repo, branch, f[1], f[2], f[3], stop, cfg.Review.SurfacesOrDefault()); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch, local, remoteRef, remote, stop string, surfaces map[string][]string) string {
+	cannot := func(err error) string {
+		return fmt.Sprintf("push waits: the review cannot read %s: %v · head %s", branch, err, local[:7])
+	}
+	store, err := review.Open(reviews, repo, branch)
+	if err != nil {
+		return cannot(err)
+	}
+	if store.Approved(local) {
+		return ""
+	}
+	git := func(args ...string) (string, error) {
+		out, err := run(ctx, dir, args...)
+		return string(out), err
+	}
+	_, base, _ := review.Base(git, store.Base())
+	if base == "" {
+		return cannot(errors.New("no base branch"))
+	}
+	r, err := review.LoadAt(ctx, run, dir, base, local)
+	if err != nil {
+		return cannot(err)
+	}
+	r.Repo, r.Branch = repo, branch
+	facts := review.FactsFor(ctx, run, dir, r, store.History())
+	facts.Rewrites = remote != zeroSHA && !ancestor(ctx, run, dir, remote, local)
+	facts.ToDefault = remoteRef == "refs/heads/"+review.DefaultBranch(ctx, run, dir)
+	v := review.Decide(stop, r, facts, surfaces)
+	if !v.Waits {
+		return ""
+	}
+	labels := make([]string, len(v.Why))
+	for i, w := range v.Why {
+		labels[i] = w.Label
+	}
+	return "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:7]
+}
+
+// ancestor: commit a is in b's history. A commit this clone does not have
+// is not: the push would replace what origin has.
+func ancestor(ctx context.Context, run gitscan.Runner, dir, a, b string) bool {
+	_, err := run(ctx, dir, "merge-base", "--is-ancestor", "--end-of-options", a, b)
+	return err == nil
+}

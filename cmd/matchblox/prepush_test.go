@@ -1,0 +1,328 @@
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/review"
+)
+
+// hookWorld is a repository on branch feat with a bare origin, a home of
+// its own, the match hooks folder and a matchblox that logs each run.
+type hookWorld struct {
+	t                                  *testing.T
+	home, repo, remote, hooks, reviews string
+	log, bundle                        string
+	env                                []string // no match: the owner's own terminal
+}
+
+func newHookWorld(t *testing.T) *hookWorld {
+	t.Helper()
+	root := t.TempDir()
+	w := &hookWorld{
+		t:       t,
+		home:    filepath.Join(root, "home"),
+		repo:    filepath.Join(root, "repo"),
+		remote:  filepath.Join(root, "origin", "remote.git"),
+		hooks:   filepath.Join(root, "state", "hooks"),
+		reviews: filepath.Join(root, "state", "reviews"),
+		log:     filepath.Join(root, "prepush.log"),
+		bundle:  filepath.Join(root, "state", "matches", "match-1"),
+	}
+	for _, d := range []string{w.home, w.bundle, filepath.Join(root, "bin")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitconfig := "[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n"
+	if err := os.WriteFile(filepath.Join(w.home, ".gitconfig"), []byte(gitconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		for _, p := range []string{"GIT_", "HOME=", "XDG_CONFIG_HOME=", "MATCHBLOX_"} {
+			if strings.HasPrefix(kv, p) {
+				return true
+			}
+		}
+		return false
+	})
+	w.env = append(w.env, "HOME="+w.home, "XDG_CONFIG_HOME="+filepath.Join(w.home, ".config"), "GIT_CONFIG_NOSYSTEM=1")
+	// matchblox as the forwarders run it: this test binary, which logs each run.
+	exe := filepath.Join(root, "bin", "matchblox")
+	script := "#!/bin/bash\necho \"$*\" >> " + w.log + "\nIFS=$'\\x1f'; MATCHBLOX_TEST_ARGS=\"$*\" exec " + os.Args[0] + "\n"
+	if err := os.WriteFile(exe, []byte(script), 0o700); err != nil { //nolint:gosec // a test's own helper
+		t.Fatal(err)
+	}
+	if err := review.WriteHooks(w.hooks, exe); err != nil {
+		t.Fatal(err)
+	}
+	w.git(w.env, root, "init", "-q", "--bare", "-b", "main", w.remote)
+	w.git(w.env, root, "init", "-q", "-b", "main", w.repo)
+	w.write(w.repo, "README.md", "hello\n")
+	w.git(w.env, w.repo, "add", "-A")
+	w.git(w.env, w.repo, "commit", "-q", "-m", "start")
+	w.git(w.env, w.repo, "remote", "add", "origin", w.remote)
+	w.git(w.env, w.repo, "push", "-q", "origin", "main")
+	w.git(w.env, w.repo, "checkout", "-q", "-b", "feat")
+	return w
+}
+
+// match is the env matchLaunch gives a match's agent.
+func (w *hookWorld) match() []string {
+	return append(slices.Clone(w.env), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+w.hooks,
+		"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews)
+}
+
+func (w *hookWorld) try(env []string, dir string, args ...string) (string, error) {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		w.t.Fatalf("git %q did not end: %s", args, out)
+	}
+	return string(out), err
+}
+
+func (w *hookWorld) git(env []string, dir string, args ...string) string {
+	w.t.Helper()
+	out, err := w.try(env, dir, args...)
+	if err != nil {
+		w.t.Fatalf("git %q: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(out)
+}
+
+func (w *hookWorld) write(dir, name, text string) {
+	w.t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// commit adds name to dir and commits it, as the owner (no match env).
+func (w *hookWorld) commit(dir, name string) string {
+	w.t.Helper()
+	w.write(dir, name, name+" "+time.Now().String()+"\n")
+	w.git(w.env, dir, "add", "-A")
+	w.git(w.env, dir, "commit", "-q", "-m", "change "+name)
+	return w.git(w.env, dir, "rev-parse", "HEAD")
+}
+
+func (w *hookWorld) hook(dir, name, body string) {
+	w.t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body), 0o700); err != nil { //nolint:gosec // a hook must be executable
+		w.t.Fatal(err)
+	}
+}
+
+func (w *hookWorld) approve(dir, branch, head string) {
+	w.t.Helper()
+	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
+		cmd.Env = w.env
+		return cmd.Output()
+	}
+	s, err := review.Open(w.reviews, review.RepoKey(context.Background(), run, dir), branch)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := s.Approve(head, "desk"); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func (w *hookWorld) remoteHas(branch string) string {
+	w.t.Helper()
+	out, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return strings.TrimSpace(out)
+}
+
+func (w *hookWorld) ran() string {
+	b, _ := os.ReadFile(w.log)
+	return string(b)
+}
+
+func TestHoldStopsAMatchPush(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil {
+		t.Fatalf("the push went:\n%s", out)
+	}
+	want := "push waits: review waits in NEEDS YOU · why: ci · head " + head[:7]
+	if !strings.Contains(out, want) {
+		t.Fatalf("got\n%s\nwant %q", out, want)
+	}
+	if w.remoteHas("feat") != "" {
+		t.Fatal("origin has feat")
+	}
+}
+
+func TestApprovedHeadGoes(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	w.approve(w.repo, "feat", head)
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("an approved head waits: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != head {
+		t.Fatal("origin does not have the approved head")
+	}
+	next := w.commit(w.repo, ".github/workflows/y.yml")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+next[:7]) {
+		t.Fatalf("a new head went unread: %v\n%s", err, out)
+	}
+}
+
+// Hostile: the owner's push from their own terminal never meets the hold.
+func TestOwnPushGoes(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	if out, err := w.try(w.env, w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("the owner's push waits: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != head {
+		t.Fatal("origin does not have the owner's head")
+	}
+	if got := w.ran(); got != "" {
+		t.Fatalf("prepush ran on the owner's push: %q", got)
+	}
+}
+
+// Hostile: the repository's own pre-push runs with git's args and stdin,
+// and its no stops the push even when the owner approved the head.
+func TestRepoHookStillRuns(t *testing.T) {
+	const body = `echo "$@" > "$OUT/args"; cat > "$OUT/stdin"; echo "repo hook says no" >&2; exit 1` + "\n"
+	cases := []struct {
+		name  string
+		setup func(w *hookWorld) (dir, branch string)
+	}{
+		{"git hooks", func(w *hookWorld) (string, string) {
+			w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-push", body)
+			return w.repo, "feat"
+		}},
+		{"repo hooksPath", func(w *hookWorld) (string, string) {
+			w.git(w.env, w.repo, "config", "core.hooksPath", ".husky")
+			w.hook(filepath.Join(w.repo, ".husky"), "pre-push", body)
+			return w.repo, "feat"
+		}},
+		{"global hooksPath", func(w *hookWorld) (string, string) {
+			w.git(w.env, w.repo, "config", "--global", "core.hooksPath", "~/globalhooks")
+			w.hook(filepath.Join(w.home, "globalhooks"), "pre-push", body)
+			return w.repo, "feat"
+		}},
+		{"linked worktree", func(w *hookWorld) (string, string) {
+			wt := filepath.Join(filepath.Dir(w.repo), "wt")
+			w.git(w.env, w.repo, "worktree", "add", "-q", "-b", "side", wt)
+			w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-push", body)
+			return wt, "side"
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHookWorld(t)
+			out := t.TempDir()
+			dir, branch := c.setup(w)
+			head := w.commit(dir, "notes.txt")
+			w.approve(dir, branch, head)
+			res, err := w.try(append(w.match(), "OUT="+out), dir, "push", "origin", branch)
+			if err == nil {
+				t.Fatalf("the push went past the repo's hook:\n%s", res)
+			}
+			if !strings.Contains(res, "repo hook says no") {
+				t.Fatalf("not the repo hook's no:\n%s", res)
+			}
+			args, _ := os.ReadFile(filepath.Join(out, "args"))
+			if got := strings.TrimSpace(string(args)); got != "origin "+w.remote {
+				t.Fatalf("hook args %q, want %q", got, "origin "+w.remote)
+			}
+			stdin, _ := os.ReadFile(filepath.Join(out, "stdin"))
+			if want := "refs/heads/" + branch + " " + head + " refs/heads/" + branch + " " + strings.Repeat("0", 40) + "\n"; string(stdin) != want {
+				t.Fatalf("hook stdin %q, want %q", stdin, want)
+			}
+			if !strings.Contains(w.ran(), "prepush pre-push origin") {
+				t.Fatalf("the match push did not go through the forwarder: %q", w.ran())
+			}
+			if w.remoteHas(branch) != "" {
+				t.Fatal("origin has the branch")
+			}
+		})
+	}
+}
+
+// Hostile: inside a match, every other hook of the repository still runs.
+func TestOtherHooksStillRun(t *testing.T) {
+	w := newHookWorld(t)
+	hooks := filepath.Join(w.repo, ".git", "hooks")
+	w.hook(hooks, "pre-commit", "echo no commits today >&2; exit 1\n")
+	w.write(w.repo, "a.txt", "a\n")
+	w.git(w.env, w.repo, "add", "-A")
+	out, err := w.try(w.match(), w.repo, "commit", "-m", "a")
+	if err == nil || !strings.Contains(out, "no commits today") {
+		t.Fatalf("the repo's pre-commit did not stop the commit: %v\n%s", err, out)
+	}
+	w.hook(hooks, "pre-commit", "exit 0\n")
+	w.hook(hooks, "commit-msg", `echo "Checked-by: commit-msg" >> "$1"`+"\n")
+	if out, err := w.try(w.match(), w.repo, "commit", "-m", "a"); err != nil {
+		t.Fatalf("commit: %v\n%s", err, out)
+	}
+	if msg := w.git(w.env, w.repo, "log", "-1", "--format=%B"); !strings.Contains(msg, "Checked-by: commit-msg") {
+		t.Fatalf("commit-msg did not edit the message: %q", msg)
+	}
+	for _, name := range []string{"prepush pre-commit", "prepush commit-msg"} {
+		if !strings.Contains(w.ran(), name) {
+			t.Fatalf("%s did not go through the forwarder: %q", name, w.ran())
+		}
+	}
+}
+
+func TestNoLoopOnOwnFolder(t *testing.T) {
+	w := newHookWorld(t)
+	w.git(w.env, w.repo, "config", "core.hooksPath", w.hooks)
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+head[:7]) {
+		t.Fatalf("the gate did not decide: %v\n%s", err, out)
+	}
+	if n := strings.Count(w.ran(), "prepush pre-push"); n != 1 {
+		t.Fatalf("prepush ran %d times: %q", n, w.ran())
+	}
+}
+
+func TestHoldNoMatchEnvGoes(t *testing.T) {
+	w := newHookWorld(t)
+	out := t.TempDir()
+	w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-push", `touch "$OUT/ran"`+"\n")
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	env := slices.DeleteFunc(w.match(), func(kv string) bool { return strings.HasPrefix(kv, "MATCHBLOX_MATCH=") })
+	if res, err := w.try(append(env, "OUT="+out), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a push with no match waits: %v\n%s", err, res)
+	}
+	if w.remoteHas("feat") != head {
+		t.Fatal("origin does not have the head")
+	}
+	if _, err := os.Stat(filepath.Join(out, "ran")); err != nil {
+		t.Fatal("the repo's pre-push did not run")
+	}
+	if !strings.Contains(w.ran(), "prepush pre-push") {
+		t.Fatalf("the forwarder did not run: %q", w.ran())
+	}
+}

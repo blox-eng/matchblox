@@ -59,15 +59,21 @@ func Base(git func(args ...string) (string, error), recorded string) (against, s
 // Load reads the committed change of the branch in dir against base: what
 // a push would send. Uncommitted and untracked files are not in it.
 func Load(ctx context.Context, run gitscan.Runner, dir, base string) (Review, error) {
+	return LoadAt(ctx, run, dir, base, "HEAD")
+}
+
+// LoadAt is Load of the commit head in place of HEAD: a push can send a
+// branch that is not checked out.
+func LoadAt(ctx context.Context, run gitscan.Runner, dir, base, head string) (Review, error) {
 	r := Review{Base: base}
-	diff, err := run(ctx, dir, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--histogram", "-M", "--end-of-options", base+"...HEAD")
+	diff, err := run(ctx, dir, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--histogram", "-M", "--end-of-options", base+"..."+head)
 	if err != nil {
 		return r, err
 	}
 	if r.Files, err = Parse(diff); err != nil {
 		return r, err
 	}
-	log, err := run(ctx, dir, "log", "--reverse", "--format=%h%x00%s", "--end-of-options", base+"..HEAD")
+	log, err := run(ctx, dir, "log", "--reverse", "--format=%h%x00%s", "--end-of-options", base+".."+head)
 	if err != nil {
 		return r, err
 	}
@@ -76,11 +82,11 @@ func Load(ctx context.Context, run gitscan.Runner, dir, base string) (Review, er
 			r.Commits = append(r.Commits, Commit{Hash: hash, Subject: subject})
 		}
 	}
-	head, err := run(ctx, dir, "rev-parse", "HEAD")
+	sha, err := run(ctx, dir, "rev-parse", "--verify", "--end-of-options", head+"^{commit}")
 	if err != nil {
 		return r, err
 	}
-	r.Head = strings.TrimSpace(string(head))
+	r.Head = strings.TrimSpace(string(sha))
 	return r, nil
 }
 

@@ -37,6 +37,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/recovery"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/ships"
@@ -648,6 +649,12 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.loadFound()
 	s.loadUsed()
+	if s.Exe != "" {
+		// The matches launched before run the forwarders by this binary now.
+		if err := review.WriteHooks(s.hooksRoot(), s.Exe); err != nil {
+			fmt.Fprintln(os.Stderr, "matchblox: the match hooks were not written:", err)
+		}
+	}
 	s.loadUpdate()
 	go s.updateLoop(ctx)
 	go s.gitLoop(ctx)

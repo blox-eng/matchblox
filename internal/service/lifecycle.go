@@ -914,7 +914,7 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		return res
 	}
 	res.Skipped = append(res.Skipped, notes...)
-	s.recordStartBranch(name, startBranch)
+	s.recordStartBranch(ctx, name, dir, startBranch)
 	var pane string
 	var listErr error
 	if s.agentsPane(a) || (acct != nil && acct.fresh) {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -221,6 +222,7 @@ After compaction, read this brief again through MATCHBLOX_CONTEXT, then read you
 		argv = append([]string{"env", "OPENCODE_CONFIG_CONTENT=" + string(data)}, argv...)
 	}
 	env := []string{"env", matchContextEnv + "=" + filepath.Join(bundle, "awareness.md")}
+	env = append(env, s.holdEnv(bundle)...)
 	if agent == "codex" && acct == nil {
 		// tmux can retain a different CODEX_HOME from the service. Launch on
 		// the exact configuration home whose trust and instructions we read.
@@ -320,6 +322,41 @@ func earlierRefresh(text string) bool {
 		return false
 	}
 	return slices.Contains([]string{refreshNext, releasedRefreshNext, releasedRefreshNext2}, rest[len(q):])
+}
+
+// holdEnv makes a match's git run the hooks of hooksRoot, so its push
+// waits for the review when the gate says so. A GIT_CONFIG_COUNT of the
+// service's env is kept: ours goes at the next index. No forwarders, no
+// env: a hooks folder without them would skip the repository's own hooks.
+func (s *Service) holdEnv(bundle string) []string {
+	if s.Exe == "" || review.WriteHooks(s.hooksRoot(), s.Exe) != nil {
+		return nil
+	}
+	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	if err != nil || n < 0 {
+		n = 0
+	}
+	var env []string
+	for i := range n {
+		k := strconv.Itoa(i)
+		env = append(env, "GIT_CONFIG_KEY_"+k+"="+os.Getenv("GIT_CONFIG_KEY_"+k), "GIT_CONFIG_VALUE_"+k+"="+os.Getenv("GIT_CONFIG_VALUE_"+k))
+	}
+	k := strconv.Itoa(n)
+	return append(env,
+		"GIT_CONFIG_COUNT="+strconv.Itoa(n+1),
+		"GIT_CONFIG_KEY_"+k+"=core.hooksPath",
+		"GIT_CONFIG_VALUE_"+k+"="+s.hooksRoot(),
+		"MATCHBLOX_MATCH="+bundle,
+		"MATCHBLOX_REVIEWS="+s.reviewsRoot(),
+	)
+}
+
+func (s *Service) hooksRoot() string {
+	return filepath.Join(filepath.Dir(s.matchContextRoot()), "hooks")
+}
+
+func (s *Service) reviewsRoot() string {
+	return filepath.Join(filepath.Dir(s.matchContextRoot()), "reviews")
 }
 
 func (s *Service) matchContextRoot() string {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"maps"
 	"strings"
+
+	"github.com/blox-eng/matchblox/internal/review"
 )
 
 // startBranchOf is the branch dir is on now: `git rev-parse --abbrev-ref
@@ -24,10 +26,14 @@ func (s *Service) startBranchOf(ctx context.Context, dir string) string {
 
 // recordStartBranch keeps the branch a session started from, by the
 // session's name, for the review. Only a start the owner confirmed in a
-// folder that had a branch comes here.
-func (s *Service) recordStartBranch(name, branch string) {
+// folder that had a branch comes here. The reviews store of the branch dir
+// is on keeps it too, for the push hook, which has no service.
+func (s *Service) recordStartBranch(ctx context.Context, name, dir, branch string) {
 	if name == "" || branch == "" {
 		return
+	}
+	if dir != "" {
+		s.recordBase(ctx, dir, branch)
 	}
 	s.mu.Lock()
 	next := maps.Clone(s.cur.StartBranch)
@@ -39,6 +45,22 @@ func (s *Service) recordStartBranch(name, branch string) {
 	delete(s.startSeen, name) // a new session of that name: seen again from its first sample
 	s.mu.Unlock()
 	s.broadcast()
+}
+
+// recordBase keeps base in the reviews store of the branch dir is on.
+// Still on base, the branch is no base of itself: the review's fallbacks.
+func (s *Service) recordBase(ctx context.Context, dir, base string) {
+	on := s.startBranchOf(ctx, dir)
+	if on == "" || on == base {
+		return
+	}
+	run := func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		out, err := workGit(ctx, dir, args...)
+		return []byte(out), err
+	}
+	if st, err := review.Open(s.reviewsRoot(), review.RepoKey(ctx, run, dir), on); err == nil {
+		_ = st.SetBase(base) // no record: the review's own fallbacks
+	}
 }
 
 // pruneStartBranch forgets the start branch of a session that was seen

@@ -146,6 +146,8 @@ func run(args []string) error {
 		switch args[0] {
 		case "gate":
 			return gateMain(args[1:])
+		case "prepush":
+			os.Exit(prepush(args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 		case "authorize":
 			return authorize(args[1:])
 		case "pair":
