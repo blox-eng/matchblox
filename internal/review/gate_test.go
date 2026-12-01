@@ -55,6 +55,13 @@ func TestGateTable(t *testing.T) {
 		{"default branch at sensitive", "sensitive", one, Facts{ToDefault: true}, false, nil},
 		{"one line at every", "every", one, Facts{}, true, []Reason{{"every", ""}}},
 		{"one line at careful", "careful", one, Facts{}, false, nil},
+		{"ci at careful", "careful", Review{Files: []File{changed(".github/workflows/test.yml", 1, 1)}}, Facts{}, true, []Reason{{"ci", ".github/workflows/test.yml"}}},
+		{"deleted test at careful", "careful", Review{Files: []File{deleted("x_test.go")}}, Facts{}, true, []Reason{{"tests", "x_test.go"}}},
+		{"rewrites at careful", "careful", one, Facts{Rewrites: true}, true, []Reason{{"history", ""}}},
+		{"deleted test at off", "off", Review{Files: []File{deleted("x_test.go")}}, Facts{}, false, nil},
+		{"commented path at off", "off", one, Facts{Commented: []string{"a.go"}}, false, nil},
+		{"301 lines at off", "off", Review{Files: []File{changed("big.go", 200, 101)}}, Facts{}, false, nil},
+		{"default branch at off", "off", one, Facts{ToDefault: true}, false, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
