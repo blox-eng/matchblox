@@ -750,6 +750,22 @@ func (m Model) closePane(pane string) (tea.Model, tea.Cmd) {
 			m.chain = &chainView{on: on, panes: panes}
 			steps = append(steps, []string{"set-option", "-w", "-t", console, sample.ChainOption, strings.Join(panes, " ")})
 		}
+	} else if pane == m.beside {
+		m.besideShows = paneKey{}
+		steps = append(steps, append([]string{"respawn-pane", "-k", "-t", pane, "--"}, remote.BesideShell()...))
+	} else {
+		return m, func() tea.Msg {
+			if pane == liveOption(run, console, sample.HeaderOption) || pane == liveOption(run, console, sample.BarOption) {
+				return closedMsg{refused: true}
+			}
+			if !sameWindow(run, console, pane) {
+				return closedMsg{}
+			}
+			if _, err := run("kill-pane", "-t", pane); err != nil {
+				return closedMsg{err: err}
+			}
+			return closedMsg{}
+		}
 	}
 	return m, func() tea.Msg {
 		for _, step := range steps {
