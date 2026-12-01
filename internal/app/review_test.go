@@ -2,9 +2,14 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
+	"image/color"
+	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +21,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -1213,4 +1219,307 @@ func TestCommentOnRemovedLineOfRenamedFileNamesTheOldFile(t *testing.T) {
 	if text := pastes[0].Text; !strings.Contains(text, "notes.txt:2 (a removed line)") || strings.Contains(text, "list.txt:2") {
 		t.Fatalf("the comment does not name notes.txt:2:\n%s", text)
 	}
+}
+
+// litFrame is the review pane on testdata/review/<name>.diff at w×h, its
+// files read as loadReview reads them, the cursor on the first hunk's head.
+func litFrame(t *testing.T, name string, w, h int) frameModel {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "review", name+".diff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := review.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &reviewDiff{against: "main"}
+	for _, p := range parsed {
+		rf, _ := reviewFileOf(p)
+		d.files = append(d.files, rf)
+	}
+	f := newFrame("review", New(Options{NoMotion: true, Now: func() time.Time { return demoAt }, Pane: "%9"}))
+	f.rev = &reviewPane{spec: reviewSpec{name: "ux-pass", pane: "%7"}, comments: map[string]reviewComment{}, ready: true, diff: d}
+	next, _ := f.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return next.(frameModel)
+}
+
+// reviewGolden checks the frame's text against testdata/review/<file>.txt;
+// -update writes it. The colours are the tests' own checks.
+func reviewGolden(t *testing.T, f frameModel, file string) {
+	t.Helper()
+	lines := strings.Split(frameText(f), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	got := strings.Join(lines, "\n") + "\n"
+	path := filepath.Join("testdata", "review", file+".txt")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v: run go test ./internal/app -run 'TestReview' -update", err)
+	}
+	if got != string(want) {
+		t.Errorf("%s is out of date: run go test ./internal/app -run 'TestReview' -update\nwant:\n%s\ngot:\n%s", path, want, got)
+	}
+}
+
+// litRow is the drawn row whose text holds every one of words.
+func litRow(t *testing.T, f frameModel, words ...string) string {
+	t.Helper()
+	for _, row := range strings.Split(f.View().Content, "\n") {
+		plain := ansi.Strip(row)
+		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(plain, w) }) {
+			return row
+		}
+	}
+	t.Fatalf("no row holds %q in\n%s", words, frameText(f))
+	return ""
+}
+
+// litStyle is the SGR parameters in force where word first starts in row,
+// outside an escape.
+func litStyle(t *testing.T, row, word string) string {
+	t.Helper()
+	for off := 0; ; {
+		j := strings.Index(row[off:], word)
+		if j < 0 {
+			t.Fatalf("%q is not drawn whole in %q", word, row)
+		}
+		i := off + j
+		if e := strings.LastIndex(row[:i], "\x1b["); e >= 0 && !strings.Contains(row[e:i], "m") {
+			off = i + 1 // inside an escape
+			continue
+		}
+		seqs := reviewSGR.FindAllString(row[:i], -1)
+		if len(seqs) == 0 {
+			return ""
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(seqs[len(seqs)-1], "\x1b["), "m")
+	}
+}
+
+func sgrFg(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("38;2;%d;%d;%d", r>>8, g>>8, b>>8)
+}
+
+func sgrBg(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("48;2;%d;%d;%d", r>>8, g>>8, b>>8)
+}
+
+// sgrHas tells if the SGR parameters p turn on attribute a (1 bold, 9 struck).
+func sgrHas(p, a string) bool {
+	ps := strings.Split(p, ";")
+	for i := 0; i < len(ps); i++ {
+		switch {
+		case (ps[i] == "38" || ps[i] == "48") && i+1 < len(ps) && ps[i+1] == "2":
+			i += 4 // a colour: 38;2;r;g;b
+		case ps[i] == a:
+			return true
+		}
+	}
+	return false
+}
+
+func wantStyle(t *testing.T, row, word string, parts ...string) {
+	t.Helper()
+	p := litStyle(t, row, word)
+	for _, part := range parts {
+		if part == "1" || part == "9" {
+			if !sgrHas(p, part) {
+				t.Errorf("%q is drawn %q, want attribute %s", word, p, part)
+			}
+			continue
+		}
+		if !strings.Contains(p, part) {
+			t.Errorf("%q is drawn %q, want %q", word, p, part)
+		}
+	}
+}
+
+// The file list: each file with +n −n, a five-cell stat bar and its mark
+// (○ not viewed, ✓ viewed, ✎ has a comment), then the commits.
+func TestReviewFileListBars(t *testing.T) {
+	f := litFrame(t, "files", 120, 16)
+	f.rev.filesView = true
+	f.rev.diff.files[1].viewed = true
+	f.rev.comments[commentKey("docs/limits.md", reviewLine{kind: '+', new: 3})] = reviewComment{path: "docs/limits.md", line: 3, text: "say which login"}
+	f.rev.diff.commits = []review.Commit{
+		{Hash: "3f9a2c1", Subject: "feat(limits): ordered Cursor token sources"},
+		{Hash: "8b0e4d2", Subject: "docs: Cursor plan usage from any login"},
+	}
+	reviewGolden(t, f, "files-120x16")
+	lit := darkLit
+	sources := litRow(t, f, "○", "limits/sources.go", "+4 −3")
+	wantStyle(t, sources, "■■■", sgrFg(lit.Sign))
+	wantStyle(t, sources, "−3", sgrFg(lit.AshSign))
+	litRow(t, f, "✓", "limits/cursor.go", "+4 −0")
+	litRow(t, f, "✎", "docs/limits.md", "+1 −1")
+	text := frameText(f)
+	if c := strings.Index(text, "3f9a2c1 feat(limits): ordered Cursor token sources"); c < strings.Index(text, "docs/limits.md") || !strings.Contains(text, "8b0e4d2 docs: Cursor plan usage from any login") {
+		t.Fatalf("the commits do not follow the files:\n%s", text)
+	}
+
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	if cs := d.frame(t).rev.diff.commits; len(cs) != 1 || cs[0].Subject != "work" || cs[0].Hash == "" {
+		t.Fatalf("the review read the commits %+v, want the one commit work", cs)
+	}
+}
+
+// The spec's hunk, lit: two gutters, new code an ember row with a
+// flame-amber +, old code ash with −, changed words bold flame-core on the
+// word wash or struck ash, syntax in the cool tones, and an unchanged run
+// folded.
+func TestReviewDrawsLit(t *testing.T) {
+	f := litFrame(t, "sources", 120, 30)
+	f.rev.cur = 0
+	reviewGolden(t, f, "sources-120x30")
+	lit := darkLit
+	text := frameText(f)
+	if !regexp.MustCompile(`(?m)^ +8 +8 +type Source struct \{ *$`).MatchString(text) {
+		t.Fatalf("a line of context has not its two numbers:\n%s", text)
+	}
+	if !strings.Contains(text, "⋯ 23 unchanged lines · func readSources(home string, paths []string) []Source {") {
+		t.Fatalf("the unchanged run is not folded:\n%s", text)
+	}
+	hunk := litRow(t, f, "⋯ 23 unchanged lines")
+	wantStyle(t, hunk, "⋯", sgrFg(lit.Hunk), sgrBg(lit.HunkRow))
+
+	added := litRow(t, f, "+", "Path string")
+	wantStyle(t, added, "+", sgrFg(lit.Sign), sgrBg(lit.Row))
+	wantStyle(t, added, "9", sgrFg(lit.Num), sgrBg(lit.Gutter))
+	wantStyle(t, added, "Path", "1", sgrFg(lit.Word), sgrBg(lit.Wash))
+	wantStyle(t, added, "string", sgrBg(lit.Row))
+
+	removed := litRow(t, f, "−", "Name string")
+	wantStyle(t, removed, "−", sgrFg(lit.AshSign), sgrBg(lit.AshRow))
+	wantStyle(t, removed, "9", sgrFg(lit.AshNum), sgrBg(lit.AshGutter))
+	wantStyle(t, removed, "N", "9", sgrFg(lit.AshWord), sgrBg(lit.AshWash)) // lipgloss strikes rune by rune
+	wantStyle(t, removed, " string", sgrFg(lit.AshText), sgrBg(lit.AshRow))
+
+	wantStyle(t, litRow(t, f, "type Source struct"), "type", sgrFg(lit.Keyword))
+	wantStyle(t, litRow(t, f, "// A missing file"), "// A missing file", sgrFg(lit.Comment), sgrBg(lit.Row))
+	wantStyle(t, litRow(t, f, "Join(home, p)"), "ReadFile", sgrFg(lit.Func))
+
+	cursor := frameKey(t, litFrame(t, "files", 120, 30), "]")
+	wantStyle(t, litRow(t, cursor, "const cursorHome"), `".cursor"`, sgrFg(lit.String))
+}
+
+// Side by side from 160 columns: old left, new right, and nothing on the
+// side a one-sided line is absent from.
+func TestReviewSideBySide(t *testing.T) {
+	f := litFrame(t, "sources", 160, 30)
+	f.rev.cur, f.rev.side = 0, true
+	reviewGolden(t, f, "sources-side-160x30")
+	pair := ansi.Strip(litRow(t, f, "Name string", "Path string"))
+	if n, p := strings.Index(pair, "Name string"), strings.Index(pair, "Path string"); n > p || len([]rune(pair[:p])) < 80 {
+		t.Fatalf("old is not left of new: %q", pair)
+	}
+	one := []rune(ansi.Strip(litRow(t, f, "// A missing file")))
+	if left := strings.TrimSpace(string(one[:80])); left != "" {
+		t.Fatalf("a line only the new side has draws %q on the old side", left)
+	}
+
+	narrow := litFrame(t, "sources", 159, 30)
+	narrow.rev.cur, narrow.rev.side = 0, true
+	for _, row := range strings.Split(frameText(narrow), "\n") {
+		if strings.Contains(row, "Name string") && strings.Contains(row, "Path string") {
+			t.Fatalf("side by side under 160 columns: %q", row)
+		}
+	}
+}
+
+// litTokens are the lit colours of one theme, by field name.
+func litTokens(l litColours) map[string]color.Color {
+	out := map[string]color.Color{}
+	v := reflect.ValueOf(l)
+	for i := range v.NumField() {
+		out[v.Type().Field(i).Name] = v.Field(i).Interface().(color.Color)
+	}
+	return out
+}
+
+// TestLitTokensHaveOneOwner: theme.go is the one place a lit colour is
+// written; every other file of the package names the token.
+func TestLitTokensHaveOneOwner(t *testing.T) {
+	var hexes []string
+	for _, l := range []litColours{darkLit, lightLit} {
+		for _, c := range litTokens(l) {
+			hexes = append(hexes, hex(c)[1:])
+		}
+	}
+	err := filepath.WalkDir(".", func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || path == "theme.go" {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		up := strings.ToUpper(string(b))
+		for _, h := range hexes {
+			if strings.Contains(up, h) {
+				t.Errorf("%s writes the lit colour #%s: name its token in theme.go", path, h)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLitContrast: each text token on the row it is drawn on reaches 4.5:1,
+// in the dark and the light theme.
+func TestLitContrast(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		lit, tk := litOf(dark), Tokens(dark)
+		for _, p := range []struct {
+			fg, bg string
+			on     color.Color
+		}{
+			{"Num", "Gutter", lit.Gutter}, {"Sign", "Row", lit.Row}, {"Word", "Wash", lit.Wash},
+			{"Text", "Row", lit.Row}, {"Keyword", "Row", lit.Row}, {"String", "Row", lit.Row}, {"Func", "Row", lit.Row}, {"Comment", "Row", lit.Row},
+			{"AshNum", "AshGutter", lit.AshGutter}, {"AshSign", "AshRow", lit.AshRow}, {"AshText", "AshRow", lit.AshRow}, {"AshWord", "AshWash", lit.AshWash},
+			{"Hunk", "HunkRow", lit.HunkRow},
+			{"Text", "bg", tk["bg"]}, {"Keyword", "bg", tk["bg"]}, {"String", "bg", tk["bg"]}, {"Func", "bg", tk["bg"]}, {"Comment", "bg", tk["bg"]},
+		} {
+			fg := tk["fg"]
+			if p.fg != "Text" {
+				fg = litTokens(lit)[p.fg]
+			}
+			if r := contrast(fg, p.on); r < 4.5 {
+				t.Errorf("dark=%v: %s %s on %s %s is %.2f:1, want 4.5:1", dark, p.fg, hex(fg), p.bg, hex(p.on), r)
+			}
+		}
+	}
+}
+
+// contrast is the WCAG 2 contrast ratio of a and b.
+func contrast(a, b color.Color) float64 {
+	lum := func(c color.Color) float64 {
+		r, g, bl, _ := c.RGBA()
+		ch := func(v uint32) float64 {
+			x := float64(v>>8) / 255
+			if x <= 0.03928 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return 0.2126*ch(r) + 0.7152*ch(g) + 0.0722*ch(bl)
+	}
+	la, lb := lum(a), lum(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
 }

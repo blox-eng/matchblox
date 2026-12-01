@@ -115,6 +115,7 @@ type reviewFile struct {
 	loaded   bool
 	cut      bool
 	untrack  bool // a new file that git does not track yet
+	viewed   bool
 	lines    []reviewLine
 }
 
@@ -134,6 +135,7 @@ type reviewDiff struct {
 	mergeBase     string
 	head          string
 	dirty         int
+	commits       []review.Commit // oldest first
 	files         []reviewFile
 	big           bool
 }
@@ -199,6 +201,13 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	}
 	if out, err := git("rev-parse", "HEAD"); err == nil {
 		d.head = strings.TrimSpace(out)
+	}
+	if out, err := git("log", "--reverse", "--format=%h%x00%s", "--end-of-options", d.mergeBase+"..HEAD"); err == nil {
+		for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+			if hash, subject, ok := strings.Cut(line, "\x00"); ok {
+				d.commits = append(d.commits, review.Commit{Hash: hash, Subject: subject})
+			}
+		}
 	}
 	if out, err := git("status", "--porcelain=v1", "-z", "--no-renames"); err == nil {
 		d.dirty = strings.Count(out, "\x00")
@@ -380,8 +389,15 @@ func reviewFileOf(m review.File) (f reviewFile, size int) {
 		f.lines = append(f.lines, reviewLine{kind: 'm', text: "binary file"})
 	}
 	kinds := map[string]byte{"add": '+', "del": '-', "ctx": ' '}
+	next := 1 // the first old line after the hunks so far
 	for _, h := range m.Hunks {
-		f.lines = append(f.lines, reviewLine{kind: '@', text: reviewVisible(hunkHeadText(h))})
+		olds, _ := hunkCounts(h)
+		start := h.OldStart
+		if olds == 0 {
+			start++ // a hunk that only adds starts after its old line
+		}
+		f.lines = append(f.lines, reviewLine{kind: '@', text: reviewVisible(hunkHead(h, start-next))})
+		next = start + olds
 		for _, l := range h.Lines {
 			text, marks := reviewVisibleMarks(l.Text, l.Marks)
 			f.lines = append(f.lines, reviewLine{kind: kinds[l.Kind], text: text, old: l.Old, new: l.New, marks: marks})
@@ -397,9 +413,21 @@ func reviewFileOf(m review.File) (f reviewFile, size int) {
 	return f, size
 }
 
-// hunkHeadText is the @@ line git printed for h.
-func hunkHeadText(h review.Hunk) string {
-	var olds, news int
+// hunkHead is the head the review draws over h: the unchanged lines folded
+// above it and its function, or git's @@ line when nothing is folded.
+func hunkHead(h review.Hunk, unchanged int) string {
+	if unchanged <= 0 {
+		return hunkHeadText(h)
+	}
+	head := "⋯ " + plural(unchanged, "unchanged line")
+	if fn := strings.TrimSpace(h.Func); fn != "" {
+		head += " · " + fn
+	}
+	return head
+}
+
+// hunkCounts are the lines h spans before and after the change.
+func hunkCounts(h review.Hunk) (olds, news int) {
 	for _, l := range h.Lines {
 		if l.Kind != "add" {
 			olds++
@@ -408,6 +436,12 @@ func hunkHeadText(h review.Hunk) string {
 			news++
 		}
 	}
+	return olds, news
+}
+
+// hunkHeadText is the @@ line git printed for h.
+func hunkHeadText(h review.Hunk) string {
+	olds, news := hunkCounts(h)
 	span := func(start, n int) string {
 		if n == 1 {
 			return strconv.Itoa(start)

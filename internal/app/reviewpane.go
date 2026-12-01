@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image/color"
 	"io"
 	"slices"
 	"strconv"
@@ -13,9 +14,12 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -29,7 +33,9 @@ const (
 	reviewWait     = 12
 	reviewSendWait = 20
 	reviewField    = 500 // the most runes of one comment
-	reviewGutterW  = 10
+	reviewGutterW  = 15  // the cursor, the comment mark, the old and the new number, the sign
+	reviewSideMin  = 160 // the fewest columns that draw old and new side by side
+	reviewBarCells = 5
 )
 
 // reviewPane is the state of `matchblox frame --kind=review`.
@@ -41,6 +47,7 @@ type reviewPane struct {
 	at        int  // the file shown, or chosen in the file list
 	cur       int  // the line the cursor is on
 	filesView bool // a large diff: the file list shows
+	side      bool // old and new side by side, from reviewSideMin columns
 	comments  map[string]reviewComment
 	field     *string // the comment being typed; nil when no field is open
 	note      string
@@ -425,8 +432,8 @@ func (m frameModel) reviewHand(a reviewAct) (tea.Model, tea.Cmd) {
 // brow is a row of the file view: a line of the diff, the comment under
 // it, or the open field.
 type brow struct {
-	line int
-	kind byte // 'l', 'c' or 'f'
+	line, right int
+	kind        byte // 'l', 'c' or 'f'
 }
 
 func (m frameModel) reviewView() tea.View {
@@ -467,7 +474,7 @@ func (m frameModel) reviewDiffRows(w, h int, name string) []string {
 	r, d := m.rev, m.rev.diff
 	add, del := d.totals()
 	left := m.st.text.Render(name) + m.st.muted.Render(" · diff against ") + m.st.text.Render(reviewVisible(d.against)) +
-		m.st.muted.Render(" · "+plural(len(d.files), "file")+" ") + m.st.accent.Render("+"+strconv.Itoa(add)) + " " + m.st.neg.Render("−"+strconv.Itoa(del))
+		m.st.muted.Render(" · "+plural(len(d.files), "file")+" ") + m.litCounts(lipgloss.NewStyle(), add, del)
 	rows := []string{m.reviewHead(w, left)}
 	f := r.file()
 	for _, n := range m.reviewNotes() {
@@ -483,7 +490,7 @@ func (m frameModel) reviewDiffRows(w, h int, name string) []string {
 		if f.untrack {
 			fresh = m.st.muted.Render(" new")
 		}
-		rows = append(rows, " "+m.st.text.Bold(true).Render(reviewVisible(f.name()))+fresh+"  "+m.st.accent.Render("+"+strconv.Itoa(f.add))+" "+m.st.neg.Render("−"+strconv.Itoa(f.del))+pos)
+		rows = append(rows, " "+m.st.text.Bold(true).Render(reviewVisible(f.name()))+fresh+"  "+m.litCounts(lipgloss.NewStyle(), f.add, f.del)+pos)
 	}
 	room := max(h-len(rows)-1, 1)
 	var body []string
@@ -516,57 +523,88 @@ func (m frameModel) reviewNotes() []string {
 	return out
 }
 
+// litCounts are +add −del, in the ember sign and the ash sign, on base.
+func (m frameModel) litCounts(base lipgloss.Style, add, del int) string {
+	lit := m.st.lit
+	return base.Foreground(lit.Sign).Render("+"+strconv.Itoa(add)) + base.Foreground(lit.AshSign).Render(" −"+strconv.Itoa(del))
+}
+
+// litBar is a file's change in reviewBarCells cells: added in the ember
+// sign, removed in ash, as many cells as lines up to all of them.
+func (m frameModel) litBar(base lipgloss.Style, add, del int) string {
+	total := add + del
+	filled := min(total, reviewBarCells)
+	a := 0
+	if total > 0 {
+		a = (filled*add*2 + total) / (total * 2) // rounded
+	}
+	cell := func(c color.Color, n int) string { return base.Foreground(c).Render(strings.Repeat("■", n)) }
+	return cell(m.st.lit.Sign, a) + cell(m.st.lit.AshSign, filled-a) + cell(m.st.theme.Hair, reviewBarCells-filled)
+}
+
+// fileMark is ✎ for a file with a comment, ✓ for one viewed, else ○.
+func (r *reviewPane) fileMark(f reviewFile) string {
+	for _, c := range r.comments {
+		if c.path == f.path {
+			return "✎"
+		}
+	}
+	if f.viewed {
+		return "✓"
+	}
+	return "○"
+}
+
 func (m frameModel) reviewFileList(w, room int) []string {
 	r := m.rev
 	top := min(max(r.at-room/2, 0), max(len(r.diff.files)-room, 0))
 	var out []string
 	for i := top; i < len(r.diff.files) && len(out) < room; i++ {
 		f := r.diff.files[i]
-		mark, style := " ", m.st.text
+		pointer, base := " ", lipgloss.NewStyle()
 		if i == r.at {
-			mark, style = "▸", m.st.selected
+			pointer, base = "▸", m.st.selected
 		}
-		counts := "+" + strconv.Itoa(f.add) + " −" + strconv.Itoa(f.del)
+		counts, bar := m.litCounts(base, f.add, f.del), m.litBar(base, f.add, f.del)
 		if f.binary {
-			counts = "binary"
+			counts, bar = base.Foreground(m.st.theme.Muted).Render("binary"), base.Render(strings.Repeat(" ", reviewBarCells))
 		}
 		if f.untrack {
-			counts = "new " + counts
+			counts = base.Foreground(m.st.theme.Muted).Render("new ") + counts
 		}
-		path := ansi.Truncate(reviewVisible(f.name()), max(w-len(counts)-6, 4), "…")
-		line := " " + mark + " " + path
-		line = line + strings.Repeat(" ", max(w-lipgloss.Width(line)-len(counts)-2, 1)) + counts + " "
-		out = append(out, style.Render(fit(line, w)))
+		right := counts + base.Render("  ") + bar
+		left := " " + pointer + " " + r.fileMark(f) + " "
+		path := ansi.Truncate(reviewVisible(f.name()), max(w-lipgloss.Width(left)-lipgloss.Width(right)-2, 4), "…")
+		gap := max(w-lipgloss.Width(left)-lipgloss.Width(path)-lipgloss.Width(right)-1, 1)
+		end := strings.Repeat(" ", max(w-lipgloss.Width(left)-lipgloss.Width(path)-gap-lipgloss.Width(right), 0))
+		out = append(out, base.Foreground(m.st.theme.Text).Render(left+path+strings.Repeat(" ", gap))+right+base.Render(end))
+	}
+	if len(r.diff.commits) > 0 && len(out)+1 < room {
+		out = append(out, "")
+		for _, c := range r.diff.commits {
+			if len(out) >= room {
+				break
+			}
+			out = append(out, "   "+m.st.faint.Render(reviewVisible(c.Hash))+" "+m.st.text.Render(reviewVisible(c.Subject)))
+		}
 	}
 	return out
 }
 
 // reviewLines draws the lines of f around the cursor, with the comments
-// under their lines and the field under the cursor.
+// under their lines and the field under the cursor: old and new side by
+// side when that is on and the pane is wide enough.
 func (m frameModel) reviewLines(f *reviewFile, w, room int) []string {
 	r := m.rev
-	var rows []brow
-	curRow := 0
-	for i, l := range f.lines {
-		rows = append(rows, brow{i, 'l'})
-		if i == r.cur {
-			curRow = len(rows) - 1
-		}
-		if _, ok := r.comments[commentKey(f.path, l)]; ok && l.commentable() {
-			rows = append(rows, brow{i, 'c'})
-		}
-		if i == r.cur && r.field != nil {
-			rows = append(rows, brow{i, 'f'})
-			curRow = len(rows) - 1
-		}
-	}
+	side := r.side && w >= reviewSideMin
+	rows, curRow := r.rowsOf(f, side)
+	lex := lexers.Match(f.path)
 	top := min(max(curRow-room/2, 0), max(len(rows)-room, 0))
 	var out []string
 	for _, b := range rows[top:min(top+room, len(rows))] {
-		l := f.lines[b.line]
 		switch b.kind {
 		case 'c':
-			c := r.comments[commentKey(f.path, l)]
+			c := r.comments[commentKey(f.path, f.lines[b.line])]
 			out = append(out, m.st.accent.Render(fit(strings.Repeat(" ", reviewGutterW-4)+"✎ "+reviewClip(reviewVisible(c.text), max(w-reviewGutterW, 4)), w)))
 		case 'f':
 			k := m.rkeys()
@@ -575,18 +613,91 @@ func (m frameModel) reviewLines(f *reviewFile, w, room int) []string {
 				text += "  "
 			}
 			out = append(out, m.st.text.Render(strings.Repeat(" ", reviewGutterW-4)+"›  "+text)+m.st.muted.Render(k.enter+" add · "+k.esc+" cancel"))
-		default:
-			out = append(out, m.reviewLine(l, b.line == r.cur, r.comments[commentKey(f.path, l)].text != "", w))
+		case 'l':
+			l := f.lines[max(b.line, b.right)]
+			if side && b.line == b.right && l.commentable() || !side || !l.commentable() && b.line == b.right {
+				if !side || !l.commentable() {
+					out = append(out, m.reviewLine(f, max(b.line, b.right), w, lex))
+					continue
+				}
+			}
+			hw := (w - 1) / 2
+			out = append(out, m.reviewHalf(f, b.line, true, hw, lex)+" "+m.reviewHalf(f, b.right, false, w-hw-1, lex))
 		}
 	}
 	return out
 }
 
-func (m frameModel) reviewLine(l reviewLine, cursor, commented bool, w int) string {
+// rowsOf are the rows of f's view and the row of the cursor. Unified, a
+// row is one line; side by side, a row is a line before (line) and a line
+// after (right), -1 for none.
+func (r *reviewPane) rowsOf(f *reviewFile, side bool) (rows []brow, cur int) {
+	for _, p := range linePairs(f.lines, side) {
+		rows = append(rows, p)
+		at := []int{p.line}
+		if p.right != p.line {
+			at = append(at, p.right)
+		}
+		if slices.Contains(at, r.cur) {
+			cur = len(rows) - 1
+		}
+		for _, i := range at {
+			if i < 0 {
+				continue
+			}
+			if _, ok := r.comments[commentKey(f.path, f.lines[i])]; ok && f.lines[i].commentable() {
+				rows = append(rows, brow{line: i, kind: 'c'})
+			}
+		}
+		if r.field != nil && slices.Contains(at, r.cur) {
+			rows = append(rows, brow{line: r.cur, kind: 'f'})
+			cur = len(rows) - 1
+		}
+	}
+	return rows, cur
+}
+
+// linePairs are the rows of lines. Side by side, each run of removed lines
+// pairs in order with the run of added lines after it.
+func linePairs(lines []reviewLine, side bool) []brow {
+	var out []brow
+	for i := 0; i < len(lines); {
+		if !side || !lines[i].commentable() || lines[i].kind == ' ' {
+			out = append(out, brow{line: i, right: i, kind: 'l'})
+			i++
+			continue
+		}
+		j := i
+		for j < len(lines) && lines[j].kind == '-' {
+			j++
+		}
+		k := j
+		for k < len(lines) && lines[k].kind == '+' {
+			k++
+		}
+		for n := range max(j-i, k-j) {
+			b := brow{line: -1, right: -1, kind: 'l'}
+			if i+n < j {
+				b.line = i + n
+			}
+			if j+n < k {
+				b.right = j + n
+			}
+			out = append(out, b)
+		}
+		i = k
+	}
+	return out
+}
+
+// reviewLine draws line i of f across the pane: a hunk head, a note, or a
+// line of source with its two numbers.
+func (m frameModel) reviewLine(f *reviewFile, i, w int, lex chroma.Lexer) string {
+	l, cursor := f.lines[i], i == m.rev.cur
 	if l.kind == '@' || l.kind == 'm' {
-		style := m.st.faint
-		if l.kind == 'm' {
-			style = m.st.muted
+		style := m.st.muted
+		if l.kind == '@' {
+			style = lipgloss.NewStyle().Foreground(m.st.lit.Hunk).Background(m.st.lit.HunkRow)
 		}
 		text := strings.Repeat(" ", reviewGutterW-2) + l.text
 		if cursor {
@@ -594,26 +705,118 @@ func (m frameModel) reviewLine(l reviewLine, cursor, commented bool, w int) stri
 		}
 		return style.Render(fit(text, w))
 	}
-	mark, note, num := " ", " ", l.new
-	if cursor {
+	return m.litSource(f, i, reviewNum(l.old)+" "+reviewNum(l.new), w, lex)
+}
+
+// reviewHalf draws line i of f in one half of side by side: old is the
+// left half, with the numbers before the change. i < 0 is an empty half.
+func (m frameModel) reviewHalf(f *reviewFile, i int, old bool, w int, lex chroma.Lexer) string {
+	if i < 0 {
+		return strings.Repeat(" ", w)
+	}
+	num := f.lines[i].new
+	if old {
+		num = f.lines[i].old
+	}
+	return m.litSource(f, i, reviewNum(num), w, lex)
+}
+
+// reviewNum is a line number in four cells; blank on the side the line is
+// absent from.
+func reviewNum(n int) string {
+	if n == 0 {
+		return "    "
+	}
+	return fmt.Sprintf("%4d", n)
+}
+
+// litSource draws line i of f in w cells: the gutter with the cursor, the
+// comment mark and nums, then the sign and the code, lit.
+func (m frameModel) litSource(f *reviewFile, i int, nums string, w int, lex chroma.Lexer) string {
+	r, l, lit := m.rev, f.lines[i], m.st.lit
+	mark, note := " ", " "
+	if i == r.cur {
 		mark = "▸"
 	}
-	if commented {
+	if r.comments[commentKey(f.path, l)].text != "" {
 		note = "✎"
 	}
-	if l.kind == '-' {
-		num = l.old
+	gutter := mark + note + " " + nums + " "
+	sign := map[byte]string{'+': "+", '-': "−", ' ': " "}[l.kind]
+	if i == r.cur {
+		return m.st.selected.Render(fit(gutter+sign+" "+l.text, w))
 	}
-	plain := fmt.Sprintf("%s%s %4d %c ", mark, note, num, l.kind) + ansi.Truncate(l.text, max(w-reviewGutterW, 4), "…")
-	switch {
-	case cursor:
-		return m.st.selected.Render(fit(plain, w))
-	case l.kind == '+':
-		return m.st.accent.Render(plain)
-	case l.kind == '-':
-		return m.st.neg.Render(plain)
+	text := lipgloss.NewStyle().Foreground(m.st.theme.Text)
+	gut, row, signs, word := m.st.faint, text, text, text
+	tones := make([]color.Color, len(l.text))
+	switch l.kind {
+	case '+':
+		gut = lipgloss.NewStyle().Foreground(lit.Num).Background(lit.Gutter)
+		row = text.Background(lit.Row)
+		signs = row.Foreground(lit.Sign)
+		word = lipgloss.NewStyle().Bold(true).Foreground(lit.Word).Background(lit.Wash)
+		tones = m.reviewTones(lex, l.text)
+	case '-':
+		gut = lipgloss.NewStyle().Foreground(lit.AshNum).Background(lit.AshGutter)
+		row = lipgloss.NewStyle().Foreground(lit.AshText).Background(lit.AshRow)
+		signs = row.Foreground(lit.AshSign)
+		word = lipgloss.NewStyle().Strikethrough(true).Foreground(lit.AshWord).Background(lit.AshWash)
+	default:
+		tones = m.reviewTones(lex, l.text)
 	}
-	return m.st.text.Render(plain)
+	room := max(w-lipgloss.Width(gutter), 0)
+	code := ansi.Truncate(signs.Render(sign+" ")+litRuns(l.text, tones, l.marks, row, word), room, "…")
+	return gut.Render(gutter) + code + row.Render(strings.Repeat(" ", max(room-lipgloss.Width(code), 0)))
+}
+
+// reviewTones is the syntax colour of each byte of text, nil for the
+// text's own colour. The lexer only measures text: what is drawn is text.
+func (m frameModel) reviewTones(lex chroma.Lexer, text string) []color.Color {
+	tones := make([]color.Color, len(text))
+	if lex == nil {
+		return tones
+	}
+	it, err := lex.Tokenise(nil, text)
+	if err != nil {
+		return tones
+	}
+	at := 0
+	for tok := it(); tok != chroma.EOF && at < len(text); tok = it() {
+		v := tok.Value[:min(len(tok.Value), len(text)-at)]
+		if text[at:at+len(v)] != v {
+			break
+		}
+		for n := range len(v) {
+			tones[at+n] = m.st.tone(tok.Type)
+		}
+		at += len(v)
+	}
+	return tones
+}
+
+// litRuns draws text in runs: a changed word in word, else its syntax tone
+// on row.
+func litRuns(text string, tones []color.Color, marks []review.Span, row, word lipgloss.Style) string {
+	marked := func(i int) bool {
+		return slices.ContainsFunc(marks, func(s review.Span) bool { return s.From <= i && i < s.To })
+	}
+	same := func(a, b int) bool { return marked(a) == marked(b) && (marked(a) || tones[a] == tones[b]) }
+	var b strings.Builder
+	for start, i := 0, 1; start < len(text); i++ {
+		if i < len(text) && same(start, i) {
+			continue
+		}
+		style := row
+		switch {
+		case marked(start):
+			style = word
+		case tones[start] != nil:
+			style = row.Foreground(tones[start])
+		}
+		b.WriteString(style.Render(text[start:i]))
+		start = i
+	}
+	return b.String()
 }
 
 func (m frameModel) reviewFoot(w int) string {

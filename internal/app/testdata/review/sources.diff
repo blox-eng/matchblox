@@ -1,0 +1,28 @@
+diff --git a/limits/sources.go b/limits/sources.go
+index 0db374c..453ea08 100644
+--- a/limits/sources.go
++++ b/limits/sources.go
+@@ -6,7 +6,7 @@ import (
+ 
+ // Source is a place a Cursor token is read from.
+ type Source struct {
+-	Name string
++	Path string
+ 	Seen bool
+ }
+ 
+@@ -36,11 +36,12 @@ func readSources(home string, paths []string) []Source {
+ 	// step 22 of the walk: read, check, keep.
+ 	var out []Source
+ 	for _, p := range paths {
+-		b, err := os.ReadFile(p)
++		b, err := os.ReadFile(filepath.Join(home, p))
+ 		if err != nil {
++			// A missing file is no error: the next source is read.
+ 			continue
+ 		}
+-		out = append(out, Source{Name: string(b)})
++		out = append(out, Source{Path: string(b)})
+ 	}
+ 	return out
+ }

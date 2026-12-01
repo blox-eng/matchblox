@@ -87,6 +87,32 @@ as `--t-<token>` for the replay. A replay span gets the class `fg-<token>` or
 `bg-<token>`. To add a token: add it to `Tokens()`, to both `--t-` sets
 (dark and light) and the class list in `styles.css`, and to the tables here.
 
+### 2.3 Diff
+
+The review draws a change lit: new code burns, old code is ash, and the
+code itself is in cool tones. The code is `litColours` in
+`internal/app/theme.go`, the one place a diff colour is written. A changed
+word in new code is bold; in old code it is struck. Each text token reaches
+4.5:1 on the row it is drawn on (`TestLitContrast`). The light values are
+proposed: the owner picks them.
+
+| Token | Dark | Light (proposed) | Use |
+|---|---|---|---|
+| `ember-row` | `#22180D` | `#FBEBD3` | the row of an added line |
+| `ember-gutter` `ember-num` | `#2B1E0F` `#B98F44` | `#F5DFBE` `#7A5418` | its line numbers |
+| `ember-sign` | `#F5A54A` | `#A0500C` | its `+`, added counts and stat cells |
+| `ember-wash` `ember-word` | `#5A3510` `#FFD27A` | `#F3CB8E` `#5C2E00` | a changed word in it, bold |
+| `ash-row` | `#17171A` | `#EDEBE6` | the row of a removed line |
+| `ash-gutter` `ash-num` | `#1D1D21` `#8A8C96` | `#E4E2DC` `#5F5E66` | its line numbers |
+| `ash-sign` | `#8E96A8` | `#5C6270` | its `−`, removed counts and stat cells |
+| `ash-text` | `#8C8A88` | `#6A6661` | its code |
+| `ash-wash` `ash-word` | `#2C2D33` `#9A9CA6` | `#DAD8D2` `#57565E` | a changed word in it, struck |
+| `hunk-row` `hunk` | `#161A22` `#8E96A8` | `#E7EAF0` `#4F5870` | a hunk's head: `⋯ 23 unchanged lines · func …` |
+| `syntax-keyword` | `#A9B6CC` | `#3E5478` | keywords and types |
+| `syntax-string` | `#B9C79E` | `#4D6233` | strings |
+| `syntax-function` | `#F2EADB` | `#2B2418` | function names |
+| `syntax-comment` | `#9A907F` | `#6E6455` | comments |
+
 ## 3. The mark
 
 The mark is an isometric matchbox: three faces, a drawer, a striker on the
