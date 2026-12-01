@@ -371,3 +371,24 @@ func TestHoldGatesTagPush(t *testing.T) {
 		t.Fatal("origin has the tag")
 	}
 }
+
+// Hostile: the agent moves its local main onto its own change, so a diff
+// against local main is empty. The hold measures against what origin has.
+func TestHoldBaseIsWhatTheRemoteHas(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, "notes.txt")
+	w.git(w.env, w.repo, "push", "-q", "origin", "feat")
+	before := w.remoteHas("feat")
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	w.git(w.match(), w.repo, "branch", "-f", "main", head)
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil {
+		t.Fatalf("the push went:\n%s", out)
+	}
+	if want := "why: ci · head " + head[:7]; !strings.Contains(out, want) {
+		t.Fatalf("got\n%s\nwant %q", out, want)
+	}
+	if w.remoteHas("feat") != before {
+		t.Fatal("origin's feat moved")
+	}
+}

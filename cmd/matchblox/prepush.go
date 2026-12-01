@@ -184,9 +184,9 @@ func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch
 	if store.Approved(local) {
 		return ""
 	}
-	_, base, _ := review.Base(git, store.Base())
-	if base == "" {
-		return cannot(errors.New("no base branch"))
+	base, err := pushBase(git, store.Base(), remote)
+	if err != nil {
+		return cannot(err)
 	}
 	r, err := review.LoadAt(ctx, run, dir, base, local)
 	if err != nil {
@@ -205,6 +205,23 @@ func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch
 		labels[i] = w.Label
 	}
 	return "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:7]
+}
+
+// pushBase is the commit a push is measured from: what origin has of the
+// ref, so local refs the agent can move do not shrink the change. A new ref
+// is measured from the review's base branch.
+func pushBase(git func(args ...string) (string, error), recorded, remote string) (string, error) {
+	if remote == zeroSHA {
+		if _, base, _ := review.Base(git, recorded); base != "" {
+			return base, nil
+		}
+		return "", errors.New("no base branch")
+	}
+	out, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", remote+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("origin's %s is not in this clone: fetch it", remote[:7])
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // ancestor: commit a is in b's history. A commit this clone does not have
