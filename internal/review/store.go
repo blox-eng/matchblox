@@ -53,7 +53,7 @@ type Store struct {
 type kept struct {
 	Base      string              `json:"base,omitempty"`
 	Approvals map[string]approval `json:"approvals,omitempty"`
-	Passes    map[string][]pass   `json:"passes,omitempty"` // by remote URL, oldest first
+	Passes    map[string][]pass   `json:"passes,omitempty"` // by passKey, oldest first
 	Comments  []Comment           `json:"comments,omitempty"`
 }
 
@@ -193,26 +193,30 @@ func (s *Store) Approved(head string) bool {
 	return ok
 }
 
-// Pass keeps that the hold let head go to the remote at url.
-func (s *Store) Pass(url, head string) error {
-	if url == "" || head == "" {
-		return errors.New("review: a pass needs its remote and head")
+// Pass keeps that the hold let head go to ref on the remote at url. A pass
+// is no approval: it is where the next push to that ref is measured from.
+func (s *Store) Pass(url, ref, head string) error {
+	if url == "" || ref == "" || head == "" {
+		return errors.New("review: a pass needs its remote, ref and head")
 	}
+	key := passKey(url, ref)
 	return s.update(func(k *kept) (bool, *Entry, error) {
 		if k.Passes == nil {
 			k.Passes = map[string][]pass{}
 		}
-		passes := slices.DeleteFunc(k.Passes[url], func(p pass) bool { return p.Head == head })
+		passes := slices.DeleteFunc(k.Passes[key], func(p pass) bool { return p.Head == head })
 		passes = append(passes, pass{Head: head, At: time.Now().UTC()})
-		k.Passes[url] = passes[max(0, len(passes)-maxPasses):]
+		k.Passes[key] = passes[max(0, len(passes)-maxPasses):]
 		return true, nil, nil
 	})
 }
 
-// Passed: the hold let head go to the remote at url.
-func (s *Store) Passed(url, head string) bool {
+func passKey(url, ref string) string { return url + " " + ref }
+
+// Passed: the hold let head go to ref on the remote at url.
+func (s *Store) Passed(url, ref, head string) bool {
 	k, _ := s.locked()
-	return slices.ContainsFunc(k.Passes[url], func(p pass) bool { return p.Head == head })
+	return slices.ContainsFunc(k.Passes[passKey(url, ref)], func(p pass) bool { return p.Head == head })
 }
 
 // Discard drops the unsent comments of head. typed is what the owner typed

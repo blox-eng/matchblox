@@ -47,17 +47,19 @@ type JudgeInput struct {
 	Fetch func(ctx context.Context) error
 }
 
-// Judgment is the gate's answer for one head. Done: an approval or a pass
-// covers it, so nothing was measured.
+// Judgment is the gate's answer for one head. Done: nothing was measured,
+// because the owner approved the head and it adds to what the remote has,
+// or because it is what the remote has and the hold let it go there.
 type Judgment struct {
 	Review  Review
 	Verdict Verdict
 	Done    bool
 }
 
-// Judge measures in.SHA from its newest approved or passed ancestor, else
-// from where it leaves the remote's default branch, and decides if it
-// waits. The pre-push hold and the service's scan both decide with it.
+// Judge measures in.SHA from its newest ancestor that is approved or that
+// the hold let go to in.Ref, else from where it leaves the remote's default
+// branch, and decides if it waits. The pre-push hold and the service's scan
+// both decide with it.
 func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (Judgment, error) {
 	git := func(args ...string) (string, error) {
 		out, err := run(ctx, dir, args...)
@@ -79,12 +81,15 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	if err != nil {
 		return Judgment{}, err
 	}
-	marks, last := k.marks(in.Remote.URL)
-	if marks[sha] {
-		return Judgment{Done: true}, nil
-	}
 	if in.RemoteSHA != "" && !has(in.RemoteSHA) {
 		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))
+	}
+	marks, passed, last := k.marks(in.Remote.URL, in.Ref)
+	rewrites := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha) ||
+		last != "" && last != sha && !ancestor(last, sha)
+	_, approved := k.Approvals[sha]
+	if approved && !rewrites || in.RemoteSHA == sha && passed[sha] {
+		return Judgment{Done: true}, nil
 	}
 	defaultSHA := in.Remote.DefaultSHA()
 	if defaultSHA != "" && in.Fetch != nil && !has(defaultSHA) {
@@ -133,8 +138,7 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	f := Facts{
 		NoHistory: herr != nil,
 		ToDefault: in.Remote.DefaultBranch == "" || in.Ref == "refs/heads/"+in.Remote.DefaultBranch,
-		Rewrites: in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha) ||
-			last != "" && !ancestor(last, sha),
+		Rewrites:  rewrites,
 	}
 	for _, e := range history[max(0, len(history)-recentReviews):] {
 		for _, p := range e.Files {
@@ -168,25 +172,18 @@ func newCommits(git func(...string) (string, error), sha, base string, v RemoteV
 	return commits, nil
 }
 
-// marks are the heads approved, or passed to the remote at url, and last
-// is the newest of them.
-func (k kept) marks(url string) (map[string]bool, string) {
-	marks := map[string]bool{}
-	var last string
-	var at int64
-	note := func(head string, t int64) {
+// marks are the heads approved or passed to ref on the remote at url,
+// passed those passed, and last the newest pass.
+func (k kept) marks(url, ref string) (marks, passed map[string]bool, last string) {
+	marks, passed = map[string]bool{}, map[string]bool{}
+	for head := range k.Approvals {
 		marks[head] = true
-		if last == "" || t >= at {
-			last, at = head, t
-		}
 	}
-	for head, a := range k.Approvals {
-		note(head, a.At.UnixNano())
+	for _, p := range k.Passes[passKey(url, ref)] { // oldest first
+		marks[p.Head], passed[p.Head] = true, true
+		last = p.Head
 	}
-	for _, p := range k.Passes[url] {
-		note(p.Head, p.At.UnixNano())
-	}
-	return marks, last
+	return marks, passed, last
 }
 
 func short(sha string) string { return sha[:min(7, len(sha))] }

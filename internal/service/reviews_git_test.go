@@ -113,7 +113,7 @@ func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
 	w := newScanWorld(t, "main")
 	a := w.commit("docs/a.md")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	if err := w.store("feat").Pass(w.remote, a); err != nil {
+	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", a); err != nil {
 		t.Fatal(err)
 	}
 	if got := w.scan(); len(got) != 0 {

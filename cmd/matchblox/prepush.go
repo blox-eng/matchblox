@@ -191,7 +191,7 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, nam
 		passes = append(passes, p)
 	}
 	for _, p := range passes {
-		if err := p.store.Pass(remote.URL, p.head); err != nil {
+		if err := p.store.Pass(remote.URL, p.ref, p.head); err != nil {
 			return "push waits: the review cannot keep that " + p.head[:7] + " went: " + err.Error()
 		}
 	}
@@ -200,8 +200,8 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, nam
 
 // passed is one line of a push the hold lets go.
 type passed struct {
-	store *review.Store
-	head  string
+	store     *review.Store
+	ref, head string
 }
 
 func remoteUnseen(v review.RemoteView) string {
@@ -314,5 +314,5 @@ func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA strin
 	if j.Done {
 		head = local
 	}
-	return passed{store: store, head: head}, ""
+	return passed{store: store, ref: remoteRef, head: head}, ""
 }

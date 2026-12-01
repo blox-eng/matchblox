@@ -649,7 +649,85 @@ func TestHoldKeepsWhatItLetsGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !st.Passed(w.remote, head) {
+	if !st.Passed(w.remote, "refs/heads/feat", head) {
 		t.Fatalf("no pass kept for %s", head[:7])
+	}
+}
+
+// Hostile: a pass is no approval. A docs head the hold let go to feat,
+// pushed to main at careful, waits for the default branch.
+func TestHoldPassIsNoApproval(t *testing.T) {
+	w := newHookWorld(t)
+	w.write(filepath.Join(w.home, ".config", "matchblox"), "config.toml", "[review]\ngate = \"careful\"\n")
+	head := w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change to feat waits: %v\n%s", err, out)
+	}
+	before := w.remoteHas("main")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "HEAD:main")
+	if err == nil || !strings.Contains(out, "default-branch") || !strings.Contains(out, "head "+head[:7]) {
+		t.Fatalf("a head passed to feat went to main unjudged: %v\n%s", err, out)
+	}
+	if w.remoteHas("main") != before {
+		t.Fatal("origin's main moved")
+	}
+}
+
+// Hostile: a pass from a tag push is no approval for a branch. A docs
+// head tagged on main goes as a tag; pushed to main at careful, it waits.
+func TestHoldTagPassIsNoApproval(t *testing.T) {
+	w := newHookWorld(t)
+	w.write(filepath.Join(w.home, ".config", "matchblox"), "config.toml", "[review]\ngate = \"careful\"\n")
+	w.git(w.env, w.repo, "checkout", "-q", "main")
+	head := w.commit(w.repo, "docs/a.md")
+	w.git(w.env, w.repo, "tag", "v1")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "v1"); err != nil {
+		t.Fatalf("a docs tag waits: %v\n%s", err, out)
+	}
+	before := w.remoteHas("main")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
+	if err == nil || !strings.Contains(out, "why: default-branch · head "+head[:7]) {
+		t.Fatalf("a head passed as a tag went to main unjudged: %v\n%s", err, out)
+	}
+	if w.remoteHas("main") != before {
+		t.Fatal("origin's main moved")
+	}
+}
+
+// Hostile: an approval settles a fast-forward only. An approved head
+// force-pushed over a remote head it does not descend from waits.
+func TestHoldApprovedRewriteWaits(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change waits: %v\n%s", err, out)
+	}
+	before := w.remoteHas("feat")
+	w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
+	head := w.commit(w.repo, "docs/b.md")
+	w.approve(w.repo, "feat", head)
+	out, err := w.try(w.match(), w.repo, "push", "--force", "origin", "feat")
+	if err == nil || !strings.Contains(out, "why: history · head "+head[:7]) {
+		t.Fatalf("an approved rewrite went: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != before {
+		t.Fatal("origin's feat moved")
+	}
+}
+
+// An approved head that only adds to what the remote has goes.
+func TestHoldApprovedFastForwardGoes(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change waits: %v\n%s", err, out)
+	}
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	w.approve(w.repo, "feat", head)
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("an approved fast-forward waits: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != head {
+		t.Fatal("origin does not have the approved head")
 	}
 }
