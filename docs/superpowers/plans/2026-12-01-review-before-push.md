@@ -321,6 +321,8 @@ Surface: authentication
 
 - 2026-12-01: the owner ruled the gate's threat model (spec Rulings): honest mistakes. Declined on that ruling: the per-repository quiet-start marker finding (an agent would have to push a new repository's branch before the first scan, on purpose). Fixed instead: the default-branch baseline moves forward when the remote-tracking ref's reflog says `fetch`, so others' work on main is never a card; only `update by push` moves are judged.
 
+- 2026-12-01: security review of 754ddd8d — declined on the threat-model ruling: a reflog-inferred fetch replacing the recorded anchor, and fetch entries taken at their word (both need a forged reflog). Kept for the next fix round: a reflog read capped at 100 entries can hide an honest unreviewed push older than the window.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

@@ -358,7 +358,16 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 	}
 	if onBranch && head != "" {
 		v := views[ownRemote]
-		if remoteSHA := tracking[ownRemote].Heads[branch]; head != remoteSHA {
+		remoteSHA := tracking[ownRemote].Heads[branch]
+		behind := false // only behind its remote: nothing of the match's to judge
+		if remoteSHA != "" && head != remoteSHA {
+			_, err := run(ctx, dir, "merge-base", "--is-ancestor", "--end-of-options", head, remoteSHA)
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			behind = err == nil
+		}
+		if head != remoteSHA && !behind {
 			in := review.JudgeInput{SHA: head, Branch: branch, Ref: "refs/heads/" + branch, RemoteSHA: remoteSHA, Remote: v, Seen: seen}
 			if _, err := judge(in, "waits"); err != nil {
 				return nil, nil, err

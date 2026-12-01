@@ -549,3 +549,49 @@ func TestPushThenFetchStillShows(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want pushed-unreviewed main, why ci (pushed at %s)", got, head[:7])
 	}
 }
+
+// Others push a ci change to main; the match fetches and checks main out.
+// Its main is only behind origin/main: nothing of the match's waits.
+func TestBehindMainIsNoCard(t *testing.T) {
+	w := mainWorld(t)
+	w.othersPush(".github/workflows/x.yml")
+	w.git(w.repo, "fetch", "-q", "origin")
+	w.git(w.repo, "checkout", "-q", "main")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none for a main only behind origin/main", got)
+	}
+	w.git(w.repo, "merge", "-q", "--ff-only", "origin/main")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none once main is pulled", got)
+	}
+}
+
+// The owner pushes a ci change onto the match's branch from a clone of
+// their own; the match fetches it. Its branch is only behind: no card.
+func TestOwnersPushOnTheMatchBranchIsNoCard(t *testing.T) {
+	w := mainWorld(t)
+	a := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "-u", "origin", "feat")
+	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", a); err != nil { // as the hold lets it go
+		t.Fatal(err)
+	}
+	owner := filepath.Join(filepath.Dir(w.repo), "owner")
+	w.git(filepath.Dir(w.repo), "clone", "-q", "-b", "feat", w.remote, owner)
+	if err := os.MkdirAll(filepath.Join(owner, ".github", "workflows"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(owner, ".github", "workflows", "p.yml"), []byte("owner\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.git(owner, "add", "-A")
+	w.git(owner, "commit", "-q", "-m", "owner's ci change")
+	w.git(owner, "push", "-q", "origin", "feat")
+	w.git(w.repo, "fetch", "-q", "origin")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none for the owner's push, fetched", got)
+	}
+	w.git(w.repo, "merge", "-q", "--ff-only", "origin/feat")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none for the owner's push, pulled", got)
+	}
+}
