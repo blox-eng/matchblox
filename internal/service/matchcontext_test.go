@@ -95,11 +95,9 @@ func TestCodexLaunchTrustAndNetworkAreScoped(t *testing.T) {
 	}
 }
 
-// Codex 0.172's TUI drops the launch prompt while an HTTP MCP server such as
-// Linear is connecting: the pane sits idle and Enter queues. Disable each
-// HTTP server for this invocation only. Stdio servers stay. Incident: switch
-// to Codex froze on this host, 2026-12-01, with [mcp_servers.linear] in
-// ~/.codex/config.toml.
+// Codex 0.172's TUI drops the launch prompt while an HTTP MCP server is
+// connecting: the pane sits idle and Enter queues. Disable each HTTP
+// server for this invocation only. Stdio servers stay.
 func TestCodexLaunchDisablesMCPServersSoTheFirstPromptStarts(t *testing.T) {
 	s, _ := switchTest(t)
 	s.Home = t.TempDir()
@@ -107,7 +105,7 @@ func TestCodexLaunchDisablesMCPServersSoTheFirstPromptStarts(t *testing.T) {
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := "[mcp_servers.linear]\nurl = 'https://mcp.linear.app/mcp'\n\n[mcp_servers.notes]\ncommand = 'notes-mcp'\n"
+	config := "[mcp_servers.http]\nurl = 'https://mcp.example.test/mcp'\n\n[mcp_servers.notes]\ncommand = 'notes-mcp'\n"
 	path := filepath.Join(folder, "config.toml")
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -123,9 +121,9 @@ func TestCodexLaunchDisablesMCPServersSoTheFirstPromptStarts(t *testing.T) {
 		}
 	}
 	servers, _ := values["mcp_servers"].(map[string]any)
-	got, _ := servers["linear"].(map[string]any)
+	got, _ := servers["http"].(map[string]any)
 	if got["enabled"] != false {
-		t.Errorf("mcp_servers.linear.enabled = %v, want false in %q", got["enabled"], args)
+		t.Errorf("mcp_servers.http.enabled = %v, want false in %q", got["enabled"], args)
 	}
 	if _, ok := servers["notes"]; ok {
 		t.Errorf("disabled stdio MCP notes: %q", args)

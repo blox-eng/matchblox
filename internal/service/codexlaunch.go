@@ -52,9 +52,8 @@ func canonicalLaunchDir(dir string) (string, error) {
 // cloned) and workspace-write network access for this invocation. It never changes sandbox mode, command approvals, hook trust
 // or persisted configuration. Explicit untrusted choices stop the launch.
 // HTTP MCP servers are disabled for the invocation: Codex 0.172's TUI
-// drops the first prompt while one connects, and the pane sits idle
-// (switch freeze, 2026-12-01, Linear in ~/.codex/config.toml). Stdio
-// servers stay.
+// drops the first prompt while one connects, and the pane sits idle.
+// Stdio servers stay.
 func (s *Service) codexLaunchConfig(dir string, trust bool, acct *onAccount, bootstrap string) ([]string, error) {
 	real, err := canonicalLaunchDir(dir)
 	if err != nil {
