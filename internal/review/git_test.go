@@ -107,6 +107,7 @@ func TestLoadCommitted(t *testing.T) {
 		gitIn(t, dir, "commit", "-q", "-m", subject)
 	}
 	write(t, dir, "a.go", "package a // not committed\n")
+	write(t, dir, "b.go", "package a\n\nconst B = 3\nconst C = 4 // not committed\n")
 	write(t, dir, "c.go", "package a\n")
 
 	r, err := Load(context.Background(), run, dir, "main")
