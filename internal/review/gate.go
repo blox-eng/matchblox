@@ -22,6 +22,7 @@ type Facts struct {
 	Rewrites  bool     // the push replaces commits origin has
 	ToDefault bool     // the push goes to the default branch
 	Commented []string // paths the owner commented on lately
+	NoHistory bool     // the history that names those paths cannot be read
 }
 
 // Verdict says if a push waits for the owner, and why.
@@ -83,6 +84,9 @@ func Decide(stop string, r Review, f Facts, surfaces map[string][]string) Verdic
 		}
 		if f.ToDefault {
 			add("default-branch", "")
+		}
+		if f.NoHistory {
+			add("the review cannot read its history", "")
 		}
 	}
 	if level >= 3 && len(why) == 0 {

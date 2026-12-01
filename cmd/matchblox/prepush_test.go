@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -478,5 +479,38 @@ func TestHoldOtherRefsWait(t *testing.T) {
 	}
 	if got, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", "refs/for/main"); strings.TrimSpace(got) != "" {
 		t.Fatal("origin has refs/for/main")
+	}
+}
+
+// Hostile: a history the review cannot read hides the owner's paths. Where
+// those count (careful), the push waits; at sensitive they never counted.
+func TestHoldUnreadableHistory(t *testing.T) {
+	for _, c := range []struct {
+		stop  string
+		waits bool
+	}{{"careful", true}, {"sensitive", false}} {
+		t.Run(c.stop, func(t *testing.T) {
+			w := newHookWorld(t)
+			w.write(filepath.Join(w.home, ".config", "matchblox"), "config.toml", "[review]\ngate = \""+c.stop+"\"\n")
+			run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
+				cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
+				cmd.Env = w.env
+				return cmd.Output()
+			}
+			history := filepath.Join(w.reviews, url.PathEscape(review.RepoKey(context.Background(), run, w.repo)), "history.jsonl")
+			w.write(filepath.Dir(history), "history.jsonl", `{"files":["notes.txt"]}`+"\n")
+			if err := os.Chmod(history, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(history, 0o600) })
+			w.commit(w.repo, "notes.txt")
+			out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+			if waited := err != nil; waited != c.waits {
+				t.Fatalf("waited %v, want %v:\n%s", waited, c.waits, out)
+			}
+			if c.waits && !strings.Contains(out, "the review cannot read its history") {
+				t.Fatalf("no reason for the wait:\n%s", out)
+			}
+		})
 	}
 }

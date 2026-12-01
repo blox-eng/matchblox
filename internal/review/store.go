@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -195,17 +196,28 @@ func (s *Store) Discard(head, typed string) error {
 	})
 }
 
-// History is this repository's sends and approvals, oldest first. A line
-// that does not parse, such as one cut short by a crash, is skipped.
+// History is this repository's sends and approvals, oldest first, none
+// when they cannot be read.
 func (s *Store) History() []Entry {
+	h, _ := s.ReadHistory()
+	return h
+}
+
+// ReadHistory is History, with why it cannot be read. No file yet is an
+// empty history. A line that does not parse, such as one cut short by a
+// crash, is skipped.
+func (s *Store) ReadHistory() ([]Entry, error) {
 	unlock, err := s.lock()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer unlock()
 	b, err := os.ReadFile(s.historyFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []Entry
 	for line := range bytes.SplitSeq(b, []byte{'\n'}) {
@@ -214,7 +226,7 @@ func (s *Store) History() []Entry {
 			out = append(out, e)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func (s *Store) historyFile() string { return filepath.Join(s.dir, "history.jsonl") }

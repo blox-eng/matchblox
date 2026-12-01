@@ -227,7 +227,9 @@ func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch
 		}
 	}
 	r.Repo, r.Branch = repo, branch
-	facts := review.FactsFor(ctx, run, dir, r, store.History())
+	history, herr := store.ReadHistory()
+	facts := review.FactsFor(ctx, run, dir, r, history)
+	facts.NoHistory = herr != nil
 	facts.Rewrites = remote != zeroSHA && !ancestor(ctx, run, dir, remote, local)
 	facts.ToDefault = remoteRef == "refs/heads/"+review.DefaultBranch(ctx, run, dir)
 	v := review.Decide(stop, r, facts, surfaces)
