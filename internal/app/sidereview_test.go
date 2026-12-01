@@ -60,8 +60,13 @@ func TestPushedWithoutReviewCard(t *testing.T) {
 		t.Fatalf("a push without review is %v, want NEEDS YOU", h.head())
 	}
 	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
-	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · head 3f9a2c1 · D review it now") {
+	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · D review it now · head 3f9a2c1") {
 		t.Fatalf("the card reads %q", got)
+	}
+	// A narrow list drops the head, never the way out.
+	got = plainLines(m.sideRow(s, 40, false, sideLink{}))
+	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · D review") || strings.Contains(got[1], "…") {
+		t.Fatalf("at 40 columns the card reads %q", got)
 	}
 }
 

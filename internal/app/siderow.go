@@ -52,9 +52,10 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	case says == "":
 		says = word
 	}
-	var why string
+	var why, tight, full string
 	if r, ok := m.reviewOf(s); ok && !m.asksNow(s) && !m.goWaitsOn(s) {
 		says, why = m.reviewLines(r)
+		full, tight = says, m.reviewTight(r)
 	}
 	pending, isPending := m.pendingOf(s)
 	switch {
@@ -111,6 +112,9 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	}
 	pad := "   " + cont + "  "
 	room = max(w-lipgloss.Width(pad), 0)
+	if says == full && tight != "" && lipgloss.Width(says) > room {
+		says = tight
+	}
 	text := withRecord(questionFits(says, room), s.Record, room)
 	text = ansi.Truncate(text, room, "…")
 	lines := []string{line, fit(pad+m.st.faint.Render(text), w)}
@@ -125,7 +129,7 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 func (m Model) reviewLines(r review.Summary) (says, why string) {
 	switch r.State {
 	case "pushed-unreviewed":
-		says = "pushed without review · head " + shortHead(r.Head) + " · " + m.keys.desk.Diff.Help().Key + " review it now"
+		says = "pushed without review · " + m.keys.desk.Diff.Help().Key + " review it now · head " + shortHead(r.Head)
 	case "cannot-read":
 		return "the review cannot read · " + r.Note, ""
 	default:
@@ -140,6 +144,16 @@ func (m Model) reviewLines(r review.Summary) (says, why string) {
 		reasons[i] = strings.TrimSpace(strings.ToLower(w.Label) + " " + w.Path)
 	}
 	return says, "why  " + strings.Join(reasons, " · ")
+}
+
+// reviewTight is the review card's line for a narrow list, "" when the
+// full line is the only one: a push without review keeps its key and
+// drops the head.
+func (m Model) reviewTight(r review.Summary) string {
+	if r.State != "pushed-unreviewed" {
+		return ""
+	}
+	return "pushed without review · " + m.keys.desk.Diff.Help().Key + " review"
 }
 
 // shortHead is a commit as the review names it: its first seven digits.
