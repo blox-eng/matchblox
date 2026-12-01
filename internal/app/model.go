@@ -33,6 +33,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/release"
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/transport"
@@ -418,6 +419,7 @@ type Model struct {
 	reviewing    *reviewOn             // the review that has the agent seat, nil: none
 	homeStart    map[string]string     // the branch each session of this host started from, by name
 	reviewNote   string                // the scan's one line for the foot: the review starts quiet
+	homeReviews  []review.Summary      // this host's matches whose push waits, or went out unreviewed
 	chains       *state.ChainsView
 	chainIx      chainIndex // worked out in refresh
 	room         *room      // the chain room on screen; nil when none
@@ -712,7 +714,7 @@ func helloOn(c transport.Conn, bin string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: bin, Client: proto.ClientConsole}); err != nil {
+		if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: bin, Client: proto.ClientConsole, Reads: []string{"review"}}); err != nil {
 			return lostMsg{err, c}
 		}
 		return nil
@@ -1100,7 +1102,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shipReport = st.Ships
 		m.holds, m.reasons, m.chains = st.Holds, st.Reasons, st.Chains
 		m.takeKeysAt(m.homeAll.sessions, st)
-		m.homeStart, m.reviewNote = st.StartBranch, st.ReviewNote
+		m.homeStart, m.reviewNote, m.homeReviews = st.StartBranch, st.ReviewNote, st.Reviews
 		m.agents, m.renames, m.accounts, m.signIns = st.Agents, st.Renames, st.Accounts, st.SignIns
 		m.skipped = st.AccountsSkipped
 		m.lastAccount, m.keptAgent = st.LastAccount, st.LastAgent

@@ -91,6 +91,9 @@ type Hello struct {
 	// Phone, in the service's hello: it serves a phone PhoneState and
 	// pick: acts only. False: an older service, which sends State.
 	Phone bool `json:"phone,omitempty"`
+	// Reads names what a client can show beyond the base state: "review"
+	// for a console that draws the review card in NEEDS YOU.
+	Reads []string `json:"reads,omitempty"`
 }
 
 // QuestionChanged refuses an answer to a menu that is not the one the

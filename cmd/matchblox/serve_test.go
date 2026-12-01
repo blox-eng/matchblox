@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"reflect"
 	"testing"
 	"time"
 
@@ -83,7 +84,7 @@ func TestPhoneRelayRewritesAConsoleHello(t *testing.T) {
 	}
 	want := sent
 	want.Client = proto.ClientPhone
-	if h != want {
+	if !reflect.DeepEqual(h, want) {
 		t.Fatalf("hello at the service = %+v, want %+v", h, want)
 	}
 

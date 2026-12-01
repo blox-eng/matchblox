@@ -25,10 +25,15 @@ func (h sideState) head() string {
 }
 
 // sideStateOf is the state of a session: the first rule that holds. A park
-// by the owner holds whatever else is true. A question, a permission or a
+// by the owner holds anything but a review. A question, a permission or a
 // go needs the owner even while the session works or the stoker holds it.
-// A session that waits on a ship runs on the agent's own state.
+// A session that waits on a ship runs on the agent's own state. A review
+// that waits, went out unreviewed or cannot be read needs the owner before
+// all of it: HELD is a park, and a finished match is idle.
 func (m Model) sideStateOf(s sample.Session) sideState {
+	if _, ok := m.reviewOf(s); ok {
+		return sideNeed
+	}
 	h, held := m.holdOf(s)
 	if p, ok := m.pendingOf(s); ok && p.kind == actPark { // a park sent shows at once
 		if p.park {
