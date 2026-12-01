@@ -38,8 +38,8 @@ var (
 	// permission box and its choices, aider's (Y)es/(N)o, a [y/n], Codex's
 	// confirm hint, a numbered Yes choice (Claude Code, Codex), Cursor's
 	// Run (once) (y) and its workspace trust prompt, Claude Code's folder
-	// trust prompt.
-	permitsRe = regexp.MustCompile(`(?i)^permission required\b|^allow once\b|\(y\)es/\(n\)o|[\[(]y/n[\])]|press enter to confirm|^\d\.\s+yes\b|\brun \(once\) \(y\)|\[a\] trust this workspace|^yes, i trust this folder\b`)
+	// trust prompt, Codex 0.172's Folder access prompt.
+	permitsRe = regexp.MustCompile(`(?i)^permission required\b|^allow once\b|\(y\)es/\(n\)o|[\[(]y/n[\])]|press enter to confirm|^\d\.\s+yes\b|\brun \(once\) \(y\)|\[a\] trust this workspace|^yes, i trust this folder\b|^trust this folder\?|^\d\.\s+trust and continue\b`)
 	// workingRe is the status line an agent draws while its turn runs:
 	// Claude Code's and Codex's "(12s · esc to interrupt)" in parentheses,
 	// OpenCode's footer that ends in "esc interrupt". The lines above it are

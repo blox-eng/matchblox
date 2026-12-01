@@ -65,6 +65,11 @@ func (s *Service) focus(a proto.Act) proto.Result {
 			f.SessionID, f.Pane, found = x.SessionID, x.Pane, true
 		}
 	}
+	if found && f.SessionID == "" && f.Pane == "" {
+		// Outside tmux with no session id yet: no console can open or name it.
+		s.mu.Unlock()
+		return proto.Result{}
+	}
 	f.Gone = !found
 	s.cur.Focus = f
 	s.mu.Unlock()

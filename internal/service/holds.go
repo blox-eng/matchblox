@@ -77,6 +77,10 @@ func (s *Service) holdAt(pane string) (holds.Hold, bool) {
 	return holds.Hold{}, false
 }
 
+// parkPendingID is the hold key for a pane whose agent has no session id
+// yet. A later sample that sees an id Rebinds the hold onto it.
+func parkPendingID(pane string) string { return "pane:" + pane }
+
 // park toggles the builder's hold on the session in pane: nothing types
 // into a parked session, and the stoker leaves it alone.
 func (s *Service) park(pane string) proto.Result {
@@ -94,16 +98,16 @@ func (s *Service) park(pane string) proto.Result {
 		return proto.Result{}
 	}
 	x, ok := s.sessionAt(pane)
-	switch {
-	case !ok:
+	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
-	case x.SessionID == "" && x.Agent == "codex" && x.Context == "unmeasured":
-		// More turns may bring no id: two Codex in its directory, a /new.
-		return proto.Result{Err: x.Name + " has no session id: matchblox cannot tell which Codex rollout is its own"}
-	case x.SessionID == "":
-		return proto.Result{Err: x.Name + " has no session id yet: park it after its first turn"}
 	}
-	if err := s.Holds.Set(holds.Hold{SessionID: x.SessionID, Pane: pane, Name: x.Name, By: holds.ByYou, At: s.now()}); err != nil {
+	id, rebind := x.SessionID, false
+	if id == "" {
+		// Codex may never get a rollout id (two in one directory, a /new).
+		// Park the pane until a sample sees one, then Rebind moves the hold.
+		id, rebind = parkPendingID(pane), true
+	}
+	if err := s.Holds.Set(holds.Hold{SessionID: id, Pane: pane, Name: x.Name, By: holds.ByYou, Rebind: rebind, At: s.now()}); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.republish()
