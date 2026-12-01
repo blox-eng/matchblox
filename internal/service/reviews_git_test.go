@@ -595,3 +595,27 @@ func TestOwnersPushOnTheMatchBranchIsNoCard(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want none for the owner's push, pulled", got)
 	}
 }
+
+// An unreviewed push stays under any number of later fetches: the scan
+// reads the tracking ref's whole reflog, not a window of it.
+func TestPushUnderManyFetchesStillShows(t *testing.T) {
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	other := filepath.Join(filepath.Dir(w.repo), "other")
+	w.git(filepath.Dir(w.repo), "clone", "-q", w.remote, other)
+	for i := range 120 {
+		w.git(other, "commit", "-q", "--allow-empty", "-m", fmt.Sprintf("others %d", i))
+	}
+	w.git(other, "push", "-q", "origin", "main")
+	w.git(w.repo, "fetch", "-q", other, "+refs/heads/main:refs/others/main")
+	for sha := range strings.FieldsSeq(w.git(w.repo, "rev-list", "--reverse", "origin/main..refs/others/main")) {
+		w.git(w.repo, "update-ref", "-m", "fetch: fast-forward", "refs/remotes/origin/main", sha)
+	}
+	if got := w.scan(); !slices.ContainsFunc(got, func(s review.Summary) bool {
+		return s.Branch == "main" && s.State == "pushed-unreviewed" && hasWhy(s, "ci")
+	}) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main, why ci (pushed at %s)", got, head[:7])
+	}
+}

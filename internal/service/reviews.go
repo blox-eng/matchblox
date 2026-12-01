@@ -387,9 +387,11 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 // as each push before it was let go by the hold, approved or trusted: a
 // fetch brings others' work, which no review is about. The owner's ruling
 // (honest mistakes, not a hostile agent) is why the reflog's own words are
-// trusted. fetched is "" with no reflog: the ref is measured as before.
+// trusted. It reads the whole reflog: a push older than any window still
+// holds the base. fetched is "" when the reflog cannot be read: the ref is
+// measured as before.
 func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo, url, remote, branch string, trusted func(string) bool) (held []string, fetched string) {
-	out, err := run(ctx, dir, "reflog", "show", "--format=%H %gs", "-n", "100", "--end-of-options", "refs/remotes/"+remote+"/"+branch)
+	out, err := run(ctx, dir, "reflog", "show", "--format=%H %gs", "--end-of-options", "refs/remotes/"+remote+"/"+branch)
 	if err != nil {
 		return nil, ""
 	}
