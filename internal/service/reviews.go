@@ -267,8 +267,11 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		if rd, ok := recorded[v.URL]; ok {
 			heads := maps.Clone(v.Heads)
 			heads[rd.Branch] = rd.SHA
+			if _, fetched := s.trackingLog(ctx, run, dir, m.repo, v.URL, r, rd.Branch, func(sha string) bool { return sha == rd.SHA }); fetched != "" {
+				heads[rd.Branch] = fetched
+			}
 			v = review.RemoteView{Name: v.Name, URL: v.URL, DefaultBranch: rd.Branch, Heads: heads}
-			trusted = append(trusted, rd.SHA)
+			trusted = append(trusted, heads[rd.Branch])
 		}
 		views[r] = v
 	}
@@ -340,8 +343,10 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 			}
 		}
 		in := review.JudgeInput{SHA: w.sha, Branch: w.branch, Ref: w.ref, RemoteSHA: w.sha, Remote: views[w.remote]}
-		if out, err := run(ctx, dir, "reflog", "show", "--format=%H", "-n", "100", "--end-of-options", "refs/remotes/"+w.remote+"/"+w.branch); err == nil {
-			in.Held = strings.Fields(string(out)) // what pushes that the remote took left
+		held, fetched := s.trackingLog(ctx, run, dir, m.repo, views[w.remote].URL, w.remote, w.branch, func(string) bool { return false })
+		in.Held = held
+		if fetched != "" {
+			in.Seen = []string{fetched}
 		}
 		listed, err := judge(in, "pushed-unreviewed")
 		if err != nil {
@@ -366,6 +371,43 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		}
 	}
 	return sums, quiet, nil
+}
+
+// trackingLog reads the reflog of remote's branch in the clone: held is
+// every commit it held, and fetched the newest a fetch left there, as long
+// as each push before it was let go by the hold, approved or trusted: a
+// fetch brings others' work, which no review is about. The owner's ruling
+// (honest mistakes, not a hostile agent) is why the reflog's own words are
+// trusted. fetched is "" with no reflog: the ref is measured as before.
+func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo, url, remote, branch string, trusted func(string) bool) (held []string, fetched string) {
+	out, err := run(ctx, dir, "reflog", "show", "--format=%H %gs", "-n", "100", "--end-of-options", "refs/remotes/"+remote+"/"+branch)
+	if err != nil {
+		return nil, ""
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	store, err := review.Open(s.reviewsRoot(), repo, branch)
+	if err != nil {
+		store = nil
+	}
+	ref := "refs/heads/" + branch
+	settled := func(sha string) bool {
+		return trusted(sha) || store != nil && (store.Passed(url, ref, sha) || store.Approved(sha))
+	}
+	pending := false
+	for i := len(lines) - 1; i >= 0; i-- { // oldest first
+		sha, msg, ok := strings.Cut(lines[i], " ")
+		if !ok {
+			continue
+		}
+		held = append(held, sha)
+		switch {
+		case msg == "update by push":
+			pending = pending || !settled(sha)
+		case !pending && (strings.HasPrefix(msg, "fetch") || strings.HasPrefix(msg, "pull") || strings.HasPrefix(msg, "clone: ")):
+			fetched = sha
+		}
+	}
+	return held, fetched
 }
 
 // startQuiet keeps w's head as a pass when its review has no record at

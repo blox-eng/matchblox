@@ -319,6 +319,8 @@ Surface: authentication
 
 - 2026-12-01, security review: an ok counts only for the remote and ref it was given for (`refs/heads/<branch>` on its push remote). The checker's "an ok holds when the remote branch has another name" is dropped: it let an ok given on a branch settle a push of the same head to the default branch or as a tag. `git push origin feat:topic` waits after an ok for feat, on purpose.
 
+- 2026-12-01: the owner ruled the gate's threat model (spec Rulings): honest mistakes. Declined on that ruling: the per-repository quiet-start marker finding (an agent would have to push a new repository's branch before the first scan, on purpose). Fixed instead: the default-branch baseline moves forward when the remote-tracking ref's reflog says `fetch`, so others' work on main is never a card; only `update by push` moves are judged.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

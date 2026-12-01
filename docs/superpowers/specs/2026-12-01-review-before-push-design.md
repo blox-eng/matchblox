@@ -157,6 +157,7 @@ Each sent comment is kept with its repository, file, line and text. When the own
   - The push after `y` is checked with a stand-in agent that pushes on the `review ok` line; the like-comment check uses three fixture comments; the Pocket lines are checked by hand on a TestFlight build.
 - 2026-12-01 — non-goal 3 of `design/0021-wedge-against-ade.md` becomes "A diff-review IDE (editing, staging, review threads), a prompt editor, or owning the agent's own TUI chrome. A local review that goes to the agent is in.", in the pull request of slice 1. — the owner.
 - 2026-12-01 — the native desk and its `D` review are on main (found at build start); this work extends that review. The ruling to build before the desk is void. — recorded by the builder; the owner is told.
+- 2026-12-01 — the gate guards against honest mistakes, not a hostile agent: an agent runs as the owner with a shell and credentials and can always push around a local gate. The gate stops a careless push and makes every skip visible; findings that need an agent to forge local git state are declined with this ruling. The goal of each review is to make future agent work on the repository better. — the owner.
 - 2026-12-01: spec approved. Decided by: the owner.
 
 ## Left to the builder

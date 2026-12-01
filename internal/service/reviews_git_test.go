@@ -468,3 +468,84 @@ func TestScanNewBranchAfterStartIsJudged(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want pushed-unreviewed fresh at %s", got, head[:7])
 	}
 }
+
+// mainWorld is a scanWorld whose default branch was recorded at launch.
+func mainWorld(t *testing.T) *scanWorld {
+	w := newScanWorld(t, "main")
+	w.git(w.repo, "remote", "set-head", "origin", "main")
+	w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+	return w
+}
+
+// othersPush lands a commit of name on origin's main from another clone.
+func (w *scanWorld) othersPush(name string) {
+	w.t.Helper()
+	other := filepath.Join(filepath.Dir(w.repo), "other")
+	if _, err := os.Stat(other); err != nil {
+		w.git(filepath.Dir(w.repo), "clone", "-q", w.remote, other)
+	}
+	w.git(other, "pull", "-q", "--ff-only", "origin", "main")
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(other, name)), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, name), []byte(name+" "+time.Now().String()+"\n"), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	w.git(other, "add", "-A")
+	w.git(other, "commit", "-q", "-m", "others change "+name)
+	w.git(other, "push", "-q", "origin", "main")
+}
+
+// The owner's ruling: honest mistakes. Others' work the match fetches is
+// no push of the match's: main moved by a fetch is no card.
+func TestFetchedMainIsNoCard(t *testing.T) {
+	w := mainWorld(t)
+	w.othersPush(".github/workflows/x.yml")
+	w.git(w.repo, "fetch", "-q", "origin")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none for fetched work", got)
+	}
+}
+
+func TestPushedMainStillShows(t *testing.T) {
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s, why ci", got, head[:7])
+	}
+}
+
+func TestFetchThenPushShowsOnlyTheMatchsChange(t *testing.T) {
+	w := mainWorld(t)
+	w.othersPush(".github/workflows/x.yml")
+	w.git(w.repo, "fetch", "-q", "origin")
+	w.git(w.repo, "checkout", "-q", "main")
+	w.git(w.repo, "merge", "-q", "--ff-only", "origin/main")
+	w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	got := w.scan()
+	if slices.ContainsFunc(got, func(s review.Summary) bool { return hasWhy(s, "ci") }) {
+		t.Fatalf("Reviews = %+v, want no ci reason: the ci change was fetched", got)
+	}
+	if len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none: docs only waits for no one at sensitive", got)
+	}
+}
+
+// A fetch after an unreviewed push moves no base: the push still shows.
+func TestPushThenFetchStillShows(t *testing.T) {
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	w.othersPush("docs/b.md")
+	w.git(w.repo, "fetch", "-q", "origin")
+	got := w.scan()
+	if !slices.ContainsFunc(got, func(s review.Summary) bool {
+		return s.Branch == "main" && s.State == "pushed-unreviewed" && hasWhy(s, "ci")
+	}) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main, why ci (pushed at %s)", got, head[:7])
+	}
+}
