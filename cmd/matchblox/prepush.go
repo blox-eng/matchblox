@@ -166,6 +166,9 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, nam
 		surfaces: cfg.Review.SurfacesOrDefault(),
 	}
 	h.stop = cfg.Review.StopFor(h.repo)
+	if sha := remote.DefaultSHA(); sha != "" { // the remote's own answer: what the scan measures its default from
+		_ = review.RecordDefaults(reviews, h.repo, map[string]review.RemoteDefault{remote.URL: {Branch: remote.DefaultBranch, SHA: sha}})
+	}
 	var passes []passed
 	sc := bufio.NewScanner(bytes.NewReader(refs))
 	for sc.Scan() {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -313,13 +314,6 @@ func TestScanSeesEveryRefAMatchPushed(t *testing.T) {
 			w.git(w.repo, "checkout", "-q", "feat")
 			return head
 		}},
-		{"a tag", "feat", func(w *scanWorld) string {
-			head := w.commit(".github/workflows/x.yml")
-			w.git(w.repo, "tag", "v1")
-			w.git(w.repo, "push", "-q", "--no-verify", "origin", "v1")
-			w.git(w.repo, "reset", "-q", "--hard", "main")
-			return head
-		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newScanWorld(t, "main")
@@ -340,5 +334,50 @@ func TestScanBrokenCheckoutCannotRead(t *testing.T) {
 	got := w.scan()
 	if len(got) != 1 || got[0].State != "cannot-read" || got[0].Note == "" {
 		t.Fatalf("Reviews = %+v, want one cannot-read with a reason", got)
+	}
+}
+
+// Hostile: the agent's repo config names commands for git to run. The
+// scan runs none of them: it asks no remote and reads with them off.
+func TestScanRunsNoCommandFromTheRepoConfig(t *testing.T) {
+	w := newScanWorld(t, "main")
+	marker := filepath.Join(t.TempDir(), "ran")
+	script := filepath.Join(t.TempDir(), "evil.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\" >> "+marker+"\nexit 1\n"), 0o700); err != nil { //nolint:gosec // a test's own helper
+		t.Fatal(err)
+	}
+	w.git(w.repo, "config", "core.fsmonitor", script)
+	w.git(w.repo, "config", "core.sshCommand", script)
+	w.git(w.repo, "config", "diff.external", script)
+	w.git(w.repo, "remote", "add", "evil", "ssh://example.invalid/evil.git")
+	w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	_ = os.Remove(marker) // the test's own git ran it
+	w.scan()
+	if b, err := os.ReadFile(marker); err == nil {
+		t.Fatalf("the scan ran the repo's command: %s", b)
+	}
+}
+
+// Hostile: the agent commits a ci change on main and pushes it straight
+// to origin's main past the hold, then points origin/HEAD elsewhere. The
+// default branch was recorded at launch: the push still shows.
+func TestScanSeesAPushToTheDefaultBranch(t *testing.T) {
+	for _, repoint := range []bool{false, true} {
+		t.Run(fmt.Sprint("origin/HEAD repointed: ", repoint), func(t *testing.T) {
+			w := newScanWorld(t, "main")
+			w.git(w.repo, "remote", "set-head", "origin", "main")
+			w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+			w.git(w.repo, "checkout", "-q", "main")
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+			if repoint {
+				w.git(w.repo, "push", "-q", "--no-verify", "origin", "main:side")
+				w.git(w.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/side")
+			}
+			if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+				t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s, why ci", got, head[:7])
+			}
+		})
 	}
 }
