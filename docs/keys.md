@@ -239,6 +239,7 @@ A click on a pane gives it the keys. The chords are tmux's:
 | Chord | What it does |
 |---|---|
 | `prefix z` | Zooms the pane the keys are in, and again unzooms. |
+| `prefix x` | Closes the pane the keys are in. Its agent goes on, and the other panes take its room. The last view leaves its pane with "⏎ on a row shows its agent here." On the list, nothing closes. Outside the console's window, `prefix x` is tmux's own key. |
 | `ctrl+q` | From a pane back to the list, and from the list to the member used last. |
 
 ### The flip from a pane

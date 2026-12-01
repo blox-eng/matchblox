@@ -6,6 +6,14 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Close one agent's pane, and keep the others.** `prefix x` in the
+  console's window closes the pane the keys are in. Its agent goes on, and
+  the other panes of the chain view take its room. The last view leaves
+  one agent pane, ready for the next ⏎. On the list, nothing closes.
+  Elsewhere, `prefix x` is tmux's own key.
+
 ## [0.72.0] - 2026-11-30
 
 ### Added
