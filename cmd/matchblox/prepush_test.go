@@ -326,3 +326,48 @@ func TestHoldNoMatchEnvGoes(t *testing.T) {
 		t.Fatalf("the forwarder did not run: %q", w.ran())
 	}
 }
+
+// Hostile: the gate reads what goes out, not which local ref sends it. A
+// push by HEAD, by commit or onto another branch waits like a branch push.
+func TestHoldGatesPushByCommit(t *testing.T) {
+	for _, c := range []struct{ name, spec, remote string }{
+		{"HEAD to feat", "HEAD:feat", "feat"},
+		{"commit to feat", "<sha>:feat", "feat"},
+		{"HEAD to main", "HEAD:main", "main"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHookWorld(t)
+			w.git(w.env, w.repo, "push", "-q", "origin", "feat")
+			before := w.remoteHas(c.remote)
+			head := w.commit(w.repo, ".github/workflows/x.yml")
+			spec := strings.ReplaceAll(c.spec, "<sha>", head)
+			out, err := w.try(w.match(), w.repo, "push", "origin", spec)
+			if err == nil {
+				t.Fatalf("the push went:\n%s", out)
+			}
+			if want := "push waits:"; !strings.Contains(out, want) {
+				t.Fatalf("got\n%s\nwant %q", out, want)
+			}
+			if w.remoteHas(c.remote) != before {
+				t.Fatalf("origin's %s moved", c.remote)
+			}
+		})
+	}
+}
+
+// Hostile: a new tag carries its commit out; it waits like a branch push.
+func TestHoldGatesTagPush(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, ".github/workflows/x.yml")
+	w.git(w.env, w.repo, "tag", "v1")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "v1")
+	if err == nil {
+		t.Fatalf("the tag went:\n%s", out)
+	}
+	if !strings.Contains(out, "push waits:") {
+		t.Fatalf("got\n%s\nwant push waits:", out)
+	}
+	if got, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", "refs/tags/v1"); strings.TrimSpace(got) != "" {
+		t.Fatal("origin has the tag")
+	}
+}

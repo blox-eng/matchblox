@@ -127,34 +127,62 @@ func holdPush(ctx context.Context, refs []byte, reviews string) string {
 	sc := bufio.NewScanner(bytes.NewReader(refs))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 4 || f[1] == zeroSHA {
-			continue // a delete sends no change
-		}
-		branch, ok := strings.CutPrefix(f[0], "refs/heads/")
-		if !ok {
+		if len(f) != 4 {
 			continue
 		}
-		if why := holdRef(ctx, run, dir, reviews, repo, branch, f[1], f[2], f[3], stop, cfg.Review.SurfacesOrDefault()); why != "" {
+		local, remoteRef, remote := f[1], f[2], f[3]
+		if local == zeroSHA {
+			continue // a delete sends no change
+		}
+		branch, isBranch := strings.CutPrefix(remoteRef, "refs/heads/")
+		if !isBranch {
+			if !strings.HasPrefix(remoteRef, "refs/tags/") {
+				continue
+			}
+			branch = tagStore(ctx, run, dir)
+		}
+		if why := holdRef(ctx, run, dir, reviews, repo, branch, local, remoteRef, remote, stop, cfg.Review.SurfacesOrDefault()); why != "" {
 			return why
 		}
 	}
 	return ""
 }
 
+// tagStore is the review a tag push is read in: the branch checked out,
+// else the remote's default branch.
+func tagStore(ctx context.Context, run gitscan.Runner, dir string) string {
+	if out, err := run(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+		if b := strings.TrimSpace(string(out)); b != "" {
+			return b
+		}
+	}
+	return review.DefaultBranch(ctx, run, dir)
+}
+
+// holdRef decides one pre-push line: local goes to remoteRef, which origin
+// has at remote. branch names the review it is read in.
 func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch, local, remoteRef, remote, stop string, surfaces map[string][]string) string {
 	cannot := func(err error) string {
-		return fmt.Sprintf("push waits: the review cannot read %s: %v · head %s", branch, err, local[:7])
+		return fmt.Sprintf("push waits: the review cannot read %s for %s: %v · head %s", branch, remoteRef, err, local[:7])
+	}
+	if branch == "" {
+		return cannot(errors.New("no branch to read it in"))
 	}
 	store, err := review.Open(reviews, repo, branch)
 	if err != nil {
 		return cannot(err)
 	}
-	if store.Approved(local) {
-		return ""
-	}
 	git := func(args ...string) (string, error) {
 		out, err := run(ctx, dir, args...)
 		return string(out), err
+	}
+	head, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", local+"^{commit}")
+	if err != nil {
+		return cannot(errors.New("it sends no commit"))
+	}
+	local = strings.TrimSpace(head)
+	if store.Approved(local) {
+		return ""
 	}
 	_, base, _ := review.Base(git, store.Base())
 	if base == "" {
