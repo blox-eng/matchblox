@@ -820,6 +820,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key, tty, ok := keycmd.ParseTapped(string(apc)); ok && remote.ClientTTY(tty) {
 			return m.beltTap(key, tty)
 		}
+		if pane, ok := keycmd.ParseClose(string(apc)); ok {
+			return m.closePane(pane)
+		}
 		if string(apc) == keycmd.ViewerKey {
 			m.away = false // a terminal came to show the console
 			// It may be a desk: the app answers again once the viewers are known.
@@ -958,6 +961,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.sizeCmd(m.width), look)
 	case besideSizeMsg:
 		m.winW, m.winH = msg.w, msg.h
+	case closedMsg:
+		return m.closed(msg)
 	case deskPollMsg:
 		next := m.modePollLoop()
 		if !m.deskFrame || m.frameKind != "" {

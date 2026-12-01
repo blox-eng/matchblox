@@ -713,6 +713,73 @@ func (m Model) closeChainBeside() (tea.Model, tea.Cmd) {
 	return m.startShow(a)
 }
 
+// listStays is what prefix x on the list's own panes says.
+const listStays = "The list stays open. Ctrl+C in the list quits matchblox."
+
+// closedMsg is the end of a prefix x: refused on the header or the bar.
+type closedMsg struct {
+	refused bool
+	err     error
+}
+
+// closePane is prefix x on pane in the console's window: it closes that
+// view and no agent. A chain keeps its other views; its agent pane goes to
+// the next member. A chain of one ends as a plain agent pane.
+func (m Model) closePane(pane string) (tea.Model, tea.Cmd) {
+	run := m.tmuxRun()
+	if run == nil || !m.besideMode() {
+		return m, nil
+	}
+	if pane == m.opt.Pane {
+		return m, m.notice(listStays)
+	}
+	console, accent := m.opt.Pane, hexOf(m.st.theme.Accent)
+	var steps [][]string
+	if i := m.chainPaneAt(pane); i >= 0 {
+		on := slices.Delete(slices.Clone(m.chain.on), i, i+1)
+		panes := slices.Delete(slices.Clone(m.chain.panes), i, i+1)
+		if i == 0 {
+			m.beside = panes[0]
+			steps = append(steps, remote.BesideArgv(console, panes[0], accent)[1:])
+		}
+		steps = append(steps, []string{"kill-pane", "-t", pane})
+		if len(on) == 1 {
+			m.chain, m.besideShows = nil, on[0]
+			steps = append(steps, []string{"set-option", "-wu", "-t", console, sample.ChainOption})
+		} else {
+			m.chain = &chainView{on: on, panes: panes}
+			steps = append(steps, []string{"set-option", "-w", "-t", console, sample.ChainOption, strings.Join(panes, " ")})
+		}
+	}
+	return m, func() tea.Msg {
+		for _, step := range steps {
+			if _, err := run(step...); err != nil {
+				return closedMsg{err: err}
+			}
+		}
+		return closedMsg{}
+	}
+}
+
+// chainPaneAt is pane's place in the chain view; -1 where it shows none.
+func (m Model) chainPaneAt(pane string) int {
+	if m.chain == nil {
+		return -1
+	}
+	return slices.Index(m.chain.panes, pane)
+}
+
+// closed takes the end of a prefix x.
+func (m Model) closed(msg closedMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case msg.err != nil:
+		return m, m.sayError("the pane did not close: " + msg.err.Error())
+	case msg.refused:
+		return m, m.notice(listStays)
+	}
+	return m, nil
+}
+
 // selectPane gives pane the keys.
 func (m Model) selectPane(pane string) tea.Cmd {
 	run := m.tmuxRun()
