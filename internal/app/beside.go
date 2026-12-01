@@ -785,7 +785,8 @@ func (m Model) chainPaneAt(pane string) int {
 	return slices.Index(m.chain.panes, pane)
 }
 
-// closed takes the end of a prefix x.
+// closed takes the end of a prefix x. tmux unzooms a window as its zoomed
+// pane closes, so the window's shape is set again.
 func (m Model) closed(msg closedMsg) (tea.Model, tea.Cmd) {
 	switch {
 	case msg.err != nil:
@@ -793,7 +794,7 @@ func (m Model) closed(msg closedMsg) (tea.Model, tea.Cmd) {
 	case msg.refused:
 		return m, m.notice(listStays)
 	}
-	return m, nil
+	return m, m.sizeCmd(m.width)
 }
 
 // selectPane gives pane the keys.

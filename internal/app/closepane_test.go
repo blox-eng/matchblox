@@ -116,6 +116,19 @@ func TestPrefixXOnTheListClosesNothing(t *testing.T) {
 	}
 }
 
+// TestPrefixXKeepsANarrowWindowOnePane: tmux unzooms a window as its
+// zoomed pane closes, and a phone would show every pane at once.
+func TestPrefixXKeepsANarrowWindowOnePane(t *testing.T) {
+	m, tm := besideConsoleWith(t, chainOf(t, loginNames...), 40, 50, &besideTmux{winW: "70", alive: true})
+	m.opt.Socket = "/tmp/tmux-1000/default"
+	next, cmd := key(chooseNamed(t, m, "kindle-web"), "g")
+	m = afterChoice(next, cmd)
+	_, ran := pressClose(t, m, tm, "%21")
+	if !strings.Contains(ran, "kill-pane -t %21") || !strings.Contains(ran, "resize-pane -Z") {
+		t.Fatalf("after prefix x on a narrow window: %q", ran)
+	}
+}
+
 func TestPrefixXOnAChainOfTwoLeavesOneView(t *testing.T) {
 	m, tm := chainShown(t, chainOf(t, "kindle-web", "flint-auth"))
 	stays := m.chain.on[0]
