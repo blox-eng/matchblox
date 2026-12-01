@@ -420,6 +420,8 @@ type Model struct {
 	homeStart    map[string]string     // the branch each session of this host started from, by name
 	reviewNote   string                // the scan's one line for the foot: the review starts quiet
 	homeReviews  []review.Summary      // this host's matches whose push waits, or went out unreviewed
+	homeRules    []review.Proposal     // this host's rules the owner's like comments ask for
+	rulePlace    map[string]int        // the place picked on each rule card, by its id; copied on write
 	chains       *state.ChainsView
 	chainIx      chainIndex // worked out in refresh
 	room         *room      // the chain room on screen; nil when none
@@ -1102,7 +1104,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shipReport = st.Ships
 		m.holds, m.reasons, m.chains = st.Holds, st.Reasons, st.Chains
 		m.takeKeysAt(m.homeAll.sessions, st)
-		m.homeStart, m.reviewNote, m.homeReviews = st.StartBranch, st.ReviewNote, st.Reviews
+		m.homeStart, m.reviewNote, m.homeReviews, m.homeRules = st.StartBranch, st.ReviewNote, st.Reviews, st.Proposals
 		m.agents, m.renames, m.accounts, m.signIns = st.Agents, st.Renames, st.Accounts, st.SignIns
 		m.skipped = st.AccountsSkipped
 		m.lastAccount, m.keptAgent = st.LastAccount, st.LastAgent

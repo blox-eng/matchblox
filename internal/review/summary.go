@@ -74,7 +74,7 @@ func StoresStamp(root, repo string) string {
 	}
 	stamp := ""
 	for _, e := range entries {
-		if fi, err := e.Info(); err == nil && !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != startedFile { // not .lock, .tmp-* nor the start mark
+		if fi, err := e.Info(); err == nil && !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != startedFile && e.Name() != proposalsFile { // not .lock, .tmp-*, the start mark nor the answers to rules
 			stamp += fmt.Sprintf("%s:%d:%d;", e.Name(), fi.ModTime().UnixNano(), fi.Size())
 		}
 	}

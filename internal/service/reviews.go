@@ -39,8 +39,9 @@ var reviewMatchTimeout = 10 * time.Second
 type reviewScan struct {
 	cfgStamp string
 	cfg      config.Review
-	cfgErr   error                 // the config does not parse: no match is judged
-	seen     map[string]reviewSeen // by session name
+	cfgErr   error                    // the config does not parse: no match is judged
+	seen     map[string]reviewSeen    // by session name
+	props    map[string]repoProposals // by repository
 }
 
 // reviewSeen is one match as the last scan found it. The scan runs git
@@ -123,13 +124,18 @@ func (s *Service) scanReviews(ctx context.Context) {
 		quiet = append(quiet, j.next.quiet...)
 	}
 	sc.seen = seen
+	var order []string
+	for _, j := range jobs {
+		order = append(order, j.name)
+	}
+	props := s.proposalsOf(order, seen)
 	note := ""
 	if slices.Sort(quiet); len(quiet) > 0 {
 		note = fmt.Sprintf("review watches %d pushed branches from today", len(slices.Compact(quiet)))
 	}
 	s.mu.Lock()
-	same := reflect.DeepEqual(s.cur.Reviews, sums) && s.cur.ReviewNote == note
-	s.cur.Reviews, s.cur.ReviewNote = sums, note
+	same := reflect.DeepEqual(s.cur.Reviews, sums) && s.cur.ReviewNote == note && reflect.DeepEqual(s.cur.Proposals, props)
+	s.cur.Reviews, s.cur.ReviewNote, s.cur.Proposals = sums, note, props
 	s.mu.Unlock()
 	if !same {
 		s.broadcast()

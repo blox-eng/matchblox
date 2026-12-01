@@ -285,6 +285,16 @@ const (
 	ReviewSentPrefix     = "review-sent:"
 )
 
+// The proposal acts answer a rule proposal, named after the colon, as the
+// review acts do: only the owner, at a console or on a paired phone. A
+// yes's Text is the place picked, "1" (an AGENTS.md line, the default),
+// "2" (a guard) or "3" (a gate trigger): it starts a match on branch
+// rule/<slug> that puts the rule there. A no drops the proposal.
+const (
+	ProposalYesPrefix = "proposal-yes:"
+	ProposalNoPrefix  = "proposal-no:"
+)
+
 // ReviewAct is the Text of a review act: the head the review read and the
 // folder it read it in, and once the read answered, the push the review
 // showed. The service acts only while all of them are the session's now.

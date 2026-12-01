@@ -130,6 +130,12 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 		}
 		return s.reviewAct(ctx, a, prefix, pane)
 	}
+	if id, yes, ok := proposalActOf(a.RecID); ok {
+		if _, fromMatch := s.sessionAt(a.From); !a.Console && a.Phone == "" || fromMatch {
+			return proto.Result{Err: noReview} // an agent never makes its own rules
+		}
+		return s.proposalAct(ctx, a, id, yes)
+	}
 	if typesInto(a) {
 		s.typingActs.add()
 		defer s.typingActs.done()

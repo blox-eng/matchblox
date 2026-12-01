@@ -132,3 +132,34 @@ func TestLiveActivityCountsReviews(t *testing.T) {
 		t.Errorf("a review in another state counts: %+v", got.Needs)
 	}
 }
+
+// Hostile: a rule proposal never buzzes, and no buzz carries a comment's
+// words: the comments go only over the phone's connection.
+func TestProposalIsNoBuzz(t *testing.T) {
+	r := &fakeRelay{}
+	p, key := reviewPhone(t, "a")
+	s := newSender(t, r, &clock{t: t0}, p)
+	d := reviewDoc("3f9a2c1e", "pushed-unreviewed")
+	d.Proposals = []review.Proposal{{ID: "p1", Repo: "acme/app", Rule: "Say which file and why.", Slug: "say-which-file-and-why", Session: "ux-pass",
+		Comments: []review.Comment{{File: "a.go", Line: 1, Text: "Skipped with no word. Say which file and why."}}}}
+	s.handle(d)
+	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
+		t.Fatalf("a proposal buzzed: %+v", ev)
+	}
+	d.Reviews[0].State = "waits"
+	s.handle(d)
+	for _, ev := range r.take() {
+		plain := string(ev.Payload)
+		var body buzzBody
+		if json.Unmarshal(ev.Payload, &body) == nil && len(body.Buzz.Sealed) > 0 {
+			if b, err := openWith(t, key, body.Buzz.Sealed); err == nil {
+				plain += string(b)
+			}
+		}
+		for _, words := range []string{"Skipped", "which file", "say-which"} {
+			if strings.Contains(plain, words) {
+				t.Errorf("a %s event carries %q: %s", ev.Kind, words, plain)
+			}
+		}
+	}
+}

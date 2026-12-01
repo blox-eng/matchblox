@@ -41,6 +41,7 @@ type keymaps struct {
 	side     sideKeys
 	desk     deskKeys
 	review   reviewKeys
+	rule     ruleKeys
 }
 
 type shellKeymaps struct {
@@ -207,6 +208,12 @@ func defaultKeys() keymaps {
 			PageUp:   bind(ks("pgup"), "pgup", "page up"),
 			PageDown: bind(ks("pgdown"), "pgdown", "page down"),
 		},
+		// rule is the keys of a chosen rule card in NEEDS YOU.
+		rule: ruleKeys{
+			Place: bind(ks("1", "2", "3"), "1 2 3", "place"),
+			Yes:   bind(ks("y"), "y", "start it"),
+			No:    bind(ks("n"), "n", "drop it"),
+		},
 	}
 }
 
@@ -351,6 +358,8 @@ func (k reviewKeys) bindings() []bkey.Binding {
 // deskKeys are the desk keys no other layer owns: ? opens the keys sheet,
 // , opens Machine, t asks for the shell, D is the diff, and ctrl+d
 // belongs to the shell.
+type ruleKeys struct{ Place, Yes, No bkey.Binding }
+
 type deskKeys struct{ Question, Cog, Shell, Diff, ShellEnd, PageUp, PageDown bkey.Binding }
 
 func (k deskKeys) bindings() []bkey.Binding {

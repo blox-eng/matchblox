@@ -30,6 +30,33 @@ type PhoneState struct {
 	// Reviews are the review cards, only to a phone whose hello reads
 	// ReadReview.
 	Reviews []PhoneReview `json:"reviews,omitempty"`
+	// Proposals are the rule cards, only to a phone whose hello reads
+	// ReadReview.
+	Proposals []PhoneProposal `json:"proposals,omitempty"`
+}
+
+// PhoneProposal is a rule card: the rule and the words of the three
+// comments it comes from. No repository, file or code leaves the host in
+// it. The phone answers it with ProposalYesPrefix or ProposalNoPrefix and
+// the ID.
+type PhoneProposal struct {
+	ID       string   `json:"id"`
+	Rule     string   `json:"rule"`
+	Slug     string   `json:"slug"`
+	Comments []string `json:"comments"`
+}
+
+// PhoneProposals are the rule cards of doc.
+func PhoneProposals(doc state.Doc) []PhoneProposal {
+	var out []PhoneProposal
+	for _, p := range doc.Proposals {
+		pp := PhoneProposal{ID: p.ID, Rule: p.Rule, Slug: p.Slug}
+		for _, c := range p.Comments {
+			pp.Comments = append(pp.Comments, c.Text)
+		}
+		out = append(out, pp)
+	}
+	return out
 }
 
 // PhoneReview is a session's review card: its push waits ("waits"), a

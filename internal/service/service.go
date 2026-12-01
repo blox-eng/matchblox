@@ -1139,13 +1139,13 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	st.Clones = s.cloneList()
 	st.Refreshes = s.refreshList()
 	if !cl.reviews {
-		st.Reviews, st.ReviewNote = nil, "" // an older console
+		st.Reviews, st.ReviewNote, st.Proposals = nil, "", nil // an older console
 	}
 	return st, true
 }
 
 // phoneOnlyPicks refuses every act of a phone but pick:, choose: with the
-// ticket its notification carried, and the review acts.
+// ticket its notification carried, the review acts and the proposal acts.
 const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
 // phoneStateFor is the next snapshot for a phone: only what its cards show,
@@ -1159,6 +1159,7 @@ func (s *Service) phoneStateFor(reviews bool) (proto.PhoneState, bool) {
 	p := proto.Phone(s.cur, s.hostName())
 	if reviews {
 		p.Reviews = proto.PhoneReviews(s.cur)
+		p.Proposals = proto.PhoneProposals(s.cur)
 	}
 	return p, true
 }
@@ -1304,7 +1305,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		if phone {
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
 			_, _, reviews := reviewActOf(a.RecID)
-			if !ticketed && !reviews && !strings.HasPrefix(a.RecID, proto.PickPrefix) {
+			_, _, rules := proposalActOf(a.RecID)
+			if !ticketed && !reviews && !rules && !strings.HasPrefix(a.RecID, proto.PickPrefix) {
 				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
 				continue
 			}

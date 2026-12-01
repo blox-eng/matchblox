@@ -108,6 +108,9 @@ type Doc struct {
 	// ReviewNote is one muted line for the list's foot, from the scan that
 	// started watching branches pushed before the review; "" after it.
 	ReviewNote string `json:"review_note,omitempty"`
+	// Proposals are the rules the owner's like review comments ask for,
+	// each waiting for a y or an n.
+	Proposals []review.Proposal `json:"proposals,omitempty"`
 }
 
 // UpdateView is the [update] mode, this build's release and the latest one
