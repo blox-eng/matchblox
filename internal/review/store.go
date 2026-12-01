@@ -68,6 +68,7 @@ const maxPasses = 100
 
 type approval struct {
 	From string    `json:"from"`
+	Over string    `json:"over,omitempty"` // the remote head it replaces
 	At   time.Time `json:"at"`
 }
 
@@ -169,20 +170,21 @@ func (s *Store) Sent(head string) error {
 	})
 }
 
-// Approve says head is ok to push. from is "desk" or "pocket". A second
-// approval of the same head changes nothing.
-func (s *Store) Approve(head, from string) error {
+// Approve says head is ok to push. from is "desk" or "pocket"; over is the
+// remote head the owner was shown it replaces, "" none. Approving the same
+// head over the same remote head again changes nothing.
+func (s *Store) Approve(head, from, over string) error {
 	if from != "desk" && from != "pocket" {
 		return fmt.Errorf("review: an approval comes from desk or pocket, not %q", from)
 	}
 	return s.update(func(k *kept) (bool, *Entry, error) {
-		if _, ok := k.Approvals[head]; ok {
+		if a, ok := k.Approvals[head]; ok && a.Over == over {
 			return false, nil, nil
 		}
 		if k.Approvals == nil {
 			k.Approvals = map[string]approval{}
 		}
-		k.Approvals[head] = approval{From: from, At: time.Now().UTC()}
+		k.Approvals[head] = approval{From: from, Over: over, At: time.Now().UTC()}
 		return true, &Entry{Head: head, Kind: "ok"}, nil
 	})
 }

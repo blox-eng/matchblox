@@ -48,7 +48,8 @@ type JudgeInput struct {
 }
 
 // Judgment is the gate's answer for one head. Done: nothing was measured,
-// because the owner approved the head and it adds to what the remote has,
+// because the owner approved the head and it adds to what the remote has
+// or replaces the remote head the ok was given over,
 // or because it is what the remote has and the hold let it go there.
 type Judgment struct {
 	Review  Review
@@ -87,8 +88,9 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	marks, passed, last := k.marks(in.Remote.URL, in.Ref)
 	rewrites := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha) ||
 		last != "" && last != sha && !ancestor(last, sha)
-	_, approved := k.Approvals[sha]
-	if approved && !rewrites || in.RemoteSHA == sha && passed[sha] {
+	// An ok settles a rewrite only when given over the remote head it replaces.
+	a, approved := k.Approvals[sha]
+	if approved && (!rewrites || a.Over == in.RemoteSHA) || in.RemoteSHA == sha && passed[sha] {
 		return Judgment{Done: true}, nil
 	}
 	defaultSHA := in.Remote.DefaultSHA()

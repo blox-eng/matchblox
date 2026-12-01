@@ -134,7 +134,9 @@ func (w *hookWorld) hook(dir, name, body string) {
 	}
 }
 
-func (w *hookWorld) approve(dir, branch, head string) {
+// approve is the owner's ok of head, given over what the remote had of
+// the branch then ("" none).
+func (w *hookWorld) approve(dir, branch, head, over string) {
 	w.t.Helper()
 	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
@@ -145,7 +147,7 @@ func (w *hookWorld) approve(dir, branch, head string) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if err := s.Approve(head, "desk"); err != nil {
+	if err := s.Approve(head, "desk", over); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -180,7 +182,7 @@ func TestHoldStopsAMatchPush(t *testing.T) {
 func TestApprovedHeadGoes(t *testing.T) {
 	w := newHookWorld(t)
 	head := w.commit(w.repo, ".github/workflows/x.yml")
-	w.approve(w.repo, "feat", head)
+	w.approve(w.repo, "feat", head, w.remoteHas("feat"))
 	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
 		t.Fatalf("an approved head waits: %v\n%s", err, out)
 	}
@@ -244,7 +246,7 @@ func TestRepoHookStillRuns(t *testing.T) {
 			out := t.TempDir()
 			dir, branch := c.setup(w)
 			head := w.commit(dir, "notes.txt")
-			w.approve(dir, branch, head)
+			w.approve(dir, branch, head, w.remoteHas(branch))
 			res, err := w.try(append(w.match(), "OUT="+out), dir, "push", "origin", branch)
 			if err == nil {
 				t.Fatalf("the push went past the repo's hook:\n%s", res)
@@ -277,7 +279,7 @@ func TestRepoHookFromInheritedConfigRuns(t *testing.T) {
 	inherited := filepath.Join(w.home, "envhooks")
 	w.hook(inherited, "pre-push", "echo env hook says no >&2; exit 1\n")
 	head := w.commit(w.repo, "notes.txt")
-	w.approve(w.repo, "feat", head)
+	w.approve(w.repo, "feat", head, w.remoteHas("feat"))
 	env := append(slices.Clone(w.env), "GIT_CONFIG_COUNT=2",
 		"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+inherited,
 		"GIT_CONFIG_KEY_1=core.hooksPath", "GIT_CONFIG_VALUE_1="+w.hooks,
@@ -694,27 +696,6 @@ func TestHoldTagPassIsNoApproval(t *testing.T) {
 	}
 }
 
-// Hostile: an approval settles a fast-forward only. An approved head
-// force-pushed over a remote head it does not descend from waits.
-func TestHoldApprovedRewriteWaits(t *testing.T) {
-	w := newHookWorld(t)
-	w.commit(w.repo, "docs/a.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
-		t.Fatalf("a docs change waits: %v\n%s", err, out)
-	}
-	before := w.remoteHas("feat")
-	w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
-	head := w.commit(w.repo, "docs/b.md")
-	w.approve(w.repo, "feat", head)
-	out, err := w.try(w.match(), w.repo, "push", "--force", "origin", "feat")
-	if err == nil || !strings.Contains(out, "why: history · head "+head[:7]) {
-		t.Fatalf("an approved rewrite went: %v\n%s", err, out)
-	}
-	if w.remoteHas("feat") != before {
-		t.Fatal("origin's feat moved")
-	}
-}
-
 // An approved head that only adds to what the remote has goes.
 func TestHoldApprovedFastForwardGoes(t *testing.T) {
 	w := newHookWorld(t)
@@ -723,11 +704,47 @@ func TestHoldApprovedFastForwardGoes(t *testing.T) {
 		t.Fatalf("a docs change waits: %v\n%s", err, out)
 	}
 	head := w.commit(w.repo, ".github/workflows/x.yml")
-	w.approve(w.repo, "feat", head)
+	w.approve(w.repo, "feat", head, w.remoteHas("feat"))
 	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
 		t.Fatalf("an approved fast-forward waits: %v\n%s", err, out)
 	}
 	if w.remoteHas("feat") != head {
 		t.Fatal("origin does not have the approved head")
+	}
+}
+
+// The owner's ok, given over the remote head it replaces, lets a reviewed
+// force push go; an ok given over another remote head does not.
+func TestHoldApprovedRewriteOverWhatItReplaces(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		over func(before string) string
+		goes bool
+	}{
+		{"over the replaced head", func(before string) string { return before }, true},
+		{"over another head", func(string) string { return strings.Repeat("b", 40) }, false},
+		{"over nothing", func(string) string { return "" }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHookWorld(t)
+			w.commit(w.repo, "docs/a.md")
+			if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+				t.Fatalf("a docs change waits: %v\n%s", err, out)
+			}
+			before := w.remoteHas("feat")
+			w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
+			head := w.commit(w.repo, "docs/b.md")
+			w.approve(w.repo, "feat", head, c.over(before))
+			out, err := w.try(w.match(), w.repo, "push", "--force", "origin", "feat")
+			if c.goes {
+				if err != nil || w.remoteHas("feat") != head {
+					t.Fatalf("a rewrite approved over %s waits: %v\n%s", before[:7], err, out)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(out, "why: history · head "+head[:7]) || w.remoteHas("feat") != before {
+				t.Fatalf("a rewrite approved over another head went: %v\n%s", err, out)
+			}
+		})
 	}
 }
