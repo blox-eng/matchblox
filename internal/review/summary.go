@@ -6,8 +6,9 @@ import (
 )
 
 // Summary is what the service tells consoles of one match's change: its
-// size and why its push waits, never the diff's text. State is "waits", or
-// "pushed-unreviewed" when origin has the head and no one approved it.
+// size and why its push waits, never the diff's text. State is "waits",
+// "pushed-unreviewed" when origin has a head that the gate would hold and
+// that no one approved or let through, or "cannot-read" with Note saying why.
 type Summary struct {
 	Session string   `json:"session"`
 	Repo    string   `json:"repo"`
@@ -19,6 +20,7 @@ type Summary struct {
 	Removed int      `json:"removed"`
 	Why     []Reason `json:"why,omitempty"`
 	State   string   `json:"state"`
+	Note    string   `json:"note,omitempty"`
 }
 
 // SummaryOf sums up r, which waits for the reasons of v.

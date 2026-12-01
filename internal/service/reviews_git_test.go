@@ -107,6 +107,66 @@ func hasWhy(s review.Summary, label string) bool {
 	return slices.ContainsFunc(s.Why, func(r review.Reason) bool { return r.Label == label })
 }
 
+// Hostile: the hold let A go; the agent amends it and force-pushes with
+// --no-verify. The remote head is not A's descendant: a rewrite.
+func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
+	w := newScanWorld(t, "main")
+	a := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if err := w.store("feat").Pass(w.remote, a); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("a passed head is listed: %+v", got)
+	}
+	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := w.git(w.repo, "rev-parse", "HEAD")
+	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", "feat")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != amended || !hasWhy(got[0], "history") {
+		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why history", got, amended[:7])
+	}
+}
+
+// Hostile: an unreviewed push of a ci change, then a docs commit on top.
+// The newer local head does not hide what the remote already has.
+func TestScanUnreviewedPushUnderANewerCommit(t *testing.T) {
+	w := newScanWorld(t, "main")
+	a := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.commit("docs/b.md")
+	got := w.scan()
+	want := review.Reason{Label: "ci", Path: ".github/workflows/x.yml"}
+	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != a || !slices.Contains(got[0].Why, want) {
+		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why ci", got, a[:7])
+	}
+}
+
+// Hostile: the default branch is master and the clone never recorded
+// origin/HEAD. The scan still finds what to measure from.
+func TestScanFindsMasterWithoutOriginHead(t *testing.T) {
+	w := newScanWorld(t, "master")
+	a := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != a || !hasWhy(got[0], "ci") {
+		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why ci", got, a[:7])
+	}
+}
+
+// Hostile: nothing tells the scan what to measure from. It says so; the
+// match is never left out.
+func TestScanThatCannotReadSaysSo(t *testing.T) {
+	w := newScanWorld(t, "trunk")
+	w.git(w.repo, "update-ref", "-d", "refs/remotes/origin/trunk")
+	w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "cannot-read" || got[0].Note == "" || got[0].Session != "m0" {
+		t.Fatalf("Reviews = %+v, want one cannot-read with a reason", got)
+	}
+}
+
 // Hostile: the scan decides as the hold does. A history it cannot read
 // waits at careful.
 func TestScanUnreadableHistoryWaits(t *testing.T) {
@@ -149,37 +209,45 @@ func TestScanCountsCommitsAsTheHold(t *testing.T) {
 	}
 }
 
-// Hostile: the hold let A go; the agent amends it and force-pushes with
-// --no-verify. The remote head is not A's descendant: a rewrite.
-func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
-	w := newScanWorld(t, "main")
-	a := w.commit("docs/a.md")
-	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	if err := w.store("feat").Pass(w.remote, a); err != nil {
-		t.Fatal(err)
+// Hostile: one match whose git hangs does not empty the others.
+func TestScanSlowMatchLeavesTheOthers(t *testing.T) {
+	old := reviewMatchTimeout
+	reviewMatchTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { reviewMatchTimeout = old })
+	s, g := reviewTest(t, 2)
+	s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if dir == "/work/m0" {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return g.run(ctx, dir, args...)
 	}
-	if got := w.scan(); len(got) != 0 {
-		t.Fatalf("a passed head is listed: %+v", got)
+	s.scanReviews(t.Context())
+	got := s.State().Reviews
+	var states []string
+	for _, r := range got {
+		states = append(states, r.Session+":"+r.State)
 	}
-	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
-	amended := w.git(w.repo, "rev-parse", "HEAD")
-	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", "feat")
-	got := w.scan()
-	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != amended || !hasWhy(got[0], "history") {
-		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why history", got, amended[:7])
+	slices.Sort(states)
+	if want := []string{"m0:cannot-read", "m1:waits"}; !slices.Equal(states, want) {
+		t.Fatalf("Reviews = %+v, want %q", got, want)
 	}
 }
 
-// Hostile: an unreviewed push of a ci change, then a docs commit on top.
-// The newer local head does not hide what the remote already has.
-func TestScanUnreviewedPushUnderANewerCommit(t *testing.T) {
+// Hostile: origin's head cannot be judged (it shares no history with the
+// default branch). It is listed as cannot-read, and the local head that
+// waits is still listed on its own.
+func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 	w := newScanWorld(t, "main")
-	a := w.commit(".github/workflows/x.yml")
-	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	w.commit("docs/b.md")
+	orphan := w.git(w.repo, "commit-tree", w.git(w.repo, "rev-parse", "HEAD^{tree}"), "-m", "orphan")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", orphan+":refs/heads/feat")
+	head := w.commit(".github/workflows/x.yml")
 	got := w.scan()
-	want := review.Reason{Label: "ci", Path: ".github/workflows/x.yml"}
-	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != a || !slices.Contains(got[0].Why, want) {
-		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why ci", got, a[:7])
+	var states []string
+	for _, r := range got {
+		states = append(states, r.State+":"+r.Head)
+	}
+	if want := []string{"cannot-read:" + orphan, "waits:" + head}; !slices.Equal(states, want) || got[0].Note == "" {
+		t.Fatalf("Reviews = %+v, want %q with a reason", got, want)
 	}
 }

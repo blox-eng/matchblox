@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,10 @@ import (
 // reviewsEvery is how often the scan looks at each match's checkout. A
 // checkout whose git files did not change costs a few stats, no git.
 const reviewsEvery = 5 * time.Second
+
+// reviewMatchTimeout bounds the git of one match: a slow one gives its own
+// "cannot-read" and leaves the others be.
+var reviewMatchTimeout = 10 * time.Second
 
 // reviewScan is what the last scan read. Only the scan touches it.
 type reviewScan struct {
@@ -58,8 +63,6 @@ func (s *Service) reviewsLoop(ctx context.Context) {
 // its push waits and whether origin has a head that skipped the hold, with
 // the hold's own decision, and publishes what it finds.
 func (s *Service) scanReviews(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
 	run := s.ReviewGit
 	if run == nil {
 		run = gitscan.Git
@@ -97,9 +100,12 @@ func (s *Service) scanReviews(ctx context.Context) {
 
 // reviewOf reads the match name in dir again when its stamp changed.
 func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, dir string, last reviewSeen) reviewSeen {
+	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
+	defer cancel()
 	next := reviewSeen{dir: dir}
-	cannot := func(error) reviewSeen {
+	cannot := func(err error) reviewSeen {
 		next.stamp = ""
+		next.sums = []review.Summary{{Session: name, Repo: next.repo, Branch: next.branch, State: "cannot-read", Note: err.Error()}}
 		return next
 	}
 	if last.dir == dir && last.gitDir != "" {
@@ -160,6 +166,9 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, dir st
 	if next.sums, err = s.judgeMatch(ctx, run, name, dir, next); err != nil {
 		return cannot(err)
 	}
+	if slices.ContainsFunc(next.sums, func(r review.Summary) bool { return r.State == "cannot-read" }) {
+		next.stamp = "" // read it again next scan
+	}
 	return next
 }
 
@@ -184,21 +193,28 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		Remote: view, Repo: m.repo, Store: m.store, Stop: cfg.StopFor(m.repo), Surfaces: cfg.SurfacesOrDefault(),
 	}
 	var sums []review.Summary
+	// judge lists sha when it waits, or when it cannot be judged.
 	judge := func(sha, state string) (bool, error) {
 		in.SHA = sha
 		j, err := review.Judge(ctx, run, dir, in)
-		if err != nil || j.Done || !j.Verdict.Waits {
-			return false, err
+		switch {
+		case ctx.Err() != nil:
+			return false, ctx.Err()
+		case err != nil:
+			sums = append(sums, review.Summary{Session: name, Repo: m.repo, Branch: m.branch, Head: sha, State: "cannot-read", Note: err.Error()})
+			return true, nil
+		case j.Done || !j.Verdict.Waits:
+			return false, nil
 		}
 		sums = append(sums, review.SummaryOf(name, j.Review, j.Verdict, state))
 		return true, nil
 	}
 	if in.RemoteSHA != "" {
-		flagged, err := judge(in.RemoteSHA, "pushed-unreviewed")
+		listed, err := judge(in.RemoteSHA, "pushed-unreviewed")
 		if err != nil {
 			return nil, err
 		}
-		if flagged {
+		if listed {
 			in.Seen = []string{in.RemoteSHA} // the local head adds to what is listed already
 		}
 	}
@@ -212,7 +228,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 
 // trackingView is what the clone last saw of origin, at url: its
 // remote-tracking refs, with no network. The default branch is the one
-// origin/HEAD names, else main.
+// origin/HEAD names, else main, else master.
 func trackingView(ctx context.Context, run gitscan.Runner, dir, url string) (review.RemoteView, error) {
 	v := review.RemoteView{Name: "origin", URL: url, Heads: map[string]string{}}
 	out, err := run(ctx, dir, "for-each-ref", "--format=%(objectname) %(refname) %(symref)", "refs/remotes/origin/")
@@ -233,8 +249,10 @@ func trackingView(ctx context.Context, run gitscan.Runner, dir, url string) (rev
 			v.Heads[name] = f[0]
 		}
 	}
-	if v.DefaultBranch == "" && v.Heads["main"] != "" {
-		v.DefaultBranch = "main"
+	for _, b := range []string{"main", "master"} {
+		if v.DefaultBranch == "" && v.Heads[b] != "" {
+			v.DefaultBranch = b
+		}
 	}
 	return v, nil
 }
