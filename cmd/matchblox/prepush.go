@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/blox-eng/matchblox/internal/config"
@@ -80,11 +81,11 @@ func runRepoHook(ctx context.Context, name string, args []string, stdin io.Reade
 	}
 }
 
-// ownHooksDir is the hooks folder git would use without the match's
-// GIT_CONFIG_COUNT: core.hooksPath from any config, relative to the top of
+// ownHooksDir is the hooks folder git would use without the match's own
+// git config pair: core.hooksPath from any config, relative to the top of
 // the working tree, else the hooks of the common git folder.
 func ownHooksDir(ctx context.Context) string {
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_CONFIG_COUNT=") })
+	env := withoutOwnHooksPair(os.Environ())
 	git := func(args ...string) string {
 		cmd := exec.CommandContext(ctx, "git", args...)
 		cmd.Env = env
@@ -108,6 +109,34 @@ func ownHooksDir(ctx context.Context) string {
 		return filepath.Join(common, "hooks")
 	}
 	return ""
+}
+
+// withoutOwnHooksPair is env with the GIT_CONFIG pairs renumbered from 0,
+// less ours: a core.hooksPath to a folder of forwarders.
+func withoutOwnHooksPair(env []string) []string {
+	vars := map[string]string{}
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			vars[k] = v
+		}
+	}
+	count, _ := strconv.Atoi(vars["GIT_CONFIG_COUNT"])
+	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "GIT_CONFIG_") })
+	n := 0
+	for i := range count {
+		key := vars["GIT_CONFIG_KEY_"+strconv.Itoa(i)]
+		value, ok := vars["GIT_CONFIG_VALUE_"+strconv.Itoa(i)]
+		if key == "" || !ok || strings.EqualFold(key, "core.hooksPath") && review.IsForwarder(filepath.Join(value, "pre-push")) {
+			continue
+		}
+		k := strconv.Itoa(n)
+		out = append(out, "GIT_CONFIG_KEY_"+k+"="+key, "GIT_CONFIG_VALUE_"+k+"="+value)
+		n++
+	}
+	if n > 0 {
+		out = append(out, "GIT_CONFIG_COUNT="+strconv.Itoa(n))
+	}
+	return out
 }
 
 // holdPush is why a match's push waits, "" when it goes. refs is git's

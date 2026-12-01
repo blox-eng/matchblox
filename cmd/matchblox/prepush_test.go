@@ -268,6 +268,27 @@ func TestRepoHookStillRuns(t *testing.T) {
 	}
 }
 
+// A core.hooksPath that reaches the match through an inherited git config
+// pair, not a file, is still the repository's: its pre-push runs.
+func TestRepoHookFromInheritedConfigRuns(t *testing.T) {
+	w := newHookWorld(t)
+	inherited := filepath.Join(w.home, "envhooks")
+	w.hook(inherited, "pre-push", "echo env hook says no >&2; exit 1\n")
+	head := w.commit(w.repo, "notes.txt")
+	w.approve(w.repo, "feat", head)
+	env := append(slices.Clone(w.env), "GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+inherited,
+		"GIT_CONFIG_KEY_1=core.hooksPath", "GIT_CONFIG_VALUE_1="+w.hooks,
+		"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews)
+	out, err := w.try(env, w.repo, "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "env hook says no") {
+		t.Fatalf("the inherited hooks path was missed: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != "" {
+		t.Fatal("origin has feat")
+	}
+}
+
 // Hostile: inside a match, every other hook of the repository still runs.
 func TestOtherHooksStillRun(t *testing.T) {
 	w := newHookWorld(t)
