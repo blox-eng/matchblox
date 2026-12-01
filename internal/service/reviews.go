@@ -609,12 +609,13 @@ func fileStamp(path string) string {
 	return fmt.Sprintf("%d:%d", fi.ModTime().UnixNano(), fi.Size())
 }
 
-// noReview refuses a review act that is not the owner's, at a console.
+// noReview refuses a review act that is not the owner's, at a console or
+// on a paired phone.
 const noReview = "only you review, at a console"
 
 // reviewActOf is the review act recID names, and its pane.
 func reviewActOf(recID string) (prefix, pane string, ok bool) {
-	for _, p := range []string{proto.ReviewCommentPrefix, proto.ReviewCommentsPrefix, proto.ReviewOKPrefix, proto.ReviewDiscardPrefix, proto.ReviewSentPrefix} {
+	for _, p := range []string{proto.ReviewPrefix, proto.ReviewSendPrefix, proto.ReviewCommentPrefix, proto.ReviewCommentsPrefix, proto.ReviewOKPrefix, proto.ReviewDiscardPrefix, proto.ReviewSentPrefix} {
 		if pane, ok := strings.CutPrefix(recID, p); ok {
 			return p, pane, true
 		}
@@ -622,20 +623,22 @@ func reviewActOf(recID string) (prefix, pane string, ok bool) {
 	return "", "", false
 }
 
-// reviewAct serves the review pane's act on the session in pane: only
-// while the pane holds the session in the folder the review read, at the
-// head it read. The comments and the ok go to the review's store.
+// reviewAct serves the review pane's act, or Pocket's, on the session in
+// pane: only while the pane holds the session in the folder the review
+// read, at the head it read. The comments and the ok go to the review's
+// store. A phone (a.Phone) names the folder and the remote by their
+// PhoneToken: neither leaves the host.
 func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane string) proto.Result {
-	var in proto.ReviewAct
-	if json.Unmarshal([]byte(a.Text), &in) != nil || in.Head == "" || in.Dir == "" {
-		return proto.Result{Err: "the review act does not read"}
+	phone := a.Phone != ""
+	dirOf := func(dir string) string {
+		if phone {
+			return proto.PhoneToken(filepath.Clean(dir))
+		}
+		return filepath.Clean(dir)
 	}
 	x, ok := s.sessionAt(pane)
-	switch {
-	case !ok:
+	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
-	case filepath.Clean(in.Dir) != filepath.Clean(x.Cwd):
-		return proto.Result{Err: x.Name + " is not in the folder this review read · open the review again"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
 	defer cancel()
@@ -643,6 +646,16 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	git := func(args ...string) (string, error) {
 		out, err := run(ctx, x.Cwd, args...)
 		return strings.TrimSpace(string(out)), err
+	}
+	if prefix == proto.ReviewPrefix {
+		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd))
+	}
+	var in proto.ReviewAct
+	if json.Unmarshal([]byte(a.Text), &in) != nil || in.Head == "" || in.Dir == "" {
+		return proto.Result{Err: "the review act does not read"}
+	}
+	if phone && in.Dir != dirOf(x.Cwd) || !phone && filepath.Clean(in.Dir) != dirOf(x.Cwd) {
+		return proto.Result{Err: x.Name + " is not in the folder this review read · open the review again"}
 	}
 	head, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}")
 	if err != nil {
@@ -677,6 +690,9 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	case proto.ReviewCommentsPrefix:
 		body := proto.ReviewComments{Unsent: store.Unsent(head), Older: store.Older(head)}
 		if to, err := s.reviewFor(ctx, git, x, store, branch); err == nil {
+			if phone {
+				to = phoneFor(to)
+			}
 			body.For = &to
 		}
 		for _, e := range store.History() {
@@ -691,6 +707,8 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		return proto.Result{Body: raw}
 	case proto.ReviewDiscardPrefix:
 		return errResult(store.Discard(in.Typed))
+	case proto.ReviewSendPrefix:
+		return s.reviewSend(ctx, git, x, store, head)
 	case proto.ReviewSentPrefix:
 		if err := store.Sent(head); err != nil && !errors.Is(err, review.ErrNothingToSend) {
 			return proto.Result{Err: err.Error()}
@@ -701,13 +719,127 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
-	if in.ReviewFor != to {
+	seen := to
+	if phone {
+		seen = phoneFor(to)
+	}
+	if in.ReviewFor != seen {
 		return changed
 	}
 	if to.Fetch {
 		return proto.Result{Err: fetchFirst}
 	}
-	return s.reviewOK(ctx, x, store, head, to)
+	from := "desk"
+	if phone {
+		from = "pocket"
+	}
+	return s.reviewOK(ctx, x, store, head, to, from)
+}
+
+// phoneFor is to as a phone sees it: the remote's url, which can hold a
+// token or a path, by its PhoneToken.
+func phoneFor(to proto.ReviewFor) proto.ReviewFor {
+	to.URL = proto.PhoneToken(to.URL)
+	return to
+}
+
+// reviewReadMaxLines and reviewReadMaxBytes bound what a review: read
+// sends: a file over the lines, and every file after the bytes, goes as
+// TooLarge, without its hunks.
+const (
+	reviewReadMaxLines = 4000
+	reviewReadMaxBytes = 2 << 20
+)
+
+// reviewBase is the commit a review of x diffs against: the branch x
+// started from, else the host's default branch. note says when that
+// branch is gone.
+func (s *Service) reviewBase(git func(...string) (string, error), x sample.Session) (against, sha, note string) {
+	s.mu.Lock()
+	recorded := s.cur.StartBranch[x.Name]
+	s.mu.Unlock()
+	against, sha, gone := review.Base(git, recorded)
+	if gone && sha != "" {
+		note = "The diff shows against " + against + ". " + recorded + " is gone."
+	}
+	return against, sha, note
+}
+
+// reviewRead answers a review: read: the change a push of x's branch
+// sends, as Pocket draws it.
+func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(...string) (string, error), x sample.Session, dir string) proto.Result {
+	against, sha, note := s.reviewBase(git, x)
+	if sha == "" {
+		return proto.Result{Err: "No changes to review: " + x.Name + " has no base branch to compare with (main, master or origin/HEAD)."}
+	}
+	r, err := review.Load(ctx, run, x.Cwd, sha)
+	if err != nil {
+		return proto.Result{Err: "No changes to review: git cannot read " + x.Name + "."}
+	}
+	r.Session, r.Note = x.Name, note
+	size := 0
+	for i := range r.Files {
+		f := &r.Files[i]
+		lines := 0
+		for _, h := range f.Hunks {
+			lines += len(h.Lines)
+			for _, l := range h.Lines {
+				size += len(l.Text)
+			}
+		}
+		if lines > reviewReadMaxLines || size > reviewReadMaxBytes {
+			f.Hunks, f.TooLarge = nil, true
+		}
+	}
+	raw, err := json.Marshal(proto.ReviewRead{Dir: dir, Against: against, Review: r})
+	if err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	return proto.Result{Body: raw}
+}
+
+// reviewSend pastes the comments kept unsent at head to x's agent, as the
+// desk's review does, and moves them to the history once the paste went.
+func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head string) proto.Result {
+	cs := store.Unsent(head)
+	if len(cs) == 0 {
+		return proto.Result{Err: "no comments to send"}
+	}
+	against, _, _ := s.reviewBase(git, x)
+	text := reviewText(x.Name, against, cs)
+	if len(text) > proto.MaxPaste {
+		return proto.Result{Err: fmt.Sprintf("the review is %d bytes: the most is %d", len(text), proto.MaxPaste)}
+	}
+	s.typingActs.add()
+	defer s.typingActs.done()
+	if res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text}); res.Err != "" {
+		return res
+	}
+	if err := store.Sent(head); err != nil && !errors.Is(err, review.ErrNothingToSend) {
+		return proto.Result{Note: plural(len(cs), "comment") + " went to " + x.Name + " · the history did not keep them: " + err.Error()}
+	}
+	return proto.Result{}
+}
+
+// reviewText is the paste of a review's comments, in the desk's words.
+func reviewText(name, against string, cs []review.Comment) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Review of %s against %s: %s.\n", name, against, plural(len(cs), "comment"))
+	for i, c := range cs {
+		where := c.File + ":" + fmt.Sprint(c.Line)
+		if c.Side == "old" {
+			where += " (removed)"
+		}
+		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, where, clipRunes(c.Code, 300), clipRunes(c.Text, 500))
+	}
+	return b.String()
+}
+
+func clipRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // fetchFirst refuses an ok the clone cannot say what it goes over.
@@ -756,8 +888,9 @@ func tracks(git func(...string) (string, error), remote, ref string) bool {
 	return false
 }
 
-// reviewOK approves head for the push to, and tells the agent in one line.
-func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.Store, head string, to proto.ReviewFor) proto.Result {
+// reviewOK approves head for the push to, from the desk or pocket, and
+// tells the agent in one line.
+func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.Store, head string, to proto.ReviewFor, from string) proto.Result {
 	if n := len(store.Unsent(head)) + len(store.Older(head)); n > 0 {
 		are := "are"
 		if n == 1 {
@@ -765,7 +898,7 @@ func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.
 		}
 		return proto.Result{Err: fmt.Sprintf("%d %s %s not sent · discard them first", n, plural(n, "comment"), are)}
 	}
-	if err := store.Approve(head, "desk", review.Target{URL: to.URL, Ref: "refs/heads/" + to.Branch, Over: to.Over}); err != nil {
+	if err := store.Approve(head, from, review.Target{URL: to.URL, Ref: "refs/heads/" + to.Branch, Over: to.Over}); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.typingActs.add()

@@ -250,6 +250,12 @@ func (s *Store) Approve(head, from string, target Target) error {
 	})
 }
 
+// ApprovedBy is where head's ok came from, "desk" or "pocket"; "" none.
+func (s *Store) ApprovedBy(head string) string {
+	k, _ := s.locked()
+	return k.Approvals[head].From
+}
+
 func (s *Store) Approved(head string) bool {
 	k, _ := s.locked()
 	_, ok := k.Approvals[head]

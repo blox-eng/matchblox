@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -26,6 +27,57 @@ type PhoneState struct {
 	Sessions []PhoneSession `json:"sessions"`
 	Chains   []PhoneChain   `json:"chains,omitempty"`
 	Meters   []PhoneMeter   `json:"meters,omitempty"`
+	// Reviews are the review cards, only to a phone whose hello reads
+	// ReadReview.
+	Reviews []PhoneReview `json:"reviews,omitempty"`
+}
+
+// PhoneReview is a session's review card: its push waits ("waits"), a
+// remote has a head of it no one reviewed ("pushed-unreviewed"), or its
+// checkout cannot be read ("cannot-read"). Why are the gate's labels.
+type PhoneReview struct {
+	ID      string   `json:"id"`
+	Number  int      `json:"number,omitempty"`
+	Pane    string   `json:"pane"`
+	Name    string   `json:"name"`
+	Branch  string   `json:"branch,omitempty"`
+	Head    string   `json:"head,omitempty"`
+	State   string   `json:"state"`
+	Commits int      `json:"commits"`
+	Files   int      `json:"files"`
+	Added   int      `json:"added"`
+	Removed int      `json:"removed"`
+	Why     []string `json:"why,omitempty"`
+}
+
+// PhoneReviews are the review cards of doc's sessions: no path, note or
+// repository leaves the host in them.
+func PhoneReviews(doc state.Doc) []PhoneReview {
+	var out []PhoneReview
+	for _, r := range doc.Reviews {
+		if !review.NeedsOwner(r.State) {
+			continue
+		}
+		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return s.Name != "" && s.Name == r.Session })
+		if i < 0 {
+			continue
+		}
+		s := doc.Sessions[i]
+		pr := PhoneReview{ID: phoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head,
+			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
+		for _, w := range r.Why {
+			pr.Why = append(pr.Why, w.Label)
+		}
+		out = append(out, pr)
+	}
+	return out
+}
+
+// PhoneToken stands for a folder or a remote's url on the phone: the
+// phone names it back, and the host compares the token of its own.
+func PhoneToken(s string) string {
+	sum := sha256.Sum256([]byte("matchblox-phone-token\x00" + s))
+	return "t:" + hex.EncodeToString(sum[:12])
 }
 
 // PhoneSession is one session as a card or a line of Other sessions.

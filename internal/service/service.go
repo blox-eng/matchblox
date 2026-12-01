@@ -1071,9 +1071,12 @@ type client struct {
 	// console: the hello said a console. from is where its process runs:
 	// a copy goes to it only while that is no agent's pane (aConsole).
 	console bool
-	// phone: the hello said a phone. It gets PhoneState and may only pick.
+	// phone: the hello said a phone. It gets PhoneState and may only pick
+	// and review.
 	phone bool
-	from  proto.Act
+	// reviews: the hello reads reviews. Else its snapshots hold none.
+	reviews bool
+	from    proto.Act
 	// watch is the pane this console streams; screenKick wakes watchLoop
 	// before its next tick.
 	watch      atomic.Pointer[watched]
@@ -1135,21 +1138,29 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	}
 	st.Clones = s.cloneList()
 	st.Refreshes = s.refreshList()
+	if !cl.reviews {
+		st.Reviews, st.ReviewNote = nil, "" // an older console
+	}
 	return st, true
 }
 
-// phoneOnlyPicks refuses every act of a phone but pick:, and choose: with
-// the ticket its notification carried.
+// phoneOnlyPicks refuses every act of a phone but pick:, choose: with the
+// ticket its notification carried, and the review acts.
 const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
-// phoneStateFor is the next snapshot for a phone: only what its cards show.
-func (s *Service) phoneStateFor() (proto.PhoneState, bool) {
+// phoneStateFor is the next snapshot for a phone: only what its cards show,
+// and the review cards when it reads them.
+func (s *Service) phoneStateFor(reviews bool) (proto.PhoneState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
 		return proto.PhoneState{}, false
 	}
-	return proto.Phone(s.cur, s.hostName()), true
+	p := proto.Phone(s.cur, s.hostName())
+	if reviews {
+		p.Reviews = proto.PhoneReviews(s.cur)
+	}
+	return p, true
 }
 
 // hostName is the host name in the hello and the phone's state.
@@ -1237,7 +1248,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	}
 	phone := h.Client == proto.ClientPhone
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, phone: phone, from: from}
+		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), from: from}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
@@ -1252,7 +1263,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			case <-cl.kick:
 			}
 			if phone {
-				if st, ok := s.phoneStateFor(); ok && c.Send(proto.KindSnapshot, "", st) != nil {
+				if st, ok := s.phoneStateFor(cl.reviews); ok && c.Send(proto.KindSnapshot, "", st) != nil {
 					c.Close()
 					return
 				}
@@ -1292,7 +1303,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		}
 		if phone {
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
-			if !ticketed && !strings.HasPrefix(a.RecID, proto.PickPrefix) {
+			_, _, reviews := reviewActOf(a.RecID)
+			if !ticketed && !reviews && !strings.HasPrefix(a.RecID, proto.PickPrefix) {
 				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
 				continue
 			}

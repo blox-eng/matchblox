@@ -91,10 +91,17 @@ type Hello struct {
 	// Phone, in the service's hello: it serves a phone PhoneState and
 	// pick: acts only. False: an older service, which sends State.
 	Phone bool `json:"phone,omitempty"`
-	// Reads names what a client can show beyond the base state: "review"
-	// for a console that draws the review card in NEEDS YOU.
+	// Reads names what a client can show beyond the base state: ReadReview
+	// for a console or a phone that draws the review card in NEEDS YOU.
+	// A client that does not name it gets no review in its snapshots.
 	Reads []string `json:"reads,omitempty"`
 }
+
+// ReadReview, in a hello's Reads: the client shows reviews.
+const ReadReview = "review"
+
+// ReadsReview: the client that said h shows reviews.
+func (h Hello) ReadsReview() bool { return slices.Contains(h.Reads, ReadReview) }
 
 // QuestionChanged refuses an answer to a menu that is not the one the
 // owner saw: the console, Pocket and a notification all say it.
@@ -260,12 +267,17 @@ const (
 )
 
 // The review acts name the pane of the session reviewed after the colon;
-// their Text is a ReviewAct. Only a console sends them. A comment keeps
-// or, with no text, takes away the comment on a line; comments reads the
-// unsent comments and the earlier sends; ok approves the head for a push
-// and tells the agent; discard drops the unsent comments; sent moves them
-// to the history after the review's paste went.
+// their Text is a ReviewAct. Only the owner sends them, at a console or on
+// a paired phone. A read (review:, no Text) answers the change itself in
+// a ReviewRead; a comment keeps or, with no text, takes away the comment
+// on a line; comments reads the unsent comments and the earlier sends; ok
+// approves the head for a push and tells the agent; discard drops the
+// unsent comments; send pastes the unsent comments to the agent and moves
+// them to the history; sent moves them to the history after the desk's
+// own paste went.
 const (
+	ReviewPrefix         = "review:"
+	ReviewSendPrefix     = "review-send:"
 	ReviewCommentPrefix  = "review-comment:"
 	ReviewCommentsPrefix = "review-comments:"
 	ReviewOKPrefix       = "review-ok:"
@@ -297,6 +309,17 @@ type ReviewFor struct {
 	URL    string `json:"url,omitempty"`
 	Over   string `json:"over,omitempty"`
 	Fetch  bool   `json:"fetch,omitempty"`
+}
+
+// ReviewRead is the Body of a review: read: the change a push of the
+// branch would send, against the branch the session started from, and the
+// Dir every later act on it names. To a phone Dir and the For of a
+// review-comments read are tokens, not the folder and the remote's url:
+// they leave the host only as hashes.
+type ReviewRead struct {
+	Dir     string        `json:"dir"`
+	Against string        `json:"against"`
+	Review  review.Review `json:"review"`
 }
 
 // ReviewComments is the Body of a review-comments read: the comments at

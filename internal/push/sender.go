@@ -81,17 +81,18 @@ type Sender struct {
 	starts error // why starts.v2.json did not read or write, or nil
 
 	// Only the worker touches what follows.
-	buzzSet map[string]bool // the waits and finishes the last buzz saw, by session and kind
-	buzzAt  time.Time
-	last    *ContentState // the last state sent to the island
-	pctAt   time.Time
-	usageAt time.Time
-	started map[string]time.Time // push-to-start token -> last good start, kept in starts.v2.json
-	tried   map[string]time.Time // push-to-start token -> last failed start
-	dead    map[string]bool      // push-to-start tokens the relay answered 410
-	follows map[string]string    // device -> its push-to-start token at the last doc, "" for none
-	failed  *ContentState        // the state whose channel update failed last, until one goes
-	failAt  time.Time
+	buzzSet     map[string]bool // the waits and finishes the last buzz saw, by session and kind
+	buzzAt      time.Time
+	reviewHeads map[string]string // the head each session's review buzzed at, by session name
+	last        *ContentState     // the last state sent to the island
+	pctAt       time.Time
+	usageAt     time.Time
+	started     map[string]time.Time // push-to-start token -> last good start, kept in starts.v2.json
+	tried       map[string]time.Time // push-to-start token -> last failed start
+	dead        map[string]bool      // push-to-start tokens the relay answered 410
+	follows     map[string]string    // device -> its push-to-start token at the last doc, "" for none
+	failed      *ContentState        // the state whose channel update failed last, until one goes
+	failAt      time.Time
 }
 
 // NewSender starts the sender's one worker; Close stops it. dir is the state
@@ -231,6 +232,7 @@ func (s *Sender) handle(doc state.Doc) {
 	}
 	s.forgetEnded(regs, now)
 	s.buzz(doc, regs, now)
+	s.reviewBuzz(doc, regs)
 	s.island(doc, regs, now)
 	renew := false
 	for _, r := range regs {
@@ -342,16 +344,74 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 				answer = &a
 			}
 		}
-		sealed, err := Seal(r.NotifyKey, sealedLine(line, answer))
-		if err != nil {
-			s.fail("notify key")
+		s.sendBuzz(r, num, sealedLine(line, answer))
+	}
+}
+
+// sendBuzz seals plain to r's notify key and sends it as session num's buzz.
+func (s *Sender) sendBuzz(r Registration, num int, plain []byte) {
+	sealed, err := Seal(r.NotifyKey, plain)
+	if err != nil {
+		s.fail("notify key")
+		return
+	}
+	var b buzzBody
+	b.APS.Alert.Body, b.APS.Sound, b.APS.Mutable = "matchblox", BuzzSound, 1
+	b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, Sealed: sealed}
+	pl, _ := json.Marshal(b)
+	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
+}
+
+// ReviewBuzz is the sealed plaintext of a review's buzz: the session by
+// number, the change's counts and the gate's labels. No path, line, head
+// or repository: the change itself goes only over the phone's connection.
+type ReviewBuzz struct {
+	Kind    string   `json:"kind"` // "review"
+	N       int      `json:"n"`
+	Commits int      `json:"commits"`
+	Files   int      `json:"files"`
+	Added   int      `json:"added"`
+	Removed int      `json:"removed"`
+	Why     []string `json:"why,omitempty"`
+}
+
+// reviewBuzz buzzes once for each new head whose push waits for a review,
+// to each phone that reads reviews. A review that went out unreviewed or
+// cannot be read does not buzz: it waits in NEEDS YOU.
+func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration) {
+	if s.reviewHeads == nil {
+		s.reviewHeads = map[string]string{}
+	}
+	ids := map[string]string{}
+	for _, x := range doc.Sessions {
+		if x.Name != "" && x.SessionID != "" {
+			ids[x.Name] = x.SessionID
+		}
+	}
+	for name := range s.reviewHeads {
+		if ids[name] == "" {
+			delete(s.reviewHeads, name)
+		}
+	}
+	for _, r := range doc.Reviews {
+		if r.State != "waits" || r.Head == "" || ids[r.Session] == "" || s.reviewHeads[r.Session] == r.Head {
 			continue
 		}
-		var b buzzBody
-		b.APS.Alert.Body, b.APS.Sound, b.APS.Mutable = "matchblox", BuzzSound, 1
-		b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, Sealed: sealed}
-		pl, _ := json.Marshal(b)
-		_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
+		num := s.n.Session(ids[r.Session])
+		if num == 0 {
+			continue // no number kept for it yet: it goes with a later doc
+		}
+		s.reviewHeads[r.Session] = r.Head
+		b := ReviewBuzz{Kind: "review", N: num, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
+		for _, w := range r.Why {
+			b.Why = append(b.Why, w.Label)
+		}
+		plain, _ := json.Marshal(b) // strings and numbers only: it cannot fail
+		for _, reg := range regs {
+			if reg.Buzz && reg.DeviceToken != "" && slices.Contains(reg.Reads, "review") {
+				s.sendBuzz(reg, num, plain)
+			}
+		}
 	}
 }
 

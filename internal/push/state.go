@@ -8,6 +8,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/queue"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
@@ -21,7 +22,7 @@ const MaxAccounts = 4
 // numbers, states, times and percents only.
 // chainState is a chain's word for its neediest session's: a wait asks, a
 // finish waits for the owner to look.
-var chainState = map[string]string{"waits": "asks", "done": "waits", "out": "quiet", "burns": "burns", "idle": "quiet", "parked": "quiet"}
+var chainState = map[string]string{"review": "asks", "waits": "asks", "done": "waits", "out": "quiet", "burns": "burns", "idle": "quiet", "parked": "quiet"}
 
 // chainOf is the chain a session is in; its first when it is in several.
 func chainOf(v *state.ChainsView, sessionID string) (chains.Chain, bool) {
@@ -57,6 +58,14 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	for _, h := range doc.Holds {
 		if h.By == holds.ByYou {
 			parked[h.SessionID] = true
+		}
+	}
+	// A review that needs the owner leads, as on the desk, even of a
+	// parked session.
+	reviewed := map[string]bool{}
+	for _, r := range doc.Reviews {
+		if review.NeedsOwner(r.State) {
+			reviewed[r.Session] = true
 		}
 	}
 	items := map[string]queue.Item{}
@@ -98,12 +107,15 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		if c.state == "burns" {
 			cs.Burn++
 		}
+		if s.Name != "" && reviewed[s.Name] {
+			c.state, c.since = "review", time.Time{}
+		}
 		cands = append(cands, c)
 	}
 	// A wait before a done before an out before a burn before an idle before a
 	// parked one; of the waits and dones the one that changed last (owner,
 	// 2026-11-27), of the others the one prompted last.
-	rank := map[string]int{"waits": 0, "done": 1, "out": 2, "burns": 3, "idle": 4, "parked": 5}
+	rank := map[string]int{"review": -1, "waits": 0, "done": 1, "out": 2, "burns": 3, "idle": 4, "parked": 5}
 	slices.SortStableFunc(cands, func(a, b cand) int {
 		if a.state != b.state {
 			return rank[a.state] - rank[b.state]
@@ -115,19 +127,26 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	})
 	needKind := map[string]string{queue.StatePermission: "command", queue.StateQuestion: "question", queue.StateFinished: "done"}
 	for _, c := range cands {
-		if c.state != "waits" && c.state != "done" {
+		if c.state != "review" && c.state != "waits" && c.state != "done" {
 			break // the sort puts them first
+		}
+		kind := needKind[items[c.s.SessionID].State]
+		if c.state == "review" {
+			kind = "review"
 		}
 		cs.Need++
 		if len(cs.Needs) < MaxNeeds {
-			cs.Needs = append(cs.Needs, Need{N: n.Session(c.s.SessionID), Kind: needKind[items[c.s.SessionID].State]})
+			cs.Needs = append(cs.Needs, Need{N: n.Session(c.s.SessionID), Kind: kind})
 		}
 	}
 	if len(cands) > 0 {
 		c := cands[0]
 		st := c.state
-		if st == "parked" {
+		switch st {
+		case "parked":
 			st = "idle" // alive, and nothing for you to do
+		case "review":
+			st = "waits" // for the owner's review
 		}
 		top := &Top{N: n.Session(c.s.SessionID), State: st, Out: c.s.Out.UTC()}
 		if c.s.Progress != nil {

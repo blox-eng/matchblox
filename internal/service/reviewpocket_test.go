@@ -1,0 +1,223 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/transport"
+)
+
+// pocketDevice is a paired phone's id.
+const pocketDevice = "0123456789ab"
+
+var pocketHello = proto.Hello{Version: proto.Version, Client: proto.ClientPhone, Device: pocketDevice, Reads: []string{proto.ReadReview}}
+
+// helloConn joins a client that says hello as h.
+func helloConn(t *testing.T, s *Service, pid int, h proto.Hello) transport.Conn {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	x, y := net.Pipe()
+	go s.HandlePeer(ctx, transport.NewConn(y), pid) //nolint:errcheck // ends with the test
+	c := transport.NewConn(x)
+	t.Cleanup(func() { c.Close() })
+	sent := make(chan error, 1)
+	go func() { sent <- c.Send(proto.KindHello, "", h) }()
+	next(t, c, proto.KindHello)
+	if err := within(t, sent, "sent hello"); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// actAs is one act from a client whose hello is h.
+func actAs(t *testing.T, s *Service, h proto.Hello, a proto.Act) proto.Result {
+	t.Helper()
+	c := helloConn(t, s, 0, h)
+	go func() { _ = c.Send(proto.KindAct, "x", a) }()
+	var res proto.Result
+	if err := json.Unmarshal(next(t, c, proto.KindResult).Body, &res); err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func reviewActAs(t *testing.T, w *scanWorld, h proto.Hello, prefix string, in proto.ReviewAct) proto.Result {
+	t.Helper()
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return actAs(t, w.s, h, proto.Act{RecID: prefix + "%0", Text: string(raw)})
+}
+
+// readReview is the review: read of %0 by a client whose hello is h.
+func readReview(t *testing.T, w *scanWorld, h proto.Hello) proto.ReviewRead {
+	t.Helper()
+	res := actAs(t, w.s, h, proto.Act{RecID: proto.ReviewPrefix + "%0"})
+	var body proto.ReviewRead
+	if res.Err != "" || json.Unmarshal(res.Body, &body) != nil {
+		t.Fatalf("read: %+v", res)
+	}
+	return body
+}
+
+// A console that reads reviews gets the whole model of the change: the
+// files, hunks and lines a push would send, at the head it reads.
+func TestReviewOverTheConsole(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("internal/x/a.go")
+	desk := proto.Hello{Version: proto.Version, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}}
+	for _, h := range []proto.Hello{desk, pocketHello} {
+		body := readReview(t, w, h)
+		r := body.Review
+		if r.Head != head || r.Branch != "feat" || body.Against != "main" || len(r.Commits) != 1 {
+			t.Fatalf("%s: read %+v", h.Client, body)
+		}
+		if len(r.Files) != 1 || r.Files[0].New != "internal/x/a.go" || len(r.Files[0].Hunks) != 1 || r.Files[0].Hunks[0].Lines[0].Kind != "add" {
+			t.Fatalf("%s: files %+v", h.Client, r.Files)
+		}
+		if h.Client == proto.ClientPhone && strings.Contains(string(mustJSON(t, body)), w.repo) {
+			t.Errorf("the phone's read names the folder: %+v", body)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// firstSnapshot is the first snapshot a client whose hello is h gets.
+func firstSnapshot(t *testing.T, s *Service, h proto.Hello) map[string]json.RawMessage {
+	t.Helper()
+	c := helloConn(t, s, 0, h)
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(next(t, c, proto.KindSnapshot).Body, &keys); err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}
+
+// A console or a phone whose hello names no reads is an older build: it
+// gets no review in its snapshots. One that reads reviews gets them.
+func TestOlderConsoleGetsNoReviews(t *testing.T) {
+	s, _ := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	s.mu.Lock()
+	s.have = true
+	if len(s.cur.Reviews) == 0 {
+		s.mu.Unlock()
+		t.Fatal("no review waits")
+	}
+	s.mu.Unlock()
+	older := []proto.Hello{
+		{Version: proto.Version, Client: proto.ClientConsole},
+		{Version: proto.Version, Client: proto.ClientPhone, Device: pocketDevice},
+	}
+	for _, h := range older {
+		keys := firstSnapshot(t, s, h)
+		if _, ok := keys["reviews"]; ok {
+			t.Errorf("an older %s got reviews: %s", h.Client, keys["reviews"])
+		}
+		if _, ok := keys["review_note"]; ok {
+			t.Errorf("an older %s got the review note", h.Client)
+		}
+	}
+	for _, h := range []proto.Hello{{Version: proto.Version, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}}, pocketHello} {
+		if keys := firstSnapshot(t, s, h); len(keys["reviews"]) < 3 {
+			t.Errorf("a %s that reads reviews got none", h.Client)
+		}
+	}
+}
+
+// Hostile: Pocket's ok is the desk's ok, bound to the head and push the
+// owner read. Over the phone's connection, an ok for an older head, or
+// for another push than the read showed, is refused and kept nowhere;
+// the ok for the head read is kept as Pocket's.
+func TestPocketOkBindsTheHead(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	old := w.commit("a.go")
+	read := readReview(t, w, pocketHello)
+	if read.Dir == "" || read.Dir == w.repo {
+		t.Fatalf("the phone's read gave the folder %q", read.Dir)
+	}
+	comments := reviewActAs(t, w, pocketHello, proto.ReviewCommentsPrefix, proto.ReviewAct{Head: old, Dir: read.Dir})
+	var body proto.ReviewComments
+	if comments.Err != "" || json.Unmarshal(comments.Body, &body) != nil || body.For == nil {
+		t.Fatalf("comments read: %+v", comments)
+	}
+	if body.For.URL == w.remote || strings.Contains(string(comments.Body), w.remote) {
+		t.Fatalf("the phone's read names the remote: %s", comments.Body)
+	}
+	okOld := proto.ReviewAct{Head: old, Dir: read.Dir, ReviewFor: *body.For}
+	head := w.commit("b.go")
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewOKPrefix, okOld); res.Err != "ux-pass has a newer commit · review it first" {
+		t.Fatalf("ok at the older head: %+v", res)
+	}
+	ok := okOld
+	ok.Head = head
+	for _, bad := range []func(*proto.ReviewAct){
+		func(a *proto.ReviewAct) { a.URL = w.remote },
+		func(a *proto.ReviewAct) { a.URL = "elsewhere" },
+		func(a *proto.ReviewAct) { a.Branch = "main" },
+		func(a *proto.ReviewAct) { a.Dir = w.repo },
+	} {
+		in := ok
+		bad(&in)
+		if res := reviewActAs(t, w, pocketHello, proto.ReviewOKPrefix, in); res.Err == "" {
+			t.Errorf("an ok for %+v went", in)
+		}
+	}
+	if !w.emptyStore("feat") || len(fake.Loads()) != 0 {
+		t.Fatal("a refused ok was kept or told")
+	}
+	unpaired := pocketHello
+	unpaired.Device = ""
+	if res := reviewActAs(t, w, unpaired, proto.ReviewOKPrefix, ok); res.Err == "" {
+		t.Fatal("an ok from an unpaired phone went")
+	}
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewOKPrefix, ok); res.Err != "" {
+		t.Fatalf("the ok at the head read: %+v", res)
+	}
+	if from := w.store("feat").ApprovedBy(head); from != "pocket" {
+		t.Fatalf("approved by %q, want pocket", from)
+	}
+	loads := fake.Loads()
+	if len(loads) != 1 || loads[0].Text != "review ok · push "+head[:7] {
+		t.Fatalf("pastes %+v", loads)
+	}
+}
+
+// Pocket sends its kept comments to the agent in one paste, and the store
+// moves them to the history.
+func TestPocketSendsItsComments(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	read := readReview(t, w, pocketHello)
+	c := reviewComment("a.go", 1, "name it for what it does")
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewCommentPrefix, proto.ReviewAct{Head: head, Dir: read.Dir, Comment: c}); res.Err != "" {
+		t.Fatalf("comment: %+v", res)
+	}
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewSendPrefix, proto.ReviewAct{Head: head, Dir: read.Dir}); res.Err != "" {
+		t.Fatalf("send: %+v", res)
+	}
+	loads := fake.Loads()
+	if len(loads) != 1 || !strings.Contains(loads[0].Text, "a.go:1") || !strings.Contains(loads[0].Text, "name it for what it does") {
+		t.Fatalf("pastes %+v", loads)
+	}
+	if n := len(w.store("feat").Unsent(head)); n != 0 {
+		t.Fatalf("%d comments still unsent", n)
+	}
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewSendPrefix, proto.ReviewAct{Head: head, Dir: read.Dir}); res.Err == "" {
+		t.Fatal("a send with nothing to send went")
+	}
+}

@@ -27,6 +27,12 @@ type Summary struct {
 	Note    string   `json:"note,omitempty"`
 }
 
+// NeedsOwner: a review in state needs the owner before anything else of
+// its session, on the desk, on the phone and on the island.
+func NeedsOwner(state string) bool {
+	return state == "waits" || state == "pushed-unreviewed" || state == "cannot-read"
+}
+
 // SummaryOf sums up r, which waits for the reasons of v.
 func SummaryOf(session string, r Review, v Verdict, state string) Summary {
 	sum := Summary{Session: session, Repo: r.Repo, Branch: r.Branch, Head: r.Head,

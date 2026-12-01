@@ -125,7 +125,7 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 		return proto.Result{Err: noPaste} // no agent, stoker or CLI: the paste is the line's
 	}
 	if prefix, pane, ok := reviewActOf(a.RecID); ok {
-		if _, fromMatch := s.sessionAt(a.From); !a.Console || fromMatch {
+		if _, fromMatch := s.sessionAt(a.From); !a.Console && a.Phone == "" || fromMatch {
 			return proto.Result{Err: noReview} // an agent never reviews, nor approves its own push
 		}
 		return s.reviewAct(ctx, a, prefix, pane)
