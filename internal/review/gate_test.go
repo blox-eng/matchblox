@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"regexp"
 	"testing"
@@ -123,5 +124,28 @@ func TestFactsFromRemote(t *testing.T) {
 	main := gitIn(t, dir, "rev-parse", "main")
 	if f := FactsFor(ctx, run, dir, Review{Branch: "main", Head: main}, nil); !f.ToDefault || f.Rewrites {
 		t.Errorf("main: %+v, want ToDefault", f)
+	}
+}
+
+// TestFactsUnknownRewrite: when origin has the branch but git cannot count
+// what the push drops, the push counts as a rewrite.
+func TestFactsUnknownRewrite(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	gitIn(t, dir, "push", "-q", "origin", "feat")
+	head := gitIn(t, dir, "rev-parse", "HEAD")
+	for name, answer := range map[string]func() ([]byte, error){
+		"fails":     func() ([]byte, error) { return nil, errors.New("rev-list failed") },
+		"no number": func() ([]byte, error) { return []byte("?\n"), nil },
+	} {
+		failing := func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+			if args[0] == "rev-list" {
+				return answer()
+			}
+			return run(ctx, dir, args...)
+		}
+		if f := FactsFor(ctx, failing, dir, Review{Branch: "feat", Head: head}, nil); !f.Rewrites {
+			t.Errorf("rev-list %s: %+v, want Rewrites", name, f)
+		}
 	}
 }

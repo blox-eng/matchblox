@@ -92,7 +92,7 @@ func Decide(stop string, r Review, f Facts, surfaces map[string][]string) Verdic
 }
 
 // FactsFor reads the facts of a push of r.Head to r.Branch on origin: if it
-// rewrites what origin has, if it goes to the default branch, and the paths
+// rewrites what origin has (a count git cannot give is a rewrite), if it goes to the default branch, and the paths
 // commented on in the last entries of the repository's history.
 func FactsFor(ctx context.Context, run gitscan.Runner, dir string, r Review, history []Entry) Facts {
 	var f Facts
@@ -102,8 +102,8 @@ func FactsFor(ctx context.Context, run gitscan.Runner, dir string, r Review, his
 	}
 	if remote := RemoteHead(ctx, run, dir, r.Branch); remote != "" {
 		out, err := run(ctx, dir, "rev-list", "--count", "--end-of-options", head+".."+remote)
-		n, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-		f.Rewrites = err == nil && n > 0
+		n, nerr := strconv.Atoi(strings.TrimSpace(string(out)))
+		f.Rewrites = err != nil || nerr != nil || n > 0
 	}
 	f.ToDefault = r.Branch != "" && r.Branch == DefaultBranch(ctx, run, dir)
 	for _, e := range history[max(0, len(history)-recentReviews):] {
