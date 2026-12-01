@@ -1055,8 +1055,8 @@ final class ConsoleConnection {
         sight.markSeen(host.fingerprint)
         // Teach BOX once after the first console land (pair or demo) on the visible belt.
         onBecameLive()
+        // The target stays: a reconnect, Try again or Open again opens the same session, never the list.
         let opened = openSession != nil
-        openSession = nil
         let now = terminalSize
         if now != size {
             sink.yield(.resize(cols: now.cols, rows: now.rows))

@@ -39,6 +39,16 @@ final class OpeningTests: XCTestCase {
         XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .console(host("ws-1"), open: .id("a1b2c3d4e5f6")))
     }
 
+    /// Try again on a host out of reach opens the session the owner tapped, not the list; another
+    /// host's kept session never leaks to it.
+    func testTryAgainOnReachKeepsTheSession() {
+        let last = place()
+        last.remember(.console(host("ws-1"), open: .id("a1b2c3d4e5f6")))
+        last.remember(.reach(host("ws-1"), .unreachable))
+        XCTAssertEqual(last.session(on: host("ws-1")), .id("a1b2c3d4e5f6"))
+        XCTAssertNil(last.session(on: host("ws-2")))
+    }
+
     /// A build before ids kept the session's number: the update still opens that session.
     func testRelaunchReadsANumberKeptByAnOlderBuild() {
         let defaults = UserDefaults(suiteName: "OpeningTests.\(UUID().uuidString)")!

@@ -41,6 +41,11 @@ public struct LastPlace {
         return .console(host, open: target())
     }
 
+    /// The session kept for this host's console: Try again on a host out of reach opens it again.
+    public func session(on host: Host) -> SessionTarget? {
+        defaults.string(forKey: Self.hostKey) == host.fingerprint ? target() : nil
+    }
+
     private func target() -> SessionTarget? {
         if let kept = defaults.string(forKey: Self.targetKey) {
             if kept.hasPrefix("id:") { return .id(String(kept.dropFirst(3))) }

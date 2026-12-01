@@ -10,7 +10,8 @@ All notable changes to matchblox are in this file. The format follows
 
 - **Pocket opens the session you tap.** A session past the ninth, with
   no number, opened the console's list instead, and a numbered one could
-  open another session. Update matchblox on the computer and Pocket.
+  open another session. Try again, Open again and a reconnect open the
+  same session too. Update matchblox on the computer and Pocket.
 
 ## [0.72.0] - 2026-11-30
 

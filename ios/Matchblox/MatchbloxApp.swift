@@ -230,7 +230,7 @@ struct MatchbloxApp: App {
                         host: host,
                         failure: failure,
                         store: store,
-                        onRetry: { go(.console($0, open: nil)) },
+                        onRetry: { go(.console($0, open: LastPlace().session(on: $0))) },
                         onScanAgain: { go(.scan) }
                     )
                 case .island:
