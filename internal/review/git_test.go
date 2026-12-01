@@ -132,6 +132,32 @@ func TestLoadCommitted(t *testing.T) {
 	}
 }
 
+// TestLoadSetsBranch: a loaded review names the branch checked out, so its
+// facts know where the push goes; a detached HEAD names none.
+func TestLoadSetsBranch(t *testing.T) {
+	ctx := context.Background()
+	dir := repo(t)
+	write(t, dir, "b.go", "package a\n")
+	gitIn(t, dir, "add", ".")
+	gitIn(t, dir, "commit", "-q", "-m", "one")
+
+	r, err := Load(ctx, run, dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Branch != "feat" {
+		t.Errorf("branch %q, want feat", r.Branch)
+	}
+
+	gitIn(t, dir, "checkout", "-q", "--detach")
+	if r, err = Load(ctx, run, dir, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if r.Branch != "" {
+		t.Errorf("detached: branch %q, want none", r.Branch)
+	}
+}
+
 func TestRemoteHead(t *testing.T) {
 	ctx := context.Background()
 	dir := repo(t)

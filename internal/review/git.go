@@ -57,9 +57,17 @@ func Base(git func(args ...string) (string, error), recorded string) (against, s
 }
 
 // Load reads the committed change of the branch in dir against base: what
-// a push would send. Uncommitted and untracked files are not in it.
+// a push would send. Uncommitted and untracked files are not in it. Branch
+// is the branch checked out, "" on a detached HEAD.
 func Load(ctx context.Context, run gitscan.Runner, dir, base string) (Review, error) {
-	return LoadAt(ctx, run, dir, base, "HEAD")
+	r, err := LoadAt(ctx, run, dir, base, "HEAD")
+	if err != nil {
+		return r, err
+	}
+	if out, err := run(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+		r.Branch = strings.TrimSpace(string(out))
+	}
+	return r, nil
 }
 
 // LoadAt is Load of the commit head in place of HEAD: a push can send a
