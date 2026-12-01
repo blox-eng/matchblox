@@ -70,8 +70,11 @@ type Session struct {
 	// once it has checked the record; until then Work is "" and Cwd stands.
 	Work        string `json:"work,omitempty"`
 	WorkRefused string `json:"work_refused,omitempty"`
-	Busy        bool   `json:"busy"`
-	Status      string `json:"status"` // as the agent reports it: busy, idle, ...
+	// Record is what the match's Form 2 task record misses, as the service
+	// checked it at the agent's last rest: "record: no Next step".
+	Record string `json:"record,omitempty"`
+	Busy   bool   `json:"busy"`
+	Status string `json:"status"` // as the agent reports it: busy, idle, ...
 	// Reported: Status is the agent's own report (Claude Code's session
 	// file, the OpenCode plugin's), not a guess from its pane. WaitingFor is
 	// why a waiting agent waits, in its words: "permission prompt", "input
@@ -112,6 +115,10 @@ type Session struct {
 	// on its screen yet. No digit goes to it, from the hook's first second;
 	// UnknownScreen follows after the grace time. The service sets it.
 	MenuUnread bool `json:"menu_unread,omitempty"`
+	// Wait is the kind of answer a drawn menu waits for (approval or plan),
+	// and WaitTool the tool an approval asks about.
+	Wait     string `json:"wait,omitempty"`
+	WaitTool string `json:"wait_tool,omitempty"`
 	// Said is the current turn's newest reply with text, plain, its end
 	// kept up to a bound; Ask is the question tool's call it waits on
 	// (Claude Code).
@@ -1258,6 +1265,7 @@ func (s *Sampler) readPanes(sessions []Session, idx []int, now time.Time) {
 		}
 		var kind said.Kind
 		sess.LastLine, kind = said.Screen(t)
+		sess.Wait, sess.WaitTool = waitOf(t)
 		if sess.Reported {
 			continue // the agent's own report says if it works or what it waits for
 		}
@@ -1295,7 +1303,13 @@ func (s *Sampler) readMenus(sessions []Session, idx []int) {
 		if line, ok := said.Menu(text[sess.Pane]); ok {
 			sess.Permits, sess.LastLine = true, line
 		}
+		sess.Wait, sess.WaitTool = waitOf(text[sess.Pane])
 	}
+}
+
+func waitOf(screen string) (string, string) {
+	w, tool := said.WaitOf(screen)
+	return w.String(), tool
 }
 
 func (s *Sampler) isAgent(name string) bool {

@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
@@ -56,16 +57,25 @@ func (s *Service) updateDriven(u *stokerUnit, fn func(d *stoker.Driven, grants [
 	defer ds.mu.Unlock()
 	dir := u.store.Dir()
 	m := u.store.Mode()
+	off := drivenOff(u)
 	if !m.On {
 		ds.d = &stoker.Driven{}
-		return stoker.RemoveDriven(dir)
+		err := stoker.RemoveDriven(dir)
+		s.StoreOff(off, err)
+		return err
 	}
-	if ds.d == nil {
+	// A file that did not read is read again: once it does, its panes win
+	// over the ones kept in memory.
+	if ds.d == nil || s.storeIsOff(off) {
 		d, err := stoker.ReadDriven(dir)
-		if err != nil {
+		switch {
+		case err == nil:
+			ds.d = &d
+		case ds.d == nil:
 			d = drivenOfLog(u, m)
+			ds.d = &d
 		}
-		ds.d = &d
+		s.StoreOff(off, unreadable(err))
 	}
 	d := ds.d
 	run, _ := drivenRun(m)
@@ -99,12 +109,31 @@ func (s *Service) updateDriven(u *stokerUnit, fn func(d *stoker.Driven, grants [
 	if next := ownOf(d, owns); !reflect.DeepEqual(next, d.Own) {
 		d.Own, changed = next, true
 	}
-	if !changed {
-		if _, err := stoker.ReadDriven(dir); err == nil {
-			return nil
-		}
+	switch _, err := stoker.ReadDriven(dir); {
+	case unreadable(err) != nil:
+		s.StoreOff(off, err)
+		return err
+	case err == nil && !changed:
+		return nil
 	}
 	return stoker.WriteDriven(dir, *d)
+}
+
+// drivenOff is the name of unit u's driven.json on the doc while it does
+// not read.
+func drivenOff(u *stokerUnit) string {
+	if u.id == stoker.HostID {
+		return "driven"
+	}
+	return "stokers/" + u.id + "/driven"
+}
+
+// unreadable is err unless the file is only missing.
+func unreadable(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // ownOf is Own for the driven panes whose goes name a session.

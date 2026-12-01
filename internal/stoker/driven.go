@@ -1,7 +1,6 @@
 package stoker
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -66,40 +65,26 @@ func (d Driven) Allows(pane string, grants []string, g Guard) bool {
 	return false
 }
 
-// ReadDriven reads driven.json. A missing file is fs.ErrNotExist.
+// ReadDriven reads driven.json as it is: the merge guard reads it beside
+// the service, so a read never writes. A missing file is fs.ErrNotExist,
+// and one that is newer or does not parse is an error: it grants nothing.
 func ReadDriven(dir string) (Driven, error) {
 	var d Driven
-	b, err := os.ReadFile(filepath.Join(dir, drivenName)) //nolint:gosec // our own state dir
-	if err != nil {
-		return d, err
-	}
-	return d, json.Unmarshal(b, &d)
+	return d, versioned(dir, drivenName).Peek(&d)
 }
 
 // WriteDriven replaces driven.json atomically: the hook never reads half
-// of it.
-func WriteDriven(dir string, d Driven) error {
-	b, err := json.Marshal(d)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, drivenName+".*")
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(b)
-	if err := errors.Join(werr, f.Close()); err != nil {
-		_ = os.Remove(f.Name())
-		return err
-	}
-	return os.Rename(f.Name(), filepath.Join(dir, drivenName))
-}
+// of it. It refuses a file that is newer or does not parse.
+func WriteDriven(dir string, d Driven) error { return versioned(dir, drivenName).Write(d) }
 
-// RemoveDriven removes driven.json; a missing one is no error.
+// RemoveDriven removes driven.json; a missing one is no error. One that
+// is newer or does not parse stays, and is the error.
 func RemoveDriven(dir string) error {
+	if _, err := ReadDriven(dir); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
 	if err := os.Remove(filepath.Join(dir, drivenName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

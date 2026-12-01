@@ -108,3 +108,51 @@ func unboxed(l string) string {
 
 // indent counts the blanks a line starts with.
 func indent(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }
+
+// Pick is an answer to a menu: option N, whose text is Text, or, with N 0,
+// the Esc key, which a plan menu takes as its reject.
+type Pick struct {
+	N    int
+	Text string
+}
+
+// Esc reports whether p is the Esc key rather than an option.
+func (p Pick) Esc() bool { return p.N == 0 }
+
+// Key is what p sends to the pane: the option's digit, or tmux's Escape.
+func (p Pick) Key() string {
+	if p.Esc() {
+		return "Escape"
+	}
+	return strconv.Itoa(p.N)
+}
+
+// Answers finds the approve and reject picks of a Claude Code menu. On a
+// permission menu, approve is the exact "Yes", which allows this one call,
+// and reject the first "No" option. On a plan menu, approve is the yes that
+// keeps manual approval of edits, and reject is Esc. ok is false when either
+// is missing, and for every other agent: a guessed option may allow more
+// than one call.
+func Answers(opts map[int]string, agent string) (approve, reject Pick, ok bool) {
+	if agent != "claude" {
+		return Pick{}, Pick{}, false
+	}
+	for n := 1; n <= len(opts); n++ {
+		t := opts[n]
+		switch {
+		case t == "Yes" && approve.N == 0:
+			approve = Pick{n, t}
+		case (t == "No" || strings.HasPrefix(t, "No,") || strings.HasPrefix(t, "No ")) && reject.N == 0:
+			reject = Pick{n, t}
+		}
+	}
+	if approve.N != 0 && reject.N != 0 {
+		return approve, reject, true
+	}
+	for n := 1; n <= len(opts); n++ {
+		if t := opts[n]; strings.HasPrefix(t, "Yes") && strings.Contains(t, "manually approve edits") {
+			return Pick{n, t}, Pick{}, true
+		}
+	}
+	return Pick{}, Pick{}, false
+}

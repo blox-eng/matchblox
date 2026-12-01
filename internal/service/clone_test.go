@@ -20,7 +20,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/gitremote"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/proto"
-	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/transport"
 	"github.com/blox-eng/matchblox/internal/update"
 )
@@ -281,7 +280,7 @@ func TestCloneStartRunsAndReports(t *testing.T) {
 			t.Fatalf("%s is left: %v", p, err)
 		}
 	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); !slices.Equal(got, []string{target}) {
+	if got := usedPaths(readUsed(t, s.UsedPath)); !slices.Equal(got, []string{target}) {
 		t.Fatalf("used %q", got)
 	}
 	// a done clone stays listed a minute, then goes
@@ -362,7 +361,7 @@ func TestCloneStopDeletesThePartial(t *testing.T) {
 			t.Fatalf("%s is left: %v", p, err)
 		}
 	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); len(got) != 0 {
+	if got := usedPaths(readUsed(t, s.UsedPath)); len(got) != 0 {
 		t.Fatalf("used %q", got)
 	}
 	// a stopped one may start again
@@ -647,7 +646,7 @@ func TestNewSessionClonesAURL(t *testing.T) {
 	if len(res.Skipped) != 0 || res.Note != "cloned o/r into ~/src/r" {
 		t.Fatalf("skipped %q note %q", res.Skipped, res.Note)
 	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); !slices.Contains(got, target) {
+	if got := usedPaths(readUsed(t, s.UsedPath)); !slices.Contains(got, target) {
 		t.Fatalf("used %q", got)
 	}
 }
@@ -1044,7 +1043,7 @@ func TestAddUsedFromTwoGoroutinesKeepsBoth(t *testing.T) {
 		go func() { defer wg.Done(); s.addUsed(p) }()
 	}
 	wg.Wait()
-	got := usedPaths(state.ReadUsed(s.UsedPath))
+	got := usedPaths(readUsed(t, s.UsedPath))
 	slices.Sort(got)
 	if !slices.Equal(got, paths) {
 		t.Fatalf("used %q, want %q", got, paths)
@@ -1101,7 +1100,7 @@ mkdir -p "$last"`)
 	if !exists(target) {
 		t.Fatal("the folder is gone")
 	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); !slices.Equal(got, []string{target}) {
+	if got := usedPaths(readUsed(t, s.UsedPath)); !slices.Equal(got, []string{target}) {
 		t.Fatalf("used %q", got)
 	}
 }
@@ -1265,26 +1264,6 @@ func TestExpandHome(t *testing.T) {
 		if got := ExpandHome(in); got != want {
 			t.Errorf("ExpandHome(%q) = %q, want %q", in, got, want)
 		}
-	}
-}
-
-// A used.json that does not read is kept aside, not written over.
-func TestABrokenUsedFileIsKept(t *testing.T) {
-	s, _ := cloneTest(t)
-	if err := os.WriteFile(s.UsedPath, []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	s.addUsed("/a")
-	if b, err := os.ReadFile(s.UsedPath + ".broken"); err != nil || string(b) != "{not json" {
-		t.Fatalf("broken: %q %v", b, err)
-	}
-	if got := usedPaths(state.ReadUsed(s.UsedPath)); !slices.Equal(got, []string{"/a"}) {
-		t.Fatalf("used %q", got)
-	}
-	// a good file is never moved
-	s.addUsed("/b")
-	if b, _ := os.ReadFile(s.UsedPath + ".broken"); string(b) != "{not json" {
-		t.Fatalf("broken: %q", b)
 	}
 }
 

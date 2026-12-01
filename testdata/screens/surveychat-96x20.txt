@@ -9,7 +9,7 @@
    ╿ ember-billing          4m ✻│
      #4552 waits for your merge │ Should a refresh also rotate the token?
    ╿ kindle-web             1m ✻│
-     Do you want to proceed?    │ ❯ 1. Rotate it
+     waits: approval · Bash · D…│ ❯ 1. Rotate it
    ╿ cinder-ci             now ❋│      The old one stops at once.
      I am moving the cache key …│   2. Rotate, keep the old one a minute
    ╿ wick-mobile           now ▣│   3. Type something.

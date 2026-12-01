@@ -157,3 +157,88 @@ func TestTheBuzzLineSaysWhoWaitsAndWhy(t *testing.T) {
 		}
 	}
 }
+
+const answerVectorPath = "../../testdata/push/answer-vector.json"
+
+// answerVector is the sealed buzz of an approval, read by the Swift tests:
+// input is what the host seals, plain the bytes inside the seal.
+type answerVector struct {
+	Note       string `json:"note"`
+	PrivateKey string `json:"private_key"`
+	PublicKey  string `json:"public_key"`
+	Input      struct {
+		Line   string `json:"line"`
+		Answer Answer `json:"answer"`
+	} `json:"input"`
+	Plain  string `json:"plain"`
+	Sealed string `json:"sealed"`
+}
+
+func TestAnswerVector(t *testing.T) {
+	b64 := base64.StdEncoding
+	if *update {
+		priv := make([]byte, 32)
+		for i := range priv {
+			priv[i] = byte(0xB0 + i)
+		}
+		k, err := ecdh.X25519().NewPrivateKey(priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v answerVector
+		v.Input.Line = `work-1 · desk asks: "Bash"`
+		v.Input.Answer = Answer{Pane: "%3", PID: 4242, Start: 917, Sign: "5f0c2d9a7e31b864",
+			Approve: Pick{N: 1, Text: "Yes"}, Reject: Pick{N: 3, Text: "No, and tell the agent what to do differently"},
+			Ticket: "c0ffee00c0ffee00c0ffee00c0ffee00"}
+		plain := sealedLine(v.Input.Line, &v.Input.Answer)
+		sealed, err := Seal(k.PublicKey().Bytes(), plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Note = "An approval's buzz: plain is the JSON sealed with the seal-vector.json suite and info. A Reject with n 0 is the Esc key."
+		v.PrivateKey, v.PublicKey = b64.EncodeToString(priv), b64.EncodeToString(k.PublicKey().Bytes())
+		v.Plain, v.Sealed = string(plain), b64.EncodeToString(sealed)
+		out, err := json.MarshalIndent(v, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(answerVectorPath, append(out, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := os.ReadFile(answerVectorPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v answerVector
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	if got := sealedLine(v.Input.Line, &v.Input.Answer); string(got) != v.Plain {
+		t.Fatalf("sealedLine = %s, want %s", got, v.Plain)
+	}
+	priv, err := b64.DecodeString(v.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := b64.DecodeString(v.Sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := openWith(t, priv, sealed)
+	if err != nil || string(got) != v.Plain {
+		t.Fatalf("open = %q, %v", got, err)
+	}
+	want := `{"line":"work-1 · desk asks: \"Bash\"","answer":{"pane":"%3","pid":4242,"start":917,"sign":"5f0c2d9a7e31b864","approve":{"n":1,"text":"Yes"},"reject":{"n":3,"text":"No, and tell the agent what to do differently"},"ticket":"c0ffee00c0ffee00c0ffee00c0ffee00"}}`
+	if v.Plain != want {
+		t.Fatalf("plain = %s\nwant    %s", v.Plain, want)
+	}
+}
+
+// TestASealedLineWithNoAnswerIsTheLine: an old phone reads the plaintext as
+// the line it shows.
+func TestASealedLineWithNoAnswerIsTheLine(t *testing.T) {
+	if got := sealedLine(`work-1 · desk waits`, nil); string(got) != `work-1 · desk waits` {
+		t.Fatalf("sealedLine = %q", got)
+	}
+}

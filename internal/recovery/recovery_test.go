@@ -1,12 +1,15 @@
 package recovery
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 var t0 = time.Date(2026, 10, 28, 9, 0, 0, 0, time.UTC)
@@ -120,17 +123,40 @@ func TestTheRecordKeepsTheCheckout(t *testing.T) {
 	}
 }
 
-// TestABrokenRecordIsMovedAside: a record that does not parse never stops
-// the service. It is kept beside, for the builder to read.
-func TestABrokenRecordIsMovedAside(t *testing.T) {
+// TestRecoveryMigratesToANewName: a recover.json array moves into
+// recover.v2.json, and the old file stays for an older build.
+func TestRecoveryMigratesToANewName(t *testing.T) {
+	statefile.Build = "test"
 	dir := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(dir, File), []byte("{"), 0o600))
+	old := []byte(`[{"agent":"claude","conversation_id":"a","session":"api","pane":"%3","cwd":"/src/api","socket":"/tmp/tmux-501/default","server_pid":"100","server_start":"1","seen":"2026-11-30T10:00:00Z"}]`)
+	must(t, os.WriteFile(filepath.Join(dir, "recover.json"), old, 0o600))
 	s := open(t, dir)
-	if len(s.List()) != 0 {
-		t.Fatal("a broken record gives entries")
+	if got := ids(s); got != "a" {
+		t.Fatalf("the record holds %q, want a", got)
 	}
-	if bad, _ := filepath.Glob(filepath.Join(dir, File+".bad-*")); len(bad) != 1 || s.Moved != bad[0] {
-		t.Fatalf("the broken record is not kept beside, or Open does not say where: %v %q", bad, s.Moved)
+	b, err := os.ReadFile(filepath.Join(dir, "recover.v2.json"))
+	if err != nil || !strings.Contains(string(b), `"format":2`) || !strings.Contains(string(b), `"entries":[`) {
+		t.Fatalf("recover.v2.json = %s, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "recover.json")); err != nil || string(b) != string(old) {
+		t.Fatalf("recover.json = %s, %v; want it unchanged", b, err)
+	}
+}
+
+// TestABrokenRecoveryRecordStays: Open says the record does not parse, and
+// the record stays where it is, for the builder to fix.
+func TestABrokenRecoveryRecordStays(t *testing.T) {
+	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "recover.v2.json"), []byte("{"), 0o600))
+	_, err := Open(dir)
+	if be := (*statefile.BrokenError)(nil); !errors.As(err, &be) || be.File != "recover.v2.json" {
+		t.Fatalf("Open = %v, want a BrokenError for recover.v2.json", err)
+	}
+	if names, _ := filepath.Glob(filepath.Join(dir, "*")); len(names) != 1 {
+		t.Fatalf("files in the dir: %v", names)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "recover.v2.json")); string(b) != "{" {
+		t.Fatalf("recover.v2.json = %s", b)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/statefile"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
 
@@ -724,7 +726,7 @@ func TestARestartDoesNotStartASecondIsland(t *testing.T) {
 		t.Fatalf("no new start at 7h30: %+v", ev)
 	}
 	// A starts file that does not parse is no start: the island starts.
-	if err := os.WriteFile(filepath.Join(dir, "starts.json"), []byte("{nope"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "starts.v2.json"), []byte("{nope"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	s2 := NewSender(r, phones{p}, openNumbers(t, dir), dir, fp, c.now)
@@ -1140,5 +1142,304 @@ func TestAParkedSessionDoesNotBuzz(t *testing.T) {
 	s.handle(d)
 	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
 		t.Fatalf("a parked session buzzed: %+v", ev)
+	}
+}
+
+// starts.json is an old build's: the starts move to starts.v2.json, and
+// starts.json keeps its bytes for that build, even after a save.
+func TestStartsMoveToANewName(t *testing.T) {
+	statefile.Build = "test"
+	dir := t.TempDir()
+	key := startKey("start-a")
+	old := []byte(`{"` + key + `":"2026-11-30T10:00:00Z"}`)
+	if err := os.WriteFile(filepath.Join(dir, "starts.json"), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	got, err := loadStarts(dir)
+	if err != nil || !got[key].Equal(at) {
+		t.Fatalf("loadStarts = %v, %v; want %s at %s", got, err, key, at)
+	}
+	var v2 struct {
+		Format    int                  `json:"format"`
+		WrittenBy string               `json:"written_by"`
+		Starts    map[string]time.Time `json:"starts"`
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "starts.v2.json"))
+	if err != nil || json.Unmarshal(b, &v2) != nil {
+		t.Fatalf("starts.v2.json = %s, %v", b, err)
+	}
+	if v2.Format != 2 || v2.WrittenBy != "test" || !v2.Starts[key].Equal(at) {
+		t.Fatalf("starts.v2.json = %s", b)
+	}
+
+	c := &clock{t: at.Add(time.Hour)}
+	s := NewSender(&fakeRelay{}, phones{}, openNumbers(t, t.TempDir()), dir, fp, c.now)
+	t.Cleanup(s.Close)
+	s.started[startKey("start-b")] = c.t
+	s.saveStarts(c.t)
+	if b, err := os.ReadFile(filepath.Join(dir, "starts.json")); err != nil || string(b) != string(old) {
+		t.Fatalf("starts.json = %s, %v; want it unchanged", b, err)
+	}
+	if st := s.Status(); st != "" {
+		t.Fatalf("status %q", st)
+	}
+}
+
+// A starts.v2.json from a newer build is never written, and StartsErr says
+// why; the push line stays for push failures.
+func TestNewerStartsAreNotWritten(t *testing.T) {
+	statefile.Build = "test"
+	dir := t.TempDir()
+	newer := []byte(`{"format":3,"written_by":"0.72.0","starts":{}}`)
+	if err := os.WriteFile(filepath.Join(dir, "starts.v2.json"), newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &clock{t: t0}
+	s := NewSender(&fakeRelay{}, phones{}, openNumbers(t, t.TempDir()), dir, fp, c.now)
+	t.Cleanup(s.Close)
+	want := "starts.v2.json was written by matchblox 0.72.0 (format 3, this build knows 2). Install 0.72.0 again, or run `matchblox update`."
+	if err := s.StartsErr(); err == nil || err.Error() != want || s.Status() != "" {
+		t.Fatalf("starts %v, push line %q; want %q and no push line", err, s.Status(), want)
+	}
+	s.started[startKey("start-a")] = c.t
+	s.saveStarts(c.t)
+	if b, err := os.ReadFile(filepath.Join(dir, "starts.v2.json")); err != nil || string(b) != string(newer) {
+		t.Fatalf("starts.v2.json = %s, %v; want it unchanged", b, err)
+	}
+	if err := s.StartsErr(); err == nil || err.Error() != want {
+		t.Fatalf("starts after a save %v, want %q", err, want)
+	}
+}
+
+// theAnswer is what the fake service mints for every device.
+var theAnswer = Answer{Pane: "%3", PID: 4242, Start: 917, Sign: "5f0c2d9a7e31b864",
+	Approve: Pick{N: 1, Text: "Yes"}, Reject: Pick{N: 3, Text: "No, and tell the agent what to do differently"},
+	Ticket: "c0ffee00c0ffee00c0ffee00c0ffee00"}
+
+// minted records each call of the fake Answers, as session|device.
+type minted struct {
+	mu    sync.Mutex
+	calls []string
+	ok    bool
+}
+
+func (m *minted) answers(sessionID, device string) (Answer, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, sessionID+"|"+device)
+	a := theAnswer
+	a.Ticket = device + "-" + a.Ticket
+	return a, m.ok
+}
+
+// answering is a phone that asks for answer data in its buzz.
+func answering(t *testing.T, name string) (Registration, *ecdh.PrivateKey) {
+	t.Helper()
+	r, k := phone(t, name, true, false)
+	r.Answers = true
+	return r, k
+}
+
+// approval is a doc where session x waits at a tool's permission menu of
+// kind wait ("approval", "plan" or "" for a question) since since.
+func approval(wait string, unread bool, since time.Time) state.Doc {
+	x := sess("x", false, t0)
+	x.Wait, x.MenuUnread = wait, unread
+	st := queue.StatePermission
+	if wait == "" && !unread {
+		st = queue.StateQuestion
+	}
+	return doc([]sample.Session{x}, []queue.Item{{SessionID: "x", Pane: "%3", Name: "api-x", State: st, Since: since, LastLine: "Bash"}})
+}
+
+// sealedOf opens the one device buzz in ev with key.
+func sealedOf(t *testing.T, ev []Event, key *ecdh.PrivateKey) []byte {
+	t.Helper()
+	if len(ev) != 1 {
+		t.Fatalf("buzz events %+v", ev)
+	}
+	var body buzzBody
+	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := openWith(t, key.Bytes(), body.Buzz.Sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return plain
+}
+
+// TestTheClearPartNamesNothing: outside buzz.sealed, the APNs payload of an
+// approval's buzz holds no pane, process, sign, option text or ticket.
+func TestTheClearPartNamesNothing(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	p, _ := answering(t, "a")
+	s := newSender(t, r, c, p)
+	m := &minted{ok: true}
+	s.Answers = m.answers
+	s.handle(approval("approval", false, t0))
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 1 || len(m.calls) != 1 {
+		t.Fatalf("buzz events %+v, minted %q", ev, m.calls)
+	}
+	var clear map[string]any
+	if err := json.Unmarshal(ev[0].Payload, &clear); err != nil {
+		t.Fatal(err)
+	}
+	buzz, _ := clear["buzz"].(map[string]any)
+	if buzz["sealed"] == nil {
+		t.Fatalf("no sealed part: %s", ev[0].Payload)
+	}
+	delete(buzz, "sealed")
+	out, _ := json.Marshal(clear)
+	for _, secret := range []string{"%3", "4242", "917", theAnswer.Sign, "Yes", "tell the agent", theAnswer.Ticket, "ticket", "pane", "sign", "approve", "reject", "api-x"} {
+		if strings.Contains(string(out), secret) {
+			t.Errorf("the clear part names %q: %s", secret, out)
+		}
+	}
+}
+
+func TestTheBuzzSealsTheAnswer(t *testing.T) {
+	for _, wait := range []string{"approval", "plan"} {
+		t.Run(wait, func(t *testing.T) {
+			r := &fakeRelay{}
+			c := &clock{t: t0}
+			p, key := answering(t, "a")
+			s := newSender(t, r, c, p)
+			m := &minted{ok: true}
+			s.Answers = m.answers
+			s.handle(approval(wait, false, t0))
+			plain := sealedOf(t, ofKind(r.take(), "device"), key)
+			var got struct {
+				Line   string  `json:"line"`
+				Answer *Answer `json:"answer"`
+			}
+			if err := json.Unmarshal(plain, &got); err != nil {
+				t.Fatalf("sealed %q: %v", plain, err)
+			}
+			want := theAnswer
+			want.Ticket = "a-" + want.Ticket
+			if got.Line != `work-1 · api-x asks: "Bash"` || got.Answer == nil || *got.Answer != want {
+				t.Fatalf("sealed %s", plain)
+			}
+			for _, k := range []string{`"pane"`, `"pid"`, `"start"`, `"sign"`, `"approve":{"n":1,"text":"Yes"}`, `"reject":{"n":3,`, `"ticket"`} {
+				if !strings.Contains(string(plain), k) {
+					t.Errorf("sealed misses %s: %s", k, plain)
+				}
+			}
+			if len(m.calls) != 1 || m.calls[0] != "x|a" {
+				t.Fatalf("minted %q", m.calls)
+			}
+		})
+	}
+}
+
+// TestEachPhoneGetsItsOwnTicket: a ticket is bound to one device.
+func TestEachPhoneGetsItsOwnTicket(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	pa, ka := answering(t, "a")
+	pb, kb := answering(t, "b")
+	s := newSender(t, r, c, pa, pb)
+	m := &minted{ok: true}
+	s.Answers = m.answers
+	s.handle(approval("approval", false, t0))
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 2 || !slices.Equal(m.calls, []string{"x|a", "x|b"}) {
+		t.Fatalf("events %d, minted %q", len(ev), m.calls)
+	}
+	for i, k := range []*ecdh.PrivateKey{ka, kb} {
+		plain := sealedOf(t, ev[i:i+1], k)
+		if want := `"ticket":"` + []string{"a", "b"}[i] + "-"; !strings.Contains(string(plain), want) {
+			t.Errorf("phone %d sealed %s", i, plain)
+		}
+	}
+}
+
+func TestAnOldPhoneGetsTheLine(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	p, key := phone(t, "a", true, false)
+	s := newSender(t, r, c, p)
+	m := &minted{ok: true}
+	s.Answers = m.answers
+	s.handle(approval("approval", false, t0))
+	if plain := sealedOf(t, ofKind(r.take(), "device"), key); string(plain) != `work-1 · api-x asks: "Bash"` {
+		t.Fatalf("sealed %q", plain)
+	}
+	if len(m.calls) != 0 {
+		t.Fatalf("a ticket minted for a phone that cannot answer: %q", m.calls)
+	}
+}
+
+func TestAQuestionBuzzHasNoAnswer(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	p, key := answering(t, "a")
+	s := newSender(t, r, c, p)
+	m := &minted{ok: true}
+	s.Answers = m.answers
+	s.handle(approval("", false, t0))
+	if plain := sealedOf(t, ofKind(r.take(), "device"), key); string(plain) != `work-1 · api-x waits: "Bash"` {
+		t.Fatalf("sealed %q", plain)
+	}
+	if len(m.calls) != 0 {
+		t.Fatalf("a ticket minted for a question: %q", m.calls)
+	}
+}
+
+// TestNoTicketGivesTheLine: the menu offers no picks, so the line goes alone.
+func TestNoTicketGivesTheLine(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	p, key := answering(t, "a")
+	s := newSender(t, r, c, p)
+	s.Answers = (&minted{}).answers
+	s.handle(approval("approval", false, t0))
+	if plain := sealedOf(t, ofKind(r.take(), "device"), key); string(plain) != `work-1 · api-x asks: "Bash"` {
+		t.Fatalf("sealed %q", plain)
+	}
+}
+
+func TestABuzzWaitsForTheMenuToDraw(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	p, key := answering(t, "a")
+	s := newSender(t, r, c, p)
+	m := &minted{ok: true}
+	s.Answers = m.answers
+	s.handle(approval("", true, t0))
+	c.add(2 * time.Second)
+	s.handle(approval("", true, t0))
+	if ev := ofKind(r.take(), "device"); len(ev) != 0 || len(m.calls) != 0 {
+		t.Fatalf("a buzz before the menu drew: %+v, minted %q", ev, m.calls)
+	}
+	c.add(time.Second)
+	s.handle(approval("approval", false, t0))
+	plain := sealedOf(t, ofKind(r.take(), "device"), key)
+	if !strings.Contains(string(plain), `"ticket":"a-`) {
+		t.Fatalf("sealed %s", plain)
+	}
+}
+
+// TestAMenuUnreadFor5sBuzzesWithNoAnswer: after 5 s the buzz goes, with the
+// line alone: no ticket for a menu nobody read.
+func TestAMenuUnreadFor5sBuzzesWithNoAnswer(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	p, key := answering(t, "a")
+	s := newSender(t, r, c, p)
+	m := &minted{ok: true}
+	s.Answers = m.answers
+	s.handle(approval("", true, t0))
+	c.add(5 * time.Second)
+	s.handle(approval("", true, t0))
+	if plain := sealedOf(t, ofKind(r.take(), "device"), key); string(plain) != `work-1 · api-x asks: "Bash"` {
+		t.Fatalf("sealed %q", plain)
+	}
+	if len(m.calls) != 0 {
+		t.Fatalf("minted %q for an unread menu", m.calls)
 	}
 }

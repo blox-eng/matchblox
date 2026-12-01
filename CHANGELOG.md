@@ -12,6 +12,32 @@ All notable changes to matchblox are in this file. The format follows
   no number, opened the console's list instead, and a numbered one could
   open another session. Update matchblox on the computer and Pocket.
 
+## [0.72.0] - 2026-11-30
+
+### Added
+
+- **Approve a tool call from your phone.** A waiting row says what it
+  needs: an approval, a plan or a question. One key in the console, one
+  tap above Pocket's belt, or Approve on the buzz answers it, and iOS asks
+  for the unlock first. If the question changed since you saw it, nothing
+  is typed and you see "The question changed."
+- **The task record has one form.** A new match's record has eight fixed
+  sections. Its row says when one is missing or the record runs past 600
+  words, and the agent hears the fix once.
+- **Pocket reopens where you left it.** Leave Pocket from a host's
+  console, and the next launch opens that console again, on its session.
+  Its `‹` goes back to Needs you. Leave from Needs you, and it opens there.
+
+### Fixed
+
+- **A newer build's state stays put.** Each state file names its format
+  and the build that wrote it. An older build leaves a newer file as it is
+  and says which build to install. A file that does not parse stays where
+  it is, and the console names it with the fix.
+- **A notification opens its own session.** A tapped notification could
+  open another session: a number taken back after a restart could stand
+  for two sessions. Each number now stands for one session.
+
 ## [0.71.2] - 2026-11-30
 
 ### Changed
@@ -2271,7 +2297,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.71.2...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.72.0...HEAD
+[0.72.0]: https://github.com/blox-eng/matchblox/compare/v0.71.2...v0.72.0
 [0.71.2]: https://github.com/blox-eng/matchblox/compare/v0.71.1...v0.71.2
 [0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1
 [0.71.0]: https://github.com/blox-eng/matchblox/compare/v0.70.2...v0.71.0

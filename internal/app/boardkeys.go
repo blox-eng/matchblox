@@ -13,6 +13,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/keycmd"
+	"github.com/blox-eng/matchblox/internal/menu"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -165,7 +166,7 @@ func (m Model) answerFromChat(digit string) (tea.Model, tea.Cmd) {
 		said = "1-" + strconv.Itoa(most) + " only"
 	case n == armed:
 		var why string
-		if answer, why = m.sendAnswer(s, n, texts); why != "" {
+		if answer, why = m.sendAnswer(s, menu.Pick{N: n}, texts); why != "" {
 			said = why // not in line: the mark and the digits stay
 			break
 		}
@@ -178,29 +179,81 @@ func (m Model) answerFromChat(digit string) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(answer, note)
 }
 
-// sendAnswer picks option n of s's menu. The question tool's goes by a
+// answerPicks are the approve and reject picks of the menu on s's chat: a
+// wait for an approval or a plan whose options menu.Answers knows.
+func (m Model) answerPicks(s sample.Session) (approve, reject menu.Pick, ok bool) {
+	if s.Wait != said.Approval.String() && s.Wait != said.Plan.String() {
+		return menu.Pick{}, menu.Pick{}, false
+	}
+	if _, texts, asks := m.digitMenu(s); asks && texts != nil {
+		return menu.Answers(texts, s.Agent)
+	}
+	return menu.Pick{}, menu.Pick{}, false
+}
+
+// answersByKey: the approve and reject keys answer s's menu.
+func (m Model) answersByKey(s sample.Session) bool {
+	_, _, ok := m.answerPicks(s)
+	return ok
+}
+
+// answerKey is the approve or the reject key on the chosen match's chat:
+// one press sends that pick, behind the guards of answerFromChat.
+func (m Model) answerKey(s sample.Session, approve bool) (tea.Model, tea.Cmd) {
+	yes, no, _ := m.answerPicks(s)
+	pick, done := no, "rejected "
+	if approve {
+		pick, done = yes, "approved "
+	}
+	_, texts, _ := m.digitMenu(s)
+	said, answer := "", tea.Cmd(nil)
+	switch _, sent := m.chatMarks(s); {
+	case sent > 0:
+		said = strconv.Itoa(sent) + " went to " + m.cardName(s) + " · a key answers its next question"
+	case m.cannotReach(s.Host) != "":
+		m.peekArmed, said = 0, m.cannotReach(s.Host)
+	case paneOf(s) != m.peekPane || m.menuID(s) != m.peekAsk:
+		m.startChatMark(s)
+		said = "not sent: " + m.cardName(s) + " asks something new — look again"
+	case m.now().Sub(m.peekAt) < peekDead && m.peekNew:
+		said = "not sent: " + m.cardName(s) + " asks something new — look again"
+	case m.now().Sub(m.peekAt) < peekDead:
+		said = "look at " + m.cardName(s) + "'s question first"
+	default:
+		var why string
+		if answer, why = m.sendAnswer(s, pick, texts); why != "" {
+			said = why
+			break
+		}
+		m.peekArmed, m.peekSent, m.peekSentAsk, m.peekSentPane = 0, pick.N, m.menuID(s), s.Pane
+		said = done + m.cardName(s) + " · now in " + sideWork.head()
+	}
+	return m, tea.Batch(answer, m.notice(said))
+}
+
+// sendAnswer picks p from s's menu. The question tool's goes by a
 // pick: act, which the service checks against the call. A screen menu's
 // (texts) goes by a choose: act, with the option's whole text and the
-// screen's signature: the service types n only while its own read of the
+// screen's signature: the service types p only while its own read of the
 // pane gives both. A peer's session gets it on the peer's own conn. why
 // says why it did not go; "" when it did.
-func (m *Model) sendAnswer(s sample.Session, n int, texts map[int]string) (tea.Cmd, string) {
+func (m *Model) sendAnswer(s sample.Session, p menu.Pick, texts map[int]string) (tea.Cmd, string) {
 	if why := m.cannotReach(s.Host); why != "" {
 		return nil, why
 	}
 	act := proto.Act{RecID: proto.ChoosePrefix + s.Pane, PID: s.PID, Start: s.Start, Confirm: "y"}
 	if texts == nil {
-		b, err := json.Marshal(said.Answer{ID: askOf(s), Choices: []said.Choice{{Picks: []int{n}}}})
+		b, err := json.Marshal(said.Answer{ID: askOf(s), Choices: []said.Choice{{Picks: []int{p.N}}}})
 		if err != nil {
 			return nil, "not sent: " + err.Error()
 		}
 		act.RecID, act.Text = proto.PickPrefix+s.Pane, string(b)
 	} else {
 		sign := m.screenSign(s)
-		if texts[n] == "" || sign == "" {
-			return nil, "not sent: " + m.cardName(s) + "'s menu changed — look again"
+		if !p.Esc() && texts[p.N] == "" || sign == "" {
+			return nil, proto.QuestionChanged
 		}
-		act.Text = strconv.Itoa(n) + "\x00" + texts[n] + "\x00" + sign
+		act.Text = p.Key() + "\x00" + texts[p.N] + "\x00" + sign
 	}
 	id, cmd := m.sendToID(s.Host, act)
 	m.peekSentAct = id
@@ -489,14 +542,20 @@ func (m Model) beltKeys() []beltKey {
 	)
 }
 
-// cardBelt are the chosen session's keys on the belt: the digits of the
-// options it asks (at most three; off on another host, which takes no
-// digit, and off while its line holds text, where a digit types), or p for
-// the ship that waits for its merge and y for the go that waits.
+// cardBelt are the chosen session's keys on the belt: a and n for an
+// approval or a plan with known options, then the digits of the options it
+// asks (at most three; off on another host, which takes no digit, and off
+// while its line holds text, where a digit types), or p for the ship that
+// waits for its merge and y for the go that waits.
 func (m Model) cardBelt(s sample.Session, typed bool) []beltKey {
 	var ks []beltKey
 	if q, _, answers := m.digitMenu(s); answers {
 		if _, sent := m.chatMarks(s); sent == 0 {
+			if m.answersByKey(s) {
+				yes, no := beltOf(m.keys.board.Approve, "", "approve", !typed), beltOf(m.keys.board.Reject, "", "reject", !typed)
+				yes.Act, no.Act = true, true
+				ks = append(ks, yes, no)
+			}
 			for i := range min(len(q.Options), 3) {
 				n := strconv.Itoa(i + 1)
 				ks = append(ks, beltKey{Key: n, Face: n, Word: "answer", On: !typed, Act: true})

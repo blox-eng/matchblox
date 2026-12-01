@@ -69,6 +69,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/statefile"
 	"github.com/blox-eng/matchblox/internal/stoker"
 	"github.com/blox-eng/matchblox/internal/transport"
 	selfupdate "github.com/blox-eng/matchblox/internal/update"
@@ -79,7 +80,10 @@ import (
 // gave it: the module version from go install, the commit in a checkout.
 var version = "dev"
 
-func init() { version = buildVersion(version, debug.ReadBuildInfo) }
+func init() {
+	version = buildVersion(version, debug.ReadBuildInfo)
+	statefile.Build = strings.TrimPrefix(version, "v")
+}
 
 func buildVersion(stamp string, read func() (*debug.BuildInfo, bool)) string {
 	if stamp != "dev" {
@@ -951,30 +955,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.LimitsLog = &limits.Store{Path: filepath.Join(filepath.Dir(s.StatePath), "limits.jsonl")}
 	s.ChainsPath = filepath.Join(filepath.Dir(s.StatePath), "chains.json")
 	s.PeerLog = filepath.Join(filepath.Dir(s.StatePath), "peers.jsonl")
-	if st, err := stoker.Open(filepath.Dir(s.StatePath)); err == nil {
-		s.Stoker = st
-	} else {
-		fmt.Fprintln(os.Stderr, "matchblox: the stoker is off:", err)
-	}
-	if h, err := holds.Open(filepath.Dir(s.StatePath)); err == nil {
-		s.Holds = h
-	} else {
-		fmt.Fprintln(os.Stderr, "matchblox: parking is off:", err)
-	}
-	// Before wirePush: Open moves an old build's numbers out of push's file.
-	if n, err := numbers.Open(filepath.Dir(s.StatePath)); err == nil {
-		s.Numbers = n
-	} else {
-		fmt.Fprintln(os.Stderr, "matchblox: session numbers are off:", err)
-	}
-	if r, err := recovery.Open(filepath.Dir(s.StatePath)); err == nil {
-		s.Recovery = r
-		if r.Moved != "" {
-			fmt.Fprintln(os.Stderr, "matchblox: the recovery record did not read, so it starts empty: the old one is at", r.Moved)
-		}
-	} else {
-		fmt.Fprintln(os.Stderr, "matchblox: the recovery record is off:", err)
-	}
+	openStores(s, filepath.Dir(s.StatePath), os.Stderr)
 	s.Ships = shipsSource(cfg, filepath.Dir(s.StatePath))
 	if home, err := os.UserHomeDir(); err == nil {
 		opts := scanOpts(cfg, home)
@@ -1472,3 +1453,51 @@ func fromService(path string, maxAge time.Duration) (state.Doc, bool) {
 		}
 	}
 }
+
+// openStores opens the stores kept in dir. One that does not open is off,
+// and the service runs without it. They open only here, so a file that does
+// not parse also says to restart once it is moved away.
+func openStores(s *service.Service, dir string, stderr io.Writer) {
+	if st, err := stoker.Open(dir); err == nil {
+		s.Stoker = st
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the stoker is off:", err)
+		s.StoreOff("stoker", err)
+	}
+	if h, err := holds.Open(dir); err == nil {
+		s.Holds = h
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: parking is off:", err)
+		s.StoreOff("holds", err)
+	}
+	// Before wirePush: Open moves an old build's numbers out of push's file.
+	if n, err := numbers.Open(dir); err == nil {
+		s.Numbers = n
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: session numbers are off:", err)
+		s.StoreOff("alt-numbers", err)
+	}
+	if r, err := recovery.Open(dir); err == nil {
+		s.Recovery = r
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the recovery record is off:", err)
+		s.StoreOff("recover", err)
+	}
+}
+
+func restartAfter(err error) error {
+	var broken *statefile.BrokenError
+	if errors.As(err, &broken) {
+		return restartError{err}
+	}
+	return err
+}
+
+type restartError struct{ error }
+
+func (e restartError) Error() string { return e.error.Error() + " Then restart the service." }
+func (e restartError) Unwrap() error { return e.error }

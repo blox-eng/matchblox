@@ -22,7 +22,9 @@ func (s *Service) recorder() func(state.Doc) {
 	hook := s.AlertHook
 	return func(d state.Doc) {
 		if s.StatePath != "" && (wrote.IsZero() || d.At.Sub(wrote) >= stateEvery) {
-			_ = state.Write(s.StatePath, d)
+			// A file that is off stays as it is, and is named on the doc;
+			// each write reads it again, so a repaired one is written.
+			s.StoreOff("state", state.Write(s.StatePath, d))
 			wrote = d.At
 		}
 		if !first && s.HistoryLog != "" {

@@ -142,3 +142,20 @@ func TestMenusFromALivePane(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitOfReadsRealCaptures(t *testing.T) {
+	for file, want := range map[string]struct {
+		wait Wait
+		tool string
+	}{
+		"claude-bash-2.1.330.txt": {Approval, "Bash"},
+		"claude-plan-2.1.332.txt": {Plan, ""},
+		"toppings.txt":            {Other, ""},
+		"unknown-wording.txt":     {Other, ""},
+	} {
+		wait, tool := WaitOf(menuFixture(t, file))
+		if wait != want.wait || tool != want.tool {
+			t.Errorf("%s: got (%v, %q), want (%v, %q)", file, wait, tool, want.wait, want.tool)
+		}
+	}
+}

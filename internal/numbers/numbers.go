@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
 const most = 9
@@ -22,18 +22,36 @@ type entry struct {
 	Number int `json:"number"`
 }
 
-// Store keeps alt-numbers.json in a directory. An empty dir keeps them in
-// memory. numbers.json beside it belongs to push.
+// Store keeps alt-numbers.v2.json in a directory. An empty dir keeps them
+// in memory. numbers.json beside it belongs to push.
 type Store struct {
 	dir string
 	mu  sync.Mutex
 	got []entry
 }
 
-func (s *Store) path() string { return filepath.Join(s.dir, "alt-numbers.json") }
+type altFile struct {
+	statefile.Head
+	Numbers []entry `json:"numbers"`
+}
 
-// Open reads alt-numbers.json. A missing file is no numbers; one that does
-// not parse is moved aside.
+func (s *Store) file() statefile.File {
+	return statefile.File{
+		Dir: s.dir, Name: "alt-numbers.v2.json", Old: "alt-numbers.json", Format: 2,
+		Steps: map[int]func([]byte) ([]byte, error){1: wrapNumbers},
+	}
+}
+
+func wrapNumbers(b []byte) ([]byte, error) {
+	var f altFile
+	if err := json.Unmarshal(b, &f.Numbers); err != nil {
+		return nil, err
+	}
+	return json.Marshal(f)
+}
+
+// Open reads alt-numbers.v2.json, or migrates alt-numbers.json into it. A
+// missing file is no numbers. A newer or broken one is an error and stays.
 func Open(dir string) (*Store, error) {
 	s := &Store{dir: dir}
 	if dir == "" {
@@ -42,20 +60,11 @@ func Open(dir string) (*Store, error) {
 	if err := s.takeOver(); err != nil {
 		return nil, err
 	}
-	b, err := os.ReadFile(s.path()) //nolint:gosec // our own state dir
-	if errors.Is(err, fs.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	var f altFile
+	if err := s.file().Read(&f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, &s.got); err != nil {
-		s.got = nil
-		bad := s.path() + ".bad-" + time.Now().UTC().Format("20060102T150405")
-		if err := os.Rename(s.path(), bad); err != nil {
-			return nil, err
-		}
-	}
+	s.got = f.Numbers
 	return s, nil
 }
 
@@ -73,7 +82,7 @@ func (s *Store) takeOver() error {
 	if json.Unmarshal(b, &got) != nil {
 		return nil
 	}
-	if err := os.Rename(old, s.path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Rename(old, filepath.Join(s.dir, s.file().Old)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -151,25 +160,5 @@ func (s *Store) save() error {
 	if s.dir == "" {
 		return nil
 	}
-	b, err := json.MarshalIndent(s.got, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(s.dir, ".alt-numbers-*.json")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), s.path())
+	return s.file().Write(altFile{Numbers: s.got})
 }

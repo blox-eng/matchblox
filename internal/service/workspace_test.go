@@ -343,3 +343,89 @@ func realTemp(t *testing.T) string {
 	}
 	return dir
 }
+
+// recordMatch is a match at rest whose bundle holds record, with Git that
+// answers nothing.
+func recordMatch(t *testing.T, s *Service, record string) (sample.Session, string) {
+	t.Helper()
+	s.WorkGit = func(context.Context, string, ...string) (string, error) { return "", errors.New("no git here") }
+	dir := filepath.Join(s.matchContextRoot(), "rec")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "handover.md")
+	if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	x := sample.Session{Pane: "%1", SessionID: "sid-1", Agent: "claude", Cwd: realTemp(t), Status: "idle", MatchContext: filepath.Join(dir, "awareness.md")}
+	return x, path
+}
+
+// mergeRecord merges x and waits for its record's check, and gives the
+// session's Record.
+func mergeRecord(s *Service, x sample.Session) string {
+	merge := func() string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.sampled = []sample.Session{x}
+		s.mergeQueue()
+		return s.cur.Sessions[0].Record
+	}
+	merge()
+	s.works.wait()
+	return merge()
+}
+
+func noNextStep(t *testing.T) string {
+	t.Helper()
+	full := formRecord("/w", "Fix exports", "")
+	cut := strings.Replace(full, "\n## Next step\n\n(none)\n", "", 1)
+	if cut == full {
+		t.Fatal("the form has no Next step to delete")
+	}
+	return cut
+}
+
+func TestARestingMatchShowsItsRecordFlag(t *testing.T) {
+	s := newTest(t, time.Hour)
+	go s.workLoop(t.Context())
+	x, _ := recordMatch(t, s, noNextStep(t))
+	if got := mergeRecord(s, x); got != "record: no Next step" {
+		t.Fatalf("Record %q; want %q", got, "record: no Next step")
+	}
+}
+
+func TestABusyMatchKeepsItsLastRecordFlag(t *testing.T) {
+	s := newTest(t, time.Hour)
+	go s.workLoop(t.Context())
+	x, path := recordMatch(t, s, noNextStep(t))
+	if got := mergeRecord(s, x); got != "record: no Next step" {
+		t.Fatalf("Record %q at rest; want the flag", got)
+	}
+	x.Status, x.Busy = "busy", true
+	if err := os.WriteFile(path, []byte(formRecord("/w", "Fix exports", "")+"\n## Notes\n\nhalf written\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := mergeRecord(s, x); got != "record: no Next step" {
+		t.Fatalf("Record %q mid-turn; want the last flag kept", got)
+	}
+	x.Status, x.Busy = "idle", false
+	if got := mergeRecord(s, x); got != "record: extra section Notes" {
+		t.Fatalf("Record %q once it rests; want the new flag", got)
+	}
+	if err := os.WriteFile(path, []byte(formRecord("/w", "Fix exports", "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := mergeRecord(s, x); got != "" {
+		t.Fatalf("Record %q for a fixed record; want none", got)
+	}
+}
+
+func TestAnOldRecordShowsNothing(t *testing.T) {
+	s := newTest(t, time.Hour)
+	go s.workLoop(t.Context())
+	x, _ := recordMatch(t, s, blankRecordV1)
+	if got := mergeRecord(s, x); got != "" {
+		t.Fatalf("Record %q for a v1 record; want none", got)
+	}
+}

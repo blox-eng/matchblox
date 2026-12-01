@@ -224,3 +224,26 @@ func TestRowFitsItsWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestTheRowShowsTheRecordFlag(t *testing.T) {
+	s := boardMatch("hearth-api", time.Hour)
+	s.Idle = 30 * time.Hour
+	s.Record = "record: no Next step"
+	m := boardModel(t, boardState(s))
+	got := plainLines(m.sideRow(m.all.sessions[0], 40, false, sideLink{}))
+	if len(got) != 2 || strings.TrimSpace(got[1]) != "record: no Next step" {
+		t.Fatalf("row %q; want a second line with the record flag", got)
+	}
+
+	m, a := needsYou(t)
+	waits := plainLines(m.sideRow(a, 60, false, sideLink{}))[1]
+	a.Record = "record: no Next step"
+	got = plainLines(m.sideRow(a, 60, false, sideLink{}))
+	if want := strings.TrimSpace(waits) + " · record: no Next step"; len(got) != 2 || strings.TrimSpace(got[1]) != want {
+		t.Fatalf("row %q; want the wait words, then the flag: %q", got, want)
+	}
+	narrow := plainLines(m.sideRow(a, 24, false, sideLink{}))
+	if len(narrow) != 2 || strings.Contains(narrow[1], "record") || !strings.HasPrefix(strings.TrimSpace(waits), strings.TrimSuffix(strings.TrimSpace(narrow[1]), "…")) {
+		t.Fatalf("a narrow row %q; want the wait words cut, and no flag", narrow)
+	}
+}

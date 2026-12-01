@@ -90,12 +90,14 @@ type Buzz struct {
 // RegisterRequest is what the phone sends a host to be pushed to. Grants maps
 // "<kind>:<target>" (device:<token>, start:<token>, channel:<id>) to the
 // grant the relay checks, as Sender.send looks it up; NotifyKey is the X25519
-// public key the buzz is sealed to.
+// public key the buzz is sealed to. Answers: the app can answer a menu from
+// the notification, so an approval's buzz seals the Answer with the line.
 type RegisterRequest struct {
 	DeviceToken string            `json:"device_token"`
 	Grants      map[string]string `json:"grants"`
 	NotifyKey   []byte            `json:"notify_key"`
 	Buzz        bool              `json:"buzz"`
+	Answers     bool              `json:"answers,omitempty"`
 	Island      *IslandReg        `json:"island,omitempty"`
 }
 
@@ -139,4 +141,23 @@ func Host8(fingerprint string) string {
 		return ""
 	}
 	return hex.EncodeToString(sum[:4])
+}
+
+// Answer is what the phone needs to answer the menu a buzz names: the
+// agent's pane and process, the menu's signature, the two picks it offers
+// and the one-use ticket. It travels only inside the sealed buzz.
+type Answer struct {
+	Pane    string `json:"pane"`
+	PID     int    `json:"pid"`
+	Start   uint64 `json:"start"`
+	Sign    string `json:"sign"`
+	Approve Pick   `json:"approve"`
+	Reject  Pick   `json:"reject"`
+	Ticket  string `json:"ticket"`
+}
+
+// Pick is option N of a menu, whose text is Text, or, with N 0, Esc.
+type Pick struct {
+	N    int    `json:"n"`
+	Text string `json:"text"`
 }

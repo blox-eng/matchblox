@@ -7,14 +7,72 @@ final class OpeningTests: XCTestCase {
         Host(label: label, address: "\(label).local", port: 22, user: "dev", fingerprint: "SHA256:\(label)")
     }
 
+    private func place() -> LastPlace {
+        let name = "OpeningTests.\(UUID().uuidString)"
+        return LastPlace(defaults: UserDefaults(suiteName: name)!)
+    }
+
     func testFirstRoute() {
-        XCTAssertEqual(Opening.first(hosts: []), .hosts)
+        XCTAssertEqual(Opening.first(hosts: [], last: place()), .hosts)
     }
 
     /// Needs you is the first screen for one paired host or several: their sessions on one screen.
     func testPairedHostsOpenOnNeedsYou() {
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")]), .needsYou)
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")]), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: place()), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: place()), .needsYou)
+    }
+
+    /// The owner relaunched Pocket and had to find the host and the session again: the console
+    /// they left from opens again, on its session.
+    func testRelaunchOpensTheConsoleLeftFrom() {
+        let last = place()
+        last.remember(.console(host("ws-2"), open: .number(17)))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: last), .console(host("ws-2"), open: .number(17)))
+        last.remember(.console(host("ws-1"), open: nil))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: last), .console(host("ws-1"), open: nil))
+    }
+
+    /// A session with no number, opened by its id, opens again on that session, not the list.
+    func testRelaunchKeepsASessionOpenedByID() {
+        let last = place()
+        last.remember(.console(host("ws-1"), open: .id("a1b2c3d4e5f6")))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .console(host("ws-1"), open: .id("a1b2c3d4e5f6")))
+    }
+
+    /// A build before ids kept the session's number: the update still opens that session.
+    func testRelaunchReadsANumberKeptByAnOlderBuild() {
+        let defaults = UserDefaults(suiteName: "OpeningTests.\(UUID().uuidString)")!
+        defaults.set("SHA256:ws-1", forKey: "pocket.last.host")
+        defaults.set(4, forKey: "pocket.last.session")
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: LastPlace(defaults: defaults)), .console(host("ws-1"), open: .number(4)))
+    }
+
+    /// Back on Needs you or the hosts screen, the owner left the console: the next launch opens Needs you.
+    func testLeavingTheConsoleForgetsIt() {
+        for away in [Route.needsYou, .hosts] {
+            let last = place()
+            last.remember(.console(host("ws-1"), open: .number(3)))
+            last.remember(away)
+            XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .needsYou)
+        }
+    }
+
+    /// A host out of reach keeps the place: the next launch tries the same console again.
+    func testAnUnreachableHostKeepsThePlace() {
+        let last = place()
+        last.remember(.console(host("ws-1"), open: .number(3)))
+        last.remember(.reach(host("ws-1"), .unreachable))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .console(host("ws-1"), open: .number(3)))
+    }
+
+    /// A removed host and the demo never open at launch.
+    func testARemovedHostOrTheDemoOpensNeedsYou() {
+        let last = place()
+        last.remember(.console(host("gone"), open: .number(2)))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .needsYou)
+        let demo = place()
+        demo.remember(.console(.demo, open: nil))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: demo), .needsYou)
     }
 
     /// A host with no phone mode opens its console, as before, with the line that says what to update.

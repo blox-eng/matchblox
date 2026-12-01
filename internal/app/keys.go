@@ -60,7 +60,7 @@ var shadowsMain = map[string]map[string]bool{
 	"confirm":  {"y": true, "enter": true, "up": true, "k": true, "down": true, "j": true},
 	"scan":     {"y": true, "n": true, "esc": true},
 	"ask":      {"esc": true, "enter": true, "c": true},
-	"board":    {"c": true, "s": true},
+	"board":    {"c": true, "s": true, "a": true, "n": true},
 	"side":     {"enter": true, "esc": true, "up": true, "down": true},
 }
 
@@ -171,6 +171,8 @@ func defaultKeys() keymaps {
 			Merge:     bind(ks("p"), "p", "merge"),
 			SpacePrev: bind(ks("["), "[", "prev space"),
 			SpaceNext: bind(ks("]"), "]", "next space"),
+			Approve:   bind(ks("a"), "a", "approve"),
+			Reject:    bind(ks("n"), "n", "reject"),
 		},
 		side: sideKeys{
 			Enter:    bind(ks("enter"), "⏎", "send"),
@@ -313,11 +315,11 @@ func (k askKeys) bindings() []bkey.Binding { return []bkey.Binding{k.Send, k.Can
 // boardKeys are the list's own keys, over mainKeys while the Sessions tab
 // shows: ↑ ↓ ⏎ x y esc and the rest keep their mainKeys bindings.
 type boardKeys struct {
-	Copy, Chain, Room, Host, Menu, Merge, SpacePrev, SpaceNext bkey.Binding
+	Copy, Chain, Room, Host, Menu, Merge, SpacePrev, SpaceNext, Approve, Reject bkey.Binding
 }
 
 func (k boardKeys) bindings() []bkey.Binding {
-	return []bkey.Binding{k.Copy, k.Chain, k.Room, k.Host, k.Menu, k.Merge, k.SpacePrev, k.SpaceNext}
+	return []bkey.Binding{k.Copy, k.Chain, k.Room, k.Host, k.Menu, k.Merge, k.SpacePrev, k.SpaceNext, k.Approve, k.Reject}
 }
 
 // sideKeys are the chat's line and the list beside it. In the line every

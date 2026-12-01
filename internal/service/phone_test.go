@@ -15,7 +15,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/transport"
 )
 
-const phoneRefusal = "a phone answers questions only; open the session for the rest"
+const phoneRefusal = phoneOnlyPicks
 
 // phoneTest is a service whose session in %3 asks the question tool's
 // call id, with every tmux command it ran in *ran.

@@ -3,6 +3,7 @@ package push
 import (
 	"crypto/ecdh"
 	"crypto/hpke"
+	"encoding/json"
 	"fmt"
 
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -58,4 +59,18 @@ func BuzzLine(hostLabel string, item queue.Item, cv *state.ChainsView) string {
 		r = r[:lineMax]
 	}
 	return line + ": \"" + string(r) + "\""
+}
+
+// sealedLine is the plaintext of a buzz: the line alone, which every app
+// shows, or, with an answer, {"line":…,"answer":{…}} for an app that
+// registered Answers.
+func sealedLine(line string, answer *Answer) []byte {
+	if answer == nil {
+		return []byte(line)
+	}
+	b, _ := json.Marshal(struct {
+		Line   string  `json:"line"`
+		Answer *Answer `json:"answer"`
+	}{line, answer}) // strings and numbers only: it cannot fail
+	return b
 }

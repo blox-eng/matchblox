@@ -1,7 +1,9 @@
 package service
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -172,7 +174,11 @@ type workKey struct {
 	launch string
 }
 
-type workAnswer struct{ work, refused string }
+type workAnswer struct {
+	work, refused string
+	record, fix   string
+	sum           [32]byte
+}
 
 // workCache holds the last answer of workFolder for each record, so that
 // mergeQueue, under s.mu, never waits on Git. A miss goes to workLoop.
@@ -283,7 +289,8 @@ func (s *Service) fillWork(ctx context.Context, key workKey) (workAnswer, bool) 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	work, refused := workFolder(ctx, s.WorkGit, string(b), key.launch)
-	return workAnswer{work, refused}, true
+	record, fix := checkRecord(string(b))
+	return workAnswer{work, refused, record, fix, sha256.Sum256(b)}, true
 }
 
 // switchFolder is where a switch of x starts the next agent, from its task
@@ -312,27 +319,44 @@ func workKeyOf(record, launch string) (workKey, bool) {
 }
 
 // setWorks sets Work and WorkRefused on each session the cache has an
-// answer for. The sessions may share their array with s.sampled, so a
-// change goes to a copy. Hold s.mu.
+// answer for, and Record from the check at its last rest: a record checked
+// mid-turn may be half written. The sessions may share their array with
+// s.sampled, so a change goes to a copy. Hold s.mu.
 func (s *Service) setWorks() {
 	sessions, copied, now := s.cur.Sessions, false, s.now()
+	live := map[string]bool{}
 	for i, x := range sessions {
 		record := s.managedRecord(x)
 		if record == "" || x.Cwd == "" {
 			continue
 		}
-		key, ok := workKeyOf(record, x.Cwd)
-		if !ok {
-			continue
+		id := cmp.Or(x.SessionID, x.Pane)
+		live[id] = true
+		work, refused := x.Work, x.WorkRefused
+		if key, ok := workKeyOf(record, x.Cwd); ok {
+			if a, ok := s.works.look(key, now); ok {
+				work, refused = a.work, a.refused
+				if x.Resting() && s.records[id].sum != a.sum {
+					if s.records == nil {
+						s.records = map[string]recordSeen{}
+					}
+					s.records[id] = recordSeen{sum: a.sum, flag: a.record, fix: a.fix}
+				}
+			}
 		}
-		a, ok := s.works.look(key, now)
-		if !ok || x.Work == a.work && x.WorkRefused == a.refused {
+		flag := s.records[id].flag
+		if x.Work == work && x.WorkRefused == refused && x.Record == flag {
 			continue
 		}
 		if !copied {
 			sessions, copied = slices.Clone(sessions), true
 		}
-		sessions[i].Work, sessions[i].WorkRefused = a.work, a.refused
+		sessions[i].Work, sessions[i].WorkRefused, sessions[i].Record = work, refused, flag
+	}
+	for id := range s.records {
+		if !live[id] {
+			delete(s.records, id)
+		}
 	}
 	s.cur.Sessions = sessions
 }

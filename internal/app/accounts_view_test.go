@@ -110,7 +110,7 @@ func TestAsksWinsOverSigningIn(t *testing.T) {
 		m, _ := loadedWith(t, w, st)
 		m = selectPane(t, m, "%1").(Model) // the chosen card says what the row said
 		row := screen(m)
-		asks := strings.Contains(row, "asks") || strings.Contains(row, "needs your permission") // the chat's head, or the row's words
+		asks := strings.Contains(row, "asks") || strings.Contains(row, "needs your permission") || strings.Contains(row, "waits: approval") // the chat's head, or the row's words
 		if !asks || strings.Contains(row, "signing in") {
 			t.Errorf("width %d: the row hides its ask: %q", w, row)
 		}
