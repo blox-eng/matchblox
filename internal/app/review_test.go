@@ -1854,3 +1854,54 @@ func TestAnUnsentCommentWhoseLineIsGone(t *testing.T) {
 		t.Fatal("y approved without asking")
 	}
 }
+
+// answerNth is the service's answer to the review pane's i-th act whose
+// rec id starts with prefix.
+func (d *reviewDesk) answerNth(t *testing.T, f frameModel, prefix string, i int, r proto.Result) frameModel {
+	t.Helper()
+	d.pane.mu.Lock()
+	var ids []string
+	for _, e := range d.pane.sent {
+		var a proto.Act
+		if e.Kind == proto.KindAct && json.Unmarshal(e.Body, &a) == nil && strings.HasPrefix(a.RecID, prefix) {
+			ids = append(ids, e.ID)
+		}
+	}
+	d.pane.mu.Unlock()
+	if i >= len(ids) {
+		t.Fatalf("the review pane sent %d %s acts, not %d", len(ids), prefix, i+1)
+	}
+	r.ActID = ids[i]
+	next, cmd := f.Update(fromConn{d.pane, resultMsg(r)})
+	return frameRun(t, next.(frameModel), cmd)
+}
+
+// A comment the service refused lives only in the pane: esc asks before it
+// leaves it behind, and leaves on yes.
+func TestLeavingAsksForAnUnsavedComment(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	f := reviewTwoComments(t, openedReview(t, d, proto.ReviewComments{}))
+	f = d.answerNth(t, f, proto.ReviewCommentPrefix+"%", 0, proto.Result{Err: "ux-pass changed branch · review it again"})
+	f = d.answerNth(t, f, proto.ReviewCommentPrefix+"%", 1, proto.Result{})
+	f = frameKey(t, f, "esc")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "leave 1 comment that was not saved? type yes") {
+		t.Fatalf("foot %q", foot)
+	}
+	d.poll(t)
+	if d.m.reviewing == nil {
+		t.Fatal("esc left an unsaved comment without asking")
+	}
+	f = frameType(t, f, "no")
+	f = frameKey(t, f, "enter")
+	d.poll(t)
+	if d.m.reviewing == nil || len(f.rev.comments) != 2 {
+		t.Fatal("anything but yes left the review")
+	}
+	f = frameKey(t, f, "esc")
+	f = frameType(t, f, "yes")
+	_ = frameKey(t, f, "enter")
+	d.poll(t)
+	if d.m.reviewing != nil {
+		t.Fatal("yes did not leave the review")
+	}
+}

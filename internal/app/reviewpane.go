@@ -61,6 +61,9 @@ type reviewPane struct {
 	sent      []review.Entry    // the sends of the branch at earlier heads
 	to        *proto.ReviewFor  // the push an ok is for, as the service read it; nil until it answers
 	older     []review.Comment  // unsent at older heads, their lines not found at this one
+	saving    map[string]string // the comment acts in flight: the line's commentKey by act id
+	unsaved   map[string]bool   // the comments the service refused to keep, by commentKey
+	leaving   bool              // confirm asks to leave the unsaved comments, not to discard
 }
 
 // rkeys are the keys the review names in its words, each from its binding.
@@ -160,6 +163,17 @@ func (m *frameModel) reviewTake(msg tea.Msg) (tea.Cmd, bool) {
 			return nil, false
 		}
 		delete(r.pending, id)
+		if key, ok := r.saving[id]; ok {
+			delete(r.saving, id)
+			if _, here := r.comments[key]; here && res.Err != "" {
+				if r.unsaved == nil {
+					r.unsaved = map[string]bool{}
+				}
+				r.unsaved[key] = true
+			} else {
+				delete(r.unsaved, key)
+			}
+		}
 		return m.reviewAnswer(prefix, proto.Result(res)), true
 	case reviewHandFailed:
 		r.done = false
@@ -204,13 +218,34 @@ func (m *frameModel) reviewKeeps() bool {
 	return m.conn != nil && r.spec.host == "" && r.diff != nil && r.diff.head != ""
 }
 
+// reviewKeep sends the comment c on line key to the service to keep, and
+// remembers which line the answer is for.
+func (m *frameModel) reviewKeep(key string, c reviewComment, was *review.Comment) tea.Cmd {
+	r := m.rev
+	id, cmd := m.reviewSendID(proto.ReviewCommentPrefix, proto.ReviewAct{Comment: c.kept(), Was: was})
+	if cmd == nil {
+		return nil
+	}
+	if r.saving == nil {
+		r.saving = map[string]string{}
+	}
+	r.saving[id] = key
+	return cmd
+}
+
 // reviewSendAct sends a review act on the pane's own conn, at the head and
 // in the folder the review read; nil when the service keeps nothing of
 // this review.
 func (m *frameModel) reviewSendAct(prefix string, in proto.ReviewAct) tea.Cmd {
+	_, cmd := m.reviewSendID(prefix, in)
+	return cmd
+}
+
+// reviewSendID is reviewSendAct, with the act's id.
+func (m *frameModel) reviewSendID(prefix string, in proto.ReviewAct) (string, tea.Cmd) {
 	r := m.rev
 	if !m.reviewKeeps() {
-		return nil
+		return "", nil
 	}
 	in.Head, in.Dir = r.diff.head, r.spec.dir
 	if r.to != nil {
@@ -218,14 +253,14 @@ func (m *frameModel) reviewSendAct(prefix string, in proto.ReviewAct) tea.Cmd {
 	}
 	raw, err := json.Marshal(in)
 	if err != nil {
-		return nil
+		return "", nil
 	}
 	id, cmd := m.sendOn(m.conn, proto.Act{RecID: prefix + r.spec.pane, Text: string(raw)})
 	if r.pending == nil {
 		r.pending = map[string]string{}
 	}
 	r.pending[id] = prefix
-	return cmd
+	return id, cmd
 }
 
 // reviewAnswer is the service's answer to a review act.
@@ -254,7 +289,7 @@ func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 				continue
 			}
 			r.comments[key] = rc
-			moves = append(moves, m.reviewSendAct(proto.ReviewCommentPrefix, proto.ReviewAct{Comment: rc.kept(), Was: &c}))
+			moves = append(moves, m.reviewKeep(key, rc, &c))
 		}
 		return tea.Batch(moves...)
 	case proto.ReviewCommentPrefix:
@@ -267,6 +302,7 @@ func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 			return nil
 		}
 		clear(r.comments)
+		clear(r.unsaved)
 		r.older = nil
 		return m.reviewSendAct(proto.ReviewOKPrefix, proto.ReviewAct{})
 	case proto.ReviewOKPrefix:
@@ -429,6 +465,11 @@ func (m frameModel) reviewKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	r.note = ""
 	if m.leaves(k) {
+		if len(r.unsaved) > 0 {
+			typed := ""
+			r.confirm, r.leaving = &typed, true
+			return m, nil
+		}
 		return m.reviewHand(reviewAct{Act: "leave"})
 	}
 	f := r.file()
@@ -545,7 +586,7 @@ func (m frameModel) confirmKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	r := m.rev
 	switch {
 	case m.leaves(k):
-		r.confirm = nil
+		r.confirm, r.leaving = nil, false
 		return m, nil
 	case bkey.Matches(k, m.keys.side.Erase):
 		if rs := []rune(*r.confirm); len(rs) > 0 {
@@ -553,9 +594,15 @@ func (m frameModel) confirmKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case bkey.Matches(k, m.keys.side.Enter):
-		typed := strings.TrimSpace(*r.confirm)
-		r.confirm = nil
-		if typed != "yes" {
+		typed, leaving := strings.TrimSpace(*r.confirm), r.leaving
+		r.confirm, r.leaving = nil, false
+		switch {
+		case leaving && typed == "yes":
+			return m.reviewHand(reviewAct{Act: "leave"})
+		case leaving:
+			r.note = "the review stays open with its comments"
+			return m, nil
+		case typed != "yes":
 			r.note = "the comments stay · nothing is ok to push"
 			return m, nil
 		}
@@ -643,10 +690,11 @@ func (m frameModel) fieldKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			c := reviewComment{path: f.path, old: f.old, line: l.number(), removed: l.kind == '-', src: l.text, text: text}
 			if text == "" {
 				delete(r.comments, key) // an empty comment takes the line's comment away
+				delete(r.unsaved, key)
 			} else {
 				r.comments[key] = c
 			}
-			keep = m.reviewSendAct(proto.ReviewCommentPrefix, proto.ReviewAct{Comment: c.kept()})
+			keep = m.reviewKeep(key, c, nil)
 		}
 		return m, tea.Batch(m.reviewMode("REVIEW"), keep)
 	}
@@ -1147,6 +1195,12 @@ func (m frameModel) reviewFoot(w int) string {
 		return " " + m.st.warn.Render(r.note)
 	case r.done:
 		return " " + m.st.muted.Render("handing the review to the list…")
+	case r.confirm != nil && r.leaving:
+		were := " that were not saved"
+		if len(r.unsaved) == 1 {
+			were = " that was not saved"
+		}
+		return " " + m.st.warn.Render("leave "+plural(len(r.unsaved), "comment")+were+"? type yes") + m.st.text.Render(" › "+*r.confirm)
 	case r.confirm != nil:
 		return " " + m.st.warn.Render("discard "+plural(len(r.comments)+len(r.older), "comment")+" and push? type yes") + m.st.text.Render(" › "+*r.confirm)
 	case r.field != nil:
