@@ -180,6 +180,9 @@ type Service struct {
 	MatchGit func(ctx context.Context, dir string, args ...string) (string, error)
 	// WorkGit answers the workspace check's read-only git commands. Nil: git.
 	WorkGit func(ctx context.Context, dir string, args ...string) (string, error)
+	// ReviewGit answers the review scan's read-only git commands, whose
+	// diff can be long. Nil: git.
+	ReviewGit gitscan.Runner
 	// Activity is the builder's last key in any tmux client: it keeps a
 	// stoker that rests resting while they work in a pane.
 	Activity func() time.Time
@@ -251,6 +254,8 @@ type Service struct {
 	// alone is when the last console closed; zero while one is open. A new
 	// service starts alone.
 	alone time.Time
+
+	reviewScan reviewScan
 
 	interval time.Duration
 	gitEvery time.Duration
@@ -662,6 +667,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.foundLoop(ctx)
 	go s.copyLoop(ctx)
 	go s.workLoop(ctx)
+	go s.reviewsLoop(ctx)
 	s.loadHistory()
 	t := time.NewTicker(s.interval)
 	defer t.Stop()

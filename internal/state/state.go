@@ -16,6 +16,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/queue"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/statefile"
@@ -100,6 +101,10 @@ type Doc struct {
 	// (D) diffs against it. A session started in a new worktree, or by
 	// hand, has none: the review falls back to the host's default branch.
 	StartBranch map[string]string `json:"start_branch,omitempty"`
+	// Reviews are the matches whose push waits for the owner, and those
+	// that pushed a head that waited without an approval. The diff's text
+	// is not here: a console asks for it.
+	Reviews []review.Summary `json:"reviews,omitempty"`
 }
 
 // UpdateView is the [update] mode, this build's release and the latest one
