@@ -1129,7 +1129,6 @@ final class ConsoleConnection {
                 return
             }
             self.phase = .live
-            self.opening.becameLive()
             self.stillTrying = false
             self.noAnswer = true
             self.countDown()
