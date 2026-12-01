@@ -266,6 +266,13 @@ Cursor does. The selected account supplies its configuration and credentials.
 
 matchblox preserves the sandbox mode and command approval policy. Network
 access applies when the selected sandbox is `workspace-write`.
+Codex 0.172's TUI drops the first prompt while an HTTP MCP server such as
+Linear is connecting, so the pane sits idle and Enter queues. A start or a
+switch therefore disables each HTTP `mcp_servers` entry for that invocation
+(`-c mcp_servers.<name>.enabled=false`). Stdio servers stay as they are. It
+does not write that to the account's configuration. Codex still starts its
+built-in `codex_apps` server. Run Codex outside matchblox when a session
+must use those HTTP servers.
 Codex runs a launch with `-c` settings in embedded mode, without its shared
 background server, and shows a startup warning that says so.
 An explicit untrusted project setting stops the launch with the config path
