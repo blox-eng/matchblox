@@ -14,6 +14,7 @@ public struct HostSight {
     private let defaults: UserDefaults
     private static let seenPrefix = "pocket.home.seen."
     private static let failPrefix = "pocket.home.fail."
+    private static let answerPrefix = "pocket.console.answers."
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -26,6 +27,17 @@ public struct HostSight {
 
     public mutating func markFailed(_ fingerprint: String, at date: Date = Date()) {
         defaults.set(date.timeIntervalSince1970, forKey: Self.failPrefix + fingerprint)
+    }
+
+    /// matchblox on this host answered a console once (its signal): its console is live only
+    /// once it answers. A host that never did (tmux before 3.3, an older matchblox) is live at
+    /// its first byte.
+    public mutating func markAnswered(_ fingerprint: String) {
+        defaults.set(true, forKey: Self.answerPrefix + fingerprint)
+    }
+
+    public func answers(_ fingerprint: String) -> Bool {
+        defaults.bool(forKey: Self.answerPrefix + fingerprint)
     }
 
     /// Pocket opened a session on this host once: its address is right.

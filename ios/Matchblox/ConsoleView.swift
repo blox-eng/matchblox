@@ -1112,6 +1112,9 @@ final class ConsoleConnection {
         sight.markSeen(host.fingerprint)
         // The console is live once matchblox answers (its first signal), not at its first byte:
         // a stale tmux screen draws with nothing under it. Until then the cover says it connects.
+        // A host that never answered (tmux before 3.3, an older matchblox) is live at its first
+        // byte, as the demo is.
+        let waits = !host.isDemo && sight.answers(host.fingerprint)
         // With no answer in time, a console that drew shows under a line that counts down to a
         // try; one that drew nothing is closed and says so, never a blank screen.
         silent = false
@@ -1154,8 +1157,9 @@ final class ConsoleConnection {
             sawOutput = true
             drew = true
             let (pass, raw, board) = signal.feed(ArraySlice(chunk))
-            // The demo has no matchblox to answer: its first byte is its answer.
-            if !answered && (host.isDemo || raw != nil || board != nil) {
+            let answer = raw != nil || board != nil
+            if answer && !waits && !host.isDemo { sight.markAnswered(host.fingerprint) }
+            if !answered && (!waits || answer) {
                 answered = true
                 watch.cancel()
                 stopNoAnswer()
