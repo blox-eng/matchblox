@@ -174,3 +174,20 @@ func TestTheFocusFindsASessionWithNoSessionIDByItsPhoneID(t *testing.T) {
 		t.Fatalf("focus = %+v", f)
 	}
 }
+
+// An agent outside tmux whose session id is not read yet has nothing a
+// console can open or match: a tap by its phone id leaves the consoles where
+// they are, and never says "That session ended." of it.
+func TestTheFocusOfAnIDWithNothingToOpenLeavesTheConsoles(t *testing.T) {
+	s, _, _ := focusService(t)
+	s.mu.Lock()
+	s.cur.Sessions = append(s.cur.Sessions, sample.Session{Name: "outside", PID: 8, Start: 4})
+	id := proto.PhoneID(s.cur.Sessions[1])
+	s.mu.Unlock()
+	if res := s.act(context.Background(), proto.Act{RecID: FocusAct(id)}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if f := focusOf(s); f != nil {
+		t.Fatalf("focus = %+v, want none", f)
+	}
+}
