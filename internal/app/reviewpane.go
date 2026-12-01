@@ -489,6 +489,9 @@ func (m frameModel) reviewOK() (tea.Model, tea.Cmd) {
 	case r.diff.head == "":
 		r.note = "not ok: " + reviewVisible(r.spec.name) + " has no commit to push"
 		return m, nil
+	case r.to != nil && r.to.Fetch:
+		r.note = "fetch first, then review"
+		return m, nil
 	case len(r.comments) > 0:
 		typed := ""
 		r.confirm = &typed

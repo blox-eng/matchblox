@@ -252,6 +252,17 @@ func (s *Store) Passed(url, ref, head string) bool {
 	return slices.ContainsFunc(k.Passes[passKey(url, ref)], func(p pass) bool { return p.Head == head })
 }
 
+// LastPass is the head the hold last let go to ref on the remote at url,
+// "" none.
+func (s *Store) LastPass(url, ref string) string {
+	k, _ := s.locked()
+	passes := k.Passes[passKey(url, ref)]
+	if len(passes) == 0 {
+		return ""
+	}
+	return passes[len(passes)-1].Head
+}
+
 // Discard drops the unsent comments of head. typed is what the owner typed
 // to confirm; only "yes" discards.
 func (s *Store) Discard(head, typed string) error {

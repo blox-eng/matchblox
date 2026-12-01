@@ -286,12 +286,14 @@ type ReviewAct struct {
 
 // ReviewFor is the push an ok is for: the branch checked out, its push
 // remote and that remote's url, and the remote head the push goes over,
-// "" none.
+// "" none. Fetch: the remote has the branch, by the clone's upstream, and
+// the clone knows no head of it to go over.
 type ReviewFor struct {
 	Branch string `json:"branch,omitempty"`
 	Remote string `json:"remote,omitempty"`
 	URL    string `json:"url,omitempty"`
 	Over   string `json:"over,omitempty"`
+	Fetch  bool   `json:"fetch,omitempty"`
 }
 
 // ReviewComments is the Body of a review-comments read: the comments at

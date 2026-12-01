@@ -673,7 +673,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		return errResult(store.Comment(*c))
 	case proto.ReviewCommentsPrefix:
 		body := proto.ReviewComments{Unsent: store.Unsent(head)}
-		if to, err := s.reviewFor(ctx, git, x, branch); err == nil {
+		if to, err := s.reviewFor(ctx, git, x, store, branch); err == nil {
 			body.For = &to
 		}
 		for _, e := range store.History() {
@@ -694,20 +694,29 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		}
 		return proto.Result{}
 	}
-	to, err := s.reviewFor(ctx, git, x, branch)
+	to, err := s.reviewFor(ctx, git, x, store, branch)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	if in.ReviewFor != to {
 		return changed
 	}
+	if to.Fetch {
+		return proto.Result{Err: fetchFirst}
+	}
 	return s.reviewOK(ctx, x, store, head, to)
 }
 
+// fetchFirst refuses an ok the clone cannot say what it goes over.
+const fetchFirst = "fetch first, then review"
+
 // reviewFor is the push an ok on branch is for now: to its push remote,
 // over the remote head the clone knows, which is what the hold's Judge
-// looks for.
-func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, error), x sample.Session, branch string) (proto.ReviewFor, error) {
+// looks for. A clone with no remote-tracking ref of the branch, single
+// branch or shallow, goes over the head the hold last let go there; with
+// none, and an upstream that says the remote has the branch, it fetches
+// first.
+func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, branch string) (proto.ReviewFor, error) {
 	remote := pushRemote(git, branch)
 	urls, err := pushURLs(ctx, s.reviewGit(), x.Cwd)
 	if err != nil {
@@ -717,8 +726,31 @@ func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, er
 	if url == "" {
 		return proto.ReviewFor{}, errors.New(x.Name + " has no remote to push " + branch + " to")
 	}
-	over, _ := git("rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/"+remote+"/"+branch+"^{commit}")
-	return proto.ReviewFor{Branch: branch, Remote: remote, URL: url, Over: over}, nil
+	ref := "refs/heads/" + branch
+	to := proto.ReviewFor{Branch: branch, Remote: remote, URL: url}
+	to.Over, _ = git("rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/"+remote+"/"+branch+"^{commit}")
+	if to.Over != "" || tracks(git, remote, ref) {
+		return to, nil // a fetch tracks the branch: the remote had none at the last one
+	}
+	to.Over = store.LastPass(url, ref)
+	if to.Over == "" {
+		up, _ := git("config", "--get", "branch."+branch+".merge")
+		upRemote, _ := git("config", "--get", "branch."+branch+".remote")
+		to.Fetch = up == ref && upRemote == remote
+	}
+	return to, nil
+}
+
+// tracks: a fetch of remote keeps a remote-tracking ref of ref.
+func tracks(git func(...string) (string, error), remote, ref string) bool {
+	specs, _ := git("config", "--get-all", "remote."+remote+".fetch")
+	for spec := range strings.SplitSeq(specs, "\n") {
+		src, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(spec), "+"), ":")
+		if src == ref || src == "refs/heads/*" {
+			return true
+		}
+	}
+	return false
 }
 
 // reviewOK approves head for the push to, and tells the agent in one line.

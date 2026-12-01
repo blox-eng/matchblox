@@ -1717,6 +1717,20 @@ func TestYCarriesThePushTheReadShowed(t *testing.T) {
 	}
 }
 
+// A clone that cannot say what the push goes over: y asks for a fetch and
+// sends no ok.
+func TestYInACloneThatMustFetchSaysSo(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	to := proto.ReviewFor{Branch: "ux-pass", Remote: "origin", URL: "/srv/app.git", Fetch: true}
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{For: &to}), "y")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "fetch first, then review") {
+		t.Fatalf("foot %q", foot)
+	}
+	if len(d.actsOn(proto.ReviewOKPrefix)) != 0 {
+		t.Fatal("an ok went")
+	}
+}
+
 func TestYWithCommentsAsks(t *testing.T) {
 	dir := reviewRepo(t)
 	head := reviewGitIn(t, dir, "rev-parse", "HEAD")

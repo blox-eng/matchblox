@@ -609,3 +609,96 @@ func TestNewHeadShowsSentComments(t *testing.T) {
 		t.Fatalf("read at a new head: %+v", got)
 	}
 }
+
+// singleBranch makes the match's checkout a clone of main alone, as
+// `git clone --single-branch` or a shallow clone makes it, on branch feat:
+// a push of feat leaves no remote-tracking ref.
+func (w *scanWorld) singleBranch() {
+	w.t.Helper()
+	clone := filepath.Join(filepath.Dir(w.repo), "single")
+	w.git(filepath.Dir(w.repo), "clone", "-q", "--single-branch", "--branch", "main", w.remote, clone)
+	w.git(clone, "checkout", "-q", "-b", "feat")
+	w.repo = clone
+	w.s.mu.Lock()
+	w.s.cur.Sessions[0].Cwd = clone
+	w.s.mu.Unlock()
+}
+
+// holdPush pushes branch to origin as the hold lets it go: Judge with
+// what the remote has, a real push when the head goes, and the pass the
+// hold keeps. It reports whether the push waits.
+func (w *scanWorld) holdPush(branch string) bool {
+	w.t.Helper()
+	head := w.git(w.repo, "rev-parse", "HEAD")
+	heads := map[string]string{}
+	for line := range strings.SplitSeq(w.git(w.repo, "ls-remote", "origin", "refs/heads/*"), "\n") {
+		if sha, ref, ok := strings.Cut(line, "\t"); ok {
+			heads[strings.TrimPrefix(ref, "refs/heads/")] = sha
+		}
+	}
+	ref := "refs/heads/" + branch
+	j, err := review.Judge(w.t.Context(), gitscan.Git, w.repo, review.JudgeInput{
+		SHA: head, Branch: branch, Ref: ref, RemoteSHA: heads[branch],
+		Remote: review.RemoteView{Name: "origin", URL: w.remote, DefaultBranch: "main", Heads: heads},
+		Repo:   "r", Store: w.store(branch), Stop: "every",
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if !j.Done && j.Verdict.Waits {
+		return true
+	}
+	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", branch)
+	if err := w.store(branch).Pass(w.remote, ref, head); err != nil {
+		w.t.Fatal(err)
+	}
+	return false
+}
+
+// A clone with no remote-tracking ref of feat: the ok is given over the
+// head the hold last let go, so an amend and a force push after y go.
+func TestAnOkWorksWithNoTrackingRef(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.singleBranch()
+	a := w.commit("a.go")
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(a)); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatal("the first push waits after y")
+	}
+	if refs := w.git(w.repo, "for-each-ref", "refs/remotes/origin/feat"); refs != "" {
+		t.Fatalf("the clone tracks feat: %s", refs)
+	}
+	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := w.git(w.repo, "rev-parse", "HEAD")
+	ok := w.okAt(amended)
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatalf("the amend waits after y, given over %q", ok.Over)
+	}
+	if got := w.git(w.remote, "rev-parse", "refs/heads/feat"); got != amended {
+		t.Fatalf("origin has %s, want %s", got[:7], amended[:7])
+	}
+}
+
+// A clone with no remote-tracking ref and no pass of feat, whose feat
+// went upstream past the hold: no ok, the owner fetches first.
+func TestAnOkWithNothingToGoOverSaysFetchFirst(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	w.singleBranch()
+	a := w.commit("a.go")
+	w.git(w.repo, "push", "-q", "-u", "--no-verify", "origin", "feat")
+	ok := w.okAt(a)
+	if !ok.Fetch {
+		t.Fatalf("the read showed %+v, want fetch", ok.ReviewFor)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "fetch first, then review" {
+		t.Fatalf("%+v", res)
+	}
+	if w.store("feat").Approved(a) || len(fake.Loads()) != 0 {
+		t.Fatal("an ok over nothing known was kept or told")
+	}
+}
