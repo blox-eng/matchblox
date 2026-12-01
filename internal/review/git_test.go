@@ -206,6 +206,19 @@ func TestRepoKey(t *testing.T) {
 	}
 }
 
+// A local remote's path has no owner: its key is the folder's name, never
+// a "../o" the store refuses.
+func TestRepoKeyLocalRemote(t *testing.T) {
+	ctx := context.Background()
+	for _, url := range []string{"../o.git", "/srv/git/o.git", "file:///srv/o.git"} {
+		dir := repo(t)
+		gitIn(t, dir, "remote", "set-url", "origin", url)
+		if got := RepoKey(ctx, run, dir); got != "o" {
+			t.Errorf("RepoKey(%s) = %q, want o", url, got)
+		}
+	}
+}
+
 func TestDefaultBranch(t *testing.T) {
 	ctx := context.Background()
 	dir := repo(t)

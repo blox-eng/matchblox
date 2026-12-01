@@ -128,17 +128,24 @@ func RepoKey(ctx context.Context, run gitscan.Runner, dir string) string {
 }
 
 // repoKeyOf is the last two parts of a remote URL's path, without .git:
-// scheme://host/owner/name, user@host:owner/name or a path.
+// scheme://host/owner/name or user@host:owner/name. A local remote, a path
+// or file://, has no owner: its key is the folder's name.
 func repoKeyOf(remote string) string {
-	path := remote
+	path, local := remote, false
 	if u, err := url.Parse(remote); err == nil && u.Scheme != "" && strings.Contains(remote, "://") {
-		path = u.Path
-	} else if _, rest, ok := strings.Cut(remote, ":"); ok && !strings.HasPrefix(remote, "/") {
-		path = rest
+		path, local = u.Path, u.Scheme == "file"
+	} else if colon := strings.Index(remote, ":"); colon >= 0 && !strings.Contains(remote[:colon], "/") {
+		path = remote[colon+1:]
+	} else {
+		local = true
 	}
 	parts := strings.Split(strings.Trim(strings.TrimSuffix(strings.TrimRight(path, "/"), ".git"), "/"), "/")
-	if len(parts) > 2 {
-		parts = parts[len(parts)-2:]
+	keep := 2
+	if local {
+		keep = 1
+	}
+	if len(parts) > keep {
+		parts = parts[len(parts)-keep:]
 	}
 	return strings.Join(parts, "/")
 }
