@@ -138,10 +138,10 @@ func (w *hookWorld) hook(dir, name, body string) {
 // branch then ("" none).
 func (w *hookWorld) approve(dir, branch, head, over string) {
 	w.t.Helper()
-	w.approveOver(dir, branch, head, review.OverHead{URL: w.remote, Ref: "refs/heads/" + branch, SHA: over})
+	w.approveOver(dir, branch, head, review.Target{URL: w.remote, Ref: "refs/heads/" + branch, Over: over})
 }
 
-func (w *hookWorld) approveOver(dir, branch, head string, over review.OverHead) {
+func (w *hookWorld) approveOver(dir, branch, head string, over review.Target) {
 	w.t.Helper()
 	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
@@ -745,24 +745,24 @@ func TestHoldRefusedPushLeavesNoMark(t *testing.T) {
 func TestHoldApprovedRewriteOverWhatItReplaces(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		over func(w *hookWorld, before string) review.OverHead
+		over func(w *hookWorld, before string) review.Target
 		to   string // the remote pushed to
 		goes bool
 	}{
-		{"over the replaced head", func(w *hookWorld, before string) review.OverHead {
-			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat", SHA: before}
+		{"over the replaced head", func(w *hookWorld, before string) review.Target {
+			return review.Target{URL: w.remote, Ref: "refs/heads/feat", Over: before}
 		}, "origin", true},
-		{"over another head", func(w *hookWorld, _ string) review.OverHead {
-			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat", SHA: strings.Repeat("b", 40)}
+		{"over another head", func(w *hookWorld, _ string) review.Target {
+			return review.Target{URL: w.remote, Ref: "refs/heads/feat", Over: strings.Repeat("b", 40)}
 		}, "origin", false},
-		{"over nothing", func(w *hookWorld, _ string) review.OverHead {
-			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat"}
+		{"over nothing", func(w *hookWorld, _ string) review.Target {
+			return review.Target{URL: w.remote, Ref: "refs/heads/feat"}
 		}, "origin", false},
-		{"given for origin, pushed to upstream", func(w *hookWorld, before string) review.OverHead {
-			return review.OverHead{URL: w.remote, Ref: "refs/heads/feat", SHA: before}
+		{"given for origin, pushed to upstream", func(w *hookWorld, before string) review.Target {
+			return review.Target{URL: w.remote, Ref: "refs/heads/feat", Over: before}
 		}, "upstream", false},
-		{"given for origin's main", func(w *hookWorld, before string) review.OverHead {
-			return review.OverHead{URL: w.remote, Ref: "refs/heads/main", SHA: before}
+		{"given for origin's main", func(w *hookWorld, before string) review.Target {
+			return review.Target{URL: w.remote, Ref: "refs/heads/main", Over: before}
 		}, "origin", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -811,16 +811,31 @@ func TestHoldOkOverNothingIsNoRewriteOk(t *testing.T) {
 	}
 }
 
-// The owner's ok of feat's head holds when the agent pushes it to a
-// remote branch of another name.
-func TestHoldOkHoldsUnderAnotherRemoteName(t *testing.T) {
-	w := newHookWorld(t)
-	head := w.commit(w.repo, ".github/workflows/x.yml")
-	w.approve(w.repo, "feat", head, "")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat:topic"); err != nil {
-		t.Fatalf("an approved head waits under another name: %v\n%s", err, out)
-	}
-	if w.remoteHas("topic") != head {
-		t.Fatal("origin does not have topic")
+// Hostile: an ok covers only the branch it was given for. The same head
+// to another branch, to the default branch or as a tag waits.
+func TestHoldOkCoversOnlyItsBranch(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		goes bool
+	}{
+		{"feat", []string{"origin", "feat"}, true},
+		{"feat to main", []string{"origin", "feat:main"}, false},
+		{"feat to topic", []string{"origin", "feat:topic"}, false},
+		{"a tag at its head", []string{"origin", "v1"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHookWorld(t)
+			head := w.commit(w.repo, ".github/workflows/x.yml")
+			w.git(w.env, w.repo, "tag", "v1")
+			w.approve(w.repo, "feat", head, "")
+			out, err := w.try(w.match(), w.repo, append([]string{"push"}, c.args...)...)
+			if c.goes != (err == nil) {
+				t.Fatalf("goes = %v, want %v\n%s", err == nil, c.goes, out)
+			}
+			if !c.goes && !strings.Contains(out, "why: ci · head "+head[:7]) {
+				t.Fatalf("got\n%s\nwant it to wait for ci", out)
+			}
+		})
 	}
 }

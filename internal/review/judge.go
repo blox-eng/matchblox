@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -37,11 +38,8 @@ type JudgeInput struct {
 	Remote    RemoteView
 	Repo      string
 	Store     *Store
-	// OkStores are other reviews whose approvals count too, such as the
-	// local branch's when it goes to a remote branch of another name.
-	OkStores []*Store
-	Stop     string
-	Surfaces map[string][]string
+	Stop      string
+	Surfaces  map[string][]string
 	// Seen are heads judged on their own: SHA is measured from the newest
 	// of them it descends from, as from an approval.
 	Seen []string
@@ -88,23 +86,14 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	if err != nil {
 		return Judgment{}, err
 	}
-	for _, st := range in.OkStores {
-		other, err := st.locked()
-		if err != nil {
-			return Judgment{}, err
-		}
-		for head, a := range other.Approvals {
-			if _, ok := k.Approvals[head]; !ok {
-				if k.Approvals == nil {
-					k.Approvals = map[string]approval{}
-				}
-				k.Approvals[head] = a
-			}
-		}
-	}
 	if in.RemoteSHA != "" && !has(in.RemoteSHA) {
 		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))
 	}
+	// An ok counts only for the remote and ref it was given for.
+	k.Approvals = maps.Clone(k.Approvals)
+	maps.DeleteFunc(k.Approvals, func(_ string, a approval) bool {
+		return a.For.URL != in.Remote.URL || a.For.Ref != in.Ref
+	})
 	marks, passed, last := k.marks(in.Remote.URL, in.Ref, remoteHolds(git, in.Remote, in.Held))
 	rewritesRemote := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha)
 	rewritesLast := last != "" && last != sha && !ancestor(last, sha)
@@ -112,8 +101,7 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	// An ok settles a rewrite only where it was given: the remote, the ref
 	// and the remote head it replaces, which is also the last pass.
 	a, approved := k.Approvals[sha]
-	settles := a.Over.SHA != "" && a.Over == OverHead{URL: in.Remote.URL, Ref: in.Ref, SHA: in.RemoteSHA} &&
-		(!rewritesLast || last == in.RemoteSHA)
+	settles := a.For.Over != "" && a.For.Over == in.RemoteSHA && (!rewritesLast || last == in.RemoteSHA)
 	if approved && (!rewrites || settles) || in.RemoteSHA == sha && passed[sha] {
 		return Judgment{Done: true}, nil
 	}

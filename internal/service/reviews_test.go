@@ -222,7 +222,7 @@ func TestApprovedIsNotListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Approve("3f9a2c1", "desk", review.OverHead{}); err != nil {
+	if err := st.Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())

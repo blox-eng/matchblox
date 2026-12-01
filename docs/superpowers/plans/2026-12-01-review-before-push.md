@@ -317,6 +317,8 @@ Surface: authentication
 
 - 2026-12-01, security review of the scan: the scan runs no network git (a match's repo config can name commands for git to run), and reads with fsmonitor, hooks, external diff, ssh and every transport off. TODO: write in `docs/review.md` that a tag pushed with `--no-verify` is out of the scan's reach. Each remote's default branch and its commit are recorded at launch, before the agent runs, and by the hold from the remote's own answer; the scan always judges the default branch from that record, never from `<remote>/HEAD`.
 
+- 2026-12-01, security review: an ok counts only for the remote and ref it was given for (`refs/heads/<branch>` on its push remote). The checker's "an ok holds when the remote branch has another name" is dropped: it let an ok given on a branch settle a push of the same head to the default branch or as a tag. `git push origin feat:topic` waits after an ok for feat, on purpose.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

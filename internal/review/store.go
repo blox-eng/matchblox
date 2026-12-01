@@ -68,7 +68,7 @@ const maxPasses = 100
 
 type approval struct {
 	From string    `json:"from"`
-	Over OverHead  `json:"over,omitzero"` // the remote head it replaces
+	For  Target    `json:"for"`
 	At   time.Time `json:"at"`
 }
 
@@ -170,29 +170,32 @@ func (s *Store) Sent(head string) error {
 	})
 }
 
-// OverHead is the head a ref had on the remote at URL when the owner
-// gave an ok: SHA "" when it had none.
-type OverHead struct {
-	URL string `json:"url,omitempty"`
-	Ref string `json:"ref,omitempty"`
-	SHA string `json:"sha,omitempty"`
+// Target is the remote ref an ok is given for: the remote's url, the ref
+// and the head the ref had then, Over, "" none. An ok counts for that
+// remote and ref only.
+type Target struct {
+	URL  string `json:"url"`
+	Ref  string `json:"ref"`
+	Over string `json:"over,omitempty"`
 }
 
-// Approve says head is ok to push. from is "desk" or "pocket"; over is the
-// remote head the owner was shown it replaces. Approving the same head
-// over the same remote head again changes nothing.
-func (s *Store) Approve(head, from string, over OverHead) error {
+// Approve says head is ok to push to target. from is "desk" or "pocket".
+// Approving the same head for the same target again changes nothing.
+func (s *Store) Approve(head, from string, target Target) error {
 	if from != "desk" && from != "pocket" {
 		return fmt.Errorf("review: an approval comes from desk or pocket, not %q", from)
 	}
+	if target.URL == "" || target.Ref == "" {
+		return errors.New("review: an approval needs the remote and ref it is for")
+	}
 	return s.update(func(k *kept) (bool, *Entry, error) {
-		if a, ok := k.Approvals[head]; ok && a.Over == over {
+		if a, ok := k.Approvals[head]; ok && a.For == target {
 			return false, nil, nil
 		}
 		if k.Approvals == nil {
 			k.Approvals = map[string]approval{}
 		}
-		k.Approvals[head] = approval{From: from, Over: over, At: time.Now().UTC()}
+		k.Approvals[head] = approval{From: from, For: target, At: time.Now().UTC()}
 		return true, &Entry{Head: head, Kind: "ok"}, nil
 	})
 }
