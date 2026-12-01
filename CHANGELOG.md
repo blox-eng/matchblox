@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Read an agent's change before it pushes.** `D` on the desk shows the
+  change file by file, as on a pull request. A comment on a line goes to
+  the agent, and `y` says the head is ok to push. An agent's push that
+  touches a sensitive path, such as CI, sign-in or secrets, waits for
+  your read. Your own push never waits. A push that went around the wait
+  shows as `pushed without review`.
+
 ## [0.72.0] - 2026-11-30
 
 ### Added

@@ -259,6 +259,9 @@ the head's speckles stand still; its heat colour still shows.
   `stoker rests` in `muted`. `● N need you` counts every wait on every
   host and in every chain, whatever is hidden or filtered; a match the
   owner parked and a card of a host that is not reached are not counted.
+  A review card is the exception: when a review waits, a push went out
+  without review, or the review cannot read, a parked match shows in
+  `NEEDS YOU`, and the count includes it.
   A tap on it shows `NEEDS YOU`, clears the chain and host filters and
   chooses the first wait. The header never shows a notice: a notice shows
   in the strip's row.
