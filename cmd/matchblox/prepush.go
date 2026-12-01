@@ -159,7 +159,10 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, nam
 	if err != nil {
 		return remoteUnseen(remote)
 	}
-	cfg, _ := config.Load(config.Path()) // a broken config: the default gate
+	cfg, err := config.Load(config.Path())
+	if err != nil { // it may hold a stricter gate
+		return "push waits: config.toml does not parse: " + err.Error()
+	}
 	h := hold{
 		run: run, dir: dir, reviews: reviews, remote: remote,
 		repo:     review.RepoKey(ctx, run, dir),

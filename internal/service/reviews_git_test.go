@@ -381,3 +381,41 @@ func TestScanSeesAPushToTheDefaultBranch(t *testing.T) {
 		})
 	}
 }
+
+// Hostile: a config that does not parse is no default gate: each match
+// cannot be read, and says why.
+func TestScanBrokenConfigCannotRead(t *testing.T) {
+	w := newScanWorld(t, "main")
+	cfg := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "matchblox", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("[review\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.commit("notes.txt")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "cannot-read" || !strings.HasPrefix(got[0].Note, "config.toml does not parse: ") {
+		t.Fatalf("Reviews = %+v, want one cannot-read: config.toml does not parse", got)
+	}
+}
+
+// A listed push that the default branch then takes in leaves the list:
+// the scan reads again when origin's default branch moves.
+func TestScanReadsAgainWhenTheDefaultMoves(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.git(w.repo, "remote", "set-head", "origin", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if got := w.scan(); !pushedUnreviewed(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want feat listed", got)
+	}
+	other := filepath.Join(filepath.Dir(w.repo), "other")
+	w.git(filepath.Dir(w.repo), "clone", "-q", w.remote, other)
+	w.git(other, "merge", "-q", "--ff-only", "origin/feat")
+	w.git(other, "push", "-q", "origin", "main")
+	w.git(w.repo, "fetch", "-q", "origin", "main")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none once main has feat", got)
+	}
+}

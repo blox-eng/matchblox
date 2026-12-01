@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
@@ -23,6 +24,9 @@ import (
 // checkout whose git files did not change costs a few stats, no git.
 const reviewsEvery = 5 * time.Second
 
+// reviewPool is how many matches the scan reads at once.
+const reviewPool = 4
+
 // reviewMatchTimeout bounds the git of one match: a slow one gives its own
 // "cannot-read" and leaves the others be.
 var reviewMatchTimeout = 10 * time.Second
@@ -31,6 +35,7 @@ var reviewMatchTimeout = 10 * time.Second
 type reviewScan struct {
 	cfgStamp string
 	cfg      config.Review
+	cfgErr   error                 // the config does not parse: no match is judged
 	seen     map[string]reviewSeen // by session name
 }
 
@@ -70,24 +75,45 @@ func (s *Service) scanReviews(ctx context.Context) {
 	run := s.reviewGit()
 	sc := &s.reviewScan
 	if stamp := fileStamp(config.Path()); stamp != sc.cfgStamp || sc.seen == nil {
-		cfg, _ := config.Load(config.Path()) // a broken config: the default gate, as the hold
-		sc.cfgStamp, sc.cfg = stamp, cfg.Review
+		cfg, err := config.Load(config.Path())
+		sc.cfgStamp, sc.cfg, sc.cfgErr = stamp, cfg.Review, err
 	}
 	s.mu.Lock()
 	sessions := s.cur.Sessions
 	s.mu.Unlock()
-	seen := make(map[string]reviewSeen, len(sessions))
-	var sums []review.Summary
+	type job struct {
+		name, dir string
+		last      reviewSeen
+		next      reviewSeen
+	}
+	var jobs []*job
+	names := map[string]bool{}
 	for _, x := range sessions {
-		if x.Name == "" || x.Cwd == "" {
+		if x.Name == "" || x.Cwd == "" || names[x.Name] {
 			continue
 		}
-		if _, dup := seen[x.Name]; dup {
-			continue
-		}
-		next := s.reviewOf(ctx, run, x.Name, x.Cwd, sc.seen[x.Name])
-		seen[x.Name] = next
-		sums = append(sums, next.sums...)
+		names[x.Name] = true
+		jobs = append(jobs, &job{name: x.Name, dir: x.Cwd, last: sc.seen[x.Name]})
+	}
+	var wg sync.WaitGroup
+	pool := make(chan struct{}, reviewPool)
+	for _, j := range jobs {
+		wg.Add(1)
+		pool <- struct{}{}
+		go func() {
+			defer func() { <-pool; wg.Done() }()
+			j.next = s.reviewOf(ctx, run, j.name, j.dir, j.last)
+		}()
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return // cut short: what each match says is unknown, not cannot-read
+	}
+	seen := make(map[string]reviewSeen, len(jobs))
+	var sums []review.Summary
+	for _, j := range jobs {
+		seen[j.name] = j.next
+		sums = append(sums, j.next.sums...)
 	}
 	sc.seen = seen
 	s.mu.Lock()
@@ -144,6 +170,9 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, dir st
 	}
 	if len(next.remotes) == 0 {
 		return next // no remote: nothing to push to
+	}
+	if err := s.reviewScan.cfgErr; err != nil {
+		return cannot(fmt.Errorf("config.toml does not parse: %w", err))
 	}
 	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + s.reviewScan.cfgStamp
 	if next.stamp == last.stamp {

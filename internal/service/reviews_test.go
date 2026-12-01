@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -253,5 +254,45 @@ func BenchmarkScan50(b *testing.B) {
 	s.scanReviews(ctx)
 	for b.Loop() {
 		s.scanReviews(ctx)
+	}
+}
+
+// The scan reads matches four at a time, not one after another.
+func TestScanReadsMatchesTogether(t *testing.T) {
+	s, g := reviewTest(t, 8)
+	var mu sync.Mutex
+	now, most := 0, 0
+	s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		mu.Lock()
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		return g.run(ctx, dir, args...)
+	}
+	s.scanReviews(t.Context())
+	if most < 2 || most > 4 {
+		t.Fatalf("at most %d matches read at once, want 2 to 4", most)
+	}
+	if got := len(s.State().Reviews); got != 8 {
+		t.Fatalf("%d reviews, want 8", got)
+	}
+}
+
+// Hostile: a scan cut short by its context publishes nothing: what was
+// listed stays listed.
+func TestScanCancelledPublishesNothing(t *testing.T) {
+	s, _ := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	before := s.State().Reviews
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.reviewScan.seen = nil // read again
+	s.scanReviews(ctx)
+	if got := s.State().Reviews; !reflect.DeepEqual(got, before) {
+		t.Fatalf("Reviews = %+v after a cancelled scan, want %+v", got, before)
 	}
 }

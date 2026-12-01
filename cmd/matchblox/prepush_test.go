@@ -914,3 +914,15 @@ func TestHoldMergeHidesNoOwnChange(t *testing.T) {
 		t.Fatalf("the match's ci change went under a merge: %v\n%s", err, out)
 	}
 }
+
+// Hostile: a config that does not parse may hold a stricter gate: the
+// push waits and says why.
+func TestHoldBrokenConfigWaits(t *testing.T) {
+	w := newHookWorld(t)
+	w.write(filepath.Join(w.home, ".config", "matchblox"), "config.toml", "[review\ngate = \"careful\"\n")
+	w.commit(w.repo, "docs/a.md")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "push waits: config.toml does not parse: ") {
+		t.Fatalf("a push went under a broken config: %v\n%s", err, out)
+	}
+}
