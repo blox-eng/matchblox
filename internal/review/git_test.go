@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/blox-eng/matchblox/internal/gitscan"
 )
 
 // run is git in dir, as Load and its kin run it, without the GIT_ variables
@@ -229,5 +231,50 @@ func TestDefaultBranch(t *testing.T) {
 	gitIn(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
 	if got := DefaultBranch(ctx, run, dir); got != "trunk" {
 		t.Fatalf("origin/HEAD at trunk: %q, want trunk", got)
+	}
+}
+
+// A diff over MaxDiff is not read whole: the files come by their names and
+// counts, each TooLarge, and the gate still sees every path.
+func TestLoadBoundsTheDiff(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.go", "package a\n\nvar x = 1\n")
+	write(t, dir, "b.go", "package a\n")
+	gitIn(t, dir, "add", ".")
+	gitIn(t, dir, "commit", "-q", "-m", "two")
+	defer func(n int) { MaxDiff = n }(MaxDiff)
+	MaxDiff = 10
+	for _, runner := range []struct {
+		name string
+		run  func(context.Context, string, ...string) ([]byte, error)
+	}{
+		{"long output", run},
+		{"stopped runner", func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+			if slices.Contains(args, "--histogram") {
+				return nil, gitscan.ErrTooLarge
+			}
+			return run(ctx, dir, args...)
+		}},
+	} {
+		r, err := Load(context.Background(), runner.run, dir, "main")
+		if err != nil {
+			t.Fatalf("%s: %v", runner.name, err)
+		}
+		got := map[string]File{}
+		for _, f := range r.Files {
+			if !f.TooLarge || len(f.Hunks) != 0 {
+				t.Errorf("%s: %s whole: %+v", runner.name, f.New, f)
+			}
+			got[f.New+"|"+f.Status] = f
+		}
+		if f, ok := got["a.go|modified"]; !ok || f.Added != 2 || f.Removed != 0 {
+			t.Errorf("%s: a.go %+v of %v", runner.name, f, got)
+		}
+		if f, ok := got["b.go|added"]; !ok || f.Added != 1 || f.Old != "" {
+			t.Errorf("%s: b.go %+v of %v", runner.name, f, got)
+		}
+		if len(r.Files) != 2 || len(r.Commits) != 1 || r.Head == "" {
+			t.Errorf("%s: %+v", runner.name, r)
+		}
 	}
 }

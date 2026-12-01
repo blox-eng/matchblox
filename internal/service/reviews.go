@@ -573,7 +573,7 @@ func scanGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GIT_CONFIG_NOSYSTEM=")
 	}), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
-	return cmd.Output()
+	return gitscan.OutputMax(cmd, review.MaxDiff)
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -749,13 +749,17 @@ func phoneFor(to proto.ReviewFor) proto.ReviewFor {
 	return to
 }
 
-// reviewReadMaxLines and reviewReadMaxBytes bound what a review: read
-// sends: a file over the lines, and every file after the bytes, goes as
-// TooLarge, without its hunks.
+// reviewReadMaxLines bounds a file a review: read sends whole; a longer
+// one goes as TooLarge, without its hunks. reviewReadMaxBody bounds the
+// read's JSON, well under the 16 MiB line of the phone's stream.
 const (
 	reviewReadMaxLines = 4000
-	reviewReadMaxBytes = 2 << 20
+	reviewReadMaxBody  = 4 << 20
 )
+
+// reviewTooLarge is the read's note when some file went without its hunks
+// or some file or commit is not listed.
+const reviewTooLarge = "the change is too large to send whole · open files one by one"
 
 // reviewBase is the commit a review of x diffs against: the branch x
 // started from, else the host's default branch. note says when that
@@ -783,25 +787,92 @@ func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(.
 		return proto.Result{Err: "No changes to review: git cannot read " + x.Name + "."}
 	}
 	r.Session, r.Note = x.Name, note
-	size := 0
-	for i := range r.Files {
-		f := &r.Files[i]
-		lines := 0
-		for _, h := range f.Hunks {
-			lines += len(h.Lines)
-			for _, l := range h.Lines {
-				size += len(l.Text)
-			}
-		}
-		if lines > reviewReadMaxLines || size > reviewReadMaxBytes {
-			f.Hunks, f.TooLarge = nil, true
-		}
-	}
-	raw, err := json.Marshal(proto.ReviewRead{Dir: dir, Against: against, Review: r})
+	raw, err := fitReviewRead(proto.ReviewRead{Dir: dir, Against: against, Review: r}, reviewReadMaxBody)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	return proto.Result{Body: raw}
+}
+
+// fitReviewRead is read as JSON of max bytes at most. Files go whole in
+// their order until the next would pass max; the rest go by their counts,
+// TooLarge. Files and commits that do not fit even so are left out. Any of
+// it puts reviewTooLarge in the note.
+func fitReviewRead(read proto.ReviewRead, max int) ([]byte, error) {
+	files, commits := read.Review.Files, read.Review.Commits
+	cut := false
+	lean := make([]review.File, len(files))
+	for i, f := range files {
+		lean[i] = f
+		if len(f.Hunks) > 0 {
+			lean[i].Hunks, lean[i].TooLarge = nil, true
+		}
+	}
+	read.Review.Note = strings.Join(slices.DeleteFunc([]string{read.Review.Note, reviewTooLarge}, func(s string) bool { return s == "" }), " · ")
+	read.Review.Files, read.Review.Commits = []review.File{}, []review.Commit{}
+	envelope, err := json.Marshal(read)
+	if err != nil {
+		return nil, err
+	}
+	used := len(envelope)
+	sizeOf := func(v any) (int, error) {
+		b, err := json.Marshal(v)
+		return len(b) + 1, err // and its comma
+	}
+	for _, c := range commits {
+		n, err := sizeOf(c)
+		if err != nil {
+			return nil, err
+		}
+		if used+n > max/8 {
+			cut = true
+			break
+		}
+		read.Review.Commits = append(read.Review.Commits, c)
+		used += n
+	}
+	leanSize := make([]int, 0, len(lean))
+	for _, f := range lean {
+		n, err := sizeOf(f)
+		if err != nil {
+			return nil, err
+		}
+		if used+n > max {
+			cut = true
+			break
+		}
+		leanSize = append(leanSize, n)
+		used += n
+	}
+	read.Review.Files = lean[:len(leanSize)]
+	whole := true
+	for i := range read.Review.Files {
+		f := files[i]
+		if !whole || len(f.Hunks) == 0 {
+			continue
+		}
+		lines := 0
+		for _, h := range f.Hunks {
+			lines += len(h.Lines)
+		}
+		n, err := sizeOf(f)
+		if err != nil {
+			return nil, err
+		}
+		if lines > reviewReadMaxLines {
+			continue
+		}
+		if used-leanSize[i]+n > max {
+			whole = false
+			continue
+		}
+		read.Review.Files[i] = f
+		used += n - leanSize[i]
+	}
+	if whole && !cut && !slices.ContainsFunc(read.Review.Files, func(f review.File) bool { return f.TooLarge }) {
+		read.Review.Note = strings.TrimSuffix(strings.TrimSuffix(read.Review.Note, reviewTooLarge), " · ")
+	}
+	return json.Marshal(read)
 }
 
 // reviewSend pastes the comments kept unsent at head to x's agent, as the

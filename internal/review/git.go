@@ -2,9 +2,12 @@ package review
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -75,10 +78,13 @@ func Load(ctx context.Context, run gitscan.Runner, dir, base string) (Review, er
 func LoadAt(ctx context.Context, run gitscan.Runner, dir, base, head string) (Review, error) {
 	r := Review{Base: base}
 	diff, err := run(ctx, dir, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--histogram", "-M", "--end-of-options", base+"..."+head)
-	if err != nil {
-		return r, err
+	switch {
+	case errors.Is(err, gitscan.ErrTooLarge) || err == nil && len(diff) > MaxDiff:
+		r.Files, err = listFiles(ctx, run, dir, base+"..."+head)
+	case err == nil:
+		r.Files, err = Parse(diff)
 	}
-	if r.Files, err = Parse(diff); err != nil {
+	if err != nil {
 		return r, err
 	}
 	log, err := run(ctx, dir, "log", "--reverse", "--format=%h%x00%s", "--end-of-options", base+".."+head)
@@ -96,6 +102,57 @@ func LoadAt(ctx context.Context, run gitscan.Runner, dir, base, head string) (Re
 	}
 	r.Head = strings.TrimSpace(string(sha))
 	return r, nil
+}
+
+// MaxDiff is the most git diff a review reads whole. A larger change lists
+// its files by their names and counts, each TooLarge.
+var MaxDiff = 32 << 20
+
+// listFiles is the change in span by its files' names, statuses and
+// counts, without hunks.
+func listFiles(ctx context.Context, run gitscan.Runner, dir, span string) ([]File, error) {
+	diff := []string{"-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "-z"}
+	names, err := run(ctx, dir, append(diff, "--name-status", "--end-of-options", span)...)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := run(ctx, dir, append(diff, "--numstat", "--end-of-options", span)...)
+	if err != nil {
+		return nil, err
+	}
+	var files []File
+	f := strings.Split(strings.TrimSuffix(string(names), "\x00"), "\x00")
+	for i := 0; i+1 < len(f); i += 2 {
+		file := File{Old: f[i+1], New: f[i+1], Status: "modified", TooLarge: true}
+		switch f[i][0] {
+		case 'A':
+			file.Old, file.Status = "", "added"
+		case 'D':
+			file.New, file.Status = "", "deleted"
+		case 'R', 'C':
+			if i+2 >= len(f) {
+				return nil, fmt.Errorf("git diff --name-status ends in %q", f[i])
+			}
+			file.New, file.Status = f[i+2], map[byte]string{'R': "renamed", 'C': "copied"}[f[i][0]]
+			i++
+		}
+		files = append(files, file)
+	}
+	c := strings.Split(strings.TrimSuffix(string(counts), "\x00"), "\x00")
+	for n, i := 0, 0; n < len(files) && i < len(c); n, i = n+1, i+1 {
+		added, rest, _ := strings.Cut(c[i], "\t")
+		removed, path, _ := strings.Cut(rest, "\t")
+		if path == "" {
+			i += 2 // a rename: its two names follow
+		}
+		if added == "-" {
+			files[n].Binary, files[n].TooLarge = true, false
+			continue
+		}
+		files[n].Added, _ = strconv.Atoi(added)
+		files[n].Removed, _ = strconv.Atoi(removed)
+	}
+	return files, nil
 }
 
 // RemoteHead is the commit origin last had of branch: refs/remotes/origin/<branch>,
