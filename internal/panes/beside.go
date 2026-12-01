@@ -1,7 +1,10 @@
 package panes
 
 import (
+	"cmp"
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/blox-eng/matchblox/internal/keycmd"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -40,6 +43,40 @@ func ShellFlipArgv(table string, writeDesk bool) []string {
 func BesideKeysArgv() []string {
 	guard := "#{&&:" + atHome + ",#{" + sample.BesideOption + "}}"
 	return onHome("bind-key", "-n", BesideKey, "if-shell", "-F", guard, "run-shell -C '"+flipBeside+"'", "send-keys "+BesideKey)
+}
+
+// CloseBeforeOption keeps the command prefix x had before matchblox bound
+// it, so a second console start does not take matchblox's own binding as
+// the builder's.
+const CloseBeforeOption = "@matchblox_close_before"
+
+const closeKeyDefault = `confirm-before -p "kill-pane #P? (y/n)" kill-pane`
+
+var closeKeyLine = regexp.MustCompile(`-T\s+prefix\s+x\s+(.+)$`)
+
+// CloseKeyBefore is the command prefix x runs outside the console's
+// window: the binding of `tmux list-keys -T prefix x` (keys), or kept
+// (CloseBeforeOption) where that binding is matchblox's own, or tmux's.
+func CloseKeyBefore(keys, kept string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(keys), "\n")
+	if strings.Contains(line, hexKeys(keycmd.ClosePrefix)) {
+		return cmp.Or(kept, closeKeyDefault)
+	}
+	if m := closeKeyLine.FindStringSubmatch(line); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	return closeKeyDefault
+}
+
+// CloseKeyArgv binds prefix x. In a window that names its console it hands
+// the console the id of the pane with the keys, and tmux closes nothing:
+// the console knows which panes are its own. Elsewhere it runs before.
+func CloseKeyArgv(before string) []string {
+	guard := "#{&&:" + atHome + ",#{" + sample.ConsoleOption + "}}"
+	hand := "run-shell -C 'send-keys -t " + handTarget + " -H " + hexKeys(keycmd.ClosePrefix) +
+		" ; send-keys -t " + handTarget + " -l #{pane_id} ; send-keys -t " + handTarget + " -H 1b 5c'"
+	return onHome("set-option", "-g", CloseBeforeOption, before,
+		";", "bind-key", "-T", "prefix", "x", "if-shell", "-F", guard, hand, before)
 }
 
 // endBeside, in a window whose console pane was #{hook_pane}, forgets the

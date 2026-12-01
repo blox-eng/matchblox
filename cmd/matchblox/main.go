@@ -339,7 +339,7 @@ func run(args []string) error {
 			binds = append(binds, panes.HomeKeyArgv(), panes.FlipKeysArgv(), panes.JumpKeysArgv())
 		}
 		if os.Getenv(panes.HomeEnv) == "1" {
-			binds = append(binds, homeBinds(os.Getenv("TMUX_PANE"))...)
+			binds = append(binds, homeBinds(os.Getenv("TMUX_PANE"), closeKeyBefore())...)
 		}
 		for _, argv := range binds {
 			_ = exec.Command(argv[0], argv[1:]...).Run() //nolint:gosec // argv built by panes and remote, never a shell string
@@ -522,13 +522,21 @@ func parseCommand(args []string) (cmd, host string, rest []string, err error) {
 
 // homeBinds are the tmux settings of a console in its home session. The
 // console's mark and size take its own pane, from the environment, only
-// when it is a tmux pane id.
-func homeBinds(pane string) [][]string {
+// when it is a tmux pane id. closeBefore is what prefix x runs outside the
+// console's window (panes.CloseKeyBefore).
+func homeBinds(pane, closeBefore string) [][]string {
 	var binds [][]string
 	if remote.PaneID(pane) {
 		binds = append(binds, panes.HomeMarkArgv(pane), panes.SizeArgv(pane))
 	}
-	return append(binds, panes.CommandKeysArgv(), panes.MarkKeyArgv(), panes.BeltKeyArgv(), panes.TapKeysArgv(), panes.ViewerHookArgv(), panes.BesideKeysArgv(), panes.BesideHookArgv(), remote.ViewHookArgv())
+	return append(binds, panes.CommandKeysArgv(), panes.MarkKeyArgv(), panes.BeltKeyArgv(), panes.TapKeysArgv(), panes.ViewerHookArgv(), panes.BesideKeysArgv(), panes.CloseKeyArgv(closeBefore), panes.BesideHookArgv(), remote.ViewHookArgv())
+}
+
+// closeKeyBefore reads what prefix x runs now, for panes.CloseKeyBefore.
+func closeKeyBefore() string {
+	keys, _ := exec.Command("tmux", "list-keys", "-T", "prefix", "x").Output()
+	kept, _ := exec.Command("tmux", "show-option", "-gqv", panes.CloseBeforeOption).Output()
+	return panes.CloseKeyBefore(string(keys), strings.TrimSpace(string(kept)))
 }
 
 // goHome replaces this process with `tmux new-session -A -s matchblox

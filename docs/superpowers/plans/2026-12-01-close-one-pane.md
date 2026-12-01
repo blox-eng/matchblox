@@ -64,6 +64,10 @@ Next: builder:build
 
 - Load `builder:review` with this plan, the spec and the test command. Also use the running product: open a chain view of 4 and press `prefix x` in each kind of pane.
 
+## Changes during build
+
+- Task 2: `CloseKeyBefore(keys, kept)` also reads `@matchblox_close_before`, and `CloseKeyArgv` writes it. Reason: a second console start reads matchblox's own binding from `list-keys`, and the builder's binding was lost. A pure test, `TestCloseKeyBeforeReadsTheBinding` (`internal/panes/close_test.go`), runs on every OS; the real-tmux tests build on Linux only. `homeBinds` takes `closeBefore`, read once by `closeKeyBefore` in `main.go`.
+
 ## Lens findings
 
 - Scope: the APC hand-off and the `atConsole` guard exist (`BeltKeyArgv`, `TapKeysArgv`). Reused; no new mechanism. 9 files, no new module.

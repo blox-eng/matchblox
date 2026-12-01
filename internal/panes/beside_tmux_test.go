@@ -169,6 +169,50 @@ func TestAMarkReachesTheConsoleFromTheAgentPane(t *testing.T) {
 	}
 }
 
+// installClose binds prefix x as the console's start does.
+func (e besideEnv) installClose() {
+	keys := e.tmux("list-keys", "-T", "prefix", "x")
+	kept := e.tmux("show-option", "-gqv", CloseBeforeOption)
+	e.tmux(CloseKeyArgv(CloseKeyBefore(keys, kept))[1:]...)
+}
+
+func TestCloseKeyActsOnlyInTheConsolesWindow(t *testing.T) {
+	e := newBesideEnv(t)
+	e.installClose()
+	e.tmux("select-pane", "-t", e.a)
+	e.press(t, "\x02x") // the server runs with no config: its prefix is C-b
+	waitFor(t, func() bool {
+		b, _ := os.ReadFile(e.cOut)
+		return strings.Contains(string(b), "matchblox;close="+e.a)
+	})
+	if !slices.Contains(e.panes(), e.a) {
+		t.Fatalf("tmux closed the agent pane itself: %q", e.panes())
+	}
+	if b, _ := os.ReadFile(e.aOut); len(b) != 0 {
+		t.Fatalf("the agent pane read %q", b)
+	}
+
+	other := e.tmux("new-session", "-d", "-s", "kindle-web", "-P", "-F", "#{pane_id}", "sleep", "600")
+	e.tmux("switch-client", "-t", "=kindle-web")
+	waitFor(t, func() bool { return e.tmux("list-clients", "-F", "#{client_session}") == "kindle-web" })
+	e.press(t, "\x02x")
+	time.Sleep(200 * time.Millisecond)
+	e.press(t, "y")
+	waitFor(t, func() bool { return !slices.Contains(e.panes(), other) })
+}
+
+func TestCloseKeyKeepsTheBindingBefore(t *testing.T) {
+	e := newBesideEnv(t)
+	e.tmux("bind-key", "-T", "prefix", "x", "set-option", "-g", "@closed-before", "yes")
+	e.installClose()
+	e.installClose() // a second console start
+	e.tmux("new-session", "-d", "-s", "kindle-web", "sleep", "600")
+	e.tmux("switch-client", "-t", "=kindle-web")
+	waitFor(t, func() bool { return e.tmux("list-clients", "-F", "#{client_session}") == "kindle-web" })
+	e.press(t, "\x02x")
+	waitFor(t, func() bool { return e.tmux("show-option", "-gqv", "@closed-before") == "yes" })
+}
+
 // consoleEnds respawns the console pane with a command that ends once the
 // returned stop is called, and adds a chain pane under the agent's.
 func (e besideEnv) consoleEnds(t *testing.T) (chain string, stop func()) {
