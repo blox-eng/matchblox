@@ -135,5 +135,6 @@ func hunkOf(frag *gitdiff.TextFragment) Hunk {
 		}
 		h.Lines = append(h.Lines, line)
 	}
+	Mark(&h)
 	return h
 }

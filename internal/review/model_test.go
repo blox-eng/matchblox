@@ -74,8 +74,8 @@ func TestParseKeepsGitsFacts(t *testing.T) {
 		f := parseFixture(t, "rename.diff")
 		want := []Line{
 			{Kind: "ctx", Old: 1, New: 1, Text: "package main"},
-			{Kind: "del", Old: 2, Text: "var a = 1"},
-			{Kind: "add", New: 2, Text: "var a = 2"},
+			{Kind: "del", Old: 2, Text: "var a = 1", Marks: []Span{{From: 8, To: 9}}},
+			{Kind: "add", New: 2, Text: "var a = 2", Marks: []Span{{From: 8, To: 9}}},
 			{Kind: "ctx", Old: 3, New: 3, Text: "var b = 3"},
 		}
 		if !reflect.DeepEqual(f.Hunks[0].Lines, want) {

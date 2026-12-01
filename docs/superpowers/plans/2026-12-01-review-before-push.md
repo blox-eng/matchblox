@@ -67,7 +67,7 @@ No git call in this file.
 ### Task 2: the changed words are marked
 
 **Files:** `internal/review/words.go`, `internal/review/words_test.go`
-**Test first:** `TestMarksChangedWords`: removed `	if err != nil { return nil, err }`, added `	if err != nil {` → the removed line has one span covering exactly `return nil, err` (no space before it, no `}` after it); the added line has none. `TestNoMarksWhenLinesDiffer`: removed `x := 1`, added `log.Printf("skip")` → no marks. `TestMarksPairInOrder`: 2 removed then 3 added → pairs 1–1 and 2–2; the third added line has no marks.
+**Test first:** `TestMarksChangedWords`: removed `	if err != nil { return nil, err }`, added `	if err != nil {` → the removed line has one span covering exactly `return nil, err }` (no space before it); the added line has none. `TestNoMarksWhenLinesDiffer`: removed `x := 1`, added `log.Printf("skip")` → no marks. `TestMarksPairInOrder`: 2 removed then 3 added → pairs 1–1 and 2–2; the third added line has no marks.
 **Run:** `go test ./internal/review -run TestMarks -count=1` — before: fails; after: passes.
 **Do:** `Mark(h *Hunk)`. Pair each run of removed lines with the run of added lines after it, in order. Tokens: identifiers and numbers, single punctuation, runs of space. Edit script over tokens. Count shared tokens without space tokens; when they are under 40% of the longer line's non-space tokens, mark nothing. A span covers changed tokens joined across single spaces, trimmed of space at both ends. `Parse` calls `Mark` for each hunk.
 **Done when:** the three tests pass.
@@ -310,6 +310,8 @@ Surface: authentication
 ## Changes during build
 
 - 2026-12-01: the plan was written against a stale checkout (v0.59). On main (v0.72) the native desk and its `D` review exist, and the service records start branches. Slice A now extends `internal/app/reviewdiff.go` and `reviewpane.go` (Tasks 3, 9, 10, 11 rewritten), moves `reviewBase` into `internal/review`, and records the hook's base from `recordStartBranch`. Scope and done-when lines are unchanged. Approved by the owner, 2026-12-01.
+
+- 2026-12-01, Task 2: `TestMarksChangedWords` asked for a span without the trailing `}`, which the token rules cannot give (the added line has no `}`). The expectation now covers `return nil, err }`. The spec leaves the method to the builder.
 
 ## Cold read
 
