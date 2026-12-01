@@ -2,6 +2,7 @@ package service
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -88,5 +89,42 @@ func TestKeepsOtherGitConfigEnv(t *testing.T) {
 		if !slices.Contains(args, want) {
 			t.Fatalf("argv %q lacks %q", args, want)
 		}
+	}
+}
+
+// A gap in the service's pairs (no GIT_CONFIG_KEY_0) would hand git an
+// empty key, and every git of the match would fail.
+func TestGitConfigGapIsDropped(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "2")
+	t.Setenv("GIT_CONFIG_KEY_0", "")
+	os.Unsetenv("GIT_CONFIG_KEY_0")
+	t.Setenv("GIT_CONFIG_VALUE_0", "")
+	os.Unsetenv("GIT_CONFIG_VALUE_0")
+	t.Setenv("GIT_CONFIG_KEY_1", "user.name")
+	t.Setenv("GIT_CONFIG_VALUE_1", "pat")
+	s, args, _ := holdLaunch(t)
+	for _, want := range []string{
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=user.name",
+		"GIT_CONFIG_VALUE_0=pat",
+		"GIT_CONFIG_KEY_1=core.hooksPath",
+		"GIT_CONFIG_VALUE_1=" + filepath.Join(filepath.Dir(s.StatePath), "hooks"),
+	} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("argv %q lacks %q", args, want)
+		}
+	}
+	home := t.TempDir()
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+	for _, a := range args {
+		if strings.HasPrefix(a, "GIT_CONFIG_") {
+			env = append(env, a)
+		}
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "config", "user.name")
+	cmd.Dir, cmd.Env = home, env
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "pat" {
+		t.Fatalf("git in the match: %v\n%s", err, out)
 	}
 }

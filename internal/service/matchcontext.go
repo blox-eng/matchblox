@@ -325,21 +325,29 @@ func earlierRefresh(text string) bool {
 }
 
 // holdEnv makes a match's git run the hooks of hooksRoot, so its push
-// waits for the review when the gate says so. A GIT_CONFIG_COUNT of the
-// service's env is kept: ours goes at the next index. No forwarders, no
-// env: a hooks folder without them would skip the repository's own hooks.
+// waits for the review when the gate says so. The whole GIT_CONFIG pairs
+// of the service's env are kept, numbered from 0: git refuses a missing
+// key. Ours goes last. No forwarders, no env: a hooks folder without them
+// would skip the repository's own hooks.
 func (s *Service) holdEnv(bundle string) []string {
 	if s.Exe == "" || review.WriteHooks(s.hooksRoot(), s.Exe) != nil {
 		return nil
 	}
-	n, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
-	if err != nil || n < 0 {
-		n = 0
+	count, err := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	if err != nil || count < 0 {
+		count = 0
 	}
 	var env []string
-	for i := range n {
-		k := strconv.Itoa(i)
-		env = append(env, "GIT_CONFIG_KEY_"+k+"="+os.Getenv("GIT_CONFIG_KEY_"+k), "GIT_CONFIG_VALUE_"+k+"="+os.Getenv("GIT_CONFIG_VALUE_"+k))
+	n := 0
+	for i := range count {
+		key := os.Getenv("GIT_CONFIG_KEY_" + strconv.Itoa(i))
+		value, ok := os.LookupEnv("GIT_CONFIG_VALUE_" + strconv.Itoa(i))
+		if key == "" || !ok {
+			continue
+		}
+		k := strconv.Itoa(n)
+		env = append(env, "GIT_CONFIG_KEY_"+k+"="+key, "GIT_CONFIG_VALUE_"+k+"="+value)
+		n++
 	}
 	k := strconv.Itoa(n)
 	return append(env,
