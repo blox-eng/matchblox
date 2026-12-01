@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -101,15 +102,23 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 		}
 		return []byte(m.branch + "\n"), nil
 	case "remote":
+		if last == "-v" {
+			return []byte("origin\tgit@example.com:acme/app.git (fetch)\norigin\tgit@example.com:acme/app.git (push)\n"), nil
+		}
 		return []byte("git@example.com:acme/app.git\n"), nil
+	case "reflog", "ls-remote":
+		return nil, nil
 	case "merge-base":
 		return []byte(m.mergeBase + "\n"), nil
 	case "rev-list":
+		if slices.Contains(args, "--branches") { // the commits the match made
+			return []byte(m.head + "\n" + m.remote + "\n"), nil
+		}
 		return []byte("0\n"), nil
 	case "cat-file":
 		return nil, nil
 	case "for-each-ref":
-		refs := "0b1c2d3 refs/remotes/origin/HEAD refs/remotes/origin/main\n0b1c2d3 refs/remotes/origin/main \n"
+		refs := m.head + " refs/heads/" + m.branch + " \n0b1c2d3 refs/remotes/origin/HEAD refs/remotes/origin/main\n0b1c2d3 refs/remotes/origin/main \n"
 		if m.remote != "" {
 			refs += m.remote + " refs/remotes/origin/" + m.branch + " \n"
 		}

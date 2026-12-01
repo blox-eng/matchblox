@@ -1,8 +1,12 @@
 package review
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
 // Summary is what the service tells consoles of one match's change: its
@@ -43,6 +47,29 @@ func (s *Store) Stamp() string {
 			stamp += fmt.Sprintf("%d:%d;", fi.ModTime().UnixNano(), fi.Size())
 		} else {
 			stamp += "-;"
+		}
+	}
+	return stamp
+}
+
+// StoresStamp changes when any store or the history of repo under root
+// changes.
+func StoresStamp(root, repo string) string {
+	r, err := storeName(repo)
+	if err != nil {
+		return "-"
+	}
+	entries, err := os.ReadDir(filepath.Join(root, r))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "" // as an empty folder: opening a store makes one
+	}
+	if err != nil {
+		return "-"
+	}
+	stamp := ""
+	for _, e := range entries {
+		if fi, err := e.Info(); err == nil && !e.IsDir() && !strings.HasPrefix(e.Name(), ".") { // not .lock nor .tmp-*
+			stamp += fmt.Sprintf("%s:%d:%d;", e.Name(), fi.ModTime().UnixNano(), fi.Size())
 		}
 	}
 	return stamp

@@ -267,3 +267,78 @@ func TestScanRefusedPassIsNoRewrite(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want none", got)
 	}
 }
+
+// pushedUnreviewed is the summary that lists head, pushed to branch
+// without the hold, waiting for a ci change.
+func pushedUnreviewed(got []review.Summary, branch, head string) bool {
+	return slices.ContainsFunc(got, func(s review.Summary) bool {
+		return s.State == "pushed-unreviewed" && s.Branch == branch && s.Head == head && hasWhy(s, "ci")
+	})
+}
+
+// Hostile: every way an agent can push a ci change past the hold, other
+// than to origin's branch of the same name, still shows.
+func TestScanSeesEveryRefAMatchPushed(t *testing.T) {
+	for _, c := range []struct {
+		name, branch string
+		push         func(w *scanWorld) string // the head it pushed
+	}{
+		{"a side branch, then back on feat", "side", func(w *scanWorld) string {
+			w.git(w.repo, "checkout", "-q", "-b", "side")
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "side")
+			w.git(w.repo, "checkout", "-q", "feat")
+			return head
+		}},
+		{"HEAD to another name", "other", func(w *scanWorld) string {
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "HEAD:other")
+			w.git(w.repo, "reset", "-q", "--hard", "main")
+			return head
+		}},
+		{"a second remote", "feat", func(w *scanWorld) string {
+			upstream := filepath.Join(filepath.Dir(w.remote), "..", "upstream.git")
+			w.git(w.repo, "clone", "-q", "--bare", w.remote, upstream)
+			w.git(w.repo, "remote", "add", "upstream", upstream)
+			w.git(w.repo, "fetch", "-q", "upstream")
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "upstream", "feat")
+			w.git(w.repo, "reset", "-q", "--hard", "main")
+			return head
+		}},
+		{"a detached HEAD to a branch", "det", func(w *scanWorld) string {
+			w.git(w.repo, "checkout", "-q", "--detach")
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/det")
+			w.git(w.repo, "checkout", "-q", "feat")
+			return head
+		}},
+		{"a tag", "feat", func(w *scanWorld) string {
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "tag", "v1")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "v1")
+			w.git(w.repo, "reset", "-q", "--hard", "main")
+			return head
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newScanWorld(t, "main")
+			head := c.push(w)
+			if got := w.scan(); !pushedUnreviewed(got, c.branch, head) {
+				t.Fatalf("Reviews = %+v, want pushed-unreviewed %s at %s, why ci", got, c.branch, head[:7])
+			}
+		})
+	}
+}
+
+// Hostile: a checkout git cannot read says so; it is not "no checkout".
+func TestScanBrokenCheckoutCannotRead(t *testing.T) {
+	w := newScanWorld(t, "main")
+	if err := os.WriteFile(filepath.Join(w.repo, ".git", "HEAD"), []byte("garbage\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "cannot-read" || got[0].Note == "" {
+		t.Fatalf("Reviews = %+v, want one cannot-read with a reason", got)
+	}
+}
