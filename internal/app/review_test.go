@@ -1110,3 +1110,75 @@ func TestReviewShowsUntrackedFile(t *testing.T) {
 		})
 	}
 }
+
+// A renamed file with edits is one file, old → new, with its hunks.
+func TestReviewShowsARename(t *testing.T) {
+	repo := reviewRepo(t)
+	reviewGitIn(t, repo, "mv", "notes.txt", "list.txt")
+	reviewWrite(t, repo, "list.txt", "one\ntwo\nthree\nfour\n")
+	reviewGitIn(t, repo, "commit", "-q", "-am", "rename")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := d.frame(t)
+	if text := frameText(f); !strings.Contains(text, "3 files +9 −1") {
+		t.Fatalf("the rename is not one file:\n%s", text)
+	}
+	f = frameKey(t, f, "]", "]")
+	if text := frameText(f); !strings.Contains(text, "notes.txt → list.txt") || !strings.Contains(text, "four") {
+		t.Fatalf("the rename does not show old → new and its hunk:\n%s", text)
+	}
+}
+
+func TestReviewQuotedPath(t *testing.T) {
+	repo := reviewRepo(t)
+	reviewWrite(t, repo, "café.go", "package a\n")
+	reviewGitIn(t, repo, "add", ".")
+	reviewGitIn(t, repo, "commit", "-q", "-m", "café")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := frameKey(t, d.frame(t), "]", "]")
+	if text := frameText(f); !strings.Contains(text, "café.go") || strings.Contains(text, `caf\303\251`) {
+		t.Fatalf("café.go is not shown by its name:\n%s", text)
+	}
+}
+
+// The changed words of a line reach the pane, on the visible text: a tab
+// draws as four spaces, so the mark moves with it.
+func TestReviewMarksChangedWords(t *testing.T) {
+	repo := t.TempDir()
+	reviewGitIn(t, repo, "init", "-q", "-b", "main")
+	reviewWrite(t, repo, "e.go", "package a\n\nfunc E() error {\n\tif err != nil { return nil, err }\n}\n")
+	reviewGitIn(t, repo, "add", ".")
+	reviewGitIn(t, repo, "commit", "-q", "-m", "base")
+	reviewGitIn(t, repo, "checkout", "-q", "-b", "ux-pass")
+	reviewWrite(t, repo, "e.go", "package a\n\nfunc E() error {\n\tif err != nil {\n}\n")
+	reviewGitIn(t, repo, "commit", "-q", "-am", "work")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := d.frame(t)
+	var removed, added *reviewLine
+	for i, l := range f.rev.diff.files[0].lines {
+		switch l.kind {
+		case '-':
+			removed = &f.rev.diff.files[0].lines[i]
+		case '+':
+			added = &f.rev.diff.files[0].lines[i]
+		}
+	}
+	if removed == nil || added == nil {
+		t.Fatalf("no changed pair in %+v", f.rev.diff.files[0].lines)
+	}
+	var words []string
+	for _, s := range removed.marks {
+		words = append(words, removed.text[s.From:s.To])
+	}
+	if !slices.Equal(words, []string{"return nil, err }"}) {
+		t.Fatalf("removed line %q marks %q, want [return nil, err }]", removed.text, words)
+	}
+	if len(added.marks) != 0 {
+		t.Fatalf("added line marks %v, want none", added.marks)
+	}
+}

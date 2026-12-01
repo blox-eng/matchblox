@@ -483,7 +483,7 @@ func (m frameModel) reviewDiffRows(w, h int, name string) []string {
 		if f.untrack {
 			fresh = m.st.muted.Render(" new")
 		}
-		rows = append(rows, " "+m.st.text.Bold(true).Render(reviewVisible(f.path))+fresh+"  "+m.st.accent.Render("+"+strconv.Itoa(f.add))+" "+m.st.neg.Render("−"+strconv.Itoa(f.del))+pos)
+		rows = append(rows, " "+m.st.text.Bold(true).Render(reviewVisible(f.name()))+fresh+"  "+m.st.accent.Render("+"+strconv.Itoa(f.add))+" "+m.st.neg.Render("−"+strconv.Itoa(f.del))+pos)
 	}
 	room := max(h-len(rows)-1, 1)
 	var body []string
@@ -511,7 +511,7 @@ func (m frameModel) reviewNotes() []string {
 		out = append(out, reviewVisible(r.diff.note))
 	}
 	if f := r.file(); f != nil && f.cut && !r.filesView && f.loaded && len(f.lines) > 1 {
-		out = append(out, "showing the first "+strconv.Itoa(reviewMaxLines)+" lines of "+reviewClip(reviewVisible(f.path), 60))
+		out = append(out, "showing the first "+strconv.Itoa(reviewMaxLines)+" lines of "+reviewClip(reviewVisible(f.name()), 60))
 	}
 	return out
 }
@@ -533,7 +533,7 @@ func (m frameModel) reviewFileList(w, room int) []string {
 		if f.untrack {
 			counts = "new " + counts
 		}
-		path := ansi.Truncate(reviewVisible(f.path), max(w-len(counts)-6, 4), "…")
+		path := ansi.Truncate(reviewVisible(f.name()), max(w-len(counts)-6, 4), "…")
 		line := " " + mark + " " + path
 		line = line + strings.Repeat(" ", max(w-lipgloss.Width(line)-len(counts)-2, 1)) + counts + " "
 		out = append(out, style.Render(fit(line, w)))

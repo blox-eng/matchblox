@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/review"
 )
 
 // A file of the diff over reviewMaxLines lines or reviewMaxBytes bytes is
@@ -98,6 +98,7 @@ type reviewLine struct {
 	kind     byte
 	text     string
 	old, new int
+	marks    []review.Span // the changed words, in text
 }
 
 // commentable: a line of source, where c opens a comment.
@@ -108,6 +109,7 @@ func (l reviewLine) commentable() bool { return l.kind == '+' || l.kind == '-' |
 // reviewMaxLines lines are kept.
 type reviewFile struct {
 	path     string
+	old      string // the name before a rename or a copy
 	add, del int
 	binary   bool
 	loaded   bool
@@ -116,12 +118,22 @@ type reviewFile struct {
 	lines    []reviewLine
 }
 
+// name is the file as the review names it: old → new for a rename.
+func (f reviewFile) name() string {
+	if f.old != "" && f.old != f.path {
+		return f.old + " → " + f.path
+	}
+	return f.path
+}
+
 // reviewDiff is the session's diff against a base. mergeBase is the commit
-// the files were diffed with. big: the files list, and each opens on its
-// own.
+// the files were diffed with, head the session's commit, dirty its count of
+// uncommitted files. big: the files list, and each opens on its own.
 type reviewDiff struct {
 	against, note string
 	mergeBase     string
+	head          string
+	dirty         int
 	files         []reviewFile
 	big           bool
 }
@@ -147,14 +159,6 @@ type reviewFileLoaded struct {
 	why  string
 }
 
-var branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/+@-]*$`)
-
-// validBranch: a name that is safe as part of a ref we ask git about. It
-// comes from a service, maybe a peer's.
-func validBranch(name string) bool {
-	return len(name) <= 200 && branchName.MatchString(name) && !strings.Contains(name, "..") && !strings.Contains(name, "@{") && !strings.HasSuffix(name, ".lock")
-}
-
 // reviewHostLabel is how a sentence names the host git ran on.
 func reviewHostLabel(host string) string {
 	if host != "" {
@@ -166,45 +170,10 @@ func reviewHostLabel(host string) string {
 	return "this machine"
 }
 
-// reviewBase finds the commit to diff against. recorded is the branch the
-// session started from, "" when none is known: then the host's default
-// branch (origin/HEAD, else main, else master). A recorded branch that is
-// gone locally falls back to origin/<it>, else the default branch; gone says
-// so. against names the base for the head.
-func reviewBase(git func(args ...string) (string, error), recorded string) (against, sha string, gone bool) {
-	commit := func(ref string) string {
-		out, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(out)
-	}
-	if recorded != "" && validBranch(recorded) {
-		if sha := commit("refs/heads/" + recorded); sha != "" {
-			return recorded, sha, false
-		}
-		gone = true
-		if sha := commit("refs/remotes/origin/" + recorded); sha != "" {
-			return "origin/" + recorded, sha, true
-		}
-	}
-	if out, err := git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
-		ref := strings.TrimSpace(out)
-		if rest, ok := strings.CutPrefix(ref, "refs/remotes/"); ok && validBranch(rest) {
-			if sha := commit(ref); sha != "" {
-				return rest, sha, gone
-			}
-		}
-	}
-	for _, name := range []string{"main", "master"} {
-		if sha := commit("refs/heads/" + name); sha != "" {
-			return name, sha, gone
-		}
-	}
-	return "", "", gone
-}
+var diffFlags = []string{"--no-color", "--no-ext-diff", "--no-textconv"}
 
-var diffFlags = []string{"--no-color", "--no-renames", "--no-ext-diff", "--no-textconv"}
+// trackedFlags diff the tracked files: a renamed file is one file.
+var trackedFlags = append(slices.Clone(diffFlags), "-M")
 
 // loadReview reads the diff of the session: its sentence when there is
 // none to review, and the whole diff unless it is too large.
@@ -217,7 +186,7 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	if out, err := git("rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(out) != "true" {
 		return noGit
 	}
-	against, sha, gone := reviewBase(git, spec.base)
+	against, sha, gone := review.Base(git, spec.base)
 	if sha == "" {
 		return reviewLoaded{why: "No changes to review: " + spec.name + " has no base branch to compare with (main, master or origin/HEAD)."}
 	}
@@ -228,7 +197,13 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	if out, err := git("merge-base", sha, "HEAD"); err == nil && strings.TrimSpace(out) != "" {
 		d.mergeBase = strings.TrimSpace(out)
 	}
-	out, err := git(append([]string{"diff", "--numstat", "-z"}, append(slices.Clone(diffFlags), "--end-of-options", d.mergeBase)...)...)
+	if out, err := git("rev-parse", "HEAD"); err == nil {
+		d.head = strings.TrimSpace(out)
+	}
+	if out, err := git("status", "--porcelain=v1", "-z", "--no-renames"); err == nil {
+		d.dirty = strings.Count(out, "\x00")
+	}
+	out, err := git(append([]string{"diff", "--numstat", "-z"}, append(slices.Clone(trackedFlags), "--end-of-options", d.mergeBase)...)...)
 	if err != nil {
 		return reviewLoaded{why: "review did not open: git did not answer."}
 	}
@@ -252,22 +227,22 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	if d.big {
 		return done()
 	}
-	full, err := git(append([]string{"diff", "-U3"}, append(slices.Clone(diffFlags), "--end-of-options", d.mergeBase)...)...)
+	full, err := git(append([]string{"diff", "-U3"}, append(slices.Clone(trackedFlags), "--end-of-options", d.mergeBase)...)...)
 	if err != nil {
 		d.big = true // too large, or unreadable as a whole: each file opens on its own
 		return done()
 	}
-	sections := splitSections(full)
-	if len(sections) != len(d.files) {
+	parsed, err := review.Parse([]byte(full))
+	if err != nil || len(parsed) != len(d.files) {
 		d.big = true
 		return done()
 	}
-	for i, s := range sections {
-		if len(s) > reviewMaxBytes || strings.Count(s, "\n") > reviewMaxLines {
+	for i, p := range parsed {
+		var size int
+		d.files[i], size = reviewFileOf(p)
+		if size > reviewMaxBytes || len(d.files[i].lines) > reviewMaxLines {
 			d.big = true
 		}
-		d.files[i].lines, d.files[i].binary = parseSection(s)
-		d.files[i].loaded = true
 	}
 	if d.big {
 		for i := range d.files {
@@ -316,12 +291,13 @@ func reviewUntracked(spec reviewSpec) (files []reviewFile, note string) {
 		case err != nil:
 			f.lines = []reviewLine{{kind: 'm', text: "git did not answer for this file"}}
 		default:
-			f.lines, f.binary = parseSection(text)
-			for _, l := range f.lines {
-				if l.kind == '+' {
-					f.add++
-				}
+			parsed, err := review.Parse([]byte(text))
+			if err != nil || len(parsed) != 1 {
+				f.lines = []reviewLine{{kind: 'm', text: "git did not answer for this file"}}
+				break
 			}
+			model, _ := reviewFileOf(parsed[0])
+			f.lines, f.binary, f.add = model.lines, model.binary, model.add
 			if len(f.lines) > reviewMaxLines {
 				f.lines, f.cut = f.lines[:reviewMaxLines], true
 			}
@@ -336,7 +312,11 @@ func reviewUntracked(spec reviewSpec) (files []reviewFile, note string) {
 
 // loadReviewFile reads one file of a large diff.
 func loadReviewFile(spec reviewSpec, mergeBase string, at int, f reviewFile) reviewFileLoaded {
-	out, err := reviewGit(spec.host, spec.dir, append([]string{"diff", "-U3"}, append(slices.Clone(diffFlags), "--end-of-options", mergeBase, "--", ":(literal)"+f.path)...)...)
+	paths := []string{":(literal)" + f.path}
+	if f.old != "" && f.old != f.path {
+		paths = append(paths, ":(literal)"+f.old)
+	}
+	out, err := reviewGit(spec.host, spec.dir, append([]string{"diff", "-U3"}, append(slices.Clone(trackedFlags), append([]string{"--end-of-options", mergeBase, "--"}, paths...)...)...)...)
 	switch {
 	case errors.Is(err, errReviewBig):
 		f.lines, f.loaded, f.cut = []reviewLine{{kind: 'm', text: "this file's diff is too large to show"}}, true, true
@@ -344,24 +324,37 @@ func loadReviewFile(spec reviewSpec, mergeBase string, at int, f reviewFile) rev
 	case err != nil:
 		return reviewFileLoaded{at: at, file: f, why: "git did not answer for that file"}
 	}
-	f.lines, f.binary = parseSection(out)
-	f.loaded = true
+	parsed, err := review.Parse([]byte(out))
+	if err != nil || len(parsed) != 1 {
+		return reviewFileLoaded{at: at, file: f, why: "git did not answer for that file"}
+	}
+	model, _ := reviewFileOf(parsed[0])
+	f.lines, f.binary, f.loaded = model.lines, model.binary, true
 	if len(f.lines) > reviewMaxLines {
 		f.lines, f.cut = f.lines[:reviewMaxLines], true
 	}
 	return reviewFileLoaded{at: at, file: f}
 }
 
-// parseNumstat reads `git diff --numstat -z --no-renames`: add TAB del TAB
-// path NUL. A binary file counts "-".
+// parseNumstat reads `git diff --numstat -z -M`: add TAB del TAB path NUL,
+// or for a rename add TAB del TAB NUL old NUL new NUL. A binary file counts
+// "-".
 func parseNumstat(out string) []reviewFile {
 	var files []reviewFile
-	for rec := range strings.SplitSeq(out, "\x00") {
-		parts := strings.SplitN(rec, "\t", 3)
-		if len(parts) != 3 || parts[2] == "" {
+	recs := strings.Split(out, "\x00")
+	for i := 0; i < len(recs); i++ {
+		parts := strings.SplitN(recs[i], "\t", 3)
+		if len(parts) != 3 {
 			continue
 		}
 		f := reviewFile{path: parts[2]}
+		if f.path == "" && i+2 < len(recs) {
+			f.old, f.path = recs[i+1], recs[i+2]
+			i += 2
+		}
+		if f.path == "" {
+			continue
+		}
 		if parts[0] == "-" || parts[1] == "-" {
 			f.binary = true
 		} else {
@@ -373,73 +366,55 @@ func parseNumstat(out string) []reviewFile {
 	return files
 }
 
-// splitSections cuts a diff at each `diff --git` head.
-func splitSections(diff string) []string {
-	var out []string
-	start := -1
-	for i := 0; i < len(diff); {
-		if strings.HasPrefix(diff[i:], "diff --git ") && (i == 0 || diff[i-1] == '\n') {
-			if start >= 0 {
-				out = append(out, diff[start:i])
+// reviewFileOf is a file of the model as the review draws it, loaded, and
+// the bytes of its lines. The lines are visible text.
+func reviewFileOf(m review.File) (f reviewFile, size int) {
+	f = reviewFile{path: m.New, add: m.Added, del: m.Removed, binary: m.Binary, loaded: true}
+	if f.path == "" {
+		f.path = m.Old
+	}
+	if m.Status == "renamed" || m.Status == "copied" {
+		f.old = m.Old
+	}
+	if m.Binary {
+		f.lines = append(f.lines, reviewLine{kind: 'm', text: "binary file"})
+	}
+	kinds := map[string]byte{"add": '+', "del": '-', "ctx": ' '}
+	for _, h := range m.Hunks {
+		f.lines = append(f.lines, reviewLine{kind: '@', text: reviewVisible(hunkHeadText(h))})
+		for _, l := range h.Lines {
+			text, marks := reviewVisibleMarks(l.Text, l.Marks)
+			f.lines = append(f.lines, reviewLine{kind: kinds[l.Kind], text: text, old: l.Old, new: l.New, marks: marks})
+			size += len(l.Text) + 1
+			if l.NoEOL {
+				f.lines = append(f.lines, reviewLine{kind: 'm', text: `\ No newline at end of file`})
 			}
-			start = i
 		}
-		nl := strings.IndexByte(diff[i:], '\n')
-		if nl < 0 {
-			break
-		}
-		i += nl + 1
 	}
-	if start >= 0 {
-		out = append(out, diff[start:])
+	if len(f.lines) == 0 {
+		f.lines = []reviewLine{{kind: 'm', text: "no lines changed (a mode change or an empty file)"}}
 	}
-	return out
+	return f, size
 }
 
-var hunkHead = regexp.MustCompile(`^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
-
-// parseSection reads one file's diff. The lines are visible text.
-func parseSection(section string) (lines []reviewLine, binary bool) {
-	var old, nw int
-	inHunk := false
-	for l := range strings.SplitSeq(strings.TrimSuffix(section, "\n"), "\n") {
-		if m := hunkHead.FindStringSubmatch(l); m != nil {
-			old, _ = strconv.Atoi(m[1])
-			nw, _ = strconv.Atoi(m[2])
-			inHunk = true
-			lines = append(lines, reviewLine{kind: '@', text: reviewVisible(l)})
-			continue
+// hunkHeadText is the @@ line git printed for h.
+func hunkHeadText(h review.Hunk) string {
+	var olds, news int
+	for _, l := range h.Lines {
+		if l.Kind != "add" {
+			olds++
 		}
-		if !inHunk {
-			if strings.HasPrefix(l, "Binary files ") || strings.HasPrefix(l, "GIT binary patch") {
-				binary = true
-				lines = append(lines, reviewLine{kind: 'm', text: "binary file"})
-			}
-			continue
-		}
-		switch {
-		case strings.HasPrefix(l, "+"):
-			lines = append(lines, reviewLine{kind: '+', text: reviewVisible(l[1:]), new: nw})
-			nw++
-		case strings.HasPrefix(l, "-"):
-			lines = append(lines, reviewLine{kind: '-', text: reviewVisible(l[1:]), old: old})
-			old++
-		case strings.HasPrefix(l, " "):
-			lines = append(lines, reviewLine{kind: ' ', text: reviewVisible(l[1:]), old: old, new: nw})
-			old++
-			nw++
-		case l == "":
-			lines = append(lines, reviewLine{kind: ' ', old: old, new: nw})
-			old++
-			nw++
-		default:
-			lines = append(lines, reviewLine{kind: 'm', text: reviewVisible(l)})
+		if l.Kind != "del" {
+			news++
 		}
 	}
-	if len(lines) == 0 {
-		lines = []reviewLine{{kind: 'm', text: "no lines changed (a mode change or an empty file)"}}
+	span := func(start, n int) string {
+		if n == 1 {
+			return strconv.Itoa(start)
+		}
+		return strconv.Itoa(start) + "," + strconv.Itoa(n)
 	}
-	return lines, binary
+	return strings.TrimSpace("@@ -" + span(h.OldStart, olds) + " +" + span(h.NewStart, news) + " @@ " + h.Func)
 }
 
 // reviewVisible is s with every byte a terminal could read as control
@@ -447,9 +422,22 @@ func parseSection(section string) (lines []reviewLine, binary bool) {
 // a C1 character or an invisible one is <U+XXXX>, a byte that is no UTF-8
 // is <XX>. Nothing is dropped: the reader sees what the file holds.
 func reviewVisible(s string) string {
+	text, _ := reviewVisibleMarks(s, nil)
+	return text
+}
+
+// reviewVisibleMarks is reviewVisible(s), and marks, byte ranges of s, moved
+// to the same characters of the visible text.
+func reviewVisibleMarks(s string, marks []review.Span) (string, []review.Span) {
 	var b strings.Builder
+	var at []int // at[i] is where byte i of s starts in the visible text
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
+		if marks != nil {
+			for range n {
+				at = append(at, b.Len())
+			}
+		}
 		switch {
 		case r == utf8.RuneError && n == 1:
 			fmt.Fprintf(&b, "<%02X>", s[i])
@@ -467,7 +455,17 @@ func reviewVisible(s string) string {
 		}
 		i += n
 	}
-	return b.String()
+	if marks == nil {
+		return b.String(), nil
+	}
+	at = append(at, b.Len())
+	moved := make([]review.Span, 0, len(marks))
+	for _, m := range marks {
+		if 0 <= m.From && m.From < m.To && m.To <= len(s) {
+			moved = append(moved, review.Span{From: at[m.From], To: at[m.To]})
+		}
+	}
+	return b.String(), moved
 }
 
 // reviewComment is a comment on a line of source. removed: the line is one
