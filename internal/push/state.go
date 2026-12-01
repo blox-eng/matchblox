@@ -86,6 +86,9 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	var cands []cand
 	for _, s := range doc.Sessions {
 		if s.SessionID == "" {
+			if s.Name != "" && reviewed[s.Name] {
+				cs.Need++ // counted by its name, as on the desk; with no number it cannot lead
+			}
 			continue
 		}
 		c := cand{s: s}
@@ -104,11 +107,11 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		if parked[s.SessionID] {
 			c.state = "parked"
 		}
+		if s.Name != "" && reviewed[s.Name] {
+			c.state, c.since = "review", time.Time{} // the need wins over the burn, as on the desk
+		}
 		if c.state == "burns" {
 			cs.Burn++
-		}
-		if s.Name != "" && reviewed[s.Name] {
-			c.state, c.since = "review", time.Time{}
 		}
 		cands = append(cands, c)
 	}

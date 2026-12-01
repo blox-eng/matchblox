@@ -527,7 +527,10 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 		return
 	}
 	cs := Build(doc, s.hostFP, s.n, now)
-	if !numbered(cs) {
+	noReviews := doc
+	noReviews.Reviews = nil
+	older := Build(noReviews, s.hostFP, s.n, now) // for an app that reads no reviews
+	if !numbered(cs) || !numbered(older) {
 		return // a number that could not be written down: Status says so
 	}
 	prio, due := s.due(cs, now)
@@ -543,12 +546,16 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 	channels := map[string]bool{}
 	for _, r := range follow {
 		tok, ch := r.Island.StartToken, r.Island.Channel
+		st := older
+		if slices.Contains(r.Reads, "review") {
+			st = cs
+		}
 		if !s.needStart(tok, now) {
 			startedAll = false
 		} else {
-			b := liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "start", State: cs,
+			b := liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "start", State: st,
 				AttributesType: "IslandAttributes", Attributes: &islandAttributes{Host: cs.Host},
-				Channel: ch, Alert: &startAlert{Title: "matchblox", Body: "matchblox"}, StaleDate: staleDate(cs, now)}}
+				Channel: ch, Alert: &startAlert{Title: "matchblox", Body: "matchblox"}, StaleDate: staleDate(st, now)}}
 			pl, _ := json.Marshal(b)
 			err := s.send(r, Event{Target: tok, Kind: "start", PushType: "liveactivity", Priority: 10, Payload: pl})
 			var re *RelayError
@@ -570,7 +577,7 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 			continue
 		}
 		channels[ch] = true
-		pl, _ := json.Marshal(liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "update", State: cs, StaleDate: staleDate(cs, now)}})
+		pl, _ := json.Marshal(liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "update", State: st, StaleDate: staleDate(st, now)}})
 		// A refused update counts as gone, as before the retry: Status says it,
 		// and the next change tries the channel again.
 		if err := s.send(r, Event{Target: ch, Kind: "channel", PushType: "liveactivity", Priority: prio, Payload: pl}); err != nil && passing(err) {

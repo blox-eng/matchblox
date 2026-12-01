@@ -163,3 +163,48 @@ func TestProposalIsNoBuzz(t *testing.T) {
 		}
 	}
 }
+
+// The island counts reviews only for a phone that reads them: an older
+// app's Live Activity shows no review it cannot open.
+func TestLiveActivityCountsReviewsForReadersOnly(t *testing.T) {
+	r := &fakeRelay{}
+	reader, _ := phone(t, "new", false, true)
+	reader.Reads = []string{"review"}
+	older, _ := phone(t, "old", false, true)
+	s := newSender(t, r, &clock{t: t0}, reader, older)
+	s.handle(reviewDoc("aaa", "waits"))
+	need := map[string]int{}
+	for _, ev := range ofKind(r.take(), "start") {
+		var b liveBody
+		if err := json.Unmarshal(ev.Payload, &b); err != nil {
+			t.Fatal(err)
+		}
+		need[ev.Target] = b.APS.State.Need
+	}
+	if len(need) != 2 || need["start-new"] != 1 || need["start-old"] != 0 {
+		t.Fatalf("need by start token %v, want start-new 1, start-old 0", need)
+	}
+}
+
+// A session with no id still counts its review, by its name, as the desk
+// counts it.
+func TestAReviewOfASessionWithNoIDCounts(t *testing.T) {
+	n := openNumbers(t, t.TempDir())
+	d := reviewDoc("aaa", "waits")
+	d.Sessions[0].SessionID = ""
+	if got := Build(d, fp, n, t0); got.Need != 1 {
+		t.Fatalf("need %d %+v, want 1", got.Need, got.Needs)
+	}
+}
+
+// A busy session whose review needs the owner counts once: in the need,
+// not in the burn, as on the desk.
+func TestABurningReviewCountsOnce(t *testing.T) {
+	n := openNumbers(t, t.TempDir())
+	d := reviewDoc("aaa", "waits")
+	d.Sessions[0].Busy = true
+	got := Build(d, fp, n, t0)
+	if got.Need != 1 || got.Burn != 0 {
+		t.Fatalf("need %d burn %d, want 1 and 0", got.Need, got.Burn)
+	}
+}
