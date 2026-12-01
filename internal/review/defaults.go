@@ -12,10 +12,10 @@ import (
 	"github.com/blox-eng/matchblox/internal/filelock"
 )
 
-// RemoteDefault is a remote's default branch and its commit as someone
-// other than the agent saw them: the service at launch, before the agent
-// runs, or the hold, from the remote's own answer. The scan measures the
-// default branch from it, never from tracking refs the agent can move.
+// RemoteDefault is a remote's default branch and its commit as the
+// service saw them at a match's first launch, before the agent ran. The
+// scan measures the default branch from it, never from tracking refs the
+// agent can move.
 type RemoteDefault struct {
 	Branch string    `json:"branch"`
 	SHA    string    `json:"sha"`
@@ -26,7 +26,9 @@ type RemoteDefault struct {
 // store's name, so no branch's store is called this.
 const defaultsFile = "remotes%.json"
 
-// RecordDefaults keeps each remote's default, by url, for repo under root.
+// RecordDefaults keeps each remote's default, by url, for repo under root,
+// for a remote that has no record yet: a record is never overwritten, as a
+// later launch reads a checkout the agent may have moved.
 func RecordDefaults(root, repo string, d map[string]RemoteDefault) error {
 	if len(d) == 0 {
 		return nil
@@ -45,7 +47,7 @@ func RecordDefaults(root, repo string, d map[string]RemoteDefault) error {
 		return err
 	}
 	for url, rd := range d {
-		if url == "" || rd.Branch == "" || rd.SHA == "" {
+		if _, ok := kept[url]; ok || url == "" || rd.Branch == "" || rd.SHA == "" {
 			continue
 		}
 		rd.At = time.Now().UTC()

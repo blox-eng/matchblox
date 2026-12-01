@@ -839,3 +839,34 @@ func TestHoldOkCoversOnlyItsBranch(t *testing.T) {
 		})
 	}
 }
+
+// Hostile: the hold never moves the remote's recorded default, which the
+// scan trusts: a push through it leaves the record as it was.
+func TestHoldLeavesTheRecordedDefault(t *testing.T) {
+	w := newHookWorld(t)
+	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
+		cmd.Env = w.env
+		return cmd.Output()
+	}
+	repo := review.RepoKey(context.Background(), run, w.repo)
+	start := w.remoteHas("main")
+	if err := review.RecordDefaults(w.reviews, repo, map[string]review.RemoteDefault{w.remote: {Branch: "main", SHA: start}}); err != nil {
+		t.Fatal(err)
+	}
+	w.git(w.env, w.repo, "checkout", "-q", "main")
+	w.commit(w.repo, "other.txt")
+	w.git(w.env, w.repo, "push", "-q", "origin", "main")
+	w.git(w.env, w.repo, "checkout", "-q", "feat")
+	w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change waits: %v\n%s", err, out)
+	}
+	got, err := review.Defaults(w.reviews, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got[w.remote].SHA != start {
+		t.Fatalf("the hold moved the recorded default to %s, want %s", got[w.remote].SHA[:7], start[:7])
+	}
+}
