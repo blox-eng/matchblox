@@ -1,0 +1,150 @@
+package service
+
+import (
+	"context"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
+)
+
+// scanWorld is one match's checkout on branch feat with a bare origin, in
+// a home of its own, and the service that scans it.
+type scanWorld struct {
+	t            *testing.T
+	repo, remote string
+	s            *Service
+}
+
+func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
+	t.Helper()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gitconfig := "[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n"
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte(gitconfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "GIT_") {
+			t.Setenv(k, "")
+			os.Unsetenv(k) //nolint:errcheck // t.Setenv restores it
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	w := &scanWorld{t: t, repo: filepath.Join(root, "repo"), remote: filepath.Join(root, "origin", "remote.git")}
+	w.git(root, "init", "-q", "--bare", "-b", defaultBranch, w.remote)
+	w.git(root, "init", "-q", "-b", defaultBranch, w.repo)
+	w.commit("README.md")
+	w.git(w.repo, "remote", "add", "origin", w.remote)
+	w.git(w.repo, "push", "-q", "origin", defaultBranch)
+	w.git(w.repo, "checkout", "-q", "-b", "feat")
+	w.s = New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
+	w.s.StatePath = filepath.Join(root, "state", "state.json")
+	w.s.mu.Lock()
+	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo}}
+	w.s.mu.Unlock()
+	return w
+}
+
+func (w *scanWorld) git(dir string, args ...string) string {
+	w.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		w.t.Fatalf("git %q: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// commit adds name, with new text, and commits it.
+func (w *scanWorld) commit(name string) string {
+	w.t.Helper()
+	p := filepath.Join(w.repo, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(name+" "+time.Now().String()+"\n"), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+	w.git(w.repo, "add", "-A")
+	w.git(w.repo, "commit", "-q", "-m", "change "+name)
+	return w.git(w.repo, "rev-parse", "HEAD")
+}
+
+func (w *scanWorld) store(branch string) *review.Store {
+	w.t.Helper()
+	st, err := review.Open(w.s.reviewsRoot(), review.RepoKey(context.Background(), gitscan.Git, w.repo), branch)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return st
+}
+
+func (w *scanWorld) scan() []review.Summary {
+	w.t.Helper()
+	w.s.scanReviews(w.t.Context())
+	return w.s.State().Reviews
+}
+
+func hasWhy(s review.Summary, label string) bool {
+	return slices.ContainsFunc(s.Why, func(r review.Reason) bool { return r.Label == label })
+}
+
+// Hostile: the scan decides as the hold does. A history it cannot read
+// waits at careful.
+func TestScanUnreadableHistoryWaits(t *testing.T) {
+	w := newScanWorld(t, "main")
+	cfg := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "matchblox", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("[review]\ngate = \"careful\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	history := filepath.Join(w.s.reviewsRoot(), url.PathEscape(review.RepoKey(context.Background(), gitscan.Git, w.repo)), "history.jsonl")
+	if err := os.MkdirAll(filepath.Dir(history), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(history, []byte(`{"files":["notes.txt"]}`+"\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(history, 0o600) })
+	w.commit("notes.txt")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "waits" || !hasWhy(got[0], "the review cannot read its history") {
+		t.Fatalf("Reviews = %+v, want one that waits, why the review cannot read its history", got)
+	}
+}
+
+// Hostile: a new branch counts only the commits the remote has on no
+// branch, as the hold counts them.
+func TestScanCountsCommitsAsTheHold(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.git(w.repo, "checkout", "-q", "-b", "other")
+	w.commit("one.txt")
+	w.commit("two.txt")
+	w.git(w.repo, "push", "-q", "origin", "other")
+	w.git(w.repo, "checkout", "-q", "-B", "feat", "other")
+	w.commit(".github/workflows/x.yml")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "waits" || got[0].Commits != 1 {
+		t.Fatalf("Reviews = %+v, want one that waits with 1 commit", got)
+	}
+}

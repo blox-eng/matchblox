@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -20,6 +21,7 @@ import (
 // fakeMatch is one match's checkout as a scripted git answers it.
 type fakeMatch struct {
 	head, branch, remote, mergeBase string // remote "": origin has no such branch
+	gitDir                          string // a real folder: the scan stats its files
 }
 
 // scriptedGit answers the scan's git calls for checkouts by folder and counts
@@ -37,7 +39,29 @@ func newScriptedGit() *scriptedGit {
 func (g *scriptedGit) set(dir string, change func(*fakeMatch)) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	change(g.matches[dir])
+	m := g.matches[dir]
+	change(m)
+	// as git does: a moved head or remote head writes the HEAD log
+	f, err := os.OpenFile(filepath.Join(m.gitDir, "logs", "HEAD"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, _ = f.WriteString(m.head + " " + m.remote + "\n")
+		_ = f.Close()
+	}
+}
+
+// fakeGitDir is a git folder whose HEAD names branch.
+func fakeGitDir(tb testing.TB, branch string) string {
+	tb.Helper()
+	dir := tb.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o700); err != nil {
+		tb.Fatal(err)
+	}
+	for name, text := range map[string]string{"HEAD": "ref: refs/heads/" + branch + "\n", "logs/HEAD": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	return dir
 }
 
 func (g *scriptedGit) count(cmd string) int {
@@ -61,6 +85,8 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 	switch args[0] {
 	case "rev-parse":
 		switch last {
+		case "--git-common-dir":
+			return []byte(m.gitDir + "\n" + m.gitDir + "\n"), nil
 		case "HEAD^{commit}", m.head + "^{commit}":
 			return []byte(m.head + "\n"), nil
 		case "refs/remotes/origin/" + m.branch + "^{commit}":
@@ -80,6 +106,14 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 		return []byte(m.mergeBase + "\n"), nil
 	case "rev-list":
 		return []byte("0\n"), nil
+	case "cat-file":
+		return nil, nil
+	case "for-each-ref":
+		refs := "0b1c2d3 refs/remotes/origin/HEAD refs/remotes/origin/main\n0b1c2d3 refs/remotes/origin/main \n"
+		if m.remote != "" {
+			refs += m.remote + " refs/remotes/origin/" + m.branch + " \n"
+		}
+		return []byte(refs), nil
 	case "diff":
 		return []byte(fakeDiff), nil
 	case "log":
@@ -118,7 +152,7 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 	var sessions []sample.Session
 	for i := range n {
 		dir := fmt.Sprintf("/work/m%d", i)
-		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3"}
+		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
 		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
 	}
 	s.mu.Lock()

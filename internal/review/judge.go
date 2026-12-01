@@ -1,0 +1,192 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/blox-eng/matchblox/internal/gitscan"
+)
+
+// ErrUnseen means the clone lacks the remote's default branch, which the
+// judgment is measured from: fetch it.
+var ErrUnseen = errors.New("review: the remote's default branch is not in this clone")
+
+// maxWalk is how far back Judge looks for an approved or passed ancestor.
+const maxWalk = 5000
+
+// RemoteView is what a remote has: the branch its HEAD names and the commit
+// of each branch. The hold asks the remote; the scan reads the clone's
+// remote-tracking refs.
+type RemoteView struct {
+	Name, URL     string            // URL keys the store's passes
+	DefaultBranch string            // "" when unknown
+	Heads         map[string]string // commit by branch name
+}
+
+func (v RemoteView) DefaultSHA() string { return v.Heads[v.DefaultBranch] }
+
+// JudgeInput is one head to judge for one ref of one remote.
+type JudgeInput struct {
+	SHA       string // the commit that goes, or went, to Ref
+	Branch    string // the review it is read in
+	Ref       string // refs/heads/<name> or refs/tags/<name> on the remote
+	RemoteSHA string // what the remote has at Ref, "" none
+	Remote    RemoteView
+	Repo      string
+	Store     *Store
+	Stop      string
+	Surfaces  map[string][]string
+	// Seen are heads judged on their own: SHA is measured from the newest
+	// of them it descends from, as from an approval.
+	Seen []string
+	// Fetch brings the remote's default branch into the clone; nil when
+	// the judge may not use the network.
+	Fetch func(ctx context.Context) error
+}
+
+// Judgment is the gate's answer for one head. Done: an approval or a pass
+// covers it, so nothing was measured.
+type Judgment struct {
+	Review  Review
+	Verdict Verdict
+	Done    bool
+}
+
+// Judge measures in.SHA from its newest approved or passed ancestor, else
+// from where it leaves the remote's default branch, and decides if it
+// waits. The pre-push hold and the service's scan both decide with it.
+func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (Judgment, error) {
+	git := func(args ...string) (string, error) {
+		out, err := run(ctx, dir, args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	has := func(sha string) bool {
+		_, err := git("cat-file", "-e", "--end-of-options", sha+"^{commit}")
+		return err == nil
+	}
+	ancestor := func(a, b string) bool { // a commit the clone lacks is not
+		_, err := git("merge-base", "--is-ancestor", "--end-of-options", a, b)
+		return err == nil
+	}
+	sha, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", in.SHA+"^{commit}")
+	if err != nil {
+		return Judgment{}, errors.New("it sends no commit")
+	}
+	k, err := in.Store.locked()
+	if err != nil {
+		return Judgment{}, err
+	}
+	marks, last := k.marks(in.Remote.URL)
+	if marks[sha] {
+		return Judgment{Done: true}, nil
+	}
+	if in.RemoteSHA != "" && !has(in.RemoteSHA) {
+		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))
+	}
+	defaultSHA := in.Remote.DefaultSHA()
+	if defaultSHA != "" && in.Fetch != nil && !has(defaultSHA) {
+		_ = in.Fetch(ctx) // a failed fetch shows as the commit still missing
+	}
+	for _, s := range in.Seen {
+		marks[s] = true
+	}
+	base := ""
+	if len(marks) > 0 {
+		args := []string{"rev-list", "--topo-order", "--max-count=" + fmt.Sprint(maxWalk), "--ignore-missing", sha}
+		if defaultSHA != "" {
+			args = append(args, "--not", defaultSHA)
+		}
+		out, err := git(args...)
+		if err != nil {
+			return Judgment{}, err
+		}
+		for c := range strings.SplitSeq(out, "\n") {
+			if marks[c] {
+				base = c
+				break
+			}
+		}
+	}
+	if base == "" {
+		switch {
+		case defaultSHA == "":
+			return Judgment{}, fmt.Errorf("%s has no default branch to measure it from", in.Remote.Name)
+		case !has(defaultSHA):
+			return Judgment{}, ErrUnseen
+		}
+		if base, err = git("merge-base", "--end-of-options", sha, defaultSHA); err != nil {
+			return Judgment{}, fmt.Errorf("it shares no history with %s's %s", in.Remote.Name, in.Remote.DefaultBranch)
+		}
+	}
+	r, err := LoadAt(ctx, run, dir, base, sha)
+	if err != nil {
+		return Judgment{}, err
+	}
+	if r.Commits, err = newCommits(git, sha, base, in.Remote, in.Ref); err != nil {
+		return Judgment{}, err
+	}
+	r.Repo, r.Branch = in.Repo, in.Branch
+	history, herr := in.Store.ReadHistory()
+	f := Facts{
+		NoHistory: herr != nil,
+		ToDefault: in.Remote.DefaultBranch == "" || in.Ref == "refs/heads/"+in.Remote.DefaultBranch,
+		Rewrites: in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha) ||
+			last != "" && !ancestor(last, sha),
+	}
+	for _, e := range history[max(0, len(history)-recentReviews):] {
+		for _, p := range e.Files {
+			if !slices.Contains(f.Commented, p) {
+				f.Commented = append(f.Commented, p)
+			}
+		}
+	}
+	return Judgment{Review: r, Verdict: Decide(in.Stop, r, f, in.Surfaces)}, nil
+}
+
+// newCommits are the commits of base..sha that the remote has on no branch
+// but ref itself.
+func newCommits(git func(...string) (string, error), sha, base string, v RemoteView, ref string) ([]Commit, error) {
+	args := []string{"log", "--reverse", "--format=%h%x00%s", "--ignore-missing", sha, "--not", base}
+	for name, head := range v.Heads {
+		if "refs/heads/"+name != ref {
+			args = append(args, head)
+		}
+	}
+	out, err := git(args...)
+	if err != nil {
+		return nil, err
+	}
+	var commits []Commit
+	for line := range strings.SplitSeq(out, "\n") {
+		if hash, subject, ok := strings.Cut(line, "\x00"); ok {
+			commits = append(commits, Commit{Hash: hash, Subject: subject})
+		}
+	}
+	return commits, nil
+}
+
+// marks are the heads approved, or passed to the remote at url, and last
+// is the newest of them.
+func (k kept) marks(url string) (map[string]bool, string) {
+	marks := map[string]bool{}
+	var last string
+	var at int64
+	note := func(head string, t int64) {
+		marks[head] = true
+		if last == "" || t >= at {
+			last, at = head, t
+		}
+	}
+	for head, a := range k.Approvals {
+		note(head, a.At.UnixNano())
+	}
+	for _, p := range k.Passes[url] {
+		note(p.Head, p.At.UnixNano())
+	}
+	return marks, last
+}
+
+func short(sha string) string { return sha[:min(7, len(sha))] }

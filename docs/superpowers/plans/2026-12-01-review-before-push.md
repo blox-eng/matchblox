@@ -313,6 +313,8 @@ Surface: authentication
 
 - 2026-12-01, Task 2: `TestMarksChangedWords` asked for a span without the trailing `}`, which the token rules cannot give (the added line has no `}`). The expectation now covers `return nil, err }`. The spec leaves the method to the builder.
 
+- 2026-12-01, Task 8 (after its check failed): the scan re-derived the hold's decision and stayed silent on a force push, an unreviewed push under a newer commit, and git errors. Change: (1) one decision function in `internal/review` (`Judge`) that the hold and the scan both call, the hold with the remote's answer (`ls-remote`), the scan with the clone's remote-tracking refs; (2) the hold records each push it lets through (`Store.Pass(remoteRef, sha)`); (3) the scan measures a branch on the remote from its last approved or passed ancestor (else the merge base with the default branch), and a remote head with no approval or pass that the gate would hold is `pushed-unreviewed`; a remote head that is not a descendant of the last pass is a rewrite; (4) a git error gives a `cannot-read` summary with its reason, never nothing; a per-match timeout; (5) the scan runs git only for a match whose refs or HEAD changed (stat of the git dir's `HEAD`, `logs/HEAD`, `packed-refs`, `refs/remotes/<remote>/<branch>`). Scope and done-when lines unchanged.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

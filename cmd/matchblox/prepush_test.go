@@ -614,3 +614,42 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 		t.Fatalf("the remote was never asked: %q", asked)
 	}
 }
+
+// Hostile: the agent pushes a ci change with --no-verify, then commits
+// docs on top. The next push through the hold carries the ci change, which
+// no one read: it waits for it.
+func TestHoldSeesAPushThatSkippedIt(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, ".github/workflows/x.yml")
+	w.git(w.match(), w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	before := w.remoteHas("feat")
+	head := w.commit(w.repo, "docs/b.md")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+head[:7]) {
+		t.Fatalf("the ci change went unread: %v\n%s", err, out)
+	}
+	if w.remoteHas("feat") != before {
+		t.Fatal("origin's feat moved")
+	}
+}
+
+// The hold keeps each head it lets go, for the remote it went to.
+func TestHoldKeepsWhatItLetsGo(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, "docs/a.md")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+		t.Fatalf("a docs change waits: %v\n%s", err, out)
+	}
+	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
+		cmd.Env = w.env
+		return cmd.Output()
+	}
+	st, err := review.Open(w.reviews, review.RepoKey(context.Background(), run, w.repo), "feat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Passed(w.remote, head) {
+		t.Fatalf("no pass kept for %s", head[:7])
+	}
+}
