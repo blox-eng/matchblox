@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +109,9 @@ func TestExampleLoads(t *testing.T) {
 	}
 	if c.Update.Mode != UpdateOffer {
 		t.Fatalf("the example must state the update default: %+v", c.Update)
+	}
+	if d := Default().Review; c.Review.Gate != d.Gate || !reflect.DeepEqual(c.Review.Surfaces, d.SurfacesOrDefault()) {
+		t.Fatalf("the example must state the review defaults: %+v", c.Review)
 	}
 }
 
@@ -238,5 +242,77 @@ func TestConfigMaxChainsDefault(t *testing.T) {
 	c, err := Load(write(t, "[stoker]\nmax_chains = 2\n"))
 	if err != nil || c.Stoker.MaxChains != 2 {
 		t.Fatalf("max_chains = 2 gave %+v, %v", c.Stoker, err)
+	}
+}
+
+// TestReviewDefaults: with no [review], a push waits on sensitive changes,
+// and the surfaces are the ten labels of the spec.
+func TestReviewDefaults(t *testing.T) {
+	c, err := Load(write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Review.Gate != "sensitive" {
+		t.Fatalf("default review.gate %q", c.Review.Gate)
+	}
+	want := map[string][]string{
+		"auth":          {"**/auth/**", "**/login/**", "**/session*"},
+		"money":         {"**/billing/**", "**/payment*/**"},
+		"uploads":       {"**/upload*/**"},
+		"webhooks":      {"**/webhook*/**"},
+		"secrets":       {"**/.env*", "**/*secret*", "**/*.pem", "**/*.key"},
+		"ci":            {".github/workflows/**", ".gitlab-ci.yml", ".circleci/**"},
+		"agent-tools":   {"**/.claude/**", "AGENTS.md", "CLAUDE.md", "**/hooks/**"},
+		"personal-data": {"**/users/**", "**/people/**"},
+		"migrations":    {"**/migrations/**", "**/*.sql"},
+		"lockfiles":     {"go.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.lock"},
+	}
+	if got := c.Review.SurfacesOrDefault(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("default surfaces\n got %v\nwant %v", got, want)
+	}
+}
+
+// TestReviewLabelReplaces: a label in [review.surfaces] replaces that
+// label's globs; the other labels keep theirs.
+func TestReviewLabelReplaces(t *testing.T) {
+	c, err := Load(write(t, "[review.surfaces]\nci = [\"build/**\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Review.SurfacesOrDefault()
+	if !reflect.DeepEqual(s["ci"], []string{"build/**"}) {
+		t.Fatalf("ci = %v", s["ci"])
+	}
+	if !reflect.DeepEqual(s["auth"], []string{"**/auth/**", "**/login/**", "**/session*"}) {
+		t.Fatalf("auth lost its default: %v", s["auth"])
+	}
+	if d := Default().Review.SurfacesOrDefault(); !reflect.DeepEqual(d["ci"], []string{".github/workflows/**", ".gitlab-ci.yml", ".circleci/**"}) {
+		t.Fatalf("a file changed the defaults: ci = %v", d["ci"])
+	}
+}
+
+// TestReviewRepoStop: a repository's own gate wins for that repository only.
+func TestReviewRepoStop(t *testing.T) {
+	c, err := Load(write(t, "[review.repos.\"acme/shop\"]\ngate = \"every\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Review.StopFor("acme/shop"); got != "every" {
+		t.Fatalf("StopFor(acme/shop) = %q", got)
+	}
+	if got := c.Review.StopFor("acme/other"); got != "sensitive" {
+		t.Fatalf("StopFor(acme/other) = %q", got)
+	}
+}
+
+// TestReviewBadStop: a stop it does not know is an error that names the four.
+func TestReviewBadStop(t *testing.T) {
+	_, err := Load(write(t, "[review]\ngate = \"strict\"\n"))
+	if err == nil || err.Error() != `review.gate is "strict": use off, sensitive, careful or every` {
+		t.Fatalf("gate = strict: %v", err)
+	}
+	_, err = Load(write(t, "[review.repos.\"acme/shop\"]\ngate = \"strict\"\n"))
+	if err == nil || !strings.Contains(err.Error(), `"strict": use off, sensitive, careful or every`) {
+		t.Fatalf("repo gate = strict: %v", err)
 	}
 }
