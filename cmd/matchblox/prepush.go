@@ -137,7 +137,7 @@ func holdPush(ctx context.Context, refs []byte, reviews string) string {
 		branch, isBranch := strings.CutPrefix(remoteRef, "refs/heads/")
 		if !isBranch {
 			if !strings.HasPrefix(remoteRef, "refs/tags/") {
-				continue
+				return "push waits: matchblox reviews branches and tags only · " + remoteRef
 			}
 			branch = tagStore(ctx, run, dir)
 		}
@@ -184,13 +184,18 @@ func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch
 	if store.Approved(local) {
 		return ""
 	}
-	base, err := pushBase(git, store.Base(), remote)
+	base, err := pushBase(ctx, run, dir, git, remote, local)
 	if err != nil {
 		return cannot(err)
 	}
 	r, err := review.LoadAt(ctx, run, dir, base, local)
 	if err != nil {
 		return cannot(err)
+	}
+	if remote == zeroSHA {
+		if r.Commits, err = newCommits(git, local); err != nil {
+			return cannot(err)
+		}
 	}
 	r.Repo, r.Branch = repo, branch
 	facts := review.FactsFor(ctx, run, dir, r, store.History())
@@ -207,21 +212,38 @@ func holdRef(ctx context.Context, run gitscan.Runner, dir, reviews, repo, branch
 	return "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:7]
 }
 
-// pushBase is the commit a push is measured from: what origin has of the
-// ref, so local refs the agent can move do not shrink the change. A new ref
-// is measured from the review's base branch.
-func pushBase(git func(args ...string) (string, error), recorded, remote string) (string, error) {
-	if remote == zeroSHA {
-		if _, base, _ := review.Base(git, recorded); base != "" {
-			return base, nil
+// pushBase is the commit a push is measured from: what origin has, never a
+// local branch the agent can move. An update is measured from the ref's
+// commit on origin; a new ref from where it leaves origin's default branch.
+func pushBase(ctx context.Context, run gitscan.Runner, dir string, git func(args ...string) (string, error), remote, local string) (string, error) {
+	if remote != zeroSHA {
+		out, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", remote+"^{commit}")
+		if err != nil {
+			return "", fmt.Errorf("origin's %s is not in this clone: fetch it", remote[:7])
 		}
-		return "", errors.New("no base branch")
+		return strings.TrimSpace(out), nil
 	}
-	out, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", remote+"^{commit}")
+	tracking := "refs/remotes/origin/" + review.DefaultBranch(ctx, run, dir)
+	out, err := git("merge-base", "--end-of-options", local, tracking)
 	if err != nil {
-		return "", fmt.Errorf("origin's %s is not in this clone: fetch it", remote[:7])
+		return "", fmt.Errorf("nothing from origin to measure it from: fetch %s", strings.TrimPrefix(tracking, "refs/remotes/"))
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// newCommits are the commits of local that origin has on no ref.
+func newCommits(git func(args ...string) (string, error), local string) ([]review.Commit, error) {
+	out, err := git("log", "--reverse", "--format=%h%x00%s", "--not", "--remotes=origin", "--not", "--end-of-options", local)
+	if err != nil {
+		return nil, err
+	}
+	var commits []review.Commit
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+		if hash, subject, ok := strings.Cut(line, "\x00"); ok {
+			commits = append(commits, review.Commit{Hash: hash, Subject: subject})
+		}
+	}
+	return commits, nil
 }
 
 // ancestor: commit a is in b's history. A commit this clone does not have

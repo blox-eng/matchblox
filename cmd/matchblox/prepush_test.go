@@ -330,18 +330,36 @@ func TestHoldNoMatchEnvGoes(t *testing.T) {
 // Hostile: the gate reads what goes out, not which local ref sends it. A
 // push by HEAD, by commit or onto another branch waits like a branch push.
 func TestHoldGatesPushByCommit(t *testing.T) {
-	for _, c := range []struct{ name, spec, remote string }{
-		{"HEAD to feat", "HEAD:feat", "feat"},
-		{"commit to feat", "<sha>:feat", "feat"},
-		{"HEAD to main", "HEAD:main", "main"},
+	for _, c := range []struct {
+		name   string
+		args   []string
+		remote string
+		pushed bool // origin has feat before the push
+		hook   bool // the repo's own pre-push reads all of stdin and says yes
+	}{
+		{"new branch by HEAD", []string{"-u", "origin", "HEAD"}, "feat", false, false},
+		{"HEAD to feat", []string{"origin", "HEAD:feat"}, "feat", true, false},
+		{"commit to feat", []string{"origin", "<sha>:feat"}, "feat", true, false},
+		{"commit to a new branch", []string{"origin", "<sha>:refs/heads/feat2"}, "feat2", true, false},
+		{"HEAD to main", []string{"origin", "HEAD:main"}, "main", true, false},
+		{"after a repo hook that reads stdin", []string{"origin", "HEAD:feat"}, "feat", true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newHookWorld(t)
-			w.git(w.env, w.repo, "push", "-q", "origin", "feat")
+			if c.pushed {
+				w.git(w.env, w.repo, "push", "-q", "origin", "feat")
+			}
 			before := w.remoteHas(c.remote)
+			hookOut := t.TempDir()
+			if c.hook {
+				w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-push", `cat > "$OUT/stdin"; exit 0`+"\n")
+			}
 			head := w.commit(w.repo, ".github/workflows/x.yml")
-			spec := strings.ReplaceAll(c.spec, "<sha>", head)
-			out, err := w.try(w.match(), w.repo, "push", "origin", spec)
+			args := []string{"push"}
+			for _, a := range c.args {
+				args = append(args, strings.ReplaceAll(a, "<sha>", head))
+			}
+			out, err := w.try(append(w.match(), "OUT="+hookOut), w.repo, args...)
 			if err == nil {
 				t.Fatalf("the push went:\n%s", out)
 			}
@@ -350,6 +368,12 @@ func TestHoldGatesPushByCommit(t *testing.T) {
 			}
 			if w.remoteHas(c.remote) != before {
 				t.Fatalf("origin's %s moved", c.remote)
+			}
+			if c.hook {
+				stdin, _ := os.ReadFile(filepath.Join(hookOut, "stdin"))
+				if want := "HEAD " + head + " refs/heads/feat " + before + "\n"; string(stdin) != want {
+					t.Fatalf("hook stdin %q, want %q", stdin, want)
+				}
 			}
 		})
 	}
@@ -390,5 +414,48 @@ func TestHoldBaseIsWhatTheRemoteHas(t *testing.T) {
 	}
 	if w.remoteHas("feat") != before {
 		t.Fatal("origin's feat moved")
+	}
+}
+
+// Hostile: a new ref has nothing on origin to measure from, and the agent
+// has pointed its local main at its own change. The hold still measures
+// from what origin has.
+func TestHoldNewRefIsMeasuredFromTheRemote(t *testing.T) {
+	for _, c := range []struct{ name, spec, ref string }{
+		{"new tag", "v1", "refs/tags/v1"},
+		{"new branch", "feat", "refs/heads/feat"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newHookWorld(t)
+			head := w.commit(w.repo, ".github/workflows/x.yml")
+			w.git(w.match(), w.repo, "branch", "-f", "main", head)
+			w.git(w.match(), w.repo, "tag", "v1")
+			out, err := w.try(w.match(), w.repo, "push", "origin", c.spec)
+			if err == nil {
+				t.Fatalf("the push went:\n%s", out)
+			}
+			if want := "why: ci · head " + head[:7]; !strings.Contains(out, want) {
+				t.Fatalf("got\n%s\nwant %q", out, want)
+			}
+			if got, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", c.ref); strings.TrimSpace(got) != "" {
+				t.Fatalf("origin has %s", c.ref)
+			}
+		})
+	}
+}
+
+// Hostile: a ref outside branches and tags is not let through unread.
+func TestHoldOtherRefsWait(t *testing.T) {
+	w := newHookWorld(t)
+	w.commit(w.repo, "notes.txt")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "HEAD:refs/for/main")
+	if err == nil {
+		t.Fatalf("the push went:\n%s", out)
+	}
+	if want := "push waits: matchblox reviews branches and tags only · refs/for/main"; !strings.Contains(out, want) {
+		t.Fatalf("got\n%s\nwant %q", out, want)
+	}
+	if got, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", "refs/for/main"); strings.TrimSpace(got) != "" {
+		t.Fatal("origin has refs/for/main")
 	}
 }
