@@ -316,3 +316,11 @@ func TestReviewBadStop(t *testing.T) {
 		t.Fatalf("repo gate = strict: %v", err)
 	}
 }
+
+func TestSurfacesOrDefaultIsACopy(t *testing.T) {
+	var r Review
+	r.SurfacesOrDefault()["auth"][0] = "changed"
+	if got := r.SurfacesOrDefault()["auth"][0]; got != "**/auth/**" {
+		t.Fatalf("a caller changed the shared defaults: auth[0] = %q", got)
+	}
+}

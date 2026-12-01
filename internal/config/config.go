@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -91,10 +92,10 @@ func (r Review) StopFor(repo string) string {
 func (r Review) SurfacesOrDefault() map[string][]string {
 	s := make(map[string][]string, len(defaultSurfaces)+len(r.Surfaces))
 	for label, globs := range defaultSurfaces {
-		s[label] = globs
+		s[label] = slices.Clone(globs)
 	}
 	for label, globs := range r.Surfaces {
-		s[label] = globs
+		s[label] = slices.Clone(globs)
 	}
 	return s
 }
