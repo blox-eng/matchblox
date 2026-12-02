@@ -341,7 +341,7 @@ func run(args []string) error {
 			binds = append(binds, panes.HomeKeyArgv(), panes.FlipKeysArgv(), panes.JumpKeysArgv())
 		}
 		if os.Getenv(panes.HomeEnv) == "1" {
-			binds = append(binds, homeBinds(os.Getenv("TMUX_PANE"))...)
+			binds = append(binds, homeBinds(os.Getenv("TMUX_PANE"), closeKeyBefore())...)
 		}
 		for _, argv := range binds {
 			_ = exec.Command(argv[0], argv[1:]...).Run() //nolint:gosec // argv built by panes and remote, never a shell string
@@ -530,13 +530,24 @@ func parseCommand(args []string) (cmd, host string, rest []string, err error) {
 
 // homeBinds are the tmux settings of a console in its home session. The
 // console's mark and size take its own pane, from the environment, only
-// when it is a tmux pane id.
-func homeBinds(pane string) [][]string {
+// when it is a tmux pane id. closeBefore is the builder's own binding of
+// prefix x, which still runs outside the console's window
+// (panes.CloseKeyBefore).
+func homeBinds(pane, closeBefore string) [][]string {
 	var binds [][]string
 	if remote.PaneID(pane) {
 		binds = append(binds, panes.HomeMarkArgv(pane), panes.SizeArgv(pane))
 	}
-	return append(binds, panes.CommandKeysArgv(), panes.MarkKeyArgv(), panes.BeltKeyArgv(), panes.TapKeysArgv(), panes.ViewerHookArgv(), panes.BesideKeysArgv(), panes.BesideHookArgv(), remote.ViewHookArgv())
+	return append(binds, panes.CommandKeysArgv(), panes.MarkKeyArgv(), panes.BeltKeyArgv(), panes.TapKeysArgv(), panes.ViewerHookArgv(), panes.BesideKeysArgv(), panes.CloseKeyArgv(closeBefore), panes.BesideHookArgv(), remote.ViewHookArgv())
+}
+
+// closeKeyBefore reads the binding of prefix x now, for panes.CloseKeyBefore.
+// list-keys fails on an unbound x, and gives "".
+func closeKeyBefore() string {
+	tmux := mux.Command("")
+	keys, _ := exec.Command(tmux[0], append(tmux[1:], "list-keys", "-T", "prefix", "x")...).Output()               //nolint:gosec // fixed argv
+	kept, _ := exec.Command(tmux[0], append(tmux[1:], "show-option", "-gqv", panes.CloseBeforeOption)...).Output() //nolint:gosec // fixed argv
+	return panes.CloseKeyBefore(string(keys), strings.TrimSpace(string(kept)))
 }
 
 // goHome replaces this process with `tmux new-session -A -s matchblox

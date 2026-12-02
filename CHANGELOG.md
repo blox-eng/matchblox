@@ -17,6 +17,12 @@ All notable changes to matchblox are in this file. The format follows
   by the key it signs in with, never by what it says. Today's Pocket still
   opens the console; the Pocket that opens a session this way comes next.
   It needs tmux 3.2 or newer.
+- **Close one agent's pane, and keep the others.** `prefix x` in the
+  console's window closes the pane the keys are in. Its agent goes on, and
+  the other panes of the chain view take its room. The last view leaves
+  one agent pane, ready for the next ⏎. The list, an open review, an
+  agent's own pane and a pane that shows no view stay, and the bar says
+  why. Elsewhere, `prefix x` runs your own binding of `x`, or tmux's.
 
 ### Changed
 
