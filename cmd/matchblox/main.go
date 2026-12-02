@@ -536,7 +536,7 @@ func parseCommand(args []string) (cmd, host string, rest []string, err error) {
 func homeBinds(pane, closeBefore string) [][]string {
 	var binds [][]string
 	if remote.PaneID(pane) {
-		binds = append(binds, panes.HomeMarkArgv(pane), panes.SizeArgv(pane))
+		binds = append(binds, panes.HomeMarkArgv(pane), panes.ConsoleMarkArgv(pane), panes.SizeArgv(pane))
 	}
 	return append(binds, panes.CommandKeysArgv(), panes.MarkKeyArgv(), panes.BeltKeyArgv(), panes.TapKeysArgv(), panes.ViewerHookArgv(), panes.BesideKeysArgv(), panes.CloseKeyArgv(closeBefore), panes.BesideHookArgv(), remote.ViewHookArgv())
 }
@@ -585,6 +585,17 @@ var homeListing = func() string {
 	}
 	out, _ := exec.Command(tmux, panes.HomeListArgv()[1:]...).Output()
 	return string(out)
+}
+
+// consoleRuns reports whether a pane of the session still runs its
+// console (panes.ConsoleRuns). Tests replace it.
+var consoleRuns = func(session string) bool {
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		return false
+	}
+	out, _ := exec.Command(tmux, panes.ConsoleRunsArgv(session)[1:]...).Output() //nolint:gosec // fixed argv; the name is a console's
+	return panes.ConsoleRuns(string(out))
 }
 
 // hookTimeout bounds the whole delivery, the event and the ask for news

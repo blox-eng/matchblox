@@ -877,3 +877,38 @@ func TestAPersonsControlModeTerminalCounts(t *testing.T) {
 		t.Errorf("%s with a control-mode terminal and a piped control client: %d terminals, want 1", Home, got)
 	}
 }
+
+// TestConsoleRunsOnlyWhileItsPaneLives: a console session whose console
+// pane is gone, with only the view beside it left, or one a shell took
+// over under the same name, runs no console. A phone sent there saw a bare
+// prompt, and no console moved it to the session it opened (2026-12-02).
+func TestConsoleRunsOnlyWhileItsPaneLives(t *testing.T) {
+	sock := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", sock, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		if err != nil {
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runs := func() bool { t.Helper(); return ConsoleRuns(tmux(ConsoleRunsArgv("matchblox-3")[1:]...)) }
+	console := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "matchblox-3", "sleep", "600")
+	tmux("split-window", "-d", "-t", console, "sleep", "600")
+	if runs() {
+		t.Fatal("a session whose console never marked its pane runs a console")
+	}
+	tmux(ConsoleMarkArgv(console)[1:]...)
+	if !runs() {
+		t.Fatal("the marked console pane is not seen")
+	}
+	tmux("kill-pane", "-t", console)
+	if runs() {
+		t.Fatal("the view left beside a gone console counts as a console")
+	}
+	tmux("kill-session", "-t", "=matchblox-3")
+	tmux("new-session", "-d", "-s", "matchblox-3", "sleep", "600")
+	if runs() {
+		t.Fatal("a shell under the console's name counts as a console")
+	}
+}
