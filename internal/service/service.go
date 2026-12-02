@@ -454,6 +454,11 @@ type Service struct {
 
 	// sizer holds the windows phones show, and gives them back.
 	sizer *panestream.Sizer
+	// openCtl starts a pane stream's control client (tests count them).
+	openCtl func(ctx context.Context, server, pane string) (*panestream.Ctl, error)
+	// streams are the open pane streams of every phone, by id.
+	streamMu sync.Mutex
+	streams  map[string]*paneStream
 }
 
 func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
@@ -474,6 +479,8 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		queue:      queue.New(),
 		works:      workCache{asks: make(chan workKey, 64)},
 		sizer:      panestream.NewSizer(),
+		openCtl:    panestream.Open,
+		streams:    map[string]*paneStream{},
 
 		NightEnds:   cfg.Stoker.NightEnds,
 		StokerAgent: cfg.Stoker.Agent,
@@ -1080,6 +1087,8 @@ type client struct {
 	histSent   bool
 	foundGen   uint64
 	usedGen    uint64
+	// streams are the pane streams this connection opened, by id.
+	streams map[string]*paneStream
 }
 
 func (s *Service) join(cl *client) {
@@ -1236,10 +1245,11 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	}
 	phone := h.Client == proto.ClientPhone
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, phone: phone, from: from}
+		console: h.Client == proto.ClientConsole, phone: phone, from: from, streams: map[string]*paneStream{}}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
+	defer s.endStreams(cl)
 
 	done := make(chan struct{})
 	defer close(done)
@@ -1276,6 +1286,11 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		env, err := c.Recv()
 		if err != nil {
 			return nil
+		}
+		switch env.Kind {
+		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
+			s.paneKind(ctx, cl, h, pid, env)
+			continue
 		}
 		if env.Kind != proto.KindAct {
 			continue
