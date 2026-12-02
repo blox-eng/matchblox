@@ -64,10 +64,13 @@ func HomeSession(attached map[string]int) string {
 	}
 }
 
-// HomeListArgv lists each session with its terminals and the console it
-// went into an agent from, for HomeSession.
+// HomeListArgv lists each session, then each terminal with its session and
+// the console that session went into an agent from, for HomeSession. It
+// reads the clients, not #{session_attached}: a pane stream's reader is no
+// terminal and counts 0.
 func HomeListArgv() []string {
-	return onHome("list-sessions", "-F", "#{session_name}\t#{session_attached}\t#{"+sample.BackOption+"}")
+	return onHome("list-sessions", "-F", "#{session_name}\t0",
+		";", "list-clients", "-F", "#{client_session}\t#{?"+mux.PipedClient+",0,1}\t#{"+sample.BackOption+"}")
 }
 
 // ParseHomeList reads HomeListArgv's listing: the terminals of each
@@ -168,26 +171,54 @@ var goHome = [3]string{
 // It goes on to the console's pane there, as another window may be the one
 // on screen. With no such session, it goes to a console run in place in a
 // pane of any other session (#354). With no console at all, it says how to
-// open one, not tmux's bare "can't find session". The console's name waits
-// in the server option goToOption, as a format in a session's loop reads
-// that session's options, never the client's.
-var goTo = `run-shell -C "set-option -g ` + goToOption + ` ` + consoleOf + `" ; if-shell -F "` + toAlive + `" { run-shell -C "` + jumpTo + `" } { ` +
+// open one, not tmux's bare "can't find session".
+var goTo = expanded(wayBack, toHere, consoleOf)
+
+// wayBack is goTo's commands, with toHere for its console's name.
+const wayBack = `if-shell -F "` + toAlive + `" { run-shell -C "` + jumpTo + `" } { ` +
 	`if-shell -F "` + homeExists + `" { switch-client -t =` + Home + " ; run-shell -C -t =" + Home + `: "#{W:#{P:#{?` + isConsolePane +
 	`,select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}}" } { if-shell -F "` + consoleExists +
 	`" { run-shell -C "#{S:#{W:#{P:#{?` + runsList + `,switch-client -t #{pane_id} ; ,}}}}" } { display-message "` + NoHome + `" } } }`
 
-// goToOption is the console the way back goes to, as goTo found it.
-const goToOption = "@matchblox_to"
+// expanded runs cmds through one run-shell -C, which expands each token of
+// fill (pairs of a token and a format) in the context of the client that
+// pressed, and leaves every other format of cmds to the commands it runs. A
+// format in a session's loop reads that session's options, never the
+// client's, and a server option would be shared by two clients pressing at
+// once: so each client's own values reach its commands as text.
+func expanded(cmds string, fill ...string) string {
+	return `run-shell -C "` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(filled(cmds, fill...)) + `"`
+}
 
-// consoleOf is the name of the client's own console's session.
-const consoleOf = "#{?" + atHome + ",#{session_name},#{?#{!=:#{" + sample.BackOption + "},},#{" + sample.BackOption + "}," + Home + "}}"
+// filled is cmds as a format that gives cmds back, each token of fill
+// replaced by what its format gives.
+func filled(cmds string, fill ...string) string {
+	return strings.NewReplacer(append([]string{"#", "##"}, fill...)...).Replace(cmds)
+}
 
-// toAlive is "1" while the console in goToOption has its session.
-const toAlive = "#{S:#{?#{&&:#{==:#{session_name},#{" + goToOption + "}}," + atHome + "},1,}}"
+// The tokens of expanded: the client's console (consoleOf), and its tty and
+// the pane it pressed in (clientFrom).
+const (
+	toHere     = "<to>"
+	fromHere   = "<from>"
+	clientFrom = "#{client_tty} #{pane_id}"
+)
 
-// jumpTo switches the client to the session in goToOption and selects its
+// consoleOf is the name of the client's own console's session: its own
+// session at a console, else the one it went into an agent from
+// (sample.BackOption). expanded puts it in commands as text, so a name that
+// is not a plain word goes to the first console: tmux never reads it
+// (m/r does not expand it) as a format, a command or the end of a word.
+const consoleOf = "#{?#{m/r:^[-_A-Za-z0-9]+$," + ownOrBack + "}," + ownOrBack + "," + Home + "}"
+
+const ownOrBack = "#{?" + atHome + ",#{session_name},#{" + sample.BackOption + "}}"
+
+// toAlive is "1" while the console toHere has its session.
+const toAlive = "#{S:#{?#{&&:#{==:#{session_name}," + toHere + "}," + atHome + "},1,}}"
+
+// jumpTo switches the client to the session toHere and selects its
 // console's pane there.
-const jumpTo = "#{S:#{?#{==:#{session_name},#{" + goToOption + "}},switch-client -t #{session_id} ; #{W:#{P:#{?" + isConsolePane +
+const jumpTo = "#{S:#{?#{==:#{session_name}," + toHere + "},switch-client -t #{session_id} ; #{W:#{P:#{?" + isConsolePane +
 	",select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}},}}"
 
 // homeExists is "1" while the tmux server has the console's session.

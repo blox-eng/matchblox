@@ -21,7 +21,7 @@ func TestPhoneReviewsNameNoPath(t *testing.T) {
 		{Session: "gone", State: "waits"},
 	}
 	got := PhoneReviews(doc)
-	want := PhoneReview{ID: phoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1",
+	want := PhoneReview{ID: sample.PhoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1",
 		State: "waits", Commits: 3, Files: 4, Added: 212, Removed: 38, Why: []string{"ci"}}
 	if len(got) != 1 || !equalReview(got[0], want) {
 		t.Fatalf("reviews %+v\nwant %+v", got, want)

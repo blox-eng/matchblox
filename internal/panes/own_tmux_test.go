@@ -171,11 +171,119 @@ func TestTheWayBackStaysInItsOwnConsole(t *testing.T) {
 // came from, with a terminal in it.
 func (s ownServer) focus(t *testing.T, back string) ownConsole {
 	t.Helper()
-	f := ownConsole{name: "matchblox-in-1"}
+	f := ownConsole{name: "in-" + back}
 	f.a = s.tmux("new-session", "-d", "-s", f.name, "-P", "-F", "#{pane_id}", "sleep", "600")
 	s.tmux("set-option", "-t", f.a, sample.BackOption, back)
 	s.attach(t, &f)
 	return f
+}
+
+// tty is the tty of the terminal in o.
+func (s ownServer) tty(o ownConsole) string {
+	return s.tmux("list-clients", "-t", o.name, "-F", "#{client_tty}")
+}
+
+// at is the session of the terminal on tty.
+func (s ownServer) at(tty string) string {
+	return s.tmux("list-clients", "-F", "#{client_session}", "-f", "#{==:#{client_tty},"+tty+"}")
+}
+
+// TestTwoClientsGoBackAtOnceEachToItsOwn: two terminals, each in an agent
+// opened from its own console, press prefix m in one tmux command sequence;
+// each lands on its own console, and no server-wide option holds the way.
+func TestTwoClientsGoBackAtOnceEachToItsOwn(t *testing.T) {
+	s := newOwnServer(t)
+	one, two := s.console(t, Home), s.console(t, Home+"-2")
+	s.tmux(HomeKeyArgv()[1:]...)
+	f1, f2 := s.focus(t, one.name), s.focus(t, two.name)
+	tty1, tty2 := s.tty(f1), s.tty(f2)
+	s.tmux("send-keys", "-K", "-c", tty1, "C-b", "m", ";", "send-keys", "-K", "-c", tty2, "C-b", "m")
+	waitFor(t, func() bool { return s.at(tty1) != f1.name && s.at(tty2) != f2.name })
+	time.Sleep(100 * time.Millisecond)
+	if got1, got2 := s.at(tty1), s.at(tty2); got1 != one.name || got2 != two.name {
+		t.Errorf("the clients landed on %q and %q, want %q and %q", got1, got2, one.name, two.name)
+	}
+	if got := s.tmux("show-options", "-gqv", "@matchblox_to"); got != "" {
+		t.Errorf("@matchblox_to is set server-wide to %q", got)
+	}
+}
+
+// TestTwoFlipsAtOnceEachJumpFromItsOwn: two terminals, each in an agent
+// opened from its own console, press ⌥4 and then ⌥s in one tmux command
+// sequence; each console reads its own terminal's tty alone, ⌥s takes each
+// terminal to its own console, and no server-wide option holds the way.
+func TestTwoFlipsAtOnceEachJumpFromItsOwn(t *testing.T) {
+	s := newOwnServer(t)
+	one, two := s.console(t, Home), s.console(t, Home+"-2")
+	s.tmux(FlipKeysArgv()[1:]...)
+	s.tmux(JumpKeysArgv()[1:]...)
+	f1, f2 := s.focus(t, one.name), s.focus(t, two.name)
+	for _, f := range []ownConsole{f1, f2} {
+		s.tmux("set-option", "-p", "-t", f.a, MatchOption, "1")
+	}
+	tty1, tty2 := s.tty(f1), s.tty(f2)
+	for i, key := range []string{"M-4", "M-s"} {
+		s.tmux("send-keys", "-K", "-c", tty1, key, ";", "send-keys", "-K", "-c", tty2, key)
+		waitFor(t, func() bool {
+			return strings.Count(read(one.cOut), "^[_") > i && strings.Count(read(two.cOut), "^[_") > i
+		})
+		time.Sleep(100 * time.Millisecond)
+		if strings.Contains(read(one.cOut), tty2+" ") || strings.Contains(read(two.cOut), tty1+" ") {
+			t.Fatalf("after %s the consoles read %q and %q, want %s only in the first, %s only in the second",
+				key, read(one.cOut), read(two.cOut), tty1, tty2)
+		}
+		for _, o := range []string{"@matchblox_to", "@matchblox_jump", "@matchblox_flip"} {
+			if got := s.tmux("show-options", "-gqv", o); got != "" {
+				t.Errorf("after %s %s is set server-wide to %q", key, o, got)
+			}
+		}
+	}
+	if got1, got2 := s.at(tty1), s.at(tty2); got1 != one.name || got2 != two.name {
+		t.Errorf("after ⌥s the clients are in %q and %q, want %q and %q", got1, got2, one.name, two.name)
+	}
+}
+
+// TestAHostileConsoleNameRunsNothing: a back option or a console's name that
+// tmux would read as a command, or as the end of a quoted word or a format:
+// ⌥4 and prefix m run nothing from it, and the client goes to matchblox.
+func TestAHostileConsoleNameRunsNothing(t *testing.T) {
+	for _, c := range []struct{ name, console, back string }{
+		{"a back option of a command", "", "#(touch <ran>)"},
+		{"a console named with a command", "a##(touch <ran>)", ""},
+		{"a console named with a quote and a brace", `q"}`, `q"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ran := t.TempDir() + "/ran"
+			s := newOwnServer(t)
+			home := s.console(t, Home)
+			s.tmux(HomeKeyArgv()[1:]...)
+			s.tmux(FlipKeysArgv()[1:]...)
+			s.tmux(JumpKeysArgv()[1:]...)
+			agent := ""
+			if c.console != "" {
+				agent = s.console(t, strings.ReplaceAll(c.console, "<ran>", ran)).a
+			}
+			if c.back != "" {
+				agent = s.tmux("new-session", "-d", "-s", "in", "-P", "-F", "#{pane_id}", "sleep", "600")
+				s.tmux("set-option", "-t", agent, sample.BackOption, strings.ReplaceAll(c.back, "<ran>", ran))
+			}
+			s.tmux("set-option", "-p", "-t", agent, MatchOption, "1")
+			term := attach(t, s.sock, agent)
+			waitFor(t, func() bool { return s.sessions() != "" })
+			if _, err := term.WriteString("\x1b4"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return strings.Contains(read(home.cOut), "jump=4") })
+			if _, err := term.WriteString("\x02m"); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return s.sessions() == Home })
+			time.Sleep(200 * time.Millisecond)
+			if _, err := os.Stat(ran); err == nil {
+				t.Error("a command in the name ran")
+			}
+		})
+	}
 }
 
 // TestTheWayBackFromAFocusGoesToItsConsole: a terminal that went into an

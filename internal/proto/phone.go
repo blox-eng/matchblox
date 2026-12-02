@@ -4,7 +4,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -91,7 +90,7 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 			continue
 		}
 		s := doc.Sessions[i]
-		pr := PhoneReview{ID: phoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head,
+		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head,
 			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
 		for _, w := range r.Why {
 			pr.Why = append(pr.Why, w.Label)
@@ -155,7 +154,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 	p := PhoneState{Host: host, At: doc.At, Sessions: []PhoneSession{}}
 	for _, s := range doc.Sessions {
 		ps := PhoneSession{
-			ID:       phoneID(s),
+			ID:       sample.PhoneID(s),
 			Number:   s.Number,
 			Pane:     s.Pane,
 			Name:     s.Name,
@@ -198,10 +197,18 @@ func Phone(doc state.Doc, host string) PhoneState {
 	return p
 }
 
-// phoneID is a hash, so the phone never learns the process id.
-func phoneID(s sample.Session) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s/%d/%d", s.Pane, s.PID, s.Start))
-	return hex.EncodeToString(sum[:6])
+// IsPhoneID reports whether v has the form of a PhoneID: 12 lowercase hex
+// digits.
+func IsPhoneID(v string) bool {
+	if len(v) != 12 {
+		return false
+	}
+	for _, c := range v {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // phoneRepo is the base name of the checkout cwd is in. Outside a

@@ -156,7 +156,7 @@ func TestWayBackParses(t *testing.T) {
 	for _, want := range []string{
 		`bind-key -T prefix m if-shell -F "#{&&:#{==:#{pane_current_command},matchblox},`,
 		`bind-key -T root MouseDown1Status if-shell -F "#{==:#{mouse_status_range},matchblox}"`,
-		"switch-client -t #{pane_id} ;",
+		"switch-client -t ##{pane_id} ;",
 		"#[range=user|matchblox] ◂ matchblox #[norange]",
 		"status-left-length 40",
 	} {
@@ -183,7 +183,7 @@ func TestHomeKeyArgvBindsPrefixMAsTheKey(t *testing.T) {
 	}
 	ifHome := []string{"if-shell", "-F", "#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}}",
 		`if-shell -F "#{pane_in_mode}" "send-keys -X cancel" ; send-keys -H 1b 5f 6d 61 74 63 68 62 6c 6f 78 1b 5c`,
-		"run-shell -C \"set-option -g @matchblox_to #{?#{||:#{@matchblox_home},#{==:#{session_name},matchblox}},#{session_name},#{?#{!=:#{@matchblox_back},},#{@matchblox_back},matchblox}}\" ; if-shell -F \"#{S:#{?#{&&:#{==:#{session_name},#{@matchblox_to}},#{||:#{@matchblox_home},#{==:#{session_name},matchblox}}},1,}}\" { run-shell -C \"#{S:#{?#{==:#{session_name},#{@matchblox_to}},switch-client -t #{session_id} ; #{W:#{P:#{?#{||:#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},#{==:#{pane_id},#{@matchblox_console}}},select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}},}}\" } { if-shell -F \"#{S:#{?#{==:#{session_name},matchblox},1,}}\" { switch-client -t =matchblox ; run-shell -C -t =matchblox: \"#{W:#{P:#{?#{||:#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},#{==:#{pane_id},#{@matchblox_console}}},select-window -t #{window_id} ; select-pane -Z -t #{pane_id} ; ,}}}\" } { if-shell -F \"#{S:#{W:#{P:#{?#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},1,}}}}\" { run-shell -C \"#{S:#{W:#{P:#{?#{&&:#{==:#{pane_current_command},matchblox},#{&&:#{!=:#{pane_id},#{@matchblox_header}},#{!=:#{pane_id},#{@matchblox_bar}}}},switch-client -t #{pane_id} ; ,}}}}\" } { display-message \"No matchblox console here: run matchblox in a shell to open one\" } } }"}
+		"run-shell -C \"if-shell -F \\\"##{S:##{?##{&&:##{==:##{session_name},#{?#{m/r:^[-_A-Za-z0-9]+$,#{?#{||:#{@matchblox_home},#{==:#{session_name},matchblox}},#{session_name},#{@matchblox_back}}},#{?#{||:#{@matchblox_home},#{==:#{session_name},matchblox}},#{session_name},#{@matchblox_back}},matchblox}},##{||:##{@matchblox_home},##{==:##{session_name},matchblox}}},1,}}\\\" { run-shell -C \\\"##{S:##{?##{==:##{session_name},#{?#{m/r:^[-_A-Za-z0-9]+$,#{?#{||:#{@matchblox_home},#{==:#{session_name},matchblox}},#{session_name},#{@matchblox_back}}},#{?#{||:#{@matchblox_home},#{==:#{session_name},matchblox}},#{session_name},#{@matchblox_back}},matchblox}},switch-client -t ##{session_id} ; ##{W:##{P:##{?##{||:##{&&:##{==:##{pane_current_command},matchblox},##{&&:##{!=:##{pane_id},##{@matchblox_header}},##{!=:##{pane_id},##{@matchblox_bar}}}},##{==:##{pane_id},##{@matchblox_console}}},select-window -t ##{window_id} ; select-pane -Z -t ##{pane_id} ; ,}}},}}\\\" } { if-shell -F \\\"##{S:##{?##{==:##{session_name},matchblox},1,}}\\\" { switch-client -t =matchblox ; run-shell -C -t =matchblox: \\\"##{W:##{P:##{?##{||:##{&&:##{==:##{pane_current_command},matchblox},##{&&:##{!=:##{pane_id},##{@matchblox_header}},##{!=:##{pane_id},##{@matchblox_bar}}}},##{==:##{pane_id},##{@matchblox_console}}},select-window -t ##{window_id} ; select-pane -Z -t ##{pane_id} ; ,}}}\\\" } { if-shell -F \\\"##{S:##{W:##{P:##{?##{&&:##{==:##{pane_current_command},matchblox},##{&&:##{!=:##{pane_id},##{@matchblox_header}},##{!=:##{pane_id},##{@matchblox_bar}}}},1,}}}}\\\" { run-shell -C \\\"##{S:##{W:##{P:##{?##{&&:##{==:##{pane_current_command},matchblox},##{&&:##{!=:##{pane_id},##{@matchblox_header}},##{!=:##{pane_id},##{@matchblox_bar}}}},switch-client -t ##{pane_id} ; ,}}}}\\\" } { display-message \\\"No matchblox console here: run matchblox in a shell to open one\\\" } } }\""}
 	if want := append([]string{"bind-key", "-n", "User900"}, ifHome...); !slices.Equal(cmds[1], want) {
 		t.Errorf("the home key:\n got %q\nwant %q", cmds[1], want)
 	}
@@ -486,6 +486,16 @@ func TestTapKeysArgvBindsApprove(t *testing.T) {
 	for slot, k := range map[string]string{"966": "a", "967": "n"} {
 		if want := "user-keys[" + slot + "] " + keycmd.TapKey(k); !strings.Contains(line, want) {
 			t.Errorf("TapKeysArgv lacks %q", want)
+		}
+	}
+}
+
+// TestTheKeyCommandsFitTmux: tmux 3.4 refuses a command of about 16,370
+// bytes as "command too long", so each key command keeps a margin.
+func TestTheKeyCommandsFitTmux(t *testing.T) {
+	for name, argv := range map[string][]string{"JumpKeysArgv": JumpKeysArgv(), "HomeKeyArgv": HomeKeyArgv()} {
+		if n := len(strings.Join(argv, " ")); n >= 15500 {
+			t.Errorf("%s is %d bytes, want under 15,500", name, n)
 		}
 	}
 }

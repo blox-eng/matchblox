@@ -477,7 +477,7 @@ func newFlags() (*flag.FlagSet, flags) {
 		text:       fl.Bool("text", false, "status: print a summary instead of JSON"),
 		stdio:      fl.Bool("stdio", false, "serve: speak on stdin and stdout, joined to the local service"),
 		phone:      fl.Bool("phone", false, "serve --stdio: the client is a phone, whatever its hello says (a phone key's gate sets it)"),
-		device:     fl.String("device", "", "serve --stdio --phone: the paired id of the phone's key line (a phone key's gate sets it)"),
+		device:     fl.String("device", "", "serve --stdio --phone: the phone's device, whatever its hello says (the gate sets it from the key line)"),
 		json:       fl.Bool("json", false, "sessions, ships, usage, agents, peek, recover, chain: print JSON instead of text"),
 		pick:       fl.Int("pick", 0, "send: answer the question the session asks with this option (from 1)"),
 		lines:      fl.Int("lines", 20, "peek: the last lines of what the session said (0: all)"),
@@ -1149,7 +1149,7 @@ func serveOn(path string, exeAt os.FileInfo, mk func() *service.Service, unit bo
 
 // serveStdio joins stdin and stdout to the local service, starting it if
 // needed. Remote mode runs it over SSH; a phone key's gate runs it with
-// phone set, and device the id of the phone's key line.
+// phone set and the key line's device.
 func serveStdio(path string, in io.Reader, out io.Writer, phone bool, device string) error {
 	c, err := ensureService(path)
 	if err != nil {
@@ -1158,15 +1158,34 @@ func serveStdio(path string, in io.Reader, out io.Writer, phone bool, device str
 	if phone {
 		return phoneRelay(transport.Stdio(in, out), c, device)
 	}
-	transport.Pipe(transport.Stdio(in, out), c)
+	transport.Pipe(noDevice{transport.Stdio(in, out)}, c)
 	return nil
+}
+
+// noDevice is a laptop key's stream: a hello on it names no paired device,
+// so it never passes for a phone the key line did not pair.
+type noDevice struct{ transport.Conn }
+
+func (c noDevice) Recv() (proto.Envelope, error) {
+	env, err := c.Conn.Recv()
+	if err != nil || env.Kind != proto.KindHello {
+		return env, err
+	}
+	var h proto.Hello
+	if err := json.Unmarshal(env.Body, &h); err != nil {
+		return proto.Envelope{}, fmt.Errorf("a hello: %w", err)
+	}
+	h.Device = ""
+	env.Body, err = json.Marshal(h)
+	return env, err
 }
 
 // phoneRelay joins a phone to the service as a phone, whatever the phone
 // says it is: its first envelope must be a hello, which reaches the service
-// with the client phone and the Device of its key line, never its own. The service's own hello goes to the phone at once,
-// since the phone waits for it before it says hello. It ends, and closes
-// both, when either side ends.
+// with the client phone and the key line's device, never the phone's own.
+// The service's own hello goes to the phone at once, since the phone waits
+// for it before it says hello. It ends, and closes both, when either side
+// ends.
 func phoneRelay(phone, service transport.Conn, device string) error {
 	var once sync.Once
 	stop := func() { once.Do(func() { _ = phone.Close(); _ = service.Close() }) }
@@ -1188,7 +1207,8 @@ func phoneRelay(phone, service transport.Conn, device string) error {
 	if err := json.Unmarshal(env.Body, &h); err != nil {
 		return fmt.Errorf("the phone's hello: %w", err)
 	}
-	h.Client, h.Device = proto.ClientPhone, device
+	h.Client = proto.ClientPhone
+	h.Device = device
 	if err := service.Send(proto.KindHello, env.ID, h); err != nil {
 		return err
 	}

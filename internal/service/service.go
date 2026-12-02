@@ -34,6 +34,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
+	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -472,9 +473,23 @@ type Service struct {
 	// on disk, under updateMu.
 	installing atomic.Bool
 	installed  string
+
+	// sizer holds the windows phones show, and gives them back.
+	sizer *panestream.Sizer
+	// resizeWindow sizes a stream's window (tests slow it).
+	resizeWindow func(ctx context.Context, c *panestream.Ctl, pane string, cols, rows int) error
+	// openCtl starts a pane stream's control client (tests count them).
+	openCtl func(ctx context.Context, server, pane string) (*panestream.Ctl, error)
+	// streams are the open pane streams of every phone, by id.
+	streamMu sync.Mutex
+	streams  map[string]*paneStream
+	// afterFunc runs f after d, until its stop: a phone's silence and a
+	// parked stream's grace (tests move their own clock).
+	afterFunc func(d time.Duration, f func()) (stop func() bool)
 }
 
 func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
+	sizer := panestream.NewSizer()
 	s := &Service{
 		Binary:    "dev",
 		ExeEvery:  time.Minute,
@@ -488,9 +503,14 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		scanReqs:  make(chan scanReq, 64),
 		scanEnd:   make(chan struct{}),
 
-		sampleKick: make(chan struct{}, 1),
-		queue:      queue.New(),
-		works:      workCache{asks: make(chan workKey, 64)},
+		sampleKick:   make(chan struct{}, 1),
+		queue:        queue.New(),
+		works:        workCache{asks: make(chan workKey, 64)},
+		sizer:        sizer,
+		resizeWindow: sizer.Resize,
+		openCtl:      panestream.Open,
+		streams:      map[string]*paneStream{},
+		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
 		StokerAgent: cfg.Stoker.Agent,
@@ -519,6 +539,10 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 	s.Actions = actions.Runner{Check: actions.CheckGuard, Idle: s.idle, Resting: s.resting, Answerable: s.answerable, Messageable: s.messageable, Asking: s.asking, Menu: s.menu, Stokable: s.stokable, PeerStokable: s.peerStokable}
 	return s
 }
+
+// SampleWith makes f the sampler of a service made with a nil one, before
+// Serve: a test seam for tests outside this package.
+func (s *Service) SampleWith(f func() sample.Snapshot) { s.sample = f }
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -690,6 +714,9 @@ func (s *Service) Run(ctx context.Context) {
 	for first := true; ; first = false {
 		s.readSpool()
 		s.publish(s.sample(), rec)
+		if first {
+			s.restorePockets() // the first sample names every server an agent runs on
+		}
 		s.followChains(ctx)
 		s.renameAtRest(ctx)
 		s.stoke(ctx, s.now())
@@ -802,6 +829,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
+	s.endUnlisted()
 	s.joinedOut(joined)
 	s.markMatches(snap.Sessions)
 	if s.Recovery != nil {
@@ -1106,6 +1134,8 @@ type client struct {
 	histSent   bool
 	foundGen   uint64
 	usedGen    uint64
+	// streams are the pane streams this connection opened, by id.
+	streams map[string]*paneStream
 }
 
 func (s *Service) join(cl *client) {
@@ -1205,12 +1235,13 @@ func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 // whatever the act says.
 func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) error {
 	defer c.Close()
-	stop := context.AfterFunc(ctx, func() { c.Close() })
+	closeConn := c.Close // c becomes a phoneConn below
+	stop := context.AfterFunc(ctx, func() { _ = closeConn() })
 	defer stop()
 
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true,
+		Phone: true, Panes: true,
 	}); err != nil {
 		return err
 	}
@@ -1270,11 +1301,16 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		from.FromKnown = true
 	}
 	phone := h.Client == proto.ClientPhone
+	if phone {
+		c = phoneConn{Conn: c, afterFunc: s.afterFunc}
+	}
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from}
+		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
+		streams: map[string]*paneStream{}}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
+	defer s.parkStreams(cl)
 
 	done := make(chan struct{})
 	defer close(done)
@@ -1308,9 +1344,16 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		go s.watchLoop(connCtx, cl)
 	}
 	for {
+		silent := s.dropIfSilent(cl)
 		env, err := c.Recv()
+		silent()
 		if err != nil {
 			return nil
+		}
+		switch env.Kind {
+		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
+			s.paneKind(ctx, cl, h, pid, env)
+			continue
 		}
 		if env.Kind != proto.KindAct {
 			continue

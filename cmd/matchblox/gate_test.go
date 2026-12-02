@@ -135,6 +135,35 @@ func TestGatePhoneServeIsPhone(t *testing.T) {
 	}
 }
 
+// A phone's stream names the device of its key line, and only that one: a
+// line without an id names none.
+func TestGatePhoneServeCarriesItsID(t *testing.T) {
+	got, err := gateDecision(phoneMode, "abcdef012345", remote.ServeCommand)
+	if want := []string{"serve", "--stdio", "--phone", "--device", "abcdef012345"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("gateDecision(phone, abcdef012345, serve) = %q, %v; want %q", got, err, want)
+	}
+	if got, err := gateDecision(phoneMode, "", remote.ServeCommand); err != nil || slices.Contains(got, "--device") {
+		t.Fatalf("gateDecision(phone, \"\", serve) = %q, %v; want no --device", got, err)
+	}
+}
+
+// The device is the key line's, never the request's: a phone that asks for
+// another device's stream is refused.
+func TestGateRefusesADeviceInTheRequest(t *testing.T) {
+	if os.Getenv("MATCHBLOX_GATE_CHILD") == "1" {
+		gateRun = func([]string) error { return errors.New("ran") }
+		_ = gateMain([]string{"phone", "0123456789ab"})
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGateRefusesADeviceInTheRequest$")
+	cmd.Env = append(os.Environ(), "MATCHBLOX_GATE_CHILD=1", "SSH_ORIGINAL_COMMAND="+remote.ServeCommand+" --device ffffffffffff")
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 126 {
+		t.Fatalf("exit = %v, want 126\n%s", err, out)
+	}
+}
+
 func TestGateRefusalNamesTheFixOfItsMode(t *testing.T) {
 	for _, c := range []struct{ mode, orig, want string }{
 		{"", "", "this key starts only the matchblox stream; use your own ssh login for a shell"},
