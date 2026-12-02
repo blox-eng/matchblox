@@ -33,6 +33,10 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **A phone never lands on a bare shell.** A phone that comes back goes to
+  the console it left only while that console still runs. Before, a
+  console session that had lost its console kept the phone on a shell
+  prompt, and Pocket could open no session.
 - **Two terminals can go back at once.** `ctrl+a m`, a tap on
   `◂ matchblox` or `⌥s` pressed in two terminals at the same moment now
   takes each to its own console. Before, both could land on the console of

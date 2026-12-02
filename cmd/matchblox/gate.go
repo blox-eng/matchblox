@@ -84,10 +84,10 @@ func gateMain(args []string) error {
 func nextConsole() string { return panes.HomeSession(panes.ParseHomeList(homeListing())) }
 
 // phoneConsole is the console a phone runs in: the one it left, while that
-// waits with no terminal on it, so a return finds its screen; else the next
-// free one.
+// waits with no terminal on it and its console still runs there, so a
+// return finds its screen; else the next free one.
 func phoneConsole(last string, attached map[string]int) string {
-	if n, ok := attached[last]; ok && n == 0 && remote.ConsoleSession(last) {
+	if n, ok := attached[last]; ok && n == 0 && remote.ConsoleSession(last) && consoleRuns(last) {
 		return last
 	}
 	return panes.HomeSession(attached)
