@@ -2,7 +2,7 @@ Spec: docs/superpowers/specs/2026-12-01-close-one-pane-design.md
 Spec approved: 2026-12-01
 Test command: go vet ./... && go test -timeout 18m $(go list ./... | grep -v '/internal/demo$')
 Plan approved: 2026-12-01 by the owner
-Next: builder:build
+Next: builder:review
 
 # Plan: a builder closes one agent's pane beside the list
 
@@ -11,9 +11,9 @@ Next: builder:build
 - `internal/keycmd/keycmd.go` (change) — `ClosePrefix`, the APC that hands the console a pane id to close, and `ParseClose`.
 - `internal/panes/beside.go` (change) — `CloseKeyArgv`: binds `prefix x`; in the console's window it hands the pane id to the console, elsewhere it runs the binding that was there before.
 - `cmd/matchblox/main.go` (change) — `homeBinds` installs `CloseKeyArgv` next to `BesideKeysArgv`.
-- `internal/app/beside.go` (change) — `closePaneCmd`: decides what a close does for each kind of pane, and runs it.
-- `internal/app/model.go` (change) — routes the close APC to `closePaneCmd`.
-- `internal/app/beside_test.go`, `internal/panes/beside_tmux_test.go` (real tmux), `cmd/matchblox/homebinds_test.go`, `internal/keycmd/keycmd_test.go` (change) — the tests.
+- `internal/app/beside.go` (change) — `closePane`: decides what a close does for each kind of pane, and runs it.
+- `internal/app/model.go` (change) — routes the close APC to `closePane`.
+- `internal/app/closepane_test.go` (new), `internal/panes/close_test.go` (new), `internal/panes/beside_tmux_test.go` (real tmux), `cmd/matchblox/homebinds_test.go`, `internal/keycmd/keycmd_test.go` (change) — the tests.
 - `docs/keys.md`, `CHANGELOG.md`, `www/` (change) — the key for a builder.
 
 ## Task 1: the console reads a close request
@@ -67,6 +67,18 @@ Next: builder:build
 ## Changes during build
 
 - Task 2: `CloseKeyBefore(keys, kept)` also reads `@matchblox_close_before`, and `CloseKeyArgv` writes it. Reason: a second console start reads matchblox's own binding from `list-keys`, and the builder's binding was lost. A pure test, `TestCloseKeyBeforeReadsTheBinding` (`internal/panes/close_test.go`), runs on every OS; the real-tmux tests build on Linux only. `homeBinds` takes `closeBefore`, read once by `closeKeyBefore` in `main.go`.
+- Tasks 3 and 4: the function is `closePane`, not `closePaneCmd`, and its tests are in `internal/app/closepane_test.go`, not `beside_test.go`. Reason: the close returns a model and a command, as the other key handlers in `beside.go` do; the new file keeps the close tests together.
+
+## Changes during review (2026-12-02)
+
+The rulings are the person's answers at the review's first question.
+
+- prefix x closes a view only. A view is a pane whose `#{pane_start_command}` holds `remote.ViewMark`. An agent's pane, the builder's own split (also an `ssh` or a `tmux`), the list, an open review and an opening view stay, and the bar says why. Reason: tmux asked y/n before matchblox took `x`; a close with no question must never lose work.
+- The list changes after tmux closes the pane, and one close runs at a time (`m.closing`). Reason: a model that changed first kept a pane tmux did not close, and two quick closes wrote a dead pane to `@matchblox_chain`.
+- A chain of one closes as the last view. Reason: it panicked.
+- `@matchblox_close_before` keeps the builder's whole `list-keys` line, so `-r` and a `\;` list stay, and an unbound `x` stays unbound outside the console's window.
+- The landing page is unchanged. Reason: the page is at its 480-word cap (`TestTheLandingIsShort`).
+- Out of scope, a follow-up issue: the list before the agent pane opens or from a grouped session, and a restarted console's kept chain.
 
 ## Lens findings
 
