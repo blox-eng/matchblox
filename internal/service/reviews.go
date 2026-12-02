@@ -556,10 +556,14 @@ func (s *Service) recordRemoteDefaults(ctx context.Context, dir string, d map[st
 // configPath is the config file the service reads: ConfigPath, else the
 // default.
 func (s *Service) configPath() string {
-	if s.ConfigPath != "" {
-		return s.ConfigPath
+	path := s.ConfigPath
+	if path == "" {
+		path = config.Path()
 	}
-	return config.Path()
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return path
 }
 
 // reviewGit runs the scan's git: ReviewGit, else scanGit.

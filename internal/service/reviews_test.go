@@ -787,3 +787,11 @@ func TestUnsentCommentsFollowTheChange(t *testing.T) {
 		t.Fatalf("ok after the discard: %+v", res)
 	}
 }
+
+func TestConfigPathIsAbsolute(t *testing.T) {
+	s := &Service{ConfigPath: "strict.toml"}
+	got := s.configPath()
+	if !filepath.IsAbs(got) {
+		t.Fatalf("configPath() = %q: a hook in another folder cannot find it", got)
+	}
+}
