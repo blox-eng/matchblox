@@ -362,10 +362,13 @@ class AgentTerminalView: TerminalView {
     /// those lines, and the `ui-test-rows` element beside it lists each one with its row's frame.
     private static let showsText = ProcessInfo.processInfo.arguments.contains("-uiTestTerminalText")
     private lazy var rowsNote = RowsNote(terminal: self)
+    /// The value set on the view, such as the console's click note. Read back through `super`,
+    /// it reached the UI tests empty.
+    private var note: String?
 
     override var accessibilityValue: String? {
-        get { Self.showsText ? screenText : super.accessibilityValue }
-        set { super.accessibilityValue = newValue }
+        get { Self.showsText ? screenText : note }
+        set { note = newValue }
     }
 
     override func didMoveToSuperview() {
