@@ -325,6 +325,10 @@ extension SessionPaneView: @preconcurrency TerminalViewDelegate {
         terminal.scrollChanged()
     }
 
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        terminal.onLink(link, CGRect(x: terminal.bounds.midX, y: terminal.bounds.midY, width: 0, height: 0))
+    }
+
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
