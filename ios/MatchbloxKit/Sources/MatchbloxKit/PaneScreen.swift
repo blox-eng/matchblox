@@ -1,0 +1,147 @@
+import Foundation
+
+/// What a computer's link says about one open session.
+public enum PaneEvent: Equatable, Sendable {
+    case opened(PaneOpened)
+    case output(PaneOutput)
+    case ended(why: String)
+    /// The link dropped: the screen keeps its last frame, dimmed.
+    case dimmed
+    case live
+    /// No open was sent: `code` is a `PaneCode`, or `matchblox` for a host that streams no panes.
+    case refused(code: String)
+}
+
+/// One open session: the bytes its terminal draws, in the stream's order, and the keys it
+/// sends, to its own stream only. Nothing here writes to disk.
+public struct PaneScreen: Equatable, Sendable {
+    public enum Phase: Equatable, Sendable {
+        case opening
+        case live
+        case dimmed
+        case ended(String)
+        case refused(String)
+    }
+
+    public let name: String
+    public let host: String
+    public private(set) var phase = Phase.opening
+    public private(set) var stream: String?
+    public private(set) var seq: UInt64 = 0
+    /// The bytes that draw the screen shown: the last fresh screen and the output after it.
+    public private(set) var lastFeed: [UInt8] = []
+    /// The line over a dimmed screen.
+    public private(set) var reach: String?
+    /// The output skipped a number: nothing draws until a fresh screen comes.
+    public private(set) var needsSnapshot = false
+
+    public init(name: String, host: String) {
+        self.name = name
+        self.host = host
+    }
+
+    /// The bytes to draw, if any.
+    public mutating func apply(_ e: PaneEvent) -> [UInt8]? {
+        switch e {
+        case .opened(let opened):
+            if let snap = opened.snapshot {
+                stream = opened.stream
+                return fresh(snap, seq: snap.seq)
+            }
+            if !opened.resumed {
+                stop(opened.code)
+            } else if opened.stream == stream {
+                phase = .live
+                reach = nil
+            } else {
+                needsSnapshot = true
+            }
+        case .output(let out):
+            guard out.stream == stream, out.seq > seq else { return nil }
+            if let snap = out.reset { return fresh(snap, seq: out.seq) }
+            guard !needsSnapshot, out.seq == seq + 1 else {
+                needsSnapshot = true
+                return nil
+            }
+            seq = out.seq
+            let bytes = [UInt8](out.data)
+            lastFeed += bytes
+            return bytes
+        case .ended:
+            stop(PaneCode.gone)
+        case .dimmed:
+            guard phase == .live || phase == .opening else { return nil }
+            phase = .dimmed
+            reach = "Can't reach \(host) · trying again"
+        case .live:
+            guard phase == .dimmed else { return nil }
+            phase = stream == nil ? .opening : .live
+            reach = nil
+        case .refused(let code):
+            stop(code)
+        }
+        return nil
+    }
+
+    /// Nil unless this screen is live on a stream: a key never waits for another one.
+    public func input(_ bytes: [UInt8]) -> PaneInput? {
+        guard phase == .live, let stream else { return nil }
+        return PaneInput(stream: stream, data: Data(bytes))
+    }
+
+    public mutating func close() {
+        stream = nil
+    }
+
+    private mutating func fresh(_ snap: PaneSnapshot, seq: UInt64) -> [UInt8] {
+        self.seq = seq
+        needsSnapshot = false
+        phase = .live
+        reach = nil
+        lastFeed = Self.frame(snap)
+        return lastFeed
+    }
+
+    private mutating func stop(_ code: String) {
+        stream = nil
+        reach = nil
+        switch code {
+        case PaneCode.gone: phase = .ended("\(name) ended on \(host)")
+        case PaneCode.refused: phase = .refused("Can't open \(name) on \(host). Run matchblox pair on \(host) again.")
+        case PaneCode.noTmux: phase = .refused("\(name) runs outside tmux on \(host)")
+        case PaneCode.tmux: phase = .refused(Opening.updateLine(host: host, need: .tmux))
+        case "matchblox": phase = .refused(Opening.updateLine(host: host, need: .matchblox))
+        case PaneCode.full: phase = .refused("8 sessions are open on \(host). Close one to open another.")
+        default: phase = .refused("Can't open \(name) on \(host).")
+        }
+    }
+
+    /// One frame that re-creates the host's pane: a reset, its history and screen, the cursor,
+    /// then the modes tmux reports. In the alternate screen the history goes to the main
+    /// screen's scrollback first.
+    static func frame(_ s: PaneSnapshot) -> [UInt8] {
+        let newline = UInt8(ascii: "\n")
+        let crlf = Array("\r\n".utf8)
+        var lines = Array(s.text.utf8).split(separator: newline, omittingEmptySubsequences: false)
+        if s.text.utf8.last == newline { lines.removeLast() }
+        let screen = s.alt ? min(s.rows, lines.count) : lines.count
+
+        var out = Array("\u{1b}c".utf8)
+        for line in lines.dropLast(screen) {
+            out += line
+            out += crlf
+        }
+        if s.alt { out += Array("\u{1b}[?1049h\u{1b}[H".utf8) }
+        out += Array(lines.suffix(screen).joined(separator: crlf))
+
+        let cursor = Array("\u{1b}[\(s.cursorY + 1);\(s.cursorX + 1)H".utf8)
+        out += cursor
+        if !s.cursorOn { out += Array("\u{1b}[?25l".utf8) }
+        if s.keypadCursor { out += Array("\u{1b}[?1h".utf8) }
+        if s.keypad { out += Array("\u{1b}=".utf8) }
+        if s.scrollUpper != 0 || s.scrollLower != s.rows - 1 {
+            out += Array("\u{1b}[\(s.scrollUpper + 1);\(s.scrollLower + 1)r".utf8) + cursor
+        }
+        return out
+    }
+}

@@ -1,0 +1,152 @@
+import XCTest
+import MatchbloxKit
+
+final class PaneScreenTests: XCTestCase {
+    private let esc: UInt8 = 0x1b
+
+    private func snapshot(
+        seq: UInt64 = 5, cursorX: Int = 2, cursorY: Int = 1, alt: Bool = false, cursorOn: Bool = true,
+        keypadCursor: Bool = false, keypad: Bool = false, scrollUpper: Int = 0, scrollLower: Int = 9,
+        text: String = "one\ntwo\n> \n"
+    ) -> PaneSnapshot {
+        PaneSnapshot(
+            seq: seq, cols: 40, rows: 10, cursorX: cursorX, cursorY: cursorY, alt: alt, cursorOn: cursorOn,
+            keypadCursor: keypadCursor, keypad: keypad, scrollUpper: scrollUpper, scrollLower: scrollLower, text: text
+        )
+    }
+
+    private func live(_ stream: String, _ snap: PaneSnapshot? = nil) -> PaneScreen {
+        var screen = PaneScreen(name: "api", host: "desk")
+        _ = screen.apply(.opened(PaneOpened(stream: stream, snapshot: snap ?? snapshot())))
+        return screen
+    }
+
+    private func output(_ stream: String, _ seq: UInt64, _ text: String) -> PaneEvent {
+        .output(PaneOutput(stream: stream, seq: seq, data: Data(text.utf8)))
+    }
+
+    private func bytes(_ text: String) -> [UInt8] { Array(text.utf8) }
+
+    /// A key typed on screen A goes to A's stream only, and none is kept once A closes, so the
+    /// next screen never sends it to another session.
+    func testInputCarriesOnlyThisScreensStream() {
+        var screen = live("s-a")
+        XCTAssertEqual(screen.input([0x6c]), PaneInput(stream: "s-a", data: Data([0x6c])))
+        screen.close()
+        XCTAssertNil(screen.input([0x6c]))
+        XCTAssertNil(PaneScreen(name: "api", host: "desk").input([0x6c]), "no stream before the open")
+    }
+
+    /// Another session's output never draws on this screen nor moves its order.
+    func testOutputOfAnotherStreamIsIgnored() {
+        var screen = live("s-a")
+        let before = screen
+        XCTAssertNil(screen.apply(output("s-b", 6, "secret")))
+        XCTAssertNil(screen.apply(.output(PaneOutput(stream: "s-b", seq: 6, reset: snapshot(seq: 6)))))
+        XCTAssertEqual(screen, before)
+    }
+
+    func testSnapshotFeedsOneResetFrame() {
+        var screen = PaneScreen(name: "api", host: "desk")
+        let frame = screen.apply(.opened(PaneOpened(stream: "s-a", snapshot: snapshot())))
+        XCTAssertEqual(frame, [esc] + bytes("c") + bytes("one\r\ntwo\r\n> ") + [esc] + bytes("[2;3H"))
+        XCTAssertEqual(screen.phase, .live)
+        XCTAssertEqual(screen.stream, "s-a")
+        XCTAssertEqual(screen.seq, 5)
+        XCTAssertEqual(screen.lastFeed, frame)
+    }
+
+    func testResumeContinuesInOrder() {
+        var screen = live("s-a")
+        XCTAssertNil(screen.apply(.opened(PaneOpened(stream: "s-a", resumed: true))))
+        XCTAssertEqual(screen.apply(output("s-a", 6, "six")), bytes("six"))
+        XCTAssertNil(screen.apply(output("s-a", 6, "six")), "a duplicate")
+        XCTAssertEqual(screen.apply(output("s-a", 7, "seven")), bytes("seven"))
+        XCTAssertEqual(screen.seq, 7)
+        XCTAssertFalse(screen.needsSnapshot)
+
+        XCTAssertNil(screen.apply(output("s-a", 9, "nine")), "a gap")
+        XCTAssertTrue(screen.needsSnapshot)
+        XCTAssertNil(screen.apply(output("s-a", 8, "eight")), "nothing draws until a fresh screen")
+
+        let reset = screen.apply(.output(PaneOutput(stream: "s-a", seq: 10, reset: snapshot(seq: 10))))
+        XCTAssertEqual(reset.map { Array($0.prefix(2)) }, [esc] + bytes("c"))
+        XCTAssertFalse(screen.needsSnapshot)
+        XCTAssertEqual(screen.seq, 10)
+        XCTAssertEqual(screen.lastFeed, reset)
+    }
+
+    func testDropDimsAndKeepsTheFrame() {
+        var screen = live("s-a")
+        _ = screen.apply(output("s-a", 6, "six"))
+        let frame = screen.lastFeed
+        XCTAssertNil(screen.apply(.dimmed))
+        XCTAssertEqual(screen.phase, .dimmed)
+        XCTAssertEqual(screen.lastFeed, frame)
+        XCTAssertEqual(screen.reach, "Can't reach desk · trying again")
+        XCTAssertNil(screen.input([0x6c]), "a stale screen takes no keys")
+
+        XCTAssertNil(screen.apply(.live))
+        XCTAssertEqual(screen.phase, .live)
+        XCTAssertNil(screen.reach)
+    }
+
+    private func frame(_ snap: PaneSnapshot) -> [UInt8] {
+        var screen = PaneScreen(name: "api", host: "desk")
+        return screen.apply(.opened(PaneOpened(stream: "s-a", snapshot: snap))) ?? []
+    }
+
+    private func ends(_ frame: [UInt8], with tail: String) -> Bool {
+        frame.count >= tail.utf8.count && Array(frame.suffix(tail.utf8.count)) == bytes(tail)
+    }
+
+    func testSnapshotSetsTheModes() {
+        let cursor = "\u{1b}[2;3H"
+        XCTAssertTrue(ends(frame(snapshot(cursorOn: false)), with: cursor + "\u{1b}[?25l"))
+        XCTAssertTrue(ends(frame(snapshot(keypadCursor: true)), with: cursor + "\u{1b}[?1h"))
+        XCTAssertTrue(ends(frame(snapshot(keypad: true)), with: cursor + "\u{1b}="))
+        XCTAssertTrue(ends(frame(snapshot(scrollUpper: 2, scrollLower: 9)), with: cursor + "\u{1b}[3;10r" + cursor))
+        XCTAssertTrue(ends(frame(snapshot()), with: "> " + cursor), "default modes and a full-screen region add nothing")
+    }
+
+    /// In the alternate screen, the history goes to the main screen's scrollback and the screen's
+    /// rows to the alternate screen, from its top.
+    func testAlternateScreenComesBeforeTheScreenLines() {
+        let history = (1...3).map { "h\($0)" }
+        let rows = (1...10).map { "r\($0)" }
+        let text = (history + rows).joined(separator: "\n") + "\n"
+        let got = frame(snapshot(alt: true, text: text))
+        let want = [esc] + bytes("c") + bytes("h1\r\nh2\r\nh3\r\n") + [esc] + bytes("[?1049h") + [esc] + bytes("[H")
+            + bytes(rows.joined(separator: "\r\n")) + [esc] + bytes("[2;3H")
+        XCTAssertEqual(got, want)
+    }
+
+    func testGoneEndsAndRefusedSaysPair() {
+        var gone = PaneScreen(name: "api", host: "desk")
+        XCTAssertNil(gone.apply(.opened(PaneOpened(stream: "", code: PaneCode.gone))))
+        XCTAssertEqual(gone.phase, .ended("api ended on desk"))
+
+        var refused = PaneScreen(name: "api", host: "desk")
+        _ = refused.apply(.opened(PaneOpened(stream: "", code: PaneCode.refused)))
+        XCTAssertEqual(refused.phase, .refused("Can't open api on desk. Run matchblox pair on desk again."))
+
+        var ended = live("s-a")
+        XCTAssertNil(ended.apply(.ended(why: "gone")))
+        XCTAssertEqual(ended.phase, .ended("api ended on desk"))
+        XCTAssertNil(ended.input([0x6c]))
+    }
+
+    func testEachCodeSaysItsLine() {
+        let lines = [
+            PaneCode.noTmux: "api runs outside tmux on desk",
+            PaneCode.tmux: "Update tmux on desk to 3.2 or later to open sessions in Pocket",
+            "matchblox": "Update matchblox on desk to open sessions in Pocket",
+            PaneCode.full: "8 sessions are open on desk. Close one to open another.",
+        ]
+        for (code, line) in lines {
+            var screen = PaneScreen(name: "api", host: "desk")
+            _ = screen.apply(.refused(code: code))
+            XCTAssertEqual(screen.phase, .refused(line), code)
+        }
+    }
+}

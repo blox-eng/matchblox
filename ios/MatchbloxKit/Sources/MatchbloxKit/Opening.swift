@@ -42,6 +42,21 @@ public enum Opening {
         }
     }
 
+    /// What is too old for Pocket to open sessions on a computer.
+    public enum Update: Equatable, Sendable {
+        case matchblox
+        case tmux
+        case pocket
+    }
+
+    public static func updateLine(host: String, need: Update) -> String {
+        switch need {
+        case .matchblox: "Update matchblox on \(host) to open sessions in Pocket"
+        case .tmux: "Update tmux on \(host) to 3.2 or later to open sessions in Pocket"
+        case .pocket: "Update Pocket to open sessions on \(host)"
+        }
+    }
+
     /// The console offers the Hosts screen while any host is paired, so the only host can be
     /// removed there too. Before, Hosts showed with two or more, and a single host could not be
     /// unpaired from the app: it opened straight into its console with no list to swipe.

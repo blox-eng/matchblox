@@ -148,4 +148,11 @@ final class OpeningTests: XCTestCase {
         XCTAssertEqual(Opening.feedStopLine(.unreachable, host: "build-box"),
                        "Can't reach build-box. Open it to check its address, then tap Try again.")
     }
+
+    /// A computer that cannot stream a session names the side to update.
+    func testUpdateLines() {
+        XCTAssertEqual(Opening.updateLine(host: "desk", need: .matchblox), "Update matchblox on desk to open sessions in Pocket")
+        XCTAssertEqual(Opening.updateLine(host: "desk", need: .tmux), "Update tmux on desk to 3.2 or later to open sessions in Pocket")
+        XCTAssertEqual(Opening.updateLine(host: "desk", need: .pocket), "Update Pocket to open sessions on desk")
+    }
 }
