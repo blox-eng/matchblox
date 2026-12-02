@@ -90,6 +90,9 @@ type Hello struct {
 	// Phone, in the service's hello: it serves a phone PhoneState and
 	// pick: acts only. False: an older service, which sends State.
 	Phone bool `json:"phone,omitempty"`
+	// Panes, in the service's hello: it streams an agent's pane to a
+	// phone. False: an older service; Pocket says to update matchblox.
+	Panes bool `json:"panes,omitempty"`
 }
 
 // QuestionChanged refuses an answer to a menu that is not the one the

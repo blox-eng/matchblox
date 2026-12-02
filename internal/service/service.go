@@ -1194,7 +1194,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true,
+		Phone: true, Panes: true,
 	}); err != nil {
 		return err
 	}
