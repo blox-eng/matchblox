@@ -934,9 +934,9 @@ func TestHoldBrokenConfigWaits(t *testing.T) {
 	}
 }
 
-// git 2.46 and later runs reference-transaction inside `git init` and
-// `git clone`, before the folder is a repository: the forwarder runs
-// matchblox there, and matchblox lets it go.
+// git 2.46 and later runs reference-transaction inside `git init`, before
+// the folder is a repository: the forwarder runs matchblox there, and
+// matchblox lets it go. A clone and a first commit must go too.
 func TestInitAndCloneInAMatchGo(t *testing.T) {
 	w := newHookWorld(t)
 	root := filepath.Dir(w.repo)
