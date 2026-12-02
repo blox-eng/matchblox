@@ -518,6 +518,10 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 	return s
 }
 
+// SampleWith makes f the sampler of a service made with a nil one, before
+// Serve: a test seam for tests outside this package.
+func (s *Service) SampleWith(f func() sample.Snapshot) { s.sample = f }
+
 func (s *Service) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
