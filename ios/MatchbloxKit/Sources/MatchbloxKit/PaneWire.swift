@@ -1,0 +1,161 @@
+import Foundation
+
+// The pane stream's wire (`proto/pane.go`): Pocket opens one listed session by its phone id and
+// gets its screen, then its output. Byte fields are `Data`, base64 on the wire as Go's `[]byte`.
+
+/// Why an open failed, in `PaneOpened.code`.
+public enum PaneCode {
+    public static let gone = "gone"
+    public static let noTmux = "notmux"
+    public static let tmux = "tmux"
+    public static let refused = "refused"
+    public static let full = "full"
+}
+
+public struct PaneOpen: Codable, Equatable, Sendable {
+    public var id: String
+    public var cols: Int
+    public var rows: Int
+    public var resume: PaneResume?
+
+    public init(id: String, cols: Int, rows: Int, resume: PaneResume? = nil) {
+        self.id = id
+        self.cols = cols
+        self.rows = rows
+        self.resume = resume
+    }
+}
+
+public struct PaneResume: Codable, Equatable, Sendable {
+    public var stream: String
+    public var seq: UInt64
+
+    public init(stream: String, seq: UInt64) {
+        self.stream = stream
+        self.seq = seq
+    }
+}
+
+public struct PaneOpened: Codable, Equatable, Sendable {
+    public var stream: String
+    public var err: String
+    public var code: String
+    public var resumed: Bool
+    public var snapshot: PaneSnapshot?
+
+    public init(stream: String, err: String = "", code: String = "", resumed: Bool = false, snapshot: PaneSnapshot? = nil) {
+        self.stream = stream
+        self.err = err
+        self.code = code
+        self.resumed = resumed
+        self.snapshot = snapshot
+    }
+}
+
+public struct PaneSnapshot: Codable, Equatable, Sendable {
+    public var seq: UInt64
+    public var cols: Int
+    public var rows: Int
+    public var cursorX: Int
+    public var cursorY: Int
+    public var alt: Bool
+    public var cursorOn: Bool
+    public var keypadCursor: Bool
+    public var keypad: Bool
+    public var scrollUpper: Int
+    public var scrollLower: Int
+    public var text: String
+
+    public init(
+        seq: UInt64, cols: Int, rows: Int, cursorX: Int, cursorY: Int, alt: Bool, cursorOn: Bool,
+        keypadCursor: Bool, keypad: Bool, scrollUpper: Int, scrollLower: Int, text: String
+    ) {
+        self.seq = seq
+        self.cols = cols
+        self.rows = rows
+        self.cursorX = cursorX
+        self.cursorY = cursorY
+        self.alt = alt
+        self.cursorOn = cursorOn
+        self.keypadCursor = keypadCursor
+        self.keypad = keypad
+        self.scrollUpper = scrollUpper
+        self.scrollLower = scrollLower
+        self.text = text
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case seq, cols, rows, alt, keypad, text
+        case cursorX = "cursor_x"
+        case cursorY = "cursor_y"
+        case cursorOn = "cursor_on"
+        case keypadCursor = "keypad_cursor"
+        case scrollUpper = "scroll_upper"
+        case scrollLower = "scroll_lower"
+    }
+}
+
+public struct PaneOutput: Codable, Equatable, Sendable {
+    public var stream: String
+    public var seq: UInt64
+    public var data: Data
+    public var reset: PaneSnapshot?
+
+    public init(stream: String, seq: UInt64, data: Data = Data(), reset: PaneSnapshot? = nil) {
+        self.stream = stream
+        self.seq = seq
+        self.data = data
+        self.reset = reset
+    }
+
+    enum CodingKeys: String, CodingKey { case stream, seq, data, reset }
+
+    // Go sends no bytes as `"data": null`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        stream = try c.decode(String.self, forKey: .stream)
+        seq = try c.decode(UInt64.self, forKey: .seq)
+        data = try c.decodeIfPresent(Data.self, forKey: .data) ?? Data()
+        reset = try c.decodeIfPresent(PaneSnapshot.self, forKey: .reset)
+    }
+}
+
+public struct PaneInput: Codable, Equatable, Sendable {
+    public var stream: String
+    public var data: Data
+
+    public init(stream: String, data: Data) {
+        self.stream = stream
+        self.data = data
+    }
+}
+
+public struct PaneSize: Codable, Equatable, Sendable {
+    public var stream: String
+    public var cols: Int
+    public var rows: Int
+
+    public init(stream: String, cols: Int, rows: Int) {
+        self.stream = stream
+        self.cols = cols
+        self.rows = rows
+    }
+}
+
+public struct PaneClose: Codable, Equatable, Sendable {
+    public var stream: String
+
+    public init(stream: String) {
+        self.stream = stream
+    }
+}
+
+public struct PaneEnded: Codable, Equatable, Sendable {
+    public var stream: String
+    public var why: String
+
+    public init(stream: String, why: String) {
+        self.stream = stream
+        self.why = why
+    }
+}
