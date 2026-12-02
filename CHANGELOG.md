@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-02
+
 ### Added
 
 - **Phones can stream an agent's pane.** `matchblox serve` sends a listed
@@ -2353,7 +2355,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.73.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.0...HEAD
+[0.74.0]: https://github.com/blox-eng/matchblox/compare/v0.73.0...v0.74.0
 [0.73.0]: https://github.com/blox-eng/matchblox/compare/v0.72.1...v0.73.0
 [0.72.1]: https://github.com/blox-eng/matchblox/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/blox-eng/matchblox/compare/v0.71.2...v0.72.0
