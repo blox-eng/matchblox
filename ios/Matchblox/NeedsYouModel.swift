@@ -1,5 +1,4 @@
 import Foundation
-import LocalAuthentication
 import MatchbloxKit
 import Observation
 
@@ -71,16 +70,8 @@ final class NeedsYouModel {
 
     /// Every session is claimed under the name of the link it came on, and routed by it.
     @ObservationIgnored private var names = PhoneLinks()
-    /// One Face ID prompt opens the keys of every computer, and keeps the console's grace.
-    @ObservationIgnored private let unlock = SharedUnlock<LAContext>(
-        evaluate: {
-            let context = LAContext()
-            context.touchIDAuthenticationAllowableReuseDuration = 10
-            _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Show what your agents need.")
-            return context
-        },
-        invalidate: { $0.invalidate() }
-    )
+    /// One link per paired computer, which the sessions it opens share.
+    @ObservationIgnored private let hostLinks = Links()
     /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
     /// the app opens its console with the line.
     @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
@@ -141,17 +132,14 @@ final class NeedsYouModel {
             names.remove(id: link.id)
         }
         links.removeAll { !paired.contains($0.host.fingerprint) }
-        if !hosts.contains(where: { !$0.isDemo }) {
-            let unlock = unlock
-            Task { await unlock.drop() }
-        }
+        hostLinks.keep(hosts)
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
                 for feed in DemoPhoneStream.load(now: now) {
                     add(host: host, label: feed.label, feed: feed)
                 }
             } else {
-                add(host: host, label: host.label, feed: HostPhoneFeed(host: host, unlock: unlock))
+                add(host: host, label: host.label, feed: hostLinks.link(host))
             }
         }
         if clock == nil {
@@ -166,10 +154,7 @@ final class NeedsYouModel {
 
     /// Pocket left or came back to the screen: the unlock keeps the console's grace.
     func scene(active: Bool) {
-        let unlock = unlock
-        Task {
-            if active { await unlock.returned() } else { await unlock.backgrounded() }
-        }
+        hostLinks.scene(active: active)
     }
 
     /// Why feeds stopped, once each: one cancelled Face ID stops every computer with one line.
