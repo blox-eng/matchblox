@@ -611,8 +611,9 @@ func (c phoneConn) Send(kind proto.Kind, id string, body any) error {
 const endedWait = 2 * time.Second
 
 // endStream drops st from both tables, tells its phone why unless why is
-// empty or the stream is parked, and then gives its window back: a stalled
-// tmux delays only that.
+// empty or the stream is parked, and then gives its window back in the
+// background: a stalled tmux holds up neither its caller nor the phone's
+// link, which a close runs on.
 func (s *Service) endStream(st *paneStream, why string) {
 	s.streamMu.Lock()
 	cl := st.cl
@@ -635,5 +636,5 @@ func (s *Service) endStream(st *paneStream, why string) {
 			cl.c.Close() // a phone that reads nothing more is gone
 		}
 	}
-	s.giveBack(st.ctl, st.pane)
+	go s.giveBack(st.ctl, st.pane)
 }

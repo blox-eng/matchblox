@@ -1314,3 +1314,44 @@ func TestRunDoesNotWaitBehindAStalledPhone(t *testing.T) {
 	time.Sleep(3*time.Second - time.Since(stalled))
 	resetOf(t, c, stream, 2*time.Second)
 }
+
+// TestAClosedPaneOnAStalledServerKeepsTheLink: a close waits for no
+// stalled tmux, so the same link answers its next ping at once.
+func TestAClosedPaneOnAStalledServerKeepsTheLink(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	pid, err := strconv.Atoi(tmux("display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGCONT) })
+	pong := make(chan struct{})
+	go func() {
+		for {
+			env, err := c.Recv()
+			if err != nil {
+				return
+			}
+			if env.Kind == proto.KindPong && env.ID == "p1" {
+				close(pong)
+				return
+			}
+		}
+	}()
+	go func() {
+		_ = c.Send(proto.KindClose, "c1", proto.PaneClose{Stream: stream})
+		_ = c.Send(proto.KindPing, "p1", struct{}{})
+	}()
+	select {
+	case <-pong:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("no pong within 500 ms of a close on a stalled server")
+	}
+}
