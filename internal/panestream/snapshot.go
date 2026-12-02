@@ -18,25 +18,28 @@ const modes = "#{cursor_x},#{cursor_y},#{alternate_on},#{pane_width},#{pane_heig
 	"#{cursor_flag},#{keypad_cursor_flag},#{keypad_flag},#{scroll_region_upper},#{scroll_region_lower}"
 
 // Snapshot gives pane's screen, its modes and at most proto.SnapshotLines of
-// its history. Output read before the capture's end is in it, so it never
-// comes on c's Output; what follows does. The service sets Seq.
+// its history, read on one command line so the cursor matches the text.
+// Output read before the capture's end is in it, so it never comes on c's
+// Output; what follows does. The service sets Seq.
 func Snapshot(ctx context.Context, c *Ctl, pane string) (proto.PaneSnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, snapshotWait)
 	defer cancel()
 	var s proto.PaneSnapshot
-	line, err := c.Run(ctx, "display-message", "-p", "-t", pane, modes)
+	replies, err := c.runCut(ctx,
+		[]string{"display-message", "-p", "-t", pane, modes},
+		[]string{"capture-pane", "-p", "-e", "-t", pane, "-S", "-" + strconv.Itoa(proto.SnapshotLines)})
 	if err != nil {
 		return s, err
 	}
-	n, err := ints(strings.TrimSpace(line), 10)
+	n, err := ints(strings.TrimSpace(replies[0]), 10)
 	if err != nil {
-		return s, fmt.Errorf("tmux pane modes %q: %w", line, err)
+		return s, fmt.Errorf("tmux pane modes %q: %w", replies[0], err)
 	}
 	s.CursorX, s.CursorY, s.Alt, s.Cols, s.Rows = n[0], n[1], n[2] == 1, n[3], n[4]
 	s.CursorOn, s.KeypadCursor, s.Keypad = n[5] == 1, n[6] == 1, n[7] == 1
 	s.ScrollUpper, s.ScrollLower = n[8], n[9]
-	s.Text, err = c.runCut(ctx, "capture-pane", "-p", "-e", "-t", pane, "-S", "-"+strconv.Itoa(proto.SnapshotLines))
-	return s, err
+	s.Text = replies[1]
+	return s, nil
 }
 
 func ints(s string, want int) ([]int, error) {

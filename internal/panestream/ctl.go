@@ -108,38 +108,57 @@ func (c *Ctl) Changed() <-chan struct{} { return c.changed }
 // so an arg with one is refused. At ctx's end the client closes, so a late
 // reply is never read as the next command's.
 func (c *Ctl) Run(ctx context.Context, args ...string) (string, error) {
-	return c.do(ctx, false, args)
+	texts, err := c.do(ctx, false, [][]string{args})
+	if err != nil {
+		return "", err
+	}
+	return texts[0], nil
 }
 
-// runCut is Run, and drops the output read before the reply's end: what a
-// capture holds never comes on Output too.
-func (c *Ctl) runCut(ctx context.Context, args ...string) (string, error) {
-	return c.do(ctx, true, args)
+// runCut runs cmds as one command line, so tmux reads no pane output between
+// them, and gives one reply per command. It drops the output read before the
+// replies' end: what a capture holds never comes on Output too.
+func (c *Ctl) runCut(ctx context.Context, cmds ...[]string) ([]string, error) {
+	return c.do(ctx, true, cmds)
 }
 
-func (c *Ctl) do(ctx context.Context, cut bool, args []string) (string, error) {
-	quoted := make([]string, len(args))
-	for i, a := range args {
-		if strings.ContainsAny(a, "\r\n") {
-			return "", fmt.Errorf("tmux argument %q holds a line break", a)
+// do sends cmds joined by a bare ";", tmux's separator on a control-mode
+// line (a quoted or escaped one is an argument). tmux skips a line's
+// commands after one fails, so the first error is the line's last reply.
+func (c *Ctl) do(ctx context.Context, cut bool, cmds [][]string) ([]string, error) {
+	line := make([]string, len(cmds))
+	for i, args := range cmds {
+		quoted := make([]string, len(args))
+		for j, a := range args {
+			if strings.ContainsAny(a, "\r\n") {
+				return nil, fmt.Errorf("tmux argument %q holds a line break", a)
+			}
+			quoted[j] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 		}
-		quoted[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		line[i] = strings.Join(quoted, " ")
 	}
 	c.run.Lock()
 	defer c.run.Unlock()
 	c.cutNext.Store(cut)
-	if _, err := io.WriteString(c.in, strings.Join(quoted, " ")+"\n"); err != nil {
-		return "", errEnded
+	if _, err := io.WriteString(c.in, strings.Join(line, " ; ")+"\n"); err != nil {
+		return nil, errEnded
 	}
-	select {
-	case r := <-c.replies:
-		return r.text, r.err
-	case <-c.ended:
-		return "", errEnded
-	case <-ctx.Done():
-		c.Close()
-		return "", ctx.Err()
+	texts := make([]string, 0, len(cmds))
+	for range cmds {
+		select {
+		case r := <-c.replies:
+			if r.err != nil {
+				return nil, r.err
+			}
+			texts = append(texts, r.text)
+		case <-c.ended:
+			return nil, errEnded
+		case <-ctx.Done():
+			c.Close()
+			return nil, ctx.Err()
+		}
 	}
+	return texts, nil
 }
 
 // Close ends the client.

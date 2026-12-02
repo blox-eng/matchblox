@@ -2,6 +2,7 @@ package panestream
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -166,4 +167,40 @@ func tail(s string) string {
 		return s[len(s)-200:]
 	}
 	return s
+}
+
+// TestSnapshotCursorMatchesItsText: a pane that writes nonstop moves its
+// cursor between two commands, so the phone would draw the cursor on a
+// line it no longer is on. The cursor ends its line, or a read that stops
+// between the pty's \r and \n leaves it at column 0 of a whole line.
+func TestSnapshotCursorMatchesItsText(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	tmux("new-session", "-d", "-s", "work", "-x", "80", "-y", "24",
+		`awk 'BEGIN { for (i = 0; ; i++) { printf "\n%d:", i; for (j = 0; j < i % 60; j++) printf "x"; fflush() } }'`)
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	waitUntil(t, "a full screen", func() bool { return strings.Count(tmux("capture-pane", "-p", "-t", pane), ":") >= 23 })
+	c := open(t, server, pane)
+
+	for run := range 20 {
+		snap, err := Snapshot(t.Context(), c, pane)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSuffix(snap.Text, "\n"), "\n")
+		if len(lines) < snap.Rows {
+			t.Fatalf("run %d: %d lines, under the screen's %d", run, len(lines), snap.Rows)
+		}
+		row := lines[len(lines)-snap.Rows+snap.CursorY]
+		if len(row) != snap.CursorX && (snap.CursorX != 0 || !whole(row)) {
+			t.Fatalf("run %d: the cursor is at column %d of row %d, which holds %q", run, snap.CursorX, snap.CursorY, row)
+		}
+	}
+}
+
+// whole tells that row is a full line "i:" and i%60 x's of the writer above.
+func whole(row string) bool {
+	n, xs, ok := strings.Cut(row, ":")
+	i, err := strconv.Atoi(n)
+	return ok && err == nil && xs == strings.Repeat("x", i%60)
 }

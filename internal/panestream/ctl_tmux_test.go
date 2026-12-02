@@ -197,3 +197,28 @@ func TestCtlRunEndsAtItsDeadline(t *testing.T) {
 		t.Fatalf("the next Run: %v, want errEnded", err)
 	}
 }
+
+// TestRunCutDrainsAfterAnError: a line of two commands has two replies, and
+// a failing command ends the line; either way the next Run gets its own.
+func TestRunCutDrainsAfterAnError(t *testing.T) {
+	missing := []string{"capture-pane", "-p", "-t", "%99"}
+	cases := map[string][][]string{
+		"first fails":  {missing, {"display-message", "-p", "two"}},
+		"second fails": {{"display-message", "-p", "one"}, missing},
+	}
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	tmux("new-session", "-d", "-s", "work", "cat")
+	c := open(t, server, tmux("display-message", "-p", "-t", "work", "#{pane_id}"))
+	for name, cmds := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := c.runCut(t.Context(), cmds...); err == nil {
+				t.Fatal("a line with a missing pane returned no error")
+			}
+			got, err := c.Run(t.Context(), "display-message", "-p", "next")
+			if err != nil || got != "next\n" {
+				t.Fatalf("the next Run: %q, %v; want its own reply", got, err)
+			}
+		})
+	}
+}
