@@ -29,10 +29,30 @@ func Server(t testing.TB) string {
 	}
 	name := fmt.Sprintf("matchblox-test-%d-%d", os.Getpid(), n.Add(1))
 	t.Cleanup(func() {
+		if left := controlClients(name, 2*time.Second); left != "" {
+			t.Errorf("a control client of %s outlived its test:\n%s", name, left)
+		}
 		_ = exec.Command("tmux", "-L", name, "kill-server").Run() //nolint:gosec // a test's own socket name
 		_ = os.Remove(sample.SocketPath(name))
 	})
 	return name
+}
+
+// controlClients gives the tmux -C processes of server still running
+// after wait, one per line.
+func controlClients(server string, wait time.Duration) string {
+	for end := time.Now().Add(wait); ; time.Sleep(50 * time.Millisecond) {
+		out, _ := exec.Command("ps", "-Ao", "pid=,args=").Output()
+		var left []string
+		for _, line := range strings.Split(string(out), "\n") {
+			if strings.Contains(line+" ", " -L "+server+" ") && strings.Contains(line, " -C ") {
+				left = append(left, strings.TrimSpace(line))
+			}
+		}
+		if len(left) == 0 || time.Now().After(end) {
+			return strings.Join(left, "\n")
+		}
+	}
 }
 
 // Control attaches a control-mode client (tmux -C) to target on server for

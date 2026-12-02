@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -656,4 +657,441 @@ func TestAPhoneThatStopsReadingStallsNoSample(t *testing.T) {
 		}
 	}
 	until(t, "the stream's control client gone", func() bool { return controlClients(tmux) == 0 })
+}
+
+// fakeTimers runs the service's afterFuncs only when a test moves it on.
+type fakeTimers struct {
+	mu      sync.Mutex
+	elapsed time.Duration
+	timers  []*fakeTimer
+}
+
+type fakeTimer struct {
+	d, at      time.Duration
+	f          func()
+	done, stop bool
+}
+
+func timersOf(s *Service) *fakeTimers {
+	k := &fakeTimers{}
+	s.afterFunc = k.afterFunc
+	return k
+}
+
+func (k *fakeTimers) afterFunc(d time.Duration, f func()) func() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	t := &fakeTimer{d: d, at: k.elapsed + d, f: f}
+	k.timers = append(k.timers, t)
+	return func() bool {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		was := !t.done && !t.stop
+		t.stop = true
+		return was
+	}
+}
+
+// pending counts the timers still to fire.
+func (k *fakeTimers) pending() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	n := 0
+	for _, t := range k.timers {
+		if !t.done && !t.stop {
+			n++
+		}
+	}
+	return n
+}
+
+// lastOf is the callback of the newest timer of d, stopped or not: a timer
+// that fired and waits for a lock runs it late.
+func (k *fakeTimers) lastOf(d time.Duration) func() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for i := len(k.timers) - 1; i >= 0; i-- {
+		if k.timers[i].d == d {
+			return k.timers[i].f
+		}
+	}
+	return nil
+}
+
+// advance moves the clock on by d and runs each timer due by then.
+func (k *fakeTimers) advance(d time.Duration) {
+	k.mu.Lock()
+	k.elapsed += d
+	var due []func()
+	for _, t := range k.timers {
+		if !t.done && !t.stop && t.at <= k.elapsed {
+			t.done = true
+			due = append(due, t.f)
+		}
+	}
+	k.mu.Unlock()
+	for _, f := range due {
+		f()
+	}
+}
+
+// parked tells whether stream waits for its phone with no connection.
+func parked(s *Service, stream string) bool {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	st, ok := s.streams[stream]
+	return ok && st.cl == nil
+}
+
+// outputs reads c's output envelopes of stream until text holds want, and
+// gives the seqs it read and their text.
+func outputs(t *testing.T, c transport.Conn, stream, want string) ([]uint64, string) {
+	t.Helper()
+	var seqs []uint64
+	var text strings.Builder
+	for !strings.Contains(text.String(), want) {
+		env, err := recv(t, c, "output")
+		if err != nil {
+			t.Fatalf("waiting for %q: %v", want, err)
+		}
+		if env.Kind != proto.KindOutput {
+			continue
+		}
+		var out proto.PaneOutput
+		if err := json.Unmarshal(env.Body, &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Stream != stream {
+			t.Fatalf("output of stream %q, want %q", out.Stream, stream)
+		}
+		seqs = append(seqs, out.Seq)
+		text.Write(out.Data)
+	}
+	return seqs, text.String()
+}
+
+// TestResumeOfAnotherDeviceIsRefused: a parked stream is its own phone's;
+// another paired device that names it gets a fresh screen of its own, and
+// the stream still waits for the phone that opened it.
+func TestResumeOfAnotherDeviceIsRefused(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	timersOf(s)
+	id := sample.PhoneID(xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	a := openOver(t, c, "o1", proto.PaneOpen{ID: id, Cols: 40, Rows: 20}).Stream
+	c.Close()
+	until(t, "A parked", func() bool { return parked(s, a) })
+
+	other := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: "abcdef012345"})
+	got := openOver(t, other, "o2", proto.PaneOpen{ID: id, Cols: 40, Rows: 20, Resume: &proto.PaneResume{Stream: a, Seq: 0}})
+	if got.Resumed || got.Stream == a || got.Snapshot == nil {
+		t.Fatalf("another device's resume of A: %+v", got)
+	}
+	if !parked(s, a) {
+		t.Fatal("A no longer waits for the phone that opened it")
+	}
+
+	again := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	if got := openOver(t, again, "o3", proto.PaneOpen{ID: id, Cols: 40, Rows: 20, Resume: &proto.PaneResume{Stream: a, Seq: 0}}); !got.Resumed || got.Stream != a {
+		t.Fatalf("the phone's own resume of A: %+v", got)
+	}
+}
+
+// missed is what stream's ring holds after seq, under its locks.
+func missed(s *Service, stream string, seq uint64) (string, bool) {
+	s.streamMu.Lock()
+	st := s.streams[stream]
+	s.streamMu.Unlock()
+	if st == nil {
+		return "", false
+	}
+	st.sendMu.Lock()
+	defer st.sendMu.Unlock()
+	chunks, ok := st.ring.Since(seq)
+	var text strings.Builder
+	for _, ch := range chunks {
+		text.Write(ch.Data)
+	}
+	return text.String(), ok
+}
+
+// TestResumeReplaysWhatWasMissed: a phone back within the grace gets the
+// output it missed, numbered on from where it stopped, then the live one.
+func TestResumeReplaysWhatWasMissed(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	timersOf(s)
+	id := sample.PhoneID(xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: id, Cols: 40, Rows: 20}).Stream
+	var last uint64
+	for i := 1; last < 5; i++ {
+		word := "seen-" + strconv.Itoa(i)
+		tmux("send-keys", "-t", a, "-l", word+"\n")
+		seqs, _ := outputs(t, c, stream, word)
+		last = seqs[len(seqs)-1]
+	}
+	c.Close()
+	until(t, "the stream parked", func() bool { return parked(s, stream) })
+
+	tmux("send-keys", "-t", a, "-l", "missed-1\n")
+	tmux("send-keys", "-t", a, "-l", "missed-2\n")
+	until(t, "both in the ring", func() bool {
+		text, _ := missed(s, stream, last)
+		return strings.Count(text, "missed-2") == 2 // the echo and cat's copy
+	})
+
+	back := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	got := openOver(t, back, "o2", proto.PaneOpen{ID: id, Cols: 40, Rows: 20, Resume: &proto.PaneResume{Stream: stream, Seq: last}})
+	if !got.Resumed || got.Stream != stream || got.Snapshot != nil || got.Code != "" || got.Err != "" {
+		t.Fatalf("the resume: %+v", got)
+	}
+	seqs, text := outputs(t, back, stream, "missed-2")
+	for i, seq := range seqs {
+		if seq != last+1+uint64(i) {
+			t.Fatalf("seqs after %d: %v", last, seqs)
+		}
+	}
+	if i := strings.Index(text, "missed-1"); i < 0 || i > strings.Index(text, "missed-2") {
+		t.Errorf("the missed output out of order: %q", text)
+	}
+	tmux("send-keys", "-t", a, "-l", "live\n")
+	outputs(t, back, stream, "live")
+}
+
+// TestResumeTooOldGetsASnapshot: a phone whose place has left the ring gets
+// the screen again, never a gap.
+func TestResumeTooOldGetsASnapshot(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "read x; yes 0123456789abcdef | head -c 1500000; exec cat")
+	s := listed(t, xa)
+	timersOf(s)
+	id := sample.PhoneID(xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: id, Cols: 40, Rows: 20}).Stream
+	c.Close()
+	until(t, "the stream parked", func() bool { return parked(s, stream) })
+
+	tmux("send-keys", "-t", a, "Enter")
+	until(t, "the first output out of the ring", func() bool {
+		_, ok := missed(s, stream, 0)
+		return !ok
+	})
+
+	back := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	got := openOver(t, back, "o2", proto.PaneOpen{ID: id, Cols: 40, Rows: 20, Resume: &proto.PaneResume{Stream: stream, Seq: 0}})
+	if got.Resumed || got.Snapshot == nil || got.Stream == "" {
+		t.Fatalf("a resume before the ring: %+v", got)
+	}
+}
+
+// TestASilentPhoneIsDropped: a phone with a stream that says nothing for
+// PaneSilence has lost its link; the service closes the connection.
+func TestASilentPhoneIsDropped(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	clock := timersOf(s)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	until(t, "the silence timer", func() bool { return clock.pending() == 1 })
+
+	clock.advance(proto.PaneSilence - time.Second)
+	if parked(s, stream) {
+		t.Fatal("the link dropped before PaneSilence")
+	}
+	clock.advance(time.Second)
+	for {
+		env, err := recv(t, c, "the connection's end")
+		if err != nil {
+			break
+		}
+		if env.Kind == proto.KindEnded {
+			t.Fatalf("a silent phone's stream ended: %s", env.Body)
+		}
+	}
+	until(t, "the stream parked", func() bool { return parked(s, stream) })
+}
+
+// TestTheWindowIsBackWithin30sOfADrop (the owner's ruling): PaneSilence
+// after the phone's last ping its link counts as dropped, and PaneGrace
+// later the desk has its window back and the stream is gone.
+func TestTheWindowIsBackWithin30sOfADrop(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	deskOn(t, tmux, server, xa.Name)
+	desks := controlClients(tmux)
+	s := listed(t, xa)
+	clock := timersOf(s)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	size := func() string { return tmux("display-message", "-p", "-t", xa.Name, "#{window_width}x#{window_height}") }
+	if got := size(); got != "40x20" {
+		t.Fatalf("the open window is %s, want 40x20", got)
+	}
+
+	go func() { _ = c.Send(proto.KindPing, "p1", struct{}{}) }()
+	if env := next(t, c, proto.KindPong); env.ID != "p1" {
+		t.Fatalf("pong for %q, want p1", env.ID)
+	}
+	go func() {
+		for {
+			if _, err := c.Recv(); err != nil {
+				return
+			}
+		}
+	}()
+	until(t, "the silence timer after the ping", func() bool { return clock.pending() == 1 })
+
+	clock.advance(proto.PaneSilence)
+	until(t, "the stream parked at t+15 s", func() bool { return parked(s, stream) && clock.pending() == 1 })
+	if got := size(); got != "40x20" {
+		t.Errorf("a parked stream's window is %s, want the phone's 40x20", got)
+	}
+
+	clock.advance(proto.PaneGrace)
+	until(t, "the desk size back at t+30 s", func() bool { return size() == "200x50" })
+	until(t, "the stream's control client gone", func() bool { return controlClients(tmux) == desks })
+	s.streamMu.Lock()
+	_, open := s.streams[stream]
+	s.streamMu.Unlock()
+	if open {
+		t.Error("the stream is still open after its grace")
+	}
+}
+
+// parkedWithOutput opens xa's pane, reads it to seq 1 or later, drops the
+// link and has the pane print each of words while the stream is parked.
+// It gives the stream, the seq the phone stopped at, and the text missed.
+func parkedWithOutput(t *testing.T, s *Service, tmux func(...string) string, xa sample.Session, a string, words ...string) (string, uint64) {
+	t.Helper()
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	tmux("send-keys", "-t", a, "-l", "seen\n")
+	seqs, _ := outputs(t, c, stream, "seen")
+	last := seqs[len(seqs)-1]
+	c.Close()
+	until(t, "the stream parked", func() bool { return parked(s, stream) })
+	for _, w := range words {
+		tmux("send-keys", "-t", a, "-l", w+"\n")
+		until(t, w+" in the ring", func() bool {
+			text, _ := missed(s, stream, last)
+			return strings.Count(text, w) == 2 // the echo and cat's copy
+		})
+	}
+	return stream, last
+}
+
+// TestAPhoneThatStallsInTheReplayGivesTheWindowBack: a link that dies
+// while the missed output goes out is dropped at the send's deadline, and
+// the stream parks as for any drop, so the desk has its window back within
+// 30 s of the stall.
+func TestAPhoneThatStallsInTheReplayGivesTheWindowBack(t *testing.T) {
+	if sendWait+proto.PaneGrace > 30*time.Second {
+		t.Fatalf("sendWait %v and PaneGrace %v pass 30 s", sendWait, proto.PaneGrace)
+	}
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	deskOn(t, tmux, server, xa.Name)
+	s := listed(t, xa)
+	clock := timersOf(s)
+	stream, last := parkedWithOutput(t, s, tmux, xa, a, "missed")
+	size := func() string { return tmux("display-message", "-p", "-t", xa.Name, "#{window_width}x#{window_height}") }
+
+	back := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	if got := openOver(t, back, "o2", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20, Resume: &proto.PaneResume{Stream: stream, Seq: last}}); !got.Resumed {
+		t.Fatalf("the resume: %+v", got)
+	}
+	until(t, "the replay waiting on the phone", func() bool { return clock.pending() == 1 })
+	clock.advance(sendWait)
+	until(t, "the stream parked again", func() bool { return parked(s, stream) })
+	if got := size(); got != "40x20" {
+		t.Fatalf("the parked window is %s, want the phone's 40x20", got)
+	}
+	clock.advance(proto.PaneGrace)
+	until(t, "the desk size back", func() bool { return size() == "200x50" })
+}
+
+// TestAnEndWaitsForTheReplay: the phone hears that a stream ended only
+// after the output it missed, never between its chunks.
+func TestAnEndWaitsForTheReplay(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	tmux("split-window", "-t", a, "exec cat")
+	s := listed(t, xa)
+	timersOf(s)
+	words := []string{"m1", "m2", "m3", "m4", "m5"}
+	stream, last := parkedWithOutput(t, s, tmux, xa, a, words...)
+	_, ring := missed(s, stream, last)
+	if !ring {
+		t.Fatal("the ring lost the missed output")
+	}
+
+	back := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	go func() {
+		_ = back.Send(proto.KindOpen, "o2", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20, Resume: &proto.PaneResume{Stream: stream, Seq: last}})
+	}()
+	next(t, back, proto.KindOpened)
+	tmux("kill-pane", "-t", a)
+	time.Sleep(300 * time.Millisecond) // the end waits while the replay is stuck on its first chunk
+
+	var text strings.Builder
+	for {
+		env, err := recv(t, back, "ended")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Kind == proto.KindEnded {
+			break
+		}
+		if env.Kind != proto.KindOutput {
+			continue
+		}
+		var out proto.PaneOutput
+		if err := json.Unmarshal(env.Body, &out); err != nil {
+			t.Fatal(err)
+		}
+		text.Write(out.Data)
+	}
+	if !strings.Contains(text.String(), "m5") {
+		t.Errorf("ended came before the replay's end: %q", text.String())
+	}
+}
+
+// TestALateGraceEndsNoNewPark: a grace timer that fired before a resume and
+// runs late ends nothing; the stream parked since has a grace of its own.
+func TestALateGraceEndsNoNewPark(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	clock := timersOf(s)
+	id := sample.PhoneID(xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: id, Cols: 40, Rows: 20}).Stream
+	c.Close()
+	until(t, "the stream parked", func() bool { return parked(s, stream) })
+	late := clock.lastOf(proto.PaneGrace)
+
+	back := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	if got := openOver(t, back, "o2", proto.PaneOpen{ID: id, Cols: 40, Rows: 20, Resume: &proto.PaneResume{Stream: stream, Seq: 0}}); !got.Resumed {
+		t.Fatalf("the resume: %+v", got)
+	}
+	back.Close()
+	until(t, "the stream parked again", func() bool { return parked(s, stream) })
+
+	late()
+	if !parked(s, stream) {
+		t.Fatal("the first park's grace ended the second park")
+	}
 }

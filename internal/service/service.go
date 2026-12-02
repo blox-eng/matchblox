@@ -461,6 +461,9 @@ type Service struct {
 	// streams are the open pane streams of every phone, by id.
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
+	// afterFunc runs f after d, until its stop: a phone's silence and a
+	// parked stream's grace (tests move their own clock).
+	afterFunc func(d time.Duration, f func()) (stop func() bool)
 }
 
 func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
@@ -485,6 +488,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		resizeWindow: sizer.Resize,
 		openCtl:      panestream.Open,
 		streams:      map[string]*paneStream{},
+		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
 		StokerAgent: cfg.Stoker.Agent,
@@ -1184,7 +1188,8 @@ func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 // whatever the act says.
 func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) error {
 	defer c.Close()
-	stop := context.AfterFunc(ctx, func() { c.Close() })
+	closeConn := c.Close // c becomes a phoneConn below
+	stop := context.AfterFunc(ctx, func() { closeConn() })
 	defer stop()
 
 	if err := c.Send(proto.KindHello, "", proto.Hello{
@@ -1249,12 +1254,15 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		from.FromKnown = true
 	}
 	phone := h.Client == proto.ClientPhone
+	if phone {
+		c = phoneConn{Conn: c, afterFunc: s.afterFunc}
+	}
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
 		console: h.Client == proto.ClientConsole, phone: phone, from: from, streams: map[string]*paneStream{}}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
-	defer s.endStreams(cl)
+	defer s.parkStreams(cl)
 
 	done := make(chan struct{})
 	defer close(done)
@@ -1288,13 +1296,15 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		go s.watchLoop(connCtx, cl)
 	}
 	for {
+		silent := s.dropIfSilent(cl)
 		env, err := c.Recv()
+		silent()
 		if err != nil {
 			return nil
 		}
 		switch env.Kind {
 		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
-			s.paneKind(ctx, connCtx, cl, h, pid, env)
+			s.paneKind(ctx, cl, h, pid, env)
 			continue
 		}
 		if env.Kind != proto.KindAct {

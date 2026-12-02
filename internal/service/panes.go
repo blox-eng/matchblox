@@ -15,6 +15,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/transport"
 )
 
 var (
@@ -59,12 +60,17 @@ type paneStream struct {
 	phoneID string
 	pane    string // as its server knows it
 	ctl     *panestream.Ctl
-	ring    *panestream.Ring
-	keys    chan []byte
-	done    chan struct{} // closed when the stream ends
-	// cl is the connection the stream sends on; missed counts the samples
-	// in a row without its session. Both under streamMu.
+	// sendMu orders the ring and what goes out: a resume replays the ring
+	// before any later output.
+	sendMu sync.Mutex
+	ring   *panestream.Ring
+	keys   chan []byte
+	done   chan struct{} // closed when the stream ends
+	// cl is the connection the stream sends on, nil while the stream is
+	// parked; parked is that park. missed counts the samples in a row
+	// without its session. All under streamMu.
 	cl     *client
+	parked *park
 	missed int
 
 	// sized wakes the stream's worker for the latest size, cols x rows.
@@ -74,14 +80,16 @@ type paneStream struct {
 	cols, rows int
 }
 
-// paneKind serves a pane stream's message; they go only to a phone. Keys
-// are typed under connCtx, the connection's context.
-func (s *Service) paneKind(ctx, connCtx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
+// paneKind serves a pane stream's message; they go only to a phone. A
+// stream works under ctx, the service's, since it outlives a dropped link.
+func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
 	if env.Kind != proto.KindOpen {
 		var err error
 		switch {
 		case !cl.phone:
 			err = errors.New("pane streams go only to a phone")
+		case env.Kind == proto.KindPing:
+			_ = cl.c.Send(proto.KindPong, env.ID, struct{}{})
 		case env.Kind == proto.KindInput:
 			err = s.paneInput(cl, env.Body)
 		case env.Kind == proto.KindSize:
@@ -99,19 +107,59 @@ func (s *Service) paneKind(ctx, connCtx context.Context, cl *client, h proto.Hel
 		_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Err: "bad open"})
 		return
 	}
-	opened, st := s.paneOpen(ctx, cl, h, pid, req)
+	device := s.phoneOf(h, pid, cl.from)
+	if req.Resume != nil && s.resume(cl, env.ID, device, req) {
+		return
+	}
+	opened, st := s.paneOpen(ctx, cl, device, req)
 	if err := cl.c.Send(proto.KindOpened, env.ID, opened); err != nil || st == nil {
 		return
 	}
 	go s.pump(st)
-	go s.work(connCtx, st)
-	go s.followPane(connCtx, st)
+	go s.work(ctx, st)
+	go s.followPane(ctx, st)
+}
+
+// resume gives cl the parked stream req names when device opened it on the
+// same session and its ring still holds all after req's seq: the opened,
+// then the missed output, before any later output.
+func (s *Service) resume(cl *client, envID, device string, req proto.PaneOpen) bool {
+	s.streamMu.Lock()
+	st := s.streams[req.Resume.Stream]
+	s.streamMu.Unlock()
+	if device == "" || st == nil || st.device != device || st.phoneID != req.ID {
+		return false
+	}
+	st.sendMu.Lock()
+	defer st.sendMu.Unlock()
+	chunks, ok := st.ring.Since(req.Resume.Seq)
+	if !ok {
+		return false
+	}
+	s.streamMu.Lock()
+	if s.streams[st.id] != st || st.cl != nil {
+		s.streamMu.Unlock()
+		return false
+	}
+	st.cl = cl
+	cl.streams[st.id] = st
+	st.parked.stop()
+	st.parked = nil
+	s.streamMu.Unlock()
+	if cl.c.Send(proto.KindOpened, envID, proto.PaneOpened{Stream: st.id, Resumed: true}) != nil {
+		return true
+	}
+	for _, ch := range chunks {
+		if cl.c.Send(proto.KindOutput, "", proto.PaneOutput{Stream: st.id, Seq: ch.Seq, Data: ch.Data}) != nil {
+			break
+		}
+	}
+	return true
 }
 
 // paneOpen opens the listed session the phone names by its phone id; the
 // pane is never the wire's.
-func (s *Service) paneOpen(ctx context.Context, cl *client, h proto.Hello, pid int, req proto.PaneOpen) (proto.PaneOpened, *paneStream) {
-	device := s.phoneOf(h, pid, cl.from)
+func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req proto.PaneOpen) (proto.PaneOpened, *paneStream) {
 	if device == "" {
 		return proto.PaneOpened{Code: proto.CodeRefused}, nil
 	}
@@ -201,7 +249,7 @@ func (s *Service) paneInput(cl *client, body json.RawMessage) error {
 // end or change the command, and tmux takes the input whole, between any
 // other client's. It sizes the window to the latest size only. A command
 // past keysWait ends the stream.
-func (s *Service) work(connCtx context.Context, st *paneStream) {
+func (s *Service) work(streamCtx context.Context, st *paneStream) {
 	for {
 		var args []string
 		select {
@@ -222,7 +270,7 @@ func (s *Service) work(connCtx context.Context, st *paneStream) {
 			return
 		default:
 		}
-		ctx, cancel := context.WithTimeout(connCtx, keysWait)
+		ctx, cancel := context.WithTimeout(streamCtx, keysWait)
 		var err error
 		if args != nil {
 			_, err = st.ctl.Run(ctx, args...)
@@ -295,14 +343,14 @@ func (s *Service) paneClose(cl *client, body json.RawMessage) error {
 // followPane asks tmux about the stream's pane each time a window of its
 // session changes, and ends the stream once tmux says the pane is dead or
 // gone: a missing pane answers with no value, not an error.
-func (s *Service) followPane(connCtx context.Context, st *paneStream) {
+func (s *Service) followPane(streamCtx context.Context, st *paneStream) {
 	for {
 		select {
 		case <-st.done:
 			return
 		case <-st.ctl.Changed():
 		}
-		ctx, cancel := context.WithTimeout(connCtx, keysWait)
+		ctx, cancel := context.WithTimeout(streamCtx, keysWait)
 		dead, err := st.ctl.Run(ctx, "display-message", "-p", "-t", st.pane, "#{pane_dead}")
 		cancel()
 		if err == nil && strings.TrimSuffix(dead, "\n") == "0" {
@@ -344,14 +392,12 @@ func (s *Service) endUnlisted() {
 	}
 }
 
-// pump sends a stream's output, gathered per outputEvery and numbered on
-// from its snapshot, until its control client ends; a client that ends
-// by itself (tmux's %exit) ends the stream.
+// pump keeps a stream's output in its ring, gathered per outputEvery and
+// numbered on from its snapshot, and sends it while the stream has a
+// connection, until its control client ends; a client that ends by itself
+// (tmux's %exit) ends the stream.
 func (s *Service) pump(st *paneStream) {
 	defer s.endStream(st, "gone")
-	s.streamMu.Lock()
-	c := st.cl.c
-	s.streamMu.Unlock()
 	out := st.ctl.Output()
 	for b := range out {
 		gather := time.After(outputEvery)
@@ -367,46 +413,120 @@ func (s *Service) pump(st *paneStream) {
 				break more
 			}
 		}
-		if c.Send(proto.KindOutput, "", proto.PaneOutput{Stream: st.id, Seq: st.ring.Push(b), Data: b}) != nil {
-			return
+		st.sendMu.Lock()
+		seq := st.ring.Push(b)
+		s.streamMu.Lock()
+		var cl *client
+		if s.streams[st.id] == st {
+			cl = st.cl
 		}
+		s.streamMu.Unlock()
+		if cl != nil {
+			_ = cl.c.Send(proto.KindOutput, "", proto.PaneOutput{Stream: st.id, Seq: seq, Data: b}) // a link that fails parks the stream
+		}
+		st.sendMu.Unlock()
 	}
 }
 
-// endStreams gives back the windows of a connection's streams once it
-// leaves.
-func (s *Service) endStreams(cl *client) {
+// dropIfSilent closes a phone's connection that holds a stream and sends
+// nothing for PaneSilence: the phone pings every 5 s, so its link is gone.
+func (s *Service) dropIfSilent(cl *client) (stop func() bool) {
+	if !cl.phone {
+		return func() bool { return false }
+	}
+	return s.afterFunc(proto.PaneSilence, func() {
+		s.streamMu.Lock()
+		n := len(cl.streams)
+		s.streamMu.Unlock()
+		if n > 0 {
+			cl.c.Close()
+		}
+	})
+}
+
+// park is one wait of a stream for its phone; stop ends its grace.
+type park struct{ stop func() bool }
+
+// parkStreams keeps a gone connection's streams for PaneGrace, so their
+// phone can resume them; then each ends and gives its window back.
+func (s *Service) parkStreams(cl *client) {
 	s.streamMu.Lock()
-	sts := make([]*paneStream, 0, len(cl.streams))
-	for _, st := range cl.streams {
-		sts = append(sts, st)
+	defer s.streamMu.Unlock()
+	for id, st := range cl.streams {
+		delete(cl.streams, id)
+		p := &park{}
+		p.stop = s.afterFunc(proto.PaneGrace, func() { s.endParked(st, p) })
+		st.cl, st.parked = nil, p
 	}
+}
+
+// endParked ends st while it is still in park p: a grace that fired late
+// ends no later park.
+func (s *Service) endParked(st *paneStream, p *park) {
+	s.streamMu.Lock()
+	ok := st.parked == p && s.unlistLocked(st)
 	s.streamMu.Unlock()
-	for _, st := range sts {
-		s.endStream(st, "")
+	if ok {
+		_ = s.sizer.Give(st.ctl, st.pane)
+		st.ctl.Close()
 	}
+}
+
+// unlistLocked drops st from both tables and stops its grace; false when
+// it has ended already.
+func (s *Service) unlistLocked(st *paneStream) bool {
+	if s.streams[st.id] != st {
+		return false
+	}
+	delete(s.streams, st.id)
+	if st.cl != nil {
+		delete(st.cl.streams, st.id)
+	}
+	if st.parked != nil {
+		st.parked.stop()
+		st.parked = nil
+	}
+	close(st.done)
+	return true
+}
+
+// sendWait bounds one send to a phone; a link that takes longer is gone.
+const sendWait = 10 * time.Second
+
+// phoneConn closes a phone's connection when a send takes past sendWait,
+// which parks its streams: a link that died mid-send would hold them, and
+// their windows, for as long as the kernel keeps the socket.
+type phoneConn struct {
+	transport.Conn
+	afterFunc func(time.Duration, func()) func() bool
+}
+
+func (c phoneConn) Send(kind proto.Kind, id string, body any) error {
+	stop := c.afterFunc(sendWait, func() { c.Close() })
+	defer stop()
+	return c.Conn.Send(kind, id, body)
 }
 
 // endedWait bounds the ended a phone is told.
 const endedWait = 2 * time.Second
 
-// endStream drops st from both tables, tells the phone why unless why is
-// empty, and then gives its window back: a stalled tmux delays only that.
+// endStream drops st from both tables, tells its phone why unless why is
+// empty or the stream is parked, and then gives its window back: a stalled
+// tmux delays only that.
 func (s *Service) endStream(st *paneStream, why string) {
 	s.streamMu.Lock()
 	cl := st.cl
-	if cl.streams[st.id] != st {
-		s.streamMu.Unlock()
+	ok := s.unlistLocked(st)
+	s.streamMu.Unlock()
+	if !ok {
 		return
 	}
-	delete(cl.streams, st.id)
-	delete(s.streams, st.id)
-	close(st.done)
-	s.streamMu.Unlock()
-	if why != "" {
+	if why != "" && cl != nil {
 		sent := make(chan struct{})
 		go func() {
+			st.sendMu.Lock() // after a replay under way
 			_ = cl.c.Send(proto.KindEnded, "", proto.PaneEnded{Stream: st.id, Why: why})
+			st.sendMu.Unlock()
 			close(sent)
 		}()
 		select {
