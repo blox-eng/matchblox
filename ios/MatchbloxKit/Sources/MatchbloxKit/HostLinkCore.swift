@@ -6,6 +6,13 @@ public protocol LinkTransport: Sendable {
     func open() async throws(ConnectFailure) -> AsyncStream<Data>
     func write(_ data: Data) async
     func close() async
+    /// The line for a failure that stops the link, when the transport knows better than the
+    /// failure alone (a key Face ID did not unlock); nil for the usual line.
+    func stopLine(for failure: ConnectFailure) async -> String?
+}
+
+extension LinkTransport {
+    public func stopLine(for failure: ConnectFailure) async -> String? { nil }
 }
 
 /// Pocket's one link to a computer: one connection carries the Needs you feed and every open
@@ -193,7 +200,7 @@ public actor HostLinkCore {
                 await hangUp()
                 down()
             case .stop(let failure):
-                let line = Opening.feedStopLine(failure, host: label)
+                let line = await transport.stopLine(for: failure) ?? Opening.feedStopLine(failure, host: label)
                 stopped = line
                 feedOut?.yield(.error(line))
                 feedOut?.yield(.reaching(since: seen ?? Date(), says: true))

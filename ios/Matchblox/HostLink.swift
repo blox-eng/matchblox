@@ -20,7 +20,7 @@ actor SSHLinkTransport: LinkTransport {
     private let unlock: SharedUnlock<LAContext>
     private var session: SSHSession?
     /// Why the last open did not dial: the key stayed locked.
-    private(set) var locked: String?
+    private var locked: String?
 
     init(host: Host, unlock: SharedUnlock<LAContext>) {
         self.host = host
@@ -48,6 +48,10 @@ actor SSHLinkTransport: LinkTransport {
         }
     }
 
+    func stopLine(for failure: ConnectFailure) -> String? {
+        failure == .refused ? locked : nil
+    }
+
     func write(_ data: Data) async {
         await session?.write(data)
     }
@@ -62,37 +66,26 @@ actor SSHLinkTransport: LinkTransport {
 final class HostLink: PhoneFeed {
     let host: Host
     let core: HostLinkCore
-    private let transport: SSHLinkTransport
 
     init(host: Host, unlock: SharedUnlock<LAContext>) {
         self.host = host
-        transport = SSHLinkTransport(host: host, unlock: unlock)
-        core = HostLinkCore(transport: transport, label: host.label, log: { line in linkLog.info("\(line, privacy: .public)") })
+        core = HostLinkCore(transport: SSHLinkTransport(host: host, unlock: unlock), label: host.label, log: { line in linkLog.info("\(line, privacy: .public)") })
     }
 
-    /// The feed, with the locked key's own line, and the host marked seen at its first state.
+    /// The feed, with the host marked seen at its first state.
     func events() -> AsyncStream<PhoneStream.Event> {
         let (events, out) = AsyncStream<PhoneStream.Event>.makeStream()
         let feed = core.feed()
-        let transport = transport
         let fingerprint = host.fingerprint
         let task = Task {
             var sawState = false
             for await event in feed {
-                switch event {
-                case .error(let line):
-                    let locked = await transport.locked
-                    out.yield(.error(locked ?? line))
-                case .state:
-                    if !sawState {
-                        sawState = true
-                        var sight = HostSight()
-                        sight.markSeen(fingerprint)
-                    }
-                    out.yield(event)
-                default:
-                    out.yield(event)
+                if case .state = event, !sawState {
+                    sawState = true
+                    var sight = HostSight()
+                    sight.markSeen(fingerprint)
                 }
+                out.yield(event)
             }
             out.finish()
         }

@@ -7,9 +7,16 @@ private actor FakeLink: LinkTransport {
     private(set) var written: [Data] = []
     private var failures: [ConnectFailure]
     private var host: AsyncStream<Data>.Continuation?
+    /// The line a refused open stops with, as the app's transport says for a key Face ID did not unlock.
+    private let locked: String?
 
-    init(failures: [ConnectFailure] = []) {
+    init(failures: [ConnectFailure] = [], locked: String? = nil) {
         self.failures = failures
+        self.locked = locked
+    }
+
+    func stopLine(for failure: ConnectFailure) -> String? {
+        failure == .refused ? locked : nil
     }
 
     func open() async throws(ConnectFailure) -> AsyncStream<Data> {
@@ -129,6 +136,21 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(lateStop, .stopped(line: fix))
         let dials = await link.dials
         XCTAssertEqual(dials, 1)
+    }
+
+    func testFaceIDStopsTheFeedAndSessionsWithOneLine() async throws {
+        let faceID = "Face ID did not unlock, so your agents stay hidden."
+        let link = FakeLink(failures: [.refused], locked: faceID)
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the feed's dial") { await link.dials == 1 }
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+
+        let fed = await feed.next()
+        XCTAssertEqual(fed, .error(faceID))
+        let stop = await pane.next()
+        XCTAssertEqual(stop, .stopped(line: faceID))
+        XCTAssertNotEqual(faceID, Opening.feedStopLine(.refused, host: "desk"))
     }
 
     func testOpenBeforeLiveWaitsForTheHello() async throws {
