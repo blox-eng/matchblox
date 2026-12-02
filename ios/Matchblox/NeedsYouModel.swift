@@ -213,6 +213,11 @@ final class NeedsYouModel {
         }
     }
 
+    /// What a tap on this session opens: its id when its host reads ids, else its number.
+    func target(of session: PhoneSession) -> SessionTarget? {
+        Opening.target(of: session, opensByID: link(of: session)?.state?.opensByID ?? false)
+    }
+
     /// The paired host whose feed sent this session.
     func host(of session: PhoneSession) -> Host? {
         link(of: session)?.host

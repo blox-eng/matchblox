@@ -16,7 +16,7 @@ final class ReturnTests: XCTestCase {
     func testALinkForTheOpenHostKeepsItsConsole() {
         let a = host(1)
         XCTAssertTrue(Opening.keepsConsole(for: link(to: a, session: 3), current: .console(a, open: nil)))
-        XCTAssertTrue(Opening.keepsConsole(for: link(to: a, session: nil), current: .console(a, open: 2)))
+        XCTAssertTrue(Opening.keepsConsole(for: link(to: a, session: nil), current: .console(a, open: .number(2))))
     }
 
     func testALinkForAnotherHostOpensIt() {

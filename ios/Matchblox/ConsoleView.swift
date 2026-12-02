@@ -32,7 +32,7 @@ struct ConsoleView: View {
 
     init(
         host: Host,
-        open: Int? = nil,
+        open: SessionTarget? = nil,
         jump: SessionJump? = nil,
         onFailure: @escaping (ConnectFailure) -> Void,
         onHosts: (() -> Void)?,
@@ -75,7 +75,7 @@ struct ConsoleView: View {
         .onAppear { connection.start() }
         .onDisappear { connection.stop() }
         .onChange(of: jump) { _, jump in
-            if let jump { connection.jump(to: jump.session) }
+            if let jump { connection.jump(to: .number(jump.session)) }
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -725,8 +725,8 @@ final class ConsoleConnection {
     @ObservationIgnored private var registered = false
     /// Cancelled with the console: nothing registers from the background.
     @ObservationIgnored private var registration: Task<Void, Never>?
-    /// The session a tapped link opens; the console opens plainly once it has been live.
-    @ObservationIgnored private var openSession: Int?
+    /// The session a tapped link opens, until the console says the person left it.
+    @ObservationIgnored private var opening: OpenTarget
     private let host: Host
     private let onFailure: (ConnectFailure) -> Void
     #if DEBUG
@@ -744,9 +744,9 @@ final class ConsoleConnection {
         ProcessInfo.processInfo.arguments.contains("-demoSlowInvite") ? .seconds(20) : .seconds(2)
     }
 
-    init(host: Host, open: Int?, onFailure: @escaping (ConnectFailure) -> Void) {
+    init(host: Host, open: SessionTarget?, onFailure: @escaping (ConnectFailure) -> Void) {
         self.host = host
-        self.openSession = open
+        self.opening = OpenTarget(open)
         self.onFailure = onFailure
     }
 
@@ -789,10 +789,10 @@ final class ConsoleConnection {
 
     /// A tap on the island for a session of this host: the console connects again on it, with
     /// its screen and its unlock. Away from the screen, `resumed()` connects on it.
-    func jump(to session: Int) {
-        openSession = session
+    func jump(to session: SessionTarget) {
+        if !away { cancel() }
+        opening.jump(to: session)
         guard !away else { return }
-        cancel()
         start()
     }
 
@@ -847,6 +847,9 @@ final class ConsoleConnection {
     private func cancel() {
         task?.cancel()
         task = nil
+        // A console that closes (back, a tap on the island, the background) keeps the place
+        // as the route left it: only a live connect's own ending may forget the target.
+        _ = opening.ended()
         outgoing?.finish()
         outgoing = nil
         // Keys held for the session that went are never sent to the next one.
@@ -897,6 +900,7 @@ final class ConsoleConnection {
                 hostKeyFingerprint: host.fingerprint
             )
             let opened = ContinuousClock.now
+            opening.connecting()
             let ending = await withTaskCancellationHandler {
                 await connect(session)
             } onCancel: {
@@ -904,6 +908,7 @@ final class ConsoleConnection {
             }
             await session.close()
             guard !Task.isCancelled else { return }
+            if opening.ended() { forgetTarget() }
             let failure: ConnectFailure
             switch ending {
             case .failed(let failed):
@@ -1012,7 +1017,7 @@ final class ConsoleConnection {
         let size = terminalSize
         let output: AsyncStream<Data>
         do {
-            output = try await session.open(command: Opening.consoleCommand(host: host, open: openSession), pty: size)
+            output = try await session.open(command: Opening.consoleCommand(host: host, open: opening.session), pty: size)
         } catch {
             return .failed(error)
         }
@@ -1055,8 +1060,8 @@ final class ConsoleConnection {
         sight.markSeen(host.fingerprint)
         // Teach BOX once after the first console land (pair or demo) on the visible belt.
         onBecameLive()
-        let opened = openSession != nil
-        openSession = nil
+        opening.becameLive()
+        let opened = opening.session != nil
         let now = terminalSize
         if now != size {
             sink.yield(.resize(cols: now.cols, rows: now.rows))
@@ -1092,6 +1097,7 @@ final class ConsoleConnection {
     }
 
     private func heard(_ signal: ConsoleSignal) {
+        if opening.heard(signal) { forgetTarget() }
         if signal.marks { consoleMarks = true }
         guard signal.pane != nil else { return }
         paneAgent.signal(signal, at: ContinuousClock.now)
@@ -1111,6 +1117,11 @@ final class ConsoleConnection {
             self.settling = nil
             self.paneSeen(self.terminal?.inTmuxPane == true)
         }
+    }
+
+    /// The person left the tapped session: a relaunch or Try again opens the console where it is.
+    private func forgetTarget() {
+        LastPlace().remember(.console(host, open: nil))
     }
 
     private var terminalSize: (cols: Int, rows: Int) {

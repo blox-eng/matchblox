@@ -55,8 +55,11 @@ console stays one tap away.
 - If the computer refuses the answer, the sheet says why and keeps the
   mark. Tap again to send again.
 - Swipe the sheet down, or tap outside it, to close it.
-- `Open session ▸` opens the session's pane in the console. Opening a
-  session marks its finished turn as seen.
+- `Open session ▸` opens the session's pane in the console, also a
+  session with no ⌥N number. Opening a session marks its finished turn as
+  seen. A computer with an older matchblox opens only a numbered
+  session, and may open another one: update matchblox there. Any other
+  session opens its console on the list.
 
 ### Swipe, snooze and clear
 
@@ -217,7 +220,9 @@ terminal.`
   gets the same message, and the app shows the Address field: the address
   reaches another machine.
 - When you quit the console, the app says that the console ended. Tap
-  `Open again` to open it, or `Hosts` to go to the list.
+  `Open again` to open it, or `Hosts` to go to the list. `Open again`,
+  `Try again` and a reconnect open the session you tapped, not the list,
+  until you leave it for the list or another session.
 - The console opens on the list. Tap a row to open its chat, and `◂` to
   come back. Tap an option of its question to mark it, and tap it again to
   send it. Long-press a row for its menu. See

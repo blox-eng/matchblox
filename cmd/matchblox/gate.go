@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -109,7 +108,7 @@ const phoneMode = "phone"
 // its key line (id), never by anything in the request; a phone line from
 // before ids is refused until the service gives it one; it answers a menu
 // from a notification by that id too. A phone that opens
-// one session (`matchblox console --open <n>`, from the island or a buzz)
+// one session (`matchblox console --open <n>` from the island or a buzz, `--open <id>` from a card)
 // gets the console too; a laptop key never does. A phone's service stream
 // runs with --phone, so the service hears a phone whatever the phone says.
 func gateDecision(mode, id, orig string) (argv []string, err error) {
@@ -158,44 +157,51 @@ func gatePair(id string) error {
 }
 
 // openCommand is what a phone asks the gate to run when a tap on the island
-// or a buzz opens a session: the console, with the session's island number.
+// or a buzz opens a session: the console, with the session's island number or, from a card, its phone id.
 const openCommand = remote.ConsoleCommand + " --open "
 
-// openTarget reads the number of `matchblox console --open <n>`: n a
-// positive decimal without a leading zero, and nothing after it.
-func openTarget(orig string) (n int, ok bool) {
+// openTarget reads the target of `matchblox console --open <target>`: an
+// island number (a positive decimal without a leading zero, at most 9
+// digits) or a session's phone id (12 lowercase hex digits), and nothing
+// after it.
+func openTarget(orig string) (target string, ok bool) {
 	v, ok := strings.CutPrefix(orig, openCommand)
-	if !ok || v == "" || len(v) > 9 || v[0] < '1' || v[0] > '9' {
-		return 0, false
+	if !ok {
+		return "", false
+	}
+	if proto.IsPhoneID(v) {
+		return v, true
+	}
+	if v == "" || len(v) > 9 || v[0] < '1' || v[0] > '9' {
+		return "", false
 	}
 	for _, c := range v {
 		if c < '0' || c > '9' {
-			return 0, false
+			return "", false
 		}
 	}
-	n, err := strconv.Atoi(v)
-	return n, err == nil
+	return v, true
 }
 
 func isOpen(orig string) bool { _, ok := openTarget(orig); return ok }
 
-// gateFocus asks the running service to focus the session of island number
-// n, and the phone's console to move the phone's tmux client (tty) to it;
+// gateFocus asks the running service to focus the session of target (an
+// island number or a phone id), and the phone's console to move the phone's tmux client (tty) to it;
 // tests replace it.
-var gateFocus = func(n int, tty, console string) error {
-	return sendFocus(func(a proto.Act) (proto.Result, error) { return doAct(transport.SocketPath(), a) }, n, tty, console)
+var gateFocus = func(target, tty, console string) error {
+	return sendFocus(func(a proto.Act) (proto.Result, error) { return doAct(transport.SocketPath(), a) }, target, tty, console)
 }
 
 // focusTimeout bounds the focus act: the phone waits on it in the
 // foreground, and the console opens without it.
 var focusTimeout = 2 * time.Second
 
-// sendFocus sends the focus act of number n for the client on tty and its
+// sendFocus sends the focus act of target for the client on tty and its
 // console through do, and gives up after focusTimeout.
-func sendFocus(do func(proto.Act) (proto.Result, error), n int, tty, console string) error {
+func sendFocus(do func(proto.Act) (proto.Result, error), target, tty, console string) error {
 	done := make(chan error, 1)
 	go func() {
-		res, err := do(proto.Act{RecID: service.FocusAct(n), Text: tty, Session: console})
+		res, err := do(proto.Act{RecID: service.FocusAct(target), Text: tty, Session: console})
 		if err == nil && res.Err != "" {
 			err = errors.New(res.Err)
 		}

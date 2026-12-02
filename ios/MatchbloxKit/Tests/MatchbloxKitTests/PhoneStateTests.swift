@@ -2,9 +2,16 @@ import XCTest
 import MatchbloxKit
 
 final class PhoneStateTests: XCTestCase {
+    /// A host from before ids opens only numbers: its state has no `opens_by_id`.
+    func testAnOlderHostOpensOnlyNumbers() throws {
+        let state = try PhoneState.decode(Data(#"{"host":"desk","sessions":[]}"#.utf8))
+        XCTAssertFalse(state.opensByID)
+    }
+
     func testDecodesTheSharedVector() throws {
         let hosts = try PhoneState.decodeList(testdata("phone/demo.json"))
         XCTAssertEqual(hosts.map(\.host), ["desk", "build-box"])
+        XCTAssertTrue(hosts[0].opensByID)
         XCTAssertEqual(hosts[0].sessions.count, 6)
         XCTAssertEqual(hosts[1].sessions.count, 3)
 

@@ -21,11 +21,15 @@ const ClientPhone = "phone"
 // PhoneState is what a phone draws of one host: no folder path, process,
 // container or git report leaves the host in it.
 type PhoneState struct {
-	Host     string         `json:"host"`
-	At       time.Time      `json:"at"`
-	Sessions []PhoneSession `json:"sessions"`
-	Chains   []PhoneChain   `json:"chains,omitempty"`
-	Meters   []PhoneMeter   `json:"meters,omitempty"`
+	// OpensByID says the host's gate opens a session by its id
+	// (`matchblox console --open <id>`), so a phone can open one that has no
+	// number. A host from before it opens only numbers.
+	OpensByID bool           `json:"opens_by_id"`
+	Host      string         `json:"host"`
+	At        time.Time      `json:"at"`
+	Sessions  []PhoneSession `json:"sessions"`
+	Chains    []PhoneChain   `json:"chains,omitempty"`
+	Meters    []PhoneMeter   `json:"meters,omitempty"`
 }
 
 // PhoneSession is one session as a card or a line of Other sessions.
@@ -70,10 +74,10 @@ const phoneSaid = 3
 // Phone trims doc to what the phone shows. host names the computer, since
 // a session's own Host is never sent.
 func Phone(doc state.Doc, host string) PhoneState {
-	p := PhoneState{Host: host, At: doc.At, Sessions: []PhoneSession{}}
+	p := PhoneState{OpensByID: true, Host: host, At: doc.At, Sessions: []PhoneSession{}}
 	for _, s := range doc.Sessions {
 		ps := PhoneSession{
-			ID:       phoneID(s),
+			ID:       PhoneID(s),
 			Number:   s.Number,
 			Pane:     s.Pane,
 			Name:     s.Name,
@@ -116,10 +120,24 @@ func Phone(doc state.Doc, host string) PhoneState {
 	return p
 }
 
-// phoneID is a hash, so the phone never learns the process id.
-func phoneID(s sample.Session) string {
+// PhoneID is a hash, so the phone never learns the process id.
+func PhoneID(s sample.Session) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s/%d/%d", s.Pane, s.PID, s.Start))
 	return hex.EncodeToString(sum[:6])
+}
+
+// IsPhoneID reports whether v has the form of a PhoneID: 12 lowercase hex
+// digits.
+func IsPhoneID(v string) bool {
+	if len(v) != 12 {
+		return false
+	}
+	for _, c := range v {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // phoneRepo is the base name of the checkout cwd is in. Outside a

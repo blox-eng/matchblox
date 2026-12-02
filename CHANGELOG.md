@@ -10,6 +10,11 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **Pocket opens the session you tap.** A session past the ninth, with
+  no number, opened the console's list instead, and a numbered one could
+  open another session. Try again, Open again and a reconnect open the
+  same session too, until you leave it. Update matchblox on the computer
+  and Pocket.
 - **A switch to Codex starts its first prompt.** Codex 0.172's TUI dropped
   the launch prompt while an HTTP MCP server was connecting: the pane sat
   idle and Enter queued. A start or a switch now disables those HTTP

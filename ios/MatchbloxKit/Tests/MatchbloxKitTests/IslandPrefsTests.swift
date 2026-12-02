@@ -164,7 +164,7 @@ final class IslandPrefsTests: XCTestCase {
     func testATappedLinkOpensThatHostsSession() throws {
         let hosts = [host("ws-1", ws1), host("work-1", work1)]
         let link = try XCTUnwrap(OpenLink(host: "a30534a5", session: 12))
-        XCTAssertEqual(Opening.route(for: link, hosts: hosts), .console(hosts[1], open: 12))
+        XCTAssertEqual(Opening.route(for: link, hosts: hosts), .console(hosts[1], open: .number(12)))
         let unknown = try XCTUnwrap(OpenLink(host: "00000000", session: 1))
         XCTAssertEqual(Opening.route(for: unknown, hosts: hosts), .hosts)
         XCTAssertEqual(Opening.route(for: unknown, hosts: []), .scan)
@@ -172,7 +172,7 @@ final class IslandPrefsTests: XCTestCase {
 
     func testTheConsoleCommandOpensTheLinkedSession() {
         XCTAssertEqual(Opening.consoleCommand(host: host("ws-1", ws1), open: nil), "matchblox console")
-        XCTAssertEqual(Opening.consoleCommand(host: host("ws-1", ws1), open: 12), "matchblox console --open 12")
+        XCTAssertEqual(Opening.consoleCommand(host: host("ws-1", ws1), open: .number(12)), "matchblox console --open 12")
         XCTAssertEqual(Opening.notReachable(host: "work-1"), "work-1 is not reachable: it changes at the next connect")
     }
 

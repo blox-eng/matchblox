@@ -230,7 +230,7 @@ struct MatchbloxApp: App {
                         host: host,
                         failure: failure,
                         store: store,
-                        onRetry: { go(.console($0, open: nil)) },
+                        onRetry: { go(.console($0, open: LastPlace().session(on: $0))) },
                         onScanAgain: { go(.scan) }
                     )
                 case .island:
@@ -317,7 +317,7 @@ struct MatchbloxApp: App {
                 if Opening.keepsConsole(for: link, current: route) {
                     if let session = Opening.jump(for: link, current: route) {
                         jump = SessionJump(session: session, tap: (jump?.tap ?? 0) + 1)
-                        if case .console(let host, _) = route { LastPlace().remember(.console(host, open: session)) }
+                        if case .console(let host, _) = route { LastPlace().remember(.console(host, open: .number(session))) }
                     }
                     return
                 }

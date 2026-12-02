@@ -8,7 +8,7 @@ struct NeedsYouView: View {
     /// A computer's console, on its list of sessions.
     let onConsole: (Host) -> Void
     /// One session's pane: the console opened on that session.
-    let onSession: (Host, Int?) -> Void
+    let onSession: (Host, SessionTarget?) -> Void
     /// Pocket's home, with its settings.
     let onSettings: () -> Void
     let onPair: () -> Void
@@ -437,7 +437,7 @@ struct NeedsYouView: View {
     private func open(_ session: PhoneSession) {
         guard let host = model.host(of: session) else { return }
         model.opened(session)
-        onSession(host, session.number)
+        onSession(host, model.target(of: session))
     }
 
     /// `✕`, which turns into its label; the second tap runs `clear`. Clearing answers nothing.

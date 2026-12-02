@@ -334,13 +334,15 @@ func TestGatePhoneRegistersByTheIDOfItsLine(t *testing.T) {
 }
 
 func TestOpenTargetReadsTheNumber(t *testing.T) {
-	for orig, want := range map[string]int{
-		"matchblox console --open 12":  12,
-		"matchblox console --open 1":   1,
-		"matchblox console --open 905": 905,
+	for orig, want := range map[string]string{
+		"matchblox console --open 12":           "12",
+		"matchblox console --open 1":            "1",
+		"matchblox console --open 905":          "905",
+		"matchblox console --open 0826bd707857": "0826bd707857",
+		"matchblox console --open 012345678901": "012345678901",
 	} {
 		if n, ok := openTarget(orig); !ok || n != want {
-			t.Errorf("openTarget(%q) = %d, %v; want %d", orig, n, ok, want)
+			t.Errorf("openTarget(%q) = %q, %v; want %q", orig, n, ok, want)
 		}
 	}
 }
@@ -362,9 +364,14 @@ func TestOpenTargetRefusesAnythingElse(t *testing.T) {
 		"matchblox console --open 99999999999999999999",
 		"matchblox console  --open 12",
 		"matchblox console --open 12\n",
+		"matchblox console --open 0826BD707857",
+		"matchblox console --open 0826bd70785",
+		"matchblox console --open 0826bd7078570",
+		"matchblox console --open 0826bd70785g",
+		"matchblox console --open 0826bd707857 ",
 	} {
 		if n, ok := openTarget(orig); ok {
-			t.Errorf("openTarget(%q) = %d, true", orig, n)
+			t.Errorf("openTarget(%q) = %q, true", orig, n)
 		}
 	}
 }
@@ -383,7 +390,7 @@ func TestGateOpenFocusesThenRunsTheConsole(t *testing.T) {
 	oldListing := homeListing
 	t.Cleanup(func() { homeListing = oldListing })
 	homeListing = func() string { return "matchblox\t1\t\n" }
-	gateFocus = func(n int, tty, console string) error {
+	gateFocus = func(n string, tty, console string) error {
 		steps = append(steps, fmt.Sprint("focus ", n, " ", tty, " ", console))
 		return errors.New("no service")
 	}
@@ -415,12 +422,12 @@ func TestGateFocusIsBounded(t *testing.T) {
 	err := sendFocus(func(proto.Act) (proto.Result, error) {
 		time.Sleep(5 * time.Second)
 		return proto.Result{}, nil
-	}, 12, "/dev/ttys004", "")
+	}, "12", "/dev/ttys004", "")
 	if err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("sendFocus = %v after %v", err, time.Since(start))
 	}
 	var got proto.Act
-	if err := sendFocus(func(a proto.Act) (proto.Result, error) { got = a; return proto.Result{}, nil }, 12, "/dev/ttys004", "matchblox-2"); err != nil ||
+	if err := sendFocus(func(a proto.Act) (proto.Result, error) { got = a; return proto.Result{}, nil }, "12", "/dev/ttys004", "matchblox-2"); err != nil ||
 		got.RecID != "focus:12" || got.Text != "/dev/ttys004" || got.Session != "matchblox-2" {
 		t.Fatalf("sendFocus = %v, act %+v", err, got)
 	}

@@ -26,17 +26,42 @@ final class OpeningTests: XCTestCase {
     /// they left from opens again, on its session.
     func testRelaunchOpensTheConsoleLeftFrom() {
         let last = place()
-        last.remember(.console(host("ws-2"), open: 17))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: last), .console(host("ws-2"), open: 17))
+        last.remember(.console(host("ws-2"), open: .number(17)))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: last), .console(host("ws-2"), open: .number(17)))
         last.remember(.console(host("ws-1"), open: nil))
         XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: last), .console(host("ws-1"), open: nil))
+    }
+
+    /// A session with no number, opened by its id, opens again on that session, not the list.
+    func testRelaunchKeepsASessionOpenedByID() {
+        let last = place()
+        last.remember(.console(host("ws-1"), open: .id("a1b2c3d4e5f6")))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .console(host("ws-1"), open: .id("a1b2c3d4e5f6")))
+    }
+
+    /// Try again on a host out of reach opens the session the owner tapped, not the list; another
+    /// host's kept session never leaks to it.
+    func testTryAgainOnReachKeepsTheSession() {
+        let last = place()
+        last.remember(.console(host("ws-1"), open: .id("a1b2c3d4e5f6")))
+        last.remember(.reach(host("ws-1"), .unreachable))
+        XCTAssertEqual(last.session(on: host("ws-1")), .id("a1b2c3d4e5f6"))
+        XCTAssertNil(last.session(on: host("ws-2")))
+    }
+
+    /// A build before ids kept the session's number: the update still opens that session.
+    func testRelaunchReadsANumberKeptByAnOlderBuild() {
+        let defaults = UserDefaults(suiteName: "OpeningTests.\(UUID().uuidString)")!
+        defaults.set("SHA256:ws-1", forKey: "pocket.last.host")
+        defaults.set(4, forKey: "pocket.last.session")
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: LastPlace(defaults: defaults)), .console(host("ws-1"), open: .number(4)))
     }
 
     /// Back on Needs you or the hosts screen, the owner left the console: the next launch opens Needs you.
     func testLeavingTheConsoleForgetsIt() {
         for away in [Route.needsYou, .hosts] {
             let last = place()
-            last.remember(.console(host("ws-1"), open: 3))
+            last.remember(.console(host("ws-1"), open: .number(3)))
             last.remember(away)
             XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .needsYou)
         }
@@ -45,15 +70,15 @@ final class OpeningTests: XCTestCase {
     /// A host out of reach keeps the place: the next launch tries the same console again.
     func testAnUnreachableHostKeepsThePlace() {
         let last = place()
-        last.remember(.console(host("ws-1"), open: 3))
+        last.remember(.console(host("ws-1"), open: .number(3)))
         last.remember(.reach(host("ws-1"), .unreachable))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .console(host("ws-1"), open: 3))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .console(host("ws-1"), open: .number(3)))
     }
 
     /// A removed host and the demo never open at launch.
     func testARemovedHostOrTheDemoOpensNeedsYou() {
         let last = place()
-        last.remember(.console(host("gone"), open: 2))
+        last.remember(.console(host("gone"), open: .number(2)))
         XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .needsYou)
         let demo = place()
         demo.remember(.console(.demo, open: nil))
@@ -65,6 +90,28 @@ final class OpeningTests: XCTestCase {
         XCTAssertEqual(Opening.fallback(host: host("desk")), .console(host("desk"), open: nil))
         XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .host), "Update matchblox on desk for the native list")
         XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .pocket), "Update Pocket for the native list of desk")
+    }
+
+    /// A tap on a card opens that session by its id when the host reads ids: the numbers stop
+    /// at 9, and a card's number is not the island's. An older host gets the number, and a
+    /// session with neither opens the console on its list.
+    func testATappedSessionOpensByIDWhenTheHostReadsIDs() {
+        let numbered = PhoneSession(id: "0826bd707857", number: 3, pane: "%1", name: "api", host: "desk", word: "idle")
+        let past9 = PhoneSession(id: "1f2e3d4c5b6a", pane: "%12", name: "web", host: "desk", word: "idle")
+        XCTAssertEqual(Opening.target(of: numbered, opensByID: true), .id("0826bd707857"))
+        XCTAssertEqual(Opening.target(of: past9, opensByID: true), .id("1f2e3d4c5b6a"))
+        XCTAssertEqual(Opening.target(of: numbered, opensByID: false), .number(3))
+        XCTAssertNil(Opening.target(of: past9, opensByID: false))
+        let noID = PhoneSession(pane: "%2", name: "old", host: "desk", word: "idle")
+        XCTAssertNil(Opening.target(of: noID, opensByID: true))
+    }
+
+    /// The gate reads 12 lowercase hex digits as an id; anything else opens the plain console.
+    func testTheConsoleCommandOpensASessionByID() {
+        XCTAssertEqual(Opening.consoleCommand(host: host("desk"), open: .id("0826bd707857")), "matchblox console --open 0826bd707857")
+        for bad in ["0826BD707857", "0826bd70785", "0826bd707857 ; x", ""] {
+            XCTAssertEqual(Opening.consoleCommand(host: host("desk"), open: .id(bad)), "matchblox console", bad)
+        }
     }
 
     func testConsoleOffersHostsForASingleHostToo() {

@@ -3,13 +3,20 @@ import Foundation
 /// What a host sends a phone (`proto.PhoneState`): its sessions, chains and meters, with no
 /// folder path, process, container or git report. Fields the host leaves out read as empty.
 public struct PhoneState: Codable, Equatable, Sendable {
+    /// The host's gate opens a session by its id (`matchblox console --open <id>`). A host from
+    /// before it opens only numbers.
+    public var opensByID: Bool
     public var host: String
     public var at: Date?
     public var sessions: [PhoneSession]
     public var chains: [PhoneChain]
     public var meters: [PhoneMeter]
 
-    public init(host: String, at: Date? = nil, sessions: [PhoneSession] = [], chains: [PhoneChain] = [], meters: [PhoneMeter] = []) {
+    public init(
+        opensByID: Bool = false, host: String, at: Date? = nil, sessions: [PhoneSession] = [], chains: [PhoneChain] = [],
+        meters: [PhoneMeter] = []
+    ) {
+        self.opensByID = opensByID
         self.host = host
         self.at = at
         self.sessions = sessions
@@ -18,11 +25,12 @@ public struct PhoneState: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case host, at, sessions, chains, meters
+        case opensByID = "opens_by_id", host, at, sessions, chains, meters
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        opensByID = try c.decodeIfPresent(Bool.self, forKey: .opensByID) ?? false
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         at = try RFC3339.decode(c, .at)
         sessions = try c.decodeIfPresent([PhoneSession].self, forKey: .sessions) ?? []
@@ -32,6 +40,7 @@ public struct PhoneState: Codable, Equatable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(opensByID, forKey: .opensByID)
         try c.encode(host, forKey: .host)
         try RFC3339.encode(at, &c, .at)
         try c.encode(sessions, forKey: .sessions)
