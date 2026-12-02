@@ -271,14 +271,12 @@ struct MatchbloxApp: App {
         )
     }
 
-    /// The session screen on its stream. While it slides away it keeps the name it had.
+    /// The session screen on its stream, which keeps its name while it slides away.
     @ViewBuilder
     private func sessionScreen(_ path: SessionPath) -> some View {
         if let session, session.path == path {
-            let open = router.session.map(SessionPath.init(place:)) == path ? router.session : nil
             SessionView(
                 stream: session,
-                name: (open ?? path.place).target.name,
                 onBack: { router.back() },
                 onBox: openHome
             )
@@ -302,7 +300,10 @@ struct MatchbloxApp: App {
             session?.close()
             return
         }
-        if let session, session.path == SessionPath(place: open), session.opens == router.opens { return }
+        if let session, session.path == SessionPath(place: open), session.opens == router.opens {
+            session.named(open.target.name)
+            return
+        }
         session?.close()
         needsYou.connect(hosts: store.all())
         let opens = router.opens

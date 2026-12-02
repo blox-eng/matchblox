@@ -149,4 +149,23 @@ final class PaneScreenTests: XCTestCase {
             XCTAssertEqual(screen.phase, .refused(line), code)
         }
     }
+
+    /// A session opened from a link has no name until the feed gives it: its lines read well
+    /// without one, and a line written after the name came names it.
+    func testASessionWithNoNameYetReadsWell() {
+        var screen = PaneScreen(name: "", host: "desk")
+        XCTAssertEqual(screen.openingLine, "Opening a session on desk…")
+        var gone = screen
+        _ = gone.apply(.refused(code: PaneCode.gone))
+        guard case .ended(let goneLine) = gone.phase else { return XCTFail("not ended: \(gone.phase)") }
+        XCTAssertEqual(goneLine, "A session ended on desk")
+        for line in [screen.openingLine, goneLine] {
+            XCTAssertFalse(line.contains("  ") || line.hasPrefix(" "), line)
+        }
+
+        screen.name = "api"
+        XCTAssertEqual(screen.openingLine, "Opening api on desk…")
+        _ = screen.apply(.refused(code: PaneCode.gone))
+        XCTAssertEqual(screen.phase, .ended("api ended on desk"))
+    }
 }

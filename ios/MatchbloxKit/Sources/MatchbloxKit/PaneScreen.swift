@@ -25,7 +25,9 @@ public struct PaneScreen: Equatable, Sendable {
         case refused(String)
     }
 
-    public let name: String
+    /// The feed's name for the session: "" until the feed names it, and every line reads well
+    /// without it.
+    public var name: String
     public let host: String
     public private(set) var phase = Phase.opening
     public private(set) var stream: String?
@@ -40,6 +42,18 @@ public struct PaneScreen: Equatable, Sendable {
     public init(name: String, host: String) {
         self.name = name
         self.host = host
+    }
+
+    /// The line under the top bar while the pane opens.
+    public var openingLine: String { Self.openingLine(name: name, host: host) }
+
+    public static func openingLine(name: String, host: String) -> String {
+        "Opening \(called(name)) on \(host)…"
+    }
+
+    /// The session's name, or `a session` while it has none; `first` starts a sentence.
+    private static func called(_ name: String, first: Bool = false) -> String {
+        name.isEmpty ? (first ? "A session" : "a session") : name
     }
 
     /// The bytes to draw, if any.
@@ -112,13 +126,13 @@ public struct PaneScreen: Equatable, Sendable {
         stream = nil
         reach = nil
         switch code {
-        case PaneCode.gone: phase = .ended("\(name) ended on \(host)")
-        case PaneCode.refused: phase = .refused("Can't open \(name) on \(host). Run matchblox pair on \(host) again.")
-        case PaneCode.noTmux: phase = .refused("\(name) runs outside tmux on \(host)")
+        case PaneCode.gone: phase = .ended("\(Self.called(name, first: true)) ended on \(host)")
+        case PaneCode.refused: phase = .refused("Can't open \(Self.called(name)) on \(host). Run matchblox pair on \(host) again.")
+        case PaneCode.noTmux: phase = .refused("\(Self.called(name, first: true)) runs outside tmux on \(host)")
         case PaneCode.tmux: phase = .refused(Opening.updateLine(host: host, need: .tmux))
         case "matchblox": phase = .refused(Opening.updateLine(host: host, need: .matchblox))
         case PaneCode.full: phase = .refused("8 sessions are open on \(host). Close one to open another.")
-        default: phase = .refused("Can't open \(name) on \(host).")
+        default: phase = .refused("Can't open \(Self.called(name)) on \(host).")
         }
     }
 

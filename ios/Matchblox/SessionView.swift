@@ -27,6 +27,8 @@ final class SessionStream {
     /// The router's count of opens: a second tap on the same session opens a new stream.
     let opens: Int
     let computer: String
+    /// The feed's name for the session: "" until the feed names it.
+    private(set) var name: String
     /// The screen follows the pane's phase, not each byte it draws.
     private(set) var phase: PaneScreen.Phase
     @ObservationIgnored private var screen: PaneScreen
@@ -46,6 +48,7 @@ final class SessionStream {
         self.opens = opens
         core = link?.core
         self.computer = computer
+        name = place.target.name
         self.screen = screen
         phase = screen.phase
         let (typed, keys) = AsyncStream<PaneInput>.makeStream()
@@ -53,6 +56,15 @@ final class SessionStream {
         if let core = link?.core {
             Task { for await input in typed { await core.input(input) } }
         }
+    }
+
+    var openingLine: String { PaneScreen.openingLine(name: name, host: computer) }
+
+    /// The feed named the session: every later line says the name.
+    func named(_ name: String) {
+        guard name != self.name else { return }
+        self.name = name
+        screen.name = name
     }
 
     /// A new terminal draws what the screen shows already.
@@ -102,8 +114,6 @@ final class SessionStream {
 /// switcher's snapshot holds none of it.
 struct SessionView: View {
     let stream: SessionStream
-    /// The feed's name for the session: empty until the feed names it.
-    let name: String
     let onBack: () -> Void
     let onBox: () -> Void
 
@@ -117,7 +127,7 @@ struct SessionView: View {
             ZStack(alignment: .top) {
                 SessionPane(stream: stream, onBox: onBox)
                 if saysOpening, stream.phase == .opening {
-                    Text(name.isEmpty ? "Opening a session on \(stream.computer)…" : "Opening \(name) on \(stream.computer)…")
+                    Text(stream.openingLine)
                         .foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
@@ -153,8 +163,8 @@ struct SessionView: View {
             }
             .accessibilityLabel("Back to Needs you")
             .accessibilityIdentifier("back-needs-you")
-            if !name.isEmpty {
-                Text(name)
+            if !stream.name.isEmpty {
+                Text(stream.name)
                     .foregroundStyle(Theme.fg)
             }
             Text(stream.computer)
