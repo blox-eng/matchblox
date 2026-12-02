@@ -15,6 +15,8 @@ All notable changes to matchblox are in this file. The format follows
   your read. Your own push never waits. A push that went around the wait
   shows as `pushed without review`.
 
+## [0.72.1] - 2026-12-01
+
 ### Fixed
 
 - **A switch to Codex starts its first prompt.** Codex 0.172's TUI dropped
@@ -2313,7 +2315,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.72.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.72.1...HEAD
+[0.72.1]: https://github.com/blox-eng/matchblox/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/blox-eng/matchblox/compare/v0.71.2...v0.72.0
 [0.71.2]: https://github.com/blox-eng/matchblox/compare/v0.71.1...v0.71.2
 [0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1
