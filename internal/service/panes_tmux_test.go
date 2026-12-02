@@ -227,8 +227,8 @@ func TestOpenPastTheCapIsRefused(t *testing.T) {
 	}
 
 	got := openOver(t, second, "o9", open)
-	if got.Code != proto.CodeRefused || got.Stream != "" || !strings.Contains(got.Err, "8") {
-		t.Errorf("the 9th open: %+v, want refused with the limit", got)
+	if got.Code != proto.CodeFull || got.Stream != "" || !strings.Contains(got.Err, "8") {
+		t.Errorf("the 9th open: %+v, want full with the limit", got)
 	}
 	if n := controlClients(tmux); n != 8 {
 		t.Errorf("%d control clients run, want 8", n)

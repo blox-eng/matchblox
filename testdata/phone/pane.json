@@ -44,6 +44,15 @@
     }
   },
   {
+    "kind": "opened",
+    "json": {
+      "stream": "",
+      "err": "a phone shows at most 8 panes at once",
+      "code": "full",
+      "resumed": false
+    }
+  },
+  {
     "kind": "output",
     "json": {
       "stream": "s1",

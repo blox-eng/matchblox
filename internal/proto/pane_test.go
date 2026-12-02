@@ -58,6 +58,7 @@ func TestPaneWireMatchesTheVector(t *testing.T) {
 		{KindOpen, PaneOpen{ID: "a1b2c3d4e5f6", Cols: 40, Rows: 20, Resume: &PaneResume{Stream: "s1", Seq: 7}}},
 		{KindOpened, PaneOpened{Stream: "s1", Resumed: true, Snapshot: snap}},
 		{KindOpened, PaneOpened{Err: "the session ended", Code: CodeGone}},
+		{KindOpened, PaneOpened{Err: "a phone shows at most 8 panes at once", Code: CodeFull}},
 		{KindOutput, PaneOutput{Stream: "s1", Seq: 8, Data: []byte{0x1b, '[', 'K', 'o', 'k', '\r', '\n', 0x00, 0xff}}},
 		{KindOutput, PaneOutput{Stream: "s1", Seq: 9, Reset: snap}},
 		{KindInput, PaneInput{Stream: "s1", Data: []byte("yes\r")}},

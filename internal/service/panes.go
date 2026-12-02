@@ -180,7 +180,7 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 	if device == "" {
 		return proto.PaneOpened{Code: proto.CodeRefused}, nil
 	}
-	tooMany := proto.PaneOpened{Code: proto.CodeRefused, Err: fmt.Sprintf("a phone shows at most %d panes at once", maxStreams)}
+	tooMany := proto.PaneOpened{Code: proto.CodeFull, Err: fmt.Sprintf("a phone shows at most %d panes at once", maxStreams)}
 	s.streamMu.Lock()
 	n := s.streamsOfLocked(device)
 	s.streamMu.Unlock()

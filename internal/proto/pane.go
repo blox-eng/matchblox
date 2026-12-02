@@ -32,6 +32,7 @@ const (
 	CodeNoTmux  = "notmux"
 	CodeTmux    = "tmux"
 	CodeRefused = "refused"
+	CodeFull    = "full"
 )
 
 type PaneOpen struct {
