@@ -123,8 +123,9 @@ func Viewers(env func(string) string, tmux func(args ...string) ([]byte, error))
 		return false, "", true
 	}
 	session, window, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\t")
-	// The pid tells a new client from a departed one on the same tty.
-	if out, err = tmux("list-clients", "-F", "#{client_tty}\t#{client_pid}\t#{client_termname}\t#{client_session}\t#{window_id}"); err != nil {
+	// The pid tells a new client from a departed one on the same tty. A
+	// control client (a pane stream) shows nothing: its line is blank.
+	if out, err = tmux("list-clients", "-F", "#{?client_control_mode,,#{client_tty}\t#{client_pid}\t#{client_termname}\t#{client_session}\t#{window_id}}"); err != nil {
 		return false, "", true
 	}
 	var here []string

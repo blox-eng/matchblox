@@ -244,3 +244,23 @@ func frameStub(t *testing.T) string {
 	}
 	return path
 }
+
+// TestDeskOfSkipsAControlClient: a pane stream's control client on the
+// console's pane is no desk: an unmarked key never came from it.
+func TestDeskOfSkipsAControlClient(t *testing.T) {
+	server := tmuxtest.Server(t)
+	out, err := exec.Command("tmux", "-L", server, "-f", os.DevNull, "new-session", "-d", "-P", "-F", "#{pane_id}", "cat").Output() //nolint:gosec // test argv
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(string(out))
+	tmuxtest.Control(t, server, pane, "-f", "ignore-size")
+	t.Setenv("TMUX", sample.SocketPath(server)+",1,0")
+	list, err := tmuxClientList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desk := deskOf(clientsOf(list, pane), nil); desk != "" {
+		t.Fatalf("deskOf = %q from %q, want none: only a control client is on the console", desk, list)
+	}
+}

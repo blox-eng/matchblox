@@ -1,10 +1,14 @@
 package logos
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/blox-eng/matchblox/internal/tmuxtest"
 )
 
 // TestCellsAreTwoColumnsNamingTheImage: a logo is two placeholder cells
@@ -150,5 +154,24 @@ func TestViewersKeyNamesAPhoneToo(t *testing.T) {
 	noColor := env(map[string]string{"TMUX": "/tmp/tmux-501/default,1,0", "TMUX_PANE": "%7", "NO_COLOR": "1"})
 	if can, key, _ := Viewers(noColor, tmux); can || key == "" {
 		t.Fatalf("NO_COLOR: can %v, key %q", can, key)
+	}
+}
+
+// TestViewersSkipAControlClient: a pane stream's control client shows the
+// console's session to no one, so it neither watches nor stops the logos.
+func TestViewersSkipAControlClient(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := func(args ...string) ([]byte, error) {
+		return exec.Command("tmux", append([]string{"-L", server, "-f", os.DevNull}, args...)...).Output() //nolint:gosec // test argv
+	}
+	out, err := tmux("new-session", "-d", "-s", "work", "-P", "-F", "#{pane_id}", "cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.Control(t, server, "work", "-f", "ignore-size")
+	pane := strings.TrimSpace(string(out))
+	inTmux := func(k string) string { return map[string]string{"TMUX": "set", "TMUX_PANE": pane}[k] }
+	if _, key, watched := Viewers(inTmux, tmux); watched {
+		t.Fatalf("a control client watches the console: key %q", key)
 	}
 }

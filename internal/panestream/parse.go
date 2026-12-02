@@ -14,9 +14,16 @@ type (
 		Pane string
 		Data []byte
 	}
-	Begin        struct{ Num int }
-	End          struct{ Num int }
-	Error        struct{ Num int }
+	// Mark is what "%begin|%end|%error <time> <number> <flags>" carry: a
+	// block ends only on the %end or %error with its %begin's three.
+	Mark struct {
+		Time  int64
+		Num   int
+		Flags int
+	}
+	Begin        Mark
+	End          Mark
+	Error        Mark
 	BlockLine    struct{ Line []byte }
 	Pause        struct{ Pane string }
 	Exit         struct{}
@@ -28,12 +35,12 @@ func parseLine(line []byte, inBlock bool) Event {
 	if inBlock {
 		switch string(name) {
 		case "%end":
-			if n, ok := blockNum(rest); ok {
-				return End{Num: n}
+			if m, ok := markOf(rest); ok {
+				return End(m)
 			}
 		case "%error":
-			if n, ok := blockNum(rest); ok {
-				return Error{Num: n}
+			if m, ok := markOf(rest); ok {
+				return Error(m)
 			}
 		}
 		return BlockLine{Line: line}
@@ -53,8 +60,8 @@ func parseLine(line []byte, inBlock bool) Event {
 		}
 		return Output{Pane: string(pane), Data: unescape(data)}
 	case "%begin":
-		if n, ok := blockNum(rest); ok {
-			return Begin{Num: n}
+		if m, ok := markOf(rest); ok {
+			return Begin(m)
 		}
 	case "%pause":
 		return Pause{Pane: string(rest)}
@@ -67,14 +74,15 @@ func parseLine(line []byte, inBlock bool) Event {
 	return nil
 }
 
-// blockNum reads the command number of "%begin|%end|%error <time> <number> <flags>".
-func blockNum(rest []byte) (int, bool) {
-	fields := bytes.Fields(rest)
-	if len(fields) < 2 {
-		return 0, false
+func markOf(rest []byte) (Mark, bool) {
+	f := bytes.Fields(rest)
+	if len(f) != 3 {
+		return Mark{}, false
 	}
-	n, err := strconv.Atoi(string(fields[1]))
-	return n, err == nil
+	at, err1 := strconv.ParseInt(string(f[0]), 10, 64)
+	n, err2 := strconv.Atoi(string(f[1]))
+	flags, err3 := strconv.Atoi(string(f[2]))
+	return Mark{Time: at, Num: n, Flags: flags}, err1 == nil && err2 == nil && err3 == nil
 }
 
 // unescape turns tmux's \ooo escapes into their bytes and leaves every other byte.

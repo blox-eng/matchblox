@@ -4,11 +4,15 @@
 package tmuxtest
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/sample"
 )
@@ -29,4 +33,45 @@ func Server(t testing.TB) string {
 		_ = os.Remove(sample.SocketPath(name))
 	})
 	return name
+}
+
+// Control attaches a control-mode client (tmux -C) to target on server for
+// the rest of the test, with attach-session's flags (the pane stream's are
+// "-f", "ignore-size"), and gives the writer of its commands. It returns
+// once tmux has attached it.
+func Control(t testing.TB, server, target string, flags ...string) io.Writer {
+	t.Helper()
+	cmd := exec.Command("tmux", append([]string{"-L", server, "-C", "attach-session", "-t", target}, flags...)...) //nolint:gosec // a test's own socket and target
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = in.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	attached := make(chan struct{})
+	go func() {
+		lines, told := bufio.NewScanner(out), false
+		for lines.Scan() {
+			if !told && strings.HasPrefix(lines.Text(), "%end ") {
+				close(attached)
+				told = true
+			}
+		}
+	}()
+	select {
+	case <-attached:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("tmux -C attach-session -t %s did not attach", target)
+	}
+	return in
 }

@@ -749,3 +749,47 @@ func TestATerminalElsewhereTellsTheConsoleNothing(t *testing.T) {
 		t.Errorf("the hook typed into another session: %q", b)
 	}
 }
+
+// TestHomeListSkipsAControlClient: a pane stream's control client on a
+// console's session is no terminal there, so the phone may take that
+// console back; a real terminal still counts.
+func TestHomeListSkipsAControlClient(t *testing.T) {
+	sock := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", sock, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		if err != nil {
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	tmux("new-session", "-d", "-s", Home, "cat")
+	tmux("new-session", "-d", "-s", Home+"-2", "cat")
+	attach(t, sock, Home)
+	waitFor(t, func() bool { return len(clientTTYs(tmux)) == 1 })
+	tmuxtest.Control(t, sock, Home+"-2", "-f", "ignore-size")
+
+	got := ParseHomeList(tmux(HomeListArgv()[1:]...))
+	if n, ok := got[Home+"-2"]; !ok || n != 0 {
+		t.Errorf("%s-2 with a control client: %d terminals (listed %v), want 0", Home, n, ok)
+	}
+	if got[Home] != 1 {
+		t.Errorf("%s with a terminal: %d, want 1", Home, got[Home])
+	}
+}
+
+// TestAControlClientSendsNoViewerKey: a pane stream's control client that
+// attaches to an agent's session tells the console nothing.
+func TestAControlClientSendsNoViewerKey(t *testing.T) {
+	sock, tmux, got := consolePane(t)
+	tmux(ViewerHookArgv()[1:]...)
+	tmux("new-session", "-d", "-s", "work", "cat")
+	viewer := eventLine(uv.UnknownApcEvent(keycmd.ViewerKey))
+	tmuxtest.Control(t, sock, "work", "-f", "ignore-size")
+	time.Sleep(300 * time.Millisecond)
+	for _, l := range paneRead(t, got) {
+		if l == viewer {
+			t.Fatal("a control client on an agent's session told the console")
+		}
+	}
+}

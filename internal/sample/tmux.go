@@ -280,9 +280,10 @@ func CaptureDir(dir string) func([]string) map[string]string {
 }
 
 // ClientActivity is the last key of the builder in any tmux client: in a
-// console or in an agent's pane. Zero when no client is attached.
+// console or in an agent's pane. Zero when no client is attached. A control
+// client (a pane stream) types no key of the builder's: its line is blank.
 func ClientActivity() time.Time {
-	b, err := output("tmux", "-u", "list-clients", "-F", "#{client_activity}")
+	b, err := output("tmux", "-u", "list-clients", "-F", "#{?client_control_mode,,#{client_activity}}")
 	if err != nil {
 		return time.Time{}
 	}

@@ -101,7 +101,8 @@ func (t Tmux) InMode(pane string) (bool, error) {
 
 func (t Tmux) TypedAt(pane string) time.Time {
 	tmux, id := t.targetArgv(pane)
-	out, err := t.run(slices.Concat(tmux, []string{"list-clients", "-F", "#{client_activity} #{pane_id}"}))
+	// A control client (a pane stream) types no key: its line is blank.
+	out, err := t.run(slices.Concat(tmux, []string{"list-clients", "-F", "#{?client_control_mode,,#{client_activity} #{pane_id}}"}))
 	if err != nil {
 		return time.Time{}
 	}
