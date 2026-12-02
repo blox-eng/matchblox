@@ -2,15 +2,15 @@ import MatchbloxKit
 import SwiftTerm
 import UIKit
 
-/// The console's terminal, with three ways back to matchblox: a swipe in from the left edge,
-/// a tap on "◂ matchblox" in the tmux status line, and ⌘M or ctrl+M. Each one sends `HomeKey`.
+/// The console's terminal: an agent's terminal with the console's and tmux's touches. Three ways
+/// lead back to matchblox: a swipe in from the left edge, a tap on "◂ matchblox" in the tmux
+/// status line, and ⌘M or ctrl+M. Each one sends `HomeKey`.
 /// While the program reads the mouse, a vertical swipe sends wheel steps (`WheelScroll`), each step
-/// ticks once. In a chat, a long-press selects text to copy. A tap sends a click: the
-/// console opens the row's chat. While the console shows Sessions or Machine, a long-press sends a
-/// right click (`BoardTouch`). The match head on the belt scrolls through `head(lines:)`. A sideways
-/// swipe turns no page: the list and the chat have none. A pinch makes the text bigger or smaller,
-/// and a tap on a link asks what to do with it.
-final class ConsoleTerminalView: TerminalView {
+/// ticks once, and so does the match head. A tap sends a click: the console opens the row's chat.
+/// While the console shows Sessions or Machine, a long-press sends a right click (`BoardTouch`).
+/// A sideways swipe turns no page: the list and the chat have none. A tap on a link asks what to
+/// do with it.
+final class ConsoleTerminalView: AgentTerminalView {
     private struct Coast {
         let link: CADisplayLink
         let start: CFTimeInterval
@@ -20,19 +20,8 @@ final class ConsoleTerminalView: TerminalView {
     }
 
     var onHome: @MainActor () -> Void = {}
-    /// Called when the terminal takes or gives up the keyboard.
-    var onFocus: @MainActor (Bool) -> Void = { _ in }
-    /// Called when the terminal goes up from its live bottom (true) or comes back (false).
-    var onScrolledBack: @MainActor (Bool) -> Void = { _ in }
-    /// Called for each key typed or deleted: the match head's coast stops, so it cannot scroll
-    /// the pane back into copy mode under the new text.
-    var onTyped: @MainActor () -> Void = {}
     /// Called for each key typed into the terminal: the console's own `c` may ask for a copy.
     var onAsksCopy: @MainActor () -> Void = {}
-    /// A tap on a link: the link, and the place on screen it was tapped.
-    var onLink: @MainActor (String, CGRect) -> Void = { _, _ in }
-    /// Called as the selection changes: the URL it holds, whole, or nil.
-    var onSelectedLink: @MainActor (String?) -> Void = { _ in }
     /// The console shows Sessions or Machine (`BoardFollow`): a long-press opens the row's menu.
     /// Otherwise the terminal's own long-press acts.
     var showsConsole = false
@@ -40,12 +29,8 @@ final class ConsoleTerminalView: TerminalView {
     /// not cover the question the demo shows.
     var tapRaisesKeyboard = true
 
-    /// SwiftTerm does not declare this trait, so UIKit would keep inline predictions on.
-    @objc var inlinePredictionType: UITextInlinePredictionType = .no
-
     private let haptic = UIImpactFeedbackGenerator(style: .light)
-    /// The swipe's tick: one for each step it moves, never closer than `MatchHead.tapGap`.
-    private let tick = UISelectionFeedbackGenerator()
+    /// The swipe's last tick: one for each step it moves, never closer than `MatchHead.tapGap`.
     private var lastTick: TimeInterval = 0
     private var edge: UIScreenEdgePanGestureRecognizer?
     private var labelTap: UITapGestureRecognizer?
@@ -57,33 +42,14 @@ final class ConsoleTerminalView: TerminalView {
     private var wheel = WheelScroll(cellHeight: 0)
     private var coast: Coast?
     private var hold: UILongPressGestureRecognizer?
-    /// The word a hold selected, while its press drags the selection on.
-    private var heldWord: (start: Position, end: Position)?
-    /// SwiftTerm's long-press is selecting: the terminal takes no keys meanwhile.
-    fileprivate var selecting = false
-    private var selectionHandles: [SelectionHandle] = []
-    private var selectionLens: UIImageView?
-    private var selectionDragOrigin: CGPoint?
-    private let selectGate = SelectGate()
-    private lazy var editMenu = UIEditMenuInteraction(delegate: selectGate)
     private let holdGate = HoldGate()
-    /// The size the text has now; a pinch changes it, in whole points.
-    private(set) var textSize: TextSize
-    private var pinchStart: TextSize?
     /// The wheel steps a swipe sent up in a tmux pane, less the steps down.
     private var scrollBack = ScrollBack()
     /// The swipe began in a tmux pane: its steps go into `scrollBack`.
     private var countsBack = false
-    private var scrolledBack = false
-    nonisolated(unsafe) private var sizeObserver: NSObjectProtocol?
 
-    static func font(_ size: TextSize) -> UIFont {
-        UIFont.monospacedSystemFont(ofSize: CGFloat(size.points), weight: .regular)
-    }
-
-    init(textSize: TextSize) {
-        self.textSize = textSize
-        super.init(frame: .zero, font: Self.font(textSize))
+    override init(textSize: TextSize) {
+        super.init(textSize: textSize)
 
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeSwiped))
         edge.edges = .left
@@ -138,41 +104,11 @@ final class ConsoleTerminalView: TerminalView {
         }
         addGestureRecognizer(hold)
         self.hold = hold
-        // SwiftTerm's long-press only shows its menu, and the drag after it went to tmux as a
-        // mouse drag (#492): the same press selects the word and drags the selection on.
-        // Its start gave the terminal the keys, which moved the belt or raised the keyboard: each
-        // resize made SwiftTerm drop the selection (processSizeChange). The hold takes no keys,
-        // and the menu is the app's own, which needs none.
-        selectGate.view = self
-        for other in gestureRecognizers ?? [] where other is UILongPressGestureRecognizer && other !== hold {
-            other.delegate = selectGate
-            other.addTarget(self, action: #selector(selectHeld))
-        }
-        addInteraction(editMenu)
-        selectionHandleColor = .clear
-        for isStart in [true, false] {
-            let handle = SelectionHandle(isStart: isStart)
-            let pan = UIPanGestureRecognizer(target: self, action: #selector(resizeSelection))
-            handle.addGestureRecognizer(pan)
-            for other in gestureRecognizers ?? [] where other is UIPanGestureRecognizer || other is UILongPressGestureRecognizer {
-                other.require(toFail: pan)
-            }
-            addSubview(handle)
-            selectionHandles.append(handle)
-        }
         #if DEBUG
         for other in gestureRecognizers ?? [] where other is UILongPressGestureRecognizer && other !== hold {
             other.addTarget(self, action: #selector(terminalHeld))
         }
         #endif
-
-        // Two fingers: the one-finger pans, the taps and the long-presses fail at once.
-        addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
-
-        // A change in the Island screen reaches a console that is open.
-        sizeObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) {
-            [weak self] _ in MainActor.assumeIsolated { self?.show(TextSize.load(from: .standard)) }
-        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -200,19 +136,10 @@ final class ConsoleTerminalView: TerminalView {
     }
     #endif
 
-    deinit {
-        if let sizeObserver { NotificationCenter.default.removeObserver(sizeObserver) }
-    }
-
     /// SwiftTerm adds its mouse and selection pans only once it needs them: they wait for the
     /// edge swipe and the wheel pan too, or a swipe with the tmux mouse on would drag in the pane.
     override func addGestureRecognizer(_ gesture: UIGestureRecognizer) {
         super.addGestureRecognizer(gesture)
-        if gesture is UIPanGestureRecognizer || gesture is UILongPressGestureRecognizer {
-            for handle in selectionHandles {
-                for pan in handle.gestureRecognizers ?? [] { gesture.require(toFail: pan) }
-            }
-        }
         guard let edge, gesture is UIPanGestureRecognizer, gesture !== edge else { return }
         gesture.require(toFail: edge)
         if let wheelPan, gesture !== wheelPan {
@@ -232,30 +159,6 @@ final class ConsoleTerminalView: TerminalView {
         super.touchesBegan(touches, with: event)
     }
 
-    /// A lift ends any hold: the terminal may take the keys again.
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        selecting = false
-        super.touchesEnded(touches, with: event)
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        selecting = false
-        super.touchesCancelled(touches, with: event)
-    }
-
-    override func becomeFirstResponder() -> Bool {
-        if selecting, !isFirstResponder { return false }
-        let became = super.becomeFirstResponder()
-        if became { onFocus(true) }
-        return became
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let resigned = super.resignFirstResponder()
-        if resigned { onFocus(false) }
-        return resigned
-    }
-
     override var keyCommands: [UIKeyCommand]? {
         let command = UIKeyCommand(title: "Back to matchblox", action: #selector(goHome), input: "m", modifierFlags: .command)
         // SwiftTerm's pressesBegan would send ctrl+M as a CR. The app sees the modifier, so the
@@ -267,10 +170,6 @@ final class ConsoleTerminalView: TerminalView {
     }
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        // Two fingers pinch: the scroll view's pan and SwiftTerm's pans do not take them.
-        if gesture is UIPanGestureRecognizer, gesture.numberOfTouches > 1 {
-            return false
-        }
         if gesture === labelTap {
             return tapsLabel(at: gesture.location(in: self))
         }
@@ -293,7 +192,7 @@ final class ConsoleTerminalView: TerminalView {
         }
         if gesture === wheelPan, let pan = gesture as? UIPanGestureRecognizer {
             let velocity = pan.velocity(in: self)
-            return readsMouse && !selection.active && abs(velocity.y) > abs(velocity.x)
+            return pan.numberOfTouches <= 1 && readsMouse && !selection.active && abs(velocity.y) > abs(velocity.x)
         }
         return super.gestureRecognizerShouldBegin(gesture)
     }
@@ -334,139 +233,6 @@ final class ConsoleTerminalView: TerminalView {
         guard hold.state == .began, let spot = cell(at: hold.location(in: self)) else { return }
         haptic.impactOccurred()
         send(BoardTouch.rightClick(col: spot.col, row: spot.row))
-    }
-
-    /// SwiftTerm's long-press began: the word under the finger is selected. A drag of the same
-    /// press moves the far end, the word's other end staying put, and the menu, Copy with it,
-    /// shows when the finger lifts.
-    @objc private func selectHeld(_ press: UILongPressGestureRecognizer) {
-        switch press.state {
-        case .began:
-            if let spot = cell(at: press.location(in: self)) {
-                let buffer = getTerminal().buffer
-                selection.selectWordOrExpression(at: Position(col: spot.col, row: spot.row + buffer.yDisp), in: buffer)
-            }
-            heldWord = selection.active ? (selection.start, selection.end) : nil
-            if selection.active { showSelectionLens(at: press.location(in: self)) }
-        case .changed:
-            guard let word = heldWord, let spot = cell(at: press.location(in: self)) else { return }
-            let at = Position(col: spot.col, row: spot.row + getTerminal().buffer.yDisp)
-            selection.pivot = Position.compare(at, word.start) == .before ? word.end : word.start
-            selection.pivotExtend(row: spot.row, col: spot.col)
-            showSelectionLens(at: press.location(in: self))
-        case .ended:
-            heldWord = nil
-            selecting = false
-            hideSelectionLens()
-            guard selection.active else { return }
-            UIMenuController.shared.hideMenu()
-            editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: press.location(in: self)))
-        default:
-            heldWord = nil
-            selecting = false
-            hideSelectionLens()
-        }
-    }
-
-    @objc private func resizeSelection(_ pan: UIPanGestureRecognizer) {
-        guard let handle = pan.view as? SelectionHandle else { return }
-        let point = pan.location(in: self)
-        switch pan.state {
-        case .began:
-            editMenu.dismissMenu()
-            selecting = true
-            let endpoint = handle.isStart ? selection.start : selection.end
-            selection.pivot = handle.isStart ? selection.end : selection.start
-            selection.selectionMode = .character
-            selectionDragOrigin = CGPoint(x: (CGFloat(endpoint.col) + 0.5) * cellSize.width,
-                                          y: (CGFloat(endpoint.row) + 0.5) * cellSize.height)
-            showSelectionLens(at: selectionDragOrigin ?? point)
-        case .changed:
-            guard let origin = selectionDragOrigin else { return }
-            let translation = pan.translation(in: self)
-            let target = CGPoint(x: origin.x + translation.x, y: origin.y + translation.y)
-            guard let spot = cell(at: target) else { return }
-            selection.pivotExtend(row: spot.row, col: spot.col)
-            showSelectionLens(at: target)
-        case .ended, .cancelled, .failed:
-            selecting = false
-            selectionDragOrigin = nil
-            hideSelectionLens()
-            if pan.state == .ended, selection.active {
-                editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
-            }
-        default: break
-        }
-    }
-
-    private func updateSelectionHandles() {
-        guard selectionHandles.count == 2 else { return }
-        for handle in selectionHandles {
-            handle.isHidden = !selection.active
-            guard selection.active else { continue }
-            let position = handle.isStart ? selection.start : selection.end
-            let x = CGFloat(position.col + (handle.isStart ? 0 : 1)) * cellSize.width
-            let y = CGFloat(position.row + (handle.isStart ? 0 : 1)) * cellSize.height
-            handle.center = CGPoint(x: x, y: y)
-            bringSubviewToFront(handle)
-        }
-    }
-
-    private func showSelectionLens(at point: CGPoint) {
-        let size = CGSize(width: 120, height: 54)
-        let lens = selectionLens ?? UIImageView(frame: CGRect(origin: .zero, size: size))
-        if selectionLens == nil {
-            lens.layer.cornerRadius = size.height / 2
-            lens.layer.borderWidth = 2
-            lens.layer.borderColor = UIColor.secondaryLabel.cgColor
-            lens.clipsToBounds = true
-            lens.isUserInteractionEnabled = false
-            addSubview(lens)
-            selectionLens = lens
-        }
-        lens.isHidden = true
-        let renderer = UIGraphicsImageRenderer(size: size)
-        lens.image = renderer.image { context in
-            context.cgContext.translateBy(x: size.width / 2 - point.x * 1.8, y: size.height / 2 - point.y * 1.8)
-            context.cgContext.scaleBy(x: 1.8, y: 1.8)
-            layer.render(in: context.cgContext)
-        }
-        let visible = CGRect(origin: contentOffset, size: bounds.size)
-        lens.center = CGPoint(x: min(max(point.x, visible.minX + size.width / 2), visible.maxX - size.width / 2),
-                              y: max(visible.minY + size.height / 2, point.y - 70))
-        lens.isHidden = false
-        bringSubviewToFront(lens)
-    }
-
-    private func hideSelectionLens() {
-        selectionLens?.removeFromSuperview()
-        selectionLens = nil
-    }
-
-    /// Each whole point of a pinch ticks once. The phone keeps the size when the fingers lift.
-    @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
-        switch pinch.state {
-        case .began:
-            tick.prepare()
-            pinchStart = textSize
-        case .changed:
-            guard let pinchStart else { return }
-            let before = textSize
-            show(pinchStart.pinched(pinch.scale))
-            if textSize != before { tick.selectionChanged() }
-        case .ended, .cancelled:
-            pinchStart = nil
-            textSize.save(to: .standard)
-        default:
-            pinchStart = nil
-        }
-    }
-
-    /// SwiftTerm counts the columns and rows again, and `sizeChanged` tells the host.
-    private func show(_ size: TextSize) {
-        guard size != textSize else { return }
-        textSize = size
-        font = Self.font(size)
     }
 
     @objc private func coasted(_ link: CADisplayLink) {
@@ -521,16 +287,6 @@ final class ConsoleTerminalView: TerminalView {
         }
     }
 
-    /// The visible cell under `point`, kept on the screen; nil before the terminal has a size.
-    private func cell(at point: CGPoint) -> (col: Int, row: Int)? {
-        let terminal = getTerminal()
-        guard terminal.cols > 0, terminal.rows > 0 else { return nil }
-        let size = cellSize
-        let col = min(max(Int(point.x / size.width), 0), terminal.cols - 1)
-        let row = min(max(Int(point.y / size.height) - terminal.buffer.yDisp, 0), terminal.rows - 1)
-        return (col, row)
-    }
-
     /// The press and release at the touch's cell, then the keyboard on a first tap.
     @objc private func clicked(_ tap: UITapGestureRecognizer) {
         guard tap.state == .ended else { return }
@@ -555,18 +311,16 @@ final class ConsoleTerminalView: TerminalView {
         }
     }
 
-    /// The link under `point`: a hyperlink the program marked (OSC 8), else an http or https URL
-    /// in the row's text.
     /// SwiftTerm drops a selection at each output while mouse reporting is on (`feedPrepare`),
     /// and tmux and the agents write all the time (#492): a selection turns it off, and its end
     /// turns it back on.
     override func selectionChanged(source: Terminal) {
         allowMouseReporting = !selection.active
         super.selectionChanged(source: source)
-        updateSelectionHandles()
-        onSelectedLink(selection.active ? TerminalLink.url(inSelection: selection.getSelectedText()) : nil)
     }
 
+    /// The link under `point`: a hyperlink the program marked (OSC 8), else an http or https URL
+    /// in the row's text.
     private func linkUnder(_ point: CGPoint) -> String? {
         guard let spot = cell(at: point) else { return nil }
         let terminal = getTerminal()
@@ -585,29 +339,20 @@ final class ConsoleTerminalView: TerminalView {
 
     // MARK: The match head
 
-    /// The match head on the belt rolled `lines` lines (positive: older). Returns where they went.
-    func head(lines: Int) -> HeadRoute {
+    /// A program that reads the mouse takes the head's lines as wheel steps; else the terminal's
+    /// own scrollback moves.
+    override func head(lines: Int) -> HeadRoute {
         stopCoast()
-        let route = HeadRoute.route(readsMouse: readsMouse, inTmuxPane: inTmuxPane, canScroll: canScroll,
+        guard readsMouse else { return super.head(lines: lines) }
+        let route = HeadRoute.route(readsMouse: true, inTmuxPane: inTmuxPane, canScroll: canScroll,
                                     position: scrollPosition, scrollBackSteps: scrollBack.steps, older: lines > 0)
-        switch route {
-        case .wheel:
+        if route == .wheel {
             let events = WheelBurst.steps(lines: lines, linesPerStep: inTmuxPane ? WheelScroll.tmuxLines : 1)
             countsBack = inTmuxPane
             let step: WheelScroll.Step = events > 0 ? .up : .down
             sendWheel(Array(repeating: step, count: abs(events)), at: CGPoint(x: bounds.midX, y: bounds.midY), ticks: false)
-        case .scrollback:
-            if lines > 0 { scrollUp(lines: lines) } else { scrollDown(lines: -lines) }
-            scrollChanged()
-        case .end, .nothing:
-            break
         }
         return route
-    }
-
-    /// VoiceOver pages with the match head: a screen of lines at once.
-    func headPage(older: Bool) -> HeadRoute {
-        head(lines: (older ? 1 : -1) * max(getTerminal().rows, 1))
     }
 
     // MARK: The live bottom
@@ -616,16 +361,8 @@ final class ConsoleTerminalView: TerminalView {
     var isUpInPane: Bool { scrollBack.isUp }
 
     /// Up from the live bottom: a tmux pane the wheel scrolled up, or SwiftTerm's own scrollback.
-    private var isScrolledBack: Bool {
-        scrollBack.isUp || (canScroll && scrollPosition < 1)
-    }
-
-    /// Tells `onScrolledBack` when the terminal leaves the live bottom or comes back to it.
-    func scrollChanged() {
-        let up = isScrolledBack
-        guard up != scrolledBack else { return }
-        scrolledBack = up
-        onScrolledBack(up)
+    override var isScrolledBack: Bool {
+        scrollBack.isUp || super.isScrolledBack
     }
 
     /// The person types, or leaves the pane: the wheel steps no longer say where the pane is.
@@ -638,39 +375,27 @@ final class ConsoleTerminalView: TerminalView {
     /// The wheel steps that bring the pane back down; at the bottom tmux leaves copy mode. A
     /// plain `q` would leave it at once, but it types into the agent when the pane is not in copy
     /// mode; a step down past the bottom does nothing.
-    func jumpToBottom() {
+    override func jumpToBottom() {
         stopCoast()
         sendWheel(scrollBack.jump(), at: CGPoint(x: bounds.midX, y: bounds.midY))
-        if canScroll { scroll(toPosition: 1) }
-        scrollChanged()
+        super.jumpToBottom()
     }
 
     override func insertText(_ text: String) {
-        onTyped()
         forgetScrollBack()
         onAsksCopy()
         super.insertText(text)
     }
 
     override func deleteBackward() {
-        onTyped()
         forgetScrollBack()
         super.deleteBackward()
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        onTyped()
         forgetScrollBack()
         onAsksCopy()
         super.pressesBegan(presses, with: event)
-    }
-
-    /// SwiftTerm's own cell size (`computeFontDimensions`), which it does not make public.
-    private var cellSize: CGSize {
-        CGSize(
-            width: "W".size(withAttributes: [.font: font]).width,
-            height: ceil((font.ascender - font.descender + font.leading) * lineSpacing)
-        )
     }
 
     /// The status line is the first or the last row, and a finger may land a row or a column off.
@@ -699,53 +424,6 @@ final class ConsoleTerminalView: TerminalView {
         let cells = (0..<terminal.cols).map { terminal.getCharacter(col: $0, row: row) ?? " " }
         return HomeKey.labelColumns(in: cells)
     }
-
-    #if DEBUG
-    /// The screen as text. A cell the program never drew holds NUL, and a space may be such a cell.
-    var screenText: String {
-        let terminal = getTerminal()
-        return (0..<terminal.rows).map { row in
-            let cells: [Character] = (0..<terminal.cols).map { col in
-                let cell = terminal.getCharacter(col: col, row: row) ?? " "
-                return cell == "\0" ? " " : cell
-            }
-            return String(cells)
-        }.joined(separator: "\n")
-    }
-    #endif
-}
-
-/// The selecting hold's gate and menu: the hold marks that it selects before SwiftTerm's own
-/// handler asks for the keys, and the menu offers Copy, Open link (a URL in the selection, whole)
-/// and Paste.
-@MainActor
-private final class SelectGate: NSObject, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
-    weak var view: ConsoleTerminalView?
-
-    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        view?.selecting = true
-        return true
-    }
-
-    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
-                             suggestedActions: [UIMenuElement]) -> UIMenu? {
-        guard let view, view.selection.active else { return nil }
-        let text = view.selection.getSelectedText()
-        var items: [UIMenuElement] = [UIAction(title: "Copy") { [weak view] _ in
-            UIPasteboard.general.string = text
-            view?.selection.selectNone()
-        }]
-        if let link = TerminalLink.url(inSelection: text) {
-            items.append(UIAction(title: "Open link") { [weak view] _ in
-                guard let view else { return }
-                view.onLink(link, CGRect(origin: configuration.sourcePoint, size: .zero))
-            })
-        }
-        if UIPasteboard.general.hasStrings {
-            items.append(UIAction(title: "Paste") { [weak view] _ in view?.paste(nil) })
-        }
-        return UIMenu(children: items)
-    }
 }
 
 /// The delegate of the row menu's hold: it begins only where `holdOpensMenu` says.
@@ -755,26 +433,5 @@ private final class HoldGate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let view else { return false }
         return view.holdOpensMenu(at: gesture.location(in: view))
-    }
-}
-
-/// A generous touch target around each end of the highlighted text.
-private final class SelectionHandle: UIView {
-    let isStart: Bool
-
-    init(isStart: Bool) {
-        self.isStart = isStart
-        super.init(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
-        backgroundColor = .clear
-        isHidden = true
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func draw(_ rect: CGRect) {
-        UIColor.systemBlue.setFill()
-        let y: CGFloat = isStart ? 12 : 24
-        UIBezierPath(roundedRect: CGRect(x: 21, y: y, width: 2, height: 8), cornerRadius: 1).fill()
-        UIBezierPath(ovalIn: CGRect(x: 17, y: isStart ? 4 : 32, width: 10, height: 10)).fill()
     }
 }
