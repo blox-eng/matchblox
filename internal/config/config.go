@@ -5,12 +5,14 @@ package config
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -96,10 +98,17 @@ type RepoReview struct {
 	Gate string `toml:"gate"`
 }
 
-// StopFor is the repository's own gate, else the one gate.
+// StopFor is the repository's own gate, else the one gate. A key names
+// the repository in any case, as GitHub does; one in the same case wins.
 func (r Review) StopFor(repo string) string {
 	if g := r.Repos[repo].Gate; g != "" {
 		return g
+	}
+	keys := slices.Sorted(maps.Keys(r.Repos))
+	for _, k := range keys {
+		if g := r.Repos[k].Gate; g != "" && strings.EqualFold(k, repo) {
+			return g
+		}
 	}
 	return r.Gate
 }

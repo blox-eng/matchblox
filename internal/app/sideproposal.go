@@ -74,7 +74,7 @@ func (m Model) proposalCard(p hostProposal, w int, chosen bool) []string {
 		mark = st.accent.Render("▌")
 	}
 	room := max(w-5, 1)
-	head := mark + "  " + st.text.Bold(true).Render(ansi.Truncate("a rule is ready · from "+strconv.Itoa(len(p.Comments))+" of your reviews", room, "…"))
+	head := mark + "  " + st.text.Bold(true).Render(ansi.Truncate("a rule is ready · from "+strconv.Itoa(len(p.Comments))+" of your comments", room, "…"))
 	lines := []string{fit(head, w), fit("     "+st.text.Render(ansi.Truncate(reviewVisible(p.Rule), room, "…")), w)}
 	for _, c := range p.Comments {
 		lines = append(lines, fit("     "+st.faint.Render(ansi.Truncate("· "+reviewVisible(strings.Join(strings.Fields(c.Text), " ")), room, "…")), w))

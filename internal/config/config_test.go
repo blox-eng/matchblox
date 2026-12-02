@@ -305,6 +305,18 @@ func TestReviewRepoStop(t *testing.T) {
 	}
 }
 
+// TestReviewRepoStopIgnoresCase: GitHub names a repository in any case,
+// so the key "Acme/Shop" is the repository acme/shop.
+func TestReviewRepoStopIgnoresCase(t *testing.T) {
+	c, err := Load(write(t, "[review.repos.\"Acme/Shop\"]\ngate = \"every\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Review.StopFor("acme/shop"); got != "every" {
+		t.Fatalf("StopFor(acme/shop) = %q, want the key Acme/Shop's every", got)
+	}
+}
+
 // TestReviewBadStop: a stop it does not know is an error that names the four.
 func TestReviewBadStop(t *testing.T) {
 	_, err := Load(write(t, "[review]\ngate = \"strict\"\n"))

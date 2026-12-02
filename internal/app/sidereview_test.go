@@ -136,3 +136,20 @@ func TestReviewCardShowsEscapesAsText(t *testing.T) {
 		}
 	}
 }
+
+// TestHoldEnvUnarmedIsShown: a match whose hold could not arm says so on
+// its row, chosen or not, with the reason drawn as text.
+func TestHoldEnvUnarmedIsShown(t *testing.T) {
+	m, s := reviewModel(t, review.Summary{}, func(st *proto.State, s sample.Session) {
+		st.Unheld = map[string]string{s.Name: "hooks not written: \x1b[2Jread-only"}
+	})
+	for _, chosen := range []bool{false, true} {
+		got := plainLines(m.sideRow(s, 120, chosen, sideLink{}))
+		if len(got) < 2 || !strings.Contains(got[1], "push not held · hooks not written: ") {
+			t.Fatalf("chosen %v: the row reads %q", chosen, got)
+		}
+		if strings.Contains(strings.Join(m.sideRow(s, 120, chosen, sideLink{}), ""), "\x1b[2J") {
+			t.Fatalf("chosen %v: the reason draws a raw escape", chosen)
+		}
+	}
+}

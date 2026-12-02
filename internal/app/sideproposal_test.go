@@ -39,7 +39,7 @@ func TestProposalCardInNeedsYou(t *testing.T) {
 	text := strings.Join(plainLines(lines), "\n")
 	for _, want := range []string{
 		"NEEDS YOU · 1",
-		"a rule is ready · from 3 of your reviews",
+		"a rule is ready · from 3 of your comments",
 		"Say which file and why.",
 		"Skipped with no word. Say which file and why.",
 		"This fails silently",

@@ -358,7 +358,11 @@ func run(args []string) error {
 		if *stdio {
 			return serveStdio(path, os.Stdin, os.Stdout, *o.phone, *o.device)
 		}
-		return serve(path, exeAt, func() *service.Service { return newService(cfg, *root) })
+		return serve(path, exeAt, func() *service.Service {
+			s := newService(cfg, *root)
+			s.ConfigPath = *cfgPath
+			return s
+		})
 	case "status":
 		return status(os.Stdout, path, cfg, *root, *text)
 	}

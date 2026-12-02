@@ -128,6 +128,10 @@ type Service struct {
 	StokerAgent string
 	// LookPath finds a command on PATH. Nil: exec.LookPath.
 	LookPath func(string) (string, error)
+	// ConfigPath is the config file the service was started with: the
+	// review scan, learn and each match's hold read it. Empty:
+	// config.Path().
+	ConfigPath string
 	// LearnRun runs the agent CLI headless, with stdin, for the rules a
 	// sent review proposes (RunHeadless). Nil: no rule is learned.
 	LearnRun func(ctx context.Context, argv []string, stdin []byte) ([]byte, error)
@@ -1151,7 +1155,7 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	st.Clones = s.cloneList()
 	st.Refreshes = s.refreshList()
 	if !cl.reviews {
-		st.Reviews, st.ReviewNote, st.Proposals = nil, "", nil // an older console
+		st.Reviews, st.ReviewNote, st.Proposals, st.Unheld = nil, "", nil, nil // an older console
 	}
 	return st, true
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -222,7 +223,9 @@ After compaction, read this brief again through MATCHBLOX_CONTEXT, then read you
 		argv = append([]string{"env", "OPENCODE_CONFIG_CONTENT=" + string(data)}, argv...)
 	}
 	env := []string{"env", matchContextEnv + "=" + filepath.Join(bundle, "awareness.md")}
-	env = append(env, s.holdEnv(bundle)...)
+	hold, unheld := s.holdEnv(bundle)
+	env = append(env, hold...)
+	s.setUnheld(name, unheld)
 	if agent == "codex" && acct == nil {
 		// tmux can retain a different CODEX_HOME from the service. Launch on
 		// the exact configuration home whose trust and instructions we read.
@@ -328,16 +331,46 @@ func earlierRefresh(text string) bool {
 // waits for the review when the gate says so. core.hooksPath goes last in
 // GIT_CONFIG_PARAMETERS, after what the service's env has there; the
 // GIT_CONFIG_COUNT pairs stay as they are. No forwarders, no env: a hooks
-// folder without them would skip the repository's own hooks.
-func (s *Service) holdEnv(bundle string) []string {
-	if s.Exe == "" || review.WriteHooks(s.hooksRoot(), s.Exe) != nil {
-		return nil
+// folder without them would skip the repository's own hooks; unheld says
+// why.
+func (s *Service) holdEnv(bundle string) (env []string, unheld string) {
+	if s.Exe == "" {
+		return nil, "no matchblox binary to run the hooks"
+	}
+	if err := review.WriteHooks(s.hooksRoot(), s.Exe); err != nil {
+		return nil, "hooks not written: " + err.Error()
 	}
 	return []string{
 		"GIT_CONFIG_PARAMETERS=" + review.HooksParams(os.Getenv("GIT_CONFIG_PARAMETERS"), s.hooksRoot()),
 		"MATCHBLOX_MATCH=" + bundle,
 		"MATCHBLOX_REVIEWS=" + s.reviewsRoot(),
+		"MATCHBLOX_CONFIG=" + s.configPath(),
+	}, ""
+}
+
+// setUnheld keeps why the push of the match name is not held, "" when it
+// is, for its row.
+func (s *Service) setUnheld(name, why string) {
+	s.mu.Lock()
+	if s.cur.Unheld[name] == why {
+		s.mu.Unlock()
+		return
 	}
+	next := maps.Clone(s.cur.Unheld)
+	if next == nil {
+		next = map[string]string{}
+	}
+	if why == "" {
+		delete(next, name)
+	} else {
+		next[name] = why
+	}
+	if len(next) == 0 {
+		next = nil
+	}
+	s.cur.Unheld = next
+	s.mu.Unlock()
+	s.broadcast()
 }
 
 func (s *Service) hooksRoot() string {

@@ -144,3 +144,35 @@ func TestHoldEnvSurvivesKeyFilter(t *testing.T) {
 		t.Fatalf("core.hooksPath is %q, want %q", got, want)
 	}
 }
+
+// A hold that cannot arm is said on the match: no binary for the hooks,
+// or a hooks folder that cannot be written. One that arms says nothing.
+func TestUnarmedHoldIsPublished(t *testing.T) {
+	s, _ := switchTest(t)
+	s.Home = t.TempDir()
+	launch := func() string {
+		t.Helper()
+		if _, _, err := s.matchLaunch(t.Context(), "claude", "work", t.TempDir(), "", "go", true, nil, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.cur.Unheld["work"]
+	}
+	if why := launch(); !strings.Contains(why, "no matchblox binary") {
+		t.Fatalf("no Exe: the match says %q", why)
+	}
+	s.Exe = "/opt/mb/matchblox"
+	if why := launch(); why != "" {
+		t.Fatalf("an armed hold says %q", why)
+	}
+	if err := os.RemoveAll(s.hooksRoot()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.hooksRoot(), nil, 0o600); err != nil { // a file where the folder goes
+		t.Fatal(err)
+	}
+	if why := launch(); !strings.Contains(why, "hooks not written") {
+		t.Fatalf("no forwarders: the match says %q", why)
+	}
+}

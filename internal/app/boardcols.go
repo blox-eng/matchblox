@@ -76,6 +76,18 @@ func (m Model) shipOf(s sample.Session, kinds ...string) (proto.Ship, bool) {
 // reviewOf is the review of s that needs the owner, as its host's scan
 // sent it: a head pushed without review first, then one that waits, then
 // one the scan cannot read.
+// unheldOf is why the push of s is not held, "" when it is or s is not
+// a match matchblox launched.
+func (m Model) unheldOf(s sample.Session) string {
+	if s.Name == "" {
+		return ""
+	}
+	if s.Host != "" && s.Host != m.opt.Host {
+		return m.stateOf(s.Host).Unheld[s.Name]
+	}
+	return m.homeUnheld[s.Name]
+}
+
 func (m Model) reviewOf(s sample.Session) (review.Summary, bool) {
 	if s.Name == "" {
 		return review.Summary{}, false

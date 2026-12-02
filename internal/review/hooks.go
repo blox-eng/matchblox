@@ -31,10 +31,10 @@ func WriteHooks(dir, exe string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	quoted := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
+	run := "exec " + sqQuote(exe) + " prepush "
 	var errs []error
 	for _, name := range hookNames {
-		body := []byte("#!/bin/sh\n" + forwarderMark + "\nexec " + quoted + " prepush " + name + " \"$@\"\n")
+		body := []byte("#!/bin/sh\n" + forwarderMark + "\n" + repoHookCheck(name) + run + name + " \"$@\"\n")
 		p := filepath.Join(dir, name)
 		if old, err := os.ReadFile(p); err == nil && bytes.Equal(old, body) {
 			continue
@@ -42,6 +42,25 @@ func WriteHooks(dir, exe string) error {
 		errs = append(errs, writeExecutable(dir, p, body))
 	}
 	return errors.Join(errs...)
+}
+
+// repoHookCheck is the shell that ends a forwarder of name, other than
+// pre-push, when the repository has no hook of that name: a rebase runs
+// hundreds of hooks, and a matchblox for each costs seconds. It asks git
+// only for the hooks paths; a second one besides ours, or a layout it
+// does not know, leaves the answer to matchblox.
+func repoHookCheck(name string) string {
+	if name == "pre-push" {
+		return ""
+	}
+	return `case $(git config --get-all core.hooksPath 2>/dev/null) in *'
+'*) ;; *)
+	d=${GIT_DIR:-.git}
+	if [ -f "$d" ]; then IFS= read -r d < "$d"; d=${d#gitdir: }; elif [ ! -e "$d" ] && [ -f HEAD ]; then d=.; fi
+	if [ -f "$d/commondir" ]; then IFS= read -r c < "$d/commondir"; case $c in /*) d=$c ;; *) d=$d/$c ;; esac; fi
+	if [ -d "$d/objects" ] && [ ! -e "$d/hooks/` + name + `" ]; then exit 0; fi ;;
+esac
+`
 }
 
 // IsForwarder says if the hook file at p is one WriteHooks wrote.

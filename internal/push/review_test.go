@@ -208,3 +208,43 @@ func TestABurningReviewCountsOnce(t *testing.T) {
 		t.Fatalf("need %d burn %d, want 1 and 0", got.Need, got.Burn)
 	}
 }
+
+// A review buzz keeps the 30 s of every buzz: five heads in 30 s buzz
+// once, and the window that opens after them buzzes the newest. A session
+// the owner parked does not buzz.
+func TestReviewBuzzRespectsBuzzEvery(t *testing.T) {
+	r := &fakeRelay{}
+	p, key := reviewPhone(t, "a")
+	c := &clock{t: t0}
+	s := newSender(t, r, c, p)
+	buzzes := 0
+	for _, head := range []string{"h1", "h2", "h3", "h4", "h5"} {
+		s.handle(reviewDoc(head, "waits"))
+		buzzes += len(ofKind(r.take(), "device"))
+		c.add(6 * time.Second)
+	}
+	if buzzes != 1 {
+		t.Fatalf("5 heads in 30 s: %d buzzes, want 1", buzzes)
+	}
+	c.add(buzzEvery)
+	s.handle(reviewDoc("h5", "waits"))
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 1 {
+		t.Fatalf("the window opened: %d buzzes, want 1 for the newest head", len(ev))
+	}
+	var body buzzBody
+	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openWith(t, key, body.Buzz.Sealed); err != nil {
+		t.Fatal(err)
+	}
+
+	parked := reviewDoc("h6", "waits")
+	parked.Holds = []holds.Hold{{SessionID: "ux", By: holds.ByYou}}
+	c.add(time.Minute)
+	s.handle(parked)
+	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
+		t.Fatalf("a parked session buzzed: %+v", ev)
+	}
+}

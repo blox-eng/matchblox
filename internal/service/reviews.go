@@ -83,8 +83,8 @@ func (s *Service) reviewsLoop(ctx context.Context) {
 func (s *Service) scanReviews(ctx context.Context) {
 	run := s.reviewGit()
 	sc := &s.reviewScan
-	if stamp := fileStamp(config.Path()); stamp != sc.cfgStamp || sc.seen == nil {
-		cfg, err := config.Load(config.Path())
+	if stamp := fileStamp(s.configPath()); stamp != sc.cfgStamp || sc.seen == nil {
+		cfg, err := config.Load(s.configPath())
 		sc.cfgStamp, sc.cfg, sc.cfgErr = stamp, cfg.Review, err
 	}
 	s.mu.Lock()
@@ -551,6 +551,15 @@ func (s *Service) recordRemoteDefaults(ctx context.Context, dir string, d map[st
 	if err := review.RecordDefaults(s.reviewsRoot(), repo, d); err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: review: cannot keep the remotes' default branches:", err)
 	}
+}
+
+// configPath is the config file the service reads: ConfigPath, else the
+// default.
+func (s *Service) configPath() string {
+	if s.ConfigPath != "" {
+		return s.ConfigPath
+	}
+	return config.Path()
 }
 
 // reviewGit runs the scan's git: ReviewGit, else scanGit.

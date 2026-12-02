@@ -208,6 +208,26 @@ func TestLearnOffCallsNothing(t *testing.T) {
 	}
 }
 
+// The service reads the config it was started with (--config), not the
+// default path: learn = "off" there calls nothing, and the hold of a
+// match it launches reads the same file.
+func TestLearnOffInConfigFlag(t *testing.T) {
+	w, model, _, repo := learnWorld(t, "")
+	flagged := filepath.Join(t.TempDir(), "other.toml")
+	if err := os.WriteFile(flagged, []byte("[review]\nlearn = \"off\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.s.ConfigPath = flagged
+	w.learnNow(repo)
+	if n := len(model.taken()); n != 0 {
+		t.Fatalf("learn off in --config: %d calls", n)
+	}
+	w.s.Exe = "/opt/mb/matchblox"
+	if env, _ := w.s.holdEnv(t.TempDir()); !slices.Contains(env, "MATCHBLOX_CONFIG="+flagged) {
+		t.Fatalf("the hold's env %q does not name the config", env)
+	}
+}
+
 // Every bad answer gives no card and a logged reason; nothing shows on
 // the desk.
 func TestLearnBadAnswersShowNothing(t *testing.T) {

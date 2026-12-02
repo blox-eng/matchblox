@@ -51,7 +51,7 @@ func (s *Service) learnAfterSend(repo string) {
 	if s.LearnRun == nil || repo == "" {
 		return
 	}
-	cfg, err := config.Load(config.Path())
+	cfg, err := config.Load(s.configPath())
 	if err != nil {
 		s.logLearn(repo, "config.toml does not parse: "+err.Error())
 		return

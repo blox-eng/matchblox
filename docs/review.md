@@ -77,6 +77,10 @@ still fails the push when it fails.
 
 A push that trips nothing goes out, and nothing shows.
 
+When matchblox cannot set up the hold for a match, the match's row says
+why, such as `push not held · hooks not written: …`, and its pushes go
+out unread.
+
 ## The gate
 
 Set the gate in `config.toml`, under `[review]`. The default is

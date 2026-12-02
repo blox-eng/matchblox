@@ -232,7 +232,7 @@ func (s *Sender) handle(doc state.Doc) {
 	}
 	s.forgetEnded(regs, now)
 	s.buzz(doc, regs, now)
-	s.reviewBuzz(doc, regs)
+	s.reviewBuzz(doc, regs, now)
 	s.island(doc, regs, now)
 	renew := false
 	for _, r := range regs {
@@ -375,10 +375,12 @@ type ReviewBuzz struct {
 	Why     []string `json:"why,omitempty"`
 }
 
-// reviewBuzz buzzes once for each new head whose push waits for a review,
-// to each phone that reads reviews. A review that went out unreviewed or
-// cannot be read does not buzz: it waits in NEEDS YOU.
-func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration) {
+// reviewBuzz buzzes for a new head whose push waits for a review, to each
+// phone that reads reviews, at most each buzzEvery with every other buzz:
+// heads held back go as the newest when the window opens. A session the
+// owner parked does not buzz, and a review that went out unreviewed or
+// cannot be read does not either: it waits in NEEDS YOU.
+func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 	if s.reviewHeads == nil {
 		s.reviewHeads = map[string]string{}
 	}
@@ -393,24 +395,40 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration) {
 			delete(s.reviewHeads, name)
 		}
 	}
+	parked := map[string]bool{}
+	for _, h := range doc.Holds {
+		parked[h.SessionID] = parked[h.SessionID] || h.By == holds.ByYou
+	}
+	var phones []Registration
+	for _, reg := range regs {
+		if reg.Buzz && reg.DeviceToken != "" && slices.Contains(reg.Reads, "review") {
+			phones = append(phones, reg)
+		}
+	}
 	for _, r := range doc.Reviews {
-		if r.State != "waits" || r.Head == "" || ids[r.Session] == "" || s.reviewHeads[r.Session] == r.Head {
+		id := ids[r.Session]
+		if r.State != "waits" || r.Head == "" || id == "" || parked[id] || s.reviewHeads[r.Session] == r.Head {
 			continue
 		}
-		num := s.n.Session(ids[r.Session])
+		if len(phones) == 0 {
+			s.reviewHeads[r.Session] = r.Head // no phone reads it: nothing to send, now or later
+			continue
+		}
+		if !s.buzzAt.IsZero() && now.Sub(s.buzzAt) < buzzEvery {
+			return // the head the window opens on goes then
+		}
+		num := s.n.Session(id)
 		if num == 0 {
 			continue // no number kept for it yet: it goes with a later doc
 		}
-		s.reviewHeads[r.Session] = r.Head
+		s.reviewHeads[r.Session], s.buzzAt = r.Head, now
 		b := ReviewBuzz{Kind: "review", N: num, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
 		for _, w := range r.Why {
 			b.Why = append(b.Why, w.Label)
 		}
 		plain, _ := json.Marshal(b) // strings and numbers only: it cannot fail
-		for _, reg := range regs {
-			if reg.Buzz && reg.DeviceToken != "" && slices.Contains(reg.Reads, "review") {
-				s.sendBuzz(reg, num, plain)
-			}
+		for _, reg := range phones {
+			s.sendBuzz(reg, num, plain)
 		}
 	}
 }

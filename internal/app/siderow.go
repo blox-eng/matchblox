@@ -70,6 +70,9 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if h != sideNeed && h != sideDone && !chosen && !isPending {
 		says = ""
 	}
+	if why := m.unheldOf(s); why != "" && (says == "" || chosen && h != sideNeed) {
+		says = "push not held · " + reviewVisible(why)
+	}
 	two := says != "" || s.Record != ""
 
 	mark, name, rest := " ", m.st.text, m.st.muted

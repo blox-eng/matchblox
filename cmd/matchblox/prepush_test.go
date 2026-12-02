@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -619,7 +620,7 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 	head := strings.Repeat("a", 40)
 	refs := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
-	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "upstream", "/nowhere/remote.git")
+	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", "upstream", "/nowhere/remote.git")
 	if want := "push waits: the review cannot see what upstream has: fetch it"; why != want {
 		t.Fatalf("got %q, want %q", why, want)
 	}
@@ -930,5 +931,64 @@ func TestHoldBrokenConfigWaits(t *testing.T) {
 	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
 	if err == nil || !strings.Contains(out, "push waits: config.toml does not parse: ") {
 		t.Fatalf("a push went under a broken config: %v\n%s", err, out)
+	}
+}
+
+// A hook the repository does not have costs a shell, not a matchblox: a
+// 50-commit rebase in a match runs matchblox for none of its hundreds of
+// hooks.
+func TestRebaseRunsNoMatchbloxWithoutRepoHooks(t *testing.T) {
+	w := newHookWorld(t)
+	for i := range 50 {
+		w.commit(w.repo, "f"+strconv.Itoa(i)+".txt")
+	}
+	w.git(w.env, w.repo, "checkout", "-q", "-b", "onto", "main")
+	w.commit(w.repo, "base.txt")
+	timed := func(env []string) time.Duration {
+		w.git(w.env, w.repo, "checkout", "-q", "-B", "moved", "feat")
+		start := time.Now()
+		w.git(env, w.repo, "rebase", "-q", "onto")
+		return time.Since(start)
+	}
+	plain := timed(w.env)
+	held := timed(w.match())
+	if ran := w.ran(); ran != "" {
+		t.Fatalf("the rebase ran matchblox:\n%s", ran)
+	}
+	t.Logf("50-commit rebase: plain %v, in a match %v (%.1f×)", plain, held, float64(held)/float64(plain))
+}
+
+// The repository's own hooks still run through matchblox: from its hooks
+// folder, from a hooks path in its config, and in a linked worktree.
+func TestRepoHooksStillRunWhereTheyAre(t *testing.T) {
+	w := newHookWorld(t)
+	no := "echo repo says no >&2; exit 1\n"
+	w.hook(filepath.Join(w.repo, ".husky"), "pre-commit", no)
+	w.git(w.env, w.repo, "config", "core.hooksPath", ".husky")
+	w.write(w.repo, "a.txt", "a\n")
+	w.git(w.env, w.repo, "add", "-A")
+	if out, err := w.try(w.match(), w.repo, "commit", "-q", "-m", "a"); err == nil || !strings.Contains(out, "repo says no") {
+		t.Fatalf("the config's hooks path was missed: %v\n%s", err, out)
+	}
+	w.git(w.env, w.repo, "config", "--unset", "core.hooksPath")
+	w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-commit", no)
+	tree := filepath.Join(filepath.Dir(w.repo), "tree")
+	w.git(w.env, w.repo, "worktree", "add", "-q", "-b", "side", tree)
+	w.write(tree, "b.txt", "b\n")
+	w.git(w.env, tree, "add", "-A")
+	if out, err := w.try(w.match(), tree, "commit", "-q", "-m", "b"); err == nil || !strings.Contains(out, "repo says no") {
+		t.Fatalf("the worktree's hook was missed: %v\n%s", err, out)
+	}
+}
+
+// The hold reads the config the service was started with, which the match
+// env names, not the default path.
+func TestHoldReadsTheServiceConfig(t *testing.T) {
+	w := newHookWorld(t)
+	cfg := filepath.Join(w.home, "other.toml")
+	w.write(w.home, "other.toml", "[review]\ngate = \"off\"\n")
+	w.commit(w.repo, ".github/workflows/x.yml")
+	if out, err := w.try(append(w.match(), "MATCHBLOX_CONFIG="+cfg), w.repo, "push", "-q", "origin", "feat"); err != nil {
+		t.Fatalf("gate off in the service's config: the push waits: %v\n%s", err, out)
 	}
 }

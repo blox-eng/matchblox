@@ -51,7 +51,7 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 	if len(args) >= 2 {
 		remoteName, remoteURL = args[0], args[1]
 	}
-	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), remoteName, remoteURL); why != "" {
+	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), remoteName, remoteURL); why != "" {
 		fmt.Fprintln(stderr, why)
 		return 1
 	}
@@ -131,8 +131,9 @@ func withoutOwnHooksParam(env []string) []string {
 // holdPush is why a match's push to the remote called name at url waits,
 // "" when it goes. refs is git's pre-push stdin: one line per ref, local
 // ref and sha, remote ref and sha. What the remote has comes from the
-// remote itself, never from refs the agent can move in this clone.
-func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, name, url string) string {
+// remote itself, never from refs the agent can move in this clone. cfgPath
+// is the service's config file, "" for the default.
+func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfgPath, name, url string) string {
 	if !filepath.IsAbs(reviews) {
 		return "push waits: MATCHBLOX_REVIEWS names no reviews folder"
 	}
@@ -144,7 +145,10 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, nam
 	if err != nil {
 		return remoteUnseen(remote)
 	}
-	cfg, err := config.Load(config.Path())
+	if cfgPath == "" {
+		cfgPath = config.Path()
+	}
+	cfg, err := config.Load(cfgPath)
 	if err != nil { // it may hold a stricter gate
 		return "push waits: config.toml does not parse: " + err.Error()
 	}
