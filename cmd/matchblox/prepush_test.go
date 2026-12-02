@@ -77,7 +77,7 @@ func newHookWorld(t *testing.T) *hookWorld {
 
 // match is the env matchLaunch gives a match's agent.
 func (w *hookWorld) match() []string {
-	return append(slices.Clone(w.env), "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+w.hooks,
+	return append(slices.Clone(w.env), "GIT_CONFIG_PARAMETERS="+review.HooksParams("", w.hooks),
 		"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews)
 }
 
@@ -285,13 +285,19 @@ func TestRepoHookFromInheritedConfigRuns(t *testing.T) {
 	w.hook(inherited, "pre-push", "echo env hook says no >&2; exit 1\n")
 	head := w.commit(w.repo, "notes.txt")
 	w.approve(w.repo, "feat", head, w.remoteHas("feat"))
-	env := append(slices.Clone(w.env), "GIT_CONFIG_COUNT=2",
-		"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+inherited,
-		"GIT_CONFIG_KEY_1=core.hooksPath", "GIT_CONFIG_VALUE_1="+w.hooks,
-		"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews)
-	out, err := w.try(env, w.repo, "push", "origin", "feat")
-	if err == nil || !strings.Contains(out, "env hook says no") {
-		t.Fatalf("the inherited hooks path was missed: %v\n%s", err, out)
+	for name, env := range map[string][]string{
+		"pair": append(slices.Clone(w.env), "GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+inherited,
+			"GIT_CONFIG_PARAMETERS="+review.HooksParams("", w.hooks),
+			"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews),
+		"parameter": append(slices.Clone(w.env),
+			"GIT_CONFIG_PARAMETERS="+review.HooksParams("'core.hooksPath'='"+inherited+"'", w.hooks),
+			"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews),
+	} {
+		out, err := w.try(env, w.repo, "push", "origin", "feat")
+		if err == nil || !strings.Contains(out, "env hook says no") {
+			t.Fatalf("%s: the inherited hooks path was missed: %v\n%s", name, err, out)
+		}
 	}
 	if w.remoteHas("feat") != "" {
 		t.Fatal("origin has feat")

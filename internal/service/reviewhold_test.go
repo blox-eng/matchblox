@@ -53,13 +53,11 @@ func holdLaunch(t *testing.T) (*Service, []string, string) {
 }
 
 func TestLaunchEnvAddsHold(t *testing.T) {
-	t.Setenv("GIT_CONFIG_COUNT", "")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 	s, args, bundle := holdLaunch(t)
 	state := filepath.Dir(s.StatePath)
 	for _, want := range []string{
-		"GIT_CONFIG_COUNT=1",
-		"GIT_CONFIG_KEY_0=core.hooksPath",
-		"GIT_CONFIG_VALUE_0=" + filepath.Join(state, "hooks"),
+		"GIT_CONFIG_PARAMETERS='core.hooksPath'='" + filepath.Join(state, "hooks") + "'",
 		"MATCHBLOX_MATCH=" + bundle,
 		"MATCHBLOX_REVIEWS=" + filepath.Join(state, "reviews"),
 		"MATCHBLOX_CONTEXT=" + filepath.Join(bundle, "awareness.md"),
@@ -75,56 +73,74 @@ func TestLaunchEnvAddsHold(t *testing.T) {
 }
 
 func TestKeepsOtherGitConfigEnv(t *testing.T) {
-	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
-	t.Setenv("GIT_CONFIG_VALUE_0", "pat")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'user.name'='pat'")
 	s, args, _ := holdLaunch(t)
-	for _, want := range []string{
-		"GIT_CONFIG_COUNT=2",
-		"GIT_CONFIG_KEY_0=user.name",
-		"GIT_CONFIG_VALUE_0=pat",
-		"GIT_CONFIG_KEY_1=core.hooksPath",
-		"GIT_CONFIG_VALUE_1=" + filepath.Join(filepath.Dir(s.StatePath), "hooks"),
-	} {
-		if !slices.Contains(args, want) {
-			t.Fatalf("argv %q lacks %q", args, want)
-		}
+	want := "GIT_CONFIG_PARAMETERS='user.name'='pat' 'core.hooksPath'='" + filepath.Join(filepath.Dir(s.StatePath), "hooks") + "'"
+	if !slices.Contains(args, want) {
+		t.Fatalf("argv %q lacks %q", args, want)
 	}
 }
 
-// A gap in the service's pairs (no GIT_CONFIG_KEY_0) would hand git an
-// empty key, and every git of the match would fail.
-func TestGitConfigGapIsDropped(t *testing.T) {
+// The service's GIT_CONFIG_COUNT pairs reach the match as they are, a gap
+// and all: the hold adds none, so it cannot break git where it worked.
+func TestHoldLeavesGitConfigPairsAlone(t *testing.T) {
 	t.Setenv("GIT_CONFIG_COUNT", "2")
 	t.Setenv("GIT_CONFIG_KEY_0", "")
 	os.Unsetenv("GIT_CONFIG_KEY_0")
-	t.Setenv("GIT_CONFIG_VALUE_0", "")
-	os.Unsetenv("GIT_CONFIG_VALUE_0")
 	t.Setenv("GIT_CONFIG_KEY_1", "user.name")
 	t.Setenv("GIT_CONFIG_VALUE_1", "pat")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 	s, args, _ := holdLaunch(t)
-	for _, want := range []string{
-		"GIT_CONFIG_COUNT=2",
-		"GIT_CONFIG_KEY_0=user.name",
-		"GIT_CONFIG_VALUE_0=pat",
-		"GIT_CONFIG_KEY_1=core.hooksPath",
-		"GIT_CONFIG_VALUE_1=" + filepath.Join(filepath.Dir(s.StatePath), "hooks"),
-	} {
-		if !slices.Contains(args, want) {
-			t.Fatalf("argv %q lacks %q", args, want)
+	for _, a := range args {
+		if strings.HasPrefix(a, "GIT_CONFIG_COUNT=") || strings.HasPrefix(a, "GIT_CONFIG_KEY_") || strings.HasPrefix(a, "GIT_CONFIG_VALUE_") {
+			t.Fatalf("argv %q sets the pair %q", args, a)
 		}
 	}
 	home := t.TempDir()
-	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH"),
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=user.name", "GIT_CONFIG_VALUE_0=pat"}
 	for _, a := range args {
 		if strings.HasPrefix(a, "GIT_CONFIG_") {
 			env = append(env, a)
 		}
 	}
-	cmd := exec.CommandContext(t.Context(), "git", "config", "user.name")
-	cmd.Dir, cmd.Env = home, env
-	out, err := cmd.CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "pat" {
-		t.Fatalf("git in the match: %v\n%s", err, out)
+	for key, want := range map[string]string{"user.name": "pat", "core.hooksPath": filepath.Join(filepath.Dir(s.StatePath), "hooks")} {
+		cmd := exec.CommandContext(t.Context(), "git", "config", key)
+		cmd.Dir, cmd.Env = home, env
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Fatalf("git config %s in the match: %v\n%s", key, err, out)
+		}
+	}
+}
+
+// TestHoldEnvSurvivesKeyFilter: an agent whose env drops every variable
+// with KEY in its name (a hardened Codex) still has a git that works, and
+// that runs the hooks of the hold.
+func TestHoldEnvSurvivesKeyFilter(t *testing.T) {
+	t.Setenv("GIT_CONFIG_COUNT", "")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "")
+	s, args, _ := holdLaunch(t)
+	home := t.TempDir()
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+	for _, a := range args {
+		if k, _, ok := strings.Cut(a, "="); ok && strings.HasPrefix(k, "GIT_") && !strings.Contains(k, "KEY") {
+			env = append(env, a)
+		}
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir, cmd.Env = home, env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %q in the match: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("status")
+	if got, want := git("config", "core.hooksPath"), filepath.Join(filepath.Dir(s.StatePath), "hooks"); got != want {
+		t.Fatalf("core.hooksPath is %q, want %q", got, want)
 	}
 }
