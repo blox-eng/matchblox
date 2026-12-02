@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -334,10 +335,11 @@ func earlierRefresh(text string) bool {
 // folder without them would skip the repository's own hooks; unheld says
 // why.
 func (s *Service) holdEnv(bundle string) (env []string, unheld string) {
-	if s.Exe == "" {
+	exe := cmp.Or(s.HoldExe, s.Exe)
+	if exe == "" {
 		return nil, "no matchblox binary to run the hooks"
 	}
-	if err := review.WriteHooks(s.hooksRoot(), s.Exe); err != nil {
+	if err := review.WriteHooks(s.hooksRoot(), exe); err != nil {
 		return nil, "hooks not written: " + err.Error()
 	}
 	return []string{

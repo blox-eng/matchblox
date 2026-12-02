@@ -89,6 +89,8 @@ type Service struct {
 	// the socket file; Serve stops when either changes. Empty Exe: no check.
 	Exe      string
 	ExeEvery time.Duration
+	// HoldExe is the matchblox a match's hook forwarders run. Empty: Exe.
+	HoldExe string
 	// ExeAt is Exe as the process started on it. Nil: the watch's first look
 	// stands for it, so a binary replaced before that look is the one it
 	// knows.

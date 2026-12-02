@@ -327,6 +327,8 @@ Surface: authentication
 
 - 2026-12-02, Task 15 fix: a typed first message stays at 500 characters; the rule's brief is the service's own (`Act.Brief`, never on the wire) and goes up to 1200 (`proto.CheckBrief`). Security review: a rule with a control, format or bidi character is dropped; the card draws the rule and the comments as visible text.
 
+- 2026-12-02: review round 1 fixed (a20eb9f2..9b924987). The owner kept the hook forwarders for every hook name (a 50-commit rebase in a match ≈ 1 s): a repository hook added mid-session must still run.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.
