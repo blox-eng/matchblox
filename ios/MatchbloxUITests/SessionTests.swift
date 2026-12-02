@@ -170,6 +170,31 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
     }
 
+    /// Back on the screen past the link's 30 s background grace: the same session shows, caught
+    /// up with what the demo pane printed meanwhile, and no feed in between left it blank.
+    @MainActor
+    func testReturnShowsTheSameSessionCurrent() {
+        let app = launched(extra: ["-uiTestFrameLog"])
+        let terminal = openSession(app, "ios-native-list")
+        let seen = newestTick(in: terminal, after: 0, timeout: 20)
+        XCTAssertGreaterThan(seen, 0, "the pane never ticked: \(terminal.value ?? "nil")")
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        XCTAssertTrue(log.waitForExistence(timeout: 10), app.debugDescription)
+        let before = (log.value as? String ?? "").split(separator: " ").count
+
+        sendToTheBackground(app)
+        Thread.sleep(forTimeInterval: 40)
+        app.activate()
+
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "ios-native-list · ")
+        let now = newestTick(in: terminal, after: seen, timeout: 30)
+        XCTAssertGreaterThan(now, seen, "the screen is not current: \(terminal.value ?? "nil")")
+        let between = (log.value as? String ?? "").split(separator: " ").dropFirst(before)
+        XCTAssertTrue(between.contains("frame"), "no feed since the return: \(log.value ?? "nil")")
+        XCTAssertFalse(between.contains("empty"), "a blank frame showed: \(log.value ?? "nil")")
+    }
+
     /// A computer whose matchblox streams no panes: the session screen says to update it in place
     /// of the pane, `‹` stays, and no console opens.
     @MainActor
@@ -346,6 +371,23 @@ final class SessionTests: XCTestCase {
         let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
         guard numbers.count == 4 else { return .null }
         return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+    }
+
+    /// The newest `tick N` the terminal shows once it is past `after`, or the newest at `timeout`.
+    @MainActor
+    private func newestTick(in terminal: XCUIElement, after: Int, timeout: TimeInterval) -> Int {
+        let deadline = Date().addingTimeInterval(timeout)
+        var newest = 0
+        repeat {
+            newest = (terminal.value as? String ?? "").components(separatedBy: "\n").compactMap { line -> Int? in
+                let text = line.trimmingCharacters(in: .whitespaces)
+                guard text.hasPrefix("tick ") else { return nil }
+                return Int(text.dropFirst("tick ".count))
+            }.max() ?? 0
+            if newest > after { return newest }
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < deadline
+        return newest
     }
 
     /// N of a history line `line N`.

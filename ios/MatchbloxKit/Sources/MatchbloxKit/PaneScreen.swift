@@ -32,11 +32,19 @@ public struct PaneScreen: Equatable, Sendable {
     public private(set) var phase = Phase.opening
     public private(set) var stream: String?
     public private(set) var seq: UInt64 = 0
-    /// The bytes that draw the screen shown: the last fresh screen and the output after it.
+    /// The output `lastFeed` keeps after a fresh screen, about a minute of a busy agent's
+    /// redraws: past it the next fresh screen replaces the lot, so a long session's kept bytes
+    /// stay bounded and a screen drawn again from them is still whole.
+    public static let keptOutput = 1 << 20
+
+    /// The bytes that draw the screen shown: the last fresh screen and the output after it, up to
+    /// `keptOutput`; past it only the fresh screen, until the next one comes.
     public private(set) var lastFeed: [UInt8] = []
+    /// Where the fresh screen ends in `lastFeed`.
+    private var frameEnd = 0
     /// The line over a dimmed screen.
     public private(set) var reach: String?
-    /// The output skipped a number: nothing draws until a fresh screen comes.
+    /// The output skipped a number or passed `keptOutput`: nothing more draws until a fresh screen comes.
     public private(set) var needsSnapshot = false
 
     public init(name: String, host: String) {
@@ -81,7 +89,12 @@ public struct PaneScreen: Equatable, Sendable {
             }
             seq = out.seq
             let bytes = [UInt8](out.data)
-            lastFeed += bytes
+            if lastFeed.count - frameEnd + bytes.count > Self.keptOutput {
+                lastFeed.removeSubrange(frameEnd...)
+                needsSnapshot = true
+            } else {
+                lastFeed += bytes
+            }
             return bytes
         case .ended:
             stop(PaneCode.gone)
@@ -119,6 +132,7 @@ public struct PaneScreen: Equatable, Sendable {
         phase = .live
         reach = nil
         lastFeed = Self.frame(snap)
+        frameEnd = lastFeed.count
         return lastFeed
     }
 

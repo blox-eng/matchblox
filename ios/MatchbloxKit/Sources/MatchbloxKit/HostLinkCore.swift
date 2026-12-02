@@ -359,7 +359,7 @@ public actor HostLinkCore {
         }
     }
 
-    /// The output skipped a number: a fresh open brings a fresh screen.
+    /// The screen needs a fresh one (`PaneScreen.needsSnapshot`): a fresh open brings it.
     private func reopen(_ key: Int) async {
         guard let stream = panes[key]?.screen.stream else { return }
         panes[key]?.screen.close()

@@ -80,7 +80,7 @@ final class SessionStream {
     /// A new terminal draws what the screen shows already.
     func attach(_ terminal: AgentTerminalView) {
         self.terminal = terminal
-        if !screen.lastFeed.isEmpty { terminal.feed(byteArray: screen.lastFeed[...]) }
+        if !screen.lastFeed.isEmpty { feed(screen.lastFeed) }
     }
 
     /// The terminal has its size: the pane opens at it, once.
@@ -126,10 +126,22 @@ final class SessionStream {
     }
 
     private func apply(_ event: PaneEvent) {
-        if let bytes = screen.apply(event) { terminal?.feed(byteArray: bytes[...]) }
+        if let bytes = screen.apply(event) { feed(bytes) }
         guard screen.phase != phase else { return }
         phase = screen.phase
         if case .ended(let line) = phase { onEnded(line) }
+    }
+
+    /// A fresh screen comes as one reset frame in one feed, so the frame shown stays until the
+    /// new one is whole.
+    private func feed(_ bytes: [UInt8]) {
+        guard let terminal else { return }
+        terminal.feed(byteArray: bytes[...])
+        #if DEBUG
+        if UITestLog.logsFrames {
+            UITestLog.shared.add(terminal.screenText.allSatisfy(\.isWhitespace) ? "empty" : "frame")
+        }
+        #endif
     }
 }
 

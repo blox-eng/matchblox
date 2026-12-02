@@ -91,6 +91,33 @@ final class PaneScreenTests: XCTestCase {
         XCTAssertNil(screen.reach)
     }
 
+    /// A long session keeps its fresh screen and at most `keptOutput` after it: the output that
+    /// passes the bound still draws, the kept bytes drop back to the fresh screen, and nothing
+    /// more draws until the next one replaces it.
+    func testKeptOutputIsCapped() {
+        var screen = live("s-a")
+        let frame = screen.lastFeed
+        let half = String(repeating: "x", count: PaneScreen.keptOutput / 2)
+        XCTAssertEqual(screen.apply(output("s-a", 6, half)), bytes(half))
+        XCTAssertEqual(screen.apply(output("s-a", 7, half)), bytes(half))
+        XCTAssertEqual(screen.lastFeed, frame + bytes(half + half), "up to the bound the output is kept")
+        XCTAssertFalse(screen.needsSnapshot)
+
+        XCTAssertEqual(screen.apply(output("s-a", 8, "past")), bytes("past"), "the output past the bound still draws")
+        XCTAssertEqual(screen.lastFeed, frame, "only the fresh screen is kept")
+        XCTAssertTrue(screen.needsSnapshot)
+        XCTAssertNil(screen.apply(output("s-a", 9, "nine")), "nothing draws until a fresh screen")
+        XCTAssertNil(screen.apply(.dimmed))
+        XCTAssertEqual(screen.lastFeed, frame, "a dimmed screen keeps a whole frame")
+
+        XCTAssertNil(screen.apply(.live))
+        let reset = screen.apply(.output(PaneOutput(stream: "s-a", seq: 10, reset: snapshot(seq: 10, text: "fresh\n"))))
+        XCTAssertEqual(screen.lastFeed, reset)
+        XCTAssertFalse(screen.needsSnapshot)
+        XCTAssertEqual(screen.apply(output("s-a", 11, "on")), bytes("on"))
+        XCTAssertEqual(screen.lastFeed, (reset ?? []) + bytes("on"))
+    }
+
     private func frame(_ snap: PaneSnapshot) -> [UInt8] {
         var screen = PaneScreen(name: "api", host: "desk")
         return screen.apply(.opened(PaneOpened(stream: "s-a", snapshot: snap))) ?? []

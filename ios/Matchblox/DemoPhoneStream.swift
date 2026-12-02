@@ -134,14 +134,17 @@ final class DemoActs {
 }
 
 #if DEBUG
-/// The UI tests' `ui-test-log`, with `-uiTestCoverLog` or `-uiTestScanContainer`: `cover` each
-/// time the session's privacy cover shows, `sent` for each key a session sends, `selected` when
-/// its text is selected, and `clean` or `found` for each scan of the data container.
+/// The UI tests' `ui-test-log`, with `-uiTestCoverLog`, `-uiTestScanContainer` or
+/// `-uiTestFrameLog`: `cover` each time the session's privacy cover shows, `sent` for each key a
+/// session sends, `selected` when its text is selected, `clean` or `found` for each scan of the
+/// data container, and with `-uiTestFrameLog` `frame` or `empty` (the terminal's text is blank)
+/// after each feed of a session's terminal.
 @MainActor
 @Observable
 final class UITestLog {
     static let shared = UITestLog()
-    static let shows = ["-uiTestCoverLog", "-uiTestScanContainer"].contains { ProcessInfo.processInfo.arguments.contains($0) }
+    static let logsFrames = ProcessInfo.processInfo.arguments.contains("-uiTestFrameLog")
+    static let shows = logsFrames || ["-uiTestCoverLog", "-uiTestScanContainer"].contains { ProcessInfo.processInfo.arguments.contains($0) }
     private(set) var words: [String] = []
 
     func add(_ word: String) {
