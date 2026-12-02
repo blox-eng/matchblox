@@ -934,6 +934,17 @@ func TestHoldBrokenConfigWaits(t *testing.T) {
 	}
 }
 
+// git 2.46 and later runs reference-transaction inside `git init` and
+// `git clone`, before the folder is a repository: the forwarder runs
+// matchblox there, and matchblox lets it go.
+func TestInitAndCloneInAMatchGo(t *testing.T) {
+	w := newHookWorld(t)
+	root := filepath.Dir(w.repo)
+	w.git(w.match(), root, "init", "-q", "fresh")
+	w.git(w.match(), root, "clone", "-q", w.remote, "copy")
+	w.git(w.match(), filepath.Join(root, "fresh"), "commit", "-q", "--allow-empty", "-m", "first")
+}
+
 // A hook the repository does not have costs a shell, not a matchblox: a
 // 20-commit rebase in a match runs matchblox for none of its hooks.
 func TestRebaseRunsNoMatchbloxWithoutRepoHooks(t *testing.T) {
