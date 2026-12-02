@@ -10,7 +10,7 @@ private let feedLog = Logger(subsystem: "matchblox", category: "phone")
 /// in phone mode for this device's key. A host Pocket reached before is tried again by the
 /// console's rule (`QuietRetry`) for as long as the screen is open; a changed or refused key, or
 /// a host never reached, stops the feed with the fix. A host with no phone mode ends the feed
-/// with its fallback. Every feed opens its key with the one unlock of the screen (`SharedUnlock`).
+/// with the side to update. Every feed opens its key with the one unlock of the screen (`SharedUnlock`).
 actor HostPhoneFeed: PhoneFeed {
     static let command = "matchblox serve --stdio"
     /// Face ID was cancelled or failed: every feed stops with this line, and one Try again opens them all.
@@ -66,7 +66,7 @@ actor HostPhoneFeed: PhoneFeed {
                 stream = phone
                 for await event in phone.events() {
                     switch event {
-                    case .fallback:
+                    case .outdated:
                         out.yield(event)
                         stream = nil
                         await session.close()

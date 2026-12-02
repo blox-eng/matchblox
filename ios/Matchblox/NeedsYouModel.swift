@@ -23,7 +23,7 @@ final class NeedsYouModel {
         /// The stream dropped, last seen at `since`, and the feed tries again. `says`: past
         /// `QuietRetry.window`, so the screen says it; before it the screen stays quiet.
         case reaching(since: Date, says: Bool)
-        case fallback(PhoneStream.Outdated)
+        case outdated(PhoneStream.Outdated)
     }
 
     /// One computer: the paired host that opens its sessions, and what its feed said last.
@@ -207,7 +207,7 @@ final class NeedsYouModel {
                     : "Can't reach \(link.label) yet · seen \(CardText.ago(since, now: now))"
             case .connecting where link.state == nil, .reaching(_, says: false) where link.state == nil:
                 return "Connecting to \(link.label)…"
-            case .connecting, .reaching, .live, .fallback:
+            case .connecting, .reaching, .live, .outdated:
                 return nil
             }
         }
@@ -366,14 +366,16 @@ final class NeedsYouModel {
             }
         case .error(let why):
             links[id].problem = why
-        case .fallback(let outdated):
-            links[id].phase = .fallback(outdated)
+        case .outdated(let outdated):
+            links[id].phase = .outdated(outdated)
             if links.allSatisfy({ $0.state == nil }) {
                 onFallback(links[id].host, Opening.fallbackLine(host: links[id].label, update: outdated))
             }
         case .reaching(let since, let says):
             links[id].phase = .reaching(since: since, says: says)
             finishAll(link: link, "Can't reach \(links[id].label) yet; the answer was not sent")
+        case .opened, .output, .ended, .pong:
+            break
         }
     }
 }

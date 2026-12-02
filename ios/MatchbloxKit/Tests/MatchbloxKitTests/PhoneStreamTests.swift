@@ -46,7 +46,7 @@ final class PhoneStreamTests: XCTestCase {
 
         feed.yield(phoneHello())
         let live = await events.next()
-        XCTAssertEqual(live, .live(host: "desk"))
+        XCTAssertEqual(live, .live(host: "desk", panes: false))
 
         let lines = await written.lines
         XCTAssertEqual(lines.count, 1)
@@ -71,13 +71,31 @@ final class PhoneStreamTests: XCTestCase {
         XCTAssertEqual(state, .state(expected))
     }
 
-    func testNoPhoneMarkMeansFallbackAndNoHello() async {
+    /// Names every event, with no default: a `fallback` case left in the stream's events
+    /// fails to compile here.
+    private func name(_ event: PhoneStream.Event) -> String {
+        switch event {
+        case .live: "live"
+        case .state: "state"
+        case .result: "result"
+        case .error: "error"
+        case .outdated: "outdated"
+        case .opened: "opened"
+        case .output: "output"
+        case .ended: "ended"
+        case .pong: "pong"
+        case .reaching: "reaching"
+        }
+    }
+
+    func testAnOldHostIsOutdatedNotFallback() async {
         let (stream, feed, written) = open()
         var events = stream.events().makeAsyncIterator()
 
         feed.yield(line(#"{"kind":"hello","body":{"version":1,"binary":"matchblox","host":"desk","os":"linux","arch":"arm64"}}"#))
         let first = await events.next()
-        XCTAssertEqual(first, .fallback(update: .host))
+        XCTAssertEqual(first, .outdated(.host))
+        XCTAssertEqual(first.map(name), "outdated")
         let end = await events.next()
         XCTAssertNil(end)
         let lines = await written.lines
@@ -89,12 +107,12 @@ final class PhoneStreamTests: XCTestCase {
         XCTAssertTrue(after.isEmpty)
     }
 
-    func testAnotherVersionMeansFallback() async {
+    func testAnotherVersionIsOutdated() async {
         let (newer, newerFeed, newerWritten) = open()
         var newerEvents = newer.events().makeAsyncIterator()
         newerFeed.yield(phoneHello(version: PhoneStream.version + 1))
         let pocket = await newerEvents.next()
-        XCTAssertEqual(pocket, .fallback(update: .pocket))
+        XCTAssertEqual(pocket, .outdated(.pocket))
         let newerEnd = await newerEvents.next()
         XCTAssertNil(newerEnd)
         let newerLines = await newerWritten.lines
@@ -104,11 +122,96 @@ final class PhoneStreamTests: XCTestCase {
         var olderEvents = older.events().makeAsyncIterator()
         olderFeed.yield(phoneHello(version: PhoneStream.version - 1))
         let host = await olderEvents.next()
-        XCTAssertEqual(host, .fallback(update: .host))
+        XCTAssertEqual(host, .outdated(.host))
         let olderEnd = await olderEvents.next()
         XCTAssertNil(olderEnd)
         let olderLines = await olderWritten.lines
         XCTAssertTrue(olderLines.isEmpty)
+    }
+
+    func testAHostWithoutPanesSaysUpdateMatchblox() async {
+        let (older, olderFeed, _) = open()
+        var olderEvents = older.events().makeAsyncIterator()
+        olderFeed.yield(line(#"{"kind":"hello","body":{"phone":true,"version":1,"host":"desk"}}"#))
+        let olderLive = await olderEvents.next()
+        XCTAssertEqual(olderLive, .live(host: "desk", panes: false))
+
+        let (newer, newerFeed, _) = open()
+        var newerEvents = newer.events().makeAsyncIterator()
+        newerFeed.yield(line(#"{"kind":"hello","body":{"phone":true,"panes":true,"version":1,"host":"desk"}}"#))
+        let newerLive = await newerEvents.next()
+        XCTAssertEqual(newerLive, .live(host: "desk", panes: true))
+    }
+
+    func testPaneKindsBecomeEvents() async {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(line(#"{"kind":"hello","body":{"phone":true,"panes":true,"version":1,"host":"desk"}}"#))
+        _ = await events.next()
+
+        feed.yield(line(#"{"kind":"opened","id":"r1","body":{"stream":"s-a","err":"","code":"","resumed":false,"snapshot":{"seq":5,"cols":80,"rows":24,"cursor_x":2,"cursor_y":1,"alt":false,"cursor_on":true,"keypad_cursor":false,"keypad":false,"scroll_upper":0,"scroll_lower":23,"text":"$ ls"}}}"#))
+        let opened = await events.next()
+        let snapshot = PaneSnapshot(
+            seq: 5, cols: 80, rows: 24, cursorX: 2, cursorY: 1, alt: false, cursorOn: true,
+            keypadCursor: false, keypad: false, scrollUpper: 0, scrollLower: 23, text: "$ ls"
+        )
+        XCTAssertEqual(opened, .opened(requestID: "r1", PaneOpened(stream: "s-a", snapshot: snapshot)))
+
+        feed.yield(line(#"{"kind":"output","body":{"stream":"s-a","seq":6,"data":"aGk="}}"#))
+        let output = await events.next()
+        XCTAssertEqual(output, .output(PaneOutput(stream: "s-a", seq: 6, data: Data("hi".utf8))))
+
+        feed.yield(line(#"{"kind":"ended","body":{"stream":"s-a","why":"gone"}}"#))
+        let ended = await events.next()
+        XCTAssertEqual(ended, .ended(PaneEnded(stream: "s-a", why: "gone")))
+
+        feed.yield(line(#"{"kind":"pong","body":{}}"#))
+        let pong = await events.next()
+        XCTAssertEqual(pong, .pong)
+    }
+
+    func testOpenAndInputWriteLines() async throws {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+
+        let early = await stream.open(id: "0826bd707857", cols: 80, rows: 24, resume: nil)
+        XCTAssertNil(early)
+        let earlyInput = await stream.input(stream: "s-a", data: Data([0x6c]))
+        XCTAssertFalse(earlyInput)
+        let none = await written.lines
+        XCTAssertTrue(none.isEmpty)
+
+        feed.yield(line(#"{"kind":"hello","body":{"phone":true,"panes":true,"version":1,"host":"desk"}}"#))
+        _ = await events.next()
+
+        let opened = await stream.open(id: "0826bd707857", cols: 80, rows: 24, resume: nil)
+        let request = try XCTUnwrap(opened)
+        var lines = await written.lines
+        XCTAssertEqual(lines.count, 2)
+        let sent = try object(lines[1])
+        XCTAssertEqual(sent["kind"] as? String, "open")
+        XCTAssertEqual(sent["id"] as? String, request)
+        let body = try XCTUnwrap(sent["body"] as? [String: Any])
+        XCTAssertEqual(body["id"] as? String, "0826bd707857")
+        XCTAssertEqual(body["cols"] as? Int, 80)
+        XCTAssertEqual(body["rows"] as? Int, 24)
+        XCTAssertEqual(body.count, 3)
+
+        let typed = await stream.input(stream: "s-a", data: Data([0x6c]))
+        XCTAssertTrue(typed)
+        lines = await written.lines
+        XCTAssertEqual(lines.count, 3)
+        let input = try object(lines[2])
+        XCTAssertEqual(input["kind"] as? String, "input")
+        let keys = try XCTUnwrap(input["body"] as? [String: Any])
+        XCTAssertEqual(keys["stream"] as? String, "s-a")
+        XCTAssertEqual(keys["data"] as? String, "bA==")
+
+        _ = await stream.size(stream: "s-a", cols: 60, rows: 20)
+        _ = await stream.close(stream: "s-a")
+        _ = await stream.ping()
+        lines = await written.lines
+        XCTAssertEqual(try lines.dropFirst(3).map { try object($0)["kind"] as? String }, ["size", "close", "ping"])
     }
 
     func testAResultErrorReachesTheCaller() async throws {
@@ -219,7 +322,7 @@ final class PhoneStreamTests: XCTestCase {
         feed.yield(line(#"{"kind":"snapshot","body":{"host":"desk","sessions":[]}}"#))
         feed.yield(phoneHello())
         let first = await events.next()
-        XCTAssertEqual(first, .live(host: "desk"))
+        XCTAssertEqual(first, .live(host: "desk", panes: false))
         let lines = await written.lines
         XCTAssertEqual(lines.count, 1)
     }

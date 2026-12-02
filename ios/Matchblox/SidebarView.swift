@@ -131,7 +131,7 @@ struct SidebarView: View {
         case .live: "live"
         case .connecting, .reaching(_, says: false): "connecting"
         case .reaching(let since, says: true): "can't reach yet · seen \(CardText.ago(since, now: model.now))"
-        case .fallback: "needs an update"
+        case .outdated: "needs an update"
         }
     }
 }

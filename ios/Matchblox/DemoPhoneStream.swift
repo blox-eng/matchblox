@@ -50,7 +50,7 @@ actor DemoPhoneStream: PhoneFeed {
             return
         }
         #endif
-        out.yield(.live(host: state.host))
+        out.yield(.live(host: state.host, panes: false))
         out.yield(.state(state))
         #if DEBUG
         // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.

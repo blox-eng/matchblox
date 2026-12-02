@@ -389,7 +389,7 @@ struct NeedsYouView: View {
     @ViewBuilder
     private var notices: some View {
         ForEach(model.links) { link in
-            if case .fallback(let outdated) = link.phase {
+            if case .outdated(let outdated) = link.phase {
                 Button { onConsole(link.host) } label: {
                     Text(Opening.fallbackLine(host: link.label, update: outdated))
                         .foregroundStyle(Theme.warn)
@@ -475,7 +475,7 @@ struct NeedsYouView: View {
         switch phase {
         case .live: Theme.accent
         case .connecting, .reaching(_, says: false): Theme.muted
-        case .reaching(_, says: true), .fallback: Theme.faint
+        case .reaching(_, says: true), .outdated: Theme.faint
         }
     }
 
@@ -484,7 +484,7 @@ struct NeedsYouView: View {
         case .live: "live"
         case .connecting, .reaching(_, says: false): "connecting"
         case .reaching(_, says: true): "can't reach yet"
-        case .fallback: "needs an update"
+        case .outdated: "needs an update"
         }
     }
 }
