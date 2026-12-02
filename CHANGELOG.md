@@ -6,8 +6,35 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Phones can stream an agent's pane.** `matchblox serve` sends a listed
+  agent's pane to a paired phone that asks for it: the screen and up to
+  2000 lines of history, then each change, and the phone's keys reach that
+  pane only. While the phone shows it, the window takes the phone's size
+  and the desk says `on Pocket`. The window gets its size back when the
+  phone leaves, or within 30 s of a dropped link. The host knows the phone
+  by the key it signs in with, never by what it says. Today's Pocket still
+  opens the console; the Pocket that opens a session this way comes next.
+  It needs tmux 3.2 or newer.
+
+### Changed
+
+- **A buzz names its session by a hash.** A buzz and each session on the
+  island carry the session's phone id beside its number: 12 hex
+  characters of a hash of its pane, process and start time. No name, path
+  or text leaves the host in clear.
+
 ### Fixed
 
+- **Two terminals can go back at once.** `ctrl+a m`, a tap on
+  `◂ matchblox` or `⌥s` pressed in two terminals at the same moment now
+  takes each to its own console. Before, both could land on the console of
+  the terminal that pressed last.
+- **A tmux control client is not a terminal.** A client in tmux control
+  mode, such as a phone's pane stream, no longer counts as a terminal on
+  the desk: it does not hide the USAGE logos, and it never reads as you at
+  the keyboard.
 - **A switch to Codex starts its first prompt.** Codex 0.172's TUI dropped
   the launch prompt while an HTTP MCP server was connecting: the pane sat
   idle and Enter queued. A start or a switch now disables those HTTP

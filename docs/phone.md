@@ -398,7 +398,9 @@ Activity cannot be encrypted, so it holds only:
   keeps with an update, which is the end of the 60 s break-through;
 - whether the stoker runs;
 - window short names: `5h`, `wk`, `mo`;
-- `host`: 8 characters of the fingerprint of the host key.
+- `host`: 8 characters of the fingerprint of the host key;
+- phone ids: for each session, 12 hex characters of a hash of its pane,
+  process and start time.
 
 No session name, account name, provider, path or text is in an update.
 
@@ -406,7 +408,8 @@ No session name, account name, provider, path or text is in an update.
 session's name and a state word, with the last line of what the agent said,
 cut to 120 characters. The host seals it to the notification key of that
 phone (HPKE), and only the app's Notification Service Extension can open it.
-The relay and Apple see only ciphertext, the session number and `host`. The
+The relay and Apple see only ciphertext, the session number, its phone id
+and `host`. The
 alert that Apple shows before the extension runs says only `matchblox`, with
 a sound; the start of an island has the title and the body `matchblox`.
 
