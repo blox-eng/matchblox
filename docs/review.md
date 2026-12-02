@@ -1,7 +1,9 @@
 # Review before the push
 
-An agent's change waits for your read before it leaves your machine. You
-read it file by file, as on a pull request. You leave a comment on a line,
+An agent's push that touches CI, sign-in, secrets or another sensitive
+path waits for your read before it leaves your machine; the
+[gate](#the-gate) can stop more. You read it file by file, as on a pull
+request. You leave a comment on a line,
 and the comments go to that agent. Or you say the change is ok, and the
 agent pushes.
 

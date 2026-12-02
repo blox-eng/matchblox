@@ -36,3 +36,32 @@ func TestDocsNameReviewKeys(t *testing.T) {
 		}
 	}
 }
+
+// The review's first words name what waits at the default gate: a push
+// that touches a sensitive path, not every change.
+func TestReviewNamesItsScope(t *testing.T) {
+	page, err := os.ReadFile("../../docs/review.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(string(page), "\n\n")
+	opening, _, _ := strings.Cut(body, "\n\n")
+	landing, err := os.ReadFile("../../www/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var note string
+	for l := range strings.SplitSeq(string(landing), "\n") {
+		if strings.Contains(l, "for your read") {
+			note = l
+		}
+	}
+	for where, text := range map[string]string{"docs/review.md's opening": opening, "the landing's review line": note} {
+		flat := strings.Join(strings.Fields(text), " ")
+		for _, s := range []string{"CI", "sign-in", "secrets", "sensitive path"} {
+			if !strings.Contains(flat, s) {
+				t.Errorf("%s does not name %q: %q", where, s, flat)
+			}
+		}
+	}
+}
