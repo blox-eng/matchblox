@@ -19,6 +19,9 @@ struct NeedsYouView: View {
     /// The id of the ✕ tapped once. The second tap clears.
     @State private var armed: String?
     @State private var sidebar = false
+    /// The session the sheet's Open session asked for. It opens once the sheet is gone: a push
+    /// under a sheet still on screen leaves the session screen blank.
+    @State private var opening: PhoneSession?
 
     var body: some View {
         GeometryReader { geo in
@@ -164,10 +167,14 @@ struct NeedsYouView: View {
             }
         }
         .animation(move, value: model.toast)
-        .sheet(item: $model.sheet) { card in
+        .sheet(item: $model.sheet, onDismiss: {
+            guard let session = opening else { return }
+            opening = nil
+            open(session)
+        }) { card in
             AnswerSheet(card: card, model: model) {
+                opening = card.session
                 model.sheet = nil
-                open(card.session)
             }
         }
     }
