@@ -27,7 +27,7 @@ func TestGateRunsOnlyItsCommands(t *testing.T) {
 	}{
 		{"", "", remote.ServeCommand, []string{"serve", "--stdio"}},
 		{"phone", "", remote.ServeCommand, []string{"serve", "--stdio", "--phone"}},
-		{"phone", id, remote.ServeCommand, []string{"serve", "--stdio", "--phone"}},
+		{"phone", id, remote.ServeCommand, []string{"serve", "--stdio", "--phone", "--device", id}},
 		{"phone", "", remote.ConsoleCommand, []string{}},
 		{"phone", id, remote.ConsoleCommand, []string{}},
 		{"phone", id, "matchblox push register", []string{"push", "register", id}},
@@ -125,13 +125,42 @@ func TestGatePhoneServeIsPhone(t *testing.T) {
 		mode, id string
 		want     []string
 	}{
-		{"phone", "0123456789ab", []string{"serve", "--stdio", "--phone"}},
+		{"phone", "0123456789ab", []string{"serve", "--stdio", "--phone", "--device", "0123456789ab"}},
 		{"phone", "", []string{"serve", "--stdio", "--phone"}},
 		{"", "", []string{"serve", "--stdio"}},
 	} {
 		if got, err := gateDecision(c.mode, c.id, remote.ServeCommand); err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("gateDecision(%q, %q, serve) = %q, %v; want %q", c.mode, c.id, got, err, c.want)
 		}
+	}
+}
+
+// A phone's stream names the device of its key line, and only that one: a
+// line without an id names none.
+func TestGatePhoneServeCarriesItsID(t *testing.T) {
+	got, err := gateDecision(phoneMode, "abcdef012345", remote.ServeCommand)
+	if want := []string{"serve", "--stdio", "--phone", "--device", "abcdef012345"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("gateDecision(phone, abcdef012345, serve) = %q, %v; want %q", got, err, want)
+	}
+	if got, err := gateDecision(phoneMode, "", remote.ServeCommand); err != nil || slices.Contains(got, "--device") {
+		t.Fatalf("gateDecision(phone, \"\", serve) = %q, %v; want no --device", got, err)
+	}
+}
+
+// The device is the key line's, never the request's: a phone that asks for
+// another device's stream is refused.
+func TestGateRefusesADeviceInTheRequest(t *testing.T) {
+	if os.Getenv("MATCHBLOX_GATE_CHILD") == "1" {
+		gateRun = func([]string) error { return errors.New("ran") }
+		_ = gateMain([]string{"phone", "0123456789ab"})
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGateRefusesADeviceInTheRequest$")
+	cmd.Env = append(os.Environ(), "MATCHBLOX_GATE_CHILD=1", "SSH_ORIGINAL_COMMAND="+remote.ServeCommand+" --device ffffffffffff")
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 126 {
+		t.Fatalf("exit = %v, want 126\n%s", err, out)
 	}
 }
 
@@ -295,7 +324,7 @@ func TestGatePhoneServeStreamWritesNoNote(t *testing.T) {
 	t.Cleanup(func() { os.Args, gateRun = oldArgs, oldRun })
 	var ran []string
 	gateRun = func(argv []string) error { ran = argv; return nil }
-	if err := gateMain([]string{"phone", id}); err != nil || !slices.Equal(ran, []string{"serve", "--stdio", "--phone"}) {
+	if err := gateMain([]string{"phone", id}); err != nil || !slices.Equal(ran, []string{"serve", "--stdio", "--phone", "--device", id}) {
 		t.Fatalf("gateMain = %v, ran %q", err, ran)
 	}
 	if gotAt, tty, ok := setup.DeviceIn(home, id); !ok || tty != "/dev/ttys004" || !gotAt.Equal(at) {

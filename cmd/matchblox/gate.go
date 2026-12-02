@@ -111,7 +111,8 @@ const phoneMode = "phone"
 // from a notification by that id too. A phone that opens
 // one session (`matchblox console --open <n>`, from the island or a buzz)
 // gets the console too; a laptop key never does. A phone's service stream
-// runs with --phone, so the service hears a phone whatever the phone says.
+// runs with --phone, so the service hears a phone whatever the phone says,
+// and with --device <id>, so it hears the key line's device, never the hello's.
 func gateDecision(mode, id, orig string) (argv []string, err error) {
 	if mode != "" && mode != phoneMode {
 		return nil, errors.New("this key line has an unknown gate mode; run matchblox connect or matchblox pair again")
@@ -123,6 +124,8 @@ func gateDecision(mode, id, orig string) (argv []string, err error) {
 		return []string{"push", "answer", id}, nil
 	case (orig == remote.PushRegisterCommand || orig == remote.PushAnswerCommand) && mode == phoneMode:
 		return nil, errors.New("this phone's key line is old; open matchblox serve once, then try again")
+	case orig == remote.ServeCommand && mode == phoneMode && setup.ValidPairID(id):
+		return []string{"serve", "--stdio", "--phone", "--device", id}, nil
 	case orig == remote.ServeCommand && mode == phoneMode:
 		return []string{"serve", "--stdio", "--phone"}, nil
 	case orig == remote.ServeCommand:
