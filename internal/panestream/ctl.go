@@ -24,6 +24,7 @@ var errEnded = errors.New("tmux control client ended")
 // sizing its windows, that carries that pane's output and runs commands in
 // order with it.
 type Ctl struct {
+	server  string
 	pane    string
 	cmd     *exec.Cmd
 	in      io.Writer
@@ -71,6 +72,7 @@ func Open(ctx context.Context, server, pane string) (*Ctl, error) {
 		return nil, fmt.Errorf("tmux -C attach-session: %w", err)
 	}
 	c := &Ctl{
+		server:  server,
 		pane:    pane,
 		cmd:     cmd,
 		in:      in,

@@ -33,6 +33,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
+	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -450,6 +451,9 @@ type Service struct {
 	// on disk, under updateMu.
 	installing atomic.Bool
 	installed  string
+
+	// sizer holds the windows phones show, and gives them back.
+	sizer *panestream.Sizer
 }
 
 func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
@@ -469,6 +473,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		sampleKick: make(chan struct{}, 1),
 		queue:      queue.New(),
 		works:      workCache{asks: make(chan workKey, 64)},
+		sizer:      panestream.NewSizer(),
 
 		NightEnds:   cfg.Stoker.NightEnds,
 		StokerAgent: cfg.Stoker.Agent,
@@ -661,6 +666,9 @@ func (s *Service) Run(ctx context.Context) {
 	for first := true; ; first = false {
 		s.readSpool()
 		s.publish(s.sample(), rec)
+		if first {
+			s.restorePockets() // the first sample names every server an agent runs on
+		}
 		s.followChains(ctx)
 		s.renameAtRest(ctx)
 		s.stoke(ctx, s.now())
