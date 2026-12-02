@@ -1905,3 +1905,22 @@ func TestLeavingAsksForAnUnsavedComment(t *testing.T) {
 		t.Fatal("yes did not leave the review")
 	}
 }
+
+// A large diff opens on its file list; a file opened from it has a key
+// back to the list, on the file it came from.
+func TestLargeDiffReturnsToFileList(t *testing.T) {
+	f := litFrame(t, "files", 120, 16)
+	f.rev.diff.big, f.rev.filesView = true, true
+	f = frameKey(t, f, "down")
+	f = frameKey(t, f, "enter")
+	if f.rev.filesView || f.rev.at != 1 {
+		t.Fatalf("⏎ did not open the second file: filesView %v at %d", f.rev.filesView, f.rev.at)
+	}
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "f file list") {
+		t.Errorf("the foot does not name the way back: %q", foot)
+	}
+	f = frameKey(t, f, "f")
+	if !f.rev.filesView || f.rev.at != 1 {
+		t.Fatalf("f did not go back to the file list on the same file: filesView %v at %d", f.rev.filesView, f.rev.at)
+	}
+}

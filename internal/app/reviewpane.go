@@ -495,6 +495,9 @@ func (m frameModel) reviewKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case bkey.Matches(k, rk.OK):
 		return m.reviewOK()
+	case bkey.Matches(k, rk.Files) && r.diff.big:
+		r.filesView = true
+		return m, nil
 	case bkey.Matches(k, mk.Up):
 		return m, r.move(-1)
 	case bkey.Matches(k, mk.Down):
@@ -1207,8 +1210,13 @@ func (m frameModel) reviewFoot(w int) string {
 		return " " + m.st.muted.Render("a comment for this line · "+k.enter+" with nothing typed takes the line's comment away")
 	case r.filesView:
 		return " " + m.st.muted.Render(k.enter+" opens a file · "+k.move+" choose")
-	case len(r.comments) == 0:
-		return " " + m.st.muted.Render(k.add+" comments a line · "+next+" "+prev+" files · "+k.move+" lines")
 	}
-	return " " + m.st.muted.Render(plural(len(r.comments), "comment")+" · "+k.enter+" sends them to "+reviewClip(reviewVisible(r.spec.name), 40)+" · "+k.add+" comment · "+next+" "+prev+" files")
+	list := ""
+	if r.diff != nil && r.diff.big {
+		list = " · " + m.keys.review.Files.Help().Key + " file list"
+	}
+	if len(r.comments) == 0 {
+		return " " + m.st.muted.Render(k.add+" comments a line · "+next+" "+prev+" files"+list+" · "+k.move+" lines")
+	}
+	return " " + m.st.muted.Render(plural(len(r.comments), "comment")+" · "+k.enter+" sends them to "+reviewClip(reviewVisible(r.spec.name), 40)+" · "+k.add+" comment · "+next+" "+prev+" files"+list)
 }

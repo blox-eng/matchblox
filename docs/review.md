@@ -13,12 +13,17 @@ agent pushes.
 opens for a session on this machine only. The diff is against the branch
 the match started from.
 
-On the left, the files by folder. Each file shows `+n −n`, a bar of what
-it adds and takes away, and a mark: `○` not read yet, `✓` read, `✎` has a
-comment. The commits follow the files.
+The review shows one file at a time. Its head names the match, the
+branch the diff is against, and the files with their `+n −n`; above the
+diff, the file's name, its `+n −n` and its place, such as `2/9`.
 
-On the right, the diff. Two line numbers, added rows and removed rows in
-their own colours, the changed words marked inside a row. A long run of
+A large diff opens on the file list instead, and reads each file when it
+opens. Each file shows `+n −n`, a bar of what it adds and takes away, and
+a mark: `○` not read yet, `✓` read, `✎` has a comment. The commits follow
+the files. `⏎` opens the chosen file; `f` goes back to the list.
+
+The diff has two line numbers, added rows and removed rows in their own
+colours, the changed words marked inside a row. A long run of
 unchanged lines folds to `⋯ 23 unchanged lines`. Text from the diff
 shows as text: an escape sequence in a file never moves your terminal.
 

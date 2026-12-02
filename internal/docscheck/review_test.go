@@ -21,7 +21,7 @@ func TestDocsNameReviewKeys(t *testing.T) {
 			inReview[r.Text] = true
 		}
 	}
-	for _, k := range []string{"D", "c", "⏎", "y", "s", "v", "n", "p"} {
+	for _, k := range []string{"D", "c", "⏎", "y", "s", "v", "n", "p", "f"} {
 		if !inReview[k] {
 			t.Errorf("docs/keys.md: no Key table under a review heading names %q", k)
 		}

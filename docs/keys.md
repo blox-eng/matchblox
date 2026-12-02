@@ -138,6 +138,7 @@ see [Review before the push](review.md). These keys act in the review.
 | `s` | Shows old and new side by side, from 160 columns. `s` again shows one column. |
 | `c` | Opens a comment on the chosen line. |
 | `⏎` | In a comment, adds it. A comment left empty takes the line's comment away. With no comment open, sends every comment to the agent's pane as one message. In the file list, opens the chosen file. |
+| `f` | In a large diff, goes from a file back to the file list. |
 | `y` | Says the head is ok to push. The agent's pane gets `review ok · push 3f9a2c1`. With comments not sent, asks `discard 2 comments and push? type yes` first. |
 | `Esc` | Closes a comment, then leaves the review. |
 
