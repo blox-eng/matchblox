@@ -119,6 +119,19 @@ func (c *Ctl) Run(ctx context.Context, args ...string) (string, error) {
 	return texts[0], nil
 }
 
+// Type types data into pane as one send-keys of hex bytes, on the line
+// that first takes the pane out of copy mode or any other mode, which
+// would take the keys. copy-mode -q, unlike an if-shell, answers with one
+// reply whether or not the pane is in a mode.
+func (c *Ctl) Type(ctx context.Context, pane string, data []byte) error {
+	keys := []string{"send-keys", "-H", "-t", pane}
+	for _, b := range data {
+		keys = append(keys, fmt.Sprintf("%02x", b))
+	}
+	_, err := c.do(ctx, false, [][]string{{"copy-mode", "-q", "-t", pane}, keys})
+	return err
+}
+
 // runCut runs cmds as one command line, so tmux reads no pane output between
 // them, and gives one reply per command. It drops the output read before the
 // replies' end: what a capture holds never comes on Output too.

@@ -249,21 +249,18 @@ func (s *Service) paneInput(cl *client, body json.RawMessage) error {
 // always lands after an earlier one. It types each queued input into the
 // stream's pane, fixed at open, as one send-keys of hex bytes: no byte can
 // end or change the command, and tmux takes the input whole, between any
-// other client's. It sizes the window to the latest size only. A command
+// other client's. The pane leaves any mode first: the phone shows its live
+// screen, so the keys are the program's. It sizes the window to the latest size only. A command
 // past keysWait ends the stream.
 func (s *Service) work(streamCtx context.Context, st *paneStream) {
 	for {
-		var args []string
+		var keys []byte
 		select {
 		case <-st.done:
 			return
-		case data := <-st.keys:
-			if len(data) == 0 {
+		case keys = <-st.keys:
+			if len(keys) == 0 {
 				continue
-			}
-			args = []string{"send-keys", "-H", "-t", st.pane}
-			for _, b := range data {
-				args = append(args, fmt.Sprintf("%02x", b))
 			}
 		case <-st.sized:
 		}
@@ -274,8 +271,8 @@ func (s *Service) work(streamCtx context.Context, st *paneStream) {
 		}
 		ctx, cancel := context.WithTimeout(streamCtx, keysWait)
 		var err error
-		if args != nil {
-			_, err = st.ctl.Run(ctx, args...)
+		if keys != nil {
+			err = st.ctl.Type(ctx, st.pane, keys)
 		} else {
 			st.sizeMu.Lock()
 			cols, rows := st.cols, st.rows

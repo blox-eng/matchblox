@@ -356,6 +356,25 @@ func TestInputSendsControlBytes(t *testing.T) {
 	until(t, "the sleep ended by C-c", func() bool { return strings.Contains(tmux("capture-pane", "-p", "-t", a), "STOPPED-BY-C-C") })
 }
 
+// TestPhoneKeysLeaveCopyMode: the desk left the pane in copy mode; the
+// phone shows the live screen, so its keys reach the program, not the mode.
+func TestPhoneKeysLeaveCopyMode(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	tmux("copy-mode", "-t", a)
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	repliesOf(c)
+
+	_ = c.Send(proto.KindInput, "i1", proto.PaneInput{Stream: stream, Data: []byte("x\r")})
+	until(t, "x in the pane", func() bool { return strings.Contains(tmux("capture-pane", "-p", "-t", a), "x") })
+	if got := tmux("display-message", "-p", "-t", a, "#{pane_in_mode}"); got != "0" {
+		t.Errorf("pane_in_mode %s after the phone's keys, want 0", got)
+	}
+}
+
 // fullInput is n bytes of fill with a UTF-8 character across byte 512 and an
 // escape sequence right after it.
 func fullInput(fill byte, n int) []byte {
