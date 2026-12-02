@@ -203,7 +203,7 @@ func TestPhoneChainIsNamedByItsFirstMember(t *testing.T) {
 	}
 }
 
-var update = flag.Bool("update", false, "write testdata/phone/demo.json from the hand-built docs")
+var update = flag.Bool("update", false, "write the vectors in testdata/phone from the hand-built values")
 
 const phoneVector = "../../testdata/phone/demo.json"
 

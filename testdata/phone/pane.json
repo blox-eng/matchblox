@@ -1,0 +1,104 @@
+[
+  {
+    "kind": "open",
+    "json": {
+      "id": "a1b2c3d4e5f6",
+      "cols": 40,
+      "rows": 20,
+      "resume": {
+        "stream": "s1",
+        "seq": 7
+      }
+    }
+  },
+  {
+    "kind": "opened",
+    "json": {
+      "stream": "s1",
+      "err": "",
+      "code": "",
+      "resumed": true,
+      "snapshot": {
+        "seq": 7,
+        "cols": 40,
+        "rows": 20,
+        "cursor_x": 2,
+        "cursor_y": 19,
+        "alt": true,
+        "cursor_on": true,
+        "keypad_cursor": true,
+        "keypad": true,
+        "scroll_upper": 3,
+        "scroll_lower": 9,
+        "text": "\u001b[1mready\u001b[0m\r\n\u003e "
+      }
+    }
+  },
+  {
+    "kind": "opened",
+    "json": {
+      "stream": "",
+      "err": "the session ended",
+      "code": "gone",
+      "resumed": false
+    }
+  },
+  {
+    "kind": "output",
+    "json": {
+      "stream": "s1",
+      "seq": 8,
+      "data": "G1tLb2sNCgD/"
+    }
+  },
+  {
+    "kind": "output",
+    "json": {
+      "stream": "s1",
+      "seq": 9,
+      "data": null,
+      "reset": {
+        "seq": 7,
+        "cols": 40,
+        "rows": 20,
+        "cursor_x": 2,
+        "cursor_y": 19,
+        "alt": true,
+        "cursor_on": true,
+        "keypad_cursor": true,
+        "keypad": true,
+        "scroll_upper": 3,
+        "scroll_lower": 9,
+        "text": "\u001b[1mready\u001b[0m\r\n\u003e "
+      }
+    }
+  },
+  {
+    "kind": "input",
+    "json": {
+      "stream": "s1",
+      "data": "eWVzDQ=="
+    }
+  },
+  {
+    "kind": "size",
+    "json": {
+      "stream": "s1",
+      "cols": 60,
+      "rows": 30
+    }
+  },
+  {
+    "kind": "close",
+    "json": {
+      "stream": "s1"
+    }
+  },
+  {
+    "kind": "ended",
+    "json": {
+      "stream": "s1",
+      "why": "gone"
+    }
+  }
+]
