@@ -163,16 +163,26 @@ func TestAParkedSessionThatLosesItsIDStaysParked(t *testing.T) {
 	}
 }
 
-// TestParkSaysWhyACodexSessionHasNoID: a Codex session that is not
-// measured may get no id from more turns (two Codex in its directory, a
-// /new, a `codex exec` row), so z must not promise one "after its first
-// turn".
-func TestParkSaysWhyACodexSessionHasNoID(t *testing.T) {
+// TestParkACodexSessionWithNoIDParksThePane: a Codex session that is not
+// measured has no rollout id (two Codex in its directory, a /new). z parks
+// that pane anyway. A later sample that sees an id moves the hold onto it.
+func TestParkACodexSessionWithNoIDParksThePane(t *testing.T) {
 	cx := flint()
 	cx.Agent, cx.SessionID, cx.Context = "codex", "", "unmeasured"
-	s, _ := holdsTest(t, cx)
-	res := s.act(t.Context(), proto.Act{Console: true, RecID: "park:%3"})
-	if want := "flint has no session id: matchblox cannot tell which Codex rollout is its own"; res.Err != want {
-		t.Fatalf("err %q, want %q", res.Err, want)
+	s, ran := holdsTest(t, cx)
+	if res := s.act(t.Context(), proto.Act{Console: true, RecID: "park:%3"}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if h := s.State().Holds; len(h) != 1 || h[0].Pane != "%3" || h[0].By != holds.ByYou || !h[0].Rebind || h[0].SessionID != parkPendingID("%3") {
+		t.Fatalf("holds %+v", h)
+	}
+	res := s.act(t.Context(), proto.Act{RecID: "message:%3", Which: "secondary", Confirm: "y", Text: "go", FromPlaced: true})
+	if res.Err != "flint is parked: z lets it go" || len(*ran) != 0 {
+		t.Fatalf("err %q, ran %q", res.Err, *ran)
+	}
+	cx.SessionID = "s1"
+	s.publish(sample.Snapshot{At: time.Now(), Sessions: []sample.Session{cx}}, func(state.Doc) {})
+	if h := s.State().Holds; len(h) != 1 || h[0].SessionID != "s1" || h[0].Rebind {
+		t.Fatalf("after the id %+v", h)
 	}
 }

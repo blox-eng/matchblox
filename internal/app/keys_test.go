@@ -54,6 +54,7 @@ func layersOf(k keymaps) (main kmLayer, modal []kmLayer) {
 		{"ask", k.ask.bindings(), fieldNames(k.ask), fieldBinds(k.ask)},
 		{"board", k.board.bindings(), fieldNames(k.board), fieldBinds(k.board)},
 		{"side", k.side.bindings(), fieldNames(k.side), fieldBinds(k.side)},
+		{"review", k.review.bindings(), fieldNames(k.review), fieldBinds(k.review)},
 	}
 	return main, modal
 }

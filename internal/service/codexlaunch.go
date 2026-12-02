@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -15,6 +17,11 @@ import (
 // tomlString encodes an argv config value, never a shell fragment. JSON string
 // escapes are valid TOML basic-string escapes. Go emits non-ASCII as UTF-8.
 func tomlString(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// codexMCPName is a server name that can travel in a -c dotted key. Codex
+// splits that key on every dot, so a name with a dot, a space or an equals
+// never goes on argv.
+var codexMCPName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
 
 // canonicalLaunchDir also resolves an as-yet uncreated worktree's parent.
 func canonicalLaunchDir(dir string) (string, error) {
@@ -44,6 +51,9 @@ func canonicalLaunchDir(dir string) (string, error) {
 // codexLaunchConfig adds project trust (unless trust is false: a folder just
 // cloned) and workspace-write network access for this invocation. It never changes sandbox mode, command approvals, hook trust
 // or persisted configuration. Explicit untrusted choices stop the launch.
+// HTTP MCP servers are disabled for the invocation: Codex 0.172's TUI
+// drops the first prompt while one connects, and the pane sits idle.
+// Stdio servers stay.
 func (s *Service) codexLaunchConfig(dir string, trust bool, acct *onAccount, bootstrap string) ([]string, error) {
 	real, err := canonicalLaunchDir(dir)
 	if err != nil {
@@ -61,6 +71,7 @@ func (s *Service) codexLaunchConfig(dir string, trust bool, acct *onAccount, boo
 	slices.Reverse(local)
 	files = append(files, local...)
 	developer := ""
+	mcp := map[string]struct{}{}
 	for _, path := range files {
 		cfg, err := readCodexLaunchConfig(path)
 		if err != nil {
@@ -68,6 +79,18 @@ func (s *Service) codexLaunchConfig(dir string, trust bool, acct *onAccount, boo
 		}
 		if cfg == nil {
 			continue
+		}
+		if servers, ok := cfg["mcp_servers"].(map[string]any); ok {
+			for name, v := range servers {
+				if !codexMCPName.MatchString(name) {
+					continue
+				}
+				spec, _ := v.(map[string]any)
+				url, _ := spec["url"].(string)
+				if url != "" {
+					mcp[name] = struct{}{}
+				}
+			}
 		}
 		if projects, ok := cfg["projects"].(map[string]any); ok {
 			for project, v := range projects {
@@ -120,6 +143,9 @@ func (s *Service) codexLaunchConfig(dir string, trust bool, acct *onAccount, boo
 	opts := []string{"-c", "sandbox_workspace_write.network_access=true", "-c", "developer_instructions=" + tomlString(bootstrap)}
 	if trust {
 		opts = append([]string{"-c", "projects={" + tomlString(real) + "={trust_level=\"trusted\"}}"}, opts...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(mcp)) {
+		opts = append(opts, "-c", "mcp_servers."+name+".enabled=false")
 	}
 	return opts, nil
 }

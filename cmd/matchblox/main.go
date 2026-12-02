@@ -146,6 +146,8 @@ func run(args []string) error {
 		switch args[0] {
 		case "gate":
 			return gateMain(args[1:])
+		case "prepush":
+			os.Exit(prepush(args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 		case "authorize":
 			return authorize(args[1:])
 		case "pair":
@@ -354,9 +356,13 @@ func run(args []string) error {
 	switch cmd {
 	case "serve":
 		if *stdio {
-			return serveStdio(path, os.Stdin, os.Stdout, *o.phone)
+			return serveStdio(path, os.Stdin, os.Stdout, *o.phone, *o.device)
 		}
-		return serve(path, exeAt, func() *service.Service { return newService(cfg, *root) })
+		return serve(path, exeAt, func() *service.Service {
+			s := newService(cfg, *root)
+			s.ConfigPath = *cfgPath
+			return s
+		})
 	case "status":
 		return status(os.Stdout, path, cfg, *root, *text)
 	}
@@ -390,6 +396,7 @@ type flags struct {
 	interval              *time.Duration
 	text, stdio, noMotion *bool
 	phone                 *bool
+	device                *string
 	json                  *bool
 	pick, lines           *int
 	why                   *string
@@ -470,6 +477,7 @@ func newFlags() (*flag.FlagSet, flags) {
 		text:       fl.Bool("text", false, "status: print a summary instead of JSON"),
 		stdio:      fl.Bool("stdio", false, "serve: speak on stdin and stdout, joined to the local service"),
 		phone:      fl.Bool("phone", false, "serve --stdio: the client is a phone, whatever its hello says (a phone key's gate sets it)"),
+		device:     fl.String("device", "", "serve --stdio --phone: the paired id of the phone's key line (a phone key's gate sets it)"),
 		json:       fl.Bool("json", false, "sessions, ships, usage, agents, peek, recover, chain: print JSON instead of text"),
 		pick:       fl.Int("pick", 0, "send: answer the question the session asks with this option (from 1)"),
 		lines:      fl.Int("lines", 20, "peek: the last lines of what the session said (0: all)"),
@@ -966,6 +974,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.LimitsLog = &limits.Store{Path: filepath.Join(filepath.Dir(s.StatePath), "limits.jsonl")}
 	s.ChainsPath = filepath.Join(filepath.Dir(s.StatePath), "chains.json")
 	s.PeerLog = filepath.Join(filepath.Dir(s.StatePath), "peers.jsonl")
+	s.LearnRun = service.RunHeadless
 	openStores(s, filepath.Dir(s.StatePath), os.Stderr)
 	s.Ships = shipsSource(cfg, filepath.Dir(s.StatePath))
 	if home, err := os.UserHomeDir(); err == nil {
@@ -1140,14 +1149,14 @@ func serveOn(path string, exeAt os.FileInfo, mk func() *service.Service, unit bo
 
 // serveStdio joins stdin and stdout to the local service, starting it if
 // needed. Remote mode runs it over SSH; a phone key's gate runs it with
-// phone set.
-func serveStdio(path string, in io.Reader, out io.Writer, phone bool) error {
+// phone set, and device the id of the phone's key line.
+func serveStdio(path string, in io.Reader, out io.Writer, phone bool, device string) error {
 	c, err := ensureService(path)
 	if err != nil {
 		return err
 	}
 	if phone {
-		return phoneRelay(transport.Stdio(in, out), c)
+		return phoneRelay(transport.Stdio(in, out), c, device)
 	}
 	transport.Pipe(transport.Stdio(in, out), c)
 	return nil
@@ -1155,10 +1164,10 @@ func serveStdio(path string, in io.Reader, out io.Writer, phone bool) error {
 
 // phoneRelay joins a phone to the service as a phone, whatever the phone
 // says it is: its first envelope must be a hello, which reaches the service
-// with the client phone. The service's own hello goes to the phone at once,
+// with the client phone and the Device of its key line, never its own. The service's own hello goes to the phone at once,
 // since the phone waits for it before it says hello. It ends, and closes
 // both, when either side ends.
-func phoneRelay(phone, service transport.Conn) error {
+func phoneRelay(phone, service transport.Conn, device string) error {
 	var once sync.Once
 	stop := func() { once.Do(func() { _ = phone.Close(); _ = service.Close() }) }
 	defer stop()
@@ -1179,7 +1188,7 @@ func phoneRelay(phone, service transport.Conn) error {
 	if err := json.Unmarshal(env.Body, &h); err != nil {
 		return fmt.Errorf("the phone's hello: %w", err)
 	}
-	h.Client = proto.ClientPhone
+	h.Client, h.Device = proto.ClientPhone, device
 	if err := service.Send(proto.KindHello, env.ID, h); err != nil {
 		return err
 	}

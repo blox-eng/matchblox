@@ -47,7 +47,8 @@ Orca’s chrome.
 1. Electron, embedded Chromium, WebGL terminal, browser, design mode,
    emulator, plugin marketplace.
 2. Slack / Linear / GitHub “bots” as a product surface.
-3. Diff review, prompt editor, or owning the agent’s own TUI chrome.
+3. A diff-review IDE (editing, staging, review threads), a prompt editor, or
+   owning the agent's own TUI chrome. A local review that goes to the agent is in.
 4. Star-count campaigns, commit theater, or download-vanity metrics.
 5. Matching Orca feature-for-feature.
 

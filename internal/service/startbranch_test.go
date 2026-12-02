@@ -82,7 +82,7 @@ func TestStartInANewWorktreeRecordsNoStartBranch(t *testing.T) {
 
 func TestStartBranchGoesWithItsSession(t *testing.T) {
 	s, _ := lifeTest(t)
-	s.recordStartBranch("fresh", "dev-x")
+	s.recordStartBranch(t.Context(), "fresh", "", "dev-x")
 	s.publish(lifeSnap(false), func(state.Doc) {}) // fresh is not in the sample yet
 	if got := s.State().StartBranch["fresh"]; got != "dev-x" {
 		t.Fatalf("a start the sampler has not seen was forgotten: %v", s.State().StartBranch)
