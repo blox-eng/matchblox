@@ -133,6 +133,37 @@ final class DemoActs {
     var sent: [PhoneAct] = []
 }
 
+#if DEBUG
+/// The UI tests' `ui-test-log`, with `-uiTestCoverLog` or `-uiTestScanContainer`: `cover` each
+/// time the session's privacy cover shows, `sent` for each key a session sends, `selected` when
+/// its text is selected, and `clean` or `found` for each scan of the data container.
+@MainActor
+@Observable
+final class UITestLog {
+    static let shared = UITestLog()
+    static let shows = ["-uiTestCoverLog", "-uiTestScanContainer"].contains { ProcessInfo.processInfo.arguments.contains($0) }
+    private(set) var words: [String] = []
+
+    func add(_ word: String) {
+        guard Self.shows else { return }
+        words.append(word)
+    }
+
+    /// With `-uiTestScanContainer`: does any file of the app's data container (Documents,
+    /// Library, tmp; not the bundle) hold the demo pane's marker?
+    func scanContainer() {
+        guard ProcessInfo.processInfo.arguments.contains("-uiTestScanContainer") else { return }
+        let marker = Data("PANE-MARKER-7f3a".utf8)
+        let files = FileManager.default.enumerator(at: URL(fileURLWithPath: NSHomeDirectory()), includingPropertiesForKeys: nil)
+        var found = false
+        while !found, let file = files?.nextObject() as? URL {
+            found = (try? Data(contentsOf: file, options: .mappedIfSafe))?.range(of: marker) != nil
+        }
+        add(found ? "found" : "clean")
+    }
+}
+#endif
+
 private extension PhoneState {
     /// The same state with every time moved by one shift, so its `at` is `now`.
     func moved(to now: Date) -> PhoneState {

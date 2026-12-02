@@ -21,7 +21,6 @@ extension SSHSession: ConsoleSource {}
 /// A failed connect goes to `onFailure`; the router shows the screen that fixes it.
 struct ConsoleView: View {
     let host: Host
-    let jump: SessionJump?
     let onHosts: (() -> Void)?
     /// `‹` back to Needs you, for a session opened from it.
     let onNeedsYou: (() -> Void)?
@@ -33,14 +32,12 @@ struct ConsoleView: View {
     init(
         host: Host,
         open: Int? = nil,
-        jump: SessionJump? = nil,
         onFailure: @escaping (ConnectFailure) -> Void,
         onHosts: (() -> Void)?,
         onNeedsYou: (() -> Void)? = nil,
         onScanAgain: @escaping () -> Void
     ) {
         self.host = host
-        self.jump = jump
         self.onHosts = onHosts
         self.onNeedsYou = onNeedsYou
         self.onScanAgain = onScanAgain
@@ -74,9 +71,6 @@ struct ConsoleView: View {
         }
         .onAppear { connection.start() }
         .onDisappear { connection.stop() }
-        .onChange(of: jump) { _, jump in
-            if let jump { connection.jump(to: jump.session) }
-        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background: connection.paused()
@@ -293,7 +287,7 @@ private struct TerminalRepresentable: UIViewRepresentable {
 
 /// A tapped link asks first: `Open in Safari` (http and https only), `Copy link`, `Cancel`.
 @MainActor
-private enum LinkSheet {
+enum LinkSheet {
     static func present(_ link: String, from view: UIView, at spot: CGRect) {
         guard var top = view.window?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
@@ -632,23 +626,8 @@ private final class Belts {
 
     /// The Mine editor, as a sheet over the console.
     private func editMine() {
-        guard editor?.presentingViewController == nil, var top = terminal?.window?.rootViewController else { return }
-        while let next = top.presentedViewController { top = next }
-        let editor = UIHostingController(rootView: BeltEditor(
-            catalog: BeltView.catalog,
-            dismiss: { [weak top] in top?.dismiss(animated: true) },
-            closed: { [weak self] done in self?.mineEdited(show: done) }
-        ))
-        editor.view.backgroundColor = BeltLook.sheet
-        if let sheet = editor.sheetPresentationController {
-            let part = UISheetPresentationController.Detent.Identifier("mine")
-            sheet.detents = [.custom(identifier: part) { $0.maximumDetentValue * 0.7 }, .large()]
-            // The console stays bright under the sheet at its first detent, as the mockup shows.
-            sheet.largestUndimmedDetentIdentifier = part
-            sheet.preferredCornerRadius = 16
-        }
-        self.editor = editor
-        top.present(editor, animated: true)
+        guard editor?.presentingViewController == nil, let terminal else { return }
+        editor = BeltEditor.present(over: terminal) { [weak self] done in self?.mineEdited(show: done) }
     }
 
     private func mineEdited(show: Bool) {
@@ -784,15 +763,6 @@ final class ConsoleConnection {
             wasLive = false
         }
         away = false
-        start()
-    }
-
-    /// A tap on the island for a session of this host: the console connects again on it, with
-    /// its screen and its unlock. Away from the screen, `resumed()` connects on it.
-    func jump(to session: Int) {
-        openSession = session
-        guard !away else { return }
-        cancel()
         start()
     }
 

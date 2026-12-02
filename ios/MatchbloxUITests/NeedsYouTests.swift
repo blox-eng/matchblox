@@ -238,7 +238,7 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(head.value as? String, "ios-native-list")
         head.press(forDuration: 1.0)
-        XCTAssertTrue(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 30), app.debugDescription)
     }
 
     /// `‹` in a session opened from a card's sheet comes back to Needs you, still connected.
@@ -247,7 +247,7 @@ final class NeedsYouTests: XCTestCase {
         let app = launched()
         openSheet(app, "rate-limits")
         app.buttons["Open session"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 30), app.debugDescription)
         let back = app.buttons["back-needs-you"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(back.label, "Back to Needs you")

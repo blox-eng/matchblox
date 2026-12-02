@@ -40,7 +40,7 @@ final class DemoConsoleTests: XCTestCase {
     @MainActor
     func testTryADemoOpensTheConsole() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetHosts"]
+        app.launchArguments = ["-resetHosts", "-rawConsole"]
         app.launch()
 
         let tryADemo = app.buttons["Try the demo"]
@@ -58,7 +58,7 @@ final class DemoConsoleTests: XCTestCase {
 
         // The demo is saved: a new launch opens it straight away.
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = ["-rawConsole"]
         app.launch()
         toTheConsole(app)
         expectTheConsole(in: app)
@@ -491,7 +491,7 @@ final class DemoConsoleTests: XCTestCase {
         let app = XCUIApplication()
         // The invite waits 20 s, not 2, after the turn ends: this runner reads the screen about
         // once a second, and the closing text must be seen before the invite covers it.
-        app.launchArguments = ["-openDemoHost", "-demoSlowInvite"] + extra
+        app.launchArguments = ["-openDemoHost", "-demoSlowInvite", "-rawConsole"] + extra
         app.launch()
         toTheConsole(app)
         return app

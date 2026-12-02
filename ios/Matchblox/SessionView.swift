@@ -1,0 +1,313 @@
+import MatchbloxKit
+import SwiftTerm
+import SwiftUI
+import UIKit
+
+/// A session on the navigation path, known by its computer and phone id only: the name the
+/// feed gives later must not pop and push the screen again.
+struct SessionPath: Hashable {
+    let place: SessionPlace
+
+    static func == (a: SessionPath, b: SessionPath) -> Bool {
+        a.place.target.host.fingerprint == b.place.target.host.fingerprint && a.place.target.id == b.place.target.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(place.target.host.fingerprint)
+        hasher.combine(place.target.id)
+    }
+}
+
+/// One open session's stream: what its computer's link says, drawn on the terminal in order,
+/// and the keys typed on it, to its own stream only. It keeps nothing on disk.
+@MainActor
+@Observable
+final class SessionStream {
+    let path: SessionPath
+    /// The router's count of opens: a second tap on the same session opens a new stream.
+    let opens: Int
+    let computer: String
+    /// The screen follows the pane's phase, not each byte it draws.
+    private(set) var phase: PaneScreen.Phase
+    @ObservationIgnored private var screen: PaneScreen
+    @ObservationIgnored private let core: HostLinkCore?
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var closed = false
+    @ObservationIgnored private let keys: AsyncStream<PaneInput>.Continuation
+    @ObservationIgnored private weak var terminal: AgentTerminalView?
+    /// The session ended on its computer: the line says so.
+    @ObservationIgnored var onEnded: (String) -> Void = { _ in }
+
+    init(place: SessionPlace, opens: Int, link: (core: HostLinkCore, computer: String)?) {
+        let computer = link?.computer ?? place.target.host.label
+        var screen = PaneScreen(name: place.target.name, host: computer)
+        if link == nil { _ = screen.apply(.refused(code: "")) }
+        path = SessionPath(place: place)
+        self.opens = opens
+        core = link?.core
+        self.computer = computer
+        self.screen = screen
+        phase = screen.phase
+        let (typed, keys) = AsyncStream<PaneInput>.makeStream()
+        self.keys = keys
+        if let core = link?.core {
+            Task { for await input in typed { await core.input(input) } }
+        }
+    }
+
+    /// A new terminal draws what the screen shows already.
+    func attach(_ terminal: AgentTerminalView) {
+        self.terminal = terminal
+        if !screen.lastFeed.isEmpty { terminal.feed(byteArray: screen.lastFeed[...]) }
+    }
+
+    /// The terminal has its size: the pane opens at it, once.
+    func open(cols: Int, rows: Int) {
+        guard reading == nil, !closed, let core = core else { return }
+        let id = path.place.target.id
+        reading = Task {
+            for await event in await core.openPane(id: id, cols: cols, rows: rows) {
+                apply(event)
+            }
+        }
+    }
+
+    func send(_ bytes: [UInt8]) {
+        guard let input = screen.input(bytes) else { return }
+        #if DEBUG
+        UITestLog.shared.add("sent")
+        #endif
+        keys.yield(input)
+    }
+
+    /// Ends the stream, which closes the session on its computer. No key goes after it.
+    func close() {
+        closed = true
+        reading?.cancel()
+        reading = nil
+        keys.finish()
+        screen.close()
+    }
+
+    private func apply(_ event: PaneEvent) {
+        if let bytes = screen.apply(event) { terminal?.feed(byteArray: bytes[...]) }
+        guard screen.phase != phase else { return }
+        phase = screen.phase
+        if case .ended(let line) = phase { onEnded(line) }
+    }
+}
+
+/// The native session screen: a top bar with `‹`, the session's name and computer; the agent's
+/// pane, streamed; the belt under it. Away from the screen a cover hides the pane, so the app
+/// switcher's snapshot holds none of it.
+struct SessionView: View {
+    let stream: SessionStream
+    /// The feed's name for the session: empty until the feed names it.
+    let name: String
+    let onBack: () -> Void
+    let onBox: () -> Void
+
+    @Environment(\.scenePhase) private var scenePhase
+    /// An open that takes a moment says what it opens; a quick one draws with no line at all.
+    @State private var saysOpening = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            ZStack(alignment: .top) {
+                SessionPane(stream: stream, onBox: onBox)
+                if saysOpening, stream.phase == .opening {
+                    Text(name.isEmpty ? "Opening a session on \(stream.computer)…" : "Opening \(name) on \(stream.computer)…")
+                        .foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+            }
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .overlay {
+            if scenePhase != .active {
+                Theme.bg
+                    .ignoresSafeArea()
+                    .accessibilityElement()
+                    .accessibilityIdentifier("privacy-cover")
+                    #if DEBUG
+                    .onAppear { UITestLog.shared.add("cover") }
+                    #endif
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(400))
+            saysOpening = true
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            Button(action: onBack) {
+                Text("‹")
+                    .font(.title2)
+                    .foregroundStyle(Theme.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Back to Needs you")
+            .accessibilityIdentifier("back-needs-you")
+            if !name.isEmpty {
+                Text(name)
+                    .foregroundStyle(Theme.fg)
+            }
+            Text(stream.computer)
+                .foregroundStyle(Theme.muted)
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 4)
+        .background(Theme.bg)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
+    }
+}
+
+private struct SessionPane: UIViewRepresentable {
+    let stream: SessionStream
+    let onBox: () -> Void
+
+    func makeUIView(context: Context) -> SessionPaneView {
+        SessionPaneView(stream: stream, onBox: onBox)
+    }
+
+    func updateUIView(_ view: SessionPaneView, context: Context) {}
+}
+
+/// The terminal over the belt. A typed key, a belt key and a tap on the match head reach the
+/// pane through the stream; the terminal sends no mouse.
+private final class SessionPaneView: UIStackView {
+    private let terminal: AgentTerminalView
+    private let belt: BeltView
+    private let stream: SessionStream
+    nonisolated(unsafe) private var ctrlObserver: NSObjectProtocol?
+
+    /// SwiftTerm disarms ctrl after the next typed key and posts this; its name is not public.
+    private static let ctrlReset = Notification.Name("SwiftTerm.TerminalView.controlModifierReset")
+
+    init(stream: SessionStream, onBox: @escaping () -> Void) {
+        let terminal = AgentTerminalView(textSize: TextSize.load(from: .standard))
+        let belt = BeltView()
+        self.terminal = terminal
+        self.belt = belt
+        self.stream = stream
+        super.init(frame: .zero)
+        axis = .vertical
+        let bg = UIColor(Theme.bg)
+        backgroundColor = bg
+        terminal.backgroundColor = bg
+        terminal.nativeBackgroundColor = bg
+        terminal.nativeForegroundColor = UIColor(Theme.fg)
+        terminal.caretColor = UIColor(Theme.accent)
+        terminal.keyboardAppearance = .dark
+        terminal.autocorrectionType = .no
+        terminal.spellCheckingType = .no
+        terminal.smartQuotesType = .no
+        terminal.smartDashesType = .no
+        terminal.smartInsertDeleteType = .no
+        terminal.autocapitalizationType = .none
+        terminal.inlinePredictionType = .no
+        terminal.contentInsetAdjustmentBehavior = .never
+        terminal.allowMouseReporting = false
+        terminal.terminalDelegate = self
+        terminal.onFocus = { [weak belt] focused in belt?.keyboardUp = focused }
+        terminal.onTyped = { [weak belt] in belt?.stopHead() }
+        terminal.onLink = { [weak terminal] link, spot in
+            if let terminal { LinkSheet.present(link, from: terminal, at: spot) }
+        }
+
+        belt.isDemo = stream.path.place.target.host.isDemo
+        belt.commandsLive = true
+        belt.onSend = { [weak terminal] bytes in terminal?.send(bytes) }
+        belt.onHead = { [weak terminal] lines in terminal?.head(lines: lines) ?? .nothing }
+        belt.onHeadPage = { [weak terminal] older in terminal?.headPage(older: older) ?? .nothing }
+        belt.onCtrl = { [weak terminal, weak belt] in
+            guard let terminal else { return }
+            terminal.controlModifier.toggle()
+            belt?.ctrlArmed = terminal.controlModifier
+        }
+        belt.onKeyboard = { [weak terminal] in
+            guard let terminal else { return }
+            _ = terminal.isFirstResponder ? terminal.resignFirstResponder() : terminal.becomeFirstResponder()
+        }
+        belt.onEditMine = { [weak belt] in
+            guard let belt else { return }
+            _ = BeltEditor.present(over: belt) { [weak belt] done in belt?.mineEdited(show: done) }
+        }
+        belt.onBox = onBox
+        ctrlObserver = NotificationCenter.default.addObserver(forName: Self.ctrlReset, object: terminal, queue: .main) {
+            [weak belt] _ in MainActor.assumeIsolated { belt?.ctrlArmed = false }
+        }
+
+        addArrangedSubview(terminal)
+        addArrangedSubview(belt)
+        stream.attach(terminal)
+        #if DEBUG
+        terminal.accessibilityIdentifier = "session-terminal"
+        terminal.onSelectedLink = { [weak terminal] _ in
+            if terminal?.selection.active == true { UITestLog.shared.add("selected") }
+        }
+        #endif
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        if let ctrlObserver { NotificationCenter.default.removeObserver(ctrlObserver) }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard terminal.bounds.width > 0, terminal.bounds.height > 0 else { return }
+        terminal.layoutIfNeeded()
+        let size = terminal.getTerminal()
+        stream.open(cols: size.cols, rows: size.rows)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { SwipeBack.shared.adopt(from: self) }
+    }
+}
+
+extension SessionPaneView: @preconcurrency TerminalViewDelegate {
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        stream.send(Array(data))
+    }
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
+
+    func scrolled(source: TerminalView, position: Double) {
+        terminal.scrollChanged()
+    }
+
+    func setTerminalTitle(source: TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+/// The session screen hides the stack's bar for its own top bar, and a hidden bar turns UIKit's
+/// swipe back off. This turns it on again while a screen is pushed; on the stack's root it never
+/// begins. It lives as long as the app: a gesture's delegate is weak.
+@MainActor
+private final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
+    static let shared = SwipeBack()
+    private weak var stack: UINavigationController?
+
+    func adopt(from view: UIView) {
+        var responder = view.next
+        while let current = responder, !(current is UIViewController) { responder = current.next }
+        guard let stack = (responder as? UIViewController)?.navigationController else { return }
+        self.stack = stack
+        stack.interactivePopGestureRecognizer?.delegate = self
+    }
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        (stack?.viewControllers.count ?? 0) > 1
+    }
+}

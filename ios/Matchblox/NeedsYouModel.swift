@@ -203,6 +203,21 @@ final class NeedsYouModel {
         link(of: session)?.host
     }
 
+    /// The sessions the feeds of `host` list now: the demo's two computers share one host.
+    func sessions(of host: Host) -> [PhoneSession] {
+        links.filter { $0.host.fingerprint == host.fingerprint }.compactMap(\.state).flatMap(\.sessions)
+    }
+
+    /// The link a session opens on, and the name of its computer: the computer whose feed lists
+    /// it, else the host's first. Nil before the host has a feed.
+    func link(for target: SessionTarget) -> (core: HostLinkCore, computer: String)? {
+        let ofHost = links.filter { $0.host.fingerprint == target.host.fingerprint }
+        let listing = ofHost.first { $0.state?.sessions.contains { $0.id == target.id } == true }
+        guard let link = listing ?? ofHost.first,
+              let core = hostLinks.core(target.host, computer: link.label) else { return nil }
+        return (core, link.label)
+    }
+
     /// Hides the cards for 15 minutes; nothing reaches the host.
     func snooze(_ cards: [Card]) {
         now = Date()
