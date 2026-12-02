@@ -40,12 +40,35 @@ private actor FakeLink: LinkTransport {
         host?.yield(Data((line + "\n").utf8))
     }
 
+    /// The next open fails so.
+    func fail(_ failure: ConnectFailure) {
+        failures.append(failure)
+    }
+
 }
 
 /// The lines of one kind the link wrote, as JSON objects.
 private func sent(_ kind: String, on link: FakeLink) async -> [[String: Any]] {
     await link.written.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         .filter { $0["kind"] as? String == kind }
+}
+
+/// The link's clock, which a test moves past a wait at once.
+private final class LinkClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var shift = Duration.zero
+
+    func advance(_ by: Duration) {
+        lock.lock()
+        shift += by
+        lock.unlock()
+    }
+
+    var now: ContinuousClock.Instant {
+        lock.lock()
+        defer { lock.unlock() }
+        return ContinuousClock.now + shift
+    }
 }
 
 private final class Seen: @unchecked Sendable {
@@ -250,6 +273,109 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(resume["stream"] as? String, "s-a")
         XCTAssertEqual(resume["seq"] as? Int, 6)
         withExtendedLifetime(pane) {}
+    }
+
+    /// A link live on session `s-a`, the session's screen drawn by its events as the app draws it.
+    private func liveSession(_ link: FakeLink, clock: LinkClock) async throws -> (HostLinkCore, AsyncStream<PaneEvent>.Iterator, PaneScreen) {
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50), now: { clock.now })
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 5)
+        var screen = PaneScreen(name: id, host: "desk")
+        let opened = await pane.next()
+        _ = screen.apply(try XCTUnwrap(opened))
+        XCTAssertEqual(screen.phase, .live)
+        return (core, pane, screen)
+    }
+
+    /// Pocket hangs up on purpose past the background grace: nothing is wrong, so the session
+    /// keeps its frame with no line and takes no keys; back in front it redials and resumes.
+    func testAHangUpAfterTheGraceSaysNothingIsWrong() async throws {
+        let link = FakeLink()
+        let clock = LinkClock()
+        let (core, events, shown) = try await liveSession(link, clock: clock)
+        var pane = events
+        var screen = shown
+        let frame = screen.lastFeed
+
+        await core.scene(active: false)
+        clock.advance(LinkSchedule.backgroundGrace + .seconds(1))
+        let held = await pane.next()
+        XCTAssertEqual(held, .held)
+        _ = screen.apply(try XCTUnwrap(held))
+        XCTAssertEqual(screen.phase, .held)
+        XCTAssertNil(screen.reach)
+        XCTAssertEqual(screen.lastFeed, frame)
+        XCTAssertNil(screen.input([0x6c]), "a held screen takes no keys")
+
+        await core.scene(active: true)
+        await until("the redial") { await link.dials == 2 }
+        await link.say(hello())
+        await until("the second open") { await sent("open", on: link).count == 2 }
+        let opens = await sent("open", on: link)
+        let body = try XCTUnwrap(opens[1]["body"] as? [String: Any])
+        XCTAssertEqual((body["resume"] as? [String: Any])?["stream"] as? String, "s-a")
+        let request = try XCTUnwrap(opens[1]["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-a", resumed: true)))
+        let resumed = await pane.next()
+        _ = screen.apply(try XCTUnwrap(resumed))
+        XCTAssertEqual(screen.phase, .live)
+        XCTAssertNil(screen.reach)
+    }
+
+    /// A held session whose redial fails is out of reach: it dims and says so.
+    func testAFailedRedialAfterTheGraceDims() async throws {
+        let link = FakeLink()
+        let clock = LinkClock()
+        let (core, events, shown) = try await liveSession(link, clock: clock)
+        var pane = events
+        var screen = shown
+
+        await core.scene(active: false)
+        clock.advance(LinkSchedule.backgroundGrace + .seconds(1))
+        let held = await pane.next()
+        _ = screen.apply(try XCTUnwrap(held))
+        XCTAssertEqual(screen.phase, .held)
+
+        await link.fail(.unreachable)
+        await core.scene(active: true)
+        let dimmed = await pane.next()
+        XCTAssertEqual(dimmed, .dimmed)
+        _ = screen.apply(try XCTUnwrap(dimmed))
+        XCTAssertEqual(screen.phase, .dimmed)
+        XCTAssertEqual(screen.reach, "Can't reach desk · trying again")
+    }
+
+    /// Output past `PaneScreen.keptOutput` asks a fresh screen for the session at once: the link
+    /// closes the old stream, opens anew with no resume, and the fresh screen replaces the frame.
+    func testKeptOutputPastTheCapOpensAFreshScreen() async throws {
+        let link = FakeLink()
+        let (core, events, shown) = try await liveSession(link, clock: LinkClock())
+        var pane = events
+        var screen = shown
+
+        let long = PaneOutput(stream: "s-a", seq: 6, data: Data(repeating: 0x78, count: PaneScreen.keptOutput + 1))
+        await link.say(try envelope("output", long))
+        let past = await pane.next()
+        _ = screen.apply(try XCTUnwrap(past))
+        XCTAssertTrue(screen.needsSnapshot)
+
+        await until("the fresh open") { await sent("open", on: link).count == 2 }
+        let closes = await sent("close", on: link)
+        XCTAssertEqual((closes.first?["body"] as? [String: Any])?["stream"] as? String, "s-a")
+        let opens = await sent("open", on: link)
+        XCTAssertNil((opens[1]["body"] as? [String: Any])?["resume"], "a fresh open resumes nothing")
+
+        let request = try XCTUnwrap(opens[1]["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-b", snapshot: snapshot(seq: 1, text: "fresh"))))
+        let opened = await pane.next()
+        let fresh = screen.apply(try XCTUnwrap(opened))
+        XCTAssertEqual(screen.lastFeed, fresh)
+        XCTAssertFalse(screen.needsSnapshot)
+        XCTAssertEqual(screen.stream, "s-b")
+        XCTAssertTrue(String(decoding: screen.lastFeed, as: UTF8.self).contains("fresh"))
+        withExtendedLifetime(core) {}
     }
 
     func testOutputGoesToItsStreamOnly() async throws {

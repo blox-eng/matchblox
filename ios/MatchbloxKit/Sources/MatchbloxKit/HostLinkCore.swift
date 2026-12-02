@@ -40,6 +40,7 @@ public actor HostLinkCore {
     private let log: @Sendable (String) -> Void
     private let snapshotRead: @Sendable () -> Void
     private let tickEvery: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
     private var schedule = LinkSchedule()
     private var phone: PhoneStream?
     /// The hello's `panes`; nil until this connection is live.
@@ -64,18 +65,21 @@ public actor HostLinkCore {
     private var downSince: ContinuousClock.Instant?
 
     /// `log` gets one line per open, with no pane text. `snapshotRead` runs where a snapshot is read.
+    /// `now` is the link's clock, moved by the tests past its waits.
     public init(
         transport: any LinkTransport,
         label: String,
         log: @escaping @Sendable (String) -> Void = { _ in },
         snapshotRead: @escaping @Sendable () -> Void = {},
-        tickEvery: Duration = .milliseconds(500)
+        tickEvery: Duration = .milliseconds(500),
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }
     ) {
         self.transport = transport
         self.label = label
         self.log = log
         self.snapshotRead = snapshotRead
         self.tickEvery = tickEvery
+        self.now = now
     }
 
     /// The Needs you feed. A new feed replaces the last one and dials again if the link stopped.
@@ -107,11 +111,11 @@ public actor HostLinkCore {
         }
         let key = nextPane
         nextPane += 1
-        panes[key] = Pane(id: id, cols: cols, rows: rows, screen: PaneScreen(name: id, host: label), asked: .now, out: out)
+        panes[key] = Pane(id: id, cols: cols, rows: rows, screen: PaneScreen(name: id, host: label), asked: now(), out: out)
         out.onTermination = { _ in Task { await self.forget(key) } }
         if !started {
             start()
-            await act(schedule.on(.foreground, at: .now))
+            await act(schedule.on(.foreground, at: now()))
         }
         switch streamsPanes {
         case true?: await sendOpen(key)
@@ -154,17 +158,17 @@ public actor HostLinkCore {
     /// Pocket came to the front or left it.
     public func scene(active: Bool) async {
         guard started else { return }
-        await act(schedule.on(active ? .foreground : .background, at: .now))
+        await act(schedule.on(active ? .foreground : .background, at: now()))
     }
 
     /// The network came back: a link that waits dials now.
     public func pathSatisfied() async {
-        await act(schedule.on(.pathSatisfied, at: .now))
+        await act(schedule.on(.pathSatisfied, at: now()))
     }
 
     /// Try again on a session out of reach: a link that waits dials now.
     public func tryAgain() async {
-        await act(schedule.on(.tryAgain, at: .now))
+        await act(schedule.on(.tryAgain, at: now()))
     }
 
     /// The computer is no longer paired: the link hangs up for good.
@@ -184,7 +188,7 @@ public actor HostLinkCore {
         stopped = nil
         for event in [hello, state].compactMap({ $0 }) { out.yield(event) }
         start()
-        await act(schedule.on(.tryAgain, at: .now))
+        await act(schedule.on(.tryAgain, at: now()))
     }
 
     private func start() {
@@ -201,7 +205,7 @@ public actor HostLinkCore {
     }
 
     private func tick() async {
-        await act(schedule.tick(at: .now))
+        await act(schedule.tick(at: now()))
     }
 
     private func act(_ actions: [LinkAction]) async {
@@ -213,7 +217,7 @@ public actor HostLinkCore {
                 _ = await phone?.ping()
             case .hangUp:
                 await hangUp()
-                reach(says: false)
+                reach(says: false, panes: .held)
             case .dead:
                 await hangUp()
                 down()
@@ -239,7 +243,7 @@ public actor HostLinkCore {
             input = try await transport.open()
         } catch {
             guard dialed == generation else { return }
-            let next = schedule.on(.dialFailed(error), at: .now)
+            let next = schedule.on(.dialFailed(error), at: now())
             if next.isEmpty { down() }
             await act(next)
             return
@@ -248,7 +252,7 @@ public actor HostLinkCore {
         let transport = transport
         let phone = PhoneStream(input: input, write: { await transport.write($0) })
         self.phone = phone
-        await act(schedule.on(.dialed, at: .now))
+        await act(schedule.on(.dialed, at: now()))
         for await event in phone.events() {
             guard dialed == generation else { return }
             await handle(event)
@@ -260,7 +264,7 @@ public actor HostLinkCore {
             return
         }
         down()
-        await act(schedule.on(.ended, at: .now))
+        await act(schedule.on(.ended, at: now()))
     }
 
     private func hangUp() async {
@@ -278,7 +282,7 @@ public actor HostLinkCore {
     }
 
     private func handle(_ event: PhoneStream.Event) async {
-        await act(schedule.on(event == .pong ? .pong : .heard, at: .now))
+        await act(schedule.on(event == .pong ? .pong : .heard, at: now()))
         switch event {
         case .live(_, let streams):
             seen = Date()
@@ -345,7 +349,7 @@ public actor HostLinkCore {
         let frame = pane.screen.apply(event)
         if let frame, !pane.drawn {
             pane.drawn = true
-            let ms = Int((ContinuousClock.now - pane.asked) / .milliseconds(1))
+            let ms = Int((now() - pane.asked) / .milliseconds(1))
             log("pane open \(pane.id) first frame \(ms) ms, \(frame.count) bytes")
         }
         panes[key] = pane
@@ -354,7 +358,7 @@ public actor HostLinkCore {
         case .ended, .refused:
             panes[key] = nil
             pane.out.finish()
-        case .opening, .live, .dimmed:
+        case .opening, .live, .dimmed, .held:
             if pane.screen.needsSnapshot { await reopen(key) } else { await sendSize(key) }
         }
     }
@@ -369,20 +373,22 @@ public actor HostLinkCore {
 
     /// The link is down: the feed says so once the tries run past `QuietRetry.window`.
     private func down() {
-        let now = ContinuousClock.now
-        let since = downSince ?? now
+        let at = now()
+        let since = downSince ?? at
         downSince = since
-        reach(says: now - since >= QuietRetry.window)
+        reach(says: at - since >= QuietRetry.window, panes: .dimmed)
     }
 
-    private func reach(says: Bool) {
+    /// The link is not live: the feed hears it, and each session takes `event`, `.dimmed` for a
+    /// link that dropped or `.held` for one Pocket hung up on purpose.
+    private func reach(says: Bool, panes event: PaneEvent) {
         feedOut?.yield(.reaching(since: seen ?? Date(), says: says))
         for key in panes.keys {
             panes[key]?.request = nil
             guard var pane = panes[key] else { continue }
-            _ = pane.screen.apply(.dimmed)
+            _ = pane.screen.apply(event)
             panes[key] = pane
-            pane.out.yield(.dimmed)
+            pane.out.yield(event)
         }
     }
 

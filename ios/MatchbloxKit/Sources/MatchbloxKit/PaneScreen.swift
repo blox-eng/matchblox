@@ -7,6 +7,9 @@ public enum PaneEvent: Equatable, Sendable {
     case ended(why: String)
     /// The link dropped: the screen keeps its last frame, dimmed.
     case dimmed
+    /// Pocket hung up on purpose (the background grace): the screen keeps its last frame as it
+    /// is, with no line, until the link is back.
+    case held
     case live
     /// No open was sent: `code` is a `PaneCode`, or `matchblox` for a host that streams no panes.
     case refused(code: String)
@@ -21,6 +24,7 @@ public struct PaneScreen: Equatable, Sendable {
         case opening
         case live
         case dimmed
+        case held
         case ended(String)
         case refused(String)
     }
@@ -99,9 +103,12 @@ public struct PaneScreen: Equatable, Sendable {
         case .ended:
             stop(PaneCode.gone)
         case .dimmed:
-            guard phase == .live || phase == .opening else { return nil }
+            guard phase == .live || phase == .opening || phase == .held else { return nil }
             phase = .dimmed
             reach = "Can't reach \(host) · trying again"
+        case .held:
+            guard phase == .live else { return nil }
+            phase = .held
         case .live:
             guard phase == .dimmed else { return nil }
             phase = stream == nil ? .opening : .live
