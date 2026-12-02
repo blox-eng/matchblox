@@ -1289,7 +1289,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		}
 		switch env.Kind {
 		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
-			s.paneKind(ctx, cl, h, pid, env)
+			s.paneKind(ctx, connCtx, cl, h, pid, env)
 			continue
 		}
 		if env.Kind != proto.KindAct {

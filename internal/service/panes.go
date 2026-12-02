@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/mux"
@@ -54,13 +55,23 @@ type paneStream struct {
 	pane   string // as its server knows it
 	ctl    *panestream.Ctl
 	ring   *panestream.Ring
+	keys   chan []byte
+	done   chan struct{} // closed when the stream ends
 }
 
-// paneKind serves a pane stream's message; they go only to a phone.
-func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
+// paneKind serves a pane stream's message; they go only to a phone. Keys
+// are typed under connCtx, the connection's context.
+func (s *Service) paneKind(ctx, connCtx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
 	if env.Kind != proto.KindOpen {
-		if !cl.phone {
-			_ = cl.c.Send(proto.KindError, env.ID, proto.Error{Text: "pane streams go only to a phone"})
+		var err error
+		switch {
+		case !cl.phone:
+			err = errors.New("pane streams go only to a phone")
+		case env.Kind == proto.KindInput:
+			err = s.paneInput(cl, env.Body)
+		}
+		if err != nil {
+			_ = cl.c.Send(proto.KindError, env.ID, proto.Error{Text: err.Error()})
 		}
 		return
 	}
@@ -74,6 +85,7 @@ func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid i
 		return
 	}
 	go s.pump(cl.c, st)
+	go s.typeKeys(connCtx, cl, st)
 }
 
 // paneOpen opens the listed session the phone names by its phone id; the
@@ -110,13 +122,80 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, h proto.Hello, pid i
 	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
-	st := &paneStream{id: hex.EncodeToString(b), device: device, pane: pane, ctl: ctl, ring: panestream.NewRing(ringCap)}
+	st := &paneStream{id: hex.EncodeToString(b), device: device, pane: pane, ctl: ctl, ring: panestream.NewRing(ringCap),
+		keys: make(chan []byte, inputQueue), done: make(chan struct{})}
 	snap.Seq = st.ring.Seq()
-	cl.streams[st.id] = st
 	s.streamMu.Lock()
+	cl.streams[st.id] = st
 	s.streams[st.id] = st
 	s.streamMu.Unlock()
 	return proto.PaneOpened{Stream: st.id, Snapshot: &snap}, st
+}
+
+// inputQueue is how many inputs a stream holds while its pane takes keys.
+const inputQueue = 16
+
+// keysWait bounds one input's send-keys; a pane that takes longer ends
+// its stream.
+const keysWait = 2 * time.Second
+
+// paneInput queues the phone's bytes for the stream they name, a stream of
+// this connection only, so the connection reads on while its pane takes
+// them.
+func (s *Service) paneInput(cl *client, body json.RawMessage) error {
+	var in proto.PaneInput
+	if err := json.Unmarshal(body, &in); err != nil {
+		return errors.New("bad input")
+	}
+	s.streamMu.Lock()
+	st, ok := cl.streams[in.Stream]
+	s.streamMu.Unlock()
+	if !ok {
+		return errors.New("no such stream")
+	}
+	if len(in.Data) > proto.MaxInput {
+		return fmt.Errorf("input over %d bytes", proto.MaxInput)
+	}
+	select {
+	case st.keys <- in.Data:
+		return nil
+	default:
+		return errors.New("input queue full")
+	}
+}
+
+// typeKeys types each queued input into the stream's pane, fixed at open,
+// as one send-keys of hex bytes: no byte can end or change the command,
+// and tmux takes the input whole, between any other client's. A send past
+// keysWait ends the stream.
+func (s *Service) typeKeys(connCtx context.Context, cl *client, st *paneStream) {
+	for {
+		var data []byte
+		select {
+		case <-st.done:
+			return
+		case data = <-st.keys:
+		}
+		if len(data) == 0 {
+			continue
+		}
+		args := []string{"send-keys", "-H", "-t", st.pane}
+		for _, b := range data {
+			args = append(args, fmt.Sprintf("%02x", b))
+		}
+		ctx, cancel := context.WithTimeout(connCtx, keysWait)
+		_, err := st.ctl.Run(ctx, args...)
+		cancel()
+		if err == nil {
+			continue
+		}
+		why := "gone"
+		if errors.Is(err, context.DeadlineExceeded) {
+			why = "stuck"
+		}
+		s.endStream(cl, st, why)
+		return
+	}
 }
 
 // pump sends a stream's output, gathered per outputEvery and numbered on
@@ -146,11 +225,32 @@ func (s *Service) pump(c transport.Conn, st *paneStream) {
 // endStreams gives back the windows of a connection's streams once it
 // leaves.
 func (s *Service) endStreams(cl *client) {
-	for id, st := range cl.streams {
-		_ = s.sizer.Give(st.ctl, st.pane)
-		st.ctl.Close()
-		s.streamMu.Lock()
-		delete(s.streams, id)
-		s.streamMu.Unlock()
+	s.streamMu.Lock()
+	sts := make([]*paneStream, 0, len(cl.streams))
+	for _, st := range cl.streams {
+		sts = append(sts, st)
 	}
+	s.streamMu.Unlock()
+	for _, st := range sts {
+		s.endStream(cl, st, "")
+	}
+}
+
+// endStream drops st from both tables, tells the phone why unless why is
+// empty, and then gives its window back: a stalled tmux delays only that.
+func (s *Service) endStream(cl *client, st *paneStream, why string) {
+	s.streamMu.Lock()
+	if cl.streams[st.id] != st {
+		s.streamMu.Unlock()
+		return
+	}
+	delete(cl.streams, st.id)
+	delete(s.streams, st.id)
+	close(st.done)
+	s.streamMu.Unlock()
+	if why != "" {
+		_ = cl.c.Send(proto.KindEnded, "", proto.PaneEnded{Stream: st.id, Why: why})
+	}
+	_ = s.sizer.Give(st.ctl, st.pane)
+	st.ctl.Close()
 }

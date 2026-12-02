@@ -37,7 +37,8 @@ type Ctl struct {
 	changed chan struct{}
 	ended   chan struct{}
 	closed  chan struct{}
-	close   sync.Once
+	stop    sync.Once
+	reaped  sync.Once
 
 	mu      sync.Mutex
 	pending []byte
@@ -107,8 +108,9 @@ func (c *Ctl) Changed() <-chan struct{} { return c.changed }
 
 // Run runs one tmux command and gives its reply. Each arg is quoted, so it
 // is one argument whatever it holds; a newline would end the command line,
-// so an arg with one is refused. At ctx's end the client closes, so a late
-// reply is never read as the next command's.
+// so an arg with one is refused. At ctx's end the client stops and Run
+// returns at once, even on a stalled server; every later Run is refused, so
+// a late reply is never read as the next command's.
 func (c *Ctl) Run(ctx context.Context, args ...string) (string, error) {
 	texts, err := c.do(ctx, false, [][]string{args})
 	if err != nil {
@@ -141,6 +143,11 @@ func (c *Ctl) do(ctx context.Context, cut bool, cmds [][]string) ([]string, erro
 	}
 	c.run.Lock()
 	defer c.run.Unlock()
+	select {
+	case <-c.closed:
+		return nil, errEnded
+	default:
+	}
 	c.cutNext.Store(cut)
 	if _, err := io.WriteString(c.in, strings.Join(line, " ; ")+"\n"); err != nil {
 		return nil, errEnded
@@ -156,20 +163,27 @@ func (c *Ctl) do(ctx context.Context, cut bool, cmds [][]string) ([]string, erro
 		case <-c.ended:
 			return nil, errEnded
 		case <-ctx.Done():
-			c.Close()
+			c.kill()
 			return nil, ctx.Err()
 		}
 	}
 	return texts, nil
 }
 
-// Close ends the client.
+// Close ends the client and waits for its reader: a stalled server, which
+// holds the client's output, delays it until it runs again.
 func (c *Ctl) Close() {
-	c.close.Do(func() {
-		close(c.closed)
-		_ = c.cmd.Process.Kill()
+	c.kill()
+	c.reaped.Do(func() {
 		<-c.ended
 		_ = c.cmd.Wait()
+	})
+}
+
+func (c *Ctl) kill() {
+	c.stop.Do(func() {
+		close(c.closed)
+		_ = c.cmd.Process.Kill()
 	})
 }
 
