@@ -793,3 +793,24 @@ func TestAControlClientSendsNoViewerKey(t *testing.T) {
 		}
 	}
 }
+
+// TestAPersonsControlModeTerminalCounts: tmux -CC on a terminal's tty
+// (iTerm2's integration) is a terminal of its session; a piped control
+// client beside it still is not.
+func TestAPersonsControlModeTerminalCounts(t *testing.T) {
+	sock := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", sock, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		if err != nil {
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	tmux("new-session", "-d", "-s", Home, "cat")
+	tmuxtest.Control(t, sock, Home, "-f", "ignore-size")
+	tmuxtest.ControlTerminal(t, sock, Home)
+	if got := ParseHomeList(tmux(HomeListArgv()[1:]...))[Home]; got != 1 {
+		t.Errorf("%s with a control-mode terminal and a piped control client: %d terminals, want 1", Home, got)
+	}
+}

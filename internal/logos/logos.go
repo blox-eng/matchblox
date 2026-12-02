@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/blox-eng/matchblox/internal/mux"
 )
 
 //go:embed png
@@ -124,8 +126,8 @@ func Viewers(env func(string) string, tmux func(args ...string) ([]byte, error))
 	}
 	session, window, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\t")
 	// The pid tells a new client from a departed one on the same tty. A
-	// control client (a pane stream) shows nothing: its line is blank.
-	if out, err = tmux("list-clients", "-F", "#{?client_control_mode,,#{client_tty}\t#{client_pid}\t#{client_termname}\t#{client_session}\t#{window_id}}"); err != nil {
+	// pane stream's reader shows nothing: its line is blank.
+	if out, err = tmux("list-clients", "-F", "#{?"+mux.PipedClient+",,#{client_tty}\t#{client_pid}\t#{client_termname}\t#{client_session}\t#{window_id}}"); err != nil {
 		return false, "", true
 	}
 	var here []string

@@ -264,3 +264,25 @@ func TestDeskOfSkipsAControlClient(t *testing.T) {
 		t.Fatalf("deskOf = %q from %q, want none: only a control client is on the console", desk, list)
 	}
 }
+
+// TestAPersonsControlModeTerminalCounts: tmux -CC on a terminal's tty
+// (iTerm2's integration) on the console's pane is the desk; a piped
+// control client beside it is not.
+func TestAPersonsControlModeTerminalCounts(t *testing.T) {
+	server := tmuxtest.Server(t)
+	out, err := exec.Command("tmux", "-L", server, "-f", os.DevNull, "new-session", "-d", "-P", "-F", "#{pane_id}", "cat").Output() //nolint:gosec // test argv
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(string(out))
+	tmuxtest.Control(t, server, pane, "-f", "ignore-size")
+	tty := tmuxtest.ControlTerminal(t, server, pane)
+	t.Setenv("TMUX", sample.SocketPath(server)+",1,0")
+	list, err := tmuxClientList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desk := deskOf(clientsOf(list, pane), nil); desk != tty {
+		t.Fatalf("deskOf = %q from %q, want the control-mode terminal %s", desk, list, tty)
+	}
+}

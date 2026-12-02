@@ -175,3 +175,25 @@ func TestViewersSkipAControlClient(t *testing.T) {
 		t.Fatalf("a control client watches the console: key %q", key)
 	}
 }
+
+// TestAPersonsControlModeTerminalCounts: tmux -CC on a terminal's tty
+// (iTerm2's integration) is a person looking at the console; a piped
+// control client beside it still is not.
+func TestAPersonsControlModeTerminalCounts(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := func(args ...string) ([]byte, error) {
+		return exec.Command("tmux", append([]string{"-L", server, "-f", os.DevNull}, args...)...).Output() //nolint:gosec // test argv
+	}
+	out, err := tmux("new-session", "-d", "-s", "work", "-P", "-F", "#{pane_id}", "cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmuxtest.Control(t, server, "work", "-f", "ignore-size")
+	tty := tmuxtest.ControlTerminal(t, server, "work")
+	pane := strings.TrimSpace(string(out))
+	inTmux := func(k string) string { return map[string]string{"TMUX": "set", "TMUX_PANE": pane}[k] }
+	_, key, watched := Viewers(inTmux, tmux)
+	if !watched || strings.Count(key, ",") != 0 || !strings.HasPrefix(key, tty+":") {
+		t.Fatalf("watched %v, key %q: want the terminal %s alone", watched, key, tty)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -94,4 +95,41 @@ func Control(t testing.TB, server, target string, flags ...string) io.Writer {
 		t.Fatalf("tmux -C attach-session -t %s did not attach", target)
 	}
 	return in
+}
+
+// ControlTerminal attaches a person's control-mode terminal to target on
+// server for the rest of the test: tmux -CC on a tty of its own, as
+// iTerm2's tmux integration runs it. It returns once tmux lists it, and
+// gives its tty.
+func ControlTerminal(t testing.TB, server, target string) string {
+	t.Helper()
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script is not installed")
+	}
+	attach := []string{"tmux", "-L", server, "-CC", "attach-session", "-t", target}
+	args := []string{"-qc", strings.Join(attach, " "), os.DevNull}
+	if runtime.GOOS == "darwin" {
+		args = append([]string{"-q", os.DevNull}, attach...)
+	}
+	cmd := exec.Command("script", args...)     //nolint:gosec // a test's own socket and target
+	if _, err := cmd.StdinPipe(); err != nil { // an EOF would end the client
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		out, _ := exec.Command("tmux", "-L", server, "list-clients", "-F", "#{client_control_mode} #{client_tty}").Output() //nolint:gosec // a test's own socket
+		for line := range strings.Lines(string(out)) {
+			if tty, ok := strings.CutPrefix(strings.TrimSpace(line), "1 "); ok {
+				return tty
+			}
+		}
+	}
+	t.Fatalf("tmux -CC attach-session -t %s did not attach", target)
+	return ""
 }

@@ -66,11 +66,11 @@ func HomeSession(attached map[string]int) string {
 
 // HomeListArgv lists each session, then each terminal with its session and
 // the console that session went into an agent from, for HomeSession. It
-// reads the clients, not #{session_attached}: a control client (a pane
-// stream) is no terminal and counts 0.
+// reads the clients, not #{session_attached}: a pane stream's reader is no
+// terminal and counts 0.
 func HomeListArgv() []string {
 	return onHome("list-sessions", "-F", "#{session_name}\t0",
-		";", "list-clients", "-F", "#{client_session}\t#{?client_control_mode,0,1}\t#{"+sample.BackOption+"}")
+		";", "list-clients", "-F", "#{client_session}\t#{?"+mux.PipedClient+",0,1}\t#{"+sample.BackOption+"}")
 }
 
 // ParseHomeList reads HomeListArgv's listing: the terminals of each

@@ -114,14 +114,14 @@ func TestTmuxTypedAtIsTheLatestKeyOfAClientOnThePane(t *testing.T) {
 	if got := m.TypedAt("%1"); !got.Equal(time.Unix(1700000100, 0)) {
 		t.Fatalf("TypedAt = %v", got)
 	}
-	if want := []string{"tmux", "list-clients", "-F", "#{?client_control_mode,,#{client_activity} #{pane_id}}"}; !slices.Equal(ran, want) {
+	if want := []string{"tmux", "list-clients", "-F", "#{?" + PipedClient + ",,#{client_activity} #{pane_id}}"}; !slices.Equal(ran, want) {
 		t.Fatalf("ran %q, want %q", ran, want)
 	}
 	if got := m.TypedAt("%3"); !got.IsZero() {
 		t.Fatalf("no client on %%3: %v", got)
 	}
 	m.TypedAt("%4@matchblox")
-	if want := []string{"tmux", "-L", "matchblox", "list-clients", "-F", "#{?client_control_mode,,#{client_activity} #{pane_id}}"}; !slices.Equal(ran, want) {
+	if want := []string{"tmux", "-L", "matchblox", "list-clients", "-F", "#{?" + PipedClient + ",,#{client_activity} #{pane_id}}"}; !slices.Equal(ran, want) {
 		t.Fatalf("ran %q, want %q", ran, want)
 	}
 	m.Run = func([]string) (string, error) { return "", errors.New("no server") }
