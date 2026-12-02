@@ -760,7 +760,11 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	if s.Holds != nil {
 		present := make(map[string]bool, len(s.cur.Sessions))
 		for _, x := range s.cur.Sessions {
-			present[x.SessionID] = true
+			if x.SessionID != "" {
+				present[x.SessionID] = true
+			} else if x.Pane != "" {
+				present[parkPendingID(x.Pane)] = true
+			}
 			if x.Pane == "" {
 				continue
 			}

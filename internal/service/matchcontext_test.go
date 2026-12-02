@@ -95,6 +95,82 @@ func TestCodexLaunchTrustAndNetworkAreScoped(t *testing.T) {
 	}
 }
 
+// Codex 0.172's TUI drops the launch prompt while an HTTP MCP server is
+// connecting: the pane sits idle and Enter queues. Disable each HTTP
+// server for this invocation only. Stdio servers stay.
+func TestCodexLaunchDisablesMCPServersSoTheFirstPromptStarts(t *testing.T) {
+	s, _ := switchTest(t)
+	s.Home = t.TempDir()
+	folder := filepath.Join(s.Home, ".codex")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := "[mcp_servers.http]\nurl = 'https://mcp.example.test/mcp'\n\n[mcp_servers.notes]\ncommand = 'notes-mcp'\n"
+	path := filepath.Join(folder, "config.toml")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args, _, err := s.matchLaunch(t.Context(), "codex", "work", t.TempDir(), "", "go", true, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]any{}
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-c" {
+			codexOverride(t, values, args[i+1])
+		}
+	}
+	servers, _ := values["mcp_servers"].(map[string]any)
+	got, _ := servers["http"].(map[string]any)
+	if got["enabled"] != false {
+		t.Errorf("mcp_servers.http.enabled = %v, want false in %q", got["enabled"], args)
+	}
+	if _, ok := servers["notes"]; ok {
+		t.Errorf("disabled stdio MCP notes: %q", args)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != config {
+		t.Fatalf("changed config: %q %v", b, err)
+	}
+}
+
+func TestCodexLaunchLeavesMCPAloneWhenNoneAreConfigured(t *testing.T) {
+	s, _ := switchTest(t)
+	s.Home = t.TempDir()
+	args, _, err := s.matchLaunch(t.Context(), "codex", "work", t.TempDir(), "", "go", true, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "mcp_servers") {
+		t.Fatalf("disabled MCP with none configured: %q", args)
+	}
+}
+
+func TestCodexLaunchIgnoresUnsafeMCPServerNames(t *testing.T) {
+	s, _ := switchTest(t)
+	s.Home = t.TempDir()
+	folder := filepath.Join(s.Home, ".codex")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	config := "[mcp_servers.ok]\nurl = 'https://example.test'\n\n[mcp_servers.\"bad=name\"]\nurl = 'https://evil.test'\n"
+	if err := os.WriteFile(filepath.Join(folder, "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args, _, err := s.matchLaunch(t.Context(), "codex", "work", t.TempDir(), "", "go", true, nil, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "mcp_servers.ok.enabled=false") {
+		t.Fatalf("safe name not disabled: %q", args)
+	}
+	if strings.Contains(joined, "bad") || strings.Contains(joined, "evil") {
+		t.Fatalf("unsafe MCP name reached argv: %q", args)
+	}
+}
+
 func TestNewAndSwitchLaunchCodexWithNetworkAndAwareness(t *testing.T) {
 	for _, mode := range []string{"new", "switch"} {
 		t.Run(mode, func(t *testing.T) {
