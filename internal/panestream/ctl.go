@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/blox-eng/matchblox/internal/mux"
 )
@@ -27,6 +28,8 @@ type Ctl struct {
 	cmd     *exec.Cmd
 	in      io.Writer
 	run     sync.Mutex
+	cutNext atomic.Bool
+	cut     chan struct{}
 	replies chan reply
 	out     chan []byte
 	paused  chan struct{}
@@ -71,6 +74,7 @@ func Open(ctx context.Context, server, pane string) (*Ctl, error) {
 		pane:    pane,
 		cmd:     cmd,
 		in:      in,
+		cut:     make(chan struct{}),
 		replies: make(chan reply, 1),
 		out:     make(chan []byte),
 		paused:  make(chan struct{}, 1),
@@ -81,7 +85,7 @@ func Open(ctx context.Context, server, pane string) (*Ctl, error) {
 	}
 	go c.read(out)
 	go c.send()
-	if _, err := c.Run("refresh-client", "-f", "pause-after=2"); err != nil {
+	if _, err := c.Run(ctx, "refresh-client", "-f", "pause-after=2"); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -101,8 +105,19 @@ func (c *Ctl) Changed() <-chan struct{} { return c.changed }
 
 // Run runs one tmux command and gives its reply. Each arg is quoted, so it
 // is one argument whatever it holds; a newline would end the command line,
-// so an arg with one is refused.
-func (c *Ctl) Run(args ...string) (string, error) {
+// so an arg with one is refused. At ctx's end the client closes, so a late
+// reply is never read as the next command's.
+func (c *Ctl) Run(ctx context.Context, args ...string) (string, error) {
+	return c.do(ctx, false, args)
+}
+
+// runCut is Run, and drops the output read before the reply's end: what a
+// capture holds never comes on Output too.
+func (c *Ctl) runCut(ctx context.Context, args ...string) (string, error) {
+	return c.do(ctx, true, args)
+}
+
+func (c *Ctl) do(ctx context.Context, cut bool, args []string) (string, error) {
 	quoted := make([]string, len(args))
 	for i, a := range args {
 		if strings.ContainsAny(a, "\r\n") {
@@ -112,6 +127,7 @@ func (c *Ctl) Run(args ...string) (string, error) {
 	}
 	c.run.Lock()
 	defer c.run.Unlock()
+	c.cutNext.Store(cut)
 	if _, err := io.WriteString(c.in, strings.Join(quoted, " ")+"\n"); err != nil {
 		return "", errEnded
 	}
@@ -120,6 +136,9 @@ func (c *Ctl) Run(args ...string) (string, error) {
 		return r.text, r.err
 	case <-c.ended:
 		return "", errEnded
+	case <-ctx.Done():
+		c.Close()
+		return "", ctx.Err()
 	}
 }
 
@@ -189,11 +208,22 @@ func (c *Ctl) read(r io.Reader) {
 }
 
 // answer hands a block to Run: flags 1 marks the reply to a command this
-// client sent; the block of the attach itself has none.
+// client sent; the block of the attach itself has none. A cut empties
+// pending and waits until send drops the chunk it holds.
 func (c *Ctl) answer(block Mark, r reply) {
-	if block.Flags == 1 {
-		c.replies <- r
+	if block.Flags != 1 {
+		return
 	}
+	if c.cutNext.Load() {
+		c.mu.Lock()
+		c.pending = nil
+		c.mu.Unlock()
+		select {
+		case c.cut <- struct{}{}:
+		case <-c.closed:
+		}
+	}
+	c.replies <- r
 }
 
 func (c *Ctl) push(data []byte) {
@@ -215,6 +245,8 @@ func (c *Ctl) send() {
 	for {
 		select {
 		case <-c.more:
+		case <-c.cut:
+			continue
 		case <-c.ended:
 		}
 		c.mu.Lock()
@@ -231,6 +263,7 @@ func (c *Ctl) send() {
 		}
 		select {
 		case c.out <- b:
+		case <-c.cut:
 		case <-c.closed:
 			return
 		}

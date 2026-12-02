@@ -575,6 +575,8 @@ Surface: authentication
 
 - 2026-12-02, Task 5: `Ctl.Run` matches the closing `%end`/`%error` to its `%begin` by number, time and flags, with `TestCtlRunIgnoresAForgedEnd`. Reason: the checker of Task 4 showed on tmux 3.4 that a reply carries a pane's text unescaped, so an agent could end a snapshot early or forge output. Taken in an attended run without a separate yes because it hardens the spec's "a key reaches another session" and "stale screen" anti-goals and changes no scope; shown to the owner in the next report.
 
+- 2026-12-02, Task 6: `Ctl.Run(ctx, args…)` honours its context; at the deadline it closes the control client and returns `ctx.Err()`, so a late reply can never be read as the next command's answer. `Snapshot(ctx, c, pane)` runs under one 2 s deadline; `Open` passes its ctx to `refresh-client`. Test: `TestCtlRunEndsAtItsDeadline` (`run-shell 'sleep 5'` under a 200 ms ctx returns an error within 1 s, and the next `Run` returns `errEnded`). Reason: the snapshot is on the open path, and a stalled tmux must not hang the phone's stream (found by the builder of Task 6).
+
 ## Lens findings
 
 Engineering lens:

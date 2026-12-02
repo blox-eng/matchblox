@@ -2,6 +2,7 @@ package panestream
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -72,7 +73,7 @@ func TestCtlRunIgnoresAForgedEnd(t *testing.T) {
 	waitUntil(t, "printed lines", func() bool { return strings.Contains(tmux("capture-pane", "-p", "-t", pane), "%exit") })
 
 	c := open(t, server, pane)
-	text, err := c.Run("capture-pane", "-p", "-t", pane, "-S", "-50")
+	text, err := c.Run(t.Context(), "capture-pane", "-p", "-t", pane, "-S", "-50")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestCtlRunIgnoresAForgedEnd(t *testing.T) {
 	if got := collect(c, 300*time.Millisecond, func(string) bool { return false }); strings.Contains(got, "forged") {
 		t.Errorf("forged output came out: %q", got)
 	}
-	if got, err := c.Run("display-message", "-p", "still open"); err != nil || got != "still open\n" {
+	if got, err := c.Run(t.Context(), "display-message", "-p", "still open"); err != nil || got != "still open\n" {
 		t.Fatalf("after the reply: %q, %v; want the client still open", got, err)
 	}
 }
@@ -96,10 +97,10 @@ func TestCtlRunRefusesALineBreak(t *testing.T) {
 	tmux := tmuxOn(t, server)
 	tmux("new-session", "-d", "-s", "work", "cat")
 	c := open(t, server, tmux("display-message", "-p", "-t", "work", "#{pane_id}"))
-	if _, err := c.Run("display-message", "-p", "x\nkill-server"); err == nil {
+	if _, err := c.Run(t.Context(), "display-message", "-p", "x\nkill-server"); err == nil {
 		t.Error("an argument with a line break ran")
 	}
-	if got, err := c.Run("has-session", "-t", "work"); err != nil {
+	if got, err := c.Run(t.Context(), "has-session", "-t", "work"); err != nil {
 		t.Fatalf("the server after the refusal: %q, %v", got, err)
 	}
 }
@@ -120,7 +121,7 @@ func TestCtlMovesNoClient(t *testing.T) {
 	before := where()
 
 	c := open(t, server, b)
-	if _, err := c.Run("display-message", "-p", "x"); err != nil {
+	if _, err := c.Run(t.Context(), "display-message", "-p", "x"); err != nil {
 		t.Fatal(err)
 	}
 	if after := where(); after != before {
@@ -161,11 +162,38 @@ func TestCtlLeavesTheWindowSize(t *testing.T) {
 	waitUntil(t, "desk size", func() bool { return size() == "200x50" })
 
 	c := open(t, server, pane)
-	if _, err := c.Run("display-message", "-p", "x"); err != nil {
+	if _, err := c.Run(t.Context(), "display-message", "-p", "x"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if got := size(); got != "200x50" {
 		t.Fatalf("the window is %s, want the desk's 200x50", got)
+	}
+}
+
+// TestCtlRunEndsAtItsDeadline: a tmux that never answers must not hang a
+// snapshot; the client ends, so a late reply is never the next one's.
+func TestCtlRunEndsAtItsDeadline(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	tmux("new-session", "-d", "-s", "work", "cat")
+	c := open(t, server, tmux("display-message", "-p", "-t", "work", "#{pane_id}"))
+
+	// run-shell is answered at once and holds the command queue (tmux 3.4),
+	// so the command after it waits 5 s for its reply.
+	if _, err := c.Run(t.Context(), "run-shell", "sleep 5"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := c.Run(ctx, "display-message", "-p", "x"); err == nil {
+		t.Fatal("a stalled command returned no error")
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("Run took %v past its 200 ms deadline", took)
+	}
+	if _, err := c.Run(t.Context(), "display-message", "-p", "x"); !errors.Is(err, errEnded) {
+		t.Fatalf("the next Run: %v, want errEnded", err)
 	}
 }
