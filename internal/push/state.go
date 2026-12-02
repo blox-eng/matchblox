@@ -18,7 +18,7 @@ const MaxAccounts = 4
 
 // Build is the content state of one state.Doc: the counts, the session the
 // island leads with, the usage of each account, and the stoker. It holds
-// numbers, states, times and percents only.
+// numbers, states, times, percents and phone ids only.
 // chainState is a chain's word for its neediest session's: a wait asks, a
 // finish waits for the owner to look.
 var chainState = map[string]string{"waits": "asks", "done": "waits", "out": "quiet", "burns": "burns", "idle": "quiet", "parked": "quiet"}
@@ -120,7 +120,7 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		}
 		cs.Need++
 		if len(cs.Needs) < MaxNeeds {
-			cs.Needs = append(cs.Needs, Need{N: n.Session(c.s.SessionID), Kind: needKind[items[c.s.SessionID].State]})
+			cs.Needs = append(cs.Needs, Need{N: n.Session(c.s.SessionID), Kind: needKind[items[c.s.SessionID].State], ID: sample.PhoneID(c.s)})
 		}
 	}
 	if len(cands) > 0 {
@@ -129,7 +129,7 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		if st == "parked" {
 			st = "idle" // alive, and nothing for you to do
 		}
-		top := &Top{N: n.Session(c.s.SessionID), State: st, Out: c.s.Out.UTC()}
+		top := &Top{N: n.Session(c.s.SessionID), State: st, Out: c.s.Out.UTC(), ID: sample.PhoneID(c.s)}
 		if c.s.Progress != nil {
 			top.Pct = step5(c.s.Progress.Pct)
 		}

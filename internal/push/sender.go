@@ -276,10 +276,11 @@ func buzzFirst(a, b queue.Item) bool {
 
 // buzzBody is the APNs alert of a buzz. The alert names nothing; the Notification
 // Service Extension (mutable-content) opens buzz.sealed with the notify key and
-// shows the line. buzz.host and buzz.n are in clear so a tap opens the session.
+// shows the line. buzz.host, buzz.n and buzz.id are in clear so a tap opens the
+// session even when the extension cannot open the sealed part.
 //
 //	{"aps":{"alert":{"body":"matchblox"},"sound":"pinch-ember.wav","mutable-content":1},
-//	 "buzz":{"host":"f10f7812","n":3,"sealed":"<base64 enc‖ciphertext>"}}
+//	 "buzz":{"host":"f10f7812","n":3,"id":"<phone id>","sealed":"<base64 enc‖ciphertext>"}}
 type buzzBody struct {
 	APS struct {
 		Alert struct {
@@ -349,7 +350,7 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 		}
 		var b buzzBody
 		b.APS.Alert.Body, b.APS.Sound, b.APS.Mutable = "matchblox", BuzzSound, 1
-		b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, Sealed: sealed}
+		b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, ID: sample.PhoneID(x), Sealed: sealed}
 		pl, _ := json.Marshal(b)
 		_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
 	}
