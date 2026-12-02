@@ -325,6 +325,8 @@ Surface: authentication
 
 - 2026-12-02, Task 15: the checker measured the keyword rule on 20 realistic comments: 0 of 3 real repeats found, 2 false rules (chaining through common words). The owner ruled a model proposes (spec Rulings). Task 15 is reworked: `review.Proposer` runs the agent CLI headless with no tools, the comments fenced as data, JSON out, validated; at most one call per repository per 10 minutes after a send; a failed call is logged and retried on the next send. Also fixed: a unique slug (no `rule/rule` collision), and the first message gives each comment room.
 
+- 2026-12-02, Task 15 fix: a typed first message stays at 500 characters; the rule's brief is the service's own (`Act.Brief`, never on the wire) and goes up to 1200 (`proto.CheckBrief`). Security review: a rule with a control, format or bidi character is dropped; the card draws the rule and the comments as visible text.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

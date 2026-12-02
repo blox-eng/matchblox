@@ -190,6 +190,9 @@ type Act struct {
 	// or because the service makes the act itself. A send that is not
 	// placed is refused. It never comes over the wire.
 	FromPlaced bool `json:"-"`
+	// Brief: the service starts a session with its own brief as the
+	// first message (a rule's match). It never comes over the wire.
+	Brief bool `json:"-"`
 }
 
 // WatchPrefix starts an act that names the pane a console watches; with no
@@ -686,6 +689,10 @@ type NewSession struct {
 	NewAccount bool   `json:"new_account,omitempty"`
 	Setup      string `json:"setup,omitempty"`
 	Cloned     bool   `json:"cloned,omitempty"`
+	// Brief: First is the service's own brief, which CheckBrief bounds,
+	// not a typed first message. The service sets it from the act's
+	// Brief; it never comes over the wire.
+	Brief bool `json:"-"`
 }
 
 // SwitchAgent is the Text of a "switch:<pane>" act: start Agent in the

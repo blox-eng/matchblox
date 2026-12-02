@@ -8,7 +8,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/blox-eng/matchblox/internal/panes"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 )
@@ -105,7 +104,7 @@ func (s *Service) proposalAct(ctx context.Context, a proto.Act, id string, yes b
 		return proto.Result{Err: err.Error()}
 	}
 	res := s.act(ctx, proto.Act{RecID: NewSessionID, Confirm: "y", Text: string(text), Console: true,
-		From: a.From, FromKnown: a.FromKnown, FromPlaced: true})
+		From: a.From, FromKnown: a.FromKnown, FromPlaced: true, Brief: true})
 	if res.Err != "" {
 		return res
 	}
@@ -128,31 +127,20 @@ func (s *Service) dropProposal(id string) {
 var rulePlaces = [...]string{1: "one line in AGENTS.md", 2: "a guard: a lint rule or a test that fails when it happens again",
 	3: "a gate trigger: write up the [review] setting that makes a push wait on it, for me to add"}
 
-// rulePrompt is the rule match's first message: one line, within what a
-// first message takes. The comments are cut to fit, the rule only past
-// 120 characters.
+// rulePrompt is the rule match's first message, one line: the rule and
+// the place first, then the comments it comes from, each cut at 140
+// characters, in proto.MaxBrief characters at most.
 func rulePrompt(p review.Proposal, place int) string {
-	say := func(cs []string) string {
-		quoted := make([]string, len(cs))
-		for i, c := range cs {
-			quoted[i] = fmt.Sprintf("%d. %q", i+1, c)
-		}
-		return fmt.Sprintf("Make this a rule of the repository: %q. It comes from %d of my review comments: %s. Put it in place as %s. Change only that on this branch; I review it before it is pushed.",
-			strings.TrimSuffix(clipRunes(spaced(p.Rule), 120), "."), len(cs), strings.Join(quoted, " "), rulePlaces[place])
-	}
-	cs := make([]string, len(p.Comments))
+	text := fmt.Sprintf("Make this a rule of the repository: %q. Put it in place as %s. Change only that on this branch; I review it before it is pushed. It comes from %d of my review comments:",
+		clipRunes(spaced(p.Rule), 120), rulePlaces[place], len(p.Comments))
 	for i, c := range p.Comments {
-		cs[i] = spaced(c.Text)
-	}
-	for n := 200; ; n -= 10 {
-		cut := make([]string, len(cs))
-		for i, c := range cs {
-			cut[i] = clipRunes(c, n)
+		line := fmt.Sprintf(" %d. %q", i+1, clipRunes(spaced(c.Text), 140))
+		if utf8.RuneCountInString(text+line) > proto.MaxBrief-20 {
+			return text + fmt.Sprintf(" and %d more.", len(p.Comments)-i)
 		}
-		if text := say(cut); utf8.RuneCountInString(text) <= panes.MaxAnswer || n <= 10 {
-			return text
-		}
+		text += line
 	}
+	return text
 }
 
 // spaced is text with each run of white space as one space.

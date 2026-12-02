@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/panes"
@@ -30,6 +32,26 @@ func CheckName(name string) error {
 		return errors.New("a name is 40 characters at most")
 	case !nameRe.MatchString(name):
 		return errors.New("a name is letters, digits, - and _, and starts with a letter or a digit")
+	}
+	return nil
+}
+
+// MaxBrief bounds a first message the service writes itself: a rule's
+// brief, with room for the comments it comes from.
+const MaxBrief = 1200
+
+// CheckBrief checks a first message the service writes: as CheckFirst,
+// up to MaxBrief characters.
+func CheckBrief(text string) error {
+	switch {
+	case strings.TrimSpace(text) == "":
+		return errors.New("the brief is empty")
+	case !utf8.ValidString(text) || utf8.RuneCountInString(text) > MaxBrief:
+		return fmt.Errorf("the brief is longer than %d characters", MaxBrief)
+	case strings.IndexFunc(text, unicode.IsControl) >= 0:
+		return errors.New("the brief must be one line, without control keys")
+	case strings.HasPrefix(strings.TrimSpace(text), "-"):
+		return fmt.Errorf("the brief %w", ErrDash)
 	}
 	return nil
 }

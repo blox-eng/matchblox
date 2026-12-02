@@ -221,6 +221,7 @@ func TestLearnBadAnswersShowNothing(t *testing.T) {
 		"fewer than 3": {model: &fakeModel{out: envelope(`{"proposals":[{"rule":"Say why.","comment_ids":["c1","c2"]}]}`)}, reason: "3 comments"},
 		"unknown ids":  {model: &fakeModel{out: envelope(`{"proposals":[{"rule":"Say why.","comment_ids":["c1","c2","c7"]}]}`)}, reason: "c7"},
 		"long rule":    {model: &fakeModel{out: envelope(fmt.Sprintf(`{"proposals":[{"rule":%q,"comment_ids":["c1","c2","c3"]}]}`, strings.Repeat("a", 300)))}, reason: "120"},
+		"an escape":    {model: &fakeModel{out: envelope(`{"proposals":[{"rule":"Say why.\u001b]0;x\u0007","comment_ids":["c1","c2","c3"]}]}`)}, reason: "control"},
 		"invalid json": {model: &fakeModel{out: "{nope"}, reason: "does not parse"},
 		"an error":     {model: &fakeModel{out: `{"type":"result","is_error":true,"result":"no credit"}`}, reason: "no credit"},
 		"too long":     {model: &fakeModel{out: strings.Repeat("x", 65<<10)}, reason: "64 KiB"},
@@ -236,6 +237,9 @@ func TestLearnBadAnswersShowNothing(t *testing.T) {
 			}
 			if !strings.Contains(log.String(), c.reason) {
 				t.Fatalf("log %q does not say %q", log.String(), c.reason)
+			}
+			if strings.ContainsRune(log.String(), 0x1b) {
+				t.Fatalf("the log holds a raw escape: %q", log.String())
 			}
 			w.scan()
 			if st := w.s.State(); len(st.Proposals) != 0 || slices.ContainsFunc(st.Reviews, func(r review.Summary) bool { return r.State == "cannot-read" }) {

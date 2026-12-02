@@ -809,6 +809,7 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 	if err != nil {
 		return refuse(err)
 	}
+	n.Brief = a.Brief
 	if s.agentsPane(a) && (n.NewAccount || n.Account != "" && n.Account != "default") {
 		return refuse(errors.New("the stoker starts on default only"))
 	}
@@ -1018,7 +1019,11 @@ func (s *Service) checkNew(n proto.NewSession) (*onAccount, error) {
 	if agentBin(n.Agent, look) == "" {
 		return nil, fmt.Errorf("%s is not installed here", n.Agent)
 	}
-	if n.First != "" {
+	if n.First != "" && n.Brief {
+		if err := proto.CheckBrief(n.First); err != nil {
+			return nil, err
+		}
+	} else if n.First != "" {
 		if err := proto.CheckFirst(n.First, "the first message"); errors.Is(err, proto.ErrDash) {
 			return nil, errors.New("a first message does not start with -")
 		} else if err != nil {

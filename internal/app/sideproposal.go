@@ -75,9 +75,9 @@ func (m Model) proposalCard(p hostProposal, w int, chosen bool) []string {
 	}
 	room := max(w-5, 1)
 	head := mark + "  " + st.text.Bold(true).Render(ansi.Truncate("a rule is ready · from "+strconv.Itoa(len(p.Comments))+" of your reviews", room, "…"))
-	lines := []string{fit(head, w), fit("     "+st.text.Render(ansi.Truncate(p.Rule, room, "…")), w)}
+	lines := []string{fit(head, w), fit("     "+st.text.Render(ansi.Truncate(reviewVisible(p.Rule), room, "…")), w)}
 	for _, c := range p.Comments {
-		lines = append(lines, fit("     "+st.faint.Render(ansi.Truncate("· "+strings.Join(strings.Fields(c.Text), " "), room, "…")), w))
+		lines = append(lines, fit("     "+st.faint.Render(ansi.Truncate("· "+reviewVisible(strings.Join(strings.Fields(c.Text), " ")), room, "…")), w))
 	}
 	var places []string
 	for i := 1; i < len(rulePlaceWords); i++ {
@@ -89,7 +89,7 @@ func (m Model) proposalCard(p hostProposal, w int, chosen bool) []string {
 	}
 	lines = append(lines, fit("     "+ansi.Truncate(strings.Join(places, "  "), room, "…"), w))
 	rk := m.keys.rule
-	lines = append(lines, fit("     "+st.muted.Render(ansi.Truncate(rk.Yes.Help().Key+" starts it on rule/"+p.Slug+" · "+rk.No.Help().Key+" drops it", room, "…")), w))
+	lines = append(lines, fit("     "+st.muted.Render(ansi.Truncate(rk.Yes.Help().Key+" starts it on rule/"+reviewVisible(p.Slug)+" · "+rk.No.Help().Key+" drops it", room, "…")), w))
 	return lines
 }
 

@@ -83,3 +83,27 @@ func TestYesStartsAMatchFromTheDesk(t *testing.T) {
 		t.Fatalf("n sent %+v, want proposal-no:p1a2", acts)
 	}
 }
+
+// Hostile: a comment or a rule that holds an escape sequence is drawn as
+// text on the card; nothing of it reaches the terminal.
+func TestProposalCardDrawsEscapesAsText(t *testing.T) {
+	s := boardMatch("ux-pass", time.Hour)
+	st := boardState(s)
+	p := ruleProposal()
+	p.Rule = "Say why\u202e."
+	p.Comments[0].Text = "\x1b]0;pwned\x07 skipped"
+	st.Proposals = []review.Proposal{p}
+	m, _ := sideConsole(t, st)
+	m.toList()
+	lines, _, _ := m.sideList(80, 40)
+	raw := strings.Join(lines, "\n")
+	if strings.Contains(raw, "\x1b]0;") || strings.Contains(raw, "\u202e") {
+		t.Fatalf("the card draws the escape raw: %q", raw)
+	}
+	text := strings.Join(plainLines(lines), "\n")
+	for _, want := range []string{"^[]0;pwned^G skipped", "Say why<U+202E>."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the card does not read %q:\n%s", want, text)
+		}
+	}
+}

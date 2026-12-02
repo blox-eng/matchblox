@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -29,12 +31,17 @@ var ruleComments = []string{
 // send, and the scan shows it.
 func proposalWorld(t *testing.T) (*scanWorld, review.Proposal) {
 	t.Helper()
+	return proposalWorldOf(t, ruleComments)
+}
+
+func proposalWorldOf(t *testing.T, comments []string) (*scanWorld, review.Proposal) {
+	t.Helper()
 	w := newScanWorld(t, "main")
 	w.s.mu.Lock()
 	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo, Agent: "claude", SessionID: "s0"}}
 	w.s.mu.Unlock()
 	st := w.store("feat")
-	for i, text := range ruleComments {
+	for i, text := range comments {
 		head := "head" + string(rune('a'+i))
 		if err := st.Comment(review.Comment{File: "internal/sync/run.go", Line: 10 + i, Side: "new", Code: "return nil", Text: text, Head: head}); err != nil {
 			t.Fatal(err)
@@ -228,4 +235,65 @@ func fmtJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// The rule's first message names the rule and the place first, then each
+// comment up to 140 characters, in 1200 characters at most, cut on whole
+// characters.
+func TestRuleBriefHasRoom(t *testing.T) {
+	long := strings.Repeat("é—", 200)
+	p := review.Proposal{Rule: "Say which file was skipped and why."}
+	for range 4 {
+		p.Comments = append(p.Comments, review.Comment{Text: long})
+	}
+	text := rulePrompt(p, 2)
+	rule, place, first := strings.Index(text, "Say which file was skipped and why"), strings.Index(text, "a lint rule or a test"), strings.Index(text, "é—")
+	if rule < 0 || place < rule || first < place {
+		t.Fatalf("the rule and the place do not come first: %s", text)
+	}
+	cut := string([]rune(long)[:140])
+	if strings.Count(text, cut) != 4 || strings.Contains(text, string([]rune(long)[:141])) {
+		t.Fatalf("each comment is not cut at 140 characters: %s", text)
+	}
+	if n := utf8.RuneCountInString(text); n > 1200 || !utf8.ValidString(text) || proto.CheckBrief(text) != nil {
+		t.Fatalf("%d characters, valid %v, %v", n, utf8.ValidString(text), proto.CheckBrief(text))
+	}
+	for range 10 {
+		p.Comments = append(p.Comments, review.Comment{Text: long})
+	}
+	text = rulePrompt(p, 1)
+	if n := utf8.RuneCountInString(text); n > 1200 || !strings.Contains(text, "more") {
+		t.Fatalf("14 comments: %d characters, and it does not say more are left out: %s", n, text)
+	}
+	p.Comments = []review.Comment{{Text: "short one"}, {Text: "short two"}, {Text: "short three"}}
+	if text := rulePrompt(p, 1); !strings.Contains(text, "short one") || !strings.Contains(text, "short three") || strings.Contains(text, "…") {
+		t.Fatalf("short comments are cut: %s", text)
+	}
+}
+
+// y starts the rule's match with a brief past a typed first message's
+// 500 characters; a first message that long from a console is refused.
+func TestYesTakesALongBrief(t *testing.T) {
+	var comments []string
+	for i := range 3 {
+		comments = append(comments, fmt.Sprintf("%d %s", i, strings.Repeat("say which file failed and why ", 10)))
+	}
+	w, p := proposalWorldOf(t, comments)
+	w.s.Mux = &muxtest.Fake{}
+	w.s.WorktreeStep = func(_ context.Context, dir, branch string) ([]string, string, error) {
+		return []string{"git", "-C", dir, "worktree", "add", branch}, dir, nil
+	}
+	var ran [][]string
+	w.s.Actions.Run = func(argv []string) error { ran = append(ran, argv); return nil }
+	if res := w.proposalAct(proto.ProposalYesPrefix, p.ID, "1"); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	brief := rulePrompt(p, 1)
+	if utf8.RuneCountInString(brief) <= 500 || !slices.ContainsFunc(ran, func(argv []string) bool { return slices.Contains(argv, brief) }) {
+		t.Fatalf("the brief (%d characters) is not the first message: %q", utf8.RuneCountInString(brief), ran)
+	}
+	text, _ := json.Marshal(proto.NewSession{Where: w.repo, Agent: "claude", First: brief})
+	if res := w.s.act(t.Context(), proto.Act{RecID: NewSessionID, Confirm: "y", Text: string(text), Console: true, FromPlaced: true}); res.Err == "" {
+		t.Fatal("a console's first message past 500 characters is not refused")
+	}
 }

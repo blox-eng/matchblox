@@ -172,6 +172,8 @@ func (r rules) check(repo string, pr Proposed, sent []sentComment, byID map[stri
 		return Proposal{}, "it has no rule"
 	case utf8.RuneCountInString(rule) > maxRule:
 		return Proposal{}, fmt.Sprintf("the rule is over %d characters", maxRule)
+	case strings.IndexFunc(rule, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0:
+		return Proposal{}, "the rule holds a control or format character"
 	case !oneSentence(rule):
 		return Proposal{}, "the rule is more than one sentence"
 	}
@@ -210,7 +212,7 @@ func (r rules) check(repo string, pr Proposed, sent []sentComment, byID map[stri
 		return Proposal{}, "its comments are a rule already proposed"
 	}
 	id := clusterID(keys)
-	return Proposal{ID: id, Repo: repo, Rule: rule, Slug: slugOf(rule), Comments: cs}, ""
+	return Proposal{ID: id, Repo: repo, Rule: rule, Slug: slugOf(rule) + "-" + id[:4], Comments: cs}, ""
 }
 
 // oneSentence tells if rule is one sentence: no line break, and no ., !
@@ -393,8 +395,10 @@ func clip(s string, n int) string {
 	return s
 }
 
-// slugOf is rule as a branch name's last part: lower-case letters and
-// digits joined by -, at most 40 characters.
+// slugOf is rule as the start of a branch name's last part: lower-case
+// ASCII letters and digits joined by -, at most 40 characters, "rule"
+// when it has none. Learn adds the proposal's id, so two like rules get
+// two branches.
 func slugOf(rule string) string {
 	words := strings.FieldsFunc(strings.ToLower(rule), func(r rune) bool { return r > unicode.MaxASCII || !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	slug := ""

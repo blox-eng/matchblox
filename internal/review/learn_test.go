@@ -106,7 +106,7 @@ func TestLearnKeepsAValidProposal(t *testing.T) {
 	if !slices.Equal(texts, likeComments) || got.Repo != "acme/shop" || got.Rule != "Say which file was skipped and why." {
 		t.Fatalf("proposal %+v", got)
 	}
-	if want := "say-which-file-was-skipped-and-why"; got.Slug != want {
+	if want := "say-which-file-was-skipped-and-why-" + got.ID[:4]; got.Slug != want {
 		t.Fatalf("slug %q, want %q", got.Slug, want)
 	}
 	// The same proposal again is kept once.
@@ -136,6 +136,9 @@ func TestLearnDropsInvalid(t *testing.T) {
 		"long rule":    {Rule: strings.Repeat("a", 299) + ".", CommentIDs: []string{"c1", "c2", "c4"}},
 		"two rules":    {Rule: "Say why. Name the file.", CommentIDs: []string{"c1", "c2", "c4"}},
 		"no rule":      {Rule: "  ", CommentIDs: []string{"c1", "c2", "c4"}},
+		"escape":       {Rule: "Say why.\x1b]0;x\x07", CommentIDs: []string{"c1", "c2", "c4"}},
+		"bidi":         {Rule: "Say why \u202e.", CommentIDs: []string{"c1", "c2", "c4"}},
+		"c1 control":   {Rule: "Say why \u009b.", CommentIDs: []string{"c1", "c2", "c4"}},
 	}
 	for name, bad := range cases {
 		dropped := learn(t, root, "acme/shop", &fakeProposer{out: []Proposed{bad}})
@@ -220,5 +223,27 @@ func TestDecidedIsNotProposedAgain(t *testing.T) {
 	}
 	if err := Dismiss(t.TempDir(), "acme/shop", "nope"); err == nil {
 		t.Fatal("a decision on no proposal: no error")
+	}
+}
+
+// Two rules with the same words, or with none in ASCII, start on
+// branches of their own.
+func TestSlugIsUnique(t *testing.T) {
+	root := t.TempDir()
+	sendAll(t, root, "acme/shop", "a1", "a2", "a3", "b1", "b2", "b3", "x1", "x2", "x3")
+	learn(t, root, "acme/shop", &fakeProposer{out: []Proposed{
+		{Rule: "Say why.", CommentIDs: []string{"c1", "c2", "c3"}},
+		{Rule: "Say why!", CommentIDs: []string{"c4", "c5", "c6"}},
+		{Rule: "Кажи защо.", CommentIDs: []string{"c7", "c8", "c9"}},
+	}})
+	ps := proposalsOf(t, root, "acme/shop")
+	if len(ps) != 3 {
+		t.Fatalf("%d proposals: %+v", len(ps), ps)
+	}
+	if ps[0].Slug == ps[1].Slug || !strings.HasPrefix(ps[0].Slug, "say-why-") {
+		t.Fatalf("slugs %q and %q", ps[0].Slug, ps[1].Slug)
+	}
+	if want := "rule-" + ps[2].ID[:4]; ps[2].Slug != want {
+		t.Fatalf("a rule with no ASCII word: slug %q, want %q", ps[2].Slug, want)
 	}
 }
