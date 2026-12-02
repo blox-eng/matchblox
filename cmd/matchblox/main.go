@@ -522,8 +522,9 @@ func parseCommand(args []string) (cmd, host string, rest []string, err error) {
 
 // homeBinds are the tmux settings of a console in its home session. The
 // console's mark and size take its own pane, from the environment, only
-// when it is a tmux pane id. closeBefore is what prefix x runs outside the
-// console's window (panes.CloseKeyBefore).
+// when it is a tmux pane id. closeBefore is the builder's own binding of
+// prefix x, which still runs outside the console's window
+// (panes.CloseKeyBefore).
 func homeBinds(pane, closeBefore string) [][]string {
 	var binds [][]string
 	if remote.PaneID(pane) {
@@ -532,10 +533,12 @@ func homeBinds(pane, closeBefore string) [][]string {
 	return append(binds, panes.CommandKeysArgv(), panes.MarkKeyArgv(), panes.BeltKeyArgv(), panes.TapKeysArgv(), panes.ViewerHookArgv(), panes.BesideKeysArgv(), panes.CloseKeyArgv(closeBefore), panes.BesideHookArgv(), remote.ViewHookArgv())
 }
 
-// closeKeyBefore reads what prefix x runs now, for panes.CloseKeyBefore.
+// closeKeyBefore reads the binding of prefix x now, for panes.CloseKeyBefore.
+// list-keys fails on an unbound x, and gives "".
 func closeKeyBefore() string {
-	keys, _ := exec.Command("tmux", "list-keys", "-T", "prefix", "x").Output()
-	kept, _ := exec.Command("tmux", "show-option", "-gqv", panes.CloseBeforeOption).Output()
+	tmux := mux.Command("")
+	keys, _ := exec.Command(tmux[0], append(tmux[1:], "list-keys", "-T", "prefix", "x")...).Output()               //nolint:gosec // fixed argv
+	kept, _ := exec.Command(tmux[0], append(tmux[1:], "show-option", "-gqv", panes.CloseBeforeOption)...).Output() //nolint:gosec // fixed argv
 	return panes.CloseKeyBefore(string(keys), strings.TrimSpace(string(kept)))
 }
 

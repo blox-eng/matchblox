@@ -19,7 +19,7 @@ func TestHomeBindsTakeOnlyAPaneID(t *testing.T) {
 	if b := homeBinds("%7", ""); !has(b, "-t %7 @matchblox_home 1") || !has(b, "-t %7 window-size") {
 		t.Errorf("the console's pane is not marked and sized: %q", b)
 	}
-	if b := homeBinds("%7", "display-message mine"); !has(b, "-T prefix x if-shell") || !has(b, "display-message mine") {
+	if b := homeBinds("%7", "bind-key -T prefix x display-message mine"); !has(b, "-T prefix x if-shell") || !has(b, "display-message mine") {
 		t.Errorf("prefix x is not bound, or loses the binding before: %q", b)
 	}
 }

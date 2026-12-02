@@ -1,12 +1,14 @@
 package panes
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -506,18 +508,79 @@ func attach(t *testing.T, sock, target string) *os.File {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	go drain(ptmx)
+	d := &drawing{}
+	drawn.Store(ptmx, d)
+	t.Cleanup(func() { drawn.Delete(ptmx) })
+	go drain(ptmx, d)
 	return ptmx
 }
 
-// drain reads what tmux draws, so a full terminal never blocks it.
-func drain(f *os.File) {
+// drawn is what tmux drew last on each attached terminal.
+var drawn sync.Map // *os.File to *drawing
+
+type drawing struct {
+	mu    sync.Mutex
+	b     []byte
+	total int // bytes drawn since attach; a mark counts these, so a trim keeps it
+}
+
+// drawingKept is how much of a terminal's output a drawing keeps.
+const drawingKept = 64 << 10
+
+// drain reads what tmux draws, so a full terminal never blocks it, and
+// keeps its end in d.
+func drain(f *os.File, d *drawing) {
 	b := make([]byte, 4096)
 	for {
-		if _, err := f.Read(b); err != nil {
+		n, err := f.Read(b)
+		d.mu.Lock()
+		d.b, d.total = append(d.b, b[:n]...), d.total+n
+		if len(d.b) > drawingKept {
+			d.b = d.b[len(d.b)-drawingKept:]
+		}
+		d.mu.Unlock()
+		if err != nil {
 			return
 		}
 	}
+}
+
+func TestDrewSinceKeepsItsMarkPastTheKeptEnd(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &drawing{}
+	drawn.Store(r, d)
+	t.Cleanup(func() { drawn.Delete(r) })
+	go drain(r, d)
+	_, _ = w.Write(bytes.Repeat([]byte("."), drawingKept))
+	_ = w.Close()
+	var mark int
+	waitFor(t, func() bool { _, mark = drewSince(r, 0); return mark == drawingKept })
+	d.mu.Lock() // as drain does once the drawing is full
+	d.b, d.total = append(d.b, "(y/n)"...), d.total+5
+	if len(d.b) > drawingKept {
+		d.b = d.b[len(d.b)-drawingKept:]
+	}
+	d.mu.Unlock()
+	if s, next := drewSince(r, mark); s != "(y/n)" || next != drawingKept+5 {
+		t.Fatalf("drew %q, next mark %d", s, next)
+	}
+}
+
+// drewSince is what tmux drew on f after the mark from, and the next mark.
+func drewSince(f *os.File, from int) (string, int) {
+	v, ok := drawn.Load(f)
+	if !ok {
+		return "", from
+	}
+	d := v.(*drawing)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	at := from - (d.total - len(d.b)) // the bytes before d.b are trimmed
+	at = max(0, min(at, len(d.b)))
+	return string(d.b[at:]), d.total
 }
 
 func waitFor(t *testing.T, ok func() bool) {
