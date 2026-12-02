@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -28,9 +30,10 @@ var learnTimeout = 60 * time.Second
 const learnMaxOut = 64 << 10
 
 // headless is each agent CLI's arguments for one answer to stdin: no
-// tool, no MCP server, no slash command, no session kept, JSON out.
+// tool, no MCP server, no slash command, no session kept, the answer's
+// text alone out.
 var headless = map[string][]string{
-	"claude": {"-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"},
+	"claude": {"-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"},
 }
 
 // learner is when each repository last asked the model, and which ask now.
@@ -180,15 +183,31 @@ func learnPrompt(a review.Ask) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// cliResult is the agent CLI's own JSON result around the model's text.
+type cliResult struct {
+	Type    string  `json:"type"`
+	IsError bool    `json:"is_error"`
+	Result  *string `json:"result"`
+}
+
 // parseProposals reads the agent CLI's answer: the model's JSON, alone or
-// in the CLI's own JSON result, fenced in a code block or not.
+// in the CLI's own JSON result (one object, or the last "result" of an
+// array of events), fenced in a code block or not.
 func parseProposals(out []byte) ([]review.Proposed, error) {
 	text := out
-	var env struct {
-		IsError bool    `json:"is_error"`
-		Result  *string `json:"result"`
+	var env cliResult
+	var events []cliResult
+	if json.Unmarshal(out, &events) == nil {
+		for _, e := range slices.Backward(events) {
+			if e.Type == "result" {
+				env = e
+				break
+			}
+		}
+	} else if json.Unmarshal(out, &env) != nil {
+		env = cliResult{}
 	}
-	if json.Unmarshal(out, &env) == nil && env.Result != nil {
+	if env.Result != nil {
 		if env.IsError {
 			return nil, errors.New("the agent CLI answered an error: " + clipRunes(strings.TrimSpace(*env.Result), 200))
 		}
@@ -221,9 +240,24 @@ func RunHeadless(ctx context.Context, argv []string, stdin []byte) ([]byte, erro
 	errOut := &capped{max: 4 << 10}
 	cmd.Stdout, cmd.Stderr = out, errOut
 	if err := cmd.Run(); err != nil {
-		return out.b.Bytes(), fmt.Errorf("%s: %w: %s", argv[0], err, clipRunes(strings.TrimSpace(errOut.b.String()), 200))
+		why := visible(errOut.b.String())
+		if why == "" {
+			why = visible(out.b.String())
+		}
+		return out.b.Bytes(), fmt.Errorf("%s: %w: %s", argv[0], err, clipRunes(why, 200))
 	}
 	return out.b.Bytes(), nil
+}
+
+// visible is s on one line with no control, escape or other unprinted
+// character: what a log line can quote of a CLI's output.
+func visible(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, s)), " ")
 }
 
 // capped keeps the first max bytes written to it, and takes the rest.

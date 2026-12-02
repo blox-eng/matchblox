@@ -123,7 +123,7 @@ func TestLearnRunsHeadlessWithTheCommentsFenced(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("%d calls, want one", len(calls))
 	}
-	want := []string{"/usr/bin/claude", "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"}
+	want := []string{"/usr/bin/claude", "-p", "--output-format", "text", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands"}
 	if !slices.Equal(calls[0].argv, want) {
 		t.Fatalf("argv %q, want %q", calls[0].argv, want)
 	}
@@ -283,5 +283,45 @@ func TestRunHeadlessCapsTheAnswer(t *testing.T) {
 	}
 	if _, err := RunHeadless(t.Context(), []string{"sh", "-c", "echo no credit >&2; exit 3"}, nil); err == nil || !strings.Contains(err.Error(), "no credit") {
 		t.Fatalf("a failing CLI: %v", err)
+	}
+}
+
+// eventsArray is the shape claude 2.1.334 prints for --output-format json:
+// an array of events, the result last.
+func eventsArray(isError bool, result string) string {
+	last, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": isError, "result": result, "num_turns": 1})
+	return `[{"type":"system","subtype":"init","tools":[]},{"type":"system","subtype":"status"},{"type":"system","subtype":"hook"},` +
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"{\"proposals\":[]}"}]}},` +
+		`{"type":"assistant","message":{"content":[]}},{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}},` + string(last) + `]`
+}
+
+func TestParseProposalsReadsWhatTheCLIPrints(t *testing.T) {
+	for name, out := range map[string]string{
+		"an events array": eventsArray(false, threeIDs),
+		"text":            threeIDs + "\n",
+		"one result":      envelope(threeIDs),
+	} {
+		ps, err := parseProposals([]byte(out))
+		if err != nil || len(ps) != 1 || ps[0].Rule != "Say which file was skipped and why." {
+			t.Fatalf("%s: %+v, %v", name, ps, err)
+		}
+	}
+	if ps, err := parseProposals([]byte(eventsArray(false, `{"proposals":[]}`))); err != nil || len(ps) != 0 {
+		t.Fatalf("no proposals: %+v, %v", ps, err)
+	}
+	if _, err := parseProposals([]byte(eventsArray(true, "no credit"))); err == nil || !strings.Contains(err.Error(), "no credit") {
+		t.Fatalf("an error in the array: %v", err)
+	}
+}
+
+// A CLI that fails can say why on stdout alone; the reason quotes it.
+func TestRunHeadlessFailureQuotesStdout(t *testing.T) {
+	_, err := RunHeadless(t.Context(), []string{"sh", "-c", `printf 'Not logged in\033[0m\n'; exit 1`}, nil)
+	if err == nil || !strings.Contains(err.Error(), "Not logged in") || strings.ContainsRune(err.Error(), 0x1b) {
+		t.Fatalf("a failure on stdout: %q", err)
+	}
+	_, err = RunHeadless(t.Context(), []string{"sh", "-c", `printf '%0300d' 0; exit 1`}, nil)
+	if err == nil || strings.Count(err.Error(), "0") > 210 {
+		t.Fatalf("a long failure is not clipped: %d bytes", len(err.Error()))
 	}
 }
