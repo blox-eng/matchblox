@@ -1,8 +1,12 @@
 package panestream
 
 import (
+	"context"
 	"io"
+	"strconv"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/tmuxtest"
@@ -305,5 +309,94 @@ func TestResizeOfAnOlderTakeDoesNothing(t *testing.T) {
 	}
 	if got := size(); got != "60x30" {
 		t.Errorf("the newest take's size: the window is %s, want 60x30", got)
+	}
+}
+
+// TestATakeAfterAFailedGiveKeepsTheDesksMark: a give on a stalled server
+// loses its take but leaves the window marked; a take of that window
+// before the next start keeps the desk's mark, so the next give gives the
+// desk its window back.
+func TestATakeAfterAFailedGiveKeepsTheDesksMark(t *testing.T) {
+	server, tmux := desk(t)
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	tmux("set-option", "-w", "-t", "work", "window-status-format", "#I:#W")
+	c := open(t, server, pane)
+	z := NewSizer()
+	if err := z.Take(t.Context(), c, pane, 40, 20); err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(tmux("display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	resume := func() { _ = syscall.Kill(pid, syscall.SIGCONT) }
+	t.Cleanup(resume)
+	stalled, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := z.Give(stalled, c, pane); err == nil {
+		t.Fatal("a give on a stalled server gave the window back")
+	}
+	resume()
+
+	if err := z.Take(t.Context(), c, pane, 40, 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Give(t.Context(), c, pane); err != nil {
+		t.Fatal(err)
+	}
+	size := func() string { return tmux("display-message", "-p", "-t", pane, "#{window_width}x#{window_height}") }
+	local := func(name string) string { return tmux("show-options", "-wqv", "-t", "work", name) }
+	waitUntil(t, "the desk size", func() bool { return size() == "200x50" })
+	if got := local("window-size"); got != "" {
+		t.Errorf("window-size %q, want unset again", got)
+	}
+	if got := local("window-status-format"); got != "#I:#W" {
+		t.Errorf("window-status-format %q, want #I:#W again", got)
+	}
+	if got := local("window-status-current-format"); got != "" {
+		t.Errorf("window-status-current-format %q, want unset again", got)
+	}
+	if got := local(mux.PocketMark); got != "" {
+		t.Errorf("mark %q left", got)
+	}
+}
+
+// elsewhere is a Ctl's command writer that sends its writes past the
+// first to another client: tmux runs them, and the Ctl never gets their
+// replies.
+type elsewhere struct {
+	io.Writer
+	other  io.Writer
+	writes int
+}
+
+func (e *elsewhere) Write(b []byte) (int, error) {
+	if e.writes++; e.writes > 1 {
+		return e.other.Write(b)
+	}
+	return e.Writer.Write(b)
+}
+
+// TestATakeThatRunsOutOfTimeGivesTheWindowBack: tmux marks and sizes the
+// window but its replies do not come before ctx ends; the take still gives
+// the window back.
+func TestATakeThatRunsOutOfTimeGivesTheWindowBack(t *testing.T) {
+	server, tmux := desk(t)
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	c := open(t, server, pane)
+	c.in = &elsewhere{Writer: c.in, other: tmuxtest.Control(t, server, "work", "-f", "ignore-size")}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := NewSizer().Take(ctx, c, pane, 40, 20); err == nil {
+		t.Fatal("a take with no replies did not fail")
+	}
+	waitUntil(t, "the desk size", func() bool {
+		return tmux("display-message", "-p", "-t", pane, "#{window_width}x#{window_height}") == "200x50"
+	})
+	if got := tmux("show-options", "-wqv", "-t", "work", mux.PocketMark); got != "" {
+		t.Errorf("mark %q left", got)
 	}
 }
