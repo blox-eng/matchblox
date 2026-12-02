@@ -121,6 +121,16 @@ func TestHoldEnvSurvivesKeyFilter(t *testing.T) {
 	t.Setenv("GIT_CONFIG_COUNT", "")
 	t.Setenv("GIT_CONFIG_PARAMETERS", "")
 	s, args, _ := holdLaunch(t)
+	// git 2.46 and later runs reference-transaction in `git init` before
+	// the folder looks like a repository, so the forwarder runs the
+	// binary: it must exist.
+	stub := filepath.Join(t.TempDir(), "matchblox")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // a test hook binary
+		t.Fatal(err)
+	}
+	if err := review.WriteHooks(filepath.Join(filepath.Dir(s.StatePath), "hooks"), stub); err != nil {
+		t.Fatal(err)
+	}
 	home := t.TempDir()
 	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + filepath.Join(home, ".config"), "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
 	for _, a := range args {

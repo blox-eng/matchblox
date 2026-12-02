@@ -336,7 +336,7 @@ func withLock(dir string, do func() error) error {
 		return err
 	}
 	if f != nil {
-		defer f.Close() //nolint:errcheck // closing drops the lock
+		defer func() { _ = f.Close() }() // closing drops the lock
 	}
 	return do()
 }

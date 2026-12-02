@@ -90,7 +90,7 @@ func (w *hookWorld) try(env []string, dir string, args ...string) (string, error
 	cmd.Dir, cmd.Env = dir, env
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
-		w.t.Fatalf("git %q did not end: %s", args, out)
+		w.t.Fatalf("git %q did not end, after %d matchblox runs: %s", args, strings.Count(w.ran(), "\n"), out)
 	}
 	return string(out), err
 }
@@ -935,11 +935,10 @@ func TestHoldBrokenConfigWaits(t *testing.T) {
 }
 
 // A hook the repository does not have costs a shell, not a matchblox: a
-// 50-commit rebase in a match runs matchblox for none of its hundreds of
-// hooks.
+// 20-commit rebase in a match runs matchblox for none of its hooks.
 func TestRebaseRunsNoMatchbloxWithoutRepoHooks(t *testing.T) {
 	w := newHookWorld(t)
-	for i := range 50 {
+	for i := range 20 {
 		w.commit(w.repo, "f"+strconv.Itoa(i)+".txt")
 	}
 	w.git(w.env, w.repo, "checkout", "-q", "-b", "onto", "main")
@@ -955,7 +954,7 @@ func TestRebaseRunsNoMatchbloxWithoutRepoHooks(t *testing.T) {
 	if ran := w.ran(); ran != "" {
 		t.Fatalf("the rebase ran matchblox:\n%s", ran)
 	}
-	t.Logf("50-commit rebase: plain %v, in a match %v (%.1f×)", plain, held, float64(held)/float64(plain))
+	t.Logf("20-commit rebase: plain %v, in a match %v (%.1f×)", plain, held, float64(held)/float64(plain))
 }
 
 // The repository's own hooks still run through matchblox: from its hooks

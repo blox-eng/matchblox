@@ -466,15 +466,16 @@ func refViews(ctx context.Context, run gitscan.Runner, dir string, urls map[stri
 		return nil, nil, err
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 {
+		hash, ref, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
 			continue
 		}
-		if b, ok := strings.CutPrefix(f[1], "refs/heads/"); ok {
-			local[b] = f[0]
+		ref, symref, _ := strings.Cut(ref, " ")
+		if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+			local[b] = hash
 			continue
 		}
-		rest, ok := strings.CutPrefix(f[1], "refs/remotes/")
+		rest, ok := strings.CutPrefix(ref, "refs/remotes/")
 		if !ok {
 			continue
 		}
@@ -482,10 +483,10 @@ func refViews(ctx context.Context, run gitscan.Runner, dir string, urls map[stri
 			b, ok := strings.CutPrefix(rest, name+"/")
 			switch {
 			case !ok:
-			case b == "HEAD" && len(f) == 3:
-				v.DefaultBranch, _ = strings.CutPrefix(f[2], "refs/remotes/"+name+"/")
+			case b == "HEAD" && symref != "":
+				v.DefaultBranch, _ = strings.CutPrefix(symref, "refs/remotes/"+name+"/")
 			case b != "HEAD":
-				v.Heads[b] = f[0]
+				v.Heads[b] = hash
 			}
 			views[name] = v
 		}
@@ -828,8 +829,7 @@ func phoneKey(path string) ([]byte, error) {
 		return nil, err
 	}
 	if _, err := f.Write(key); err != nil {
-		f.Close()
-		return nil, err
+		return nil, errors.Join(err, f.Close(), os.Remove(path))
 	}
 	return key, f.Close()
 }
