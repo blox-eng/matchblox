@@ -10,6 +10,8 @@ public enum PaneEvent: Equatable, Sendable {
     case live
     /// No open was sent: `code` is a `PaneCode`, or `matchblox` for a host that streams no panes.
     case refused(code: String)
+    /// The link stopped and does not come back by itself: `line` says the fix.
+    case stopped(line: String)
 }
 
 /// One open session: the bytes its terminal draws, in the stream's order, and the keys it
@@ -79,6 +81,10 @@ public struct PaneScreen: Equatable, Sendable {
             reach = nil
         case .refused(let code):
             stop(code)
+        case .stopped(let line):
+            stream = nil
+            reach = nil
+            phase = .refused(line)
         }
         return nil
     }

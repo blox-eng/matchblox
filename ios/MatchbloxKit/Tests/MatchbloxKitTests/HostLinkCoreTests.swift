@@ -109,6 +109,28 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(written, [])
     }
 
+    func testAnOpeningSessionHearsWhenTheLinkStops() async throws {
+        let link = FakeLink(failures: [.hostKeyChanged])
+        let core = HostLinkCore(transport: link, label: "desk")
+        let fix = Opening.feedStopLine(.hostKeyChanged, host: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+
+        let stop = await pane.next()
+        XCTAssertEqual(stop, .stopped(line: fix))
+        let after = await pane.next()
+        XCTAssertNil(after, "the stream ends after the stop")
+
+        var screen = PaneScreen(name: "api", host: "desk")
+        _ = screen.apply(.stopped(line: fix))
+        XCTAssertEqual(screen.phase, .refused(fix))
+
+        var late = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        let lateStop = await late.next()
+        XCTAssertEqual(lateStop, .stopped(line: fix))
+        let dials = await link.dials
+        XCTAssertEqual(dials, 1)
+    }
+
     func testOpenBeforeLiveWaitsForTheHello() async throws {
         let link = FakeLink()
         let core = HostLinkCore(transport: link, label: "desk")

@@ -36,6 +36,8 @@ public actor HostLinkCore {
     private var streamsPanes: Bool?
     /// The host's matchblox speaks no phone mode this Pocket reads: no dial until the feed asks again.
     private var outdated: PhoneStream.Outdated?
+    /// The fix line of a link that stopped: no dial until the feed asks again.
+    private var stopped: String?
     /// Bumped by every dial and hang-up: a connection that is no longer the link's says nothing.
     private var generation = 0
     private var started = false
@@ -85,6 +87,11 @@ public actor HostLinkCore {
         let (events, out) = AsyncStream<PaneEvent>.makeStream()
         if let outdated {
             out.yield(.refused(code: Self.code(outdated)))
+            out.finish()
+            return events
+        }
+        if let stopped {
+            out.yield(.stopped(line: stopped))
             out.finish()
             return events
         }
@@ -149,6 +156,7 @@ public actor HostLinkCore {
         feedOut?.finish()
         feedOut = out
         outdated = nil
+        stopped = nil
         for event in [hello, state].compactMap({ $0 }) { out.yield(event) }
         start()
         await act(schedule.on(.tryAgain, at: .now))
@@ -185,8 +193,11 @@ public actor HostLinkCore {
                 await hangUp()
                 down()
             case .stop(let failure):
-                feedOut?.yield(.error(Opening.feedStopLine(failure, host: label)))
+                let line = Opening.feedStopLine(failure, host: label)
+                stopped = line
+                feedOut?.yield(.error(line))
                 feedOut?.yield(.reaching(since: seen ?? Date(), says: true))
+                for key in panes.keys { finish(key, .stopped(line: line)) }
             }
         }
     }
