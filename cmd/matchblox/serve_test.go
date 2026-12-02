@@ -3,12 +3,16 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/transport"
 )
+
+// relayDevice is the paired id of the key line the relay runs for.
+const relayDevice = "a1b2c3d4e5f6"
 
 // relayPair runs phoneRelay for the key line's device between a fake phone
 // and a fake service, each over its own net.Pipe, and returns the far ends
@@ -62,17 +66,18 @@ func TestPhoneRelayRefusesAHookFirst(t *testing.T) {
 	}
 }
 
-// Whatever the phone says it is, the service hears a phone; the rest of the
+// Whatever the phone says it is, the service hears a phone, with the id
+// of its key line; the rest of the
 // stream passes both ways as it was sent.
 func TestPhoneRelayRewritesAConsoleHello(t *testing.T) {
-	phone, service, done := relayPair(t, "")
+	phone, service, done := relayPair(t, relayDevice)
 	// The service says hello first, and Pocket waits for it (its phone
 	// mark) before it says its own: the relay must not hold it back.
 	go func() { _ = service.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Phone: true}) }()
 	if env, err := phone.Recv(); err != nil || env.Kind != proto.KindHello {
 		t.Fatalf("phone got %v, %v before its hello", env.Kind, err)
 	}
-	sent := proto.Hello{Version: proto.Version, Binary: "0.60.0", Host: "ws-1", OS: "ios", Arch: "arm64", Client: proto.ClientConsole}
+	sent := proto.Hello{Version: proto.Version, Binary: "0.60.0", Host: "ws-1", OS: "ios", Arch: "arm64", Client: proto.ClientConsole, Device: "ffffffffffff"}
 	go func() { _ = phone.Send(proto.KindHello, "", sent) }()
 	env, err := service.Recv()
 	if err != nil || env.Kind != proto.KindHello {
@@ -83,8 +88,8 @@ func TestPhoneRelayRewritesAConsoleHello(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := sent
-	want.Client = proto.ClientPhone
-	if h != want {
+	want.Client, want.Device = proto.ClientPhone, relayDevice // the key line's id, never the phone's word
+	if !reflect.DeepEqual(h, want) {
 		t.Fatalf("hello at the service = %+v, want %+v", h, want)
 	}
 

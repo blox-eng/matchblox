@@ -17,6 +17,12 @@ All notable changes to matchblox are in this file. The format follows
   by the key it signs in with, never by what it says. Today's Pocket still
   opens the console; the Pocket that opens a session this way comes next.
   It needs tmux 3.2 or newer.
+- **Read an agent's change before it pushes.** `D` on the desk shows the
+  change file by file, as on a pull request. A comment on a line goes to
+  the agent, and `y` says the head is ok to push. An agent's push that
+  touches a sensitive path, such as CI, sign-in or secrets, waits for
+  your read. Your own push never waits. A push that went around the wait
+  shows as `pushed without review`.
 
 ### Changed
 
@@ -35,6 +41,11 @@ All notable changes to matchblox are in this file. The format follows
   mode, such as a phone's pane stream, no longer counts as a terminal on
   the desk: it does not hide the USAGE logos, and it never reads as you at
   the keyboard.
+
+## [0.72.1] - 2026-12-01
+
+### Fixed
+
 - **A switch to Codex starts its first prompt.** Codex 0.172's TUI dropped
   the launch prompt while an HTTP MCP server was connecting: the pane sat
   idle and Enter queued. A start or a switch now disables those HTTP
@@ -2331,7 +2342,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.72.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.72.1...HEAD
+[0.72.1]: https://github.com/blox-eng/matchblox/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/blox-eng/matchblox/compare/v0.71.2...v0.72.0
 [0.71.2]: https://github.com/blox-eng/matchblox/compare/v0.71.1...v0.71.2
 [0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1

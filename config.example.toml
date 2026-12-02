@@ -76,6 +76,22 @@ send = "chain"           # who send reaches: "chain" or "off"
 mode = "offer"           # "offer" in the console, "auto" installs it a day later, "off" never looks
                          # ("auto" needs a logged-in gh: it installs only a build whose provenance it checked)
 
+[review]                 # when a match's push waits for you to read it
+gate = "sensitive"       # "off", "sensitive", "careful" or "every"
+# [review.repos."acme/shop"]  # one repository's own gate
+# gate = "careful"
+[review.surfaces]        # labels and their path globs; a label here replaces that label's globs
+auth = ["**/auth/**", "**/login/**", "**/session*", "**/session*/**"]
+money = ["**/billing/**", "**/payment*/**"]
+uploads = ["**/upload*/**"]
+webhooks = ["**/webhook*/**"]
+secrets = ["**/.env*", "**/*secret*", "**/*secret*/**", "**/*.pem", "**/*.key"]
+ci = [".github/workflows/**", ".gitlab-ci.yml", ".circleci/**"]
+agent-tools = ["**/.claude/**", "AGENTS.md", "CLAUDE.md", "**/hooks/**"]
+personal-data = ["**/users/**", "**/people/**"]
+migrations = ["**/migrations/**", "**/*.sql"]
+lockfiles = ["go.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.lock"]
+
 [hooks]
 alert = []               # argv run on each new alert, title and evidence appended,
                          # e.g. ["notify-send", "matchblox"]

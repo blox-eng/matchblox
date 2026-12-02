@@ -1,0 +1,82 @@
+package review
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Summary is what the service tells consoles of one match's change: its
+// size and why its push waits, never the diff's text. State is "waits",
+// "pushed-unreviewed" when origin has a head that the gate would hold and
+// that no one approved or let through, or "cannot-read" with Note saying why.
+type Summary struct {
+	Session string   `json:"session"`
+	Repo    string   `json:"repo"`
+	Branch  string   `json:"branch"`
+	Head    string   `json:"head"`
+	Commits int      `json:"commits"`
+	Files   int      `json:"files"`
+	Added   int      `json:"added"`
+	Removed int      `json:"removed"`
+	Why     []Reason `json:"why,omitempty"`
+	State   string   `json:"state"`
+	Note    string   `json:"note,omitempty"`
+}
+
+// NeedsOwner: a review in state needs the owner before anything else of
+// its session, on the desk, on the phone and on the island.
+func NeedsOwner(state string) bool {
+	return state == "waits" || state == "pushed-unreviewed" || state == "cannot-read"
+}
+
+// SummaryOf sums up r, which waits for the reasons of v.
+func SummaryOf(session string, r Review, v Verdict, state string) Summary {
+	sum := Summary{Session: session, Repo: r.Repo, Branch: r.Branch, Head: r.Head,
+		Commits: len(r.Commits), Files: len(r.Files), Why: v.Why, State: state}
+	for _, f := range r.Files {
+		sum.Added += f.Added
+		sum.Removed += f.Removed
+	}
+	return sum
+}
+
+// Stamp changes when the store's record or history changes: a reader
+// that keeps it reads the store again only then.
+func (s *Store) Stamp() string {
+	stamp := ""
+	for _, name := range []string{s.file, s.historyFile()} {
+		if fi, err := os.Stat(name); err == nil {
+			stamp += fmt.Sprintf("%d:%d;", fi.ModTime().UnixNano(), fi.Size())
+		} else {
+			stamp += "-;"
+		}
+	}
+	return stamp
+}
+
+// StoresStamp changes when any store or the history of repo under root
+// changes.
+func StoresStamp(root, repo string) string {
+	r, err := storeName(repo)
+	if err != nil {
+		return "-"
+	}
+	entries, err := os.ReadDir(filepath.Join(root, r))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "" // as an empty folder: opening a store makes one
+	}
+	if err != nil {
+		return "-"
+	}
+	stamp := ""
+	for _, e := range entries {
+		if fi, err := e.Info(); err == nil && !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != startedFile && e.Name() != proposalsFile { // not .lock, .tmp-*, the start mark nor the answers to rules
+			stamp += fmt.Sprintf("%s:%d:%d;", e.Name(), fi.ModTime().UnixNano(), fi.Size())
+		}
+	}
+	return stamp
+}

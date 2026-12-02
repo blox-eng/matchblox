@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
 )
 
 // Theme is near-monochrome and warm. Color is an event: the accent marks the
@@ -68,6 +69,63 @@ type styles struct {
 	stoker, rule lipgloss.Style
 	// ground is painted under every cell; nil leaves the terminal's own.
 	ground color.Color
+	lit    litColours
+}
+
+// litColours draw a change in the review: new code burns, old code is ash,
+// and the code itself is in cool tones. Row and Gutter are the background of
+// an added line and its numbers, Sign its +, Wash and Word a changed word in
+// it; the Ash tokens are the same for a removed line, its changed words
+// struck. HunkRow and Hunk draw a hunk's head.
+type litColours struct {
+	Row, Gutter, Num, Sign, Wash, Word                            color.Color
+	AshRow, AshGutter, AshNum, AshSign, AshText, AshWash, AshWord color.Color
+	HunkRow, Hunk                                                 color.Color
+	Keyword, String, Func, Comment                                color.Color
+}
+
+var darkLit = litColours{
+	Row: lipgloss.Color("#22180D"), Gutter: lipgloss.Color("#2B1E0F"), Num: lipgloss.Color("#B98F44"),
+	Sign: lipgloss.Color("#F5A54A"), Wash: lipgloss.Color("#5A3510"), Word: lipgloss.Color("#FFD27A"),
+	AshRow: lipgloss.Color("#17171A"), AshGutter: lipgloss.Color("#1D1D21"), AshNum: lipgloss.Color("#8A8C96"),
+	AshSign: lipgloss.Color("#8E96A8"), AshText: lipgloss.Color("#8C8A88"),
+	AshWash: lipgloss.Color("#2C2D33"), AshWord: lipgloss.Color("#9A9CA6"),
+	HunkRow: lipgloss.Color("#161A22"), Hunk: lipgloss.Color("#8E96A8"),
+	Keyword: lipgloss.Color("#A9B6CC"), String: lipgloss.Color("#B9C79E"), Func: lipgloss.Color("#F2EADB"), Comment: lipgloss.Color("#9A907F"),
+}
+
+// lightLit is proposed: the owner picks the light values.
+var lightLit = litColours{
+	Row: lipgloss.Color("#FBEBD3"), Gutter: lipgloss.Color("#F5DFBE"), Num: lipgloss.Color("#7A5418"),
+	Sign: lipgloss.Color("#A0500C"), Wash: lipgloss.Color("#F3CB8E"), Word: lipgloss.Color("#5C2E00"),
+	AshRow: lipgloss.Color("#EDEBE6"), AshGutter: lipgloss.Color("#E4E2DC"), AshNum: lipgloss.Color("#5F5E66"),
+	AshSign: lipgloss.Color("#5C6270"), AshText: lipgloss.Color("#6A6661"),
+	AshWash: lipgloss.Color("#DAD8D2"), AshWord: lipgloss.Color("#57565E"),
+	HunkRow: lipgloss.Color("#E7EAF0"), Hunk: lipgloss.Color("#4F5870"),
+	Keyword: lipgloss.Color("#3E5478"), String: lipgloss.Color("#4D6233"), Func: lipgloss.Color("#2B2418"), Comment: lipgloss.Color("#6E6455"),
+}
+
+// tone is the lit colour of a kind of code: one of the four cool tones,
+// or nil for the text's own colour.
+func (st styles) tone(t chroma.TokenType) color.Color {
+	switch {
+	case t.InCategory(chroma.Comment):
+		return st.lit.Comment
+	case t.InSubCategory(chroma.LiteralString):
+		return st.lit.String
+	case t == chroma.NameFunction || t == chroma.NameFunctionMagic:
+		return st.lit.Func
+	case t.InCategory(chroma.Keyword):
+		return st.lit.Keyword
+	}
+	return nil
+}
+
+func litOf(dark bool) litColours {
+	if dark {
+		return darkLit
+	}
+	return lightLit
 }
 
 func newStyles(dark bool) styles {
@@ -77,6 +135,7 @@ func newStyles(dark bool) styles {
 	}
 	st := themed(t)
 	st.stoker, st.rule = st.accent, st.hair
+	st.lit = litOf(dark)
 	return st
 }
 
@@ -84,6 +143,7 @@ func nightStyles() styles {
 	st := themed(nightTheme)
 	st.stoker = lipgloss.NewStyle().Foreground(nightInk)
 	st.rule, st.ground = st.stoker, nightGround
+	st.lit = darkLit
 	return st
 }
 

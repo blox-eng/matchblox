@@ -1,0 +1,30 @@
+ ux-pass · diff against main · 1 file +4 −3                                                                                                            esc chat
+ limits/sources.go  +4 −3  1/1
+ ▸           ⋯ 5 unchanged lines · import (
+      6                                                                               6
+      7   // Source is a place a Cursor token is read from.                           7   // Source is a place a Cursor token is read from.
+      8   type Source struct {                                                        8   type Source struct {
+      9 −     Name string                                                             9 +     Path string
+     10       Seen bool                                                              10       Seen bool
+     11   }                                                                          11   }
+     12                                                                              12
+             ⋯ 23 unchanged lines · func readSources(home string, paths []string) []Source {
+     36       // step 22 of the walk: read, check, keep.                             36       // step 22 of the walk: read, check, keep.
+     37       var out []Source                                                       37       var out []Source
+     38       for _, p := range paths {                                              38       for _, p := range paths {
+     39 −         b, err := os.ReadFile(p)                                           39 +         b, err := os.ReadFile(filepath.Join(home, p))
+     40           if err != nil {                                                    40           if err != nil {
+                                                                                     41 +             // A missing file is no error: the next source is read.
+     41               continue                                                       42               continue
+     42           }                                                                  43           }
+     43 −         out = append(out, Source{Name: string(b)})                         44 +         out = append(out, Source{Path: string(b)})
+     44       }                                                                      45       }
+     45       return out                                                             46       return out
+     46   }                                                                          47   }
+
+
+
+
+
+
+ c comments a line · ] [ files · ↑↓ lines

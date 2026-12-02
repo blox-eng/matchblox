@@ -146,6 +146,8 @@ func run(args []string) error {
 		switch args[0] {
 		case "gate":
 			return gateMain(args[1:])
+		case "prepush":
+			os.Exit(prepush(args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 		case "authorize":
 			return authorize(args[1:])
 		case "pair":
@@ -356,7 +358,11 @@ func run(args []string) error {
 		if *stdio {
 			return serveStdio(path, os.Stdin, os.Stdout, *o.phone, *o.device)
 		}
-		return serve(path, exeAt, func() *service.Service { return newService(cfg, *root) })
+		return serve(path, exeAt, func() *service.Service {
+			s := newService(cfg, *root)
+			s.ConfigPath = *cfgPath
+			return s
+		})
 	case "status":
 		return status(os.Stdout, path, cfg, *root, *text)
 	}
@@ -957,6 +963,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.LimitsLog = &limits.Store{Path: filepath.Join(filepath.Dir(s.StatePath), "limits.jsonl")}
 	s.ChainsPath = filepath.Join(filepath.Dir(s.StatePath), "chains.json")
 	s.PeerLog = filepath.Join(filepath.Dir(s.StatePath), "peers.jsonl")
+	s.LearnRun = service.RunHeadless
 	openStores(s, filepath.Dir(s.StatePath), os.Stderr)
 	s.Ships = shipsSource(cfg, filepath.Dir(s.StatePath))
 	if home, err := os.UserHomeDir(); err == nil {

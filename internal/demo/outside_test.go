@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/transport"
 )
 
@@ -30,58 +31,7 @@ func TestANewSessionWritesNothingOutsideTheCopy(t *testing.T) {
 	t.Setenv("PATH", bin)
 	t.Setenv("TMPDIR", t.TempDir())
 
-	root, err := copyTree("../../testdata/demo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	a, b := net.Pipe()
-	_, svc, err := newService(root, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() { _ = svc.Handle(ctx, transport.NewConn(b)) }()
-	c := transport.NewConn(a)
-	defer func() { _ = c.Close() }()
-
-	// net.Pipe has no buffer: read the service's hello while sending ours.
-	sent := make(chan error, 1)
-	go func() { sent <- c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version}) }()
-	if _, err := c.Recv(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-sent; err != nil {
-		t.Fatal(err)
-	}
-	text, err := json.Marshal(proto.NewSession{Where: "/work/flint-auth", Agent: "claude"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		sent <- c.Send(proto.KindAct, "1", proto.Act{RecID: "new:session", Confirm: "y", Text: string(text)})
-	}()
-	for {
-		env, err := c.Recv()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if env.Kind != proto.KindResult || env.ID != "1" {
-			continue
-		}
-		var r proto.Result
-		if err := json.Unmarshal(env.Body, &r); err != nil {
-			t.Fatal(err)
-		}
-		if r.Err != "" {
-			t.Errorf("the session did not start, so this proves little: %+v", r)
-		}
-		break
-	}
-	if err := <-sent; err != nil {
-		t.Fatal(err)
-	}
+	root, _ := startASession(t)
 
 	panes, err := os.ReadFile(filepath.Join(root, "tmux-panes.txt"))
 	if err != nil || !strings.Contains(string(panes), "\tclaude\t/work/flint-auth") {
@@ -94,6 +44,19 @@ func TestANewSessionWritesNothingOutsideTheCopy(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// TestADemoMatchIsHeld: a session the demo starts has its push held, as on a
+// real machine, so no row says "push not held".
+func TestADemoMatchIsHeld(t *testing.T) {
+	for _, env := range []string{"HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"} {
+		t.Setenv(env, t.TempDir())
+	}
+	t.Setenv("TMPDIR", t.TempDir())
+	_, svc := startASession(t)
+	if unheld := svc.State().Unheld; len(unheld) != 0 {
+		t.Fatalf("a demo match says push not held: %v", unheld)
+	}
 }
 
 // TestAServiceOfTheDemoClonesNothing: the console never asks, and a service
@@ -186,4 +149,63 @@ func TestDemoServiceRunsNoTmuxOnPaste(t *testing.T) {
 	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// startASession starts a session in a copy of the fixture machine, as the
+// console's N does, and returns the copy and its service.
+func startASession(t *testing.T) (string, *service.Service) {
+	t.Helper()
+	root, err := copyTree("../../testdata/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a, b := net.Pipe()
+	_, svc, err := newService(root, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = svc.Handle(ctx, transport.NewConn(b)) }()
+	c := transport.NewConn(a)
+	defer func() { _ = c.Close() }()
+
+	// net.Pipe has no buffer: read the service's hello while sending ours.
+	sent := make(chan error, 1)
+	go func() { sent <- c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version}) }()
+	if _, err := c.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(proto.NewSession{Where: "/work/flint-auth", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		sent <- c.Send(proto.KindAct, "1", proto.Act{RecID: "new:session", Confirm: "y", Text: string(text)})
+	}()
+	for {
+		env, err := c.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Kind != proto.KindResult || env.ID != "1" {
+			continue
+		}
+		var r proto.Result
+		if err := json.Unmarshal(env.Body, &r); err != nil {
+			t.Fatal(err)
+		}
+		if r.Err != "" {
+			t.Errorf("the session did not start, so this proves little: %+v", r)
+		}
+		break
+	}
+	if err := <-sent; err != nil {
+		t.Fatal(err)
+	}
+	return root, svc
 }
