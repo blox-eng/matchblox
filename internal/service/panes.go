@@ -210,7 +210,7 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 	}
 	snap, err := panestream.Snapshot(openCtx, ctl, pane)
 	if err != nil {
-		go s.giveBack(ctl, pane)
+		go s.giveBack(context.WithoutCancel(ctx), ctl, pane) // the window goes back after the phone left
 		return proto.PaneOpened{Err: err.Error()}, nil
 	}
 	b := make([]byte, 16)
@@ -221,7 +221,7 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 	s.streamMu.Lock()
 	if s.streamsOfLocked(device) >= maxStreams { // another link of the phone opened meanwhile
 		s.streamMu.Unlock()
-		go s.giveBack(ctl, pane)
+		go s.giveBack(context.WithoutCancel(ctx), ctl, pane) // the window goes back after the phone left
 		return tooMany, nil
 	}
 	cl.streams[st.id] = st
@@ -559,14 +559,14 @@ func (s *Service) endParked(st *paneStream, p *park) {
 	ok := st.parked == p && s.unlistLocked(st)
 	s.streamMu.Unlock()
 	if ok {
-		s.giveBack(st.ctl, st.pane)
+		s.giveBack(context.Background(), st.ctl, st.pane)
 	}
 }
 
 // giveBack gives a stream's window back within keysWait and ends its
 // control client.
-func (s *Service) giveBack(ctl *panestream.Ctl, pane string) {
-	ctx, cancel := context.WithTimeout(context.Background(), keysWait)
+func (s *Service) giveBack(ctx context.Context, ctl *panestream.Ctl, pane string) {
+	ctx, cancel := context.WithTimeout(ctx, keysWait)
 	_ = s.sizer.Give(ctx, ctl, pane)
 	cancel()
 	ctl.Close()
@@ -636,5 +636,5 @@ func (s *Service) endStream(st *paneStream, why string) {
 			cl.c.Close() // a phone that reads nothing more is gone
 		}
 	}
-	go s.giveBack(st.ctl, st.pane)
+	go s.giveBack(context.Background(), st.ctl, st.pane)
 }

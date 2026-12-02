@@ -1236,7 +1236,7 @@ func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) error {
 	defer c.Close()
 	closeConn := c.Close // c becomes a phoneConn below
-	stop := context.AfterFunc(ctx, func() { closeConn() })
+	stop := context.AfterFunc(ctx, func() { _ = closeConn() })
 	defer stop()
 
 	if err := c.Send(proto.KindHello, "", proto.Hello{
