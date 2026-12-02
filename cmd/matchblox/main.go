@@ -959,6 +959,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.LimitsLog = &limits.Store{Path: filepath.Join(filepath.Dir(s.StatePath), "limits.jsonl")}
 	s.ChainsPath = filepath.Join(filepath.Dir(s.StatePath), "chains.json")
 	s.PeerLog = filepath.Join(filepath.Dir(s.StatePath), "peers.jsonl")
+	s.LearnRun = service.RunHeadless
 	openStores(s, filepath.Dir(s.StatePath), os.Stderr)
 	s.Ships = shipsSource(cfg, filepath.Dir(s.StatePath))
 	if home, err := os.UserHomeDir(); err == nil {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"net"
@@ -127,6 +128,12 @@ type Service struct {
 	StokerAgent string
 	// LookPath finds a command on PATH. Nil: exec.LookPath.
 	LookPath func(string) (string, error)
+	// LearnRun runs the agent CLI headless, with stdin, for the rules a
+	// sent review proposes (RunHeadless). Nil: no rule is learned.
+	LearnRun func(ctx context.Context, argv []string, stdin []byte) ([]byte, error)
+	learnLog io.Writer      // where a failed learn is logged. Nil: stderr
+	learner  learner        // when each repository last asked the model
+	learning sync.WaitGroup // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its
 	// recipes are the launch sheet's chips. Empty: none.
 	Ways string

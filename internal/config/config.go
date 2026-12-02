@@ -73,6 +73,22 @@ type Review struct {
 	// Surfaces are path globs by label. A label named here replaces that
 	// label's default globs; the other labels keep theirs.
 	Surfaces map[string][]string `toml:"surfaces"`
+	// Learn is whether a sent review's comments go to the agent CLI to
+	// propose rules: "auto" (default) or "off".
+	Learn string `toml:"learn"`
+}
+
+const (
+	LearnAuto = "auto"
+	LearnOff  = "off"
+)
+
+// LearnOr is the learn mode, "auto" when the file names none.
+func (r Review) LearnOr() string {
+	if r.Learn == "" {
+		return LearnAuto
+	}
+	return r.Learn
 }
 
 // RepoReview is one repository's own stop.
@@ -307,6 +323,9 @@ func Load(path string) (Config, error) {
 	}
 	if m := c.Update.ModeOr(); m != UpdateOffer && m != UpdateAuto && m != UpdateOff {
 		return c, errors.New(`update.mode: "` + m + `" is not "offer", "auto" or "off"`)
+	}
+	if m := c.Review.LearnOr(); m != LearnAuto && m != LearnOff {
+		return c, errors.New(`review.learn: "` + m + `" is not "auto" or "off"`)
 	}
 	if err := validStop(c.Review.Gate); err != nil {
 		return c, errors.New("review.gate " + err.Error())

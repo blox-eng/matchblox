@@ -690,7 +690,8 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if in.Branch != "" && in.Branch != branch {
 		return changed
 	}
-	store, err := review.Open(s.reviewsRoot(), review.RepoKey(ctx, run, x.Cwd), branch)
+	repo := review.RepoKey(ctx, run, x.Cwd)
+	store, err := review.Open(s.reviewsRoot(), repo, branch)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
@@ -726,11 +727,18 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	case proto.ReviewDiscardPrefix:
 		return errResult(store.Discard(in.Typed))
 	case proto.ReviewSendPrefix:
-		return s.reviewSend(ctx, git, x, store, head)
+		res := s.reviewSend(ctx, git, x, store, head)
+		if res.Err == "" {
+			s.learnAfterSend(repo)
+		}
+		return res
 	case proto.ReviewSentPrefix:
-		if err := store.Sent(head); err != nil && !errors.Is(err, review.ErrNothingToSend) {
+		if err := store.Sent(head); errors.Is(err, review.ErrNothingToSend) {
+			return proto.Result{}
+		} else if err != nil {
 			return proto.Result{Err: err.Error()}
 		}
+		s.learnAfterSend(repo)
 		return proto.Result{}
 	}
 	to, err := s.reviewFor(ctx, git, x, store, branch)

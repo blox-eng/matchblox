@@ -323,6 +323,8 @@ Surface: authentication
 
 - 2026-12-01: security review of 754ddd8d — declined on the threat-model ruling: a reflog-inferred fetch replacing the recorded anchor, and fetch entries taken at their word (both need a forged reflog). Kept for the next fix round: a reflog read capped at 100 entries can hide an honest unreviewed push older than the window.
 
+- 2026-12-02, Task 15: the checker measured the keyword rule on 20 realistic comments: 0 of 3 real repeats found, 2 false rules (chaining through common words). The owner ruled a model proposes (spec Rulings). Task 15 is reworked: `review.Proposer` runs the agent CLI headless with no tools, the comments fenced as data, JSON out, validated; at most one call per repository per 10 minutes after a send; a failed call is logged and retried on the next send. Also fixed: a unique slug (no `rule/rule` collision), and the first message gives each comment room.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

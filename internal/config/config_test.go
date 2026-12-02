@@ -317,6 +317,20 @@ func TestReviewBadStop(t *testing.T) {
 	}
 }
 
+// TestReviewLearn: learning is auto unless the file says off; any other
+// word is an error.
+func TestReviewLearn(t *testing.T) {
+	for file, want := range map[string]string{"": LearnAuto, "[review]\nlearn = \"off\"\n": LearnOff, "[review]\nlearn = \"auto\"\n": LearnAuto} {
+		c, err := Load(write(t, file))
+		if err != nil || c.Review.LearnOr() != want {
+			t.Fatalf("%q: learn %q, %v; want %q", file, c.Review.LearnOr(), err, want)
+		}
+	}
+	if _, err := Load(write(t, "[review]\nlearn = \"on\"\n")); err == nil || err.Error() != `review.learn: "on" is not "auto" or "off"` {
+		t.Fatalf("learn = on: %v", err)
+	}
+}
+
 func TestSurfacesOrDefaultIsACopy(t *testing.T) {
 	var r Review
 	r.SurfacesOrDefault()["auth"][0] = "changed"

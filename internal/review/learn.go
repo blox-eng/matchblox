@@ -2,6 +2,7 @@ package review
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -14,15 +15,16 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/filelock"
 )
 
-// Proposal is a rule the owner's like comments ask for: three comments of
-// one repository that share keywords. The owner sees it with its three
-// comments and says y or n; nothing changes until a y. Session is a match
-// in the repository, set by the service: a y starts the rule's match in
-// its folder.
+// Proposal is a rule a model proposed from the owner's comments on one
+// repository: three or more of them, from two sends or more. The owner
+// sees it with its comments and says y or n; nothing changes until a y.
+// Session is a match in the repository, set by the service: a y starts
+// the rule's match in its folder.
 type Proposal struct {
 	ID       string    `json:"id"`
 	Repo     string    `json:"repo"`
@@ -32,124 +34,264 @@ type Proposal struct {
 	Session  string    `json:"session,omitempty"`
 }
 
-// proposeAt is how many like comments make a proposal; joinAt is how many
-// keywords a comment shares with a member of a cluster to join it.
+// Kept is one sent comment as a Proposer reads it: the id it is cited
+// by, its file and its words.
+type Kept struct {
+	ID   string `json:"id"`
+	File string `json:"file"`
+	Text string `json:"text"`
+}
+
+// Ask is what a Proposer reads: a repository's last sent comments, oldest
+// first, and the rules already proposed or decided there.
+type Ask struct {
+	Comments []Kept   `json:"comments"`
+	Rules    []string `json:"rules"`
+}
+
+// Proposed is one rule a Proposer proposes, and the comments it is from.
+type Proposed struct {
+	Rule       string   `json:"rule"`
+	CommentIDs []string `json:"comment_ids"`
+}
+
+// Proposer reads a repository's comments and proposes a rule for each
+// real repeat.
+type Proposer interface {
+	Propose(ctx context.Context, a Ask) ([]Proposed, error)
+}
+
+// ErrFewComments means a repository has fewer sent comments than a rule
+// needs: nothing was asked.
+var ErrFewComments = errors.New("review: fewer than 3 sent comments")
+
 const (
-	proposeAt = 3
-	joinAt    = 2
+	askComments = 30  // how many of the last sent comments a Proposer reads
+	proposeAt   = 3   // how many comments a rule cites at the least
+	maxRule     = 120 // the most characters a rule has
 )
 
 const proposalsFile = "proposals.json"
 
-var stopWords = func() map[string]bool {
-	m := map[string]bool{}
-	for w := range strings.FieldsSeq("a an the and or but no not with which when what this that it is are was be to of in on for at by as so do does") {
-		m[w] = true
-	}
-	return m
-}()
-
-// Keywords are the words of a comment that say what it is about, in the
-// order they first come: lower case, no stop word, one of the endings ing,
-// ed, ly or s cut where 2 letters or more stay, then a doubled last
-// consonant made single (skipped, skipp, skip).
-func Keywords(text string) []string {
-	var out []string
-	for w := range strings.FieldsFuncSeq(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if stopWords[w] {
-			continue
-		}
-		for _, end := range []string{"ing", "ed", "ly", "s"} {
-			if stem, ok := strings.CutSuffix(w, end); ok && len([]rune(stem)) >= 2 {
-				w = stem
-				break
-			}
-		}
-		if r := []rune(w); len(r) >= 2 && r[len(r)-1] == r[len(r)-2] && consonant(r[len(r)-1]) {
-			w = string(r[:len(r)-1])
-		}
-		if !slices.Contains(out, w) {
-			out = append(out, w)
-		}
-	}
-	return out
-}
-
-func consonant(r rune) bool {
-	return unicode.IsLetter(r) && !strings.ContainsRune("aeiouy", r)
-}
-
-// shared are the keywords of a that b has too.
-func shared(a, b []string) []string {
-	var out []string
-	for _, w := range a {
-		if slices.Contains(b, w) {
-			out = append(out, w)
-		}
-	}
-	return out
+// rules is what proposals.json keeps: the open proposals and the owner's
+// answers.
+type rules struct {
+	Open    []Proposal `json:"open,omitempty"`
+	Decided []decided  `json:"decided,omitempty"`
 }
 
 // decided is the owner's answer to a proposal: "no", or "yes" with the
-// place picked. Members are the keys of every comment of the cluster then:
-// a cluster that holds one of them is not proposed again.
+// place picked. Members are the keys of its comments: a proposal whose
+// comments are all members is not kept again.
 type decided struct {
 	ID      string    `json:"id"`
 	How     string    `json:"how"`
+	Rule    string    `json:"rule"`
 	Place   int       `json:"place,omitempty"`
 	Members []string  `json:"members"`
 	At      time.Time `json:"at"`
 }
 
-// Proposals are repo's open proposals under root: each cluster of 3 like
-// comments or more from its sent reviews that the owner has not answered.
+// sentComment is a comment of a sent review, with the send it went in.
+type sentComment struct {
+	Comment
+	send int
+}
+
+// Learn asks p for rules from repo's last 30 sent comments under root and
+// keeps each valid one as an open proposal. A proposal is valid when its
+// rule is one sentence of 120 characters or fewer and it cites 3 comments
+// or more, all known, from 2 sends or more, not all of them in one rule
+// already decided or proposed. Dropped says why each other one was not
+// kept.
+func Learn(ctx context.Context, root, repo string, p Proposer) (dropped []string, err error) {
+	dir, err := repoDir(root, repo)
+	if err != nil {
+		return nil, err
+	}
+	var sent []sentComment
+	var had rules
+	err = withLock(dir, func() error {
+		if sent, err = lastSent(dir, askComments); err != nil {
+			return err
+		}
+		had, err = readRules(dir)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(sent) < proposeAt {
+		return nil, ErrFewComments
+	}
+	ask := Ask{Comments: make([]Kept, len(sent))}
+	byID := make(map[string]int, len(sent))
+	for i, c := range sent {
+		id := fmt.Sprintf("c%d", i+1)
+		ask.Comments[i] = Kept{ID: id, File: c.File, Text: c.Text}
+		byID[id] = i
+	}
+	for _, o := range had.Open {
+		ask.Rules = append(ask.Rules, o.Rule)
+	}
+	for _, d := range had.Decided {
+		ask.Rules = append(ask.Rules, d.Rule)
+	}
+	proposed, err := p.Propose(ctx, ask)
+	if err != nil {
+		return nil, err
+	}
+	err = withLock(dir, func() error {
+		now, err := readRules(dir)
+		if err != nil {
+			return err
+		}
+		added := false
+		for _, pr := range proposed {
+			prop, why := now.check(repo, pr, sent, byID)
+			if why != "" {
+				dropped = append(dropped, fmt.Sprintf("%q: %s", clip(pr.Rule, 60), why))
+				continue
+			}
+			now.Open = append(now.Open, prop)
+			added = true
+		}
+		if !added {
+			return nil
+		}
+		return writeRules(dir, now)
+	})
+	return dropped, err
+}
+
+// check is pr as a proposal of repo, or why it is not one.
+func (r rules) check(repo string, pr Proposed, sent []sentComment, byID map[string]int) (Proposal, string) {
+	rule := strings.TrimSpace(pr.Rule)
+	switch {
+	case rule == "":
+		return Proposal{}, "it has no rule"
+	case utf8.RuneCountInString(rule) > maxRule:
+		return Proposal{}, fmt.Sprintf("the rule is over %d characters", maxRule)
+	case !oneSentence(rule):
+		return Proposal{}, "the rule is more than one sentence"
+	}
+	var at []int
+	for _, id := range pr.CommentIDs {
+		i, ok := byID[id]
+		if !ok {
+			return Proposal{}, fmt.Sprintf("it cites %q, which is no comment", clip(id, 20))
+		}
+		if !slices.Contains(at, i) {
+			at = append(at, i)
+		}
+	}
+	if len(at) < proposeAt {
+		return Proposal{}, fmt.Sprintf("it cites fewer than %d comments", proposeAt)
+	}
+	slices.Sort(at)
+	sends := map[int]bool{}
+	cs := make([]Comment, len(at))
+	keys := make([]string, len(at))
+	for k, i := range at {
+		sends[sent[i].send] = true
+		cs[k] = sent[i].Comment
+		keys[k] = commentKey(sent[i].Comment)
+	}
+	if len(sends) < 2 {
+		return Proposal{}, "its comments are all from one review"
+	}
+	within := func(members []string) bool {
+		return !slices.ContainsFunc(keys, func(k string) bool { return !slices.Contains(members, k) })
+	}
+	if slices.ContainsFunc(r.Decided, func(d decided) bool { return within(d.Members) }) {
+		return Proposal{}, "its comments are a rule already decided"
+	}
+	if slices.ContainsFunc(r.Open, func(o Proposal) bool { return within(o.memberKeys()) }) {
+		return Proposal{}, "its comments are a rule already proposed"
+	}
+	id := clusterID(keys)
+	return Proposal{ID: id, Repo: repo, Rule: rule, Slug: slugOf(rule), Comments: cs}, ""
+}
+
+// oneSentence tells if rule is one sentence: no line break, and no ., !
+// or ? followed by more words.
+func oneSentence(rule string) bool {
+	if strings.ContainsAny(rule, "\r\n") {
+		return false
+	}
+	r := []rune(rule)
+	for i := 0; i+1 < len(r); i++ {
+		if strings.ContainsRune(".!?", r[i]) && unicode.IsSpace(r[i+1]) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p Proposal) memberKeys() []string {
+	keys := make([]string, len(p.Comments))
+	for i, c := range p.Comments {
+		keys[i] = commentKey(c)
+	}
+	return keys
+}
+
+// lastSent are the last n comments of the sent reviews in dir's history,
+// oldest first, each with its send.
+func lastSent(dir string, n int) ([]sentComment, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "history.jsonl"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []sentComment
+	send := 0
+	for line := range bytes.SplitSeq(b, []byte{'\n'}) {
+		var e Entry
+		if json.Unmarshal(line, &e) != nil || e.Kind != "send" {
+			continue
+		}
+		send++
+		for _, c := range e.Comments {
+			if strings.TrimSpace(c.Text) != "" {
+				out = append(out, sentComment{c, send})
+			}
+		}
+	}
+	return out[max(0, len(out)-n):], nil
+}
+
+// Proposals are repo's open proposals under root.
 func Proposals(root, repo string) ([]Proposal, error) {
 	r, err := storeName(repo)
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(root, r)
-	clusters, err := clustersIn(dir)
+	kept, err := readRules(filepath.Join(root, r))
 	if err != nil {
 		return nil, err
 	}
-	answered, err := readDecided(dir)
-	if err != nil {
-		return nil, err
-	}
-	var out []Proposal
-	for _, c := range clusters {
-		if len(c) < proposeAt || slices.ContainsFunc(answered, func(d decided) bool { return slices.ContainsFunc(c, d.holds) }) {
-			continue
-		}
-		out = append(out, proposalOf(repo, c))
-	}
-	return out, nil
+	return kept.Open, nil
 }
 
-// ProposalsStamp changes when what Proposals reads of repo changes: its
-// history and the owner's answers. "-" when they cannot be read.
+// ProposalsStamp changes when what Proposals reads of repo changes. "-"
+// when it cannot be read.
 func ProposalsStamp(root, repo string) string {
 	r, err := storeName(repo)
 	if err != nil {
 		return "-"
 	}
-	stamp := ""
-	for _, name := range []string{"history.jsonl", proposalsFile} {
-		fi, err := os.Stat(filepath.Join(root, r, name))
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			stamp += "none;"
-		case err != nil:
-			return "-"
-		default:
-			stamp += fmt.Sprintf("%d:%d;", fi.ModTime().UnixNano(), fi.Size())
-		}
+	fi, err := os.Stat(filepath.Join(root, r, proposalsFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "none"
+	case err != nil:
+		return "-"
 	}
-	return stamp
+	return fmt.Sprintf("%d:%d", fi.ModTime().UnixNano(), fi.Size())
 }
-
-func (d decided) holds(c Comment) bool { return slices.Contains(d.Members, commentKey(c)) }
 
 // Dismiss keeps the owner's n on proposal id of repo: it is proposed no
 // more. Nothing else changes.
@@ -170,6 +312,23 @@ func decide(root, repo, id, how string, place int) error {
 	if err != nil {
 		return err
 	}
+	return withLock(dir, func() error {
+		kept, err := readRules(dir)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(kept.Open, func(p Proposal) bool { return p.ID == id })
+		if i < 0 {
+			return errors.New("review: that rule is not proposed any more")
+		}
+		p := kept.Open[i]
+		kept.Open = slices.Delete(kept.Open, i, i+1)
+		kept.Decided = append(kept.Decided, decided{ID: id, How: how, Rule: p.Rule, Place: place, Members: p.memberKeys(), At: time.Now().UTC()})
+		return writeRules(dir, kept)
+	})
+}
+
+func withLock(dir string, do func() error) error {
 	f, err := filelock.Lock(filepath.Join(dir, ".lock"))
 	if err != nil {
 		return err
@@ -177,31 +336,26 @@ func decide(root, repo, id, how string, place int) error {
 	if f != nil {
 		defer f.Close() //nolint:errcheck // closing drops the lock
 	}
-	ps, err := Proposals(root, repo)
+	return do()
+}
+
+func readRules(dir string) (rules, error) {
+	var out rules
+	b, err := os.ReadFile(filepath.Join(dir, proposalsFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
 	if err != nil {
-		return err
+		return out, err
 	}
-	i := slices.IndexFunc(ps, func(p Proposal) bool { return p.ID == id })
-	if i < 0 {
-		return errors.New("review: that rule is not proposed any more")
+	if err := json.Unmarshal(b, &out); err != nil {
+		return out, fmt.Errorf("review: %s does not parse: %w", proposalsFile, err)
 	}
-	clusters, err := clustersIn(dir)
-	if err != nil {
-		return err
-	}
-	d := decided{ID: id, How: how, Place: place, At: time.Now().UTC()}
-	for _, c := range clusters {
-		if len(c) >= proposeAt && clusterID(c) == id {
-			for _, m := range c {
-				d.Members = append(d.Members, commentKey(m))
-			}
-		}
-	}
-	answered, err := readDecided(dir)
-	if err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(append(answered, d), "", "  ")
+	return out, nil
+}
+
+func writeRules(dir string, r rules) error {
+	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -219,119 +373,24 @@ func decide(root, repo, id, how string, place int) error {
 	return nil
 }
 
-func readDecided(dir string) ([]decided, error) {
-	b, err := os.ReadFile(filepath.Join(dir, proposalsFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []decided
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, fmt.Errorf("review: %s does not parse: %w", proposalsFile, err)
-	}
-	return out, nil
-}
-
-// clustersIn are the like comments of the sent reviews in dir's history,
-// oldest first in each. A comment joins every cluster it shares joinAt
-// keywords with a member of, and those clusters become one.
-func clustersIn(dir string) ([][]Comment, error) {
-	b, err := os.ReadFile(filepath.Join(dir, "history.jsonl"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	type member struct {
-		c    Comment
-		keys []string
-		n    int // its place in the history
-	}
-	var clusters [][]member
-	sent := 0
-	for line := range bytes.SplitSeq(b, []byte{'\n'}) {
-		var e Entry
-		if json.Unmarshal(line, &e) != nil || e.Kind != "send" {
-			continue
-		}
-		for _, c := range e.Comments {
-			m := member{c, Keywords(c.Text), sent}
-			sent++
-			joined := []member{m}
-			clusters = slices.DeleteFunc(clusters, func(cl []member) bool {
-				if !slices.ContainsFunc(cl, func(o member) bool { return len(shared(m.keys, o.keys)) >= joinAt }) {
-					return false
-				}
-				joined = append(cl, joined...)
-				return true
-			})
-			slices.SortFunc(joined, func(a, b member) int { return a.n - b.n })
-			clusters = append(clusters, joined)
-		}
-	}
-	out := make([][]Comment, 0, len(clusters))
-	for _, cl := range clusters {
-		cs := make([]Comment, len(cl))
-		for i, m := range cl {
-			cs[i] = m.c
-		}
-		out = append(out, cs)
-	}
-	return out, nil
-}
-
-// proposalOf is the proposal of cluster c: its first three comments, and
-// as the rule the sentence of them that holds the most keywords two
-// comments share, the shortest of equals.
-func proposalOf(repo string, c []Comment) Proposal {
-	var keys [][]string
-	for _, m := range c {
-		keys = append(keys, Keywords(m.Text))
-	}
-	common := map[string]bool{}
-	for i := range keys {
-		for j := i + 1; j < len(keys); j++ {
-			for _, w := range shared(keys[i], keys[j]) {
-				common[w] = true
-			}
-		}
-	}
-	rule, best := "", -1
-	for _, m := range c {
-		for s := range strings.FieldsFuncSeq(m.Text, func(r rune) bool { return strings.ContainsRune(".!?;:—\n", r) }) {
-			s = strings.TrimSpace(s)
-			n := 0
-			for _, w := range Keywords(s) {
-				if common[w] {
-					n++
-				}
-			}
-			if n > best || n == best && len(s) < len(rule) {
-				rule, best = s, n
-			}
-		}
-	}
-	if r := []rune(rule); len(r) > 0 {
-		rule = string(unicode.ToUpper(r[0])) + string(r[1:]) + "."
-	}
-	return Proposal{ID: clusterID(c), Repo: repo, Rule: rule, Slug: slugOf(rule), Comments: slices.Clone(c[:proposeAt])}
-}
-
-// clusterID names a cluster by its first three comments: a later like
-// comment does not change it.
-func clusterID(c []Comment) string {
+// clusterID names a proposal by the keys of its comments, in order.
+func clusterID(keys []string) string {
 	h := sha256.New()
-	for _, m := range c[:min(proposeAt, len(c))] {
-		h.Write([]byte(commentKey(m) + "\x00"))
+	for _, k := range keys {
+		h.Write([]byte(k + "\x00"))
 	}
 	return hex.EncodeToString(h.Sum(nil)[:6])
 }
 
 func commentKey(c Comment) string {
 	return fmt.Sprintf("%s\x1f%s\x1f%d\x1f%s\x1f%s", c.Head, c.File, c.Line, c.Side, c.Text)
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // slugOf is rule as a branch name's last part: lower-case letters and

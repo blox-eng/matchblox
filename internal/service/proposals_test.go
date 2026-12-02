@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -24,7 +25,8 @@ var ruleComments = []string{
 
 // proposalWorld is a scan world whose match m0 runs claude in the
 // repository, three like comments sent in its reviews, an AGENTS.md in
-// the checkout and a config.toml; the scan has proposed the rule.
+// the checkout and a config.toml; the model proposed the rule after a
+// send, and the scan shows it.
 func proposalWorld(t *testing.T) (*scanWorld, review.Proposal) {
 	t.Helper()
 	w := newScanWorld(t, "main")
@@ -47,9 +49,13 @@ func proposalWorld(t *testing.T) (*scanWorld, review.Proposal) {
 	if err := os.MkdirAll(filepath.Dir(config.Path()), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config.Path(), []byte("[review]\nstop = \"sensitive\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(config.Path(), []byte("[review]\ngate = \"sensitive\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	w.s.LookPath = func(cmd string) (string, error) { return "/usr/bin/" + cmd, nil }
+	w.s.LearnRun = (&fakeModel{out: envelope(threeIDs)}).run
+	w.s.learnLog = &syncBuffer{}
+	w.learnNow(review.RepoKey(t.Context(), gitscan.Git, w.repo))
 	w.scan()
 	ps := w.s.State().Proposals
 	if len(ps) != 1 {
@@ -160,7 +166,7 @@ func TestYesStartsAMatch(t *testing.T) {
 	if start == "" {
 		t.Fatalf("no session started: ran %q", ran)
 	}
-	for _, want := range append([]string{p.Rule, "a lint rule or a test"}, ruleComments...) {
+	for _, want := range append([]string{strings.TrimSuffix(p.Rule, "."), "a lint rule or a test"}, ruleComments...) {
 		if !strings.Contains(start, want) {
 			t.Errorf("the first message does not name %q: %s", want, start)
 		}

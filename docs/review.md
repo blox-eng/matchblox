@@ -147,6 +147,39 @@ Fix what the reason names: a `config.toml` that does not parse, a
 checkout git cannot read, a remote with no default branch. The next scan
 reads it again. Until then the card stays in `NEEDS YOU`.
 
+## Rules from your comments
+
+When you write the same kind of comment again and again, matchblox
+proposes a rule for it. `NEEDS YOU` shows the rule, the comments it comes
+from, and where it can live: 1 a line in `AGENTS.md`, 2 a guard (a
+lint rule or a test), 3 a gate trigger. `y` starts a match on its own
+`rule/…` branch that puts the rule in place, and that branch comes back
+to you as a review. `n` drops the proposal. Nothing changes without
+your `y`.
+
+A model reads your comments to find the repeats. After you send a
+review, matchblox runs the first agent CLI in `agents` that can answer
+without a session (today `claude`), once, with every tool off:
+
+- **What is sent:** the text of the last 30 comments you sent on that
+  repository, each with its file path, and the rules already proposed
+  or decided there. No code, no diff, no repository name, nothing else.
+- **When:** after a send, at most once per repository every 10 minutes.
+  A call has 60 seconds.
+- **What comes back:** a rule is kept only when it cites 3 of your
+  comments or more, from 2 reviews or more, and is one sentence of 120
+  characters or fewer. A call that fails is written to the service's
+  log with the reason, shows nothing, and runs again on your next send.
+
+To turn it off:
+
+```toml
+[review]
+learn = "off"                 # auto (the default) | off
+```
+
+With `off`, matchblox sends your comments nowhere.
+
 ## What the gate is for
 
 The gate guards against honest mistakes. It stops a careless push, and it
