@@ -72,6 +72,9 @@ The owner turns on `Raw console` at home. Pocket then works the old way: a compu
 - 2026-12-02 — Two clean modes: native (default) and `Raw console` (a home setting) that works the old way. Island and buzz work in both. No automatic fallback between them. — because a silent switch made every bug look like "it opened the list". — the owner.
 - 2026-12-02 — The native chat is part 2, a separate spec. — the owner.
 - 2026-12-02 — The open bugs of TestFlight 0.9.4 are fixed in this work: the tap, the list, the keyboard, `BOX`. — the owner.
+- 2026-12-02 — The five calls below are taken as recommended: the phone takes the window's size with `on Pocket` on the desk and the size returns on leave or 30 s after a drop; 2000 lines of scrollback; a per-session way back on the desk; buzzes and the island carry the phone id and numbers are labels; the tap-path parts of #556 and #563 close unmerged and their other fixes move here. — the owner.
+- 2026-12-02 — Raw console opens the console on its list; the owner picks the row. — the owner.
+- 2026-12-02: spec approved. Decided by: the owner.
 - 2026-12-02 — Learned from a public open-source agent IDE, by its design only, no code: attach by id with one reply that carries a snapshot; resumable streams; one logical connection per host that resubscribes after a reconnect; probe and redial at once on foreground; the push payload carries the target and a tap is an idempotent route update. — proposed, not confirmed.
 
 ## Left to the builder
@@ -104,12 +107,14 @@ The owner turns on `Raw console` at home. Pocket then works the old way: a compu
 - [ ] Lock the phone 5 minutes while an agent writes; unlock: the screen shows the new output with no blank frame.
 - [ ] Airplane mode on while a session is open: within 20 s it shows `Can't reach desk · trying again` over the dimmed last screen; airplane mode off: it is live again within 5 s with no tap.
 - [ ] With the session open on the phone, the desk shows `on Pocket` in that window; after `‹` on the phone, or 30 s after the phone's link drops, the window is back at its desk size.
-- [ ] `Raw console` on: every tap opens the console TUI with the row chosen. Off: no path shows the console TUI.
+- [ ] `Raw console` on: every tap opens the console TUI on its list. Off: no path shows the console TUI.
 - [ ] A computer with matchblox v0.72.0 shows `Update matchblox on desk to open sessions in Pocket`, and raw console mode still works on it.
 - [ ] A key typed on the phone appears only in the session on screen (a test sends keys to two sessions in turn).
 - [ ] A test in the repository opens a pane the way sshd runs the gate (a phone key line, outside tmux, not under an agent's pane) and gets the pane's snapshot as its first reply.
 
 ## Cold read
+
+Changed after the read: Rulings (the owner's approval and calls), one Done when line (raw console), at the owner's direction.
 
 Cold read: 2026-12-02, 1 fresh reader. Blocker 3, major 7, nit 6. Fixed 15, contested 0, for the person 0, declined 1. Second read: 12 left.
 
