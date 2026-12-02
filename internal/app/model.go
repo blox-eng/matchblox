@@ -644,6 +644,7 @@ type Model struct {
 	boxZoom                   bool              // a box or an animation has the window: the list's pane is zoomed for it
 	boxBack                   []string          // the agent pane's screen, drawn dim behind the box
 	showing                   bool              // a choice runs in the agent pane
+	closing                   bool              // a prefix x waits for tmux
 	showNext                  *action           // the choice made while one ran: it runs next
 	besideShows               paneKey           // the session the agent pane shows; zero when none or a chain view
 	previewSeq                int               // the list's latest move: only its preview runs

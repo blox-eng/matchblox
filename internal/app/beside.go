@@ -408,8 +408,8 @@ func (m Model) besideName(host, pane string) string {
 // startShow runs a choice in the agent pane, one at a time: a choice made
 // while one runs waits, and a later one takes its place.
 func (m Model) startShow(a action) (Model, tea.Cmd) {
-	m.reviewing = nil // the seat shows an agent view again: a review is over
-	if m.showing {
+	m.reviewing = nil           // the seat shows an agent view again: a review is over
+	if m.showing || m.closing { // a close acts on the panes a show respawns
 		m.showNext = &a
 		return m, nil
 	}
@@ -713,68 +713,163 @@ func (m Model) closeChainBeside() (tea.Model, tea.Cmd) {
 	return m.startShow(a)
 }
 
-// listStays is what prefix x on the list's own panes says.
-const listStays = "The list stays open. Ctrl+C in the list quits matchblox."
+// What prefix x says where it closes nothing.
+const (
+	listStays   = "The list stays open. Ctrl+C in the list quits matchblox."
+	noView      = "This pane shows no agent's view, so it stays. tmux's kill-pane closes it."
+	notHere     = "That pane is not in the console's window. Nothing closed."
+	viewOpens   = "A view is opening, so nothing closed. Try again when it shows."
+	closing     = "A pane is closing, so nothing else closed. Try again when it is closed."
+	noBeside    = "This console shows no agent pane beside the list. Nothing closed."
+	noShow      = "The agent pane shows no agent yet. Nothing closed."
+	reviewWaits = "review did not open: a pane is closing. Try again when it is closed."
+)
 
-// closedMsg is the end of a prefix x: refused on the header or the bar.
+// reviewStays is what prefix x on the review's pane says: the review holds
+// comments not yet sent.
+func (m Model) reviewStays() string {
+	return "The review stays open. " + m.keys.main.Back.Help().Key + " in the review leaves it."
+}
+
+// closedMsg is the end of a prefix x. done is the list's side of the
+// close, once tmux closed the pane; said is why nothing closed.
 type closedMsg struct {
-	refused bool
-	err     error
+	done func(*Model)
+	said string
+	err  error
 }
 
 // closePane is prefix x on pane in the console's window: it closes that
 // view and no agent. A chain keeps its other views; its agent pane goes to
-// the next member. A chain of one ends as a plain agent pane.
+// the next member. The agent pane of one view, or of a chain of one, shows
+// the start text again. A pane that shows no view stays.
 func (m Model) closePane(pane string) (tea.Model, tea.Cmd) {
 	run := m.tmuxRun()
-	if run == nil || !m.besideMode() {
-		return m, nil
-	}
-	if pane == m.opt.Pane {
+	switch {
+	case run == nil || !m.besideMode():
+		return m, m.notice(noBeside)
+	case pane == m.opt.Pane:
 		return m, m.notice(listStays)
+	case m.reviewing != nil && pane == m.beside:
+		return m, m.notice(m.reviewStays())
+	case m.showing || m.showNext != nil: // the view's end would name the pane again
+		return m, m.notice(viewOpens)
+	case m.closing: // each close writes the chain it saw
+		return m, m.notice(closing)
 	}
 	console, accent := m.opt.Pane, hexOf(m.st.theme.Accent)
-	var steps [][]string
-	if i := m.chainPaneAt(pane); i >= 0 {
+	if i := m.chainPaneAt(pane); i >= 0 && len(m.chain.panes) > 1 {
 		on := slices.Delete(slices.Clone(m.chain.on), i, i+1)
 		panes := slices.Delete(slices.Clone(m.chain.panes), i, i+1)
+		var before, undo [][]string
 		if i == 0 {
-			m.beside = panes[0]
-			steps = append(steps, remote.BesideArgv(console, panes[0], accent)[1:])
+			before = [][]string{remote.BesideArgv(console, panes[0], accent)[1:]}
+			undo = [][]string{remote.BesideArgv(console, pane, accent)[1:]}
 		}
-		steps = append(steps, []string{"kill-pane", "-t", pane})
+		after := []string{"set-option", "-w", "-t", console, sample.ChainOption, strings.Join(panes, " ")}
 		if len(on) == 1 {
-			m.chain, m.besideShows = nil, on[0]
-			steps = append(steps, []string{"set-option", "-wu", "-t", console, sample.ChainOption})
-		} else {
-			m.chain = &chainView{on: on, panes: panes}
-			steps = append(steps, []string{"set-option", "-w", "-t", console, sample.ChainOption, strings.Join(panes, " ")})
+			after = []string{"set-option", "-wu", "-t", console, sample.ChainOption}
 		}
-	} else if pane == m.beside {
-		m.besideShows = paneKey{}
-		steps = append(steps, append([]string{"respawn-pane", "-k", "-t", pane, "--"}, remote.BesideShell()...))
-	} else {
-		return m, func() tea.Msg {
-			if pane == liveOption(run, console, sample.HeaderOption) || pane == liveOption(run, console, sample.BarOption) {
-				return closedMsg{refused: true}
+		m.closing = true
+		return m, closeRun(run, before, []string{"kill-pane", "-t", pane}, after, undo, func(m *Model) {
+			if i == 0 {
+				m.beside = panes[0]
 			}
-			if !sameWindow(run, console, pane) {
-				return closedMsg{}
+			if len(on) == 1 {
+				m.chain, m.besideShows = nil, m.shownKey(on[0].host, on[0].pane)
+			} else {
+				m.chain = &chainView{on: on, panes: panes}
 			}
-			if _, err := run("kill-pane", "-t", pane); err != nil {
+		})
+	}
+	if pane == m.beside {
+		var after []string
+		if m.chain != nil {
+			after = []string{"set-option", "-wu", "-t", console, sample.ChainOption}
+		}
+		respawn := append([]string{"respawn-pane", "-k", "-t", pane, "--"}, remote.BesideShell()...)
+		m.closing = true
+		closing := closeRun(run, nil, respawn, after, nil, func(m *Model) {
+			m.chain, m.besideShows = nil, paneKey{}
+		})
+		if m.chain != nil || m.besideShows != (paneKey{}) {
+			return m, closing
+		}
+		return m, func() tea.Msg { // a restarted list does not know the view it kept
+			start, err := run("display", "-p", "-t", pane, "#{pane_start_command}")
+			if err != nil {
 				return closedMsg{err: err}
 			}
-			return closedMsg{}
+			if !strings.Contains(start, remote.ViewMark) {
+				return closedMsg{said: noShow}
+			}
+			return closing()
 		}
 	}
+	if name := m.agentNamedIn(pane); name != "" {
+		return m, m.notice(name + " runs in this pane, so it stays. Only a view closes.")
+	}
+	m.closing = true
 	return m, func() tea.Msg {
-		for _, step := range steps {
+		for _, name := range []string{sample.HeaderOption, sample.BarOption} {
+			out, err := run("show-option", "-wqv", "-t", console, name)
+			if err != nil {
+				return closedMsg{err: err}
+			}
+			if strings.TrimSpace(out) == pane {
+				return closedMsg{said: listStays}
+			}
+		}
+		if !sameWindow(run, console, pane) {
+			return closedMsg{said: notHere}
+		}
+		start, err := run("display", "-p", "-t", pane, "#{pane_start_command}")
+		if err != nil {
+			return closedMsg{err: err}
+		}
+		if !strings.Contains(start, remote.ViewMark) { // a builder's own ssh or tmux is no view
+			return closedMsg{said: noView}
+		}
+		if _, err := run("kill-pane", "-t", pane); err != nil {
+			return closedMsg{err: err}
+		}
+		return closedMsg{done: func(*Model) {}}
+	}
+}
+
+// closeRun runs a close off the update loop: before names the panes that
+// stay, act closes the pane, after writes the window's chain. Where act
+// fails, undo puts back what before changed, and the list keeps the pane.
+func closeRun(run func(args ...string) (string, error), before [][]string, act, after []string, undo [][]string, done func(*Model)) tea.Cmd {
+	return func() tea.Msg {
+		for _, step := range before {
 			if _, err := run(step...); err != nil {
 				return closedMsg{err: err}
 			}
 		}
-		return closedMsg{}
+		if _, err := run(act...); err != nil {
+			for _, step := range undo {
+				_, _ = run(step...)
+			}
+			return closedMsg{err: err}
+		}
+		if after != nil {
+			if _, err := run(after...); err != nil {
+				return closedMsg{done: done, err: fmt.Errorf("tmux did not keep the window's chain: %w", err)}
+			}
+		}
+		return closedMsg{done: done}
 	}
+}
+
+// agentNamedIn is the name of this machine's agent that runs in pane, or "".
+func (m Model) agentNamedIn(pane string) string {
+	for _, s := range m.all.sessions {
+		if s.Pane == pane && (s.Host == "" || s.Host == m.opt.Host) {
+			return s.Name
+		}
+	}
+	return ""
 }
 
 // chainPaneAt is pane's place in the chain view; -1 where it shows none.
@@ -787,14 +882,28 @@ func (m Model) chainPaneAt(pane string) int {
 
 // closed takes the end of a prefix x. tmux unzooms a window as its zoomed
 // pane closes, so the window's shape is set again.
+// A show chosen during the close runs after it.
 func (m Model) closed(msg closedMsg) (tea.Model, tea.Cmd) {
+	m.closing = false
+	var said, size tea.Cmd
 	switch {
-	case msg.err != nil:
-		return m, m.sayError("the pane did not close: " + msg.err.Error())
-	case msg.refused:
-		return m, m.notice(listStays)
+	case msg.done == nil && msg.err != nil:
+		said = m.sayError("the pane did not close: " + msg.err.Error())
+	case msg.done == nil:
+		said = m.notice(msg.said)
+	default:
+		msg.done(&m)
+		if msg.err != nil {
+			said = m.sayError("the pane closed, but " + msg.err.Error())
+		}
+		size = m.sizeCmd(m.width)
 	}
-	return m, m.sizeCmd(m.width)
+	var show tea.Cmd
+	if next := m.showNext; next != nil && !m.showing {
+		m.showNext = nil
+		m, show = m.startShow(*next)
+	}
+	return m, tea.Batch(said, size, show)
 }
 
 // selectPane gives pane the keys.
