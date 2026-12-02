@@ -209,7 +209,6 @@ func defaultKeys() keymaps {
 			PageUp:   bind(ks("pgup"), "pgup", "page up"),
 			PageDown: bind(ks("pgdown"), "pgdown", "page down"),
 		},
-		// rule is the keys of a chosen rule card in NEEDS YOU.
 		rule: ruleKeys{
 			Place: bind(ks("1", "2", "3"), "1 2 3", "place"),
 			Yes:   bind(ks("y"), "y", "start it"),
@@ -348,19 +347,19 @@ func (k boardKeys) bindings() []bkey.Binding {
 type sideKeys struct{ Enter, Erase, Leave, Up, Down, Unhide, List, HideList, Jump, Flip bkey.Binding }
 
 // reviewKeys are the review pane's own: n and p go from hunk to hunk, v
-// marks the file viewed, s draws old and new side by side, and y says the
-// head is ok to push.
+// marks the file viewed, s draws old and new side by side, y says the head
+// is ok to push, and f goes back to a large diff's file list.
 type reviewKeys struct{ NextHunk, PrevHunk, Viewed, Side, OK, Files bkey.Binding }
 
 func (k reviewKeys) bindings() []bkey.Binding {
 	return []bkey.Binding{k.NextHunk, k.PrevHunk, k.Viewed, k.Side, k.OK, k.Files}
 }
 
+type ruleKeys struct{ Place, Yes, No bkey.Binding }
+
 // deskKeys are the desk keys no other layer owns: ? opens the keys sheet,
 // , opens Machine, t asks for the shell, D is the diff, and ctrl+d
 // belongs to the shell.
-type ruleKeys struct{ Place, Yes, No bkey.Binding }
-
 type deskKeys struct{ Question, Cog, Shell, Diff, ShellEnd, PageUp, PageDown bkey.Binding }
 
 func (k deskKeys) bindings() []bkey.Binding {
