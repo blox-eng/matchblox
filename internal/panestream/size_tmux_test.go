@@ -250,3 +250,60 @@ func TestTakeZoomsOverTheDesksZoom(t *testing.T) {
 		t.Fatalf("after give %q, want %q", got, before)
 	}
 }
+
+// TestResizeThenOneGiveGivesItBack: the phone's new size is no new take,
+// so the one Give of its stream still gives the window back.
+func TestResizeThenOneGiveGivesItBack(t *testing.T) {
+	server, tmux := desk(t)
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	c := open(t, server, pane)
+	z := NewSizer()
+	if err := z.Take(t.Context(), c, pane, 40, 20); err != nil {
+		t.Fatal(err)
+	}
+	size := func() string { return tmux("display-message", "-p", "-t", pane, "#{window_width}x#{window_height}") }
+	for _, s := range [][2]int{{50, 30}, {60, 1000}} {
+		if err := z.Resize(t.Context(), c, pane, s[0], s[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := size(); got != "60x200" {
+		t.Errorf("after the resizes the window is %s, want 60x200", got)
+	}
+
+	if err := z.Give(c, pane); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the desk size", func() bool { return size() == "200x50" })
+	if got := tmux("show-options", "-wqv", "-t", "work", mux.PocketMark); got != "" {
+		t.Errorf("the mark stays after the one Give: %q", got)
+	}
+}
+
+// TestResizeOfAnOlderTakeDoesNothing: two streams show one pane; only the
+// newest take's size is the window's, so a late size of the older stream
+// moves nothing.
+func TestResizeOfAnOlderTakeDoesNothing(t *testing.T) {
+	server, tmux := desk(t)
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	older, newer := open(t, server, pane), open(t, server, pane)
+	z := NewSizer()
+	for _, c := range []*Ctl{older, newer} {
+		if err := z.Take(t.Context(), c, pane, 40, 20); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size := func() string { return tmux("display-message", "-p", "-t", pane, "#{window_width}x#{window_height}") }
+	if err := z.Resize(t.Context(), older, pane, 50, 30); err != nil {
+		t.Fatal(err)
+	}
+	if got := size(); got != "40x20" {
+		t.Errorf("the older take's size moved the window to %s", got)
+	}
+	if err := z.Resize(t.Context(), newer, pane, 60, 30); err != nil {
+		t.Fatal(err)
+	}
+	if got := size(); got != "60x30" {
+		t.Errorf("the newest take's size: the window is %s, want 60x30", got)
+	}
+}

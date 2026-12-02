@@ -27,13 +27,19 @@ const onPocket = "#[default] on Pocket"
 // "on Pocket" on the desk; the last stream to leave gives it all back.
 type Sizer struct {
 	mu    sync.Mutex
-	takes map[window][]string // the pane of each take of a window, newest last
+	takes map[window][]take // each take of a window, newest last
 }
 
 type window struct{ server, id string }
 
+// take is one stream's hold on a window: its pane, through its own client.
+type take struct {
+	pane string
+	c    *Ctl
+}
+
 func NewSizer() *Sizer {
-	return &Sizer{takes: map[window][]string{}}
+	return &Sizer{takes: map[window][]take{}}
 }
 
 // Holds tells if a stream holds window on server, so its mark stays.
@@ -47,8 +53,7 @@ func (z *Sizer) Holds(server, id string) bool {
 // zooms pane in it. The first take of a window marks it with all it
 // changes.
 func (z *Sizer) Take(ctx context.Context, c *Ctl, pane string, cols, rows int) error {
-	cols, rows = min(max(cols, minCols), maxCols), min(max(rows, minRows), maxRows)
-	resize := []string{"resize-window", "-x", strconv.Itoa(cols), "-y", strconv.Itoa(rows), "-t"}
+	resize := resizeTo(cols, rows)
 	z.mu.Lock()
 	defer z.mu.Unlock()
 	got, err := c.do(ctx, false, [][]string{
@@ -74,7 +79,7 @@ func (z *Sizer) Take(ctx context.Context, c *Ctl, pane string, cols, rows int) e
 		if _, err := c.do(ctx, false, append(zoom, append(resize, id))); err != nil {
 			return err
 		}
-		z.takes[w] = append(z.takes[w], pane)
+		z.takes[w] = append(z.takes[w], take{pane, c})
 		return nil
 	}
 	p := mux.Pocket{
@@ -106,8 +111,30 @@ func (z *Sizer) Take(ctx context.Context, c *Ctl, pane string, cols, rows int) e
 		_ = mux.Tmux{Server: c.server}.RestorePocket(id, string(mark))
 		return err
 	}
-	z.takes[w] = []string{pane}
+	z.takes[w] = []take{{pane, c}}
 	return nil
+}
+
+// Resize sizes pane's window to cols x rows, held to what a phone shows,
+// while the take of pane through c is the window's newest: the window
+// has the newest stream's size. It takes nothing more.
+func (z *Sizer) Resize(ctx context.Context, c *Ctl, pane string, cols, rows int) error {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	for w, takes := range z.takes {
+		if w.server == c.server && takes[len(takes)-1] == (take{pane, c}) {
+			_, err := c.Run(ctx, append(resizeTo(cols, rows), w.id)...)
+			return err
+		}
+	}
+	return nil
+}
+
+// resizeTo is resize-window to cols x rows held to what a phone shows,
+// short of its target.
+func resizeTo(cols, rows int) []string {
+	cols, rows = min(max(cols, minCols), maxCols), min(max(rows, minRows), maxRows)
+	return []string{"resize-window", "-x", strconv.Itoa(cols), "-y", strconv.Itoa(rows), "-t"}
 }
 
 // Give ends one take of pane. The window then shows the pane of the newest
@@ -115,15 +142,15 @@ func (z *Sizer) Take(ctx context.Context, c *Ctl, pane string, cols, rows int) e
 func (z *Sizer) Give(c *Ctl, pane string) error {
 	z.mu.Lock()
 	defer z.mu.Unlock()
-	for w, panes := range z.takes {
-		i := slices.Index(panes, pane)
+	for w, takes := range z.takes {
+		i := slices.Index(takes, take{pane, c})
 		if w.server != c.server || i < 0 {
 			continue
 		}
-		panes = slices.Delete(panes, i, i+1)
-		if len(panes) > 0 {
-			z.takes[w] = panes
-			return zoomAgain(c.server, panes[len(panes)-1])
+		takes = slices.Delete(takes, i, i+1)
+		if len(takes) > 0 {
+			z.takes[w] = takes
+			return zoomAgain(c.server, takes[len(takes)-1].pane)
 		}
 		delete(z.takes, w)
 		m := mux.Tmux{Server: c.server}

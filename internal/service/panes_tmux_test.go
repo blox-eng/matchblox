@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -20,6 +21,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/tmuxtest"
 	"github.com/blox-eng/matchblox/internal/transport"
 )
@@ -458,4 +460,200 @@ func TestAStalledPaneDoesNotStallTheConnection(t *testing.T) {
 	until(t, "the stalled control client gone", func() bool {
 		return !strings.Contains(tmuxA("list-clients", "-F", "#{client_control_mode}"), "1")
 	})
+}
+
+// deskOn attaches a desk client of 200x50 to session on server.
+func deskOn(t *testing.T, tmux func(...string) string, server, session string) {
+	t.Helper()
+	in := tmuxtest.Control(t, server, session)
+	if _, err := io.WriteString(in, "refresh-client -C 200x50\n"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the desk size", func() bool {
+		return tmux("display-message", "-p", "-t", session, "#{window_width}x#{window_height}") == "200x50"
+	})
+}
+
+// controlClients counts the control clients on a tmux server.
+func controlClients(tmux func(...string) string) int {
+	return strings.Count(tmux("list-clients", "-F", "#{client_control_mode}"), "1")
+}
+
+// endedOf waits for the next reply, an ended, and gives it.
+func endedOf(t *testing.T, replies <-chan proto.Envelope) proto.PaneEnded {
+	t.Helper()
+	env := within(t, replies, "ended")
+	var ended proto.PaneEnded
+	if err := json.Unmarshal(env.Body, &ended); err != nil {
+		t.Fatal(err)
+	}
+	if env.Kind != proto.KindEnded {
+		t.Fatalf("%s, want ended: %s", env.Kind, env.Body)
+	}
+	return ended
+}
+
+// quiet fails if a reply comes within d.
+func quiet(t *testing.T, replies <-chan proto.Envelope, d time.Duration, what string) {
+	t.Helper()
+	select {
+	case env := <-replies:
+		t.Fatalf("%s: %s %s", what, env.Kind, env.Body)
+	case <-time.After(d):
+	}
+}
+
+func TestSizeResizesTheWindow(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	repliesOf(c)
+
+	_ = c.Send(proto.KindSize, "s1", proto.PaneSize{Stream: stream, Cols: 50, Rows: 30})
+	until(t, "the window at 50x30", func() bool {
+		return tmux("display-message", "-p", "-t", a, "#{window_width}x#{window_height}") == "50x30"
+	})
+}
+
+// TestCloseGivesTheSizeBack: the phone's close gives the desk its window
+// and ends the stream's control client, with no ended: the phone knows.
+func TestCloseGivesTheSizeBack(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	deskOn(t, tmux, server, xa.Name)
+	desks := controlClients(tmux)
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	replies := repliesOf(c)
+	size := func() string { return tmux("display-message", "-p", "-t", a, "#{window_width}x#{window_height}") }
+	if got := size(); got != "40x20" {
+		t.Fatalf("the open window is %s, want 40x20", got)
+	}
+
+	_ = c.Send(proto.KindClose, "c1", proto.PaneClose{Stream: stream})
+	until(t, "the desk size back", func() bool { return size() == "200x50" })
+	if got := tmux("show-options", "-wqv", "-t", a, "window-status-format"); strings.Contains(got, "on Pocket") {
+		t.Errorf("window-status-format still %q", got)
+	}
+	until(t, "the stream's control client gone", func() bool { return controlClients(tmux) == desks })
+	quiet(t, replies, 300*time.Millisecond, "a reply to the phone's own close")
+	_ = c.Send(proto.KindInput, "i1", proto.PaneInput{Stream: stream, Data: []byte("x")})
+	if id, text := errorText(t, replies); id != "i1" || text != "no such stream" {
+		t.Errorf("input to a closed stream: %q %q", id, text)
+	}
+}
+
+// TestOneMissingSampleEndsNothing (the owner, D4): a sample can miss a
+// session for a moment; only two in a row without it end its stream, and
+// a sample that could not read tmux says nothing either way.
+func TestOneMissingSampleEndsNothing(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	replies := repliesOf(c)
+	sampled := func(snap sample.Snapshot) { s.publish(snap, func(state.Doc) {}) }
+	with := sample.Snapshot{At: time.Now(), Sessions: []sample.Session{xa}}
+	without := sample.Snapshot{At: time.Now()}
+	unread := sample.Snapshot{At: time.Now(), Errors: []string{"tmux: no server"}}
+
+	sampled(without)
+	sampled(with)
+	sampled(without)
+	sampled(unread)
+	quiet(t, replies, 300*time.Millisecond, "a stream ended without two samples in a row")
+
+	sampled(without)
+	if got := endedOf(t, replies); got.Stream != stream || got.Why != "gone" {
+		t.Errorf("after two samples without api: %+v", got)
+	}
+}
+
+// TestAnEndedPaneSaysEnded: tmux says the pane is gone while its session
+// lives on; the phone hears it and the desk gets its window back.
+func TestAnEndedPaneSaysEnded(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	tmux("split-window", "-t", a, "exec cat")
+	deskOn(t, tmux, server, xa.Name)
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	replies := repliesOf(c)
+
+	tmux("kill-pane", "-t", a)
+	killed := time.Now()
+	if got := endedOf(t, replies); got.Stream != stream || got.Why != "gone" {
+		t.Errorf("after kill-pane: %+v", got)
+	}
+	if d := time.Since(killed); d > 3*time.Second {
+		t.Errorf("ended %v after kill-pane", d)
+	}
+	until(t, "the desk size back", func() bool {
+		return tmux("display-message", "-p", "-t", xa.Name, "#{window_width}x#{window_height}") == "200x50"
+	})
+}
+
+// TestTheLastSizeWins: a size that waits behind a slow one never lands
+// after a newer one.
+func TestTheLastSizeWins(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	var calls atomic.Int32
+	s.resizeWindow = func(ctx context.Context, c *panestream.Ctl, pane string, cols, rows int) error {
+		if calls.Add(1) == 1 {
+			time.Sleep(500 * time.Millisecond)
+		}
+		return s.sizer.Resize(ctx, c, pane, cols, rows)
+	}
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	repliesOf(c)
+
+	for i, cols := range []int{50, 60, 70} {
+		if i > 0 {
+			time.Sleep(2 * sizeWait)
+		}
+		_ = c.Send(proto.KindSize, "", proto.PaneSize{Stream: stream, Cols: cols, Rows: 30})
+	}
+	time.Sleep(time.Second)
+	if got := tmux("display-message", "-p", "-t", a, "#{window_width}x#{window_height}"); got != "70x30" {
+		t.Errorf("after three sizes the window is %s, want the last, 70x30", got)
+	}
+}
+
+// TestAPhoneThatStopsReadingStallsNoSample: the sample loop only decides
+// that a stream ends; a phone that reads nothing more cannot hold it, and
+// its stream still gives the window back.
+func TestAPhoneThatStopsReadingStallsNoSample(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20})
+
+	for i := range 3 {
+		done := make(chan struct{})
+		go func() {
+			s.publish(sample.Snapshot{At: time.Now()}, func(state.Doc) {})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("sample %d waited for a phone that reads nothing", i+1)
+		}
+	}
+	until(t, "the stream's control client gone", func() bool { return controlClients(tmux) == 0 })
 }

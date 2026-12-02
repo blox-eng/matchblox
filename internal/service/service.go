@@ -454,6 +454,8 @@ type Service struct {
 
 	// sizer holds the windows phones show, and gives them back.
 	sizer *panestream.Sizer
+	// resizeWindow sizes a stream's window (tests slow it).
+	resizeWindow func(ctx context.Context, c *panestream.Ctl, pane string, cols, rows int) error
 	// openCtl starts a pane stream's control client (tests count them).
 	openCtl func(ctx context.Context, server, pane string) (*panestream.Ctl, error)
 	// streams are the open pane streams of every phone, by id.
@@ -462,6 +464,7 @@ type Service struct {
 }
 
 func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
+	sizer := panestream.NewSizer()
 	s := &Service{
 		Binary:    "dev",
 		ExeEvery:  time.Minute,
@@ -475,12 +478,13 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		scanReqs:  make(chan scanReq, 64),
 		scanEnd:   make(chan struct{}),
 
-		sampleKick: make(chan struct{}, 1),
-		queue:      queue.New(),
-		works:      workCache{asks: make(chan workKey, 64)},
-		sizer:      panestream.NewSizer(),
-		openCtl:    panestream.Open,
-		streams:    map[string]*paneStream{},
+		sampleKick:   make(chan struct{}, 1),
+		queue:        queue.New(),
+		works:        workCache{asks: make(chan workKey, 64)},
+		sizer:        sizer,
+		resizeWindow: sizer.Resize,
+		openCtl:      panestream.Open,
+		streams:      map[string]*paneStream{},
 
 		NightEnds:   cfg.Stoker.NightEnds,
 		StokerAgent: cfg.Stoker.Agent,
@@ -788,6 +792,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
+	s.endUnlisted()
 	s.joinedOut(joined)
 	s.markMatches(snap.Sessions)
 	if s.Recovery != nil {
