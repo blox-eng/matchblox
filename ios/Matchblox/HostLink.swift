@@ -113,6 +113,8 @@ final class Links {
         invalidate: { $0.invalidate() }
     )
     private var byHost: [String: HostLink] = [:]
+    /// The demo's in-process links, one per demo computer label (`desk`, `build-box`).
+    private var demo: [String: HostLinkCore] = [:]
     private let path = NWPathMonitor()
     private var background = UIBackgroundTaskIdentifier.invalid
     private var graceEnd: Task<Void, Never>?
@@ -132,12 +134,28 @@ final class Links {
         return link
     }
 
+    /// The link a session opens on: its computer's own, or the demo computer's in-process one.
+    func core(_ host: Host, computer: String) -> HostLinkCore? {
+        guard host.isDemo else { return link(host).core }
+        if let core = demo[computer] { return core }
+        guard let transport = DemoPaneStream.load(host: computer) else { return nil }
+        let core = HostLinkCore(transport: transport, label: computer)
+        demo[computer] = core
+        return core
+    }
+
+    private var cores: [HostLinkCore] { byHost.values.map(\.core) + demo.values }
+
     /// Hangs up the links of computers that are no longer paired.
     func keep(_ hosts: [Host]) {
         let paired = Set(hosts.map(\.fingerprint))
         for (fingerprint, link) in byHost where !paired.contains(fingerprint) {
             byHost[fingerprint] = nil
             Task { await link.core.end() }
+        }
+        if !hosts.contains(where: \.isDemo) {
+            for core in demo.values { Task { await core.end() } }
+            demo = [:]
         }
         if hosts.allSatisfy(\.isDemo) {
             let unlock = unlock
@@ -152,14 +170,14 @@ final class Links {
             if active { await unlock.returned() } else { await unlock.backgrounded() }
         }
         if active { endBackground() } else { beginBackground() }
-        for link in byHost.values {
-            Task { await link.core.scene(active: active) }
+        for core in cores {
+            Task { await core.scene(active: active) }
         }
     }
 
     private func pathSatisfied() {
-        for link in byHost.values {
-            Task { await link.core.pathSatisfied() }
+        for core in cores {
+            Task { await core.pathSatisfied() }
         }
     }
 

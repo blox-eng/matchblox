@@ -49,8 +49,15 @@ actor DemoPhoneStream: PhoneFeed {
             self.out = nil
             return
         }
+        // The UI test's computer whose matchblox is too old to open sessions in Pocket.
+        if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoOldHost") {
+            out.yield(.outdated(.host))
+            out.finish()
+            self.out = nil
+            return
+        }
         #endif
-        out.yield(.live(host: state.host, panes: false))
+        out.yield(.live(host: state.host, panes: true))
         out.yield(.state(state))
         #if DEBUG
         // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.
