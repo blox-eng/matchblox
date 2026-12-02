@@ -172,7 +172,10 @@ func TestParseCloseReadsOnePaneID(t *testing.T) {
 	if pane, ok := ParseClose(ClosePrefix + "%12\x1b\\"); !ok || pane != "%12" {
 		t.Errorf("ParseClose = %q %v", pane, ok)
 	}
-	for _, bad := range []string{ClosePrefix + "12\x1b\\", ClosePrefix + "%12;x\x1b\\", ClosePrefix + "\x1b\\", ClosePrefix + "%12", TappedPrefix + "%12\x1b\\"} {
+	if pane, ok := ParseClose(ClosePrefix + "%0\x1b\\"); !ok || pane != "%0" {
+		t.Errorf("ParseClose(%%0) = %q %v", pane, ok)
+	}
+	for _, bad := range []string{ClosePrefix + "12\x1b\\", ClosePrefix + "%01\x1b\\", ClosePrefix + "%12;x\x1b\\", ClosePrefix + "\x1b\\", ClosePrefix + "%12", TappedPrefix + "%12\x1b\\"} {
 		if _, ok := ParseClose(bad); ok {
 			t.Errorf("ParseClose(%q) reads a pane", bad)
 		}

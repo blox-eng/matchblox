@@ -109,7 +109,9 @@ func ParseTapped(apc string) (key, tty string, ok bool) {
 	return key, tty, ok && key != "" && tty != ""
 }
 
-// ParseClose reads what prefix x hands the console: a tmux pane id.
+// ParseClose reads what prefix x hands the console: a tmux pane id as tmux
+// writes it. tmux reads %01 as %1, so a leading 0 is refused: the console
+// tells its own panes apart by the id's text.
 func ParseClose(apc string) (pane string, ok bool) {
 	body, ok := strings.CutPrefix(apc, ClosePrefix)
 	if !ok {
@@ -119,7 +121,7 @@ func ParseClose(apc string) (pane string, ok bool) {
 		return "", false
 	}
 	digits, ok := strings.CutPrefix(body, "%")
-	if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" {
+	if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" || len(digits) > 1 && digits[0] == '0' {
 		return "", false
 	}
 	return body, true
