@@ -345,3 +345,14 @@ func TestPhoneSessionsOutsideTmuxHaveDistinctIDs(t *testing.T) {
 		t.Errorf("id changed between snapshots: %q, %q", p.Sessions[3].ID, again.Sessions[3].ID)
 	}
 }
+
+func TestIsPhoneID(t *testing.T) {
+	if !IsPhoneID("a1b2c3d4e5f6") {
+		t.Error("a1b2c3d4e5f6 is not a phone id")
+	}
+	for _, v := range []string{"A1B2C3D4E5F6", "a1b2c3d4e5f", "a1b2c3d4e5f60", "../../etc/pa", "%3", ""} {
+		if IsPhoneID(v) {
+			t.Errorf("%q is a phone id", v)
+		}
+	}
+}
