@@ -163,8 +163,10 @@ final class IslandPrefsTests: XCTestCase {
 
     func testATappedLinkOpensThatHostsSession() throws {
         let hosts = [host("ws-1", ws1), host("work-1", work1)]
-        let link = try XCTUnwrap(OpenLink(host: "a30534a5", session: 12))
-        XCTAssertEqual(Opening.route(for: link, hosts: hosts), .console(hosts[1], open: 12))
+        let link = try XCTUnwrap(OpenLink(host: "a30534a5", id: "a1b2c3d4e5f6"))
+        XCTAssertEqual(Opening.route(for: link, hosts: hosts), .session(hosts[1], id: "a1b2c3d4e5f6", name: ""))
+        let console = try XCTUnwrap(OpenLink(host: "a30534a5"))
+        XCTAssertEqual(Opening.route(for: console, hosts: hosts), .console(hosts[1], open: nil))
         let unknown = try XCTUnwrap(OpenLink(host: "00000000", session: 1))
         XCTAssertEqual(Opening.route(for: unknown, hosts: hosts), .hosts)
         XCTAssertEqual(Opening.route(for: unknown, hosts: []), .scan)

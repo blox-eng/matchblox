@@ -12,6 +12,30 @@ final class OpeningTests: XCTestCase {
         return LastPlace(defaults: UserDefaults(suiteName: name)!)
     }
 
+    /// The defaults keep where Pocket was, never what the agent is called.
+    func testLastPlaceKeepsOnlyHostAndID() throws {
+        let name = "OpeningTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let desk = host("desk")
+        LastPlace(defaults: defaults).remember(.session(desk, id: "a1b2c3d4e5f6", name: "api"))
+        let kept = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("pocket.") }.mapValues { "\($0)" }
+        XCTAssertEqual(kept, ["pocket.last.host": desk.fingerprint, "pocket.last.id": "a1b2c3d4e5f6"])
+        XCTAssertEqual(Opening.first(hosts: [desk], last: LastPlace(defaults: defaults)), .session(desk, id: "a1b2c3d4e5f6", name: ""))
+    }
+
+    /// An older link names a session by number: no number opens a session any more (the owner,
+    /// 2026-12-02), so it opens Needs you on that host's sessions.
+    func testANumberOnlyLinkOpensNeedsYou() throws {
+        let desk = Host(label: "desk", address: "desk.local", port: 22, user: "dev",
+                        fingerprint: "SHA256:8Q94EgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        let link = try XCTUnwrap(OpenLink(url: URL(string: "matchblox://open?host=f10f7812&session=3")!))
+        XCTAssertNil(link.id)
+        XCTAssertEqual(Opening.route(for: link, hosts: [desk]), .needsYou)
+        let byID = try XCTUnwrap(OpenLink(host: "f10f7812", id: "a1b2c3d4e5f6"))
+        XCTAssertEqual(Opening.route(for: byID, hosts: [desk]), .session(desk, id: "a1b2c3d4e5f6", name: ""))
+    }
+
     func testFirstRoute() {
         XCTAssertEqual(Opening.first(hosts: [], last: place()), .hosts)
     }

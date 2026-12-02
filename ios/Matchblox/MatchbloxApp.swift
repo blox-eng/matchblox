@@ -205,7 +205,8 @@ struct MatchbloxApp: App {
                             }
                             .zIndex(3)
                     }
-                case .needsYou:
+                // Until the session screen, a session opens over Needs you, as the router will.
+                case .needsYou, .session:
                     NeedsYouView(
                         model: needsYou,
                         onConsole: { go(.console($0, open: nil)) },

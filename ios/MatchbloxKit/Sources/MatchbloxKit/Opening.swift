@@ -5,6 +5,8 @@ public enum Route: Equatable, Sendable {
     case demoScan
     case pair(PairDraft)
     case console(Host, open: Int?)
+    /// One session of a host, by its phone id. A link and the kept place carry no name: "".
+    case session(Host, id: String, name: String)
     /// The agents that need the owner, over every paired host.
     case needsYou
     case hosts

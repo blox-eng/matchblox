@@ -186,13 +186,15 @@ extension RegisterReply {
 }
 
 extension Opening {
-    /// A tapped `matchblox://open` link: that host's console on that session; a host this
+    /// A tapped `matchblox://open` link: that host's session by its phone id; an older link
+    /// with a session number alone opens Needs you, and a host alone its console. A host this
     /// device does not know opens the hosts list.
     public static func route(for link: OpenLink, hosts: [Host]) -> Route {
-        if let host = hosts.first(where: { host8($0.fingerprint) == link.host }) {
-            return .console(host, open: link.session)
+        guard let host = hosts.first(where: { host8($0.fingerprint) == link.host }) else {
+            return hosts.isEmpty ? .scan : .hosts
         }
-        return hosts.isEmpty ? .scan : .hosts
+        if let id = link.id { return .session(host, id: id, name: "") }
+        return link.session == nil ? .console(host, open: nil) : .needsYou
     }
 
     /// The command a console runs: one session when the route came from a link.
