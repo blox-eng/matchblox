@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/mux"
 )
@@ -52,15 +53,16 @@ type reply struct {
 
 // Open attaches a control client to the session of pane on server ("": the
 // builder's). It attaches to the session, never the pane: a pane target
-// makes its window current for every client of the session.
+// makes its window current for every client of the session. ctx bounds
+// the open; the client lives until Close.
 func Open(ctx context.Context, server, pane string) (*Ctl, error) {
 	argv := append(mux.Command(server, "-u"), "display-message", "-p", "-t", pane, "#{session_id}")
-	id, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // argv built here, never a shell string
+	id, err := commandUntil(ctx, argv).Output()
 	if err != nil {
 		return nil, fmt.Errorf("tmux display-message -t %s: %w", pane, err)
 	}
 	argv = append(mux.Command(server, "-u", "-C"), "attach-session", "-t", strings.TrimSpace(string(id)), "-f", "ignore-size")
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv built here, never a shell string
+	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // argv built here, never a shell string
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -89,10 +91,19 @@ func Open(ctx context.Context, server, pane string) (*Ctl, error) {
 	go c.read(out)
 	go c.send()
 	if _, err := c.Run(ctx, "refresh-client", "-f", "pause-after=2"); err != nil {
-		c.Close()
+		go c.Close() // a stalled server holds Close until it runs again
 		return nil, err
 	}
 	return c, nil
+}
+
+// commandUntil is argv ended at ctx's end. A tmux client hands its
+// stdout to the server, so a stalled server would hold the read past the
+// kill: the wait stops soon after.
+func commandUntil(ctx context.Context, argv []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv built here, never a shell string
+	cmd.WaitDelay = 100 * time.Millisecond
+	return cmd
 }
 
 // Output carries the pane's output; it closes once the client ends and all

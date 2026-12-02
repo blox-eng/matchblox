@@ -176,18 +176,19 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 		return proto.PaneOpened{Code: proto.CodeNoTmux}, nil
 	}
 	server, pane := mux.SplitPane(x.Pane)
-	ctl, err := s.openCtl(ctx, server, pane)
+	openCtx, cancel := context.WithTimeout(ctx, keysWait)
+	defer cancel()
+	ctl, err := s.openCtl(openCtx, server, pane)
 	if err != nil {
 		return proto.PaneOpened{Err: err.Error()}, nil
 	}
-	if err := s.sizer.Take(ctx, ctl, pane, req.Cols, req.Rows); err != nil {
-		ctl.Close()
+	if err := s.sizer.Take(openCtx, ctl, pane, req.Cols, req.Rows); err != nil {
+		go ctl.Close() // a stalled server holds Close until it runs again
 		return proto.PaneOpened{Err: err.Error()}, nil
 	}
-	snap, err := panestream.Snapshot(ctx, ctl, pane)
+	snap, err := panestream.Snapshot(openCtx, ctl, pane)
 	if err != nil {
-		_ = s.sizer.Give(ctl, pane)
-		ctl.Close()
+		go s.giveBack(ctl, pane)
 		return proto.PaneOpened{Err: err.Error()}, nil
 	}
 	b := make([]byte, 16)
@@ -428,6 +429,8 @@ func (s *Service) pump(ctx context.Context, st *paneStream) {
 			}
 		case <-paused:
 			behind = true
+		case <-ctx.Done():
+			return
 		}
 		select {
 		case <-paused: // a drop the gather did not see leaves a hole in b
@@ -529,9 +532,17 @@ func (s *Service) endParked(st *paneStream, p *park) {
 	ok := st.parked == p && s.unlistLocked(st)
 	s.streamMu.Unlock()
 	if ok {
-		_ = s.sizer.Give(st.ctl, st.pane)
-		st.ctl.Close()
+		s.giveBack(st.ctl, st.pane)
 	}
+}
+
+// giveBack gives a stream's window back within keysWait and ends its
+// control client.
+func (s *Service) giveBack(ctl *panestream.Ctl, pane string) {
+	ctx, cancel := context.WithTimeout(context.Background(), keysWait)
+	_ = s.sizer.Give(ctx, ctl, pane)
+	cancel()
+	ctl.Close()
 }
 
 // unlistLocked drops st from both tables and stops its grace; false when
@@ -597,6 +608,5 @@ func (s *Service) endStream(st *paneStream, why string) {
 			cl.c.Close() // a phone that reads nothing more is gone
 		}
 	}
-	_ = s.sizer.Give(st.ctl, st.pane)
-	st.ctl.Close()
+	s.giveBack(st.ctl, st.pane)
 }

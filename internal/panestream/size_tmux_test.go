@@ -66,7 +66,7 @@ func TestTakeAndGive(t *testing.T) {
 		t.Error("no mark")
 	}
 
-	if err := z.Give(c, pane); err != nil {
+	if err := z.Give(t.Context(), c, pane); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the desk size", func() bool { return size() == "200x50" })
@@ -95,13 +95,13 @@ func TestTwoStreamsGiveOnTheLast(t *testing.T) {
 		}
 	}
 	size := func() string { return tmux("display-message", "-p", "-t", pane, "#{window_width}x#{window_height}") }
-	if err := z.Give(a, pane); err != nil {
+	if err := z.Give(t.Context(), a, pane); err != nil {
 		t.Fatal(err)
 	}
 	if got := size(); got != "40x20" {
 		t.Fatalf("after the first give the window is %s, want 40x20", got)
 	}
-	if err := z.Give(b, pane); err != nil {
+	if err := z.Give(t.Context(), b, pane); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the desk size", func() bool { return size() == "200x50" })
@@ -136,7 +136,7 @@ func TestTakeZoomsASplitWindow(t *testing.T) {
 	if got := tmux("display-message", "-p", "-t", "work", "#{window_zoomed_flag} #{pane_id}"); got != "1 "+agent {
 		t.Fatalf("zoomed and active %q, want the agent's pane %s zoomed", got, agent)
 	}
-	if err := z.Give(c, agent); err != nil {
+	if err := z.Give(t.Context(), c, agent); err != nil {
 		t.Fatal(err)
 	}
 	if got := state(); got != before {
@@ -156,7 +156,7 @@ func TestLayoutRoundTripShrunkWhileZoomed(t *testing.T) {
 	if err := z.Take(t.Context(), c, agent, 40, 20); err != nil {
 		t.Fatal(err)
 	}
-	if err := z.Give(c, agent); err != nil {
+	if err := z.Give(t.Context(), c, agent); err != nil {
 		t.Fatal(err)
 	}
 	if got := layout(); got != before {
@@ -179,7 +179,7 @@ func TestAZoomedWindowStaysZoomed(t *testing.T) {
 	if err := z.Take(t.Context(), c, agent, 40, 20); err != nil {
 		t.Fatal(err)
 	}
-	if err := z.Give(c, agent); err != nil {
+	if err := z.Give(t.Context(), c, agent); err != nil {
 		t.Fatal(err)
 	}
 	if got := state(); got != before {
@@ -211,13 +211,13 @@ func TestTheNewestTakeIsZoomed(t *testing.T) {
 	if got := shows(); got != "1 "+console+" 40x20" {
 		t.Fatalf("after the second take %q, want the console %s zoomed at 40x20", got, console)
 	}
-	if err := z.Give(b, console); err != nil {
+	if err := z.Give(t.Context(), b, console); err != nil {
 		t.Fatal(err)
 	}
 	if got := shows(); got != "1 "+agent+" 40x20" {
 		t.Fatalf("after its give %q, want the agent %s zoomed at 40x20 again", got, agent)
 	}
-	if err := z.Give(a, agent); err != nil {
+	if err := z.Give(t.Context(), a, agent); err != nil {
 		t.Fatal(err)
 	}
 	if got := state(); got != before {
@@ -243,7 +243,7 @@ func TestTakeZoomsOverTheDesksZoom(t *testing.T) {
 	if got := tmux("display-message", "-p", "-t", "work", "#{window_zoomed_flag} #{pane_id} #{pane_width}x#{pane_height}"); got != "1 "+agent+" 40x20" {
 		t.Fatalf("after the take %q, want the agent %s zoomed at 40x20", got, agent)
 	}
-	if err := z.Give(c, agent); err != nil {
+	if err := z.Give(t.Context(), c, agent); err != nil {
 		t.Fatal(err)
 	}
 	if got := state(); got != before {
@@ -271,7 +271,7 @@ func TestResizeThenOneGiveGivesItBack(t *testing.T) {
 		t.Errorf("after the resizes the window is %s, want 60x200", got)
 	}
 
-	if err := z.Give(c, pane); err != nil {
+	if err := z.Give(t.Context(), c, pane); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "the desk size", func() bool { return size() == "200x50" })

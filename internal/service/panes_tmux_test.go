@@ -482,6 +482,76 @@ func TestAStalledPaneDoesNotStallTheConnection(t *testing.T) {
 	})
 }
 
+// openedWithin sends open on c and gives the opened that answers it, false
+// when none comes within d.
+func openedWithin(c transport.Conn, o proto.PaneOpen, d time.Duration) (proto.PaneOpened, bool) {
+	got := make(chan proto.PaneOpened, 1)
+	go func() {
+		_ = c.Send(proto.KindOpen, "o", o)
+		for {
+			env, err := c.Recv()
+			if err != nil {
+				return
+			}
+			var opened proto.PaneOpened
+			if env.Kind == proto.KindOpened && json.Unmarshal(env.Body, &opened) == nil {
+				got <- opened
+				return
+			}
+		}
+	}()
+	select {
+	case opened := <-got:
+		return opened, true
+	case <-time.After(d):
+		return proto.PaneOpened{}, false
+	}
+}
+
+// TestAStalledServerFailsTheOpenInTime: one tmux server stops answering
+// while a stream of it gives its window back. An open on it fails in time,
+// and a phone's open on another server waits for neither.
+func TestAStalledServerFailsTheOpenInTime(t *testing.T) {
+	serverA, serverW := tmuxtest.Server(t), tmuxtest.Server(t)
+	tmuxA, tmuxW := tmuxOn(t, serverA), tmuxOn(t, serverW)
+	xa, _ := agentOn(t, tmuxA, serverA, api, "exec cat")
+	xw, _ := agentOn(t, tmuxW, serverW, web, "exec cat")
+	s := listed(t, xa, xw)
+	giving := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, giving, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	pid, err := strconv.Atoi(tmuxA("display-message", "-p", "#{pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGCONT) })
+	_ = giving.Send(proto.KindClose, "c1", proto.PaneClose{Stream: stream})
+
+	stalled := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	other := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	type answer struct {
+		opened proto.PaneOpened
+		ok     bool
+	}
+	onA, onW := make(chan answer, 1), make(chan answer, 1)
+	go func() {
+		opened, ok := openedWithin(stalled, proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}, 3*time.Second)
+		onA <- answer{opened, ok}
+	}()
+	go func() {
+		opened, ok := openedWithin(other, proto.PaneOpen{ID: sample.PhoneID(xw), Cols: 40, Rows: 20}, 3*time.Second)
+		onW <- answer{opened, ok}
+	}()
+	if a := <-onA; !a.ok || a.opened.Err == "" || a.opened.Stream != "" {
+		t.Errorf("an open on the stalled server: answered %v, %+v; want an Err within 3 s", a.ok, a.opened)
+	}
+	if w := <-onW; !w.ok || w.opened.Stream == "" || w.opened.Err != "" {
+		t.Errorf("an open on another server: answered %v, %+v; want a stream within 3 s", w.ok, w.opened)
+	}
+}
+
 // deskOn attaches a desk client of 200x50 to session on server.
 func deskOn(t *testing.T, tmux func(...string) string, server, session string) {
 	t.Helper()
