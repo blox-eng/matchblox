@@ -27,7 +27,7 @@ func TestGateRunsOnlyItsCommands(t *testing.T) {
 	}{
 		{"", "", remote.ServeCommand, []string{"serve", "--stdio"}},
 		{"phone", "", remote.ServeCommand, []string{"serve", "--stdio", "--phone"}},
-		{"phone", id, remote.ServeCommand, []string{"serve", "--stdio", "--phone"}},
+		{"phone", id, remote.ServeCommand, []string{"serve", "--stdio", "--phone", "--device", id}},
 		{"phone", "", remote.ConsoleCommand, []string{}},
 		{"phone", id, remote.ConsoleCommand, []string{}},
 		{"phone", id, "matchblox push register", []string{"push", "register", id}},
@@ -125,7 +125,7 @@ func TestGatePhoneServeIsPhone(t *testing.T) {
 		mode, id string
 		want     []string
 	}{
-		{"phone", "0123456789ab", []string{"serve", "--stdio", "--phone"}},
+		{"phone", "0123456789ab", []string{"serve", "--stdio", "--phone", "--device", "0123456789ab"}},
 		{"phone", "", []string{"serve", "--stdio", "--phone"}},
 		{"", "", []string{"serve", "--stdio"}},
 	} {
@@ -295,7 +295,7 @@ func TestGatePhoneServeStreamWritesNoNote(t *testing.T) {
 	t.Cleanup(func() { os.Args, gateRun = oldArgs, oldRun })
 	var ran []string
 	gateRun = func(argv []string) error { ran = argv; return nil }
-	if err := gateMain([]string{"phone", id}); err != nil || !slices.Equal(ran, []string{"serve", "--stdio", "--phone"}) {
+	if err := gateMain([]string{"phone", id}); err != nil || !slices.Equal(ran, []string{"serve", "--stdio", "--phone", "--device", id}) {
 		t.Fatalf("gateMain = %v, ran %q", err, ran)
 	}
 	if gotAt, tty, ok := setup.DeviceIn(home, id); !ok || tty != "/dev/ttys004" || !gotAt.Equal(at) {

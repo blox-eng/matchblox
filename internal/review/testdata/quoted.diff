@@ -1,0 +1,7 @@
+diff --git "a/caf\303\251.go" "b/caf\303\251.go"
+new file mode 100644
+index 0000000..2222222
+--- /dev/null
++++ "b/caf\303\251.go"
+@@ -0,0 +1 @@
++package cafe

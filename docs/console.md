@@ -68,14 +68,18 @@ one of five groups:
 
 | Group | A match is here when |
 |---|---|
-| `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. A pull request it drives waits for your merge, and it does not work. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`) and it does not work. Or its turn ended today and it waits for input (`waits`, `paused`). |
+| `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. A pull request it drives waits for your merge, and it does not work. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`) and it does not work. Or its turn ended today and it waits for input (`waits`, `paused`). Or its change has a review card: see [Review before the push](review.md). |
 | `DONE` | Its last turn ended after you last gave the keys. The row's time is `now` for the first minute, then its age. `⏎` gives the keys and the row leaves `DONE`. `↑` and `↓` leave it there. An agent first seen at rest is `IDLE`. |
 | `WORKING` | It is `busy`, `agents`, `tests` or `shell`. |
 | `IDLE` | Everything else: `idle`, `cold`, `stale` and `out`. |
 | `HELD` | You parked it (`z`), or the stoker holds it and it asks nothing. |
 
-A match you parked is in `HELD` whatever else is true, and the header
-does not count it. A wait from before today is cold, and cold is `IDLE`.
+A match you parked is in `HELD`, and the header does not count it.
+A review card is the exception: when a review waits, a push went out
+without review, or the review cannot read, the match shows in
+`NEEDS YOU`, parked or not, and the header counts it. See
+[Review before the push](review.md). A wait from before today is cold,
+and cold is `IDLE`.
 Otherwise a match is in the first group whose rule holds. So a match the
 stoker holds is in `NEEDS YOU` while it asks, and the header counts it.
 

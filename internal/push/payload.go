@@ -35,7 +35,8 @@ type ContentState struct {
 const MaxNeeds = 3
 
 // Need is a session that waits for the person, by number. Kind is command
-// (a permission), question or done (its turn finished).
+// (a permission), question, done (its turn finished) or review (its push
+// waits for the owner's review, went out unreviewed or cannot be read).
 type Need struct {
 	N    int    `json:"n"`
 	Kind string `json:"kind"`
@@ -99,6 +100,9 @@ type RegisterRequest struct {
 	Buzz        bool              `json:"buzz"`
 	Answers     bool              `json:"answers,omitempty"`
 	Island      *IslandReg        `json:"island,omitempty"`
+	// Reads, as a hello's: "review" for an app that shows a review's buzz.
+	// An older app gets none.
+	Reads []string `json:"reads,omitempty"`
 }
 
 // IslandReg is what the host needs to start and update the Live Activity.

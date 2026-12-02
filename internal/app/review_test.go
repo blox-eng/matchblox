@@ -2,9 +2,14 @@ package app
 
 import (
 	"encoding/json"
+	"fmt"
+	"image/color"
+	"io/fs"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +21,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -536,6 +542,9 @@ func TestTwoCommentsSendOnePaste(t *testing.T) {
 
 	f = d.answer(t, f, proto.Result{})
 	_ = f
+	if sent := d.actsOn(proto.ReviewSentPrefix); len(sent) != 1 || sent[0].RecID != proto.ReviewSentPrefix+"%7" {
+		t.Fatalf("the kept comments were not marked sent: %+v", sent)
+	}
 	d.poll(t)
 	if got := d.m.flash; got != "sent a review of 2 comments to ux-pass · now in WORKING" {
 		t.Fatalf("said %q", got)
@@ -1108,5 +1117,810 @@ func TestReviewShowsUntrackedFile(t *testing.T) {
 				t.Fatalf("the comment on the new file did not send: %+v", pastes)
 			}
 		})
+	}
+}
+
+// A renamed file with edits is one file, old → new, with its hunks.
+func TestReviewShowsARename(t *testing.T) {
+	repo := reviewRepo(t)
+	reviewGitIn(t, repo, "mv", "notes.txt", "list.txt")
+	reviewWrite(t, repo, "list.txt", "one\ntwo\nthree\nfour\n")
+	reviewGitIn(t, repo, "commit", "-q", "-am", "rename")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := d.frame(t)
+	if text := frameText(f); !strings.Contains(text, "3 files +9 −1") {
+		t.Fatalf("the rename is not one file:\n%s", text)
+	}
+	f = frameKey(t, f, "]", "]")
+	if text := frameText(f); !strings.Contains(text, "notes.txt → list.txt") || !strings.Contains(text, "four") {
+		t.Fatalf("the rename does not show old → new and its hunk:\n%s", text)
+	}
+}
+
+func TestReviewQuotedPath(t *testing.T) {
+	repo := reviewRepo(t)
+	reviewWrite(t, repo, "café.go", "package a\n")
+	reviewGitIn(t, repo, "add", ".")
+	reviewGitIn(t, repo, "commit", "-q", "-m", "café")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := frameKey(t, d.frame(t), "]", "]")
+	if text := frameText(f); !strings.Contains(text, "café.go") || strings.Contains(text, `caf\303\251`) {
+		t.Fatalf("café.go is not shown by its name:\n%s", text)
+	}
+}
+
+// The changed words of a line reach the pane, on the visible text: a tab
+// draws as four spaces, so the mark moves with it.
+func TestReviewMarksChangedWords(t *testing.T) {
+	repo := t.TempDir()
+	reviewGitIn(t, repo, "init", "-q", "-b", "main")
+	reviewWrite(t, repo, "e.go", "package a\n\nfunc E() error {\n\tif err != nil { return nil, err }\n}\n")
+	reviewGitIn(t, repo, "add", ".")
+	reviewGitIn(t, repo, "commit", "-q", "-m", "base")
+	reviewGitIn(t, repo, "checkout", "-q", "-b", "ux-pass")
+	reviewWrite(t, repo, "e.go", "package a\n\nfunc E() error {\n\tif err != nil {\n}\n")
+	reviewGitIn(t, repo, "commit", "-q", "-am", "work")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := d.frame(t)
+	var removed, added *reviewLine
+	for i, l := range f.rev.diff.files[0].lines {
+		switch l.kind {
+		case '-':
+			removed = &f.rev.diff.files[0].lines[i]
+		case '+':
+			added = &f.rev.diff.files[0].lines[i]
+		}
+	}
+	if removed == nil || added == nil {
+		t.Fatalf("no changed pair in %+v", f.rev.diff.files[0].lines)
+	}
+	var words []string
+	for _, s := range removed.marks {
+		words = append(words, removed.text[s.From:s.To])
+	}
+	if !slices.Equal(words, []string{"return nil, err }"}) {
+		t.Fatalf("removed line %q marks %q, want [return nil, err }]", removed.text, words)
+	}
+	if len(added.marks) != 0 {
+		t.Fatalf("added line marks %v, want none", added.marks)
+	}
+}
+
+// A removed line of a renamed file is a line of the old file: its number
+// counts there, so the comment names the old file.
+func TestCommentOnRemovedLineOfRenamedFileNamesTheOldFile(t *testing.T) {
+	repo := reviewRepo(t)
+	reviewGitIn(t, repo, "mv", "notes.txt", "list.txt")
+	reviewWrite(t, repo, "list.txt", "one\nthree\n")
+	reviewGitIn(t, repo, "commit", "-q", "-am", "rename")
+	d := newReviewDesk(t, repo, "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := frameKey(t, d.frame(t), "]", "]")
+	if fl := f.rev.file(); fl == nil || fl.old != "notes.txt" || fl.path != "list.txt" {
+		t.Fatalf("not on the rename: %+v", fl)
+	}
+	for i := 0; f.rev.file().lines[f.rev.cur].kind != '-'; i++ {
+		if i > 10 {
+			t.Fatalf("no removed line in %+v", f.rev.file().lines)
+		}
+		f = frameKey(t, f, "down")
+	}
+	f = frameKey(t, f, "c")
+	f = frameType(t, f, "why gone")
+	f = frameKey(t, f, "enter", "enter")
+	pastes := d.pastes()
+	if len(pastes) != 1 {
+		t.Fatalf("pastes %+v, want one", pastes)
+	}
+	if text := pastes[0].Text; !strings.Contains(text, "notes.txt:2 (a removed line)") || strings.Contains(text, "list.txt:2") {
+		t.Fatalf("the comment does not name notes.txt:2:\n%s", text)
+	}
+}
+
+// litFrame is the review pane on testdata/review/<name>.diff at w×h, its
+// files read as loadReview reads them, the cursor on the first hunk's head.
+func litFrame(t *testing.T, name string, w, h int) frameModel {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "review", name+".diff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := review.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &reviewDiff{against: "main"}
+	for _, p := range parsed {
+		rf, _ := reviewFileOf(p)
+		d.files = append(d.files, rf)
+	}
+	f := newFrame("review", New(Options{NoMotion: true, Now: func() time.Time { return demoAt }, Pane: "%9"}))
+	f.rev = &reviewPane{spec: reviewSpec{name: "ux-pass", pane: "%7"}, comments: map[string]reviewComment{}, ready: true, diff: d}
+	next, _ := f.Update(tea.WindowSizeMsg{Width: w, Height: h})
+	return next.(frameModel)
+}
+
+// reviewGolden checks the frame's text against testdata/review/<file>.txt;
+// -update writes it. The colours are the tests' own checks.
+func reviewGolden(t *testing.T, f frameModel, file string) {
+	t.Helper()
+	lines := strings.Split(frameText(f), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	got := strings.Join(lines, "\n") + "\n"
+	path := filepath.Join("testdata", "review", file+".txt")
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v: run go test ./internal/app -run 'TestReview' -update", err)
+	}
+	if got != string(want) {
+		t.Errorf("%s is out of date: run go test ./internal/app -run 'TestReview' -update\nwant:\n%s\ngot:\n%s", path, want, got)
+	}
+}
+
+// litRow is the drawn row whose text holds every one of words.
+func litRow(t *testing.T, f frameModel, words ...string) string {
+	t.Helper()
+	for _, row := range strings.Split(f.View().Content, "\n") {
+		plain := ansi.Strip(row)
+		if !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(plain, w) }) {
+			return row
+		}
+	}
+	t.Fatalf("no row holds %q in\n%s", words, frameText(f))
+	return ""
+}
+
+// litStyle is the SGR parameters in force where word first starts in row,
+// outside an escape.
+func litStyle(t *testing.T, row, word string) string {
+	t.Helper()
+	for off := 0; ; {
+		j := strings.Index(row[off:], word)
+		if j < 0 {
+			t.Fatalf("%q is not drawn whole in %q", word, row)
+		}
+		i := off + j
+		if e := strings.LastIndex(row[:i], "\x1b["); e >= 0 && !strings.Contains(row[e:i], "m") {
+			off = i + 1 // inside an escape
+			continue
+		}
+		seqs := reviewSGR.FindAllString(row[:i], -1)
+		if len(seqs) == 0 {
+			return ""
+		}
+		return strings.TrimSuffix(strings.TrimPrefix(seqs[len(seqs)-1], "\x1b["), "m")
+	}
+}
+
+func sgrFg(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("38;2;%d;%d;%d", r>>8, g>>8, b>>8)
+}
+
+func sgrBg(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("48;2;%d;%d;%d", r>>8, g>>8, b>>8)
+}
+
+// sgrHas tells if the SGR parameters p turn on attribute a (1 bold, 9 struck).
+func sgrHas(p, a string) bool {
+	ps := strings.Split(p, ";")
+	for i := 0; i < len(ps); i++ {
+		switch {
+		case (ps[i] == "38" || ps[i] == "48") && i+1 < len(ps) && ps[i+1] == "2":
+			i += 4 // a colour: 38;2;r;g;b
+		case ps[i] == a:
+			return true
+		}
+	}
+	return false
+}
+
+func wantStyle(t *testing.T, row, word string, parts ...string) {
+	t.Helper()
+	p := litStyle(t, row, word)
+	for _, part := range parts {
+		if part == "1" || part == "9" {
+			if !sgrHas(p, part) {
+				t.Errorf("%q is drawn %q, want attribute %s", word, p, part)
+			}
+			continue
+		}
+		if !strings.Contains(p, part) {
+			t.Errorf("%q is drawn %q, want %q", word, p, part)
+		}
+	}
+}
+
+// The file list: each file with +n −n, a five-cell stat bar and its mark
+// (○ not viewed, ✓ viewed, ✎ has a comment), then the commits.
+func TestReviewFileListBars(t *testing.T) {
+	f := litFrame(t, "files", 120, 16)
+	f.rev.filesView = true
+	f.rev.diff.files[1].viewed = true
+	f.rev.comments[commentKey("docs/limits.md", reviewLine{kind: '+', new: 3})] = reviewComment{path: "docs/limits.md", line: 3, text: "say which login"}
+	f.rev.diff.commits = []review.Commit{
+		{Hash: "3f9a2c1", Subject: "feat(limits): ordered Cursor token sources"},
+		{Hash: "8b0e4d2", Subject: "docs: Cursor plan usage from any login"},
+	}
+	reviewGolden(t, f, "files-120x16")
+	lit := darkLit
+	sources := litRow(t, f, "○", "limits/sources.go", "+4 −3")
+	wantStyle(t, sources, "■■■", sgrFg(lit.Sign))
+	wantStyle(t, sources, "−3", sgrFg(lit.AshSign))
+	litRow(t, f, "✓", "limits/cursor.go", "+4 −0")
+	litRow(t, f, "✎", "docs/limits.md", "+1 −1")
+	text := frameText(f)
+	if c := strings.Index(text, "3f9a2c1 feat(limits): ordered Cursor token sources"); c < strings.Index(text, "docs/limits.md") || !strings.Contains(text, "8b0e4d2 docs: Cursor plan usage from any login") {
+		t.Fatalf("the commits do not follow the files:\n%s", text)
+	}
+
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	if cs := d.frame(t).rev.diff.commits; len(cs) != 1 || cs[0].Subject != "work" || cs[0].Hash == "" {
+		t.Fatalf("the review read the commits %+v, want the one commit work", cs)
+	}
+}
+
+// The spec's hunk, lit: two gutters, new code an ember row with a
+// flame-amber +, old code ash with −, changed words bold flame-core on the
+// word wash or struck ash, syntax in the cool tones, and an unchanged run
+// folded.
+func TestReviewDrawsLit(t *testing.T) {
+	f := litFrame(t, "sources", 120, 30)
+	f.rev.cur = 0
+	reviewGolden(t, f, "sources-120x30")
+	lit := darkLit
+	text := frameText(f)
+	if !regexp.MustCompile(`(?m)^ +8 +8 +type Source struct \{ *$`).MatchString(text) {
+		t.Fatalf("a line of context has not its two numbers:\n%s", text)
+	}
+	if !strings.Contains(text, "⋯ 23 unchanged lines · func readSources(home string, paths []string) []Source {") {
+		t.Fatalf("the unchanged run is not folded:\n%s", text)
+	}
+	hunk := litRow(t, f, "⋯ 23 unchanged lines")
+	wantStyle(t, hunk, "⋯", sgrFg(lit.Hunk), sgrBg(lit.HunkRow))
+
+	added := litRow(t, f, "+", "Path string")
+	wantStyle(t, added, "+", sgrFg(lit.Sign), sgrBg(lit.Row))
+	wantStyle(t, added, "9", sgrFg(lit.Num), sgrBg(lit.Gutter))
+	wantStyle(t, added, "Path", "1", sgrFg(lit.Word), sgrBg(lit.Wash))
+	wantStyle(t, added, "string", sgrBg(lit.Row))
+
+	removed := litRow(t, f, "−", "Name string")
+	wantStyle(t, removed, "−", sgrFg(lit.AshSign), sgrBg(lit.AshRow))
+	wantStyle(t, removed, "9", sgrFg(lit.AshNum), sgrBg(lit.AshGutter))
+	wantStyle(t, removed, "N", "9", sgrFg(lit.AshWord), sgrBg(lit.AshWash)) // lipgloss strikes rune by rune
+	wantStyle(t, removed, " string", sgrFg(lit.AshText), sgrBg(lit.AshRow))
+
+	wantStyle(t, litRow(t, f, "type Source struct"), "type", sgrFg(lit.Keyword))
+	wantStyle(t, litRow(t, f, "// A missing file"), "// A missing file", sgrFg(lit.Comment), sgrBg(lit.Row))
+	wantStyle(t, litRow(t, f, "Join(home, p)"), "ReadFile", sgrFg(lit.Func))
+
+	cursor := frameKey(t, litFrame(t, "files", 120, 30), "]")
+	wantStyle(t, litRow(t, cursor, "const cursorHome"), `".cursor"`, sgrFg(lit.String))
+}
+
+// Side by side from 160 columns: old left, new right, and nothing on the
+// side a one-sided line is absent from.
+func TestReviewSideBySide(t *testing.T) {
+	f := litFrame(t, "sources", 160, 30)
+	f.rev.cur, f.rev.side = 0, true
+	reviewGolden(t, f, "sources-side-160x30")
+	pair := ansi.Strip(litRow(t, f, "Name string", "Path string"))
+	if n, p := strings.Index(pair, "Name string"), strings.Index(pair, "Path string"); n > p || len([]rune(pair[:p])) < 80 {
+		t.Fatalf("old is not left of new: %q", pair)
+	}
+	one := []rune(ansi.Strip(litRow(t, f, "// A missing file")))
+	if left := strings.TrimSpace(string(one[:80])); left != "" {
+		t.Fatalf("a line only the new side has draws %q on the old side", left)
+	}
+
+	narrow := litFrame(t, "sources", 159, 30)
+	narrow.rev.cur, narrow.rev.side = 0, true
+	for _, row := range strings.Split(frameText(narrow), "\n") {
+		if strings.Contains(row, "Name string") && strings.Contains(row, "Path string") {
+			t.Fatalf("side by side under 160 columns: %q", row)
+		}
+	}
+}
+
+// litTokens are the lit colours of one theme, by field name.
+func litTokens(l litColours) map[string]color.Color {
+	out := map[string]color.Color{}
+	v := reflect.ValueOf(l)
+	for i := range v.NumField() {
+		out[v.Type().Field(i).Name] = v.Field(i).Interface().(color.Color)
+	}
+	return out
+}
+
+// TestLitTokensHaveOneOwner: theme.go is the one place a lit colour is
+// written; every other file of the package names the token.
+func TestLitTokensHaveOneOwner(t *testing.T) {
+	var hexes []string
+	for _, l := range []litColours{darkLit, lightLit} {
+		for _, c := range litTokens(l) {
+			hexes = append(hexes, hex(c)[1:])
+		}
+	}
+	err := filepath.WalkDir(".", func(path string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() || path == "theme.go" {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		up := strings.ToUpper(string(b))
+		for _, h := range hexes {
+			if strings.Contains(up, h) {
+				t.Errorf("%s writes the lit colour #%s: name its token in theme.go", path, h)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLitContrast: each text token on the row it is drawn on reaches 4.5:1,
+// in the dark and the light theme.
+func TestLitContrast(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		lit, tk := litOf(dark), Tokens(dark)
+		for _, p := range []struct {
+			fg, bg string
+			on     color.Color
+		}{
+			{"Num", "Gutter", lit.Gutter}, {"Sign", "Row", lit.Row}, {"Word", "Wash", lit.Wash},
+			{"Text", "Row", lit.Row}, {"Keyword", "Row", lit.Row}, {"String", "Row", lit.Row}, {"Func", "Row", lit.Row}, {"Comment", "Row", lit.Row},
+			{"AshNum", "AshGutter", lit.AshGutter}, {"AshSign", "AshRow", lit.AshRow}, {"AshText", "AshRow", lit.AshRow}, {"AshWord", "AshWash", lit.AshWash},
+			{"Hunk", "HunkRow", lit.HunkRow},
+			{"Text", "bg", tk["bg"]}, {"Keyword", "bg", tk["bg"]}, {"String", "bg", tk["bg"]}, {"Func", "bg", tk["bg"]}, {"Comment", "bg", tk["bg"]},
+		} {
+			fg := tk["fg"]
+			if p.fg != "Text" {
+				fg = litTokens(lit)[p.fg]
+			}
+			if r := contrast(fg, p.on); r < 4.5 {
+				t.Errorf("dark=%v: %s %s on %s %s is %.2f:1, want 4.5:1", dark, p.fg, hex(fg), p.bg, hex(p.on), r)
+			}
+		}
+	}
+}
+
+// contrast is the WCAG 2 contrast ratio of a and b.
+func contrast(a, b color.Color) float64 {
+	lum := func(c color.Color) float64 {
+		r, g, bl, _ := c.RGBA()
+		ch := func(v uint32) float64 {
+			x := float64(v>>8) / 255
+			if x <= 0.03928 {
+				return x / 12.92
+			}
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return 0.2126*ch(r) + 0.7152*ch(g) + 0.0722*ch(bl)
+	}
+	la, lb := lum(a), lum(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+// actsOn are the acts the review pane sent whose rec id starts with prefix.
+func (d *reviewDesk) actsOn(prefix string) []proto.Act {
+	var out []proto.Act
+	for _, a := range d.pane.allActs() {
+		if strings.HasPrefix(a.RecID, prefix) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// answerLast is the service's answer to the review pane's last act whose
+// rec id starts with prefix.
+func (d *reviewDesk) answerLast(t *testing.T, f frameModel, prefix string, r proto.Result) frameModel {
+	t.Helper()
+	d.pane.mu.Lock()
+	id := ""
+	for _, e := range d.pane.sent {
+		var a proto.Act
+		if e.Kind == proto.KindAct && json.Unmarshal(e.Body, &a) == nil && strings.HasPrefix(a.RecID, prefix) {
+			id = e.ID
+		}
+	}
+	d.pane.mu.Unlock()
+	if id == "" {
+		t.Fatalf("the review pane sent no %s act: %+v", prefix, d.pane.allActs())
+	}
+	r.ActID = id
+	next, cmd := f.Update(fromConn{d.pane, resultMsg(r)})
+	return frameRun(t, next.(frameModel), cmd)
+}
+
+// reviewOf is the ReviewAct an act carries.
+func reviewOf(t *testing.T, a proto.Act) proto.ReviewAct {
+	t.Helper()
+	var in proto.ReviewAct
+	if err := json.Unmarshal([]byte(a.Text), &in); err != nil {
+		t.Fatalf("%s: %v", a.Text, err)
+	}
+	return in
+}
+
+// openedReview is D on ux-pass in dir, its pane, and the read of the kept
+// comments answered with body.
+func openedReview(t *testing.T, d *reviewDesk, body proto.ReviewComments) frameModel {
+	t.Helper()
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	f := d.frame(t)
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d.answerLast(t, f, proto.ReviewCommentsPrefix, proto.Result{Body: raw})
+}
+
+func TestReviewNewKeys(t *testing.T) {
+	f := litFrame(t, "sources", 120, 30)
+	var hunks []int
+	for i, l := range f.rev.file().lines {
+		if l.kind == '@' {
+			hunks = append(hunks, i)
+		}
+	}
+	if len(hunks) != 2 {
+		t.Fatalf("hunks at %v, want two", hunks)
+	}
+	f.rev.cur = hunks[0] + 1
+	f = frameKey(t, f, "n")
+	if f.rev.cur != hunks[1]+1 {
+		t.Fatalf("n: cursor on %d, want %d, the second hunk's first line", f.rev.cur, hunks[1]+1)
+	}
+	f = frameKey(t, f, "p")
+	if f.rev.cur != hunks[0]+1 {
+		t.Fatalf("p: cursor on %d, want %d", f.rev.cur, hunks[0]+1)
+	}
+
+	f = frameKey(t, f, "s")
+	if f.rev.side || !strings.Contains(lastLine(frameText(f)), "side by side needs 160 columns") {
+		t.Fatalf("s at 120 columns: side %v, foot %q", f.rev.side, lastLine(frameText(f)))
+	}
+	wide := frameKey(t, litFrame(t, "sources", 160, 30), "s")
+	if !wide.rev.side {
+		t.Fatal("s at 160 columns is not side by side")
+	}
+	if wide = frameKey(t, wide, "s"); wide.rev.side {
+		t.Fatal("s again is still side by side")
+	}
+
+	files := frameKey(t, litFrame(t, "files", 120, 16), "v")
+	if !files.rev.diff.files[0].viewed {
+		t.Fatal("v did not mark the file viewed")
+	}
+	files.rev.filesView = true
+	litRow(t, files, "✓", "limits/sources.go")
+	files.rev.filesView = false
+	if files = frameKey(t, files, "v"); files.rev.diff.files[0].viewed {
+		t.Fatal("v again: still viewed")
+	}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return lines[len(lines)-1]
+}
+
+// Comments go to the service as they are made, and a review opened again
+// reads them back: esc loses none of them.
+func TestCommentsOutliveThePane(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	f := reviewTwoComments(t, openedReview(t, d, proto.ReviewComments{}))
+	reads := d.actsOn(proto.ReviewCommentsPrefix)
+	if len(reads) != 1 || reads[0].RecID != proto.ReviewCommentsPrefix+"%7" || reviewOf(t, reads[0]).Head != head || reviewOf(t, reads[0]).Dir != dir {
+		t.Fatalf("the read %+v, want one for %%7 at %s in %s", reads, head[:7], dir)
+	}
+	kept := d.actsOn(proto.ReviewCommentPrefix + "%")
+	if len(kept) != 2 {
+		t.Fatalf("comments sent to the service: %+v, want two", kept)
+	}
+	var stored []review.Comment
+	for _, a := range kept {
+		in := reviewOf(t, a)
+		if in.Head != head || in.Comment == nil {
+			t.Fatalf("comment act %+v", in)
+		}
+		stored = append(stored, *in.Comment)
+	}
+	if c := stored[0]; c.File != "a.go" || c.Line != 1 || c.Side != "new" || c.Text != "name this" || c.Code != "package a" {
+		t.Fatalf("first comment %+v", c)
+	}
+	if c := stored[1]; c.File != "b.go" || c.Line != 3 || c.Text != "why 1" {
+		t.Fatalf("second comment %+v", c)
+	}
+	f = frameKey(t, f, "esc")
+	_ = f
+	d.poll(t)
+	if d.m.reviewing != nil {
+		t.Fatal("esc did not end the review")
+	}
+
+	for i := range stored {
+		stored[i].Head = head
+	}
+	again := openedReview(t, d, proto.ReviewComments{Unsent: stored})
+	if text := frameText(again); !strings.Contains(text, "name this") || !strings.Contains(lastLine(text), "2 comments") {
+		t.Fatalf("the comments are not back:\n%s", text)
+	}
+	if len(d.pastes()) != 0 {
+		t.Fatal("a comment was sent to the agent")
+	}
+}
+
+func TestYWithNoCommentApproves(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{}), "y")
+	oks := d.actsOn(proto.ReviewOKPrefix)
+	if len(oks) != 1 || oks[0].RecID != proto.ReviewOKPrefix+"%7" || reviewOf(t, oks[0]).Head != head {
+		t.Fatalf("ok acts %+v, want one for %%7 at %s", oks, head[:7])
+	}
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "ok to push "+head[:7]) || strings.Contains(foot, "stay out") {
+		t.Fatalf("foot %q", foot)
+	}
+	if len(d.pastes()) != 0 || len(d.actsOn(proto.ReviewDiscardPrefix)) != 0 {
+		t.Fatal("y sent more than the ok")
+	}
+}
+
+// y carries the push the read showed, and the foot names its branch and
+// remote: the service refuses an ok for any other.
+func TestYCarriesThePushTheReadShowed(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	to := proto.ReviewFor{Branch: "ux-pass", Remote: "origin", URL: "/srv/app.git", Over: "8b0e4d2"}
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{For: &to}), "y")
+	oks := d.actsOn(proto.ReviewOKPrefix)
+	if len(oks) != 1 || reviewOf(t, oks[0]).ReviewFor != to {
+		t.Fatalf("ok acts %+v, want one for %+v", oks, to)
+	}
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot, want := lastLine(frameText(f)), "ok to push "+head[:7]+" to ux-pass on origin"; !strings.Contains(foot, want) {
+		t.Fatalf("foot %q, want %q", foot, want)
+	}
+}
+
+// A clone that cannot say what the push goes over: y asks for a fetch and
+// sends no ok.
+func TestYInACloneThatMustFetchSaysSo(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	to := proto.ReviewFor{Branch: "ux-pass", Remote: "origin", URL: "/srv/app.git", Fetch: true}
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{For: &to}), "y")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "fetch first, then review") {
+		t.Fatalf("foot %q", foot)
+	}
+	if len(d.actsOn(proto.ReviewOKPrefix)) != 0 {
+		t.Fatal("an ok went")
+	}
+}
+
+func TestYWithCommentsAsks(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	f := reviewTwoComments(t, openedReview(t, d, proto.ReviewComments{}))
+	f = frameKey(t, f, "y")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "discard 2 comments and push? type yes") {
+		t.Fatalf("foot %q", foot)
+	}
+	f = frameType(t, f, "no")
+	f = frameKey(t, f, "enter")
+	if len(d.actsOn(proto.ReviewDiscardPrefix)) != 0 || len(d.actsOn(proto.ReviewOKPrefix)) != 0 || len(f.rev.comments) != 2 {
+		t.Fatalf("anything but yes: acts %+v, comments %d", d.pane.allActs(), len(f.rev.comments))
+	}
+	f = frameKey(t, f, "y")
+	f = frameType(t, f, "yes")
+	f = frameKey(t, f, "enter")
+	discards := d.actsOn(proto.ReviewDiscardPrefix)
+	if len(discards) != 1 || reviewOf(t, discards[0]).Typed != "yes" || reviewOf(t, discards[0]).Head != head {
+		t.Fatalf("discards %+v", discards)
+	}
+	if len(d.actsOn(proto.ReviewOKPrefix)) != 0 {
+		t.Fatal("the ok went before the discard was done")
+	}
+	f = d.answerLast(t, f, proto.ReviewDiscardPrefix, proto.Result{})
+	if len(f.rev.comments) != 0 || len(d.actsOn(proto.ReviewOKPrefix)) != 1 {
+		t.Fatalf("after the discard: comments %d, acts %+v", len(f.rev.comments), d.pane.allActs())
+	}
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "ok to push "+head[:7]) {
+		t.Fatalf("foot %q", foot)
+	}
+}
+
+func TestYSaysWhatStaysOut(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	reviewWrite(t, dir, "notes.txt", "one\ntwo\nthree\nfour\n")
+	reviewWrite(t, dir, "c.go", "package a\n")
+	d := newReviewDesk(t, dir, "main")
+	f := frameKey(t, openedReview(t, d, proto.ReviewComments{}), "y")
+	f = d.answerLast(t, f, proto.ReviewOKPrefix, proto.Result{})
+	if foot, want := lastLine(frameText(f)), "ok to push "+head[:7]+" · 2 files not committed stay out of it"; !strings.Contains(foot, want) {
+		t.Fatalf("foot %q, want %q", foot, want)
+	}
+}
+
+func TestNewHeadShowsSentComments(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	old := "3f9a2c1d00000000000000000000000000000000"
+	f := openedReview(t, d, proto.ReviewComments{Sent: []review.Entry{{
+		Head: old, Kind: "send",
+		Comments: []review.Comment{{File: "a.go", Line: 1, Side: "new", Text: "name this", Head: old}, {File: "b.go", Line: 3, Side: "new", Text: "why 1", Head: old}},
+	}}})
+	text := frameText(f)
+	at := strings.Index(text, "sent at 3f9a2c1")
+	if at < 0 || !strings.Contains(text[at:], "a.go:1") || !strings.Contains(text[at:], "name this") || !strings.Contains(text[at:], "why 1") {
+		t.Fatalf("the earlier comments are not under sent at 3f9a2c1:\n%s", text)
+	}
+	if len(f.rev.comments) != 0 {
+		t.Fatal("a sent comment is unsent again")
+	}
+}
+
+// Comments not sent at an older head come back at the new one, each on
+// the line of the new head with its text: the service keeps it there, in
+// place of the old.
+func TestUnsentCommentsFollowTheChange(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	old := "3f9a2c1d00000000000000000000000000000000"
+	older := []review.Comment{
+		{File: "a.go", Line: 3, Side: "new", Code: "package a", Text: "name this", Head: old},
+		{File: "a.go", Line: 2, Side: "new", Code: "func B() int {", Text: "why B", Head: old},
+	}
+	f := openedReview(t, d, proto.ReviewComments{Older: older})
+	if len(f.rev.comments) != 2 || len(f.rev.older) != 0 {
+		t.Fatalf("comments %+v, older %+v", f.rev.comments, f.rev.older)
+	}
+	for _, want := range []struct {
+		line int
+		text string
+	}{{1, "name this"}, {7, "why B"}} {
+		c, ok := f.rev.comments[commentKey("a.go", reviewLine{kind: '+', new: want.line})]
+		if !ok || c.text != want.text {
+			t.Fatalf("a.go:%d: %+v, want %q", want.line, c, want.text)
+		}
+	}
+	moves := d.actsOn(proto.ReviewCommentPrefix + "%")
+	if len(moves) != 2 {
+		t.Fatalf("moves %+v, want two", moves)
+	}
+	for _, a := range moves {
+		in := reviewOf(t, a)
+		if in.Was == nil || in.Was.Head != old || in.Comment == nil || in.Comment.Text != in.Was.Text {
+			t.Fatalf("move %+v", in)
+		}
+	}
+	if text := frameText(f); strings.Contains(text, "unsent at") || !strings.Contains(lastLine(text), "2 comments") {
+		t.Fatalf("the pane:\n%s", text)
+	}
+}
+
+// A comment whose line is gone at the new head shows under the head it
+// was made at, and y counts it before it approves.
+func TestAnUnsentCommentWhoseLineIsGone(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	old := "3f9a2c1d00000000000000000000000000000000"
+	f := openedReview(t, d, proto.ReviewComments{Older: []review.Comment{
+		{File: "a.go", Line: 5, Side: "new", Code: "return 42", Text: "magic number", Head: old},
+	}})
+	text := frameText(f)
+	at := strings.Index(text, "unsent at 3f9a2c1")
+	if at < 0 || !strings.Contains(text[at:], "magic number") || len(f.rev.comments) != 0 {
+		t.Fatalf("the comment is not under unsent at 3f9a2c1:\n%s", text)
+	}
+	f = frameKey(t, f, "y")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "discard 1 comment and push? type yes") {
+		t.Fatalf("foot %q", foot)
+	}
+	if len(d.actsOn(proto.ReviewOKPrefix)) != 0 {
+		t.Fatal("y approved without asking")
+	}
+}
+
+// answerNth is the service's answer to the review pane's i-th act whose
+// rec id starts with prefix.
+func (d *reviewDesk) answerNth(t *testing.T, f frameModel, prefix string, i int, r proto.Result) frameModel {
+	t.Helper()
+	d.pane.mu.Lock()
+	var ids []string
+	for _, e := range d.pane.sent {
+		var a proto.Act
+		if e.Kind == proto.KindAct && json.Unmarshal(e.Body, &a) == nil && strings.HasPrefix(a.RecID, prefix) {
+			ids = append(ids, e.ID)
+		}
+	}
+	d.pane.mu.Unlock()
+	if i >= len(ids) {
+		t.Fatalf("the review pane sent %d %s acts, not %d", len(ids), prefix, i+1)
+	}
+	r.ActID = ids[i]
+	next, cmd := f.Update(fromConn{d.pane, resultMsg(r)})
+	return frameRun(t, next.(frameModel), cmd)
+}
+
+// A comment the service refused lives only in the pane: esc asks before it
+// leaves it behind, and leaves on yes.
+func TestLeavingAsksForAnUnsavedComment(t *testing.T) {
+	d := newReviewDesk(t, reviewRepo(t), "main")
+	f := reviewTwoComments(t, openedReview(t, d, proto.ReviewComments{}))
+	f = d.answerNth(t, f, proto.ReviewCommentPrefix+"%", 0, proto.Result{Err: "ux-pass changed branch · review it again"})
+	f = d.answerNth(t, f, proto.ReviewCommentPrefix+"%", 1, proto.Result{})
+	f = frameKey(t, f, "esc")
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "leave 1 comment that was not saved? type yes") {
+		t.Fatalf("foot %q", foot)
+	}
+	d.poll(t)
+	if d.m.reviewing == nil {
+		t.Fatal("esc left an unsaved comment without asking")
+	}
+	f = frameType(t, f, "no")
+	f = frameKey(t, f, "enter")
+	d.poll(t)
+	if d.m.reviewing == nil || len(f.rev.comments) != 2 {
+		t.Fatal("anything but yes left the review")
+	}
+	f = frameKey(t, f, "esc")
+	f = frameType(t, f, "yes")
+	_ = frameKey(t, f, "enter")
+	d.poll(t)
+	if d.m.reviewing != nil {
+		t.Fatal("yes did not leave the review")
+	}
+}
+
+// A large diff opens on its file list; a file opened from it has a key
+// back to the list, on the file it came from.
+func TestLargeDiffReturnsToFileList(t *testing.T) {
+	f := litFrame(t, "files", 120, 16)
+	f.rev.diff.big, f.rev.filesView = true, true
+	f = frameKey(t, f, "down")
+	f = frameKey(t, f, "enter")
+	if f.rev.filesView || f.rev.at != 1 {
+		t.Fatalf("⏎ did not open the second file: filesView %v at %d", f.rev.filesView, f.rev.at)
+	}
+	if foot := lastLine(frameText(f)); !strings.Contains(foot, "f file list") {
+		t.Errorf("the foot does not name the way back: %q", foot)
+	}
+	f = frameKey(t, f, "f")
+	if !f.rev.filesView || f.rev.at != 1 {
+		t.Fatalf("f did not go back to the file list on the same file: filesView %v at %d", f.rev.filesView, f.rev.at)
 	}
 }

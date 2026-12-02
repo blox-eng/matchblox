@@ -1,0 +1,797 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/holds"
+	"github.com/blox-eng/matchblox/internal/mux/muxtest"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
+)
+
+// fakeMatch is one match's checkout as a scripted git answers it.
+type fakeMatch struct {
+	head, branch, remote, mergeBase string // remote "": origin has no such branch
+	gitDir                          string // a real folder: the scan stats its files
+}
+
+// scriptedGit answers the scan's git calls for checkouts by folder and counts
+// each command by its name.
+type scriptedGit struct {
+	mu      sync.Mutex
+	matches map[string]*fakeMatch
+	calls   map[string]int
+}
+
+func newScriptedGit() *scriptedGit {
+	return &scriptedGit{matches: map[string]*fakeMatch{}, calls: map[string]int{}}
+}
+
+func (g *scriptedGit) set(dir string, change func(*fakeMatch)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	m := g.matches[dir]
+	change(m)
+	// as git does: a moved head or remote head writes the HEAD log
+	f, err := os.OpenFile(filepath.Join(m.gitDir, "logs", "HEAD"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, _ = f.WriteString(m.head + " " + m.remote + "\n")
+		_ = f.Close()
+	}
+}
+
+// fakeGitDir is a git folder whose HEAD names branch.
+func fakeGitDir(tb testing.TB, branch string) string {
+	tb.Helper()
+	dir := tb.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "logs"), 0o700); err != nil {
+		tb.Fatal(err)
+	}
+	for name, text := range map[string]string{"HEAD": "ref: refs/heads/" + branch + "\n", "logs/HEAD": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			tb.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func (g *scriptedGit) count(cmd string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.calls[cmd]
+}
+
+func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	m, ok := g.matches[dir]
+	if !ok {
+		return nil, errors.New("not a git repository")
+	}
+	if len(args) > 2 && args[0] == "-c" {
+		args = args[2:]
+	}
+	g.calls[args[0]]++
+	last := args[len(args)-1]
+	switch args[0] {
+	case "rev-parse":
+		switch last {
+		case "--git-common-dir":
+			return []byte(m.gitDir + "\n" + m.gitDir + "\n"), nil
+		case "HEAD^{commit}", m.head + "^{commit}":
+			return []byte(m.head + "\n"), nil
+		case "refs/remotes/origin/" + m.branch + "^{commit}":
+			if m.remote != "" {
+				return []byte(m.remote + "\n"), nil
+			}
+		}
+		return nil, errors.New("unknown revision")
+	case "symbolic-ref":
+		if last == "refs/remotes/origin/HEAD" {
+			return []byte("origin/main\n"), nil
+		}
+		return []byte(m.branch + "\n"), nil
+	case "remote":
+		if last == "-v" {
+			return []byte("origin\tgit@example.com:acme/app.git (fetch)\norigin\tgit@example.com:acme/app.git (push)\n"), nil
+		}
+		return []byte("git@example.com:acme/app.git\n"), nil
+	case "reflog", "ls-remote":
+		return nil, nil
+	case "merge-base":
+		return []byte(m.mergeBase + "\n"), nil
+	case "rev-list":
+		if slices.Contains(args, "--branches") { // the commits the match made
+			return []byte(m.head + "\n" + m.remote + "\n"), nil
+		}
+		return []byte("0\n"), nil
+	case "cat-file":
+		return nil, nil
+	case "for-each-ref":
+		refs := m.head + " refs/heads/" + m.branch + " \n0b1c2d3 refs/remotes/origin/HEAD refs/remotes/origin/main\n0b1c2d3 refs/remotes/origin/main \n"
+		if m.remote != "" {
+			refs += m.remote + " refs/remotes/origin/" + m.branch + " \n"
+		}
+		return []byte(refs), nil
+	case "diff":
+		return []byte(fakeDiff), nil
+	case "log":
+		return []byte("aaa1111\x00one\nbbb2222\x00two\nccc3333\x00three\n"), nil
+	}
+	return nil, fmt.Errorf("unexpected git %q", args)
+}
+
+// fakeDiff changes a CI workflow and three Go files: 212 lines added, 38
+// removed. Each line's text says "diff-line-text".
+var fakeDiff = fileDiff(".github/workflows/test.yml", 12, 2) +
+	fileDiff("internal/x/a.go", 100, 20) +
+	fileDiff("internal/x/b.go", 50, 10) +
+	fileDiff("internal/x/c.go", 50, 6)
+
+func fileDiff(path string, added, removed int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "diff --git a/%s b/%s\nindex 1111111..2222222 100644\n--- a/%s\n+++ b/%s\n@@ -1,%d +1,%d @@\n", path, path, path, path, removed, added)
+	for i := range removed {
+		fmt.Fprintf(&b, "-old diff-line-text %d\n", i)
+	}
+	for i := range added {
+		fmt.Fprintf(&b, "+new diff-line-text %d\n", i)
+	}
+	return b.String()
+}
+
+// reviewTest is a service whose sessions are n matches, each on branch
+// feature in its own checkout, with a head origin does not have yet.
+func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
+	tb.Helper()
+	s := New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
+	s.StatePath = filepath.Join(tb.TempDir(), "state.json")
+	g := newScriptedGit()
+	s.ReviewGit = g.run
+	var sessions []sample.Session
+	for i := range n {
+		dir := fmt.Sprintf("/work/m%d", i)
+		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
+		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
+	}
+	s.mu.Lock()
+	s.cur.Sessions = sessions
+	s.mu.Unlock()
+	return s, g
+}
+
+func TestScanMarksAWaitingReview(t *testing.T) {
+	s, _ := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	want := []review.Summary{{
+		Session: "m0", Repo: "acme/app", Branch: "feature", Head: "3f9a2c1",
+		Commits: 3, Files: 4, Added: 212, Removed: 38,
+		Why:   []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}},
+		State: "waits",
+	}}
+	if got := s.State().Reviews; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Reviews = %+v\nwant %+v", got, want)
+	}
+}
+
+func TestScanDiffsOnlyOnNewHead(t *testing.T) {
+	s, g := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	s.scanReviews(t.Context())
+	if n := g.count("diff"); n != 1 {
+		t.Fatalf("git diff ran %d times for one head, want 1", n)
+	}
+	if n := g.count("rev-parse"); n < 2 {
+		t.Fatalf("rev-parse ran %d times in two scans", n)
+	}
+	g.set("/work/m0", func(m *fakeMatch) { m.head = "4e5f6a7" })
+	s.scanReviews(t.Context())
+	if n := g.count("diff"); n != 2 {
+		t.Fatalf("git diff ran %d times after a new head, want 2", n)
+	}
+}
+
+func TestPushedWithoutReview(t *testing.T) {
+	s, g := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	g.set("/work/m0", func(m *fakeMatch) { m.remote = m.head })
+	s.scanReviews(t.Context())
+	got := s.State().Reviews
+	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != "3f9a2c1" {
+		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at 3f9a2c1", got)
+	}
+}
+
+func TestApprovedIsNotListed(t *testing.T) {
+	s, _ := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	if len(s.State().Reviews) != 1 {
+		t.Fatalf("Reviews = %+v, want one that waits", s.State().Reviews)
+	}
+	st, err := review.Open(s.reviewsRoot(), "acme/app", "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
+		t.Fatal(err)
+	}
+	s.scanReviews(t.Context())
+	if got := s.State().Reviews; len(got) != 0 {
+		t.Fatalf("Reviews = %+v after the approval, want none", got)
+	}
+}
+
+func TestNoDiffTextInState(t *testing.T) {
+	s, _ := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	reviews := s.State().Reviews
+	if len(reviews) == 0 {
+		t.Fatal("no review listed")
+	}
+	b, err := json.Marshal(reviews)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "diff-line-text") {
+		t.Fatalf("the state holds diff text: %s", b)
+	}
+}
+
+func BenchmarkScan50(b *testing.B) {
+	s, _ := reviewTest(b, 50)
+	ctx := context.Background()
+	s.scanReviews(ctx)
+	for b.Loop() {
+		s.scanReviews(ctx)
+	}
+}
+
+// The scan reads matches four at a time, not one after another.
+func TestScanReadsMatchesTogether(t *testing.T) {
+	s, g := reviewTest(t, 8)
+	var mu sync.Mutex
+	now, most := 0, 0
+	s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		mu.Lock()
+		now++
+		most = max(most, now)
+		mu.Unlock()
+		time.Sleep(5 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		return g.run(ctx, dir, args...)
+	}
+	s.scanReviews(t.Context())
+	if most < 2 || most > 4 {
+		t.Fatalf("at most %d matches read at once, want 2 to 4", most)
+	}
+	if got := len(s.State().Reviews); got != 8 {
+		t.Fatalf("%d reviews, want 8", got)
+	}
+}
+
+// Hostile: a scan cut short by its context publishes nothing: what was
+// listed stays listed.
+func TestScanCancelledPublishesNothing(t *testing.T) {
+	s, _ := reviewTest(t, 1)
+	s.scanReviews(t.Context())
+	before := s.State().Reviews
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.reviewScan.seen = nil // read again
+	s.scanReviews(ctx)
+	if got := s.State().Reviews; !reflect.DeepEqual(got, before) {
+		t.Fatalf("Reviews = %+v after a cancelled scan, want %+v", got, before)
+	}
+}
+
+// reviewActWorld is a scan world whose match is ux-pass in %0, and a tmux
+// that only records the pastes.
+func reviewActWorld(t *testing.T) (*scanWorld, *muxtest.Fake) {
+	t.Helper()
+	w := newScanWorld(t, "main")
+	fake := &muxtest.Fake{}
+	w.s.Mux = fake
+	w.s.Actions.Run = func([]string) error { return nil }
+	hs, err := holds.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.s.Holds = hs
+	home, _ := os.UserHomeDir()
+	pairPocket(t, home) // the scan world's own HOME
+	w.s.mu.Lock()
+	w.s.cur.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%0", Cwd: w.repo, PID: 9, Start: 3, SessionID: "s0"}}
+	w.s.mu.Unlock()
+	return w, fake
+}
+
+// reviewAct is the review pane's act on %0, from the owner's console.
+func (w *scanWorld) reviewAct(prefix string, in proto.ReviewAct) proto.Result {
+	w.t.Helper()
+	raw, err := json.Marshal(in)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return w.s.act(w.t.Context(), proto.Act{RecID: prefix + "%0", Text: string(raw), Console: true, FromPlaced: true})
+}
+
+func reviewComment(file string, line int, text string) *review.Comment {
+	return &review.Comment{File: file, Line: line, Side: "new", Code: "return nil", Text: text}
+}
+
+func (w *scanWorld) emptyStore(branch string) bool {
+	w.t.Helper()
+	empty, err := w.store(branch).Empty()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return empty && len(w.store(branch).History()) == 0
+}
+
+// Hostile: the owner read 3f9a2c1, and the agent committed 8b0e4d2 since.
+// An ok, a comment or a discard for the old head is refused, and nothing
+// is kept: an ok counts for the head the owner read, never a newer one.
+func TestStaleHeadRefused(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	old := w.commit("a.go")
+	w.commit("b.go")
+	want := "ux-pass has a newer commit · review it first"
+	for _, c := range []struct {
+		prefix string
+		in     proto.ReviewAct
+	}{
+		{proto.ReviewOKPrefix, proto.ReviewAct{Head: old, Dir: w.repo}},
+		{proto.ReviewCommentPrefix, proto.ReviewAct{Head: old, Dir: w.repo, Comment: reviewComment("a.go", 1, "why")}},
+		{proto.ReviewDiscardPrefix, proto.ReviewAct{Head: old, Dir: w.repo, Typed: "yes"}},
+		{proto.ReviewOKPrefix, proto.ReviewAct{Head: old[:7], Dir: w.repo}},
+	} {
+		if res := w.reviewAct(c.prefix, c.in); res.Err != want {
+			t.Errorf("%s at %s: %+v, want %q", c.prefix, c.in.Head[:7], res, want)
+		}
+	}
+	if !w.emptyStore("feat") || w.store("feat").Approved(old) {
+		t.Fatal("a refused act kept something")
+	}
+	if len(fake.Loads()) != 0 {
+		t.Fatalf("the agent was told: %+v", fake.Loads())
+	}
+}
+
+// Hostile: a review act from anything but the owner's console, or from a
+// match's own pane that says it is a console, is refused: an agent never
+// approves its own push.
+func TestReviewActsAreTheOwners(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	raw, _ := json.Marshal(proto.ReviewAct{Head: head, Dir: w.repo})
+	for _, a := range []proto.Act{
+		{RecID: proto.ReviewOKPrefix + "%0", Text: string(raw), FromPlaced: true},
+		{RecID: proto.ReviewOKPrefix + "%0", Text: string(raw), FromPlaced: true, FromKnown: true, From: "%0", Console: true},
+		{RecID: proto.ReviewCommentsPrefix + "%0", Text: string(raw), FromPlaced: true, FromKnown: true, From: "%0", Console: true},
+	} {
+		if res := w.s.act(t.Context(), a); res.Err != noReview {
+			t.Errorf("%+v: %+v, want %q", a, res, noReview)
+		}
+	}
+	if !w.emptyStore("feat") || len(fake.Loads()) != 0 {
+		t.Fatal("a refused ok was kept or told")
+	}
+}
+
+// Hostile: a process in the match's own pane says hello as a console and
+// sends every review act over the socket. Each is refused, nothing is
+// kept, and the agent is told nothing.
+func TestAMatchCannotApproveItself(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	w.s.PeerPane = func(pid int) string { return map[int]string{300: "%0"}[pid] }
+	w.s.TTYPane = func(pid int) (string, bool) { return map[int]string{301: "%0"}[pid], true }
+	at := proto.ReviewAct{Head: head, Dir: w.repo, Comment: reviewComment("a.go", 1, "fine"), Typed: "yes"}
+	raw, err := json.Marshal(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range []int{300, 301} {
+		for _, prefix := range []string{proto.ReviewCommentPrefix, proto.ReviewOKPrefix, proto.ReviewSentPrefix, proto.ReviewDiscardPrefix, proto.ReviewCommentsPrefix} {
+			a := proto.Act{RecID: prefix + "%0", Text: string(raw), Console: true, FromPlaced: true}
+			if res := actOver(t, w.s, pid, proto.ClientConsole, a); res.Err != noReview {
+				t.Errorf("pid %d, %s: %+v, want %q", pid, prefix, res, noReview)
+			}
+		}
+	}
+	if !w.emptyStore("feat") || w.store("feat").Approved(head) || len(fake.Loads()) != 0 {
+		t.Fatal("a match's own act was kept or told")
+	}
+}
+
+// read is the review-comments read at head, as the pane makes it when the
+// diff is read.
+func (w *scanWorld) read(head string) proto.ReviewComments {
+	w.t.Helper()
+	res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: w.repo})
+	var body proto.ReviewComments
+	if res.Err != "" || json.Unmarshal(res.Body, &body) != nil {
+		w.t.Fatalf("read: %+v", res)
+	}
+	return body
+}
+
+// okAt is the pane's ok at head: for the push its read showed.
+func (w *scanWorld) okAt(head string) proto.ReviewAct {
+	w.t.Helper()
+	body := w.read(head)
+	if body.For == nil {
+		w.t.Fatal("the read names no push")
+	}
+	return proto.ReviewAct{Head: head, Dir: w.repo, ReviewFor: *body.For}
+}
+
+// Hostile: the owner reads feat, and the agent checks out another branch
+// at the same head before y. The ok is refused and kept nowhere; so is an
+// ok whose remote or remote head is not the clone's now.
+func TestAnOkLandsOnlyOnTheBranchTheOwnerSaw(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	ok := w.okAt(head)
+	if ok.Branch != "feat" || ok.Remote != "origin" || ok.URL != w.remote || ok.Over != "" {
+		t.Fatalf("the read showed %+v", ok.ReviewFor)
+	}
+	want := "ux-pass changed branch · review it again"
+	w.git(w.repo, "checkout", "-q", "-b", "other")
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != want {
+		t.Fatalf("ok after the switch: %+v, want %q", res, want)
+	}
+	c := ok
+	c.Comment = reviewComment("a.go", 1, "why")
+	if res := w.reviewAct(proto.ReviewCommentPrefix, c); res.Err != want {
+		t.Fatalf("a comment after the switch: %+v, want %q", res, want)
+	}
+	w.git(w.repo, "checkout", "-q", "feat")
+	elsewhere, over := ok, ok
+	elsewhere.URL = "/elsewhere.git"
+	over.Over = head
+	for _, in := range []proto.ReviewAct{elsewhere, over} {
+		if res := w.reviewAct(proto.ReviewOKPrefix, in); res.Err != want {
+			t.Errorf("ok for %+v: %+v, want %q", in.ReviewFor, res, want)
+		}
+	}
+	if !w.emptyStore("feat") || !w.emptyStore("other") || len(fake.Loads()) != 0 {
+		t.Fatal("a refused ok was kept or told")
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "" || !w.store("feat").Approved(head) {
+		t.Fatalf("the ok on the branch the owner saw: %+v", res)
+	}
+}
+
+// Hostile: the review read the folder of another session than the one in
+// the pane now: refused.
+func TestReviewActForAnotherFolderIsRefused(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("a.go")
+	if res := w.reviewAct(proto.ReviewOKPrefix, proto.ReviewAct{Head: head, Dir: t.TempDir()}); res.Err == "" {
+		t.Fatal("an ok for another folder went")
+	}
+	if !w.emptyStore("feat") {
+		t.Fatal("it was kept")
+	}
+}
+
+// y with no comment: the store approves the head for feat on origin, and
+// the agent reads one line that says so.
+func TestYWithNoCommentApproves(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(head))
+	if res.Err != "" || res.Note != "" {
+		t.Fatalf("%+v", res)
+	}
+	if !w.store("feat").Approved(head) {
+		t.Fatal("the head is not approved")
+	}
+	loads := fake.Loads()
+	if len(loads) != 1 || loads[0].Pane != "%0" || loads[0].Text != "review ok · push "+head[:7] {
+		t.Fatalf("pastes %+v, want one review ok · push %s to %%0", loads, head[:7])
+	}
+}
+
+// The ok the review gives is the one the hold looks for: after y, Judge
+// settles that exact push, a force push over what origin has included.
+func TestYSettlesTheHoldsPush(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	a := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", a); err != nil {
+		t.Fatal(err)
+	}
+	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := w.git(w.repo, "rev-parse", "HEAD")
+	judge := func() review.Judgment {
+		t.Helper()
+		j, err := review.Judge(t.Context(), gitscan.Git, w.repo, review.JudgeInput{
+			SHA: amended, Branch: "feat", Ref: "refs/heads/feat", RemoteSHA: a,
+			Remote: review.RemoteView{Name: "origin", URL: w.remote, DefaultBranch: "main", Heads: map[string]string{
+				"main": w.git(w.repo, "rev-parse", "main"), "feat": a,
+			}},
+			Repo: "r", Store: w.store("feat"), Stop: "every",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	if j := judge(); j.Done || !j.Verdict.Waits {
+		t.Fatalf("before y the force push goes: %+v", j)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(amended)); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if j := judge(); !j.Done {
+		t.Fatalf("after y the hold still holds it: %+v", j)
+	}
+}
+
+// y with comments not sent: the ok waits until they are discarded, with
+// yes typed, or sent.
+func TestYWithCommentsAsks(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	at := w.okAt(head)
+	for _, c := range []*review.Comment{reviewComment("a.go", 1, "name this"), reviewComment("a.go", 3, "why 1")} {
+		in := at
+		in.Comment = c
+		if res := w.reviewAct(proto.ReviewCommentPrefix, in); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, at); res.Err != "2 comments are not sent · discard them first" {
+		t.Fatalf("ok with comments: %+v", res)
+	}
+	no := at
+	no.Typed = "y"
+	if res := w.reviewAct(proto.ReviewDiscardPrefix, no); res.Err == "" || len(w.store("feat").Unsent(head)) != 2 {
+		t.Fatalf("a discard without yes: %+v", res)
+	}
+	yes := at
+	yes.Typed = "yes"
+	if res := w.reviewAct(proto.ReviewDiscardPrefix, yes); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, at); res.Err != "" || !w.store("feat").Approved(head) || len(fake.Loads()) != 1 {
+		t.Fatalf("ok after the discard: %+v", res)
+	}
+}
+
+// Comments are kept unsent per head and read back; a send moves them to
+// the history, and a new head reads them as sent at the old one.
+func TestNewHeadShowsSentComments(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	old := w.commit("a.go")
+	at := proto.ReviewAct{Head: old, Dir: w.repo}
+	for _, c := range []*review.Comment{reviewComment("a.go", 1, "name this"), reviewComment("b.go", 3, "why 1")} {
+		in := at
+		in.Comment = c
+		if res := w.reviewAct(proto.ReviewCommentPrefix, in); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+	}
+	read := func(head string) proto.ReviewComments {
+		t.Helper()
+		res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: w.repo})
+		var body proto.ReviewComments
+		if res.Err != "" || json.Unmarshal(res.Body, &body) != nil {
+			t.Fatalf("read: %+v", res)
+		}
+		return body
+	}
+	if got := read(old); len(got.Unsent) != 2 || got.Unsent[0].Text != "name this" || got.Unsent[0].Head != old || len(got.Sent) != 0 {
+		t.Fatalf("read at the head: %+v", got)
+	}
+	if res := w.reviewAct(proto.ReviewSentPrefix, at); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	newer := w.commit("c.go")
+	got := read(newer)
+	if len(got.Unsent) != 0 || len(got.Sent) != 1 || got.Sent[0].Head != old || len(got.Sent[0].Comments) != 2 {
+		t.Fatalf("read at a new head: %+v", got)
+	}
+}
+
+// singleBranch makes the match's checkout a clone of main alone, as
+// `git clone --single-branch` or a shallow clone makes it, on branch feat:
+// a push of feat leaves no remote-tracking ref.
+func (w *scanWorld) singleBranch() {
+	w.t.Helper()
+	clone := filepath.Join(filepath.Dir(w.repo), "single")
+	w.git(filepath.Dir(w.repo), "clone", "-q", "--single-branch", "--branch", "main", w.remote, clone)
+	w.git(clone, "checkout", "-q", "-b", "feat")
+	w.repo = clone
+	w.s.mu.Lock()
+	w.s.cur.Sessions[0].Cwd = clone
+	w.s.mu.Unlock()
+}
+
+// holdPush pushes branch to origin as the hold lets it go: Judge with
+// what the remote has, a real push when the head goes, and the pass the
+// hold keeps. It reports whether the push waits.
+func (w *scanWorld) holdPush(branch string) bool {
+	w.t.Helper()
+	head := w.git(w.repo, "rev-parse", "HEAD")
+	heads := map[string]string{}
+	for line := range strings.SplitSeq(w.git(w.repo, "ls-remote", "origin", "refs/heads/*"), "\n") {
+		if sha, ref, ok := strings.Cut(line, "\t"); ok {
+			heads[strings.TrimPrefix(ref, "refs/heads/")] = sha
+		}
+	}
+	ref := "refs/heads/" + branch
+	j, err := review.Judge(w.t.Context(), gitscan.Git, w.repo, review.JudgeInput{
+		SHA: head, Branch: branch, Ref: ref, RemoteSHA: heads[branch],
+		Remote: review.RemoteView{Name: "origin", URL: w.remote, DefaultBranch: "main", Heads: heads},
+		Repo:   "r", Store: w.store(branch), Stop: "every",
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if !j.Done && j.Verdict.Waits {
+		return true
+	}
+	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", branch)
+	if err := w.store(branch).Pass(w.remote, ref, head); err != nil {
+		w.t.Fatal(err)
+	}
+	return false
+}
+
+// A clone with no remote-tracking ref of feat: the ok is given over the
+// head the hold last let go, so an amend and a force push after y go.
+func TestAnOkWorksWithNoTrackingRef(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.singleBranch()
+	a := w.commit("a.go")
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(a)); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatal("the first push waits after y")
+	}
+	if refs := w.git(w.repo, "for-each-ref", "refs/remotes/origin/feat"); refs != "" {
+		t.Fatalf("the clone tracks feat: %s", refs)
+	}
+	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := w.git(w.repo, "rev-parse", "HEAD")
+	ok := w.okAt(amended)
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatalf("the amend waits after y, given over %q", ok.Over)
+	}
+	if got := w.git(w.remote, "rev-parse", "refs/heads/feat"); got != amended {
+		t.Fatalf("origin has %s, want %s", got[:7], amended[:7])
+	}
+}
+
+// A clone with no remote-tracking ref and no pass of feat, whose feat
+// went upstream past the hold: no ok, the owner fetches first.
+func TestAnOkWithNothingToGoOverSaysFetchFirst(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	w.singleBranch()
+	a := w.commit("a.go")
+	w.git(w.repo, "push", "-q", "-u", "--no-verify", "origin", "feat")
+	ok := w.okAt(a)
+	if !ok.Fetch {
+		t.Fatalf("the read showed %+v, want fetch", ok.ReviewFor)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "fetch first, then review" {
+		t.Fatalf("%+v", res)
+	}
+	if w.store("feat").Approved(a) || len(fake.Loads()) != 0 {
+		t.Fatal("an ok over nothing known was kept or told")
+	}
+}
+
+// Someone else pushed R2 on top of the agent's last push P; the agent
+// fetches, amends P and force-pushes over R2 after y, given over R2. The
+// ok settles that push: P, the last pass, is under what it replaces.
+func TestAnOkHoldsWhenOthersPushedOnTop(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	p := w.commit("a.go")
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(p)); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatal("the first push waits after y")
+	}
+	other := filepath.Join(filepath.Dir(w.repo), "teammate")
+	w.git(filepath.Dir(w.repo), "clone", "-q", "--branch", "feat", w.remote, other)
+	if err := os.WriteFile(filepath.Join(other, "b.go"), []byte("b\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.git(other, "add", "-A")
+	w.git(other, "commit", "-q", "-m", "on top")
+	w.git(other, "push", "-q", "origin", "feat")
+	r2 := w.git(other, "rev-parse", "HEAD")
+	w.git(w.repo, "fetch", "-q", "origin")
+	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
+	amended := w.git(w.repo, "rev-parse", "HEAD")
+	ok := w.okAt(amended)
+	if ok.Over != r2 {
+		t.Fatalf("the ok goes over %q, want %s", ok.Over, r2[:7])
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if w.holdPush("feat") {
+		t.Fatal("the force push over what the owner saw waits after y")
+	}
+	if got := w.git(w.remote, "rev-parse", "refs/heads/feat"); got != amended {
+		t.Fatalf("origin has %s, want %s", got[:7], amended[:7])
+	}
+}
+
+// Comments not sent at an older head are read at the new one; one moved
+// to its line at the new head leaves the old head, and the rest still
+// keep the ok back until they are discarded.
+func TestUnsentCommentsFollowTheChange(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	old := w.commit("a.go")
+	for _, c := range []*review.Comment{reviewComment("a.go", 1, "name this"), reviewComment("b.go", 3, "why 1")} {
+		if res := w.reviewAct(proto.ReviewCommentPrefix, proto.ReviewAct{Head: old, Dir: w.repo, Comment: c}); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+	}
+	head := w.commit("c.go")
+	got := w.read(head)
+	if len(got.Unsent) != 0 || len(got.Older) != 2 || got.Older[0].Head != old || got.Older[0].Text != "name this" {
+		t.Fatalf("read at the new head: %+v", got)
+	}
+	moved := got.Older[0]
+	moved.Line = 2
+	at := w.okAt(head)
+	in := at
+	in.Comment, in.Was = &moved, &got.Older[0]
+	if res := w.reviewAct(proto.ReviewCommentPrefix, in); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	got = w.read(head)
+	if len(got.Unsent) != 1 || got.Unsent[0].Line != 2 || got.Unsent[0].Head != head || len(got.Older) != 1 || got.Older[0].File != "b.go" {
+		t.Fatalf("after the move: %+v", got)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, at); res.Err != "2 comments are not sent · discard them first" {
+		t.Fatalf("ok with an older comment: %+v", res)
+	}
+	yes := at
+	yes.Typed = "yes"
+	if res := w.reviewAct(proto.ReviewDiscardPrefix, yes); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if got = w.read(head); len(got.Unsent) != 0 || len(got.Older) != 0 {
+		t.Fatalf("after the discard: %+v", got)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, at); res.Err != "" {
+		t.Fatalf("ok after the discard: %+v", res)
+	}
+}
+
+func TestConfigPathIsAbsolute(t *testing.T) {
+	s := &Service{ConfigPath: "strict.toml"}
+	got := s.configPath()
+	if !filepath.IsAbs(got) {
+		t.Fatalf("configPath() = %q: a hook in another folder cannot find it", got)
+	}
+}

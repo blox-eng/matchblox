@@ -25,6 +25,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/panes"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
@@ -808,6 +809,7 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 	if err != nil {
 		return refuse(err)
 	}
+	n.Brief = a.Brief
 	if s.agentsPane(a) && (n.NewAccount || n.Account != "" && n.Account != "default") {
 		return refuse(errors.New("the stoker starts on default only"))
 	}
@@ -902,8 +904,19 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 	// it. A new worktree has the new branch checked out: the review diffs
 	// that against the host's default branch, which the worktree came from.
 	startBranch := ""
-	if a.Confirm == "y" && n.Branch == "" {
-		startBranch = s.startBranchOf(ctx, dir)
+	var defaults map[string]review.RemoteDefault
+	if a.Confirm == "y" {
+		if n.Branch == "" {
+			startBranch = s.startBranchOf(ctx, dir)
+		}
+		from := dir // a new worktree is not there yet: its repository has the same refs
+		if !s.isDir(from) {
+			from = n.Where
+			if rest, ok := cutHome(from); ok {
+				from = filepath.Join(s.home(), rest)
+			}
+		}
+		defaults = s.remoteDefaultsOf(ctx, from)
 	}
 	res := s.Actions.Do(ctx, act, a.Confirm)
 	if note != "" && res.Err == "" {
@@ -914,7 +927,8 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		return res
 	}
 	res.Skipped = append(res.Skipped, notes...)
-	s.recordStartBranch(name, startBranch)
+	s.recordStartBranch(ctx, name, dir, startBranch)
+	s.recordRemoteDefaults(ctx, dir, defaults)
 	var pane string
 	var listErr error
 	if s.agentsPane(a) || (acct != nil && acct.fresh) {
@@ -1005,7 +1019,11 @@ func (s *Service) checkNew(n proto.NewSession) (*onAccount, error) {
 	if agentBin(n.Agent, look) == "" {
 		return nil, fmt.Errorf("%s is not installed here", n.Agent)
 	}
-	if n.First != "" {
+	if n.First != "" && n.Brief {
+		if err := proto.CheckBrief(n.First); err != nil {
+			return nil, err
+		}
+	} else if n.First != "" {
 		if err := proto.CheckFirst(n.First, "the first message"); errors.Is(err, proto.ErrDash) {
 			return nil, errors.New("a first message does not start with -")
 		} else if err != nil {

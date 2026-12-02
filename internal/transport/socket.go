@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/filelock"
 	"github.com/blox-eng/matchblox/internal/proto"
 )
 
@@ -47,7 +48,10 @@ func Listen(path string) (net.Listener, error) {
 	}
 	// Only the holder of the lock may remove a stale socket; without it two
 	// services that start together can each remove the other's socket.
-	lk, err := lock(path + ".lock")
+	lk, err := filelock.TryLock(path + ".lock")
+	if errors.Is(err, filelock.ErrLocked) {
+		return nil, ErrInUse
+	}
 	if err != nil {
 		return nil, err
 	}

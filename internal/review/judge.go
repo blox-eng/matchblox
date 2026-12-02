@@ -1,0 +1,246 @@
+package review
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/blox-eng/matchblox/internal/gitscan"
+)
+
+// ErrUnseen means the clone lacks the remote's default branch, which the
+// judgment is measured from: fetch it.
+var ErrUnseen = errors.New("review: the remote's default branch is not in this clone")
+
+// maxWalk is how far back Judge looks for an approved or passed ancestor.
+const maxWalk = 5000
+
+// RemoteView is what a remote has: the branch its HEAD names and the commit
+// of each branch. The hold asks the remote; the scan reads the clone's
+// remote-tracking refs.
+type RemoteView struct {
+	Name, URL     string            // URL keys the store's passes
+	DefaultBranch string            // "" when unknown
+	Heads         map[string]string // commit by branch name
+}
+
+func (v RemoteView) DefaultSHA() string { return v.Heads[v.DefaultBranch] }
+
+// JudgeInput is one head to judge for one ref of one remote.
+type JudgeInput struct {
+	SHA       string // the commit that goes, or went, to Ref
+	Branch    string // the review it is read in
+	Ref       string // refs/heads/<name> or refs/tags/<name> on the remote
+	RemoteSHA string // what the remote has at Ref, "" none
+	Remote    RemoteView
+	Repo      string
+	Store     *Store
+	Stop      string
+	Surfaces  map[string][]string
+	// Seen are heads judged on their own: SHA is measured from the newest
+	// of them it descends from, as from an approval.
+	Seen []string
+	// Held are commits the remote is known to have held at Ref, such as
+	// the reflog of a remote-tracking ref: a pass to one of them was taken.
+	Held []string
+	// Fetch brings the remote's default branch into the clone; nil when
+	// the judge may not use the network.
+	Fetch func(ctx context.Context) error
+}
+
+// Judgment is the gate's answer for one head. Done: nothing was measured,
+// because the owner approved the head and it adds to what the remote has
+// or replaces the remote head the ok was given over,
+// or because it is what the remote has and the hold let it go there.
+type Judgment struct {
+	Review  Review
+	Verdict Verdict
+	Done    bool
+}
+
+// Judge measures in.SHA from the newer of its newest ancestor that is
+// approved or that the hold let go to in.Ref, and where it leaves the
+// remote's default branch, and decides if it waits. The pre-push hold and the service's scan
+// both decide with it.
+func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (Judgment, error) {
+	git := func(args ...string) (string, error) {
+		out, err := run(ctx, dir, args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	has := func(sha string) bool {
+		_, err := git("cat-file", "-e", "--end-of-options", sha+"^{commit}")
+		return err == nil
+	}
+	ancestor := func(a, b string) bool { // a commit the clone lacks is not
+		_, err := git("merge-base", "--is-ancestor", "--end-of-options", a, b)
+		return err == nil
+	}
+	sha, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", in.SHA+"^{commit}")
+	if err != nil {
+		return Judgment{}, errors.New("it sends no commit")
+	}
+	k, err := in.Store.locked()
+	if err != nil {
+		return Judgment{}, err
+	}
+	if in.RemoteSHA != "" && !has(in.RemoteSHA) {
+		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))
+	}
+	// An ok counts only for the remote and ref it was given for.
+	k.Approvals = maps.Clone(k.Approvals)
+	maps.DeleteFunc(k.Approvals, func(_ string, a approval) bool {
+		return a.For.URL != in.Remote.URL || a.For.Ref != in.Ref
+	})
+	marks, passed, last := k.marks(in.Remote.URL, in.Ref, remoteHolds(git, in.Remote, in.Held))
+	rewritesRemote := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha)
+	rewritesLast := last != "" && last != sha && !ancestor(last, sha)
+	rewrites := rewritesRemote || rewritesLast
+	// An ok settles a rewrite only where it was given: the remote, the ref
+	// and the remote head it replaces, which is the last pass or others'
+	// work on top of it.
+	a, approved := k.Approvals[sha]
+	settles := a.For.Over != "" && a.For.Over == in.RemoteSHA && (!rewritesLast || last == in.RemoteSHA || ancestor(last, in.RemoteSHA))
+	if approved && (!rewrites || settles) || in.RemoteSHA == sha && passed[sha] {
+		return Judgment{Done: true}, nil
+	}
+	defaultSHA := in.Remote.DefaultSHA()
+	if defaultSHA != "" && in.Fetch != nil && !has(defaultSHA) {
+		_ = in.Fetch(ctx) // a failed fetch shows as the commit still missing
+	}
+	for _, s := range in.Seen {
+		marks[s] = true
+	}
+	base := ""
+	if len(marks) > 0 {
+		args := []string{"rev-list", "--topo-order", "--max-count=" + fmt.Sprint(maxWalk), "--ignore-missing", sha}
+		if defaultSHA != "" {
+			args = append(args, "--not", defaultSHA)
+		}
+		out, err := git(args...)
+		if err != nil {
+			return Judgment{}, err
+		}
+		for c := range strings.SplitSeq(out, "\n") {
+			if marks[c] {
+				base = c
+				break
+			}
+		}
+	}
+	if base != "" && defaultSHA != "" && has(defaultSHA) {
+		// What came in from the default branch since base is not the match's.
+		// Measured from either, every change of the match since base shows;
+		// the default branch's wins unless base came after it.
+		if mb, err := git("merge-base", "--end-of-options", sha, defaultSHA); err == nil && mb != base && !ancestor(mb, base) {
+			base = mb
+		}
+	}
+	if base == "" {
+		switch {
+		case defaultSHA == "":
+			return Judgment{}, fmt.Errorf("%s has no default branch to measure it from", in.Remote.Name)
+		case !has(defaultSHA):
+			return Judgment{}, ErrUnseen
+		}
+		if base, err = git("merge-base", "--end-of-options", sha, defaultSHA); err != nil {
+			return Judgment{}, fmt.Errorf("it shares no history with %s's %s", in.Remote.Name, in.Remote.DefaultBranch)
+		}
+	}
+	r, err := LoadAt(ctx, run, dir, base, sha)
+	if err != nil {
+		return Judgment{}, err
+	}
+	if r.Commits, err = newCommits(git, sha, base, in.Remote, in.Ref); err != nil {
+		return Judgment{}, err
+	}
+	r.Repo, r.Branch = in.Repo, in.Branch
+	history, herr := in.Store.ReadHistory()
+	f := Facts{
+		NoHistory: herr != nil,
+		ToDefault: in.Remote.DefaultBranch == "" || in.Ref == "refs/heads/"+in.Remote.DefaultBranch,
+		Rewrites:  rewrites,
+	}
+	for _, e := range history[max(0, len(history)-recentReviews):] {
+		for _, p := range e.Files {
+			if !slices.Contains(f.Commented, p) {
+				f.Commented = append(f.Commented, p)
+			}
+		}
+	}
+	return Judgment{Review: r, Verdict: Decide(in.Stop, r, f, in.Surfaces)}, nil
+}
+
+// newCommits are the commits of base..sha that the remote has on no branch
+// but ref itself.
+func newCommits(git func(...string) (string, error), sha, base string, v RemoteView, ref string) ([]Commit, error) {
+	args := []string{"log", "--reverse", "--format=%h%x00%s", "--ignore-missing", sha, "--not", base}
+	for name, head := range v.Heads {
+		if "refs/heads/"+name != ref {
+			args = append(args, head)
+		}
+	}
+	out, err := git(args...)
+	if err != nil {
+		return nil, err
+	}
+	var commits []Commit
+	for line := range strings.SplitSeq(out, "\n") {
+		if hash, subject, ok := strings.Cut(line, "\x00"); ok {
+			commits = append(commits, Commit{Hash: hash, Subject: subject})
+		}
+	}
+	return commits, nil
+}
+
+// marks are the heads approved or passed to ref on the remote at url,
+// passed those passed, and last the newest pass. A pass is pending until
+// the remote holds its head: one the remote refused counts for nothing.
+func (k kept) marks(url, ref string, holds func(string) bool) (marks, passed map[string]bool, last string) {
+	marks, passed = map[string]bool{}, map[string]bool{}
+	for head := range k.Approvals {
+		marks[head] = true
+	}
+	passes := k.Passes[passKey(url, ref)] // oldest first
+	for i := len(passes) - 1; i >= 0; i-- {
+		head := passes[i].Head
+		if passed[head] || !holds(head) {
+			continue
+		}
+		marks[head], passed[head] = true, true
+		if last == "" {
+			last = head
+		}
+	}
+	return marks, passed, last
+}
+
+// remoteHolds tells whether a branch of v, or a commit of held, is sha or
+// a descendant of it. A commit the clone lacks is not held.
+func remoteHolds(git func(...string) (string, error), v RemoteView, held []string) func(string) bool {
+	var tops []string
+	for _, h := range v.Heads {
+		if h != "" {
+			tops = append(tops, h)
+		}
+	}
+	tops = append(tops, held...)
+	known := map[string]bool{}
+	return func(sha string) bool {
+		if ok, seen := known[sha]; seen {
+			return ok
+		}
+		ok := slices.Contains(tops, sha)
+		if !ok && len(tops) > 0 {
+			args := append([]string{"rev-list", "--max-count=1", "--ancestry-path", "--ignore-missing"}, tops...)
+			out, err := git(append(args, "--not", sha)...)
+			ok = err == nil && out != ""
+		}
+		known[sha] = ok
+		return ok
+	}
+}
+
+func short(sha string) string { return sha[:min(7, len(sha))] }

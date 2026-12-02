@@ -19,6 +19,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/panes"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/stoker"
@@ -90,7 +91,17 @@ type Hello struct {
 	// Phone, in the service's hello: it serves a phone PhoneState and
 	// pick: acts only. False: an older service, which sends State.
 	Phone bool `json:"phone,omitempty"`
+	// Reads names what a client can show beyond the base state: ReadReview
+	// for a console or a phone that draws the review card in NEEDS YOU.
+	// A client that does not name it gets no review in its snapshots.
+	Reads []string `json:"reads,omitempty"`
 }
+
+// ReadReview, in a hello's Reads: the client shows reviews.
+const ReadReview = "review"
+
+// ReadsReview: the client that said h shows reviews.
+func (h Hello) ReadsReview() bool { return slices.Contains(h.Reads, ReadReview) }
 
 // QuestionChanged refuses an answer to a menu that is not the one the
 // owner saw: the console, Pocket and a notification all say it.
@@ -179,6 +190,9 @@ type Act struct {
 	// or because the service makes the act itself. A send that is not
 	// placed is refused. It never comes over the wire.
 	FromPlaced bool `json:"-"`
+	// Brief: the service starts a session with its own brief as the
+	// first message (a rule's match). It never comes over the wire.
+	Brief bool `json:"-"`
 }
 
 // WatchPrefix starts an act that names the pane a console watches; with no
@@ -255,6 +269,83 @@ const (
 	MaxPaste    = 16384
 )
 
+// The review acts name the pane of the session reviewed after the colon;
+// their Text is a ReviewAct. Only the owner sends them, at a console or on
+// a paired phone. A read (review:, no Text) answers the change itself in
+// a ReviewRead; a comment keeps or, with no text, takes away the comment
+// on a line; comments reads the unsent comments and the earlier sends; ok
+// approves the head for a push and tells the agent; discard drops the
+// unsent comments; send pastes the unsent comments to the agent and moves
+// them to the history; sent moves them to the history after the desk's
+// own paste went.
+const (
+	ReviewPrefix         = "review:"
+	ReviewSendPrefix     = "review-send:"
+	ReviewCommentPrefix  = "review-comment:"
+	ReviewCommentsPrefix = "review-comments:"
+	ReviewOKPrefix       = "review-ok:"
+	ReviewDiscardPrefix  = "review-discard:"
+	ReviewSentPrefix     = "review-sent:"
+)
+
+// The proposal acts answer a rule proposal, named after the colon, as the
+// review acts do: only the owner, at a console or on a paired phone. A
+// yes's Text is the place picked, "1" (an AGENTS.md line, the default),
+// "2" (a guard) or "3" (a gate trigger): it starts a match on branch
+// rule/<slug> that puts the rule there. A no drops the proposal.
+const (
+	ProposalYesPrefix = "proposal-yes:"
+	ProposalNoPrefix  = "proposal-no:"
+)
+
+// ReviewAct is the Text of a review act: the head the review read and the
+// folder it read it in, and once the read answered, the push the review
+// showed. The service acts only while all of them are the session's now.
+type ReviewAct struct {
+	Head    string          `json:"head"`
+	Dir     string          `json:"dir"`
+	Comment *review.Comment `json:"comment,omitempty"`
+	Typed   string          `json:"typed,omitempty"` // discard: what the owner typed to confirm
+	// Was: a comment kept unsent at an older head that Comment, its line
+	// found again at this head, takes the place of.
+	Was *review.Comment `json:"was,omitempty"`
+	ReviewFor
+}
+
+// ReviewFor is the push an ok is for: the branch checked out, its push
+// remote and that remote's url, and the remote head the push goes over,
+// "" none. Fetch: the remote has the branch, by the clone's upstream, and
+// the clone knows no head of it to go over.
+type ReviewFor struct {
+	Branch string `json:"branch,omitempty"`
+	Remote string `json:"remote,omitempty"`
+	URL    string `json:"url,omitempty"`
+	Over   string `json:"over,omitempty"`
+	Fetch  bool   `json:"fetch,omitempty"`
+}
+
+// ReviewRead is the Body of a review: read: the change a push of the
+// branch would send, against the branch the session started from, and the
+// Dir every later act on it names. To a phone Dir and the For of a
+// review-comments read are tokens, not the folder and the remote's url:
+// they leave the host only as hashes.
+type ReviewRead struct {
+	Dir     string        `json:"dir"`
+	Against string        `json:"against"`
+	Review  review.Review `json:"review"`
+}
+
+// ReviewComments is the Body of a review-comments read: the comments at
+// the head not sent yet, those of the branch's older heads not sent
+// either, the sends of the branch at earlier heads, and the push an ok
+// would be for.
+type ReviewComments struct {
+	Unsent []review.Comment `json:"unsent,omitempty"`
+	Older  []review.Comment `json:"older,omitempty"`
+	Sent   []review.Entry   `json:"sent,omitempty"`
+	For    *ReviewFor       `json:"for,omitempty"`
+}
+
 // SwitchNowPrefix starts an act that switches the pane after it at once,
 // with no record refresh first.
 const SwitchNowPrefix = "switchnow:"
@@ -310,6 +401,9 @@ type Result struct {
 	// WorkRefused is why a switch did not start in the folder its record
 	// named, and started in StartedIn instead.
 	WorkRefused string `json:"work_refused,omitempty"`
+	// Body is the answer of an act that reads: a review-comments read's
+	// ReviewComments.
+	Body json.RawMessage `json:"body,omitempty"`
 }
 
 // Recover is the Text of a "recover" act: reopen the conversations of the
@@ -595,6 +689,10 @@ type NewSession struct {
 	NewAccount bool   `json:"new_account,omitempty"`
 	Setup      string `json:"setup,omitempty"`
 	Cloned     bool   `json:"cloned,omitempty"`
+	// Brief: First is the service's own brief, which CheckBrief bounds,
+	// not a typed first message. The service sets it from the act's
+	// Brief; it never comes over the wire.
+	Brief bool `json:"-"`
 }
 
 // SwitchAgent is the Text of a "switch:<pane>" act: start Agent in the
