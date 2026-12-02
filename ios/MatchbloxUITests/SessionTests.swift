@@ -181,7 +181,106 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(line.waitForNonExistence(timeout: 5), "the line stayed over the pane")
     }
 
+    /// A snapshot past the cap, as a broken host might send, keeps 2000 lines of history over
+    /// the screen and no more. rate-limits sends `line 1` … `line 2600` and a 20-line screen, so a
+    /// terminal of 20 rows reaches `line 601` at its top. The demo's pane keeps its 20 rows
+    /// whatever the phone's, so the count is checked against the phone's rows.
+    @MainActor
+    func testScrollbackStopsAtTheCap() {
+        let app = launched()
+        let terminal = openSession(app, "rate-limits")
+        var shown = settled(terminal)
+        var still = 0
+        for _ in 0..<80 where still < 2 {
+            terminal.swipeDown(velocity: .fast)
+            let now = settled(terminal)
+            still = now.first == shown.first ? still + 1 : 0
+            shown = now
+        }
+        guard let top = shown.first, let oldest = lineNumber(top) else {
+            return XCTFail("the top shows no history line: \(shown)")
+        }
+        let held = 2620 - oldest + 1
+        let cap = 2000 + shown.count
+        XCTAssertLessThanOrEqual(held, cap, "the terminal holds more than the cap: its top is \(top), \(shown.count) rows")
+        XCTAssertGreaterThan(held, 2000, "the terminal holds less than the cap: its top is \(top), \(shown.count) rows")
+    }
+
+    /// Native gestures through the history: swipes with momentum reach `line 1000` of 1500, and
+    /// a hold on its row, dragged along it, selects it; Copy puts it on the pasteboard.
+    @MainActor
+    func testScrollBack500LinesAndCopy() {
+        let app = launched(extra: ["-uiTestPasteboard"])
+        let terminal = openSession(app, "ios-native-list")
+        let target = "line 1000"
+        var shown = settled(terminal)
+        for _ in 0..<40 where !shown.contains(where: { $0.trimmingCharacters(in: .whitespaces) == target }) {
+            if let last = shown.compactMap(lineNumber).last, last < 1000 {
+                terminal.swipeUp()
+            } else {
+                terminal.swipeDown()
+            }
+            shown = settled(terminal)
+        }
+        XCTAssertTrue(shown.contains { $0.trimmingCharacters(in: .whitespaces) == target },
+                      "40 swipes did not reach \(target): \(shown)")
+
+        let rows = (app.descendants(matching: .any)["ui-test-rows"].value as? String ?? "").components(separatedBy: "\n")
+        guard let row = rows.first(where: { $0.components(separatedBy: "\t").last?.trimmingCharacters(in: .whitespaces) == target }),
+              let tab = row.firstIndex(of: "\t") else {
+            return XCTFail("no row holds \(target): \(rows)")
+        }
+        let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
+        guard numbers.count == 4 else { return XCTFail("the row has no frame: \(row)") }
+        let frame = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        let cell = frame.width / Double(row[row.index(after: tab)...].count)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: frame.minX + cell * 0.5, dy: frame.midY))
+        start.press(forDuration: 1.2, thenDragTo: origin.withOffset(CGVector(dx: frame.minX + cell * 11, dy: frame.midY)))
+
+        guard let copy = copyItem(in: app) else { return XCTFail("no Copy after the hold: \(app.debugDescription)") }
+        copy.tap()
+        let pasteboard = app.descendants(matching: .any)["ui-test-pasteboard"]
+        XCTAssertTrue(pasteboard.waitForExistence(timeout: 5), app.debugDescription)
+        let copied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", target), object: pasteboard)
+        XCTAssertEqual(XCTWaiter().wait(for: [copied], timeout: 5), .completed,
+                       "the pasteboard does not hold \(target): \(pasteboard.value ?? "nil")")
+    }
+
     // MARK: Helpers
+
+    /// The terminal's lines once a swipe's momentum has stopped: two reads alike.
+    @MainActor
+    private func settled(_ terminal: XCUIElement) -> [String] {
+        var last = terminal.value as? String ?? ""
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            Thread.sleep(forTimeInterval: 0.4)
+            let now = terminal.value as? String ?? ""
+            if now == last { break }
+            last = now
+        } while Date() < deadline
+        return last.components(separatedBy: "\n")
+    }
+
+    /// N of a history line `line N`.
+    private func lineNumber(_ line: String) -> Int? {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        guard text.hasPrefix("line ") else { return nil }
+        return Int(text.dropFirst("line ".count))
+    }
+
+    /// The edit menu's Copy within 5 seconds, as a menu item or a button: the item's type in the
+    /// accessibility tree differs between iOS versions.
+    @MainActor
+    private func copyItem(in app: XCUIApplication) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            for copy in [app.menuItems["Copy"].firstMatch, app.buttons["Copy"].firstMatch] where copy.exists { return copy }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        return nil
+    }
 
     /// The demo on Needs you, its terminal's lines readable.
     @MainActor

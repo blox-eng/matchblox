@@ -53,6 +53,10 @@ public struct PaneOpened: Codable, Equatable, Sendable {
 }
 
 public struct PaneSnapshot: Codable, Equatable, Sendable {
+    /// The most history a snapshot carries off the computer (`proto.SnapshotLines`): the session
+    /// screen keeps no more above its screen, whatever a snapshot holds.
+    public static let historyLines = 2000
+
     public var seq: UInt64
     public var cols: Int
     public var rows: Int

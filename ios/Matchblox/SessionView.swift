@@ -146,6 +146,11 @@ struct SessionView: View {
                     #endif
             }
         }
+        #if DEBUG
+        .overlay(alignment: .bottomTrailing) {
+            if PasteboardNote.shows { PasteboardNote() }
+        }
+        #endif
         .task {
             try? await Task.sleep(for: .milliseconds(400))
             saysOpening = true
@@ -177,6 +182,29 @@ struct SessionView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
     }
 }
+
+#if DEBUG
+/// With `-uiTestPasteboard` the UI tests read what Copy put on the pasteboard: a point the eye
+/// cannot see. It reads the pasteboard only when the app changed it, so no paste prompt shows.
+private struct PasteboardNote: View {
+    static let shows = ProcessInfo.processInfo.arguments.contains("-uiTestPasteboard")
+    @State private var copied = ""
+
+    var body: some View {
+        Text("pasteboard")
+            .font(.system(size: 1))
+            .opacity(0.05)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("ui-test-pasteboard")
+            .accessibilityValue(copied)
+            .task {
+                for await _ in NotificationCenter.default.notifications(named: UIPasteboard.changedNotification) {
+                    copied = UIPasteboard.general.string ?? ""
+                }
+            }
+    }
+}
+#endif
 
 private struct SessionPane: UIViewRepresentable {
     let stream: SessionStream
@@ -224,6 +252,7 @@ private final class SessionPaneView: UIStackView {
         terminal.inlinePredictionType = .no
         terminal.contentInsetAdjustmentBehavior = .never
         terminal.allowMouseReporting = false
+        terminal.changeScrollback(PaneSnapshot.historyLines)
         terminal.terminalDelegate = self
         terminal.onFocus = { [weak belt] focused in belt?.keyboardUp = focused }
         terminal.onTyped = { [weak belt] in belt?.stopHead() }
