@@ -26,7 +26,7 @@ const zeroSHA = "0000000000000000000000000000000000000000"
 // It never asks the service: the hold decides when the service is down.
 func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "matchblox prepush: needs a hook name")
+		_, _ = fmt.Fprintln(stderr, "matchblox prepush: needs a hook name")
 		return 1
 	}
 	name, args := args[0], args[1:]
@@ -36,7 +36,7 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 	if gate {
 		var err error
 		if in, err = io.ReadAll(stdin); err != nil {
-			fmt.Fprintln(stderr, "matchblox prepush:", err)
+			_, _ = fmt.Fprintln(stderr, "matchblox prepush:", err)
 			return 1
 		}
 		stdin = bytes.NewReader(in)
@@ -52,7 +52,7 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 		remoteName, remoteURL = args[0], args[1]
 	}
 	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), remoteName, remoteURL); why != "" {
-		fmt.Fprintln(stderr, why)
+		_, _ = fmt.Fprintln(stderr, why)
 		return 1
 	}
 	return 0
@@ -79,7 +79,7 @@ func runRepoHook(ctx context.Context, name string, args []string, stdin io.Reade
 	case errors.As(err, &exit) && exit.ExitCode() > 0:
 		return exit.ExitCode()
 	default:
-		fmt.Fprintf(stderr, "matchblox prepush: %s: %v\n", hook, err)
+		_, _ = fmt.Fprintf(stderr, "matchblox prepush: %s: %v\n", hook, err)
 		return 1
 	}
 }
@@ -90,7 +90,7 @@ func runRepoHook(ctx context.Context, name string, args []string, stdin io.Reade
 func ownHooksDir(ctx context.Context) string {
 	env := withoutOwnHooksParam(os.Environ())
 	git := func(args ...string) string {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // git with this function's own fixed args
 		cmd.Env = env
 		out, err := cmd.Output()
 		if err != nil {

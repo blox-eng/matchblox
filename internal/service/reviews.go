@@ -610,12 +610,12 @@ func refsStamp(gitDir, commonDir string) string {
 		filepath.Join(gitDir, "HEAD"), filepath.Join(gitDir, "logs", "HEAD"),
 		filepath.Join(commonDir, "packed-refs"), filepath.Join(commonDir, "config"),
 	} {
-		fmt.Fprintf(h, "%s=%s;", p, fileStamp(p))
+		_, _ = fmt.Fprintf(h, "%s=%s;", p, fileStamp(p))
 	}
 	for _, root := range []string{filepath.Join(commonDir, "refs"), filepath.Join(commonDir, "logs", "refs")} {
 		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
-				fmt.Fprintf(h, "%s=%s;", p, fileStamp(p))
+				_, _ = fmt.Fprintf(h, "%s=%s;", p, fileStamp(p))
 			}
 			return nil
 		})
