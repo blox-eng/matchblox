@@ -206,6 +206,35 @@ func TestOpenAnswersOnceWithTheSnapshot(t *testing.T) {
 	}
 }
 
+// TestOpenPastTheCapIsRefused: a phone holds at most maxStreams panes at
+// once, across its connections; each would start a tmux client.
+func TestOpenPastTheCapIsRefused(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, _ := agentOn(t, tmux, server, api, "exec cat")
+	s := listed(t, xa)
+	first := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	second := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	open := proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}
+	for i := range 8 {
+		c := first
+		if i%2 == 1 {
+			c = second
+		}
+		if got := openOver(t, c, "o"+strconv.Itoa(i), open); got.Stream == "" {
+			t.Fatalf("open %d of 8: %+v", i+1, got)
+		}
+	}
+
+	got := openOver(t, second, "o9", open)
+	if got.Code != proto.CodeRefused || got.Stream != "" || !strings.Contains(got.Err, "8") {
+		t.Errorf("the 9th open: %+v, want refused with the limit", got)
+	}
+	if n := controlClients(tmux); n != 8 {
+		t.Errorf("%d control clients run, want 8", n)
+	}
+}
+
 // tmuxOn runs tmux commands on server and gives their output.
 func tmuxOn(t *testing.T, server string) func(args ...string) string {
 	return func(args ...string) string {

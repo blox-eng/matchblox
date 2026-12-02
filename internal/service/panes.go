@@ -159,11 +159,33 @@ func (s *Service) resume(cl *client, envID, device string, req proto.PaneOpen) b
 	return true
 }
 
+// maxStreams bounds the streams, live or parked, one phone holds: each
+// runs a tmux client.
+const maxStreams = 8
+
+// streamsOfLocked counts device's streams, live or parked.
+func (s *Service) streamsOfLocked(device string) int {
+	n := 0
+	for _, st := range s.streams {
+		if st.device == device {
+			n++
+		}
+	}
+	return n
+}
+
 // paneOpen opens the listed session the phone names by its phone id; the
 // pane is never the wire's.
 func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req proto.PaneOpen) (proto.PaneOpened, *paneStream) {
 	if device == "" {
 		return proto.PaneOpened{Code: proto.CodeRefused}, nil
+	}
+	tooMany := proto.PaneOpened{Code: proto.CodeRefused, Err: fmt.Sprintf("a phone shows at most %d panes at once", maxStreams)}
+	s.streamMu.Lock()
+	n := s.streamsOfLocked(device)
+	s.streamMu.Unlock()
+	if n >= maxStreams {
+		return tooMany, nil
 	}
 	if !panestream.Streams(s.tmuxVersion()) {
 		return proto.PaneOpened{Code: proto.CodeTmux}, nil
@@ -197,6 +219,11 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 		keys: make(chan []byte, inputQueue), sized: make(chan struct{}, 1), done: make(chan struct{}), cl: cl}
 	snap.Seq = st.ring.Seq()
 	s.streamMu.Lock()
+	if s.streamsOfLocked(device) >= maxStreams { // another link of the phone opened meanwhile
+		s.streamMu.Unlock()
+		go s.giveBack(ctl, pane)
+		return tooMany, nil
+	}
 	cl.streams[st.id] = st
 	s.streams[st.id] = st
 	s.streamMu.Unlock()
