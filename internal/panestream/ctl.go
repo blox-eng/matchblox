@@ -261,6 +261,13 @@ func (c *Ctl) answer(block Mark, r reply) {
 	c.replies <- r
 }
 
+// Pending is how many bytes of output wait for Output's reader.
+func (c *Ctl) Pending() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.pending)
+}
+
 func (c *Ctl) push(data []byte) {
 	c.mu.Lock()
 	if len(c.pending)+len(data) > outputCap {

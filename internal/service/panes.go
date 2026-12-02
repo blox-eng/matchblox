@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/mux"
@@ -64,6 +65,7 @@ type paneStream struct {
 	// before any later output.
 	sendMu sync.Mutex
 	ring   *panestream.Ring
+	held   atomic.Int64 // output the pump holds, not yet sent
 	keys   chan []byte
 	done   chan struct{} // closed when the stream ends
 	// cl is the connection the stream sends on, nil while the stream is
@@ -115,7 +117,7 @@ func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid i
 	if err := cl.c.Send(proto.KindOpened, env.ID, opened); err != nil || st == nil {
 		return
 	}
-	go s.pump(st)
+	go s.pump(ctx, st)
 	go s.work(ctx, st)
 	go s.followPane(ctx, st)
 }
@@ -395,38 +397,101 @@ func (s *Service) endUnlisted() {
 // pump keeps a stream's output in its ring, gathered per outputEvery and
 // numbered on from its snapshot, and sends it while the stream has a
 // connection, until its control client ends; a client that ends by itself
-// (tmux's %exit) ends the stream.
-func (s *Service) pump(st *paneStream) {
+// (tmux's %exit) ends the stream. A stream whose phone fell behind gets a
+// fresh screen in place of the output it fell behind on.
+func (s *Service) pump(ctx context.Context, st *paneStream) {
 	defer s.endStream(st, "gone")
-	out := st.ctl.Output()
-	for b := range out {
-		gather := time.After(outputEvery)
-	more:
-		for {
-			select {
-			case m, ok := <-out:
-				if !ok {
+	out, paused := st.ctl.Output(), st.ctl.Paused()
+	for {
+		var b []byte
+		behind := false
+		select {
+		case m, ok := <-out:
+			if !ok {
+				return
+			}
+			b = m
+			st.held.Store(int64(len(b)))
+			gather := time.After(outputEvery)
+		more:
+			for {
+				select {
+				case m, ok := <-out:
+					if !ok {
+						break more
+					}
+					b = append(b, m...)
+					st.held.Store(int64(len(b)))
+				case <-paused:
+					behind = true
+					break more
+				case <-gather:
 					break more
 				}
-				b = append(b, m...)
-			case <-gather:
-				break more
 			}
+		case <-paused:
+			behind = true
+		}
+		select {
+		case <-paused: // a drop the gather did not see leaves a hole in b
+			behind = true
+		default:
+		}
+		if behind {
+			st.held.Store(0)
+			if err := s.reset(ctx, st); err != nil {
+				s.endStream(st, whyEnded(err))
+				return
+			}
+			continue
 		}
 		st.sendMu.Lock()
 		seq := st.ring.Push(b)
-		s.streamMu.Lock()
-		var cl *client
-		if s.streams[st.id] == st {
-			cl = st.cl
-		}
-		s.streamMu.Unlock()
-		if cl != nil {
+		if cl := s.connOf(st); cl != nil {
 			_ = cl.c.Send(proto.KindOutput, "", proto.PaneOutput{Stream: st.id, Seq: seq, Data: b}) // a link that fails parks the stream
 		}
 		st.sendMu.Unlock()
+		st.held.Store(0)
 	}
 }
+
+// reset drops the output st's phone fell behind on and gives it the
+// pane's screen afresh. The screen takes a seq of its own, past every
+// chunk before it, so no resume from before it can skip what was dropped.
+func (s *Service) reset(ctx context.Context, st *paneStream) error {
+	runCtx, cancel := context.WithTimeout(ctx, keysWait)
+	_, err := st.ctl.Run(runCtx, "refresh-client", "-A", st.pane+":continue")
+	cancel()
+	if err != nil {
+		return err
+	}
+	snap, err := panestream.Snapshot(ctx, st.ctl, st.pane)
+	if err != nil {
+		return err
+	}
+	st.sendMu.Lock()
+	defer st.sendMu.Unlock()
+	snap.Seq = st.ring.Seq() + 1
+	st.ring.Reset(snap.Seq)
+	if cl := s.connOf(st); cl != nil {
+		_ = cl.c.Send(proto.KindOutput, "", proto.PaneOutput{Stream: st.id, Seq: snap.Seq, Reset: &snap}) // a link that fails parks the stream
+	}
+	return nil
+}
+
+// connOf is the connection st sends on: nil while it is parked or once it
+// has ended.
+func (s *Service) connOf(st *paneStream) *client {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if s.streams[st.id] != st {
+		return nil
+	}
+	return st.cl
+}
+
+// pending is how many bytes of the pane's output wait for the phone.
+func (st *paneStream) pending() int { return st.ctl.Pending() + int(st.held.Load()) }
 
 // dropIfSilent closes a phone's connection that holds a stream and sends
 // nothing for PaneSilence: the phone pings every 5 s, so its link is gone.

@@ -1095,3 +1095,104 @@ func TestALateGraceEndsNoNewPark(t *testing.T) {
 		t.Fatal("the first park's grace ended the second park")
 	}
 }
+
+// streamIn gives s's stream of id.
+func streamIn(t *testing.T, s *Service, id string) *paneStream {
+	t.Helper()
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	st, ok := s.streams[id]
+	if !ok {
+		t.Fatalf("no stream %q", id)
+	}
+	return st
+}
+
+// resetOf reads c from now on and gives the first output of stream that
+// carries a fresh screen, within d; it reads on to c's end after it.
+func resetOf(t *testing.T, c transport.Conn, stream string, d time.Duration) proto.PaneSnapshot {
+	t.Helper()
+	resets := make(chan proto.PaneSnapshot, 1)
+	go func() {
+		for {
+			env, err := c.Recv()
+			if err != nil {
+				return
+			}
+			var out proto.PaneOutput
+			if env.Kind != proto.KindOutput || json.Unmarshal(env.Body, &out) != nil || out.Stream != stream || out.Reset == nil {
+				continue
+			}
+			select {
+			case resets <- *out.Reset:
+			default:
+			}
+		}
+	}()
+	select {
+	case snap := <-resets:
+		return snap
+	case <-time.After(d):
+		t.Fatalf("no reset of stream %q in %v", stream, d)
+		return proto.PaneSnapshot{}
+	}
+}
+
+// flood is a shell line that writes 20 MB to its pane in the background.
+const flood = "yes | head -c 20000000 &"
+
+// TestAPausedPaneSendsAReset: a phone that falls behind its pane gets a
+// fresh, capped screen once it reads again, and the computer keeps no
+// backlog of the output for it meanwhile.
+func TestAPausedPaneSendsAReset(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec sh")
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	st := streamIn(t, s, stream)
+
+	tmux("send-keys", "-t", a, flood, "Enter")
+	most := 0
+	for stalled := time.Now(); time.Since(stalled) < 3*time.Second; time.Sleep(5 * time.Millisecond) {
+		most = max(most, st.pending())
+	}
+	if most >= 2<<20 {
+		t.Errorf("the stream held %d bytes for a phone that reads nothing", most)
+	}
+
+	snap := resetOf(t, c, stream, 2*time.Second)
+	if lines := strings.Count(snap.Text, "\n"); lines > proto.SnapshotLines+snap.Rows {
+		t.Errorf("the reset carried %d lines, past %d of history and %d rows", lines, proto.SnapshotLines, snap.Rows)
+	}
+}
+
+// TestRunDoesNotWaitBehindAStalledPhone: keys of a phone that reads
+// nothing still reach its pane, and it gets a fresh screen once it reads.
+func TestRunDoesNotWaitBehindAStalledPhone(t *testing.T) {
+	typed := filepath.Join(t.TempDir(), "typed")
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	xa, a := agentOn(t, tmux, server, api, "exec sh")
+	s := listed(t, xa)
+	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
+	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
+	st := streamIn(t, s, stream)
+
+	tmux("send-keys", "-t", a, flood+" exec cat > "+typed, "Enter")
+	stalled := time.Now()
+	until(t, "the phone behind", func() bool { return st.pending() > 0 })
+	_ = c.Send(proto.KindInput, "i1", proto.PaneInput{Stream: stream, Data: []byte("typed\r")})
+	asked := time.Now()
+	until(t, "the keys in the pane", func() bool {
+		b, _ := os.ReadFile(typed) //nolint:gosec // the test's own file
+		return strings.Contains(string(b), "typed")
+	})
+	if d := time.Since(asked); d > time.Second {
+		t.Errorf("the keys landed after %v behind a phone that reads nothing", d)
+	}
+
+	time.Sleep(3*time.Second - time.Since(stalled))
+	resetOf(t, c, stream, 2*time.Second)
+}
