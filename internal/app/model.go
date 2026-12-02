@@ -650,6 +650,7 @@ type Model struct {
 	boxZoom                   bool              // a box or an animation has the window: the list's pane is zoomed for it
 	boxBack                   []string          // the agent pane's screen, drawn dim behind the box
 	showing                   bool              // a choice runs in the agent pane
+	closing                   bool              // a prefix x waits for tmux
 	showNext                  *action           // the choice made while one ran: it runs next
 	besideShows               paneKey           // the session the agent pane shows; zero when none or a chain view
 	previewSeq                int               // the list's latest move: only its preview runs
@@ -826,6 +827,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key, tty, ok := keycmd.ParseTapped(string(apc)); ok && remote.ClientTTY(tty) {
 			return m.beltTap(key, tty)
 		}
+		if pane, ok := keycmd.ParseClose(string(apc)); ok {
+			return m.closePane(pane)
+		}
 		if string(apc) == keycmd.ViewerKey {
 			m.away = false // a terminal came to show the console
 			// It may be a desk: the app answers again once the viewers are known.
@@ -964,6 +968,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.sizeCmd(m.width), look)
 	case besideSizeMsg:
 		m.winW, m.winH = msg.w, msg.h
+	case closedMsg:
+		return m.closed(msg)
 	case deskPollMsg:
 		next := m.modePollLoop()
 		if !m.deskFrame || m.frameKind != "" {

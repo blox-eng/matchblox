@@ -169,6 +169,126 @@ func TestAMarkReachesTheConsoleFromTheAgentPane(t *testing.T) {
 	}
 }
 
+// installClose binds prefix x as the console's start does. list-keys
+// fails on an unbound x, and says nothing.
+func (e besideEnv) installClose() {
+	keys, _ := exec.Command("tmux", "-L", e.sock, "-f", os.DevNull, "list-keys", "-T", "prefix", "x").Output() //nolint:gosec // test argv
+	kept := e.tmux("show-option", "-gqv", CloseBeforeOption)
+	e.tmux(CloseKeyArgv(CloseKeyBefore(string(keys), kept))[1:]...)
+}
+
+// bindX binds prefix x from a config line, as a builder's tmux.conf does.
+func (e besideEnv) bindX(t *testing.T, line string) {
+	t.Helper()
+	conf := t.TempDir() + "/x.conf"
+	if err := os.WriteFile(conf, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.tmux("source-file", conf)
+}
+
+// inSession gives the client a new session's pane, outside the console's.
+func (e besideEnv) inSession(t *testing.T, name string) string {
+	t.Helper()
+	pane := e.tmux("new-session", "-d", "-s", name, "-P", "-F", "#{pane_id}", "sleep", "600")
+	e.tmux("switch-client", "-t", "="+name)
+	waitFor(t, func() bool { return e.tmux("list-clients", "-F", "#{client_session}") == name })
+	return pane
+}
+
+// asks counts the y/n questions the client draws from now on. tmux has no
+// format that says a prompt is open.
+func (e besideEnv) asks() func() int {
+	_, mark := drewSince(e.term, 0)
+	n := 0
+	return func() int {
+		var s string
+		s, mark = drewSince(e.term, mark)
+		n += strings.Count(s, "(y/n)")
+		return n
+	}
+}
+
+func TestCloseKeyActsOnlyInTheConsolesWindow(t *testing.T) {
+	e := newBesideEnv(t)
+	e.installClose()
+	e.tmux("select-pane", "-t", e.a)
+	e.press(t, "\x02x") // the server runs with no config: its prefix is C-b
+	waitFor(t, func() bool {
+		b, _ := os.ReadFile(e.cOut)
+		return strings.Contains(string(b), "matchblox;close="+e.a)
+	})
+	if !slices.Contains(e.panes(), e.a) {
+		t.Fatalf("tmux closed the agent pane itself: %q", e.panes())
+	}
+	if b, _ := os.ReadFile(e.aOut); len(b) != 0 {
+		t.Fatalf("the agent pane read %q", b)
+	}
+
+	other := e.inSession(t, "kindle-web")
+	asks := e.asks()
+	e.press(t, "\x02x")
+	waitFor(t, func() bool { return asks() == 1 })
+	if !slices.Contains(e.panes(), other) {
+		t.Fatalf("tmux's prefix x closed the pane before its y/n: %q", e.panes())
+	}
+	e.press(t, "n")
+	e.press(t, "\x02x") // tmux reads the keys in order: n answered the first
+	waitFor(t, func() bool { return asks() == 2 })
+	if !slices.Contains(e.panes(), other) {
+		t.Fatalf("n closed the pane: %q", e.panes())
+	}
+	e.press(t, "y")
+	waitFor(t, func() bool { return !slices.Contains(e.panes(), other) })
+}
+
+// TestCloseKeyInAnotherHomeWindowIsTmuxs: the console's own session can
+// have other windows. Only the console's window hands the key over.
+func TestCloseKeyInAnotherHomeWindowIsTmuxs(t *testing.T) {
+	e := newBesideEnv(t)
+	e.installClose()
+	w := e.tmux("new-window", "-t", Home+":", "-P", "-F", "#{pane_id}", "sleep", "600")
+	waitFor(t, func() bool { return e.active() == w })
+	asks := e.asks()
+	e.press(t, "\x02x")
+	waitFor(t, func() bool { return asks() == 1 })
+	e.press(t, "y")
+	waitFor(t, func() bool { return !slices.Contains(e.panes(), w) })
+	if b, _ := os.ReadFile(e.cOut); strings.Contains(string(b), "close=") {
+		t.Fatalf("the console read %q", b)
+	}
+}
+
+func TestCloseKeyKeepsTheBindingBefore(t *testing.T) {
+	e := newBesideEnv(t)
+	line := `bind-key -r -T prefix x set-option -g @closed-a 1 \; set-option -g @closed-before yes`
+	e.bindX(t, line)
+	e.installClose()
+	e.installClose() // a second console start
+	if got := e.tmux("show-option", "-gqv", CloseBeforeOption); got != line {
+		t.Fatalf("kept %q, want %q", got, line)
+	}
+	bound := e.tmux("list-keys", "-T", "prefix", "x")
+	if n := strings.Count(bound, hexKeys(keycmd.ClosePrefix)); n != 1 || !strings.HasPrefix(bound, "bind-key -r -T prefix x if-shell") {
+		t.Fatalf("the binding nests or lost -r: %q", bound)
+	}
+	e.inSession(t, "kindle-web")
+	e.press(t, "\x02x")
+	waitFor(t, func() bool {
+		return e.tmux("show-option", "-gqv", "@closed-a") == "1" && e.tmux("show-option", "-gqv", "@closed-before") == "yes"
+	})
+}
+
+func TestCloseKeyLeavesAnUnboundXUnbound(t *testing.T) {
+	e := newBesideEnv(t)
+	e.tmux("unbind-key", "-T", "prefix", "x")
+	e.installClose()
+	e.installClose()
+	if bound := e.tmux("list-keys", "-T", "prefix", "x"); strings.Contains(bound, "kill-pane") {
+		t.Fatalf("an unbound x got tmux's kill-pane back: %q", bound)
+	}
+}
+
 // consoleEnds respawns the console pane with a command that ends once the
 // returned stop is called, and adds a chain pane under the agent's.
 func (e besideEnv) consoleEnds(t *testing.T) (chain string, stop func()) {
