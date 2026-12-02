@@ -117,3 +117,22 @@ func TestDeskReadsReviews(t *testing.T) {
 		t.Errorf("the desk's hello reads %q, want [review]", h.Reads)
 	}
 }
+
+// TestReviewCardShowsEscapesAsText: a path, a label, a note or a head from
+// git or the store draws its control characters as text, never as codes
+// the owner's terminal runs.
+func TestReviewCardShowsEscapesAsText(t *testing.T) {
+	waits := waitingReview("ux-pass")
+	waits.Why = []review.Reason{{Label: "ci\x1b[2J", Path: ".github/workflows/\x1b]52;c;aGk=\x07x.yml"}}
+	pushed := waitingReview("ux-pass")
+	pushed.State, pushed.Head = "pushed-unreviewed", "\x1b[31mab"
+	broken := review.Summary{Session: "ux-pass", State: "cannot-read", Note: "bad \x1b[2Jobject"}
+	for _, sum := range []review.Summary{waits, pushed, broken} {
+		m, s := reviewModel(t, sum, nil)
+		for _, l := range m.sideRow(s, 160, false, sideLink{}) {
+			if strings.Contains(l, "\x1b]52") || strings.Contains(l, "\x1b[2J") || strings.Contains(l, "\x1b[31mab") || strings.ContainsRune(l, '\x07') {
+				t.Errorf("%s: the card draws a raw escape: %q", sum.State, l)
+			}
+		}
+	}
+}

@@ -129,9 +129,9 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 func (m Model) reviewLines(r review.Summary) (says, why string) {
 	switch r.State {
 	case "pushed-unreviewed":
-		says = "pushed without review · " + m.keys.desk.Diff.Help().Key + " review it now · head " + shortHead(r.Head)
+		says = "pushed without review · " + m.keys.desk.Diff.Help().Key + " review it now · head " + reviewVisible(shortHead(r.Head))
 	case "cannot-read":
-		return "the review cannot read · " + r.Note, ""
+		return "the review cannot read · " + reviewVisible(r.Note), ""
 	default:
 		says = "review waits · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
 			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed)
@@ -141,7 +141,7 @@ func (m Model) reviewLines(r review.Summary) (says, why string) {
 	}
 	reasons := make([]string, len(r.Why))
 	for i, w := range r.Why {
-		reasons[i] = strings.TrimSpace(strings.ToLower(w.Label) + " " + w.Path)
+		reasons[i] = strings.TrimSpace(reviewVisible(strings.ToLower(w.Label) + " " + w.Path))
 	}
 	return says, "why  " + strings.Join(reasons, " · ")
 }
