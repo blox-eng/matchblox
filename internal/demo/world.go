@@ -128,6 +128,8 @@ func (w *World) Wire(s *service.Service) {
 	s.WorktreeStep = func(context.Context, string, string) ([]string, string, error) { return nil, "", errRefused }
 	s.MatchGit = func(context.Context, string, ...string) (string, error) { return "", nil } // the fixture has no git to read
 	s.WorkGit = func(context.Context, string, ...string) (string, error) { return "", nil }
+	s.ReviewGit = func(context.Context, string, ...string) ([]byte, error) { return nil, errRefused }
+	s.LearnRun = func(context.Context, []string, []byte) ([]byte, error) { return nil, errRefused }
 }
 
 // paneMouse says every demo agent reads the mouse, so a wheel in the chat goes
