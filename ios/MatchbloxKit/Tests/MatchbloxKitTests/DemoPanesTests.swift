@@ -66,4 +66,33 @@ final class DemoPanesTests: XCTestCase {
         XCTAssertEqual(gone.body.code, PaneCode.gone)
         XCTAssertNil(gone.body.snapshot)
     }
+
+    /// The demo pane takes the phone's rows, as a host sizes it: its prompt on the bottom row at
+    /// the open, and again after a size message, with the keys typed so far still on it.
+    func testTheDemoPaneFollowsThePhonesSize() throws {
+        var desk = try DemoPanes(fixture: testdata("phone/demo-panes.json"), host: "desk")
+        let belt = try only(desk.answer(line("open", PaneOpen(id: "7acd9832c4cd", cols: 60, rows: 40), id: "r1")), PaneOpened.self)
+        let tall = try XCTUnwrap(belt.body.snapshot)
+        XCTAssertEqual(tall.rows, 40)
+        XCTAssertEqual(tall.cursorY, 39)
+        XCTAssertEqual(tall.scrollLower, 39)
+        let tallLines = tall.text.components(separatedBy: "\n")
+        XCTAssertEqual(tallLines.count, 40)
+        XCTAssertEqual(tallLines.last, "> ")
+
+        _ = try desk.answer(line("input", PaneInput(stream: belt.body.stream, data: Data("hi".utf8))))
+        let resized = try only(desk.answer(line("size", PaneSize(stream: belt.body.stream, cols: 60, rows: 12))), PaneOutput.self)
+        XCTAssertEqual(resized.kind, "output")
+        XCTAssertEqual(resized.body.stream, belt.body.stream)
+        XCTAssertEqual(resized.body.seq, 2)
+        let short = try XCTUnwrap(resized.body.reset)
+        XCTAssertEqual(short.rows, 12)
+        XCTAssertEqual(short.cursorY, 11)
+        XCTAssertEqual(short.cursorX, 4)
+        XCTAssertEqual(short.scrollLower, 11)
+        XCTAssertEqual(short.text.components(separatedBy: "\n").last, "> hi")
+
+        let stray = try desk.answer(line("size", PaneSize(stream: "demo-99", cols: 60, rows: 12)))
+        XCTAssertEqual(stray, [])
+    }
 }

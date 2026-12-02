@@ -1,7 +1,8 @@
 import Foundation
 
 /// One demo computer's side of the pane stream, in process: each listed session has a pane in
-/// `testdata/phone/demo-panes.json`, and keys come back as output, as a local echo would.
+/// `testdata/phone/demo-panes.json`, and keys come back as output, as a local echo would. The
+/// pane takes the phone's rows, as a host sizes it, with its last line on the bottom row.
 public struct DemoPanes: Sendable {
     public struct Pane: Codable, Equatable, Sendable {
         public struct Cursor: Codable, Equatable, Sendable {
@@ -11,6 +12,7 @@ public struct DemoPanes: Sendable {
 
         public var cols: Int
         public var rows: Int
+        /// The column the prompt leaves the cursor at; its row is the bottom row.
         public var cursor: Cursor
         /// Lines `line 1` … `line <history>` above the screen.
         public var history: Int?
@@ -28,6 +30,9 @@ public struct DemoPanes: Sendable {
     private struct Open: Sendable {
         let id: String
         var seq: UInt64
+        var rows: Int
+        /// The keys echoed on the prompt's line: a new size draws them again.
+        var typed = Data()
     }
 
     public let host: String
@@ -61,7 +66,15 @@ public struct DemoPanes: Sendable {
         case "input":
             guard let body = try? decoder.decode(Body<PaneInput>.self, from: line).body,
                   let echo = output(body.stream, body.data) else { return [] }
+            open[body.stream]?.typed.append(body.data)
             return [echo]
+        case "size":
+            guard let body = try? decoder.decode(Body<PaneSize>.self, from: line).body,
+                  var o = open[body.stream], let pane = panes[o.id] else { return [] }
+            o.seq += 1
+            o.rows = body.rows
+            open[body.stream] = o
+            return [Self.line("output", id: nil, PaneOutput(stream: body.stream, seq: o.seq, reset: Self.snapshot(pane, o)))]
         case "close":
             if let body = try? decoder.decode(Body<PaneClose>.self, from: line).body {
                 open[body.stream] = nil
@@ -95,13 +108,22 @@ public struct DemoPanes: Sendable {
         }
         opens += 1
         let stream = "demo-\(opens)"
-        open[stream] = Open(id: request.id, seq: 0)
+        let o = Open(id: request.id, seq: 0, rows: request.rows)
+        open[stream] = o
+        return PaneOpened(stream: stream, snapshot: Self.snapshot(pane, o))
+    }
+
+    /// The pane at the phone's rows: history, then the screen, its last line on the bottom row. A
+    /// short pane gets blank lines above it.
+    private static func snapshot(_ pane: Pane, _ o: Open) -> PaneSnapshot {
         let history = (0..<(pane.history ?? 0)).map { "line \($0 + 1)\n" }.joined()
-        return PaneOpened(stream: stream, snapshot: PaneSnapshot(
-            seq: 0, cols: pane.cols, rows: pane.rows, cursorX: pane.cursor.x, cursorY: pane.cursor.y,
+        let text = history + pane.text + String(decoding: o.typed, as: UTF8.self)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        return PaneSnapshot(
+            seq: o.seq, cols: pane.cols, rows: o.rows, cursorX: pane.cursor.x + o.typed.count, cursorY: o.rows - 1,
             alt: false, cursorOn: true, keypadCursor: false, keypad: false,
-            scrollUpper: 0, scrollLower: pane.rows - 1, text: history + pane.text
-        ))
+            scrollUpper: 0, scrollLower: o.rows - 1, text: String(repeating: "\n", count: max(0, o.rows - lines)) + text
+        )
     }
 
     private mutating func output(_ stream: String, _ data: Data) -> Data? {

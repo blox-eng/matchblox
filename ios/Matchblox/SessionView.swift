@@ -34,6 +34,7 @@ final class SessionStream {
     @ObservationIgnored private var screen: PaneScreen
     @ObservationIgnored private let core: HostLinkCore?
     @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var sizing: Task<Void, Never>?
     @ObservationIgnored private var closed = false
     @ObservationIgnored private let keys: AsyncStream<PaneInput>.Continuation
     @ObservationIgnored private weak var terminal: AgentTerminalView?
@@ -84,6 +85,19 @@ final class SessionStream {
         }
     }
 
+    /// The terminal's rows changed, as when the keyboard rises: once it settles the pane takes the
+    /// new size, so the agent draws its input line in the rows left.
+    func resize(cols: Int, rows: Int) {
+        sizing?.cancel()
+        guard !closed, let core = core else { return }
+        let id = path.place.target.id
+        sizing = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            await core.size(id: id, cols: cols, rows: rows)
+        }
+    }
+
     func send(_ bytes: [UInt8]) {
         guard let input = screen.input(bytes) else { return }
         #if DEBUG
@@ -97,6 +111,7 @@ final class SessionStream {
         closed = true
         reading?.cancel()
         reading = nil
+        sizing?.cancel()
         keys.finish()
         screen.close()
     }
@@ -134,6 +149,7 @@ struct SessionView: View {
                 }
             }
         }
+        .ignoresSafeArea(.keyboard)
         .background(Theme.bg.ignoresSafeArea())
         .overlay {
             if scenePhase != .active {
@@ -217,9 +233,9 @@ private struct SessionPane: UIViewRepresentable {
     func updateUIView(_ view: SessionPaneView, context: Context) {}
 }
 
-/// The terminal over the belt. A typed key, a belt key and a tap on the match head reach the
-/// pane through the stream; the terminal sends no mouse.
-private final class SessionPaneView: UIStackView {
+/// The terminal over the belt, the belt on the keyboard while it is up. A typed key, a belt key
+/// and a tap on the match head reach the pane through the stream; the terminal sends no mouse.
+private final class SessionPaneView: UIView {
     private let terminal: AgentTerminalView
     private let belt: BeltView
     private let stream: SessionStream
@@ -235,7 +251,6 @@ private final class SessionPaneView: UIStackView {
         self.belt = belt
         self.stream = stream
         super.init(frame: .zero)
-        axis = .vertical
         let bg = UIColor(Theme.bg)
         backgroundColor = bg
         terminal.backgroundColor = bg
@@ -255,7 +270,10 @@ private final class SessionPaneView: UIStackView {
         terminal.changeScrollback(PaneSnapshot.historyLines)
         terminal.terminalDelegate = self
         terminal.onFocus = { [weak belt] focused in belt?.keyboardUp = focused }
-        terminal.onTyped = { [weak belt] in belt?.stopHead() }
+        terminal.onTyped = { [weak belt, weak terminal] in
+            belt?.stopHead()
+            terminal?.jumpToBottom()
+        }
         terminal.onLink = { [weak terminal] link, spot in
             if let terminal { LinkSheet.present(link, from: terminal, at: spot) }
         }
@@ -283,8 +301,19 @@ private final class SessionPaneView: UIStackView {
             [weak belt] _ in MainActor.assumeIsolated { belt?.ctrlArmed = false }
         }
 
-        addArrangedSubview(terminal)
-        addArrangedSubview(belt)
+        terminal.translatesAutoresizingMaskIntoConstraints = false
+        belt.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(terminal)
+        addSubview(belt)
+        NSLayoutConstraint.activate([
+            terminal.topAnchor.constraint(equalTo: topAnchor),
+            terminal.leadingAnchor.constraint(equalTo: leadingAnchor),
+            terminal.trailingAnchor.constraint(equalTo: trailingAnchor),
+            terminal.bottomAnchor.constraint(equalTo: belt.topAnchor),
+            belt.leadingAnchor.constraint(equalTo: leadingAnchor),
+            belt.trailingAnchor.constraint(equalTo: trailingAnchor),
+            belt.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+        ])
         stream.attach(terminal)
         #if DEBUG
         terminal.accessibilityIdentifier = "session-terminal"
@@ -319,7 +348,9 @@ extension SessionPaneView: @preconcurrency TerminalViewDelegate {
         stream.send(Array(data))
     }
 
-    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        stream.resize(cols: newCols, rows: newRows)
+    }
 
     func scrolled(source: TerminalView, position: Double) {
         terminal.scrollChanged()

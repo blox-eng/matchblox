@@ -182,9 +182,9 @@ final class SessionTests: XCTestCase {
     }
 
     /// A snapshot past the cap, as a broken host might send, keeps 2000 lines of history over
-    /// the screen and no more. rate-limits sends `line 1` … `line 2600` and a 20-line screen, so a
-    /// terminal of 20 rows reaches `line 601` at its top. The demo's pane keeps its 20 rows
-    /// whatever the phone's, so the count is checked against the phone's rows.
+    /// the screen and no more. rate-limits sends 2620 lines: `line 1` … `line 2600` and its
+    /// 20-line screen. The demo's pane takes the phone's rows, so a terminal of N rows keeps the
+    /// last 2000 + N of them, and the count is checked against the phone's rows.
     @MainActor
     func testScrollbackStopsAtTheCap() {
         let app = launched()
@@ -247,6 +247,35 @@ final class SessionTests: XCTestCase {
                        "the pasteboard does not hold \(target): \(pasteboard.value ?? "nil")")
     }
 
+    /// The keyboard rises over the bottom of the screen: the pane shrinks above it and the belt,
+    /// and the agent's input line, where typed text shows, stays in view under the top bar.
+    @MainActor
+    func testTypedTextShowsAboveTheKeyboard() {
+        let app = launched()
+        _ = openSession(app, "pocket-belt")
+        app.buttons["Show keyboard"].firstMatch.tap()
+        let next = app.buttons["Continue"]
+        if next.waitForExistence(timeout: 2) { next.tap() }
+        XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("hello")
+
+        let bar = app.buttons["back-needs-you"].frame.maxY
+        let rows = app.descendants(matching: .any)["ui-test-rows"]
+        var shown = CGRect.null
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            shown = helloRow(in: rows.value as? String ?? "")
+            if !shown.isNull, shown.minY >= bar - 1, shown.maxY <= keyboard.frame.minY { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        XCTAssertFalse(shown.isNull, "no row holds hello: \(rows.value ?? "nil")")
+        XCTAssertGreaterThanOrEqual(shown.minY, bar - 1, "hello's row \(shown) is under the top bar, which ends at \(bar)")
+        XCTAssertLessThanOrEqual(shown.maxY, keyboard.frame.minY,
+                                 "hello's row \(shown) is under the keyboard, which starts at \(keyboard.frame.minY)")
+    }
+
     // MARK: Helpers
 
     /// The terminal's lines once a swipe's momentum has stopped: two reads alike.
@@ -261,6 +290,15 @@ final class SessionTests: XCTestCase {
             last = now
         } while Date() < deadline
         return last.components(separatedBy: "\n")
+    }
+
+    /// The frame of the row that holds `hello`, from `ui-test-rows`; null when none does.
+    private func helloRow(in rows: String) -> CGRect {
+        guard let row = rows.components(separatedBy: "\n").first(where: { $0.contains("hello") }),
+              let tab = row.firstIndex(of: "\t") else { return .null }
+        let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
+        guard numbers.count == 4 else { return .null }
+        return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
     }
 
     /// N of a history line `line N`.

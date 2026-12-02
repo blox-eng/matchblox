@@ -266,6 +266,32 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(gotB, .output(forB))
     }
 
+    /// The keyboard can change the terminal's rows before the session is live: the latest size
+    /// goes once it is, and none before.
+    func testTheLatestSizeAskedBeforeLiveGoesOnceLive() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("the open") { await sent("open", on: link).count == 1 }
+        await core.size(id: id, cols: 60, rows: 12)
+        await core.size(id: id, cols: 70, rows: 14)
+        let early = await sent("size", on: link)
+        XCTAssertTrue(early.isEmpty, "a size went before the session was live: \(early)")
+
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 1)
+        _ = await pane.next()
+        await until("the size") { await sent("size", on: link).count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        let sizes = await sent("size", on: link)
+        XCTAssertEqual(sizes.count, 1)
+        let body = try XCTUnwrap(sizes.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["stream"] as? String, "s-a")
+        XCTAssertEqual(body["cols"] as? Int, 70)
+        XCTAssertEqual(body["rows"] as? Int, 14)
+    }
+
     func testOpenLogsTheTime() async throws {
         let link = FakeLink()
         let lines = Seen()

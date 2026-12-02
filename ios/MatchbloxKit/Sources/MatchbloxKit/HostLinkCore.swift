@@ -24,6 +24,9 @@ public actor HostLinkCore {
         let id: String
         var cols: Int
         var rows: Int
+        /// The size the host has: the last open's or size message's.
+        var sentCols = 0
+        var sentRows = 0
         var screen: PaneScreen
         /// The open in flight on this connection.
         var request: String?
@@ -125,11 +128,21 @@ public actor HostLinkCore {
         _ = await phone?.input(stream: keys.stream, data: keys.data)
     }
 
-    public func size(stream: String, cols: Int, rows: Int) async {
-        guard let key = key(of: stream) else { return }
+    /// The newest open of the session takes the size. Asked before it is live, only the latest
+    /// is kept, and it goes once the session is live.
+    public func size(id: String, cols: Int, rows: Int) async {
+        guard let key = panes.filter({ $0.value.id == id }).keys.max() else { return }
         panes[key]?.cols = cols
         panes[key]?.rows = rows
-        _ = await phone?.size(stream: stream, cols: cols, rows: rows)
+        await sendSize(key)
+    }
+
+    private func sendSize(_ key: Int) async {
+        guard let pane = panes[key], pane.request == nil, pane.screen.phase == .live, let stream = pane.screen.stream,
+              (pane.cols, pane.rows) != (pane.sentCols, pane.sentRows) else { return }
+        panes[key]?.sentCols = pane.cols
+        panes[key]?.sentRows = pane.rows
+        _ = await phone?.size(stream: stream, cols: pane.cols, rows: pane.rows)
     }
 
     public func close(stream: String) async {
@@ -306,6 +319,8 @@ public actor HostLinkCore {
         guard let request = await phone.open(id: pane.id, cols: pane.cols, rows: pane.rows, resume: resume),
               panes[key] != nil else { return }
         panes[key]?.request = request
+        panes[key]?.sentCols = pane.cols
+        panes[key]?.sentRows = pane.rows
         if let opened = early.removeValue(forKey: request) {
             await deliver(key, .opened(opened))
         }
@@ -335,7 +350,7 @@ public actor HostLinkCore {
             panes[key] = nil
             pane.out.finish()
         case .opening, .live, .dimmed:
-            if pane.screen.needsSnapshot { await reopen(key) }
+            if pane.screen.needsSnapshot { await reopen(key) } else { await sendSize(key) }
         }
     }
 
