@@ -137,6 +137,53 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
     }
 
+    /// The demo drops its link 3 s after the open and takes no dial for 2 s: the last screen
+    /// stays, dimmed, under a line and Try again, and once the link is back it is live with no tap.
+    @MainActor
+    func testADropDimsAndComesBack() {
+        let app = launched(extra: ["-demoLinkDrop"])
+        let terminal = openSession(app, "ios-native-list")
+        let line = app.staticTexts["Can't reach desk · trying again"]
+        XCTAssertTrue(line.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.buttons["Try again"].exists, app.debugDescription)
+        XCTAssertTrue((terminal.value as? String ?? "").contains("ios-native-list · "),
+                      "the dimmed screen lost its lines: \(terminal.value ?? "nil")")
+
+        XCTAssertTrue(line.waitForNonExistence(timeout: 7), "the line stayed: \(app.debugDescription)")
+        XCTAssertFalse(app.buttons["Try again"].exists, app.debugDescription)
+        app.buttons["Show keyboard"].firstMatch.tap()
+        let next = app.buttons["Continue"]
+        if next.waitForExistence(timeout: 2) { next.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("live-again")
+        expect(terminal, holds: "live-again")
+    }
+
+    /// A session that ends while open goes back to Needs you, which says so. Task 30 built this;
+    /// it stays as the guard of the screen's ended phase.
+    @MainActor
+    func testAnEndedSessionGoesBackWithItsLine() {
+        let app = launched(extra: ["-demoEnd"])
+        _ = openSession(app, "pocket-belt")
+        XCTAssertTrue(app.staticTexts["pocket-belt ended on desk"].waitForExistence(timeout: 5), app.debugDescription)
+        expectNeedsYou(app)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
+    }
+
+    /// A computer whose matchblox streams no panes: the session screen says to update it in place
+    /// of the pane, `‹` stays, and no console opens.
+    @MainActor
+    func testAnOldComputerSaysUpdate() {
+        let app = launched(extra: ["-demoNoPanes"])
+        openSheet(app, "ios-native-list")
+        app.buttons["Open session"].tap()
+        let line = app.staticTexts["Update matchblox on desk to open sessions in Pocket"]
+        XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["back-needs-you"].isHittable, app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, "the pane still shows")
+    }
+
     /// The phone keeps no pane text on disk: after a session was open and closed, no file of the
     /// app's data container holds the demo pane's marker.
     @MainActor

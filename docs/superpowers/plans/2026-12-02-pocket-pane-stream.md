@@ -598,6 +598,8 @@ Surface: authentication
 
 - 2026-12-02, Task 32: the demo pane follows the phone's size, as the host's `Sizer` does: an open's snapshot takes the open's rows, with the cursor and `scroll_lower` on the last row (a short pane gets blank lines above), and a `size` message gets a reset snapshot at the new rows, the keys typed so far still on the prompt's line (`testTheDemoPaneFollowsThePhonesSize`). Reason: every demo pane had 20 rows with its cursor on row 20, so on a terminal of about 40 rows the echoed text sat mid-screen, above the keyboard, and `testTypedTextShowsAboveTheKeyboard` could not fail without the fix. Also: `HostLinkCore.size(id:cols:rows:)` replaces `size(stream:)`, keeps only the latest size asked before the session is live and sends it once it is (`testTheLatestSizeAskedBeforeLiveGoesOnceLive`), so a keyboard that rises during the open still reaches the host.
 
+- 2026-12-03, Task 33: (1) `Try again` needs a way to dial now and `HostLinkCore` had none, so it gains `tryAgain()`, which hands `LinkSchedule` its existing `.tryAgain` event (a waiting link dials at once), with `HostLinkCoreTests.testTryAgainDialsAtOnce`; `SessionStream.tryAgain()` calls it. (2) `testAnEndedSessionGoesBackWithItsLine` passes before this task: Task 30 already sends an ended session back with its line for 8 s (`MatchbloxApp.followRouter`, `onEnded`), so the test stays as the guard and that part is not built again. (3) The refused line takes the pane's place, belt included; the top bar and `‹` stay. The demo flags the tests use (`-demoLinkDrop`, `-demoEnd`, `-demoNoPanes`) are Task 28's and match the timing: the drop comes 3 s after the open and lasts 2 s, the end 3 s after the open.
+
 ## Lens findings
 
 Engineering lens:

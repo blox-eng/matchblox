@@ -208,6 +208,20 @@ final class HostLinkCoreTests: XCTestCase {
         withExtendedLifetime(pane) {}
     }
 
+    /// A failed dial waits a second before the next; Try again dials at once.
+    func testTryAgainDialsAtOnce() async throws {
+        let link = FakeLink(failures: [.unreachable])
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        let waiting = await feed.next()
+        guard case .reaching? = waiting else { return XCTFail("the feed heard \(String(describing: waiting)), not the wait") }
+
+        await core.tryAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        let dials = await link.dials
+        XCTAssertEqual(dials, 2)
+    }
+
     func testADropReachesBothAndResumes() async throws {
         let link = FakeLink()
         let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50))

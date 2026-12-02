@@ -61,6 +61,15 @@ final class SessionStream {
 
     var openingLine: String { PaneScreen.openingLine(name: name, host: computer) }
 
+    /// The line over a dimmed screen; it changes only with `phase`.
+    var reach: String? { screen.reach }
+
+    /// The link dials now, not at its next try.
+    func tryAgain() {
+        guard let core else { return }
+        Task { await core.tryAgain() }
+    }
+
     /// The feed named the session: every later line says the name.
     func named(_ name: String) {
         guard name != self.name else { return }
@@ -140,7 +149,27 @@ struct SessionView: View {
         VStack(spacing: 0) {
             topBar
             ZStack(alignment: .top) {
-                SessionPane(stream: stream, onBox: onBox)
+                if case .refused(let line) = stream.phase {
+                    Text(line)
+                        .foregroundStyle(Theme.fg)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(16)
+                } else {
+                    SessionPane(stream: stream, onBox: onBox)
+                        .opacity(stream.phase == .dimmed ? 0.5 : 1)
+                }
+                if stream.phase == .dimmed, let reach = stream.reach {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(reach)
+                            .foregroundStyle(Theme.fg)
+                        Button("Try again") { stream.tryAgain() }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(Theme.bg)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(Theme.wash)
+                }
                 if saysOpening, stream.phase == .opening {
                     Text(stream.openingLine)
                         .foregroundStyle(Theme.muted)

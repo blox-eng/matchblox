@@ -162,6 +162,11 @@ public actor HostLinkCore {
         await act(schedule.on(.pathSatisfied, at: .now))
     }
 
+    /// Try again on a session out of reach: a link that waits dials now.
+    public func tryAgain() async {
+        await act(schedule.on(.tryAgain, at: .now))
+    }
+
     /// The computer is no longer paired: the link hangs up for good.
     public func end() async {
         ticker?.cancel()
