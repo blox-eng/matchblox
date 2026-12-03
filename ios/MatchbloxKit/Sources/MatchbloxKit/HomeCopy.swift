@@ -3,6 +3,7 @@ import Foundation
 /// Pocket home words: rows, VoiceOver, remove question, footer, Live Activity line.
 public enum HomeCopy {
     public static let voiceOverBox = "Home, the box"
+    public static let firstRun = "Pair a host to see its agents on this phone."
 
     public static func voiceOverBack(label: String) -> String {
         "Back to \(label)"

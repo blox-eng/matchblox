@@ -72,7 +72,7 @@ struct HostsView: View {
 
                 region("HOSTS" + (hosts.isEmpty ? "" : " · \(hosts.count)")) {
                     if firstRun {
-                        Text("Pair a host to open its console on this phone.")
+                        Text(HomeCopy.firstRun)
                             .foregroundStyle(Theme.muted)
                         Button(action: onPair) { tall("pair a host") }
                             .foregroundStyle(Theme.accent)

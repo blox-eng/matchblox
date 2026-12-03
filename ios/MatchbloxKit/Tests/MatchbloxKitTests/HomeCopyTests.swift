@@ -54,6 +54,11 @@ final class HomeCopyTests: XCTestCase {
         XCTAssertFalse(q.contains("its console closes"), q)
     }
 
+    /// Pairing opens Needs you and the sessions; only `Raw console` shows a console.
+    func testFirstRunLineNamesNoConsole() {
+        XCTAssertFalse(HomeCopy.firstRun.lowercased().contains("console"), HomeCopy.firstRun)
+    }
+
     func testVoiceOverBack() {
         XCTAssertEqual(HomeCopy.voiceOverBack(label: "work-1"), "Back to work-1")
     }
