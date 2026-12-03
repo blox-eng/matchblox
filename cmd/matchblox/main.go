@@ -1490,7 +1490,7 @@ func fromService(path string, maxAge time.Duration) (state.Doc, bool) {
 	defer c.Close()
 	timer := time.AfterFunc(3*time.Second, func() { c.Close() })
 	defer timer.Stop()
-	if c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: version}) != nil {
+	if c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: version, Reads: []string{proto.ReadReview}}) != nil {
 		return state.Doc{}, false
 	}
 	for {

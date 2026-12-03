@@ -178,7 +178,7 @@ func TestScanMarksAWaitingReview(t *testing.T) {
 	s, _ := reviewTest(t, 1)
 	s.scanReviews(t.Context())
 	want := []review.Summary{{
-		Session: "m0", Repo: "acme/app", Branch: "feature", Head: "3f9a2c1",
+		Session: "m0", Pane: "%0", Repo: "acme/app", Branch: "feature", Head: "3f9a2c1",
 		Commits: 3, Files: 4, Added: 212, Removed: 38,
 		Why:   []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}},
 		State: "waits",
@@ -793,5 +793,32 @@ func TestConfigPathIsAbsolute(t *testing.T) {
 	got := s.configPath()
 	if !filepath.IsAbs(got) {
 		t.Fatalf("configPath() = %q: a hook in another folder cannot find it", got)
+	}
+}
+
+// The log says once when a card appears, and once when it clears: a scan
+// that finds the same card again says nothing.
+func TestScanLogsACardOnChangeOnly(t *testing.T) {
+	s, _ := reviewTest(t, 1)
+	log := &syncBuffer{}
+	s.reviewLog = log
+	s.scanReviews(t.Context())
+	s.reviewScan.seen = nil // read again: the same card
+	s.scanReviews(t.Context())
+	want := "matchblox: review: m0 (%0) feature 3f9a2c1 waits: ci\n"
+	if got := log.String(); got != want {
+		t.Fatalf("log after two scans of one card:\n%q\nwant\n%q", got, want)
+	}
+	st, err := review.Open(s.reviewsRoot(), "acme/app", "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
+		t.Fatal(err)
+	}
+	s.scanReviews(t.Context())
+	want += "matchblox: review: m0 (%0) feature 3f9a2c1 clears\n"
+	if got := log.String(); got != want {
+		t.Fatalf("log after the card cleared:\n%q\nwant\n%q", got, want)
 	}
 }

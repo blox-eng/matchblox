@@ -12,6 +12,10 @@ All notable changes to matchblox are in this file. The format follows
   as Claude Code reads the mouse and keeps no scrollback, and the snapshot
   a phone gets did not say so. It now names the mouse modes the agent
   turned on, so Pocket can scroll it with wheel events.
+- **Status says which reviews wait, and why.** A review card
+  could not be explained once it was gone. Now `matchblox status` lists
+  each review with its session, pane, branch, head, state and reasons, and
+  the service logs one line when a card appears and one when it clears.
 
 ## [0.74.3] - 2026-12-03
 

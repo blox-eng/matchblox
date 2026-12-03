@@ -15,6 +15,7 @@ import (
 // that no one approved or let through, or "cannot-read" with Note saying why.
 type Summary struct {
 	Session string   `json:"session"`
+	Pane    string   `json:"pane,omitempty"` // the session's pane: two sessions may share a name
 	Repo    string   `json:"repo"`
 	Branch  string   `json:"branch"`
 	Head    string   `json:"head"`
@@ -34,14 +35,43 @@ func NeedsOwner(state string) bool {
 }
 
 // SummaryOf sums up r, which waits for the reasons of v.
-func SummaryOf(session string, r Review, v Verdict, state string) Summary {
-	sum := Summary{Session: session, Repo: r.Repo, Branch: r.Branch, Head: r.Head,
+func SummaryOf(session, pane string, r Review, v Verdict, state string) Summary {
+	sum := Summary{Session: session, Pane: pane, Repo: r.Repo, Branch: r.Branch, Head: r.Head,
 		Commits: len(r.Commits), Files: len(r.Files), Why: v.Why, State: state}
 	for _, f := range r.Files {
 		sum.Added += f.Added
 		sum.Removed += f.Removed
 	}
 	return sum
+}
+
+// Card names the card: its session, pane, branch and head.
+func (s Summary) Card() string {
+	parts := []string{s.Session}
+	if s.Pane != "" {
+		parts = append(parts, "("+s.Pane+")")
+	}
+	for _, p := range []string{s.Branch, short(s.Head)} {
+		if p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// Line is the card and what it says: its state, why it waits and its note.
+func (s Summary) Line() string {
+	var says []string
+	for _, w := range s.Why {
+		says = append(says, w.Label)
+	}
+	if s.Note != "" {
+		says = append(says, s.Note)
+	}
+	if len(says) == 0 {
+		return s.Card() + " " + s.State
+	}
+	return s.Card() + " " + s.State + ": " + strings.Join(says, " · ")
 }
 
 // Stamp changes when the store's record or history changes: a reader

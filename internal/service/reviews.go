@@ -91,9 +91,9 @@ func (s *Service) scanReviews(ctx context.Context) {
 	sessions := s.cur.Sessions
 	s.mu.Unlock()
 	type job struct {
-		name, dir string
-		last      reviewSeen
-		next      reviewSeen
+		name, pane, dir string
+		last            reviewSeen
+		next            reviewSeen
 	}
 	var jobs []*job
 	names := map[string]bool{}
@@ -102,7 +102,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 			continue
 		}
 		names[x.Name] = true
-		jobs = append(jobs, &job{name: x.Name, dir: x.Cwd, last: sc.seen[x.Name]})
+		jobs = append(jobs, &job{name: x.Name, pane: x.Pane, dir: x.Cwd, last: sc.seen[x.Name]})
 	}
 	var wg sync.WaitGroup
 	pool := make(chan struct{}, reviewPool)
@@ -111,7 +111,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 		pool <- struct{}{}
 		go func() {
 			defer func() { <-pool; wg.Done() }()
-			j.next = s.reviewOf(ctx, run, j.name, j.dir, j.last)
+			j.next = s.reviewOf(ctx, run, j.name, j.pane, j.dir, j.last)
 		}()
 	}
 	wg.Wait()
@@ -137,22 +137,51 @@ func (s *Service) scanReviews(ctx context.Context) {
 		note = fmt.Sprintf("review watches %d pushed branches from today", len(slices.Compact(quiet)))
 	}
 	s.mu.Lock()
-	same := reflect.DeepEqual(s.cur.Reviews, sums) && s.cur.ReviewNote == note && reflect.DeepEqual(s.cur.Proposals, props)
+	was := s.cur.Reviews
+	same := reflect.DeepEqual(was, sums) && s.cur.ReviewNote == note && reflect.DeepEqual(s.cur.Proposals, props)
 	s.cur.Reviews, s.cur.ReviewNote, s.cur.Proposals = sums, note, props
 	s.mu.Unlock()
 	if !same {
+		s.logReviews(was, sums)
 		s.broadcast()
 	}
 }
 
+// logReviews logs each card of now that was not in was, and each card of
+// was that is gone: what a phone or a desk showed can be told afterwards.
+func (s *Service) logReviews(was, now []review.Summary) {
+	w := s.reviewLog
+	if w == nil {
+		w = os.Stderr
+	}
+	lines := func(sums []review.Summary) []string {
+		out := make([]string, len(sums))
+		for i, r := range sums {
+			out[i] = r.Line()
+		}
+		return out
+	}
+	before, after := lines(was), lines(now)
+	for i, l := range before {
+		if !slices.Contains(after, l) {
+			fmt.Fprintf(w, "matchblox: review: %s clears\n", was[i].Card())
+		}
+	}
+	for _, l := range after {
+		if !slices.Contains(before, l) {
+			fmt.Fprintf(w, "matchblox: review: %s\n", l)
+		}
+	}
+}
+
 // reviewOf reads the match name in dir again when its stamp changed.
-func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, dir string, last reviewSeen) reviewSeen {
+func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, pane, dir string, last reviewSeen) reviewSeen {
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
 	defer cancel()
 	next := reviewSeen{dir: dir}
 	cannot := func(err error) reviewSeen {
 		next.stamp = ""
-		next.sums = []review.Summary{{Session: name, Repo: next.repo, State: "cannot-read", Note: err.Error()}}
+		next.sums = []review.Summary{{Session: name, Pane: pane, Repo: next.repo, State: "cannot-read", Note: err.Error()}}
 		return next
 	}
 	if last.dir == dir && last.gitDir != "" {
@@ -199,7 +228,7 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, dir st
 		next.sums = last.sums
 		return next
 	}
-	sums, quiet, err := s.judgeMatch(ctx, run, name, dir, next)
+	sums, quiet, err := s.judgeMatch(ctx, run, name, pane, dir, next)
 	if err != nil {
 		return cannot(err)
 	}
@@ -254,7 +283,7 @@ type reviewRef struct {
 // 2026-12-01): a remote ref whose review has no record at all was pushed
 // before the review, and its head is kept as a pass, not judged. quiet
 // names those refs. From then on every ref is judged.
-func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir string, m reviewSeen) (sums []review.Summary, quiet []string, err error) {
+func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, pane, dir string, m reviewSeen) (sums []review.Summary, quiet []string, err error) {
 	headFile, err := os.ReadFile(filepath.Join(m.gitDir, "HEAD"))
 	if err != nil {
 		return nil, nil, err
@@ -315,7 +344,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 	judge := func(in review.JudgeInput, state string) (bool, error) {
 		in.Repo, in.Stop, in.Surfaces = m.repo, cfg.StopFor(m.repo), cfg.SurfacesOrDefault()
 		cannot := func(err error) (bool, error) {
-			sums = append(sums, review.Summary{Session: name, Repo: m.repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
+			sums = append(sums, review.Summary{Session: name, Pane: pane, Repo: m.repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
 			return true, nil
 		}
 		if in.Branch == "" {
@@ -335,7 +364,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, dir 
 		case j.Done || !j.Verdict.Waits:
 			return false, nil
 		}
-		sums = append(sums, review.SummaryOf(name, j.Review, j.Verdict, state))
+		sums = append(sums, review.SummaryOf(name, pane, j.Review, j.Verdict, state))
 		return true, nil
 	}
 	ownRemote := "origin"
