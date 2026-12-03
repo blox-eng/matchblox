@@ -208,6 +208,15 @@ Docs
 - **Done when:** the tests pass.
 - **Commit:** `feat(pocket): a machine the desk reaches needs no pairing of its own`
 
+### Task 13b: the island jumps to the next row that waits, on any machine
+
+- **Files:** `internal/push/sender.go` (`island`, `Build`), `internal/push/island_test.go`, `ios/MatchbloxKit/Sources/MatchbloxKit/IslandState.swift`, `IslandLook.swift`, `ios/MatchbloxIsland/SessionsFace.swift`, `IslandWidget.swift`, their tests.
+- **Test first:** Go `TestIslandTopIsTheFirstWaitingRowOfEveryMachine`: the Task 1 fixture → the island's `top` is the list's first WAITS FOR YOU row (here on build-box), with `host` and `asks`, and `need` counts every machine's waiting rows. `TestIslandQuietWithNothingWaiting`. Kit `testIslandLinkOpensTheTopRowOnItsMachine`: the link names build-box's session through the desk; an asking top opens the answer sheet route.
+- **Run:** `go test ./internal/push/ -run Island` and `swift test --package-path ios/MatchbloxKit --filter Island`. Before: fail (the island ranks one machine with its own rules). After: pass.
+- **Do:** the desk's `island` takes its top and counts from the `desklist` rows over every host, not from `push.Build`'s own ranking. `IslandState.Top` gains `host` and `asks`. The faces show the machine name next to the session. The tap link opens the top row (sheet when it asks). Design: a mockup of the compact, expanded and lock-screen faces goes to the owner as an artifact before this task's UI commit.
+- **Done when:** the tests pass, and the owner has seen the mockup.
+- **Commit:** `feat(island): the island jumps to the next session that waits, on any machine`
+
 ### Task 14: docs and landing
 
 - **Files:** `docs/phone.md`, `docs/remote.md`, `CHANGELOG.md` (Unreleased), `www/`.
@@ -281,6 +290,7 @@ Architecture
 | Direct-pairing notice | Task 13 |
 | Reconnect line | Task 12 |
 | Relayed notifications, no double push | Task 8, Task 13 |
+| The island names and opens the first waiting row of any machine | Task 13b |
 
 ## Cold read
 
@@ -304,3 +314,5 @@ For the person: the spec ruling says the console "dials none itself". This plan 
 - Task 1, done-when: `grep -n "func (m Model) groupOf" internal/app` cannot be empty. Existing `internal/app` tests call `m.groupOf`, `m.holdOf`, `m.agentOf` and `m.teamsOf`, and they stay unchanged. So `groupOf`, `waitOf`, `holdOf`, `headRow`, `needGroup`, `isStoker`, `teamsOf`, `headOf`, `agentOf` and `repoOf` stay on `Model` as one-line calls into `desklist`, which holds every rule body. The check is now: no rule body is left in `internal/app` (`indexChains`, `addHeads`, `headless`, `groupRanks`, `needOrder`, `together` and `spotsOf` are gone, and `chainAlive` is `desklist.Alive`).
 - Task 1, signature: `Build(in Input) ([]Row, Index)`. `Index` is the chain index the console draws with (`Of`, `Need`, `Present`, `Shown`, `Heads`, `Repo`, `Spots`); `Model.chainIx` is a `desklist.Index`. `Row.Key` is `desklist.Key{Host, PID}`. `Input.Hosts[0]` is the machine that builds the list: its rows have `Host == ""`, and `Session.Host` is always the `HostState.Name`.
 - Task 1, chain repo label: `Index.Repo` names a chain's repo from `Hosts[0]`'s git report, for every host, as the console did. Nothing in the console reads it today.
+
+- Owner, 2026-12-03, after approval: the Live Activity joins the scope. Added Task 13b and a spec done-when line.

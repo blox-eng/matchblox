@@ -52,7 +52,8 @@ Home is one screen with one list.
    - **Kill** is never a full swipe. It asks "Kill api-fix on build-box?" with a red Kill button and Cancel. It ends the agent through the desk's existing act.
 5. **A `build-box` session.** It opens like a `desk` session: the same screen, belt and back key. `desk` carries everything between the phone and `build-box`: the pane, the answers from the answer sheet, and the notifications of `build-box`'s waits.
    - A machine that is also paired directly with the phone shows once, through `desk`. Settings shows "build-box now comes through desk — Remove the direct pairing".
-6. **⚙** holds the settings, pairing, and the raw console option. The raw console is a home setting and is never automatic.
+6. **The Live Activity** (the Dynamic Island and the lock screen) follows the same list for every machine. It shows how many rows wait for you on all machines, and the first one: its name, its machine and what it asks. A tap opens that session, or its answer sheet when it asks. After an answer, the island moves to the next row that waits. With nothing waiting, it shows the working count and the limits, quietly.
+7. **⚙** holds the settings, pairing, and the raw console option. The raw console is a home setting and is never automatic.
 
 Home has no sidebar, no grouping switcher and no step ball (the head, `HeadControl`, at the bottom of home). The session screen keeps its own head, which scrolls the agent.
 
@@ -96,6 +97,7 @@ When it goes wrong:
 - 2026-12-03 — A tap opens the answer sheet only when the agent asks something. Otherwise it opens the session — because the owner said the drawer is "only useful if it asks something". — the owner.
 - 2026-12-03 — All at once: the desk's service is the only dialer of the other machines. The console's own links (acts, chat watch, jumps, the host-key prompt) move onto the service in this work, and the console dials none itself — because "one source rules them all" means one dialer per machine. Two ways were shown: staged (the console keeps its links for now) or all at once. — the owner.
 - 2026-12-03 — Swipes in: right holds, left snoozes or kills; snooze is a hold with an end time; kill always confirms. — because a swipe replaces the phone's own snooze with a desk-owned one. — the owner.
+- 2026-12-03 — The Live Activity follows the desk's list of every machine. Its first row is the list's first WAITS FOR YOU row, and a tap jumps there. — because the owner wants the island and the lock screen to "jump into the next that needs me", as sleek as home. — the owner.
 - 2026-12-03 — The phone drops its own snooze, clear and "opened" marks. Pocket opens on `All`. — the owner.
 - 2026-12-03: spec approved. Decided by: the owner.
 - 2026-12-02 — The raw console is a home setting only, never a fallback. — the owner (earlier ruling, kept).
@@ -123,6 +125,7 @@ When it goes wrong:
 - [ ] A full right swipe holds a row; the desk console shows it in HELD. Undo puts it back.
 - [ ] Snooze 15 min holds a row; after 15 min it is back in its group on both screens.
 - [ ] Kill asks first. Cancel leaves the agent running. Kill ends it, and the row leaves both screens.
+- [ ] With a question waiting on build-box and nothing on desk, the island names that session and "build-box"; a tap opens its answer sheet; after the answer, the island shows the next waiting row or the quiet face.
 - [ ] With the console open, no second SSH link to `build-box` exists (`ss` on `desk` shows one).
 - [ ] A phone that sends an id or host that `desk` did not list gets "That session is not on this list", and no pane opens.
 - [ ] Home with 40 sessions on two machines scrolls with no dropped frames on an iPhone 13 (Instruments, Animation Hitches: none over 33 ms).
