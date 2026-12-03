@@ -3,10 +3,13 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,32 +23,69 @@ import (
 // build-box is live when it returns.
 func relayPair(t *testing.T) (desk, box *Service, ctx context.Context) {
 	t.Helper()
-	box, _ = holdsTest(t, flint())
-	box.Host = "build-box"
-	box.Capture = func([]string) map[string]string { return map[string]string{"%3": idleScreen} }
-	box.sample = func() sample.Snapshot { return sample.Snapshot{At: time.Now(), Sessions: []sample.Session{flint()}} }
-	boxCtx := run(t, box)
+	r := relayRig(t, flint())
+	return r.desk, r.box, r.ctx
+}
 
-	desk = newTest(t, time.Hour)
-	desk.Host = "desk"
-	desk.HostsPath = filepath.Join(t.TempDir(), "hosts")
-	if err := os.WriteFile(desk.HostsPath, []byte("build-box\n"), 0o600); err != nil {
+// relay is a desk and build-box, linked: screens are build-box's panes'
+// texts, and links are build-box's ends of each link the desk dialed.
+type relay struct {
+	desk, box *Service
+	ctx       context.Context
+	screens   *captureOf
+	mu        sync.Mutex
+	links     []transport.Conn
+}
+
+// drop ends the desk's live link to build-box, as a lost ssh does.
+func (r *relay) drop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.links[len(r.links)-1].Close()
+}
+
+func (r *relay) dials() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.links)
+}
+
+func relayRig(t *testing.T, sessions ...sample.Session) *relay {
+	t.Helper()
+	r := &relay{screens: &captureOf{screens: map[string]string{}}}
+	for _, s := range sessions {
+		r.screens.screens[s.Pane] = idleScreen
+	}
+	r.box, _ = holdsTest(t, sessions...)
+	r.box.Host = "build-box"
+	r.box.Capture = r.screens.capture
+	r.box.sample = func() sample.Snapshot { return sample.Snapshot{At: time.Now(), Sessions: sessions} }
+	boxCtx := run(t, r.box)
+
+	r.desk = newTest(t, time.Hour)
+	r.desk.Host = "desk"
+	r.desk.HostsPath = filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(r.desk.HostsPath, []byte("build-box\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	desk.DialHost = func(_ context.Context, host string) (transport.Conn, error) {
+	r.desk.DialHost = func(_ context.Context, host string) (transport.Conn, error) {
 		if host != "build-box" {
 			t.Errorf("dialed %q", host)
 		}
 		a, b := net.Pipe()
-		go box.Handle(boxCtx, transport.NewConn(b)) //nolint:errcheck // ends with the test
+		boxEnd := transport.NewConn(b)
+		r.mu.Lock()
+		r.links = append(r.links, boxEnd)
+		r.mu.Unlock()
+		go r.box.Handle(boxCtx, boxEnd) //nolint:errcheck // ends with the test
 		return transport.NewConn(a), nil
 	}
-	ctx = run(t, desk)
+	r.ctx = run(t, r.desk)
 	eventually(t, "build-box live", func() bool {
-		st := desk.hostsState().Hosts
+		st := r.desk.hostsState().Hosts
 		return len(st) == 1 && st[0].Status == "live"
 	})
-	return desk, box, ctx
+	return r
 }
 
 func TestAnActForAnUnknownHostIsRefused(t *testing.T) {
@@ -155,4 +195,246 @@ func TestARelayFromNoConsoleIsRefused(t *testing.T) {
 	if h := box.State().Holds; len(h) != 0 {
 		t.Fatalf("build-box holds %+v after a command's act", h)
 	}
+}
+
+func oak() sample.Session {
+	return sample.Session{PID: 10, Start: 4, Pane: "%4", Name: "oak", SessionID: "s2", Status: "busy", Busy: true}
+}
+
+// connectListing is a console whose hello reads every machine from the
+// service.
+func connectListing(t *testing.T, ctx context.Context, s *Service) transport.Conn {
+	t.Helper()
+	a, b := net.Pipe()
+	go s.HandlePeer(ctx, transport.NewConn(b), 0) //nolint:errcheck // ends with the test
+	c := transport.NewConn(a)
+	t.Cleanup(func() { c.Close() })
+	sent := make(chan error, 1)
+	go func() {
+		sent <- c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientConsole, List: true})
+	}()
+	next(t, c, proto.KindHello)
+	if err := within(t, sent, "sent hello"); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (r *reader) hostsThat(t *testing.T, ok func(proto.HostsState) bool) proto.HostsState {
+	t.Helper()
+	for deadline := time.Now().Add(waitLimit); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		r.mu.Lock()
+		got := slices.Clone(r.hosts)
+		r.mu.Unlock()
+		for _, h := range got {
+			if ok(h) {
+				return h
+			}
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t.Fatalf("no such hosts state in %+v", r.hosts)
+	return proto.HostsState{}
+}
+
+func TestAListingConsoleGetsEveryHost(t *testing.T) {
+	rg := relayRig(t, flint())
+	r := read(connectListing(t, rg.ctx, rg.desk))
+	first := r.hostsThat(t, func(h proto.HostsState) bool {
+		return len(h.Hosts) == 1 && h.Hosts[0].Status == "live" && h.Hosts[0].State != nil
+	})
+	b := first.Hosts[0]
+	if b.Name != "build-box" || b.Hello == nil || b.Hello.Host != "build-box" || len(b.State.Sessions) != 1 || b.State.History == nil {
+		t.Fatalf("build-box's link: %+v", b)
+	}
+	// A plain console reads no list.
+	plain := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	time.Sleep(300 * time.Millisecond)
+	plain.mu.Lock()
+	defer plain.mu.Unlock()
+	if len(plain.hosts) != 0 {
+		t.Fatalf("a console that asked for no list got %+v", plain.hosts)
+	}
+}
+
+// The history goes once to each console, in its first state of a host, as
+// a console's own snapshots do.
+func TestAHostsHistoryGoesOnce(t *testing.T) {
+	rg := relayRig(t, flint())
+	r := read(connectListing(t, rg.ctx, rg.desk))
+	r.hostsThat(t, func(h proto.HostsState) bool { return len(h.Hosts) == 1 && h.Hosts[0].State != nil })
+	rg.box.republish()
+	later := r.hostsThat(t, func(h proto.HostsState) bool {
+		return len(h.Hosts) == 1 && h.Hosts[0].State != nil && h.Hosts[0].State.History == nil
+	})
+	if len(later.Hosts[0].State.Sessions) != 1 {
+		t.Fatalf("a later state: %+v", later.Hosts[0].State)
+	}
+}
+
+func TestTwoConsolesWatchTwoPanesOnOneHost(t *testing.T) {
+	rg := relayRig(t, flint(), oak())
+	rg.screens.set("%4", "oak's screen\n")
+	a := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	b := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	if res := a.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("a's watch: %+v", res)
+	}
+	if res := b.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%4", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("b's watch: %+v", res)
+	}
+	rg.screens.set("%3", "flint moved\n")
+	a.screenThat(t, func(sc proto.Screen) bool {
+		return sc.Pane == "%3" && sc.Text == "flint moved\n" && sc.Host == "build-box"
+	})
+	b.screenThat(t, func(sc proto.Screen) bool {
+		return sc.Pane == "%4" && sc.Text == "oak's screen\n" && sc.Host == "build-box"
+	})
+	time.Sleep(300 * time.Millisecond)
+	for _, sc := range a.got() {
+		if sc.Pane != "%3" {
+			t.Fatalf("a watches %%3 and got %+v", sc)
+		}
+	}
+	for _, sc := range b.got() {
+		if sc.Pane != "%4" {
+			t.Fatalf("b watches %%4 and got %+v", sc)
+		}
+	}
+}
+
+func TestASlowConsoleStallsNoOther(t *testing.T) {
+	rg := relayRig(t, flint(), oak())
+	slow := connectAs(t, rg.ctx, rg.desk, proto.ClientConsole) // never read
+	if err := slow.Send(proto.KindAct, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 20 { // more screens than any buffer the slow one has
+		rg.screens.set("%3", fmt.Sprintf("flint %d\n", i))
+		time.Sleep(2 * watchEvery)
+	}
+	b := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	if res := b.actWith(t, "p", proto.Act{RecID: "park:%4", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("b's park: %+v", res)
+	}
+	if res := b.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%4", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("b's watch: %+v", res)
+	}
+	b.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%4" })
+}
+
+// A watch build-box refuses leaves the stream of the console that watched
+// before.
+func TestARefusedWatchTakesNoStream(t *testing.T) {
+	rg := relayRig(t, flint())
+	a := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	b := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	if res := a.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("a's watch: %+v", res)
+	}
+	if res := b.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%9", Host: "build-box"}); res.Err == "" {
+		t.Fatal("build-box took a watch of a pane with no session")
+	}
+	rg.screens.set("%3", "flint moved\n")
+	a.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%3" && sc.Text == "flint moved\n" })
+}
+
+// After the link drops and comes back, the console still gets the screens
+// of the pane it watched.
+func TestAWatchSurvivesARelink(t *testing.T) {
+	rg := relayRig(t, flint())
+	a := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	if res := a.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("a's watch: %+v", res)
+	}
+	a.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%3" })
+	rg.drop()
+	eventually(t, "build-box live again", func() bool {
+		st := rg.desk.hostsState().Hosts
+		return rg.dials() == 2 && len(st) == 1 && st[0].Status == "live"
+	})
+	rg.screens.set("%3", "after the relink\n")
+	a.screenThat(t, func(sc proto.Screen) bool { return sc.Text == "after the relink\n" })
+}
+
+// A console that leaves ends its relayed act's wait: no goroutine waits on
+// a host that never answers.
+func TestALeavingConsoleEndsItsRelayedWait(t *testing.T) {
+	desk := newTest(t, time.Hour)
+	desk.Host = "desk"
+	desk.HostsPath = filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(desk.HostsPath, []byte("build-box\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	desk.DialHost = func(context.Context, string) (transport.Conn, error) {
+		a, b := net.Pipe()
+		mute := transport.NewConn(b) // says hello, then answers nothing
+		go func() {
+			_ = mute.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: "build-box"})
+			for {
+				if _, err := mute.Recv(); err != nil {
+					return
+				}
+			}
+		}()
+		return transport.NewConn(a), nil
+	}
+	ctx := run(t, desk)
+	eventually(t, "build-box live", func() bool {
+		st := desk.hostsState().Hosts
+		return len(st) == 1 && st[0].Status == "live"
+	})
+	c := connectAs(t, ctx, desk, proto.ClientConsole)
+	if err := c.Send(proto.KindAct, "p", proto.Act{RecID: "park:%3", Host: "build-box"}); err != nil {
+		t.Fatal(err)
+	}
+	waits := func() int {
+		desk.links.mu.Lock()
+		defer desk.links.mu.Unlock()
+		return len(desk.links.links["build-box"].waits)
+	}
+	eventually(t, "the act in flight", func() bool { return waits() == 1 })
+	c.Close()
+	eventually(t, "the wait ended with its console", func() bool { return waits() == 0 })
+}
+
+func TestARelayedCopyGoesToTheWatchingConsole(t *testing.T) {
+	rg := relayRig(t, flint())
+	a := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	if res := a.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("a's watch: %+v", res)
+	}
+	rg.box.sendCopy("copied on build-box")
+	eventually(t, "the copy", func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return len(a.copies) == 1 && a.copies[0].Text == "copied on build-box" && a.copies[0].Host == "build-box"
+	})
+}
+
+// A desk's link is no person at a console: with only it open, the machine
+// is alone, so its stoker rests.
+func TestADesksLinkLeavesTheMachineAlone(t *testing.T) {
+	s := newTest(t, time.Hour)
+	ctx := run(t, s)
+	alone := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.alone.IsZero()
+	}
+	a, b := net.Pipe()
+	go s.HandlePeer(ctx, transport.NewConn(b), 0) //nolint:errcheck // ends with the test
+	c := transport.NewConn(a)
+	t.Cleanup(func() { c.Close() })
+	go func() {
+		_ = c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientConsole, Relay: true})
+	}()
+	next(t, c, proto.KindHello)
+	next(t, c, proto.KindSnapshot) // it joined: it gets the state
+	if !alone() {
+		t.Fatal("a desk's link counts as a console: the stoker never rests")
+	}
+	read(connectAs(t, ctx, s, proto.ClientConsole))
+	eventually(t, "a console counted", func() bool { return !alone() })
 }

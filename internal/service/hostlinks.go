@@ -1,15 +1,18 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/history"
 	"github.com/blox-eng/matchblox/internal/hosts"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
@@ -43,12 +46,16 @@ type HostLinks struct {
 	Every time.Duration
 	// after waits a backoff. Nil: time.After.
 	after func(time.Duration) <-chan time.Time
+	// Changed is called after any link changes, outside the lock.
+	Changed func()
 
 	mu    sync.Mutex
 	order []string
 	links map[string]*hostLink
 	// seq numbers the acts relayed, on every link.
 	seq uint64
+	// ver counts the changes of every link.
+	ver uint64
 }
 
 type hostLink struct {
@@ -59,9 +66,16 @@ type hostLink struct {
 	// acts it owes a result, by the id it was sent with.
 	conn  transport.Conn
 	waits map[string]chan proto.Result
-	// watcher is the console the host's screens and copies go to: the
-	// last one that relayed a watch:.
-	watcher transport.Conn
+	// watchers are the consoles that watch a pane there, by viewer.
+	watchers map[string]*watcher
+	// st is the host's last state, without its history, found and used,
+	// which hist, found and used keep from the snapshots that had them.
+	// stGen counts its states, foundGen the changes of found or used.
+	st              *proto.State
+	hist            *history.Series
+	found           *proto.Found
+	used            *proto.Used
+	stGen, foundGen uint64
 }
 
 // Run links each host until ctx ends.
@@ -96,7 +110,16 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 		}
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	changed := !slices.Equal(order, l.order)
+	defer func() {
+		if changed {
+			l.ver++
+		}
+		l.mu.Unlock()
+		if changed {
+			l.changed()
+		}
+	}()
 	if l.links == nil {
 		l.links = map[string]*hostLink{}
 	}
@@ -111,7 +134,7 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 			continue
 		}
 		hctx, stop := context.WithCancel(ctx)
-		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1)}
+		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1), watchers: map[string]*watcher{}}
 		l.links[h] = k
 		wg.Add(1)
 		go func() { defer wg.Done(); l.keep(hctx, k) }()
@@ -149,8 +172,82 @@ func (l *HostLinks) Redial(host string) bool {
 
 func (l *HostLinks) update(k *hostLink, f func(*proto.HostLink)) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	f(&k.link)
+	l.ver++
+	l.mu.Unlock()
+	l.changed()
+}
+
+func (l *HostLinks) changed() {
+	if l.Changed != nil {
+		l.Changed()
+	}
+}
+
+// snapshot keeps st, the host's newest state.
+func (l *HostLinks) snapshot(k *hostLink, st proto.State) {
+	l.mu.Lock()
+	if st.History != nil {
+		k.hist = st.History
+	}
+	if st.Found != nil || st.Used != nil {
+		k.found, k.used = cmp.Or(st.Found, k.found), cmp.Or(st.Used, k.used)
+		k.foundGen++
+	}
+	st.History, st.Found, st.Used = nil, nil, nil
+	k.st, k.link.State = &st, &st
+	k.stGen++
+	l.ver++
+	l.mu.Unlock()
+	l.changed()
+}
+
+// hostsSeen is what one console was sent of the links: their change count,
+// and of each host the state and found it had.
+type hostsSeen struct {
+	ver   uint64
+	hosts map[string]hostSeen
+}
+
+type hostSeen struct{ st, found uint64 }
+
+// StateFor is each host's link for a console that saw seen, and false
+// when nothing changed since. A host's state goes only when it is new to
+// that console: its history in the first, its found and used then and
+// when they change.
+func (l *HostLinks) StateFor(seen *hostsSeen) (proto.HostsState, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if seen.hosts != nil && seen.ver == l.ver {
+		return proto.HostsState{}, false
+	}
+	if seen.hosts == nil {
+		seen.hosts = map[string]hostSeen{}
+	}
+	seen.ver = l.ver
+	out := proto.HostsState{Hosts: []proto.HostLink{}}
+	for _, h := range l.order {
+		k, ok := l.links[h]
+		if !ok {
+			continue
+		}
+		link := k.link
+		link.State = nil
+		had, ok := seen.hosts[h]
+		if k.st != nil && (!ok || had.st != k.stGen) {
+			st := *k.st
+			if !ok {
+				st.History = k.hist
+			}
+			if !ok || had.found != k.foundGen {
+				st.Found, st.Used = k.found, k.used
+			}
+			link.State = &st
+			seen.hosts[h] = hostSeen{st: k.stGen, found: k.foundGen}
+		}
+		out.Hosts = append(out.Hosts, link)
+	}
+	return out, true
 }
 
 // keep dials k's host until ctx ends.
@@ -233,6 +330,11 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			if json.Unmarshal(env.Body, &h) != nil {
 				continue
 			}
+			if h.Version != proto.Version {
+				// Its service ends a link of another version: a row says so.
+				l.update(k, func(link *proto.HostLink) { link.Hello = &h })
+				return versionErr{h.Version}
+			}
 			if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}, Relay: true}); err != nil {
 				return lost(err)
 			}
@@ -249,7 +351,7 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			if json.Unmarshal(env.Body, &st) != nil {
 				continue
 			}
-			l.update(k, func(link *proto.HostLink) { link.State = &st })
+			l.snapshot(k, st)
 		case proto.KindResult:
 			l.answered(k, env.ID, env.Body)
 		case proto.KindScreen, proto.KindCopy:
@@ -258,8 +360,16 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 	}
 }
 
+// versionErr is a host that runs another version of matchblox.
+type versionErr struct{ v int }
+
+func (e versionErr) Error() string { return fmt.Sprintf("matchblox version %d", e.v) }
+
 // blocking: trying again cannot help, connecting the host can.
 func blocking(err error) bool {
+	if errors.As(err, new(versionErr)) {
+		return true
+	}
 	for _, e := range []error{remote.ErrNotConnected, remote.ErrNotInstalled, remote.ErrHostKeyUnknown, remote.ErrHostKeyChanged} {
 		if errors.Is(err, e) {
 			return true
@@ -277,7 +387,12 @@ func redialAfter(b time.Duration) time.Duration {
 // err: what ssh says can name the key and its file.
 func blockedWhy(err error, host, self string) string {
 	connect := "run matchblox connect " + host + " on " + self
+	var v versionErr
 	switch {
+	case errors.As(err, &v) && v.v > proto.Version:
+		return fmt.Sprintf("is version %d, %s is version %d: update matchblox on %s", v.v, self, proto.Version, self)
+	case errors.As(err, &v):
+		return fmt.Sprintf("is version %d, %s is version %d: %s", v.v, self, proto.Version, connect)
 	case errors.Is(err, remote.ErrHostKeyChanged):
 		return "host key changed: check it on " + self
 	case errors.Is(err, remote.ErrHostKeyUnknown):
@@ -316,7 +431,7 @@ func (s *Service) startLinks(ctx context.Context) {
 		return
 	}
 	path := s.HostsPath
-	l := &HostLinks{Self: s.hostName(), Dial: s.DialHost, Hosts: func() []string { return hosts.Read(path) }}
+	l := &HostLinks{Self: s.hostName(), Dial: s.DialHost, Hosts: func() []string { return hosts.Read(path) }, Changed: s.broadcast}
 	s.mu.Lock()
 	s.links = l
 	s.mu.Unlock()
@@ -365,4 +480,19 @@ func (s *Service) hostKeys() (fps []string, host8 string) {
 		}
 	}
 	return fps, host8
+}
+
+// hostsFor is the links' state for cl, a console that reads the list, and
+// false when it has nothing new.
+func (s *Service) hostsFor(cl *client) (proto.HostsState, bool) {
+	if !cl.list {
+		return proto.HostsState{}, false
+	}
+	s.mu.Lock()
+	l := s.links
+	s.mu.Unlock()
+	if l == nil {
+		return proto.HostsState{}, false
+	}
+	return l.StateFor(&cl.hostsSeen)
 }

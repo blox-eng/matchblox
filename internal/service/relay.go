@@ -17,11 +17,66 @@ const phoneOnThisMachine = "a phone acts on this machine's sessions only"
 // console: the link carries it with a console's trust.
 const consoleOnly = "only a console acts on another machine"
 
-// Act runs a on host's service and waits for its result. The host's own
-// checks judge it; the desk only refuses a host that is not one of its
-// links, or whose link is not live. A watch: sends the host's screens and
-// copies to watcher.
-func (l *HostLinks) Act(ctx context.Context, host string, a proto.Act, watcher transport.Conn) proto.Result {
+// outboxSize is how many relayed screens and copies wait for a console
+// that reads slowly; past it the oldest goes.
+const outboxSize = 16
+
+// outbox sends a console what other machines show it, in its own
+// goroutine: a console that stops reading loses its oldest screens, and
+// holds up no host link and no other console.
+type outbox struct {
+	q chan proto.Envelope
+}
+
+func newOutbox(ctx context.Context, c transport.Conn) *outbox {
+	o := &outbox{q: make(chan proto.Envelope, outboxSize)}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case env := <-o.q:
+				if c.Send(env.Kind, "", env.Body) != nil {
+					return
+				}
+			}
+		}
+	}()
+	return o
+}
+
+// put queues one message, dropping the oldest when the queue is full.
+func (o *outbox) put(kind proto.Kind, body any) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return
+	}
+	env := proto.Envelope{Kind: kind, Body: raw}
+	for {
+		select {
+		case o.q <- env:
+			return
+		default:
+		}
+		select {
+		case <-o.q:
+		default:
+		}
+	}
+}
+
+// watcher is one console's watch of a pane on a host.
+type watcher struct {
+	pane string
+	out  *outbox
+}
+
+// Act runs a on host's service and waits for its result, or for ctx, the
+// asking console's connection, to end. The host's own checks judge it;
+// the desk only refuses a host that is not one of its links, or whose link
+// is not live. A watch: the host takes sends its screens of that pane to
+// out, as viewer's.
+func (l *HostLinks) Act(ctx context.Context, host string, a proto.Act, viewer string, out *outbox) proto.Result {
 	l.mu.Lock()
 	k, ok := l.links[host]
 	if !ok {
@@ -36,29 +91,47 @@ func (l *HostLinks) Act(ctx context.Context, host string, a proto.Act, watcher t
 		}
 		return refuseText(host + " is not reachable: " + why)
 	}
-	l.seq++
-	id := "relay-" + strconv.FormatUint(l.seq, 10)
-	got := make(chan proto.Result, 1)
-	k.waits[id] = got
-	if strings.HasPrefix(a.RecID, proto.WatchPrefix) {
-		k.watcher = watcher
-	}
+	id, got := l.waitFor(k)
 	c := k.conn
 	l.mu.Unlock()
 
 	// The act is the host's own there; the desk's panes mean nothing to it.
-	a.Host, a.From = "", ""
+	a.Host, a.From, a.Viewer = "", "", viewer
 	if err := c.Send(proto.KindAct, id, a); err != nil {
 		l.unwait(k, id)
 		return refuseText(host + " is not reachable: the link ended")
 	}
 	select {
 	case res := <-got:
+		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok && res.Err == "" && out != nil {
+			l.watched(k, viewer, pane, out)
+		}
 		return res
 	case <-ctx.Done():
 		l.unwait(k, id)
 		return refuseText(host + " is not reachable: the desk stopped")
 	}
+}
+
+// waitFor is a new relayed act id on k and where its result comes. l.mu
+// is held.
+func (l *HostLinks) waitFor(k *hostLink) (string, chan proto.Result) {
+	l.seq++
+	id := "relay-" + strconv.FormatUint(l.seq, 10)
+	got := make(chan proto.Result, 1)
+	k.waits[id] = got
+	return id, got
+}
+
+// watched keeps viewer's watch of pane on k: "" ends it.
+func (l *HostLinks) watched(k *hostLink, viewer, pane string, out *outbox) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if pane == "" {
+		delete(k.watchers, viewer)
+		return
+	}
+	k.watchers[viewer] = &watcher{pane: pane, out: out}
 }
 
 func (l *HostLinks) unwait(k *hostLink, id string) {
@@ -67,25 +140,49 @@ func (l *HostLinks) unwait(k *hostLink, id string) {
 	delete(k.waits, id)
 }
 
-// Forget drops c, a console that left, as the watcher of every host.
-func (l *HostLinks) Forget(c transport.Conn) {
+// Forget drops viewer, a console that left, as the watcher of every host,
+// and ends its watch there.
+func (l *HostLinks) Forget(viewer string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, k := range l.links {
-		if k.watcher == c {
-			k.watcher = nil
+		if _, ok := k.watchers[viewer]; !ok {
+			continue
+		}
+		delete(k.watchers, viewer)
+		if c := k.conn; c != nil {
+			go c.Send(proto.KindAct, "relay-forget", proto.Act{RecID: proto.WatchPrefix, Viewer: viewer}) //nolint:errcheck // a lost link ends the watch too
 		}
 	}
 }
 
-// linked makes c the live conn of k: acts go out on it.
+// linked makes c the live conn of k: acts go out on it, and each console's
+// watch is asked for again, since the host's new link watches nothing. A
+// watch the host refuses now ends, and its console is told why.
 func (l *HostLinks) linked(k *hostLink, c transport.Conn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	k.conn, k.waits = c, map[string]chan proto.Result{}
+	for viewer, w := range k.watchers {
+		id, got := l.waitFor(k)
+		go func() {
+			if c.Send(proto.KindAct, id, proto.Act{RecID: proto.WatchPrefix + w.pane, Viewer: viewer}) != nil {
+				return // the link ended: the next one asks again
+			}
+			if res := <-got; res.Err != "" && !strings.HasSuffix(res.Err, "the link ended") {
+				l.mu.Lock()
+				if k.watchers[viewer] == w {
+					delete(k.watchers, viewer)
+				}
+				l.mu.Unlock()
+				w.out.put(proto.KindScreen, proto.Screen{Pane: w.pane, Host: k.link.Name, Err: res.Err})
+			}
+		}()
+	}
 }
 
-// unlinked ends k's live conn: each act that waits on it is refused.
+// unlinked ends k's live conn: each act that waits on it is refused. The
+// watches stay, for the next link.
 func (l *HostLinks) unlinked(k *hostLink) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -110,17 +207,44 @@ func (l *HostLinks) answered(k *hostLink, id string, body json.RawMessage) {
 	}
 }
 
-// shown passes a screen or a copy of k's host to the console that watches.
+// shown passes a screen of k's host to the console it is for, and a copy
+// to each console that watches there, named by the host.
 func (l *HostLinks) shown(k *hostLink, env proto.Envelope) {
-	l.mu.Lock()
-	w := k.watcher
-	l.mu.Unlock()
-	if w != nil {
-		_ = w.Send(env.Kind, "", env.Body) // a console that left misses it
+	host := k.link.Name
+	switch env.Kind {
+	case proto.KindScreen:
+		var sc proto.Screen
+		if json.Unmarshal(env.Body, &sc) != nil {
+			return
+		}
+		l.mu.Lock()
+		w := k.watchers[sc.Viewer]
+		l.mu.Unlock()
+		if w == nil {
+			return
+		}
+		sc.Host, sc.Viewer = host, ""
+		w.out.put(proto.KindScreen, sc)
+	case proto.KindCopy:
+		var cp proto.Copy
+		if json.Unmarshal(env.Body, &cp) != nil {
+			return
+		}
+		cp.Host = host
+		l.mu.Lock()
+		outs := map[*outbox]bool{}
+		for _, w := range k.watchers {
+			outs[w.out] = true
+		}
+		l.mu.Unlock()
+		for o := range outs {
+			o.put(proto.KindCopy, cp)
+		}
 	}
 }
 
 // relay runs a, an act for a.Host, there: from a person's console only.
+// ctx is the console's connection: the wait ends when it leaves.
 func (s *Service) relay(ctx context.Context, cl *client, a proto.Act) proto.Result {
 	if cl.phone {
 		return refuseText(phoneOnThisMachine)
@@ -134,7 +258,7 @@ func (s *Service) relay(ctx context.Context, cl *client, a proto.Act) proto.Resu
 	if l == nil {
 		return refuseText(a.Host + " is not in this desk's hosts")
 	}
-	return l.Act(ctx, a.Host, a, cl.c)
+	return l.Act(ctx, a.Host, a, cl.viewer, cl.out)
 }
 
 // forgetWatcher drops cl as the watcher of every host it watched.
@@ -142,7 +266,7 @@ func (s *Service) forgetWatcher(cl *client) {
 	s.mu.Lock()
 	l := s.links
 	s.mu.Unlock()
-	if l != nil {
-		l.Forget(cl.c)
+	if l != nil && cl.viewer != "" {
+		l.Forget(cl.viewer)
 	}
 }

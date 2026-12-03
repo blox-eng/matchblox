@@ -87,6 +87,9 @@ const CopyBuffer = "matchblox-copy"
 // Copy is the text of one tmux copy.
 type Copy struct {
 	Text string `json:"text"`
+	// Host is the machine the copy was made on, on a copy the desk
+	// relays; "": the service's own.
+	Host string `json:"host,omitempty"`
 }
 
 type Envelope struct {
@@ -211,6 +214,10 @@ type Act struct {
 	Ticket string `json:"ticket,omitempty"`
 	// Host is the machine the desk relays the act to; "": the desk.
 	Host string `json:"host,omitempty"`
+	// Viewer, on an act the desk relays, names the desk's console it came
+	// for: a desk's link holds one watch per console, and each screen
+	// says whose it is.
+	Viewer string `json:"viewer,omitempty"`
 	// Phone is the paired device the act came from. The service sets it
 	// from the hello; it never comes over the wire.
 	Phone string `json:"-"`
@@ -402,6 +409,11 @@ type Screen struct {
 	// Back is how many lines back in the pane's history the screen is, for
 	// an agent that does not read the mouse; 0 is the live screen.
 	Back int `json:"back,omitempty"`
+	// Host is the machine whose pane it is, on a screen the desk relays;
+	// "": the service's own.
+	Host string `json:"host,omitempty"`
+	// Viewer is the desk's console a relay link's screen is for.
+	Viewer string `json:"viewer,omitempty"`
 }
 
 type Result struct {

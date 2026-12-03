@@ -38,6 +38,8 @@ type reader struct {
 	mu      sync.Mutex
 	screens []proto.Screen
 	results map[string]proto.Result
+	copies  []proto.Copy
+	hosts   []proto.HostsState
 }
 
 func read(c transport.Conn) *reader {
@@ -59,6 +61,16 @@ func read(c transport.Conn) *reader {
 				var res proto.Result
 				if json.Unmarshal(env.Body, &res) == nil {
 					r.results[env.ID] = res
+				}
+			case proto.KindCopy:
+				var cp proto.Copy
+				if json.Unmarshal(env.Body, &cp) == nil {
+					r.copies = append(r.copies, cp)
+				}
+			case proto.KindHosts:
+				var hs proto.HostsState
+				if json.Unmarshal(env.Body, &hs) == nil {
+					r.hosts = append(r.hosts, hs)
 				}
 			}
 			r.mu.Unlock()

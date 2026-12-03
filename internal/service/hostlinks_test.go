@@ -282,7 +282,13 @@ func TestANewHostKeyWaitsForConnect(t *testing.T) {
 func TestHostLinksFollowTheHostsFile(t *testing.T) {
 	var mu sync.Mutex
 	list := []string{"build-box"}
-	d := &dialer{dial: func(host string, _ int) (transport.Conn, error) { return fakeHost(host, nil), nil }}
+	boxClosed := make(chan struct{})
+	d := &dialer{dial: func(host string, _ int) (transport.Conn, error) {
+		if host == "build-box" {
+			return closeSpy{fakeHost(host, nil), boxClosed, &sync.Once{}}, nil
+		}
+		return fakeHost(host, nil), nil
+	}}
 	l := &HostLinks{Self: "desk", Dial: d.Dial, Every: 10 * time.Millisecond, Hosts: func() []string {
 		mu.Lock()
 		defer mu.Unlock()
@@ -301,9 +307,26 @@ func TestHostLinksFollowTheHostsFile(t *testing.T) {
 	list = []string{"ci-1"}
 	mu.Unlock()
 	eventually(t, "build-box gone", func() bool { _, ok := linkOf(l, "build-box"); return !ok })
+	select {
+	case <-boxClosed:
+	case <-time.After(waitLimit):
+		t.Fatal("the link of a host gone from the file stays open")
+	}
 	if n := d.count("build-box"); n != 1 {
 		t.Fatalf("build-box dialed %d times: a kept host keeps its link", n)
 	}
+}
+
+// closeSpy closes closed at its first Close.
+type closeSpy struct {
+	transport.Conn
+	closed chan struct{}
+	once   *sync.Once
+}
+
+func (c closeSpy) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
 }
 
 // TestAHostNamedLikeAFlagIsNeverDialed: hosts.Read drops such lines, and

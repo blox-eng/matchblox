@@ -15,6 +15,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -277,6 +278,8 @@ type Service struct {
 	HostKeyFiles func() []string
 	// links are the HostLinks Run started, under mu. Nil: none.
 	links *HostLinks
+	// viewers numbers the consoles, for the host links.
+	viewers atomic.Uint64
 
 	// alone is when the last console closed; zero while one is open. A new
 	// service starts alone.
@@ -1154,22 +1157,43 @@ type client struct {
 	usedGen    uint64
 	// streams are the pane streams this connection opened, by id.
 	streams map[string]*paneStream
+	// list: the console reads every machine from KindHosts; hostsSeen is
+	// what it was sent of them.
+	list      bool
+	hostsSeen hostsSeen
+	// viewer names this console on the desk's host links, and out sends
+	// it what they show.
+	viewer string
+	out    *outbox
+	// relay: the client is a desk's link. Each of the desk's consoles
+	// that watches here is one of its viewers, with its own watch.
+	relay   bool
+	viewMu  sync.Mutex
+	viewers map[string]view
 }
 
 func (s *Service) join(cl *client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clients[cl] = struct{}{}
-	s.alone = time.Time{}
+	if !cl.relay {
+		s.alone = time.Time{}
+	}
 }
 
 // leave notes when the last console closed: a stoker that rests goes on
-// a little after.
+// a little after. A desk's link is no person here: it leaves the machine
+// alone.
 func (s *Service) leave(cl *client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.clients, cl)
-	if len(s.clients) == 0 {
+	for c := range s.clients {
+		if !c.relay {
+			return
+		}
+	}
+	if s.alone.IsZero() {
 		s.alone = s.now()
 	}
 }
@@ -1323,9 +1347,16 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	if phone {
 		c = phoneConn{Conn: c, afterFunc: s.afterFunc}
 	}
+	connCtx, connDone := context.WithCancel(ctx)
+	defer connDone() // a clone for this connection's act stops with it
+	actCtx := context.WithValue(ctx, connKey{}, connCtx)
+	console := h.Client == proto.ClientConsole
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
-		streams: map[string]*paneStream{}}
+		console: console, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
+		streams: map[string]*paneStream{}, list: console && h.List, relay: console && h.Relay}
+	if console {
+		cl.viewer, cl.out = "v"+strconv.FormatUint(s.viewers.Add(1), 10), newOutbox(connCtx, c)
+	}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
@@ -1354,12 +1385,13 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 					return
 				}
 			}
+			if hs, ok := s.hostsFor(cl); ok && c.Send(proto.KindHosts, "", hs) != nil {
+				c.Close()
+				return
+			}
 		}
 	}()
 
-	connCtx, connDone := context.WithCancel(ctx)
-	defer connDone() // a clone for this connection's act stops with it
-	actCtx := context.WithValue(ctx, connKey{}, connCtx)
 	if h.Client == proto.ClientConsole {
 		go s.watchLoop(connCtx, cl)
 	}
@@ -1390,7 +1422,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		if a.Host != "" {
 			go func(id string) {
 				a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
-				res := s.relay(actCtx, cl, a)
+				res := s.relay(connCtx, cl, a)
 				res.ActID = id
 				_ = c.Send(proto.KindResult, id, res)
 			}(env.ID)
@@ -1412,13 +1444,13 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			a.FromPlaced = true
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {
-			res := s.watchAct(cl, h.Client, a, pane)
+			res := s.watchAct(s.viewerOf(connCtx, cl, a.Viewer, pane == ""), h.Client, a, pane)
 			res.ActID = env.ID
 			_ = c.Send(proto.KindResult, env.ID, res)
 			continue
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.KeysPrefix); ok {
-			if res, handled := s.scrollKey(cl, h.Client, a, pane); handled {
+			if res, handled := s.scrollKey(s.viewerOf(connCtx, cl, a.Viewer, false), h.Client, a, pane); handled {
 				res.ActID = env.ID
 				_ = c.Send(proto.KindResult, env.ID, res)
 				continue
