@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -35,8 +36,33 @@ func Server(t testing.TB) string {
 		}
 		_ = exec.Command("tmux", "-L", name, "kill-server").Run() //nolint:gosec // a test's own socket name
 		_ = os.Remove(sample.SocketPath(name))
+		if stray := outsideTmuxTmpdir(name); stray != "" {
+			_ = exec.Command("tmux", "-S", stray, "kill-server").Run() //nolint:gosec // a test's own socket path
+			_ = os.Remove(stray)
+			t.Errorf("%s started at %s, outside $TMUX_TMPDIR, so its cleanup could not reach it: keep TMUX_TMPDIR in the env of each tmux the test runs", name, stray)
+		}
 	})
 	return name
+}
+
+// outsideTmuxTmpdir is the socket of server in tmux's default folder when
+// $TMUX_TMPDIR names another folder and that socket exists. A tmux run with
+// an env that dropped $TMUX_TMPDIR starts its server there, where the
+// cleanup's tmux -L never looks: each run of the app tests once left 19
+// servers alive, and a day of runs left 296.
+func outsideTmuxTmpdir(server string) string {
+	dir := "/tmp"
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	sock := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), server)
+	if sock == sample.SocketPath(server) {
+		return ""
+	}
+	if _, err := os.Stat(sock); err != nil {
+		return ""
+	}
+	return sock
 }
 
 // controlClients gives the tmux -C processes of server still running
