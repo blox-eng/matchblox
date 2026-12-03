@@ -141,11 +141,12 @@ struct MatchbloxApp: App {
             #if DEBUG
             .overlay(alignment: .topLeading) { testLog }
             // The UI test's buzz for a demo session, a moment after a card's sheet comes up: the
-            // demo host has no link, so its session goes to where a link's goes.
+            // demo host has no link, so its session goes to where a link's goes. The wait outlasts
+            // XCUITest's first look at the sheet, which can come 2 s after the tap.
             .onChange(of: needsYou.sheet != nil) { _, up in
                 guard up, let id = UserDefaults.standard.string(forKey: "demoBuzzOverSheet") else { return }
                 Task {
-                    try? await Task.sleep(for: .seconds(1))
+                    try? await Task.sleep(for: .seconds(4))
                     openSession(SessionTarget(host: .demo, id: id, name: ""))
                 }
             }
