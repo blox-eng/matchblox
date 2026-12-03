@@ -210,11 +210,16 @@ func TestTryAgainWithNoRedialKeepsTheRow(t *testing.T) {
 // TestMismatchedPeerTakesNoActs: the console sends nothing to a peer of
 // another version; its row says the fix.
 func TestMismatchedPeerTakesNoActs(t *testing.T) {
-	m, _, _ := peered()
-	next, _ := m.Update(linkHello("ws-1", proto.Hello{Version: proto.Version + 1}))
-	nm := next.(Model)
-	if !nm.peers[0].mismatch || nm.refusal("ws-1") == "" {
-		t.Fatalf("mismatch %v, refusal %q", nm.peers[0].mismatch, nm.refusal("ws-1"))
+	m, home, _ := peered()
+	nm := upd(t, m, linkHello("ws-1", proto.Hello{Version: proto.Version + 1}))
+	why := nm.refusal("ws-1")
+	if !nm.peers[0].mismatch || why == "" {
+		t.Fatalf("mismatch %v, refusal %q", nm.peers[0].mismatch, why)
+	}
+	next, cmd := nm.confirm(action{label: "kill", rec: "kill:%2", host: "ws-1", steps: [][]string{{"tmux", "kill-pane", "-t", "%2"}}})
+	cmdMsgs(cmd)
+	if acts := actsTo(home, "ws-1"); len(acts) != 0 || saidNow(next.(Model)) != why {
+		t.Fatalf("sent %v to ws-1, said %q; want nothing sent and %q", recIDs(acts), saidNow(next.(Model)), why)
 	}
 }
 

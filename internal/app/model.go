@@ -331,6 +331,9 @@ type Model struct {
 	// them out, and the header counts them (R6). This machine, the home,
 	// is among them only while the console shows another host first.
 	hiddenHosts []string
+	// homeHiddenByOpen: this machine is in hiddenHosts only because the
+	// console opened alone on another host; the person hid nothing there.
+	homeHiddenByOpen bool
 	// reopening names the rows the last reopen asked for, by conversation:
 	// the reopened agent may show live before recover answers.
 	reopening   map[string]string

@@ -66,8 +66,10 @@ type hostLink struct {
 	// acts it owes a result, by the id it was sent with.
 	conn  transport.Conn
 	waits map[string]chan proto.Result
-	// watchers are the consoles that watch a pane there, by viewer.
-	watchers map[string]*watcher
+	// watchers are the consoles that watch a pane there, by viewer; asked
+	// are the watches sent and not yet answered. A host may send a watch's
+	// first screen before its result, so that screen goes to asked's console.
+	watchers, asked map[string]*watcher
 	// st is the host's last state, without its history, found and used,
 	// which hist, found and used keep from the snapshots that had them.
 	// stGen counts its states, foundGen the changes of found or used.
@@ -134,7 +136,7 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 			continue
 		}
 		hctx, stop := context.WithCancel(ctx)
-		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1), watchers: map[string]*watcher{}}
+		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1), watchers: map[string]*watcher{}, asked: map[string]*watcher{}}
 		l.links[h] = k
 		wg.Add(1)
 		go func() { defer wg.Done(); l.keep(hctx, k) }()

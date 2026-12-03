@@ -373,6 +373,18 @@ func TestALongHostListScrolls(t *testing.T) {
 	}
 }
 
+// A console opened alone on ws-1 (matchblox ws-1) hides this machine, but
+// the person hid nothing: the header counts no hidden host.
+func TestAConsoleOpenedAloneOnAHostCountsNothingHidden(t *testing.T) {
+	r := newShell(t, []string{"ws-1"}, nil, "", false)
+	r.sh, _ = r.sh.open("ws-1", false)
+	r.update(linkState("ws-1", fixtureState()))
+	r.sh.cur.splashDone = true
+	if head := strings.Split(r.view(), "\n")[0]; !strings.Contains(head, "matchblox · ws-1") || strings.Contains(head, "hidden") {
+		t.Fatalf("header %q", head)
+	}
+}
+
 // TestTailscaleHostRowWarns: a host whose check met Tailscale SSH keeps
 // that on its Hosts row: the stream is not gated there (#185). The secure
 // fix comes first; the selected row shows the whole message.

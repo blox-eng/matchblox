@@ -201,7 +201,6 @@ func releaseRig(t *testing.T, console, hostRel string, view *state.UpdateView) *
 	t.Helper()
 	r := newShell(t, []string{"ws-1"}, nil, "", false)
 	r.sh.opt.Base.Binary, r.sh.cur.opt.Binary, r.sh.cur.opt.Local = console, console, true
-	_ = r.conns["ws-1"]
 	r.update(linkHello("ws-1", proto.Hello{Version: proto.Version, Binary: hostRel}))
 	st := hostState(sess(2, "api-auth", "%1", nil))
 	st.Update = view
@@ -441,7 +440,6 @@ func TestClosedReleaseNoteStaysClosedForThatPair(t *testing.T) {
 	if p := loadRecPrefs(dir); len(p.Releases) != 1 || p.Releases[0] != "ws-1\x00v0.38.1\x00v0.42.0" {
 		t.Fatalf("kept %+v", p)
 	}
-	_ = r.conns["ws-1"]
 	r.update(linkHello("ws-1", proto.Hello{Version: proto.Version, Binary: "v0.39.0"}))
 	if row := r.rowOf("ws-1"); !strings.Contains(row, "v0.39.0, behind this console (v0.42.0)") {
 		t.Fatalf("a new release of the host: %q", row)

@@ -383,10 +383,10 @@ func TestRescanOnThePeersRow(t *testing.T) {
 	}
 }
 
-// TestHomeLossKeepsThePeersPartOfABatch: the home host's loss ends the
+// TestHomeLossFailsTheWholeBatch: the home host's loss ends the
 // batch: the peer's removal went through the same service, so it has no
 // answer either, and a late word of it changes nothing.
-func TestHomeLossKeepsThePeersPartOfABatch(t *testing.T) {
+func TestHomeLossFailsTheWholeBatch(t *testing.T) {
 	m, homeConn, _ := gitHosts(t)
 	m = pressAll(selectWorktree(t, m, ""), "space").(Model)
 	m = pressAll(selectWorktree(t, m, "ws-1"), "space", "x", "y").(Model)

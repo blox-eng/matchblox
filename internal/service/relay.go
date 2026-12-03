@@ -77,6 +77,8 @@ type watcher struct {
 // is not live. A watch: the host takes sends its screens of that pane to
 // out, as viewer's.
 func (l *HostLinks) Act(ctx context.Context, host string, a proto.Act, viewer string, out *outbox) proto.Result {
+	pane, watch := strings.CutPrefix(a.RecID, proto.WatchPrefix)
+	watch = watch && out != nil
 	l.mu.Lock()
 	k, ok := l.links[host]
 	if !ok {
@@ -92,6 +94,11 @@ func (l *HostLinks) Act(ctx context.Context, host string, a proto.Act, viewer st
 		return refuseText(host + " is not reachable: " + why)
 	}
 	id, got := l.waitFor(k)
+	var w *watcher
+	if watch && pane != "" {
+		w = &watcher{pane: pane, out: out}
+		k.asked[viewer] = w
+	}
 	c := k.conn
 	l.mu.Unlock()
 
@@ -99,16 +106,18 @@ func (l *HostLinks) Act(ctx context.Context, host string, a proto.Act, viewer st
 	a.Host, a.From, a.Viewer = "", "", viewer
 	if err := c.Send(proto.KindAct, id, a); err != nil {
 		l.unwait(k, id)
+		l.watched(ctx, k, viewer, w, false)
 		return refuseText(host + " is not reachable: the link ended")
 	}
 	select {
 	case res := <-got:
-		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok && res.Err == "" && out != nil {
-			l.watched(k, viewer, pane, out)
+		if watch {
+			l.watched(ctx, k, viewer, w, res.Err == "")
 		}
 		return res
 	case <-ctx.Done():
 		l.unwait(k, id)
+		l.watched(ctx, k, viewer, w, false)
 		return refuseText(host + " is not reachable: the desk stopped")
 	}
 }
@@ -123,15 +132,25 @@ func (l *HostLinks) waitFor(k *hostLink) (string, chan proto.Result) {
 	return id, got
 }
 
-// watched keeps viewer's watch of pane on k: "" ends it.
-func (l *HostLinks) watched(k *hostLink, viewer, pane string, out *outbox) {
+// watched settles viewer's watch w, asked of k's host: it becomes viewer's
+// watch when the host took it and ctx, viewer's connection, has not ended.
+// A refused watch leaves viewer's watch as it was. A nil w is a watch of no
+// pane: taken, it ends viewer's watch.
+func (l *HostLinks) watched(ctx context.Context, k *hostLink, viewer string, w *watcher, took bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if pane == "" {
+	if w != nil && k.asked[viewer] == w {
+		delete(k.asked, viewer)
+	}
+	// Forget runs after ctx ends: a watch taken after it is kept by no one.
+	if !took || ctx.Err() != nil {
+		return
+	}
+	if w == nil {
 		delete(k.watchers, viewer)
 		return
 	}
-	k.watchers[viewer] = &watcher{pane: pane, out: out}
+	k.watchers[viewer] = w
 }
 
 func (l *HostLinks) unwait(k *hostLink, id string) {
@@ -146,10 +165,13 @@ func (l *HostLinks) Forget(viewer string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, k := range l.links {
-		if _, ok := k.watchers[viewer]; !ok {
+		_, watches := k.watchers[viewer]
+		_, asked := k.asked[viewer]
+		if !watches && !asked {
 			continue
 		}
 		delete(k.watchers, viewer)
+		delete(k.asked, viewer)
 		if c := k.conn; c != nil {
 			go c.Send(proto.KindAct, "relay-forget", proto.Act{RecID: proto.WatchPrefix, Viewer: viewer}) //nolint:errcheck // a lost link ends the watch too
 		}
@@ -175,7 +197,7 @@ func (l *HostLinks) linked(k *hostLink, c transport.Conn) {
 					delete(k.watchers, viewer)
 				}
 				l.mu.Unlock()
-				w.out.put(proto.KindScreen, proto.Screen{Pane: w.pane, Host: k.link.Name, Err: res.Err})
+				w.out.put(proto.KindScreen, proto.Screen{Pane: w.pane, Host: k.link.Name, Err: k.link.Name + ": " + res.Err})
 			}
 		}()
 	}
@@ -219,6 +241,9 @@ func (l *HostLinks) shown(k *hostLink, env proto.Envelope) {
 		}
 		l.mu.Lock()
 		w := k.watchers[sc.Viewer]
+		if w == nil {
+			w = k.asked[sc.Viewer]
+		}
 		l.mu.Unlock()
 		if w == nil {
 			return

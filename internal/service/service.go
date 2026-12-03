@@ -1363,7 +1363,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	s.join(cl)
 	defer s.leave(cl)
 	defer s.parkStreams(cl)
-	defer s.forgetWatcher(cl)
+	// Its watches end after its connection: a watch a host takes as it
+	// leaves is then kept by no one.
+	defer func() { connDone(); s.forgetWatcher(cl) }()
 
 	done := make(chan struct{})
 	defer close(done)

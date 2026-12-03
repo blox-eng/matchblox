@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/transport"
 )
 
@@ -324,20 +326,71 @@ func TestASlowConsoleStallsNoOther(t *testing.T) {
 	b.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%4" })
 }
 
-// A watch build-box refuses leaves the stream of the console that watched
-// before.
+// A watch build-box refuses leaves the console's own watch: it is still of
+// %3, and after a relink the desk asks build-box for %3 again, not %9.
 func TestARefusedWatchTakesNoStream(t *testing.T) {
 	rg := relayRig(t, flint())
 	a := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
-	b := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
+	if res := a.actWith(t, "w3", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("a's watch of %%3: %+v", res)
+	}
+	if res := a.actWith(t, "w9", proto.Act{RecID: proto.WatchPrefix + "%9", Host: "build-box"}); res.Err == "" {
+		t.Fatal("build-box took a watch of a pane with no session")
+	}
+	if w := rg.watching(); !slices.Equal(w, []string{"%3"}) {
+		t.Fatalf("after a refused watch of %%9 the desk watches %q", w)
+	}
+	rg.drop()
+	eventually(t, "build-box live again", func() bool {
+		st := rg.desk.hostsState().Hosts
+		return rg.dials() == 2 && len(st) == 1 && st[0].Status == "live"
+	})
+	rg.screens.set("%3", "after the relink\n")
+	a.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%3" && sc.Text == "after the relink\n" })
+	for _, sc := range a.got() {
+		if sc.Err != "" {
+			t.Fatalf("the relink asked build-box for another pane: %+v", sc)
+		}
+	}
+	if w := rg.watching(); !slices.Equal(w, []string{"%3"}) {
+		t.Fatalf("after the relink the desk watches %q", w)
+	}
+}
+
+// A watch build-box refuses after a relink, its pane closed while the link
+// was down, ends: its console gets a screen that says why and names
+// build-box, and the desk keeps no watcher of it.
+func TestAWatchRefusedAfterARelinkEnds(t *testing.T) {
+	rg := relayRig(t, flint())
+	a := read(connectAs(t, rg.ctx, rg.desk, proto.ClientConsole))
 	if res := a.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
 		t.Fatalf("a's watch: %+v", res)
 	}
-	if res := b.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%9", Host: "build-box"}); res.Err == "" {
-		t.Fatal("build-box took a watch of a pane with no session")
+	a.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%3" })
+	rg.box.publish(sample.Snapshot{At: time.Now()}, func(state.Doc) {}) // flint's pane closes
+	rg.drop()
+	eventually(t, "build-box live again", func() bool {
+		st := rg.desk.hostsState().Hosts
+		return rg.dials() == 2 && len(st) == 1 && st[0].Status == "live"
+	})
+	sc := a.screenThat(t, func(sc proto.Screen) bool { return sc.Err != "" })
+	if sc.Pane != "%3" || sc.Host != "build-box" || !strings.Contains(sc.Err, "build-box") || !strings.Contains(sc.Err, "%3") {
+		t.Fatalf("the refused watch's screen: %+v", sc)
 	}
-	rg.screens.set("%3", "flint moved\n")
-	a.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%3" && sc.Text == "flint moved\n" })
+	eventually(t, "the watcher gone", func() bool { return len(rg.watching()) == 0 })
+}
+
+// watching is the panes the desk watches on build-box, one per console.
+func (r *relay) watching() []string {
+	l := r.desk.links
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var panes []string
+	for _, w := range l.links["build-box"].watchers {
+		panes = append(panes, w.pane)
+	}
+	slices.Sort(panes)
+	return panes
 }
 
 // After the link drops and comes back, the console still gets the screens
@@ -361,30 +414,7 @@ func TestAWatchSurvivesARelink(t *testing.T) {
 // A console that leaves ends its relayed act's wait: no goroutine waits on
 // a host that never answers.
 func TestALeavingConsoleEndsItsRelayedWait(t *testing.T) {
-	desk := newTest(t, time.Hour)
-	desk.Host = "desk"
-	desk.HostsPath = filepath.Join(t.TempDir(), "hosts")
-	if err := os.WriteFile(desk.HostsPath, []byte("build-box\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	desk.DialHost = func(context.Context, string) (transport.Conn, error) {
-		a, b := net.Pipe()
-		mute := transport.NewConn(b) // says hello, then answers nothing
-		go func() {
-			_ = mute.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: "build-box"})
-			for {
-				if _, err := mute.Recv(); err != nil {
-					return
-				}
-			}
-		}()
-		return transport.NewConn(a), nil
-	}
-	ctx := run(t, desk)
-	eventually(t, "build-box live", func() bool {
-		st := desk.hostsState().Hosts
-		return len(st) == 1 && st[0].Status == "live"
-	})
+	desk, ctx, _ := fakeHostDesk(t, func(transport.Conn, string, proto.Act) {}) // answers nothing
 	c := connectAs(t, ctx, desk, proto.ClientConsole)
 	if err := c.Send(proto.KindAct, "p", proto.Act{RecID: "park:%3", Host: "build-box"}); err != nil {
 		t.Fatal(err)
@@ -397,6 +427,109 @@ func TestALeavingConsoleEndsItsRelayedWait(t *testing.T) {
 	eventually(t, "the act in flight", func() bool { return waits() == 1 })
 	c.Close()
 	eventually(t, "the wait ended with its console", func() bool { return waits() == 0 })
+}
+
+// fakeHostDesk is a desk whose hosts file names build-box, and build-box
+// a fake: it says hello, then passes each act the desk sends it to
+// answer, on its end of the link. acts is every act it got.
+func fakeHostDesk(t *testing.T, answer func(c transport.Conn, id string, a proto.Act)) (desk *Service, ctx context.Context, acts func() []proto.Act) {
+	t.Helper()
+	desk = newTest(t, time.Hour)
+	desk.Host = "desk"
+	desk.HostsPath = filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(desk.HostsPath, []byte("build-box\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var got []proto.Act
+	desk.DialHost = func(context.Context, string) (transport.Conn, error) {
+		a, b := net.Pipe()
+		box := transport.NewConn(b)
+		go func() {
+			_ = box.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: "build-box"})
+			for {
+				env, err := box.Recv()
+				if err != nil {
+					return
+				}
+				var act proto.Act
+				if env.Kind != proto.KindAct || json.Unmarshal(env.Body, &act) != nil {
+					continue
+				}
+				mu.Lock()
+				got = append(got, act)
+				mu.Unlock()
+				answer(box, env.ID, act)
+			}
+		}()
+		return transport.NewConn(a), nil
+	}
+	ctx = run(t, desk)
+	eventually(t, "build-box live", func() bool {
+		st := desk.hostsState().Hosts
+		return len(st) == 1 && st[0].Status == "live"
+	})
+	return desk, ctx, func() []proto.Act {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// takesEvery answers each act it is passed as taken.
+func takesEvery(c transport.Conn, id string, _ proto.Act) {
+	_ = c.Send(proto.KindResult, id, proto.Result{ActID: id})
+}
+
+// build-box may send a watch's first screen before the watch's result,
+// since its stream runs on its own: the console gets that screen all the
+// same.
+func TestAWatchsFirstScreenMayComeBeforeItsResult(t *testing.T) {
+	desk, ctx, _ := fakeHostDesk(t, func(c transport.Conn, id string, a proto.Act) {
+		if a.RecID == proto.WatchPrefix+"%3" {
+			_ = c.Send(proto.KindScreen, "", proto.Screen{Pane: "%3", Text: "first\n", Viewer: a.Viewer})
+		}
+		takesEvery(c, id, a)
+	})
+	r := read(connectAs(t, ctx, desk, proto.ClientConsole))
+	if res := r.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("relayed watch: %+v", res)
+	}
+	r.screenThat(t, func(sc proto.Screen) bool { return sc.Pane == "%3" && sc.Text == "first\n" && sc.Host == "build-box" })
+}
+
+// A console that leaves ends its watch on build-box too: the desk tells
+// build-box to stop the stream of that console's viewer.
+func TestALeavingConsoleEndsItsWatchOnTheHost(t *testing.T) {
+	desk, ctx, acts := fakeHostDesk(t, takesEvery)
+	c := connectAs(t, ctx, desk, proto.ClientConsole)
+	r := read(c)
+	if res := r.actWith(t, "w", proto.Act{RecID: proto.WatchPrefix + "%3", Host: "build-box"}); res.Err != "" {
+		t.Fatalf("relayed watch: %+v", res)
+	}
+	viewer := acts()[0].Viewer
+	if viewer == "" {
+		t.Fatalf("the watch names no viewer: %+v", acts())
+	}
+	c.Close()
+	eventually(t, "build-box told to stop the stream", func() bool {
+		return slices.Contains(acts(), proto.Act{RecID: proto.WatchPrefix, Viewer: viewer})
+	})
+}
+
+// A watch whose result comes back as its console leaves is kept by no
+// one: the console's connection ended before the desk keeps it.
+func TestAWatchTakenAfterItsConsoleLeftIsKeptByNoOne(t *testing.T) {
+	l := &HostLinks{}
+	k := &hostLink{watchers: map[string]*watcher{}, asked: map[string]*watcher{}}
+	w := &watcher{pane: "%3"}
+	k.asked["v1"] = w
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	l.watched(ctx, k, "v1", w, true)
+	if len(k.watchers) != 0 || len(k.asked) != 0 {
+		t.Fatalf("watchers %+v, asked %+v after the console left", k.watchers, k.asked)
+	}
 }
 
 func TestARelayedCopyGoesToTheWatchingConsole(t *testing.T) {

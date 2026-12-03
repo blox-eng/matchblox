@@ -192,7 +192,7 @@ func (s Shell) keep(peerHosts []string) (Shell, tea.Cmd) {
 	for _, h := range added {
 		m.editLogin(h, func(l *hostLogin) { l.tailscale = s.tailscale[h] }) // until its check says
 	}
-	m.hiddenHosts = s.hiddenNames(s.curHost)
+	m.hiddenHosts, m.homeHiddenByOpen = s.hiddenNames(s.curHost), false
 	s.cur, s.layer = m, layerConsole
 	return s, cmd
 }
@@ -221,6 +221,7 @@ func (s Shell) open(host string, first bool) (Shell, tea.Cmd) {
 	s.cur.hiddenHosts = s.hiddenNames(host)
 	if here := hostName(""); host != "" && !slices.Contains(s.cur.hiddenHosts, here) {
 		s.cur.hiddenHosts = append([]string{here}, s.cur.hiddenHosts...)
+		s.cur.homeHiddenByOpen = true
 	}
 	return s, cmd
 }

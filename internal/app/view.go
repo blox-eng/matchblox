@@ -392,7 +392,7 @@ func (m Model) headerOf(w int) (string, span, span, headNamed) {
 		// One host: what shows is the last state it sent.
 		lost = st.faint.Render(" · ") + st.warn.Render("stale")
 	}
-	if n := len(m.hiddenHosts); n > 0 {
+	if n := m.hiddenByThePerson(); n > 0 {
 		// All hosts leaves a hidden host out, so no count of its waits (R6).
 		lost += st.faint.Render(" · ") + st.muted.Render(fmt.Sprintf("%d hidden", n))
 	}
