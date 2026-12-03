@@ -397,6 +397,10 @@ final class SessionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(shown.minY, bar - 1, "hello's row \(shown) is under the top bar, which ends at \(bar)")
         XCTAssertLessThanOrEqual(shown.maxY, keyboard.frame.minY,
                                  "hello's row \(shown) is under the keyboard, which starts at \(keyboard.frame.minY)")
+        // One band only: the belt stands on the keyboard, with no key bar of SwiftTerm's between.
+        let belt = app.buttons["Hide keyboard"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(belt.maxY, keyboard.frame.minY - 12,
+                                    "a band stands between the belt \(belt) and the keyboard at \(keyboard.frame.minY)")
     }
 
     // MARK: Helpers

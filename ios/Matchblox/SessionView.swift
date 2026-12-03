@@ -318,6 +318,9 @@ private final class SessionPaneView: UIView {
         terminal.nativeForegroundColor = UIColor(Theme.fg)
         terminal.caretColor = UIColor(Theme.accent)
         terminal.keyboardAppearance = .dark
+        // SwiftTerm puts its own key bar (esc, ctrl, tab, arrows) on the keyboard; the belt is
+        // this screen's one band.
+        terminal.inputAccessoryView = nil
         terminal.autocorrectionType = .no
         terminal.spellCheckingType = .no
         terminal.smartQuotesType = .no
