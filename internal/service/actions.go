@@ -245,14 +245,14 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 }
 
 // yours are the acts only the person at a console sends: the launch
-// sheet's and the stoker tab's verbs, z, the doors and the update of a
-// host. The stoker's own plan and steps come from its CLI.
+// sheet's and the stoker tab's verbs, z, the doors, the update of a host
+// and a redial of one. The stoker's own plan and steps come from its CLI.
 func yours(recID string) bool {
 	if verb, ok := strings.CutPrefix(recID, "stoker:"); ok {
 		// matchblox stoker quit, new and order are the builder's in a shell too.
 		return verb != "plan" && verb != "step" && verb != "when" && verb != "quit" && verb != "new" && verb != "order-chain"
 	}
-	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, "snooze:") || personsOwn(recID)
+	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
 }
 
 // personsOwn are the acts that change the person's own files or binary: a
@@ -286,6 +286,9 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 		return s.cloneStart(ctx, a.Text)
 	case "clone:stop":
 		return s.cloneStop(a.Text)
+	}
+	if host, ok := strings.CutPrefix(a.RecID, redialPrefix); ok {
+		return s.redial(host)
 	}
 	if verb, ok := strings.CutPrefix(a.RecID, "stoker:"); ok {
 		switch verb {

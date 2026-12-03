@@ -1022,6 +1022,11 @@ func newService(cfg config.Config, root string) *service.Service {
 	}
 	s.GitRemote = cfg.Git.Remote
 	wirePush(s, cfg.Push, home(), filepath.Dir(s.StatePath), defaultHostKey)
+	key := remote.KeyPath(home())
+	s.HostsPath = hosts.Path()
+	s.DialHost = func(ctx context.Context, host string) (transport.Conn, error) {
+		return remote.Connect(ctx, remote.Target{Host: host, Key: key})
+	}
 	return s
 }
 

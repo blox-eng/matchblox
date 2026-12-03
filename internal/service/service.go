@@ -267,6 +267,16 @@ type Service struct {
 	// UpdatePath keeps the latest release found and when it was first seen.
 	// Empty: kept in memory only.
 	UpdatePath string
+	// HostsPath is the hosts file: Run links each machine in it through
+	// DialHost. Either empty: no links.
+	HostsPath string
+	DialHost  func(ctx context.Context, host string) (transport.Conn, error)
+	// HostKeyFiles are this machine's SSH host public keys: the hello
+	// names their fingerprints, and Host8 is the ed25519 key's. Nil:
+	// /etc/ssh/ssh_host_*_key.pub.
+	HostKeyFiles func() []string
+	// links are the HostLinks Run started, under mu. Nil: none.
+	links *HostLinks
 
 	// alone is when the last console closed; zero while one is open. A new
 	// service starts alone.
@@ -712,6 +722,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.workLoop(ctx)
 	go s.reviewsLoop(ctx)
 	go s.expireLoop(ctx)
+	s.startLinks(ctx)
 	s.loadHistory()
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
@@ -1246,9 +1257,10 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	stop := context.AfterFunc(ctx, func() { _ = closeConn() })
 	defer stop()
 
+	keys, host8 := s.hostKeys()
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true, Panes: true,
+		Phone: true, Panes: true, HostKeys: keys, Host8: host8,
 	}); err != nil {
 		return err
 	}

@@ -1,0 +1,351 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/hosts"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/push"
+	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/setup"
+	"github.com/blox-eng/matchblox/internal/transport"
+)
+
+// Statuses of a HostLink.
+const (
+	linkLive     = "live"
+	linkReaching = "reaching"
+	linkBlocked  = "blocked"
+)
+
+// hostsEvery is how often HostLinks reads the hosts again.
+const hostsEvery = 2 * time.Second
+
+// HostLinks are the desk service's links to the machines of its hosts
+// file: one goroutine per host dials it, says hello as a console, keeps
+// its last state, and dials again after a loss, unless trying again
+// cannot help.
+type HostLinks struct {
+	// Self is this machine's name, in the fix a why names.
+	Self string
+	// Dial reaches host's service.
+	Dial func(ctx context.Context, host string) (transport.Conn, error)
+	// Hosts are the machines to link, in their order.
+	Hosts func() []string
+	// Every is how often Hosts is read again. Zero: hostsEvery.
+	Every time.Duration
+	// after waits a backoff. Nil: time.After.
+	after func(time.Duration) <-chan time.Time
+
+	mu    sync.Mutex
+	order []string
+	links map[string]*hostLink
+}
+
+type hostLink struct {
+	link   proto.HostLink
+	stop   context.CancelFunc
+	redial chan struct{}
+}
+
+// Run links each host until ctx ends.
+func (l *HostLinks) Run(ctx context.Context) {
+	every := l.Every
+	if every <= 0 {
+		every = hostsEvery
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for {
+		l.follow(ctx, &wg, l.Hosts())
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// follow makes hosts the linked ones, in their order: a kept host keeps
+// its link, a dropped one is closed, a new one is dialed.
+func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []string) {
+	var order []string
+	for _, h := range hosts {
+		// hosts.Read drops a name ssh would read as an option; any other
+		// Hosts is checked here, before it reaches Dial.
+		if remote.ValidHost(h) && !slices.Contains(order, h) {
+			order = append(order, h)
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.links == nil {
+		l.links = map[string]*hostLink{}
+	}
+	for h, k := range l.links {
+		if !slices.Contains(order, h) {
+			k.stop()
+			delete(l.links, h)
+		}
+	}
+	for _, h := range order {
+		if _, ok := l.links[h]; ok {
+			continue
+		}
+		hctx, stop := context.WithCancel(ctx)
+		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1)}
+		l.links[h] = k
+		wg.Add(1)
+		go func() { defer wg.Done(); l.keep(hctx, k) }()
+	}
+	l.order = order
+}
+
+// State is each host's link, in the hosts' order.
+func (l *HostLinks) State() proto.HostsState {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st := proto.HostsState{Hosts: []proto.HostLink{}}
+	for _, h := range l.order {
+		if k, ok := l.links[h]; ok {
+			st.Hosts = append(st.Hosts, k.link)
+		}
+	}
+	return st
+}
+
+// Redial dials host again now: after a connect fixed what blocked it, or
+// in place of the rest of a backoff. False: no such host.
+func (l *HostLinks) Redial(host string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	k, ok := l.links[host]
+	if ok {
+		select {
+		case k.redial <- struct{}{}:
+		default:
+		}
+	}
+	return ok
+}
+
+func (l *HostLinks) update(k *hostLink, f func(*proto.HostLink)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	f(&k.link)
+}
+
+// keep dials k's host until ctx ends.
+func (l *HostLinks) keep(ctx context.Context, k *hostLink) {
+	host := k.link.Name
+	var backoff time.Duration
+	for {
+		select {
+		case <-k.redial: // a redial asked for before this dial is this dial
+		default:
+		}
+		err := l.serve(ctx, k)
+		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, errWasLive) {
+			backoff = 0
+		}
+		if blocking(err) {
+			l.update(k, func(h *proto.HostLink) {
+				h.Status, h.Why, h.Lost, h.Redialing, h.Backoff = linkBlocked, blockedWhy(err, host, l.Self), true, false, 0
+			})
+			select {
+			case <-ctx.Done():
+				return
+			case <-k.redial:
+			}
+			backoff = 0
+			l.update(k, func(h *proto.HostLink) { h.Status, h.Why = linkReaching, "" })
+			continue
+		}
+		backoff = redialAfter(backoff)
+		l.update(k, func(h *proto.HostLink) {
+			h.Status, h.Why, h.Lost, h.Redialing, h.Backoff = linkReaching, reachWhy(err), true, true, backoff
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-k.redial:
+		case <-l.wait(backoff):
+		}
+	}
+}
+
+func (l *HostLinks) wait(d time.Duration) <-chan time.Time {
+	if l.after != nil {
+		return l.after(d)
+	}
+	return time.After(d)
+}
+
+// errWasLive wraps the loss of a link that was live: its backoff starts
+// again.
+var errWasLive = errors.New("the link was live")
+
+// serve dials k's host and reads it until the link ends.
+func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
+	c, err := l.Dial(ctx, k.link.Name)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	live := false
+	lost := func(err error) error {
+		if live {
+			return errors.Join(errWasLive, err)
+		}
+		return err
+	}
+	for {
+		env, err := c.Recv()
+		if err != nil {
+			return lost(err)
+		}
+		switch env.Kind {
+		case proto.KindHello:
+			var h proto.Hello
+			if json.Unmarshal(env.Body, &h) != nil {
+				continue
+			}
+			if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}, Relay: true}); err != nil {
+				return lost(err)
+			}
+			live = true
+			l.update(k, func(link *proto.HostLink) {
+				link.Status, link.Why, link.Hello, link.Lost, link.Redialing, link.Backoff = linkLive, "", &h, false, false, 0
+			})
+		case proto.KindSnapshot:
+			var st proto.State
+			if json.Unmarshal(env.Body, &st) != nil {
+				continue
+			}
+			l.update(k, func(link *proto.HostLink) { link.State = &st })
+		}
+	}
+}
+
+// blocking: trying again cannot help, connecting the host can.
+func blocking(err error) bool {
+	for _, e := range []error{remote.ErrNotConnected, remote.ErrNotInstalled, remote.ErrHostKeyUnknown, remote.ErrHostKeyChanged} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// redialAfter is the wait after b: 250 ms, doubling to 10 s.
+func redialAfter(b time.Duration) time.Duration {
+	return min(max(b*2, 250*time.Millisecond), 10*time.Second)
+}
+
+// blockedWhy is what blocks host, and its fix on self. It never quotes
+// err: what ssh says can name the key and its file.
+func blockedWhy(err error, host, self string) string {
+	connect := "run matchblox connect " + host + " on " + self
+	switch {
+	case errors.Is(err, remote.ErrHostKeyChanged):
+		return "host key changed: check it on " + self
+	case errors.Is(err, remote.ErrHostKeyUnknown):
+		return "new machine: " + connect
+	case errors.Is(err, remote.ErrNotInstalled):
+		return "matchblox is not installed: " + connect
+	}
+	return "not connected: " + connect
+}
+
+// reachWhy names why a dial failed in ssh's known words, or not at all:
+// the rest of what ssh says can name the key and its file.
+func reachWhy(err error) string {
+	msg := err.Error()
+	for _, w := range []struct{ said, why string }{
+		{"Connection refused", "ssh is refused there"},
+		{"timed out", "it does not answer"},
+		{"Could not resolve hostname", "no such host name"},
+		{"No route to host", "no route to it"},
+		{"Network is unreachable", "no network"},
+	} {
+		if strings.Contains(msg, w.said) {
+			return w.why
+		}
+	}
+	return "the link ended"
+}
+
+// redialPrefix is the act that dials a host of the links again: the
+// console sends it after a connect.
+const redialPrefix = "redial:"
+
+// startLinks starts the links of the hosts file, when the service has one.
+func (s *Service) startLinks(ctx context.Context) {
+	if s.HostsPath == "" || s.DialHost == nil {
+		return
+	}
+	path := s.HostsPath
+	l := &HostLinks{Self: s.hostName(), Dial: s.DialHost, Hosts: func() []string { return hosts.Read(path) }}
+	s.mu.Lock()
+	s.links = l
+	s.mu.Unlock()
+	go l.Run(ctx)
+}
+
+// hostsState is the links' state: none without links.
+func (s *Service) hostsState() proto.HostsState {
+	s.mu.Lock()
+	l := s.links
+	s.mu.Unlock()
+	if l == nil {
+		return proto.HostsState{Hosts: []proto.HostLink{}}
+	}
+	return l.State()
+}
+
+func (s *Service) redial(host string) proto.Result {
+	s.mu.Lock()
+	l := s.links
+	s.mu.Unlock()
+	if l == nil || !l.Redial(host) {
+		return refuseText(host + " is not in the hosts file")
+	}
+	return proto.Result{}
+}
+
+// hostKeys are the fingerprints of this machine's SSH host keys, and the
+// Host8 of the ed25519 one, the tag its pushes carry. A file that does not
+// read is skipped.
+func (s *Service) hostKeys() (fps []string, host8 string) {
+	var files []string
+	if s.HostKeyFiles != nil {
+		files = s.HostKeyFiles()
+	} else {
+		files, _ = filepath.Glob(filepath.Join(filepath.Dir(setup.DefaultHostKey), "ssh_host_*_key.pub"))
+	}
+	for _, f := range files {
+		fp, err := setup.HostKeyFingerprint(f)
+		if err != nil {
+			continue
+		}
+		fps = append(fps, fp)
+		if filepath.Base(f) == filepath.Base(setup.DefaultHostKey) {
+			host8 = push.Host8(fp)
+		}
+	}
+	return fps, host8
+}
