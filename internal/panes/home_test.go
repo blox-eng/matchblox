@@ -37,6 +37,33 @@ func TestHomeArgvInsideTmuxRunsInPlace(t *testing.T) {
 	}
 }
 
+// TestHomeSwitchArgv: `matchblox` typed in a tmux pane outside its home
+// session moves that pane's terminal to the home session, so the desk opens
+// there. Before, it ran in place: a drawn chat with a second input line
+// under the agent's own. Only the terminal that shows the pane moves; with
+// no terminal (an agent's pane in a detached session) it still runs in
+// place.
+func TestHomeSwitchArgv(t *testing.T) {
+	self := []string{"/usr/local/bin/matchblox", "--no-motion"}
+	got := HomeSwitchArgv("matchblox-2", self, false, "/dev/pts/7")
+	want := []string{"tmux", "-u", "new-session", "-d", "-s", "matchblox-2", "-e", "MATCHBLOX_HOME=1",
+		"/usr/local/bin/matchblox", "--no-motion", ";", "switch-client", "-c", "/dev/pts/7", "-t", "matchblox-2"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("a new home: got %q, want %q", got, want)
+	}
+	got = HomeSwitchArgv("matchblox", self, true, "/dev/pts/7")
+	want = []string{"tmux", "-u", "switch-client", "-c", "/dev/pts/7", "-t", "matchblox"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("a home that runs: got %q, want %q", got, want)
+	}
+	if got := HomeSwitchArgv("matchblox", self, false, ""); got != nil {
+		t.Fatalf("no terminal shows the pane: the console runs in place, got %q", got)
+	}
+	if got := HomeSwitchArgv("matchblox", nil, false, "/dev/pts/7"); got != nil {
+		t.Fatalf("no binary to run: got %q", got)
+	}
+}
+
 // TestHomeSessionName: a terminal joins the first console while no other
 // terminal shows it; else it opens the first console name that no session
 // has. The phone is one more terminal (#486).

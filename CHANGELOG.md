@@ -6,6 +6,14 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **`matchblox` in tmux opens the desk.** Typed in a tmux session of your
+  own, the console ran there with a drawn chat and a second input line
+  under the agent's own. Now it moves that terminal to its home session,
+  where the agent's pane is beside the list, `ctrl+q` flips the keys and
+  `s` switches hosts.
+
 ## [0.74.1] - 2026-12-02
 
 ### Fixed
