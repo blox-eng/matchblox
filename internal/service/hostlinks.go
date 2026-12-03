@@ -47,12 +47,21 @@ type HostLinks struct {
 	mu    sync.Mutex
 	order []string
 	links map[string]*hostLink
+	// seq numbers the acts relayed, on every link.
+	seq uint64
 }
 
 type hostLink struct {
 	link   proto.HostLink
 	stop   context.CancelFunc
 	redial chan struct{}
+	// conn is the live link, nil when it is not; waits are the relayed
+	// acts it owes a result, by the id it was sent with.
+	conn  transport.Conn
+	waits map[string]chan proto.Result
+	// watcher is the console the host's screens and copies go to: the
+	// last one that relayed a watch:.
+	watcher transport.Conn
 }
 
 // Run links each host until ctx ends.
@@ -227,6 +236,10 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}, Relay: true}); err != nil {
 				return lost(err)
 			}
+			if !live {
+				l.linked(k, c)
+				defer l.unlinked(k)
+			}
 			live = true
 			l.update(k, func(link *proto.HostLink) {
 				link.Status, link.Why, link.Hello, link.Lost, link.Redialing, link.Backoff = linkLive, "", &h, false, false, 0
@@ -237,6 +250,10 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 				continue
 			}
 			l.update(k, func(link *proto.HostLink) { link.State = &st })
+		case proto.KindResult:
+			l.answered(k, env.ID, env.Body)
+		case proto.KindScreen, proto.KindCopy:
+			l.shown(k, env)
 		}
 	}
 }

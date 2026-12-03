@@ -1330,6 +1330,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	s.join(cl)
 	defer s.leave(cl)
 	defer s.parkStreams(cl)
+	defer s.forgetWatcher(cl)
 
 	done := make(chan struct{})
 	defer close(done)
@@ -1385,6 +1386,15 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		if pid > 0 {
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown = true
+		}
+		if a.Host != "" {
+			go func(id string) {
+				a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
+				res := s.relay(actCtx, cl, a)
+				res.ActID = id
+				_ = c.Send(proto.KindResult, id, res)
+			}(env.ID)
+			continue
 		}
 		if phone {
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
