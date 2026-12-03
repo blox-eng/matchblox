@@ -358,6 +358,10 @@ private final class SessionPaneView: UIView {
         stream.attach(terminal)
         #if DEBUG
         terminal.accessibilityIdentifier = "session-terminal"
+        // A blinking caret is an endless animation: each XCUITest event waited 60 s for idle.
+        if ProcessInfo.processInfo.arguments.contains("-uiTestTerminalText") {
+            terminal.getTerminal().setCursorStyle(.steadyBlock)
+        }
         terminal.onSelectedLink = { [weak terminal] _ in
             if terminal?.selection.active == true { UITestLog.shared.add("selected") }
         }
