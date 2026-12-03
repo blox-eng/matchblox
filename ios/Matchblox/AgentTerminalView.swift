@@ -317,13 +317,37 @@ class AgentTerminalView: TerminalView {
 
     /// The match head on the belt rolled `lines` lines (positive: older). Returns where they went.
     func head(lines: Int) -> HeadRoute {
-        let route = HeadRoute.route(readsMouse: false, inTmuxPane: false, canScroll: canScroll,
+        let route = HeadRoute.route(readsMouse: headWheels, inTmuxPane: false, canScroll: canScroll,
                                     position: scrollPosition, scrollBackSteps: 0, older: lines > 0)
-        if route == .scrollback {
+        switch route {
+        case .scrollback:
             if lines > 0 { scrollUp(lines: lines) } else { scrollDown(lines: -lines) }
             scrollChanged()
+        case .wheel:
+            wheel(lines: lines)
+        default:
+            break
         }
         return route
+    }
+
+    /// The agent reads the mouse, as a full-screen agent such as Claude Code does: it has no
+    /// scrollback here, so the match head scrolls it with wheel events. The console's own head
+    /// sends its wheel first.
+    var headWheels: Bool { getTerminal().mouseMode != .off }
+
+    /// A wheel step for each line, at the middle of the screen, encoded for the agent's mouse
+    /// protocol; up for older lines.
+    private func wheel(lines: Int) {
+        let point = CGPoint(x: bounds.midX, y: contentOffset.y + bounds.height / 2)
+        let events = WheelBurst.steps(lines: lines, linesPerStep: 1)
+        guard events != 0, let spot = cell(at: point) else { return }
+        let terminal = getTerminal()
+        let step: WheelScroll.Step = events > 0 ? .up : .down
+        let flags = terminal.encodeButton(button: step.button, release: false, shift: false, meta: false, control: false)
+        for _ in 0..<abs(events) {
+            terminal.sendEvent(buttonFlags: flags, x: spot.col, y: spot.row, pixelX: Int(point.x), pixelY: Int(bounds.height / 2))
+        }
     }
 
     /// VoiceOver pages with the match head: a screen of lines at once.

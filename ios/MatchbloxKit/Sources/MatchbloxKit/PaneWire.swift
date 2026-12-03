@@ -68,6 +68,12 @@ public struct PaneSnapshot: Codable, Equatable, Sendable {
     public var keypad: Bool
     public var scrollUpper: Int
     public var scrollLower: Int
+    /// The mouse modes the agent turned on (DECSET 1000, 1002, 1003, 1006). An older computer
+    /// sends none: they read as off.
+    public var mouseStandard = false
+    public var mouseButton = false
+    public var mouseAny = false
+    public var mouseSGR = false
     public var text: String
 
     public init(
@@ -96,6 +102,30 @@ public struct PaneSnapshot: Codable, Equatable, Sendable {
         case keypadCursor = "keypad_cursor"
         case scrollUpper = "scroll_upper"
         case scrollLower = "scroll_lower"
+        case mouseStandard = "mouse_standard"
+        case mouseButton = "mouse_button"
+        case mouseAny = "mouse_any"
+        case mouseSGR = "mouse_sgr"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try c.decode(UInt64.self, forKey: .seq)
+        cols = try c.decode(Int.self, forKey: .cols)
+        rows = try c.decode(Int.self, forKey: .rows)
+        cursorX = try c.decode(Int.self, forKey: .cursorX)
+        cursorY = try c.decode(Int.self, forKey: .cursorY)
+        alt = try c.decode(Bool.self, forKey: .alt)
+        cursorOn = try c.decode(Bool.self, forKey: .cursorOn)
+        keypadCursor = try c.decode(Bool.self, forKey: .keypadCursor)
+        keypad = try c.decode(Bool.self, forKey: .keypad)
+        scrollUpper = try c.decode(Int.self, forKey: .scrollUpper)
+        scrollLower = try c.decode(Int.self, forKey: .scrollLower)
+        mouseStandard = try c.decodeIfPresent(Bool.self, forKey: .mouseStandard) ?? false
+        mouseButton = try c.decodeIfPresent(Bool.self, forKey: .mouseButton) ?? false
+        mouseAny = try c.decodeIfPresent(Bool.self, forKey: .mouseAny) ?? false
+        mouseSGR = try c.decodeIfPresent(Bool.self, forKey: .mouseSGR) ?? false
+        text = try c.decode(String.self, forKey: .text)
     }
 }
 

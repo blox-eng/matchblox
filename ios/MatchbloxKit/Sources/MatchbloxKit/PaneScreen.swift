@@ -190,6 +190,9 @@ public struct PaneScreen: Equatable, Sendable {
         if s.scrollUpper != 0 || s.scrollLower != s.rows - 1 {
             out += Array("\u{1b}[\(s.scrollUpper + 1);\(s.scrollLower + 1)r".utf8) + cursor
         }
+        for (on, mode) in [(s.mouseStandard, 1000), (s.mouseButton, 1002), (s.mouseAny, 1003), (s.mouseSGR, 1006)] where on {
+            out += Array("\u{1b}[?\(mode)h".utf8)
+        }
         return out
     }
 }

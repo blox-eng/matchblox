@@ -136,6 +136,26 @@ final class PaneScreenTests: XCTestCase {
         XCTAssertTrue(ends(frame(snapshot()), with: "> " + cursor), "default modes and a full-screen region add nothing")
     }
 
+    /// A full-screen agent that reads the mouse (Claude Code) has no scrollback: the snapshot turns
+    /// its mouse modes on, so the match head and a swipe reach it as wheel events.
+    func testSnapshotSetsTheMouseModes() {
+        var snap = snapshot()
+        snap.mouseAny = true
+        snap.mouseSGR = true
+        XCTAssertTrue(ends(frame(snap), with: "\u{1b}[2;3H\u{1b}[?1003h\u{1b}[?1006h"))
+        snap = snapshot()
+        snap.mouseStandard = true
+        snap.mouseButton = true
+        XCTAssertTrue(ends(frame(snap), with: "\u{1b}[2;3H\u{1b}[?1000h\u{1b}[?1002h"))
+    }
+
+    /// An older computer's snapshot has no mouse fields: it reads as no mouse.
+    func testASnapshotWithNoMouseFieldsReadsNoMouse() throws {
+        let json = Data(#"{"seq":1,"cols":40,"rows":10,"cursor_x":0,"cursor_y":0,"alt":true,"cursor_on":true,"keypad_cursor":false,"keypad":false,"scroll_upper":0,"scroll_lower":9,"text":""}"#.utf8)
+        let snap = try JSONDecoder().decode(PaneSnapshot.self, from: json)
+        XCTAssertFalse(snap.mouseStandard || snap.mouseButton || snap.mouseAny || snap.mouseSGR)
+    }
+
     /// In the alternate screen, the history goes to the main screen's scrollback and the screen's
     /// rows to the alternate screen, from its top.
     func testAlternateScreenComesBeforeTheScreenLines() {

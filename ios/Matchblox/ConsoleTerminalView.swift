@@ -341,6 +341,9 @@ final class ConsoleTerminalView: AgentTerminalView {
 
     /// A program that reads the mouse takes the head's lines as wheel steps; else the terminal's
     /// own scrollback moves.
+    /// The console sends its own wheel (below), with its tmux pane's steps counted.
+    override var headWheels: Bool { false }
+
     override func head(lines: Int) -> HeadRoute {
         stopCoast()
         guard readsMouse else { return super.head(lines: lines) }

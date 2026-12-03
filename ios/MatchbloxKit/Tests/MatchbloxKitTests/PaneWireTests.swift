@@ -24,10 +24,12 @@ final class PaneWireTests: XCTestCase {
     }
 
     func testPaneWireMatchesTheGoVector() throws {
-        let screen = PaneSnapshot(
+        var screen = PaneSnapshot(
             seq: 7, cols: 40, rows: 20, cursorX: 2, cursorY: 19, alt: true, cursorOn: true,
             keypadCursor: true, keypad: true, scrollUpper: 3, scrollLower: 9, text: "\u{1b}[1mready\u{1b}[0m\r\n> "
         )
+        screen.mouseAny = true
+        screen.mouseSGR = true
         let want: [Any] = [
             PaneOpen(id: "a1b2c3d4e5f6", cols: 40, rows: 20, resume: PaneResume(stream: "s1", seq: 7)),
             PaneOpened(stream: "s1", resumed: true, snapshot: screen),
