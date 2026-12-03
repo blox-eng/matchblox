@@ -34,9 +34,9 @@ func reviewPhone(t *testing.T, name string) (Registration, []byte) {
 	return p, k.Bytes()
 }
 
-// Hostile: the buzz of a waiting review carries the session's number, the
-// counts and the why labels, sealed; no path, code line, note, head or
-// repository, in clear or sealed.
+// Hostile: the buzz of a waiting review carries the session's number and
+// phone id, the counts and the why labels, sealed; no path, code line,
+// note, head or repository, in clear or sealed.
 func TestReviewBuzzHasNoCode(t *testing.T) {
 	r := &fakeRelay{}
 	p, key := reviewPhone(t, "a")
@@ -66,6 +66,9 @@ func TestReviewBuzzHasNoCode(t *testing.T) {
 	}
 	if body.Buzz.N != n {
 		t.Fatalf("buzz.n %d, want %d", body.Buzz.N, n)
+	}
+	if id := sample.PhoneID(reviewDoc("", "").Sessions[0]); body.Buzz.ID != id {
+		t.Fatalf("buzz.id %q, want the session's phone id %q", body.Buzz.ID, id)
 	}
 }
 
@@ -119,7 +122,7 @@ func TestLiveActivityCountsReviews(t *testing.T) {
 		d.Sessions = append(d.Sessions, sess("burn", true, t0))
 		d.Holds = []holds.Hold{{SessionID: "ux", By: holds.ByYou}}
 		got := Build(d, fp, n, t0)
-		if got.Need != 1 || len(got.Needs) != 1 || got.Needs[0] != (Need{N: n.Session("ux"), Kind: "review"}) {
+		if got.Need != 1 || len(got.Needs) != 1 || got.Needs[0] != (Need{N: n.Session("ux"), Kind: "review", ID: sample.PhoneID(d.Sessions[0])}) {
 			t.Errorf("%s: need %d %+v", st, got.Need, got.Needs)
 		}
 		if got.Top == nil || got.Top.N != n.Session("ux") || got.Top.State != "waits" {

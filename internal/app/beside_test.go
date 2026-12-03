@@ -30,12 +30,17 @@ type besideTmux struct {
 	using  string   // the window's active pane, "" when tmux does not say
 	chain  string   // the window's @matchblox_chain
 	cmd    string   // the agent pane's current command
+	start  string   // a pane's start command
 	agent  string   // what the agent pane shows, for capture-pane
+	slow   []string // commands that tmux does not answer in time
 	calls  [][]string
 }
 
 func (b *besideTmux) run(args ...string) (string, error) {
 	b.calls = append(b.calls, args)
+	if slices.Contains(b.slow, args[0]) {
+		return "", errors.New("signal: killed")
+	}
 	switch args[0] {
 	case "show-option":
 		switch args[len(args)-1] {
@@ -67,6 +72,9 @@ func (b *besideTmux) run(args ...string) (string, error) {
 		}
 		if args[len(args)-1] == "#{pane_current_command}" {
 			return b.cmd + "\n", nil
+		}
+		if args[len(args)-1] == "#{pane_start_command}" {
+			return b.start + "\n", nil
 		}
 		if args[len(args)-1] == "#{window_width} #{window_height}" && b.winH != "" {
 			return b.winW + " " + b.winH + "\n", nil
@@ -371,6 +379,28 @@ func TestEnterShowsTheChosenAgentBeside(t *testing.T) {
 	}
 	if tm.count("split-window -h") != 1 {
 		t.Fatalf("a live agent pane was made again: %q", lines)
+	}
+}
+
+// TestASlowTmuxKeepsTheOneAgentPane: a tmux that does not answer in time
+// does not say the agent pane is gone. A second split leaves the first
+// agent pane beside the list with no console to close it.
+func TestASlowTmuxKeepsTheOneAgentPane(t *testing.T) {
+	for name, slow := range map[string][]string{
+		"display only":         {"display"},
+		"display and the list": {"display", "list-panes"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, tm := shownAt(t, "kindle-web", "160")
+			tm.slow, tm.using = slow, "%9"
+			enter(t, m)
+			if n := tm.count("split-window -h"); n != 1 {
+				t.Fatalf("%d agent splits: %q", n, tm.lines())
+			}
+			if r := respawned(tm); !strings.HasPrefix(r, "respawn-pane -k -t %9 ") {
+				t.Fatalf("respawn %q in %q", r, tm.lines())
+			}
+		})
 	}
 }
 

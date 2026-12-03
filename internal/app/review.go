@@ -68,6 +68,8 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 		return m, m.notice("no session to review · " + m.keys.main.New.Help().Key + " starts one")
 	case m.chain != nil:
 		return m, m.notice("review did not open: a chain view holds the agent pane · close the chain first")
+	case m.closing:
+		return m, m.notice(reviewWaits)
 	case s.Pane == "":
 		return m, m.notice(noPane(s.Name))
 	case m.beside == "" || run == nil:

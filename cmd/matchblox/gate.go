@@ -84,10 +84,10 @@ func gateMain(args []string) error {
 func nextConsole() string { return panes.HomeSession(panes.ParseHomeList(homeListing())) }
 
 // phoneConsole is the console a phone runs in: the one it left, while that
-// waits with no terminal on it, so a return finds its screen; else the next
-// free one.
+// waits with no terminal on it and its console still runs there, so a
+// return finds its screen; else the next free one.
 func phoneConsole(last string, attached map[string]int) string {
-	if n, ok := attached[last]; ok && n == 0 && remote.ConsoleSession(last) {
+	if n, ok := attached[last]; ok && n == 0 && remote.ConsoleSession(last) && consoleRuns(last) {
 		return last
 	}
 	return panes.HomeSession(attached)
@@ -112,7 +112,7 @@ const phoneMode = "phone"
 // one session (`matchblox console --open <n>`, from the island or a buzz)
 // gets the console too; a laptop key never does. A phone's service stream
 // runs with --phone, so the service hears a phone whatever the phone says,
-// and --device names it by the id of its key line.
+// and with --device <id>, so it hears the key line's device, never the hello's.
 func gateDecision(mode, id, orig string) (argv []string, err error) {
 	if mode != "" && mode != phoneMode {
 		return nil, errors.New("this key line has an unknown gate mode; run matchblox connect or matchblox pair again")

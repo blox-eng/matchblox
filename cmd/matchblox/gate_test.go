@@ -135,6 +135,35 @@ func TestGatePhoneServeIsPhone(t *testing.T) {
 	}
 }
 
+// A phone's stream names the device of its key line, and only that one: a
+// line without an id names none.
+func TestGatePhoneServeCarriesItsID(t *testing.T) {
+	got, err := gateDecision(phoneMode, "abcdef012345", remote.ServeCommand)
+	if want := []string{"serve", "--stdio", "--phone", "--device", "abcdef012345"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("gateDecision(phone, abcdef012345, serve) = %q, %v; want %q", got, err, want)
+	}
+	if got, err := gateDecision(phoneMode, "", remote.ServeCommand); err != nil || slices.Contains(got, "--device") {
+		t.Fatalf("gateDecision(phone, \"\", serve) = %q, %v; want no --device", got, err)
+	}
+}
+
+// The device is the key line's, never the request's: a phone that asks for
+// another device's stream is refused.
+func TestGateRefusesADeviceInTheRequest(t *testing.T) {
+	if os.Getenv("MATCHBLOX_GATE_CHILD") == "1" {
+		gateRun = func([]string) error { return errors.New("ran") }
+		_ = gateMain([]string{"phone", "0123456789ab"})
+		os.Exit(0)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestGateRefusesADeviceInTheRequest$")
+	cmd.Env = append(os.Environ(), "MATCHBLOX_GATE_CHILD=1", "SSH_ORIGINAL_COMMAND="+remote.ServeCommand+" --device ffffffffffff")
+	out, err := cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 126 {
+		t.Fatalf("exit = %v, want 126\n%s", err, out)
+	}
+}
+
 func TestGateRefusalNamesTheFixOfItsMode(t *testing.T) {
 	for _, c := range []struct{ mode, orig, want string }{
 		{"", "", "this key starts only the matchblox stream; use your own ssh login for a shell"},
@@ -208,9 +237,10 @@ func TestAPhoneComesBackToItsOwnConsole(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("SSH_TTY", "/dev/ttys004")
 	t.Setenv("SSH_ORIGINAL_COMMAND", remote.ConsoleCommand)
-	oldArgs, oldRun, oldList := os.Args, gateRun, homeListing
-	t.Cleanup(func() { os.Args, gateRun, homeListing = oldArgs, oldRun, oldList })
+	oldArgs, oldRun, oldList, oldRuns := os.Args, gateRun, homeListing, consoleRuns
+	t.Cleanup(func() { os.Args, gateRun, homeListing, consoleRuns = oldArgs, oldRun, oldList, oldRuns })
 	gateRun = func([]string) error { return nil }
+	consoleRuns = func(string) bool { return true }
 	open := func(listing, id string) string {
 		t.Helper()
 		t.Setenv(panes.ConsoleEnv, "")
@@ -234,6 +264,12 @@ func TestAPhoneComesBackToItsOwnConsole(t *testing.T) {
 	}
 	if got := open("matchblox\t1\t\nmatchblox-2\t1\t\nmatchblox-3\t0\t\n", "0123456789ab"); got != "matchblox-4" {
 		t.Errorf("with its console shown elsewhere the phone got %q, want matchblox-4", got)
+	}
+	// A console that no longer runs there is not the phone's to come back
+	// to: it held a bare shell, and no console moved the phone (2026-12-02).
+	consoleRuns = func(name string) bool { return name != "matchblox-4" }
+	if got := open("matchblox\t1\t\nmatchblox-4\t0\t\n", "0123456789ab"); got != "matchblox-2" {
+		t.Errorf("with no console left in its matchblox-4 the phone got %q, want a fresh matchblox-2", got)
 	}
 }
 

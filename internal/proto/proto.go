@@ -91,6 +91,9 @@ type Hello struct {
 	// Phone, in the service's hello: it serves a phone PhoneState and
 	// pick: acts only. False: an older service, which sends State.
 	Phone bool `json:"phone,omitempty"`
+	// Panes, in the service's hello: it streams an agent's pane to a
+	// phone. False: an older service; Pocket says to update matchblox.
+	Panes bool `json:"panes,omitempty"`
 	// Reads names what a client can show beyond the base state: ReadReview
 	// for a console or a phone that draws the review card in NEEDS YOU.
 	// A client that does not name it gets no review in its snapshots.

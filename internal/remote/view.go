@@ -29,7 +29,11 @@ func ViewNameAllowed(name string) bool {
 
 // viewEnd is the end of a view's script: it says $m and the way back, and
 // waits for a key, so the pane stays until the console respawns it.
-const viewEnd = `stty sane 2>/dev/null; printf '\n%s ctrl+q: back to the list\n' "$m"; until read _; do sleep 0.2; done`
+const viewEnd = `stty sane 2>/dev/null; printf '\n%s ` + ViewMark + `\n' "$m"; until read _; do sleep 0.2; done`
+
+// ViewMark is in every view's script, so tmux's #{pane_start_command} names
+// a view, live or ended. tmux shows it as written.
+const ViewMark = "ctrl+q: back to the list"
 
 // tmuxArgs writes a lone ";" of argv as "\;": tmux would read it as the end
 // of its own command, and hands "\;" to the pane as ";".

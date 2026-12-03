@@ -244,3 +244,57 @@ func frameStub(t *testing.T) string {
 	}
 	return path
 }
+
+// TestDeskOfSkipsAControlClient: a pane stream's control client on the
+// console's pane is no desk: an unmarked key never came from it.
+func TestDeskOfSkipsAControlClient(t *testing.T) {
+	server := tmuxtest.Server(t)
+	out, err := exec.Command("tmux", "-L", server, "-f", os.DevNull, "new-session", "-d", "-P", "-F", "#{pane_id}", "cat").Output() //nolint:gosec // test argv
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(string(out))
+	tmuxtest.Control(t, server, pane, "-f", "ignore-size")
+	t.Setenv("TMUX", sample.SocketPath(server)+",1,0")
+	list, err := tmuxClientList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desk := deskOf(clientsOf(list, pane), nil); desk != "" {
+		t.Fatalf("deskOf = %q from %q, want none: only a control client is on the console", desk, list)
+	}
+}
+
+// TestAPersonsControlModeTerminalCounts: tmux -CC on a terminal's tty
+// (iTerm2's integration) on the console's pane is the desk; a piped
+// control client beside it is not.
+func TestAPersonsControlModeTerminalCounts(t *testing.T) {
+	server := tmuxtest.Server(t)
+	out, err := exec.Command("tmux", "-L", server, "-f", os.DevNull, "new-session", "-d", "-P", "-F", "#{pane_id}", "cat").Output() //nolint:gosec // test argv
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := strings.TrimSpace(string(out))
+	tmuxtest.Control(t, server, pane, "-f", "ignore-size")
+	tty := tmuxtest.ControlTerminal(t, server, pane)
+	t.Setenv("TMUX", sample.SocketPath(server)+",1,0")
+	list, err := tmuxClientList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desk := deskOf(clientsOf(list, pane), nil); desk != tty {
+		t.Fatalf("deskOf = %q from %q, want the control-mode terminal %s", desk, list, tty)
+	}
+}
+
+// TestDeskFrameLightsNoWholePane: with four panes tmux paints the whole
+// outline of the pane that has the keys. The desk keeps the border plain;
+// the list's own edge says where the keys are (TestDeskEdgeLightsItsHalf).
+func TestDeskFrameLightsNoWholePane(t *testing.T) {
+	e := newDeskEnv(t, "160", "40")
+	e.tmux("set-option", "-g", "pane-border-style", "fg=#444444")
+	e.start(t)
+	if got := e.tmux("show-options", "-wv", "-t", e.console, "pane-active-border-style"); got != "fg=#444444" {
+		t.Fatalf("pane-active-border-style = %q, want the plain border fg=#444444", got)
+	}
+}

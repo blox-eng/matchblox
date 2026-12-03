@@ -278,10 +278,11 @@ func buzzFirst(a, b queue.Item) bool {
 
 // buzzBody is the APNs alert of a buzz. The alert names nothing; the Notification
 // Service Extension (mutable-content) opens buzz.sealed with the notify key and
-// shows the line. buzz.host and buzz.n are in clear so a tap opens the session.
+// shows the line. buzz.host, buzz.n and buzz.id are in clear so a tap opens the
+// session even when the extension cannot open the sealed part.
 //
 //	{"aps":{"alert":{"body":"matchblox"},"sound":"pinch-ember.wav","mutable-content":1},
-//	 "buzz":{"host":"f10f7812","n":3,"sealed":"<base64 enc‖ciphertext>"}}
+//	 "buzz":{"host":"f10f7812","n":3,"id":"<phone id>","sealed":"<base64 enc‖ciphertext>"}}
 type buzzBody struct {
 	APS struct {
 		Alert struct {
@@ -344,12 +345,13 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 				answer = &a
 			}
 		}
-		s.sendBuzz(r, num, sealedLine(line, answer))
+		s.sendBuzz(r, num, sample.PhoneID(x), sealedLine(line, answer))
 	}
 }
 
-// sendBuzz seals plain to r's notify key and sends it as session num's buzz.
-func (s *Sender) sendBuzz(r Registration, num int, plain []byte) {
+// sendBuzz seals plain to r's notify key and sends it as the buzz of
+// session num, whose phone id is id.
+func (s *Sender) sendBuzz(r Registration, num int, id string, plain []byte) {
 	sealed, err := Seal(r.NotifyKey, plain)
 	if err != nil {
 		s.fail("notify key")
@@ -357,7 +359,7 @@ func (s *Sender) sendBuzz(r Registration, num int, plain []byte) {
 	}
 	var b buzzBody
 	b.APS.Alert.Body, b.APS.Sound, b.APS.Mutable = "matchblox", BuzzSound, 1
-	b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, Sealed: sealed}
+	b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, ID: id, Sealed: sealed}
 	pl, _ := json.Marshal(b)
 	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
 }
@@ -427,8 +429,9 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 			b.Why = append(b.Why, w.Label)
 		}
 		plain, _ := json.Marshal(b) // strings and numbers only: it cannot fail
+		pid := sample.PhoneID(sessionOf(doc, id))
 		for _, reg := range phones {
-			s.sendBuzz(reg, num, plain)
+			s.sendBuzz(reg, num, pid, plain)
 		}
 	}
 }

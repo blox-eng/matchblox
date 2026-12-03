@@ -160,3 +160,32 @@ func TestCaptureBackOnTmux(t *testing.T) {
 		t.Fatalf("live starts at %d, 10 back starts at %q:\n%s", at, first(back), back)
 	}
 }
+
+// TestClientActivitySkipsAControlClient: a pane stream's control client is
+// no key of the builder.
+func TestClientActivitySkipsAControlClient(t *testing.T) {
+	server := tmuxtest.Server(t)
+	if out, err := exec.Command("tmux", "-L", server, "-f", os.DevNull, "new-session", "-d", "-s", "work", "cat").CombinedOutput(); err != nil { //nolint:gosec // test argv
+		t.Fatalf("new-session: %v\n%s", err, out)
+	}
+	tmuxtest.Control(t, server, "work", "-f", "ignore-size")
+	t.Setenv("TMUX", sample.SocketPath(server)+",1,0")
+	if got := sample.ClientActivity(); !got.IsZero() {
+		t.Fatalf("ClientActivity = %v, want zero: only a control client is attached", got)
+	}
+}
+
+// TestAPersonsControlModeTerminalCounts: tmux -CC on a terminal's tty
+// (iTerm2's integration) is the builder's.
+func TestAPersonsControlModeTerminalCounts(t *testing.T) {
+	server := tmuxtest.Server(t)
+	if out, err := exec.Command("tmux", "-L", server, "-f", os.DevNull, "new-session", "-d", "-s", "work", "cat").CombinedOutput(); err != nil { //nolint:gosec // test argv
+		t.Fatalf("new-session: %v\n%s", err, out)
+	}
+	tmuxtest.Control(t, server, "work", "-f", "ignore-size")
+	tmuxtest.ControlTerminal(t, server, "work")
+	t.Setenv("TMUX", sample.SocketPath(server)+",1,0")
+	if got := sample.ClientActivity(); got.IsZero() {
+		t.Fatal("ClientActivity is zero: a person's control-mode terminal is attached")
+	}
+}

@@ -1144,3 +1144,38 @@ func TestBrokenHoldsAndRecoveryStayAndSayWhy(t *testing.T) {
 		t.Fatalf("files moved aside: %v", bad)
 	}
 }
+
+// A laptop key's stream is not a phone's, whatever its hello says: a hello
+// that claims a paired phone opens no pane.
+func TestALaptopStreamClaimingAPhoneOpensNoPane(t *testing.T) {
+	path := isolate(t)
+	serveInProcess(t, path)
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	go serveStdio(path, inR, outW, false, "") //nolint:errcheck // ends with the test
+	c := transport.Stdio(outR, inW)
+	defer c.Close()
+	if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientPhone, Device: "0123456789ab"}); err != nil {
+		t.Fatal(err)
+	}
+	if env, err := c.Recv(); err != nil || env.Kind != proto.KindHello {
+		t.Fatalf("hello: %+v, %v", env, err)
+	}
+	if err := c.Send(proto.KindOpen, "o1", proto.PaneOpen{ID: "abcdef012345", Cols: 40, Rows: 20}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		env, err := c.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if env.Kind != proto.KindOpened {
+			continue
+		}
+		var o proto.PaneOpened
+		if err := json.Unmarshal(env.Body, &o); err != nil || env.ID != "o1" || o.Code != proto.CodeRefused || o.Stream != "" {
+			t.Fatalf("open from a laptop key = %s %+v, %v; want refused", env.ID, o, err)
+		}
+		return
+	}
+}
