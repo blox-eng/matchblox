@@ -331,6 +331,8 @@ Surface: authentication
 
 - 2026-12-03, Task 14: "back from files → NEEDS YOU" becomes "back from files → home (`onClose`)". Home is being replaced by one list, so the review is one view, `ReviewEntry(review:host:onClose:)`, that home calls from its review row and that hands back with `onClose`; a chat key hands back the session's id. The REVIEW belt is offered in the drawer only while a review shows (`BeltLayout.picked` elsewhere), and is never saved as the person's pick. The head's detents reach the review through `HeadDriver.onNotches`, before any speed, so one detent is one hunk. The wire is pinned by a Go-written vector, `testdata/phone/review.json` (`TestReviewWireMatchesTheVector`), which the Kit tests decode.
 
+- 2026-12-04, Task 14 after the owner's TestFlight ride: a comment opens in place under its line, never on a page of its own. A tap on a line, or a press of the head, opens that line's comment with its text to edit, or a new one; one comment a line; an emptied comment is taken away (`review-comment:` with no text); ✕, back or a tap off the lines closes it unsaved. A new comment still moves on to the next hunk; an edit stays. Kept comments show under their lines with a marker, as a count on each file, and on Finish. `BOX` keeps the review's place (screen, hunk, line, by head) and opens the box; the review opens there again. A back from the box straight into the review needs the router: `Router.box()` drops the open session today.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

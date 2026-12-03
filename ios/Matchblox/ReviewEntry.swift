@@ -10,10 +10,12 @@ struct ReviewEntry: View {
     let review: ReviewCard
     let host: any ReviewHost
     var onChat: (String) -> Void = { _ in }
+    /// `BOX`: the review keeps its place, closes, and this opens the box; nil closes only.
+    var onBox: (() -> Void)?
     let onClose: () -> Void
 
     var body: some View {
-        ReviewStage(review: review, host: host, onChat: onChat, onClose: onClose)
+        ReviewStage(review: review, host: host, onChat: onChat, onBox: onBox, onClose: onClose)
             .ignoresSafeArea(.keyboard)
     }
 }
@@ -22,17 +24,24 @@ private struct ReviewStage: UIViewControllerRepresentable {
     let review: ReviewCard
     let host: any ReviewHost
     let onChat: (String) -> Void
+    let onBox: (() -> Void)?
     let onClose: () -> Void
 
     func makeUIViewController(context: Context) -> ReviewController {
         let onChat = onChat
+        let onBox = onBox
         let onClose = onClose
-        return ReviewController(card: review, host: host) { exit in
+        let controller = ReviewController(card: review, host: host) { exit in
             switch exit {
             case .close: onClose()
             case .chat(let id): onChat(id)
             }
         }
+        controller.onBox = {
+            onClose()
+            onBox?()
+        }
+        return controller
     }
 
     func updateUIViewController(_ controller: ReviewController, context: Context) {}
@@ -43,6 +52,8 @@ private struct ReviewStage: UIViewControllerRepresentable {
 final class ReviewController: UIViewController {
     private let model: ReviewModel
     private let belt = BeltView()
+    /// `BOX` was pressed: the place is kept, and the review closes for the box.
+    var onBox: () -> Void = {}
 
     init(card: ReviewCard, host: any ReviewHost, onExit: @escaping (ReviewNav.Exit) -> Void) {
         model = ReviewModel(card: card, host: host, check: FaceIDCheck(), before: BeltLayout.load(from: .standard))
@@ -89,7 +100,12 @@ final class ReviewController: UIViewController {
         belt.onLayout = { [weak self] picked in
             if picked != .review { self?.model.onExit(.close) }
         }
-        belt.onBox = { [weak self] in self?.model.onExit(.close) }
+        belt.onBox = { [weak self] in
+            guard let self else { return }
+            self.model.keepPlace()
+            self.belt.turn(to: self.model.nav.leave)
+            self.onBox()
+        }
         belt.onKeyboard = { [weak self] in self?.view.endEditing(true) }
         belt.showReview()
 
@@ -121,13 +137,12 @@ final class ReviewModel {
     private(set) var nav: ReviewNav
     private(set) var phase = Phase.reading
     private(set) var shown: ReviewBody?
-    /// The comments kept at the head shown, as the host last said, and those kept since.
-    private(set) var kept: [ReviewComment] = []
     /// Finish's comments and push, read again each time Finish opens.
     private(set) var finish: ReviewFinish?
     /// The last act's answer, or what the owner must do next.
     private(set) var line: String?
     private(set) var busy = false
+    /// The text of the comment open under its line.
     var draft = ""
     var typed = ""
 
@@ -148,16 +163,17 @@ final class ReviewModel {
         switch await ReviewSession.load(card, from: host) {
         case .ready(let shown, let comments):
             self.shown = shown
-            kept = comments.unsent
-            nav.loaded(shown.review)
+            nav.loaded(shown.review, comments: comments.unsent)
+            if let place = ReviewPlaces.kept.removeValue(forKey: card.id) { nav.restore(place) }
             phase = .ready
         case .failed(let why), .unreached(let why):
             phase = .failed(why)
         }
     }
 
+    /// A press of the head saves the comment open, or opens the chosen line's, its text ready.
     func press(_ key: ReviewBelt.Key) {
-        if key == .comment, nav.screen == .comment {
+        if key == .comment, nav.editing != nil {
             Task { await keep() }
             return
         }
@@ -165,10 +181,11 @@ final class ReviewModel {
         let was = nav.screen
         line = nil
         if let exit = nav.press(key) {
+            if exit == .close { ReviewPlaces.kept[card.id] = nil }
             onExit(exit)
             return
         }
-        if nav.screen == .comment, was != .comment { draft = "" }
+        draft = nav.editing?.comment.text ?? ""
         if nav.screen == .finish, was != .finish { Task { await readFinish() } }
     }
 
@@ -176,31 +193,43 @@ final class ReviewModel {
         nav.open(file: file)
     }
 
-    func choose(line: Int) {
-        nav.choose(line: line)
+    /// A tap on a line opens its comment in place: its text to edit, or a new one.
+    func tap(line: Int) {
+        guard !busy else { return }
+        let was = nav.editing
+        nav.tap(line: line)
+        if nav.editing != was { draft = nav.editing?.comment.text ?? "" }
+    }
+
+    /// The field closes unsaved.
+    func dismiss() {
+        nav.dismiss()
+        draft = ""
+    }
+
+    /// Before the box: where the review is, so it opens there again.
+    func keepPlace() {
+        ReviewPlaces.kept[card.id] = nav.place
     }
 
     /// The head's detents, in the head's sense (positive: older, as a terminal scrolls back):
     /// a roll down goes back a hunk, a roll up goes on. Off a hunk the head only bumps.
     func roll(_ notches: Int) -> HeadRoute {
+        if nav.editing != nil { draft = "" }
         let route = nav.roll(-notches)
         return route == .nothing ? .end : route
     }
 
+    /// Saves the comment open: its new text, or none to take it away.
     func keep() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let shown, var comment = nav.anchor, !text.isEmpty, !busy else { return }
-        comment.text = text
+        guard let shown, !busy, let comment = nav.save(draft) else { return }
         busy = true
         let outcome = await ReviewSession.keep(comment, card: card, shown: shown, via: host)
         busy = false
+        line = Self.words(outcome)
         if case .done = outcome {
-            kept.removeAll { $0.file == comment.file && $0.line == comment.line && $0.side == comment.side }
-            kept.append(comment)
             draft = ""
-            nav.commented()
-        } else {
-            line = Self.words(outcome)
+            nav.saved(comment)
         }
     }
 
@@ -230,7 +259,7 @@ final class ReviewModel {
         guard let shown else { return }
         switch await ReviewSession.comments(card, shown: shown, via: host) {
         case .ready(_, let comments):
-            kept = comments.unsent
+            nav.refreshed(comments: comments.unsent)
             finish = ReviewFinish(card: card, shown: shown, comments: comments)
         case .failed(let why), .unreached(let why):
             finish = nil
@@ -245,4 +274,11 @@ final class ReviewModel {
         case .notChecked: "Face ID did not pass · nothing was sent"
         }
     }
+}
+
+/// Where each review was left for the box, by its session's phone id, for as long as the app
+/// runs: the next open of that review starts there, if its head is the same.
+@MainActor
+enum ReviewPlaces {
+    static var kept: [String: ReviewPlace] = [:]
 }

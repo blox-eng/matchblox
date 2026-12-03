@@ -25,7 +25,6 @@ struct ReviewScreens: View {
                 switch model.nav.screen {
                 case .files: ReviewFilesView(model: model, lit: lit)
                 case .hunks: ReviewHunkView(model: model, lit: lit)
-                case .comment: ReviewCommentView(model: model, lit: lit)
                 case .finish: ReviewFinishView(model: model, lit: lit)
                 }
             }
@@ -78,7 +77,6 @@ private struct ReviewTopBar: View {
         case .hunks:
             guard let place = model.nav.cursor?.place else { return "review" }
             return "hunk \(place.index) of \(place.count)"
-        case .comment: return "comment"
         case .finish: return "finish"
         }
     }
@@ -187,6 +185,9 @@ private struct ReviewFilesView: View {
                         ReviewStat(added: file.added, removed: file.removed, cells: file.statCells(), lit: lit)
                         Text(plural(file.hunks.count, "hunk")).foregroundStyle(Theme.faint)
                     }
+                    if let comments = ReviewNav.commentWords(model.nav.commentCount(file: i)) {
+                        Text(comments).foregroundStyle(Theme.accent)
+                    }
                     if file.status != "modified" {
                         Text(file.status).foregroundStyle(Theme.faint)
                     }
@@ -229,6 +230,8 @@ private struct ReviewHunkView: View {
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.dismiss() }
                         .id("top")
                         Text("⋯ line \(shown.hunk.newStart)\(shown.hunk.function.isEmpty ? "" : " · " + shown.hunk.function)")
                             .font(.caption.monospaced())
@@ -238,11 +241,23 @@ private struct ReviewHunkView: View {
                             .padding(.vertical, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(Color(hex: lit.hunkRow))
+                            .onTapGesture { model.dismiss() }
                         ForEach(Array(shown.hunk.lines.enumerated()), id: \.offset) { i, line in
+                            let editing = model.nav.editing?.line == i
                             ReviewLineRow(line: line, chosen: cursor.chosen == i, lit: lit,
-                                          comment: comment(on: line, in: shown.file))
-                                .onTapGesture { model.choose(line: i) }
+                                          comment: editing ? nil : model.nav.comment(atLine: i),
+                                          marked: model.nav.comment(atLine: i) != nil)
+                                .onTapGesture { model.tap(line: i) }
+                            if editing {
+                                ReviewCommentField(model: model, lit: lit)
+                            }
                         }
+                        // A tap off the lines closes the field unsaved. The field itself takes
+                        // no tap gesture, so typing in it never closes it.
+                        Color.clear
+                            .frame(height: 160)
+                            .contentShape(Rectangle())
+                            .onTapGesture { model.dismiss() }
                     }
                 }
                 .onChange(of: cursor.place.index) { scroll.scrollTo("top", anchor: .top) }
@@ -250,21 +265,18 @@ private struct ReviewHunkView: View {
             .accessibilityAction(named: "Comment on the chosen line") { model.press(.comment) }
         }
     }
-
-    private func comment(on line: ReviewLine, in file: ReviewFile) -> ReviewComment? {
-        let side = line.kind == "del" ? "old" : "new"
-        let number = side == "old" ? line.old : line.new
-        return model.kept.last { $0.file == file.name && $0.side == side && $0.line == number }
-    }
 }
 
 /// One line: two gutters, the sign, the code with its changed words lit; the chosen line has an
-/// accent edge.
+/// accent edge, a commented line a dot in its gutter, and its comment under it, as a pull
+/// request shows one.
 private struct ReviewLineRow: View {
     let line: ReviewLine
     let chosen: Bool
     let lit: LitColours
+    /// The comment drawn under the line; nil while its field is open.
     let comment: ReviewComment?
+    let marked: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -292,20 +304,33 @@ private struct ReviewLineRow: View {
             .overlay(alignment: .leading) {
                 if chosen { Theme.accent.frame(width: 3) }
             }
+            .overlay(alignment: .leading) {
+                if marked {
+                    Circle()
+                        .fill(Theme.accent)
+                        .frame(width: 5, height: 5)
+                        .offset(x: 6)
+                        .accessibilityHidden(true)
+                }
+            }
             if let comment {
                 Text(comment.text)
                     .font(.footnote)
-                    .foregroundStyle(Theme.fg)
+                    .foregroundStyle(Color(hex: lit.syntaxComment))
                     .padding(.vertical, 6)
                     .padding(.leading, 70)
                     .padding(.trailing, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.wash)
+                    .background(Color(hex: lit.hunkRow))
+                    .overlay(alignment: .leading) {
+                        Color(hex: lit.hunk).frame(width: 2).padding(.leading, 62)
+                    }
             }
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityValue(marked ? "has a comment" : "")
     }
 
     private var sign: String {
@@ -369,41 +394,43 @@ private struct ReviewLineRow: View {
     private func number(_ n: Int) -> String { n > 0 ? String(n) : "" }
 }
 
-// MARK: A comment
-
-private struct ReviewCommentView: View {
+/// The comment field, in place under its line, the code still above it. ⏎ or Done saves; an
+/// emptied comment is taken away; ✕, back or a tap off the lines closes it unsaved.
+private struct ReviewCommentField: View {
     @Bindable var model: ReviewModel
     let lit: LitColours
     @FocusState private var focused: Bool
 
+    private var isNew: Bool { model.nav.editing?.isNew ?? true }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let anchor = model.nav.anchor {
-                Text(anchor.place)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(Theme.accent)
-                Text(anchor.code.replacingOccurrences(of: "\t", with: "    "))
-                    .font(.system(size: 12.5, design: .monospaced))
-                    .foregroundStyle(anchor.side == "old" ? Color(hex: lit.ashText) : Theme.fg)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(hex: anchor.side == "old" ? lit.ashRow : lit.emberRow))
-            }
-            TextField("Say it or type it", text: $model.draft)
+        HStack(spacing: 8) {
+            TextField(isNew ? "Say it or type it" : "Empty takes it away", text: $model.draft)
                 .focused($focused)
-                .submitLabel(.return)
+                .submitLabel(.done)
                 .onSubmit { Task { await model.keep() } }
-                .padding(10)
-                .background(Theme.wash)
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hair))
+                .font(.footnote)
                 .foregroundStyle(Theme.fg)
                 .accessibilityIdentifier("review-comment")
-            Text("⏎ keeps it and goes to the next hunk")
-                .font(.caption)
-                .foregroundStyle(Theme.faint)
-            Spacer(minLength: 0)
+            Button("Done") { Task { await model.keep() } }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .accessibilityIdentifier("review-comment-done")
+            Button { model.dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.footnote)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(Theme.muted)
+            .accessibilityLabel("Close without saving")
         }
-        .padding(16)
+        .padding(.leading, 70)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+        .background(Color(hex: lit.hunkRow))
+        .overlay(alignment: .top) { Theme.accent.frame(height: 1) }
+        .disabled(model.busy)
         .onAppear { focused = true }
     }
 }

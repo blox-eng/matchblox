@@ -9,13 +9,16 @@ struct ReviewBanner: View {
     let core: HostLinkCore?
     /// The session's phone id, as the review card names it.
     let session: String
+    /// The session screen's `BOX`: a review left for the box opens at the same place next time.
+    let onBox: () -> Void
 
     @State private var card: ReviewCard?
     @State private var open: ReviewCard?
 
-    init(core: HostLinkCore?, session: String) {
+    init(core: HostLinkCore?, session: String, onBox: @escaping () -> Void) {
         self.core = core
         self.session = session
+        self.onBox = onBox
     }
 
     var body: some View {
@@ -53,7 +56,7 @@ struct ReviewBanner: View {
         }
         .fullScreenCover(isPresented: Binding(get: { open != nil }, set: { if !$0 { open = nil } })) {
             if let open, let core {
-                ReviewEntry(review: open, host: core, onChat: { _ in self.open = nil }, onClose: { self.open = nil })
+                ReviewEntry(review: open, host: core, onChat: { _ in self.open = nil }, onBox: onBox, onClose: { self.open = nil })
             }
         }
     }

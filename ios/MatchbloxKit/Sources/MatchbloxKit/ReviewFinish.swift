@@ -132,9 +132,10 @@ public enum ReviewSession {
         }
     }
 
-    /// Keeps a comment on the host, at the head shown.
+    /// Keeps a comment on the host, at the head shown; one with no text takes the line's away.
     public static func keep(_ comment: ReviewComment, card: ReviewCard, shown: ReviewBody, via host: some ReviewHost) async -> ReviewOutcome {
         let act = ReviewActs.comment(comment, pane: card.pane, head: shown.review.head, dir: shown.dir)
-        return ReviewFinish.outcome(await host.ask(act), host: host, done: "comment kept on \(comment.place)")
+        let done = comment.text.isEmpty ? "comment removed from \(comment.place)" : "comment kept on \(comment.place)"
+        return ReviewFinish.outcome(await host.ask(act), host: host, done: done)
     }
 }

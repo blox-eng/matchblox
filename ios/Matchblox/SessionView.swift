@@ -170,7 +170,7 @@ struct SessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            ReviewBanner(core: stream.core, session: stream.path.place.target.id)
+            ReviewBanner(core: stream.core, session: stream.path.place.target.id, onBox: onBox)
             ZStack(alignment: .top) {
                 if case .refused(let line) = stream.phase {
                     VStack(alignment: .leading, spacing: 12) {
