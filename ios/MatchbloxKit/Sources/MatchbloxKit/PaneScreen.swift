@@ -63,6 +63,11 @@ public struct PaneScreen: Equatable, Sendable {
         "Opening \(called(name)) on \(host)…"
     }
 
+    /// A session whose host has no link on this phone: pairing is the fix, so no Try again.
+    public static func notPairedLine(host: String) -> String {
+        "\(host) is not paired on this phone. Pair it from home."
+    }
+
     /// The session's name, or `a session` while it has none; `first` starts a sentence.
     private static func called(_ name: String, first: Bool = false) -> String {
         name.isEmpty ? (first ? "A session" : "a session") : name

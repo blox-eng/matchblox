@@ -44,7 +44,7 @@ final class SessionStream {
     init(place: SessionPlace, opens: Int, link: (core: HostLinkCore, computer: String)?) {
         let computer = link?.computer ?? place.target.host.label
         var screen = PaneScreen(name: place.target.name, host: computer)
-        if link == nil { _ = screen.apply(.refused(code: "")) }
+        if link == nil { _ = screen.apply(.stopped(line: PaneScreen.notPairedLine(host: computer))) }
         path = SessionPath(place: place)
         self.opens = opens
         core = link?.core
@@ -60,6 +60,9 @@ final class SessionStream {
     }
 
     var openingLine: String { PaneScreen.openingLine(name: name, host: computer) }
+
+    /// A session with no link has nothing to dial: its screen offers no Try again.
+    var canTryAgain: Bool { core != nil }
 
     /// The line over a dimmed screen; it changes only with `phase`.
     var reach: String? { screen.reach }
@@ -172,9 +175,11 @@ struct SessionView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(line)
                             .foregroundStyle(Theme.fg)
-                        Button("Try again") { stream.tryAgain() }
-                            .buttonStyle(.borderedProminent)
-                            .foregroundStyle(Theme.bg)
+                        if stream.canTryAgain {
+                            Button("Try again") { stream.tryAgain() }
+                                .buttonStyle(.borderedProminent)
+                                .foregroundStyle(Theme.bg)
+                        }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
@@ -186,9 +191,11 @@ struct SessionView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(reach)
                             .foregroundStyle(Theme.fg)
-                        Button("Try again") { stream.tryAgain() }
-                            .buttonStyle(.borderedProminent)
-                            .foregroundStyle(Theme.bg)
+                        if stream.canTryAgain {
+                            Button("Try again") { stream.tryAgain() }
+                                .buttonStyle(.borderedProminent)
+                                .foregroundStyle(Theme.bg)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)

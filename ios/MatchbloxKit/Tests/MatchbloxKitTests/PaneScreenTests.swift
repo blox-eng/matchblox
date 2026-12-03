@@ -199,6 +199,13 @@ final class PaneScreenTests: XCTestCase {
         }
     }
 
+    /// A host with no link on this phone can't be dialled: the line names pairing, never Try again.
+    func testANotPairedHostSaysToPairAndOffersNoTryAgain() {
+        var screen = PaneScreen(name: "api", host: "desk")
+        _ = screen.apply(.stopped(line: PaneScreen.notPairedLine(host: "desk")))
+        XCTAssertEqual(screen.phase, .refused("desk is not paired on this phone. Pair it from home."))
+    }
+
     func testAnErrWithNoCodeSaysTheHostsWords() {
         var screen = PaneScreen(name: "api", host: "desk")
         _ = screen.apply(.opened(PaneOpened(stream: "", err: "tmux timed out")))
