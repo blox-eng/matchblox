@@ -140,6 +140,15 @@ struct MatchbloxApp: App {
             .preferredColorScheme(.dark)
             #if DEBUG
             .overlay(alignment: .topLeading) { testLog }
+            // The UI test's buzz for a demo session, a moment after a card's sheet comes up: the
+            // demo host has no link, so its session goes to where a link's goes.
+            .onChange(of: needsYou.sheet != nil) { _, up in
+                guard up, let id = UserDefaults.standard.string(forKey: "demoBuzzOverSheet") else { return }
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    openSession(SessionTarget(host: .demo, id: id, name: ""))
+                }
+            }
             #endif
             .onOpenURL(perform: open)
             .onChange(of: place) { _, place in LastPlace().remember(place) }
@@ -220,9 +229,7 @@ struct MatchbloxApp: App {
                 NeedsYouView(
                     model: needsYou,
                     onConsole: RawConsole().on ? { go(.console($0)) } : nil,
-                    onSession: { host, session in
-                        router.open(SessionTarget(host: host, id: session.id, name: session.name), from: .needsYou, raw: RawConsole().on)
-                    },
+                    onSession: openSession,
                     onSettings: { go(.hosts) },
                     onPair: { go(.scan) }
                 )
@@ -374,12 +381,33 @@ struct MatchbloxApp: App {
         router.go(next)
     }
 
-    /// A tapped session (`matchblox://open`) goes through the router; an open console gives way
-    /// to it and to a new pairing code only.
+    /// A card, a buzz, the island or a link opens its session over Needs you. A push under a
+    /// sheet still on screen leaves the session screen blank, so a card's sheet closes first and
+    /// opens it from its `onDismiss`; the belt editor or a link's sheet closes first too.
+    private func openSession(_ target: SessionTarget) {
+        if needsYou.sheet != nil {
+            needsYou.opening = target
+            needsYou.sheet = nil
+            return
+        }
+        let root = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
+        guard let root, root.presentedViewController != nil else {
+            router.open(target, from: .needsYou, raw: RawConsole().on)
+            return
+        }
+        root.dismiss(animated: true) { router.open(target, from: .needsYou, raw: RawConsole().on) }
+    }
+
+    /// A tapped session (`matchblox://open`) opens through `openSession`, other links through the
+    /// router; an open console gives way to them and to a new pairing code only.
     private func open(_ url: URL) {
         if url.host == "open" {
             if let link = OpenLink(url: url) {
-                router.open(link, hosts: store.all(), raw: RawConsole().on)
+                if !RawConsole().on, let target = Router.target(of: link, hosts: store.all()) {
+                    openSession(target)
+                } else {
+                    router.open(link, hosts: store.all(), raw: RawConsole().on)
+                }
             } else if case .console = router.base {
                 return
             } else {

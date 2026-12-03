@@ -46,6 +46,9 @@ final class NeedsYouModel {
     private(set) var now = Date()
     /// The card whose sheet is up.
     var sheet: Card?
+    /// The session to open once the sheet is gone: a push under a sheet still on screen leaves
+    /// the session screen blank.
+    var opening: SessionTarget?
     /// The repo the screen shows alone, picked in the sidebar.
     var space: String?
     /// The match head's stop.

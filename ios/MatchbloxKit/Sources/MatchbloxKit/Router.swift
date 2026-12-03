@@ -78,6 +78,12 @@ public struct Router: Equatable, Sendable {
         }
     }
 
+    /// The session a link names by its id, on a paired host.
+    public static func target(of link: OpenLink, hosts: [Host]) -> SessionTarget? {
+        guard let id = link.id, let host = hosts.first(where: { host8($0.fingerprint) == link.host }) else { return nil }
+        return SessionTarget(host: host, id: id, name: "")
+    }
+
     public mutating func back() {
         if session != nil {
             leave()

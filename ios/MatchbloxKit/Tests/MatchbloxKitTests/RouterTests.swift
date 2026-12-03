@@ -46,6 +46,15 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(router.closing, [SessionPlace(target: api, from: .needsYou)])
     }
 
+    /// The session a link names, which the app opens once nothing covers Needs you.
+    func testALinkNamesItsSession() throws {
+        XCTAssertEqual(Router.target(of: try link(id: api.id), hosts: [buildBox, desk]),
+                       SessionTarget(host: desk, id: api.id, name: ""))
+        XCTAssertNil(Router.target(of: try link(), hosts: [desk]))
+        XCTAssertNil(Router.target(of: try link(session: 2), hosts: [desk]))
+        XCTAssertNil(Router.target(of: try link(id: api.id), hosts: [buildBox]))
+    }
+
     func testASecondTapOnTheSameBuzzOpensAgain() throws {
         var router = Router(first: .hosts)
         let buzz = try link(id: api.id)

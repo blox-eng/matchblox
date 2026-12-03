@@ -7,8 +7,8 @@ struct NeedsYouView: View {
     @Bindable var model: NeedsYouModel
     /// A computer's console, on its list of sessions: nil unless `Raw console` is on.
     let onConsole: ((Host) -> Void)?
-    /// One session's pane, by its phone id and name.
-    let onSession: (Host, PhoneSession) -> Void
+    /// One session's pane. With the sheet up, the app closes it first (`NeedsYouModel.opening`).
+    let onSession: (SessionTarget) -> Void
     /// Pocket's home, with its settings.
     let onSettings: () -> Void
     let onPair: () -> Void
@@ -19,9 +19,6 @@ struct NeedsYouView: View {
     /// The id of the ✕ tapped once. The second tap clears.
     @State private var armed: String?
     @State private var sidebar = false
-    /// The session the sheet's Open session asked for. It opens once the sheet is gone: a push
-    /// under a sheet still on screen leaves the session screen blank.
-    @State private var opening: PhoneSession?
 
     var body: some View {
         GeometryReader { geo in
@@ -168,14 +165,11 @@ struct NeedsYouView: View {
         }
         .animation(move, value: model.toast)
         .sheet(item: $model.sheet, onDismiss: {
-            guard let session = opening else { return }
-            opening = nil
-            open(session)
+            guard let target = model.opening else { return }
+            model.opening = nil
+            onSession(target)
         }) { card in
-            AnswerSheet(card: card, model: model) {
-                opening = card.session
-                model.sheet = nil
-            }
+            AnswerSheet(card: card, model: model) { open(card.session) }
         }
     }
 
@@ -454,7 +448,7 @@ struct NeedsYouView: View {
     private func open(_ session: PhoneSession) {
         guard let host = model.host(of: session) else { return }
         model.opened(session)
-        onSession(host, session)
+        onSession(SessionTarget(host: host, id: session.id, name: session.name))
     }
 
     /// `✕`, which turns into its label; the second tap runs `clear`. Clearing answers nothing.

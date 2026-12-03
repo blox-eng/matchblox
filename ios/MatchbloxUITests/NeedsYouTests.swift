@@ -262,6 +262,22 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(connecting.exists, "Needs you connected again")
     }
 
+    /// A buzz for billing-fix tapped while rate-limits' sheet is up: the sheet goes first, then
+    /// billing-fix's pane opens. `-demoBuzzOverSheet` hands the link's session to the app's link
+    /// handling a moment after a sheet comes up.
+    @MainActor
+    func testABuzzWhileTheSheetIsUpOpensTheSession() {
+        let app = launched(extra: ["-uiTestTerminalText", "-demoBuzzOverSheet", "8aaf2a20f33d"])
+        openSheet(app, "rate-limits")
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForNonExistence(timeout: 10), "the sheet stayed: \(app.debugDescription)")
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "billing-fix · billing · desk"), object: terminal)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed,
+                       "the terminal does not show billing-fix: \(terminal.value ?? "nil")")
+        XCTAssertTrue(app.buttons["back-needs-you"].exists, app.debugDescription)
+    }
+
     @MainActor
     func testNewAskDropsInAsABanner() {
         let app = launched(extra: ["-demoNewAsk"], title: nil)
