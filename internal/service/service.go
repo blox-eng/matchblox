@@ -272,6 +272,9 @@ type Service struct {
 	// DialHost. Either empty: no links.
 	HostsPath string
 	DialHost  func(ctx context.Context, host string) (transport.Conn, error)
+	// KnownKeys are the host key fingerprints ssh accepts for host: of
+	// what a host's hello claims, a phone is sent only these. Nil: none.
+	KnownKeys func(ctx context.Context, host string) []string
 	// HostKeyFiles are this machine's SSH host public keys: the hello
 	// names their fingerprints, and Host8 is the ed25519 key's. Nil:
 	// /etc/ssh/ssh_host_*_key.pub.

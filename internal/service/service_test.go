@@ -56,6 +56,9 @@ func newTest(t *testing.T, interval time.Duration) *Service {
 	// this machine, and no tmux of its default server, is read.
 	s.TTYPane = func(int) (string, bool) { return "", true }
 	s.KeysToWorld = true // the demo's service; TestKeysAreRefusedOnTheRealService sets the real one
+	// No host key of this machine: two test services in one process are
+	// two machines, not one reached back by an alias.
+	s.HostKeyFiles = func() []string { return nil }
 	return s
 }
 

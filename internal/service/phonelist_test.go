@@ -167,7 +167,8 @@ func TestHelloSaysList(t *testing.T) {
 
 // TestPhoneHostsCarryTheRemoteHostKeys: each machine carries its own SSH
 // host keys and push id, so a phone also paired to it directly shows it
-// once: this machine's from its own key files, a remote's from its hello.
+// once: this machine's from its own key files, a remote's from its live
+// link's hello, as far as ssh knows them (HostLinks.trust).
 func TestPhoneHostsCarryTheRemoteHostKeys(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(dir, "ssh_host_ed25519_key.pub")

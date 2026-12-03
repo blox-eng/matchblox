@@ -1021,6 +1021,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.DialHost = func(ctx context.Context, host string) (transport.Conn, error) {
 		return remote.Connect(ctx, remote.Target{Host: host, Key: key})
 	}
+	s.KnownKeys = remote.KnownKeys
 	return s
 }
 

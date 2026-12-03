@@ -36,8 +36,16 @@ const hostsEvery = 2 * time.Second
 // its last state, and dials again after a loss, unless trying again
 // cannot help.
 type HostLinks struct {
-	// Self is this machine's name, in the fix a why names.
+	// Self is this machine's name, in the fix a why names. A host of
+	// that name is never dialed.
 	Self string
+	// Keys are this machine's host key fingerprints and Host8 its push
+	// id: a hello that names one is this machine, reached back by an alias.
+	Keys  []string
+	Host8 string
+	// Known is the fingerprints ssh accepts for host. A hello's HostKeys
+	// and Host8 are kept only as far as they are known. Nil: none are.
+	Known func(ctx context.Context, host string) []string
 	// Dial reaches host's service.
 	Dial func(ctx context.Context, host string) (transport.Conn, error)
 	// Hosts are the machines to link, in their order.
@@ -107,7 +115,7 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 	for _, h := range hosts {
 		// hosts.Read drops a name ssh would read as an option; any other
 		// Hosts is checked here, before it reaches Dial.
-		if remote.ValidHost(h) && !slices.Contains(order, h) {
+		if remote.ValidHost(h) && h != l.Self && !slices.Contains(order, h) {
 			order = append(order, h)
 		}
 	}
@@ -332,6 +340,10 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			if json.Unmarshal(env.Body, &h) != nil {
 				continue
 			}
+			if l.isSelf(h) {
+				return errSelf
+			}
+			l.trust(ctx, k.link.Name, &h)
 			if h.Version != proto.Version {
 				// Its service ends a link of another version: a row says so.
 				l.update(k, func(link *proto.HostLink) { link.Hello = &h })
@@ -362,6 +374,35 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 	}
 }
 
+// errSelf is a host that is this machine: an alias that reaches it back.
+var errSelf = errors.New("the host is this machine")
+
+// isSelf: h names one of this machine's own host keys or its push id.
+func (l *HostLinks) isSelf(h proto.Hello) bool {
+	return (l.Host8 != "" && h.Host8 == l.Host8) || slices.ContainsFunc(h.HostKeys, func(k string) bool { return slices.Contains(l.Keys, k) })
+}
+
+// trust keeps of h's host keys the ones ssh accepts for host, and its
+// Host8 only when it is one of theirs: a remote names whatever it likes.
+func (l *HostLinks) trust(ctx context.Context, host string, h *proto.Hello) {
+	var known []string
+	if l.Known != nil && (len(h.HostKeys) > 0 || h.Host8 != "") {
+		known = l.Known(ctx, host)
+	}
+	var keys []string
+	host8 := ""
+	for _, k := range h.HostKeys {
+		if !slices.Contains(known, k) || slices.Contains(keys, k) {
+			continue
+		}
+		keys = append(keys, k)
+		if h.Host8 != "" && push.Host8(k) == h.Host8 {
+			host8 = h.Host8
+		}
+	}
+	h.HostKeys, h.Host8 = keys, host8
+}
+
 // versionErr is a host that runs another version of matchblox.
 type versionErr struct{ v int }
 
@@ -369,7 +410,7 @@ func (e versionErr) Error() string { return fmt.Sprintf("matchblox version %d", 
 
 // blocking: trying again cannot help, connecting the host can.
 func blocking(err error) bool {
-	if errors.As(err, new(versionErr)) {
+	if errors.Is(err, errSelf) || errors.As(err, new(versionErr)) {
 		return true
 	}
 	for _, e := range []error{remote.ErrNotConnected, remote.ErrNotInstalled, remote.ErrHostKeyUnknown, remote.ErrHostKeyChanged} {
@@ -391,6 +432,8 @@ func blockedWhy(err error, host, self string) string {
 	connect := "run matchblox connect " + host + " on " + self
 	var v versionErr
 	switch {
+	case errors.Is(err, errSelf):
+		return "this is " + self + " itself"
 	case errors.As(err, &v) && v.v > proto.Version:
 		return fmt.Sprintf("is version %d, %s is version %d: update matchblox on %s", v.v, self, proto.Version, self)
 	case errors.As(err, &v):
@@ -427,7 +470,8 @@ func (s *Service) startLinks(ctx context.Context) {
 		return
 	}
 	path := s.HostsPath
-	l := &HostLinks{Self: s.hostName(), Dial: s.DialHost, Hosts: func() []string { return hosts.Read(path) }, Changed: s.broadcast}
+	keys, host8 := s.hostKeys()
+	l := &HostLinks{Self: s.hostName(), Keys: keys, Host8: host8, Known: s.KnownKeys, Dial: s.DialHost, Hosts: func() []string { return hosts.Read(path) }, Changed: s.broadcast}
 	s.mu.Lock()
 	s.links = l
 	s.mu.Unlock()
