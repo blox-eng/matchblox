@@ -60,6 +60,7 @@ class AgentTerminalView: TerminalView {
             other.addTarget(self, action: #selector(selectHeld))
         }
         addInteraction(editMenu)
+        delegate = self
         selectionHandleColor = .clear
         for isStart in [true, false] {
             let handle = SelectionHandle(isStart: isStart)
@@ -357,6 +358,18 @@ class AgentTerminalView: TerminalView {
             let row = Int(floor(contentOffset.y / height))
             if row != getTerminal().buffer.yDisp { scrollTo(row: row, notifyAccessibility: false) }
         }
+    }
+
+    /// Following the coast drops SwiftTerm's offset within the top row, so its next scroll update
+    /// put the top row flush and the text jumped by up to a row under a still finger. Up in the
+    /// history a swipe's coast ends on a whole row, where the two agree.
+    @objc func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
+                                         targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        let height = cellSize.height
+        let bottom = contentSize.height - bounds.height + adjustedContentInset.bottom
+        guard velocity.y != 0, height > 0, targetContentOffset.pointee.y < bottom - height else { return }
+        let row = (targetContentOffset.pointee.y / height).rounded() * height
+        targetContentOffset.pointee.y = max(0, min(row, bottom))
     }
 
     override func insertText(_ text: String) {
