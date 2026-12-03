@@ -85,7 +85,7 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 		if !review.NeedsOwner(r.State) {
 			continue
 		}
-		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return s.Name != "" && s.Name == r.Session })
+		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return r.Of(s.Pane, s.Name) })
 		if i < 0 {
 			continue
 		}

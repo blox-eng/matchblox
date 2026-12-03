@@ -18,15 +18,19 @@ type repoProposals struct {
 	ps    []review.Proposal
 }
 
+// proposalFrom is a match a proposal may start from: its scan key, its
+// name and its pane.
+type proposalFrom struct{ key, name, pane string }
+
 // proposalsOf are the open rule proposals of the repositories the matches
 // in seen are in, each with the first match of its repository. A
 // repository whose history and answers did not change is not read again.
-func (s *Service) proposalsOf(names []string, seen map[string]reviewSeen) []review.Proposal {
+func (s *Service) proposalsOf(matches []proposalFrom, seen map[string]reviewSeen) []review.Proposal {
 	sc := &s.reviewScan
 	cache := map[string]repoProposals{}
 	var out []review.Proposal
-	for _, name := range names {
-		repo := seen[name].repo
+	for _, m := range matches {
+		repo := seen[m.key].repo
 		if repo == "" {
 			continue
 		}
@@ -43,7 +47,7 @@ func (s *Service) proposalsOf(names []string, seen map[string]reviewSeen) []revi
 		}
 		cache[repo] = rp
 		for _, p := range rp.ps {
-			p.Session = name
+			p.Session, p.Pane = m.name, m.pane
 			out = append(out, p)
 		}
 	}
@@ -91,8 +95,13 @@ func (s *Service) proposalAct(ctx context.Context, a proto.Act, id string, yes b
 	default:
 		return proto.Result{Err: "a rule goes in place 1, 2 or 3"}
 	}
-	x, err := s.sessionNamed(p.Session)
-	if err != nil || x.Cwd == "" {
+	x, ok := s.sessionAt(p.Pane)
+	if p.Pane == "" {
+		var err error
+		x, err = s.sessionNamed(p.Session)
+		ok = err == nil
+	}
+	if !ok || x.Cwd == "" {
 		return proto.Result{Err: "no match of " + p.Repo + " runs here to start the rule from"}
 	}
 	agent := x.Agent

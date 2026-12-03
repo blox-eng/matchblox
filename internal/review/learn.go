@@ -32,6 +32,7 @@ type Proposal struct {
 	Slug     string    `json:"slug"`
 	Comments []Comment `json:"comments"`
 	Session  string    `json:"session,omitempty"`
+	Pane     string    `json:"pane,omitempty"` // Session's pane: two sessions may share a name
 }
 
 // Kept is one sent comment as a Proposer reads it: the id it is cited

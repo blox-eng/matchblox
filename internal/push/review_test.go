@@ -251,3 +251,25 @@ func TestReviewBuzzRespectsBuzzEvery(t *testing.T) {
 		t.Fatalf("a parked session buzzed: %+v", ev)
 	}
 }
+
+// Two sessions share a name: the review leads, and buzzes, as the one in
+// its pane only.
+func TestReviewFollowsThePane(t *testing.T) {
+	a, b := sess("a", false, t0), sess("b", false, t0)
+	a.Name, b.Name = "api-fix", "api-fix"
+	d := doc([]sample.Session{a, b}, nil)
+	d.Reviews = []review.Summary{{Session: "api-fix", Pane: b.Pane, Head: "3f9a2c1e", Commits: 1, Files: 1, State: "waits"}}
+	r := &fakeRelay{}
+	p, _ := reviewPhone(t, "a")
+	s := newSender(t, r, &clock{t: t0}, p)
+	got := Build(d, fp, s.n, t0)
+	if got.Top == nil || got.Top.N != s.n.Session("b") || got.Need != 1 {
+		t.Fatalf("top %+v, need %d: want b's review alone", got.Top, got.Need)
+	}
+	s.handle(d)
+	ev := ofKind(r.take(), "device")
+	var body buzzBody
+	if len(ev) != 1 || json.Unmarshal(ev[0].Payload, &body) != nil || body.Buzz.ID != idOf("b") {
+		t.Fatalf("buzz events %+v, want one for b", ev)
+	}
+}

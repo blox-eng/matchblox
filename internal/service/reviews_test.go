@@ -822,3 +822,26 @@ func TestScanLogsACardOnChangeOnly(t *testing.T) {
 		t.Fatalf("log after the card cleared:\n%q\nwant\n%q", got, want)
 	}
 }
+
+// Two sessions share a name in different folders, and only one has a push
+// that waits: the card goes to its pane, and the other gets none.
+func TestReviewFollowsThePaneNotTheName(t *testing.T) {
+	s, g := reviewTest(t, 1)
+	g.matches["/work/api"] = g.matches["/work/m0"]
+	delete(g.matches, "/work/m0")
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{
+		{Name: "api-fix", Pane: "%2", PID: 2, Cwd: "/elsewhere/notes"}, // no checkout
+		{Name: "api-fix", Pane: "%1", PID: 1, Cwd: "/work/api"},
+	}
+	s.mu.Unlock()
+	s.scanReviews(t.Context())
+	got := s.State().Reviews
+	if len(got) != 1 || got[0].Pane != "%1" || got[0].State != "waits" {
+		t.Fatalf("Reviews = %+v, want one that waits in %%1", got)
+	}
+	cards := proto.PhoneReviews(s.State().Doc)
+	if len(cards) != 1 || cards[0].Pane != "%1" || cards[0].ID != sample.PhoneID(s.State().Sessions[1]) {
+		t.Fatalf("phone cards = %+v, want one on %%1", cards)
+	}
+}

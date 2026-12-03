@@ -45,3 +45,18 @@ func TestHelloReadsReview(t *testing.T) {
 		t.Fatal("ReadsReview reads the wrong field")
 	}
 }
+
+// A card goes to the session in its pane, never to another of one name.
+func TestPhoneReviewFollowsThePane(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "api-fix", Pane: "%2", PID: 2}, {Name: "api-fix", Pane: "%1", PID: 1}}
+	doc.Reviews = []review.Summary{{Session: "api-fix", Pane: "%1", Head: "3f9a2c1", State: "waits"}}
+	got := PhoneReviews(doc)
+	if len(got) != 1 || got[0].Pane != "%1" || got[0].ID != sample.PhoneID(doc.Sessions[1]) {
+		t.Fatalf("cards %+v, want one on %%1", got)
+	}
+	doc.Reviews[0].Pane = "" // an older service names no pane: by name
+	if got := PhoneReviews(doc); len(got) != 1 {
+		t.Fatalf("cards %+v from a service that names no pane, want one", got)
+	}
+}

@@ -97,7 +97,7 @@ func (m Model) reviewOf(s sample.Session) (review.Summary, bool) {
 		sums = m.stateOf(s.Host).Reviews
 	}
 	for _, state := range []string{"pushed-unreviewed", "waits", "cannot-read"} {
-		if i := slices.IndexFunc(sums, func(r review.Summary) bool { return r.Session == s.Name && r.State == state }); i >= 0 {
+		if i := slices.IndexFunc(sums, func(r review.Summary) bool { return r.Of(s.Pane, s.Name) && r.State == state }); i >= 0 {
 			return sums[i], true
 		}
 	}

@@ -153,3 +153,17 @@ func TestHoldEnvUnarmedIsShown(t *testing.T) {
 		}
 	}
 }
+
+// Two matches share a name: the card is the one in its pane, not both.
+func TestReviewCardFollowsThePane(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.Pane = "%99"
+	m, s := reviewModel(t, sum, nil)
+	if _, ok := m.reviewOf(s); ok {
+		t.Fatalf("a review of pane %%99 shows on %s in %s", s.Name, s.Pane)
+	}
+	sum.Pane = s.Pane
+	if m, s = reviewModel(t, sum, nil); m.sideStateOf(s) != sideNeed {
+		t.Fatalf("a review of its own pane is not in NEEDS YOU")
+	}
+}

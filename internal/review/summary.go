@@ -45,6 +45,15 @@ func SummaryOf(session, pane string, r Review, v Verdict, state string) Summary 
 	return sum
 }
 
+// Of tells whether the card is the session's in pane, named name: by its
+// pane, or by name from an older service that names no pane.
+func (s Summary) Of(pane, name string) bool {
+	if s.Pane != "" {
+		return s.Pane == pane
+	}
+	return name != "" && s.Session == name
+}
+
 // Card names the card: its session, pane, branch and head.
 func (s Summary) Card() string {
 	parts := []string{s.Session}

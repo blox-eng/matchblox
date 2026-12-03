@@ -83,7 +83,7 @@ type Sender struct {
 	// Only the worker touches what follows.
 	buzzSet     map[string]bool // the waits and finishes the last buzz saw, by session and kind
 	buzzAt      time.Time
-	reviewHeads map[string]string // the head each session's review buzzed at, by session name
+	reviewHeads map[string]string // the head each session's review buzzed at, by session id
 	last        *ContentState     // the last state sent to the island
 	pctAt       time.Time
 	usageAt     time.Time
@@ -386,15 +386,13 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 	if s.reviewHeads == nil {
 		s.reviewHeads = map[string]string{}
 	}
-	ids := map[string]string{}
+	live := map[string]bool{}
 	for _, x := range doc.Sessions {
-		if x.Name != "" && x.SessionID != "" {
-			ids[x.Name] = x.SessionID
-		}
+		live[x.SessionID] = x.SessionID != ""
 	}
-	for name := range s.reviewHeads {
-		if ids[name] == "" {
-			delete(s.reviewHeads, name)
+	for id := range s.reviewHeads {
+		if !live[id] {
+			delete(s.reviewHeads, id)
 		}
 	}
 	parked := map[string]bool{}
@@ -408,12 +406,15 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 		}
 	}
 	for _, r := range doc.Reviews {
-		id := ids[r.Session]
-		if r.State != "waits" || r.Head == "" || id == "" || parked[id] || s.reviewHeads[r.Session] == r.Head {
+		id := ""
+		if i := slices.IndexFunc(doc.Sessions, func(x sample.Session) bool { return x.SessionID != "" && r.Of(x.Pane, x.Name) }); i >= 0 {
+			id = doc.Sessions[i].SessionID
+		}
+		if r.State != "waits" || r.Head == "" || id == "" || parked[id] || s.reviewHeads[id] == r.Head {
 			continue
 		}
 		if len(phones) == 0 {
-			s.reviewHeads[r.Session] = r.Head // no phone reads it: nothing to send, now or later
+			s.reviewHeads[id] = r.Head // no phone reads it: nothing to send, now or later
 			continue
 		}
 		if !s.buzzAt.IsZero() && now.Sub(s.buzzAt) < buzzEvery {
@@ -423,7 +424,7 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 		if num == 0 {
 			continue // no number kept for it yet: it goes with a later doc
 		}
-		s.reviewHeads[r.Session], s.buzzAt = r.Head, now
+		s.reviewHeads[id], s.buzzAt = r.Head, now
 		b := ReviewBuzz{Kind: "review", N: num, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
 		for _, w := range r.Why {
 			b.Why = append(b.Why, w.Label)

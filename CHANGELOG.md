@@ -16,6 +16,11 @@ All notable changes to matchblox are in this file. The format follows
   could not be explained once it was gone. Now `matchblox status` lists
   each review with its session, pane, branch, head, state and reasons, and
   the service logs one line when a card appears and one when it clears.
+- **A review card stays on its own session.** Two sessions with one
+  name could swap review cards, on the desk and on the phone, so a push
+  that waits in one folder could show on a session in another. Now a card
+  follows the session's pane, and shows only on the session whose push
+  waits.
 
 ## [0.74.3] - 2026-12-03
 

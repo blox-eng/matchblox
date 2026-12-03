@@ -43,7 +43,7 @@ type reviewScan struct {
 	cfgStamp string
 	cfg      config.Review
 	cfgErr   error                    // the config does not parse: no match is judged
-	seen     map[string]reviewSeen    // by session name
+	seen     map[string]reviewSeen    // by reviewKey
 	props    map[string]repoProposals // by repository
 }
 
@@ -91,18 +91,19 @@ func (s *Service) scanReviews(ctx context.Context) {
 	sessions := s.cur.Sessions
 	s.mu.Unlock()
 	type job struct {
-		name, pane, dir string
-		last            reviewSeen
-		next            reviewSeen
+		key, name, pane, dir string
+		last                 reviewSeen
+		next                 reviewSeen
 	}
 	var jobs []*job
-	names := map[string]bool{}
+	keys := map[string]bool{}
 	for _, x := range sessions {
-		if x.Name == "" || x.Cwd == "" || names[x.Name] {
+		key := reviewKey(x)
+		if x.Name == "" || x.Cwd == "" || keys[key] {
 			continue
 		}
-		names[x.Name] = true
-		jobs = append(jobs, &job{name: x.Name, pane: x.Pane, dir: x.Cwd, last: sc.seen[x.Name]})
+		keys[key] = true
+		jobs = append(jobs, &job{key: key, name: x.Name, pane: x.Pane, dir: x.Cwd, last: sc.seen[key]})
 	}
 	var wg sync.WaitGroup
 	pool := make(chan struct{}, reviewPool)
@@ -122,14 +123,14 @@ func (s *Service) scanReviews(ctx context.Context) {
 	var sums []review.Summary
 	var quiet []string
 	for _, j := range jobs {
-		seen[j.name] = j.next
+		seen[j.key] = j.next
 		sums = append(sums, j.next.sums...)
 		quiet = append(quiet, j.next.quiet...)
 	}
 	sc.seen = seen
-	var order []string
+	var order []proposalFrom
 	for _, j := range jobs {
-		order = append(order, j.name)
+		order = append(order, proposalFrom{j.key, j.name, j.pane})
 	}
 	props := s.proposalsOf(order, seen)
 	note := ""
@@ -145,6 +146,15 @@ func (s *Service) scanReviews(ctx context.Context) {
 		s.logReviews(was, sums)
 		s.broadcast()
 	}
+}
+
+// reviewKey keys a session's review: its pane, which no two sessions
+// share at once, or its name outside tmux.
+func reviewKey(x sample.Session) string {
+	if x.Pane != "" {
+		return x.Pane
+	}
+	return "name " + x.Name
 }
 
 // logReviews logs each card of now that was not in was, and each card of
