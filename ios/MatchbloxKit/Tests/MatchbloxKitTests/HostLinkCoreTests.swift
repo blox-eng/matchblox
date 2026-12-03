@@ -378,6 +378,35 @@ final class HostLinkCoreTests: XCTestCase {
         withExtendedLifetime(core) {}
     }
 
+    /// The owner leaves a session before its first frame: the host opened it anyway, so its
+    /// answer's stream closes at once and the desk gets its window back.
+    func testLeavingWhileOpeningClosesTheStreamWhenItOpens() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        let leaving = await core.openPane(id: id, cols: 80, rows: 24)
+        let reading = Task { for await _ in leaving {} }
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("the open") { await sent("open", on: link).count == 1 }
+        reading.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+
+        try await answerOpen(link, count: 1, stream: "s-x", seq: 1)
+        await until("the close") { await sent("close", on: link).count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        let closes = await sent("close", on: link)
+        XCTAssertEqual(closes.count, 1)
+        XCTAssertEqual((closes.first?["body"] as? [String: Any])?["stream"] as? String, "s-x")
+
+        var again = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        try await answerOpen(link, count: 2, stream: "s-y", seq: 1)
+        let opened = await again.next()
+        guard case .opened(let answer)? = opened else { return XCTFail("the second open heard \(String(describing: opened))") }
+        XCTAssertEqual(answer.stream, "s-y")
+        let after = await sent("close", on: link)
+        XCTAssertEqual(after.count, 1, "the second open's stream stays open")
+    }
+
     func testOutputGoesToItsStreamOnly() async throws {
         let link = FakeLink()
         let core = HostLinkCore(transport: link, label: "desk")

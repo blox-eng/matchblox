@@ -61,6 +61,8 @@ public actor HostLinkCore {
     private var nextPane = 0
     /// Answers that came before their open's request id was known.
     private var early: [String: PaneOpened] = [:]
+    /// Opens whose session was left before their answer: the answer's stream closes at once.
+    private var dropped: Set<String> = []
     private var seen: Date?
     private var downSince: ContinuousClock.Instant?
 
@@ -277,6 +279,7 @@ public actor HostLinkCore {
         phone = nil
         streamsPanes = nil
         early = [:]
+        dropped = []
         hello = nil
         state = nil
     }
@@ -306,11 +309,13 @@ public actor HostLinkCore {
             feedOut?.yield(event)
             for key in panes.keys { finish(key, .refused(code: Self.code(side))) }
         case .opened(let request, let opened):
-            guard let key = panes.first(where: { $0.value.request == request })?.key else {
+            if dropped.remove(request) != nil {
+                await closeUnused(opened)
+            } else if let key = panes.first(where: { $0.value.request == request })?.key {
+                await deliver(key, .opened(opened))
+            } else {
                 early[request] = opened
-                return
             }
-            await deliver(key, .opened(opened))
         case .output(let output):
             guard let key = key(of: output.stream) else { return }
             await deliver(key, .output(output))
@@ -325,8 +330,11 @@ public actor HostLinkCore {
     private func sendOpen(_ key: Int) async {
         guard let phone, let pane = panes[key], pane.request == nil else { return }
         let resume = pane.screen.stream.map { PaneResume(stream: $0, seq: pane.screen.seq) }
-        guard let request = await phone.open(id: pane.id, cols: pane.cols, rows: pane.rows, resume: resume),
-              panes[key] != nil else { return }
+        guard let request = await phone.open(id: pane.id, cols: pane.cols, rows: pane.rows, resume: resume) else { return }
+        guard panes[key] != nil else {
+            if let opened = early.removeValue(forKey: request) { await closeUnused(opened) } else { dropped.insert(request) }
+            return
+        }
         panes[key]?.request = request
         panes[key]?.sentCols = pane.cols
         panes[key]?.sentRows = pane.rows
@@ -399,8 +407,18 @@ public actor HostLinkCore {
     }
 
     private func forget(_ key: Int) async {
-        guard let pane = panes.removeValue(forKey: key), let stream = pane.screen.stream else { return }
-        _ = await phone?.close(stream: stream)
+        guard let pane = panes.removeValue(forKey: key) else { return }
+        if let stream = pane.screen.stream {
+            _ = await phone?.close(stream: stream)
+        } else if let request = pane.request {
+            dropped.insert(request)
+        }
+    }
+
+    /// The host opened a session Pocket already left: closing it gives the window back.
+    private func closeUnused(_ opened: PaneOpened) async {
+        guard !opened.stream.isEmpty else { return }
+        _ = await phone?.close(stream: opened.stream)
     }
 
     private func key(of stream: String) -> Int? {
