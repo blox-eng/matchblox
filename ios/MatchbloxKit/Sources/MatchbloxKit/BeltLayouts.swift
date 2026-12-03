@@ -26,7 +26,7 @@ public struct KeyCatalog: Sendable {
 
     static let scroll = [BeltKey(id: KeyBar.wheel, cells: 1)]
     static let homeRow = row("◂", "↑", "↓", "⏎")
-    static let steer = homeRow + row("Esc", "^C", "⇞", "⇟")
+    static let steer = homeRow + row("Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟")
     static let edit = row("Tab", "⇧Tab", "←", "→", "⌫")
     static let digits = row("1", "2", "3", "4", "5", "6", "7", "8", "9")
     static let ctrl = row(KeyBar.ctrl, "^A", "^B", "^D", "^L", "^R")

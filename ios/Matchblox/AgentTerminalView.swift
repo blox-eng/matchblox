@@ -31,6 +31,10 @@ class AgentTerminalView: TerminalView {
     private var selectionHandles: [SelectionHandle] = []
     private var selectionLens: UIImageView?
     private var selectionGrabOffset: CGPoint?
+    /// A vertical swipe on an agent that reads the mouse: wheel steps, then a short coast.
+    private var swipeWheel: UIPanGestureRecognizer?
+    private var swipeSteps = WheelScroll(cellHeight: 0)
+    private var swipeCoast: (link: CADisplayLink, start: CFTimeInterval, velocity: CGFloat, carried: CGFloat)?
     private let selectGate = SelectGate()
     private lazy var editMenu = UIEditMenuInteraction(delegate: selectGate)
     /// The size the text has now; a pinch changes it, in whole points.
@@ -76,6 +80,14 @@ class AgentTerminalView: TerminalView {
 
         // Two fingers: the one-finger pans, the taps and the long-presses fail at once.
         addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched)))
+
+        // A full-screen agent that reads the mouse has no scrollback here: a vertical swipe is
+        // its wheel. On any other screen the pan fails at once and the scroll view scrolls.
+        let swipe = UIPanGestureRecognizer(target: self, action: #selector(swiped))
+        swipe.maximumNumberOfTouches = 1
+        panGestureRecognizer.require(toFail: swipe)
+        addGestureRecognizer(swipe)
+        swipeWheel = swipe
 
         // A change in the Island screen reaches a terminal that is open.
         sizeObserver = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) {
@@ -146,7 +158,46 @@ class AgentTerminalView: TerminalView {
         if gesture is UIPanGestureRecognizer, gesture.numberOfTouches > 1 {
             return false
         }
+        if gesture === swipeWheel, let pan = gesture as? UIPanGestureRecognizer {
+            let velocity = pan.velocity(in: self)
+            return headWheels && !selection.active && abs(velocity.y) > abs(velocity.x)
+        }
         return super.gestureRecognizerShouldBegin(gesture)
+    }
+
+    @objc private func swiped(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began, .changed:
+            if pan.state == .began {
+                endSwipeCoast()
+                swipeSteps = WheelScroll(cellHeight: cellSize.height)
+            }
+            let dy = pan.translation(in: self).y
+            pan.setTranslation(.zero, in: self)
+            sendWheel(swipeSteps.move(dy))
+        case .ended:
+            let link = CADisplayLink(target: self, selector: #selector(swipeCoasted))
+            swipeCoast = (link, CACurrentMediaTime(), pan.velocity(in: self).y, 0)
+            link.add(to: .main, forMode: .common)
+        default:
+            break
+        }
+    }
+
+    @objc private func swipeCoasted(_ link: CADisplayLink) {
+        guard var coast = swipeCoast else { return }
+        let elapsed = link.timestamp - coast.start
+        let carried = WheelScroll.coast(velocity: coast.velocity, after: elapsed)
+        sendWheel(swipeSteps.move(carried - coast.carried))
+        coast.carried = carried
+        swipeCoast = coast
+        if elapsed >= WheelScroll.coastTime { endSwipeCoast() }
+    }
+
+    /// The display link holds the view until it stops.
+    private func endSwipeCoast() {
+        swipeCoast?.link.invalidate()
+        swipeCoast = nil
     }
 
     /// SwiftTerm's long-press began: the word under the finger is selected. A drag of the same
@@ -324,7 +375,9 @@ class AgentTerminalView: TerminalView {
             if lines > 0 { scrollUp(lines: lines) } else { scrollDown(lines: -lines) }
             scrollChanged()
         case .wheel:
-            wheel(lines: lines)
+            endSwipeCoast()
+            let events = WheelBurst.steps(lines: lines, linesPerStep: 1)
+            sendWheel(Array(repeating: events > 0 ? .up : .down, count: abs(events)))
         default:
             break
         }
@@ -336,16 +389,13 @@ class AgentTerminalView: TerminalView {
     /// sends its wheel first.
     var headWheels: Bool { getTerminal().mouseMode != .off }
 
-    /// A wheel step for each line, at the middle of the screen, encoded for the agent's mouse
-    /// protocol; up for older lines.
-    private func wheel(lines: Int) {
+    /// The wheel's steps at the middle of the screen, encoded for the agent's mouse protocol.
+    private func sendWheel(_ steps: [WheelScroll.Step]) {
         let point = CGPoint(x: bounds.midX, y: contentOffset.y + bounds.height / 2)
-        let events = WheelBurst.steps(lines: lines, linesPerStep: 1)
-        guard events != 0, let spot = cell(at: point) else { return }
+        guard !steps.isEmpty, let spot = cell(at: point) else { return }
         let terminal = getTerminal()
-        let step: WheelScroll.Step = events > 0 ? .up : .down
-        let flags = terminal.encodeButton(button: step.button, release: false, shift: false, meta: false, control: false)
-        for _ in 0..<abs(events) {
+        for step in steps {
+            let flags = terminal.encodeButton(button: step.button, release: false, shift: false, meta: false, control: false)
             terminal.sendEvent(buttonFlags: flags, x: spot.col, y: spot.row, pixelX: Int(point.x), pixelY: Int(bounds.height / 2))
         }
     }

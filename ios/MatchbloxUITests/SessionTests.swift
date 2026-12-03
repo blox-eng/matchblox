@@ -120,6 +120,22 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
+    /// A session's belt is the agent's: with Board picked for the console, it shows Steer, whose
+    /// Escape and Interrupt the agent needs, and no console key. Its ◂ goes back to Needs you, and
+    /// types nothing into the agent.
+    @MainActor
+    func testTheSessionBeltIsTheAgents() {
+        let app = launched(extra: ["-belt.layout", "board"])
+        let terminal = openSession(app, "pocket-belt")
+        for key in ["Escape", "Interrupt"] {
+            XCTAssertTrue(app.buttons[key].firstMatch.waitForExistence(timeout: 5), "no \(key) key on a session's belt: \(app.debugDescription)")
+        }
+        XCTAssertFalse(app.buttons["menu"].exists, "a console key shows on a session's belt")
+        app.buttons["Back to matchblox"].firstMatch.tap()
+        expectNeedsYou(app)
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
     @MainActor
     func testSwipeBackReturnsToNeedsYou() {
         let app = launched()

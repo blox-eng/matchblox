@@ -344,6 +344,7 @@ private final class SessionPaneView: UIView {
 
         belt.isDemo = stream.path.place.target.host.isDemo
         belt.commandsLive = true
+        belt.inSession = true
         // `◂ matchblox` leaves the session; a console's own code never reaches the agent's input.
         belt.onSend = { [weak terminal] bytes in
             switch PaneKey(bytes) {
