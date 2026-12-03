@@ -342,6 +342,18 @@ class AgentTerminalView: TerminalView {
         scrollChanged()
     }
 
+    /// SwiftTerm moves its top row (`yDisp`) with the finger but not with the coast after a
+    /// swipe, so a hold, Copy and the live bottom went by the row where the finger lifted, rows
+    /// away from the text on screen. Up in the history, the top row follows the coast.
+    override var contentOffset: CGPoint {
+        didSet {
+            let height = cellSize.height
+            guard isDecelerating, !isTracking, isScrolledBack, height > 0 else { return }
+            let row = Int(floor(contentOffset.y / height))
+            if row != getTerminal().buffer.yDisp { scrollTo(row: row, notifyAccessibility: false) }
+        }
+    }
+
     override func insertText(_ text: String) {
         onTyped()
         super.insertText(text)
