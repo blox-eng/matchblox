@@ -41,6 +41,9 @@ All notable changes to matchblox are in this file. The format follows
   mode, such as a phone's pane stream, no longer counts as a terminal on
   the desk: it does not hide the USAGE logos, and it never reads as you at
   the keyboard.
+- **The demo leaves once you pair.** Pocket offered the demo beside a real
+  computer and listed it as a machine. Only a phone with no computer offers
+  it now.
 
 ## [0.73.0] - 2026-12-02
 

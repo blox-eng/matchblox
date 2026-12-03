@@ -171,7 +171,7 @@ struct MatchbloxApp: App {
                     problem: scanProblem,
                     notice: scanNotice,
                     onCode: open,
-                    onDemo: store.all().contains(where: \.isDemo) ? nil : { go(.demoScan) },
+                    onDemo: store.offersDemo ? { go(.demoScan) } : nil,
                     onCancel: store.all().isEmpty ? nil : { go(Opening.first(hosts: store.all(), raw: RawConsole().on)) }
                 )
             case .demoScan:

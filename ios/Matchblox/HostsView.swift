@@ -274,11 +274,6 @@ struct HostsView: View {
     private var footer: some View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         return HStack(spacing: 8) {
-            if HomeCopy.showDemoInFooter(hosts: hosts) {
-                Button(action: onDemo) { tall("demo") }
-                    .accessibilityLabel("Try the demo")
-                Text("·").foregroundStyle(Theme.faint)
-            }
             Link(destination: URL(string: "https://docs.matchblox.com/privacy")!) { tall("privacy ↗") }
                 .accessibilityLabel("Privacy policy")
             Text("·").foregroundStyle(Theme.faint)
