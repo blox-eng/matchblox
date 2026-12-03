@@ -39,9 +39,6 @@ class AgentTerminalView: TerminalView {
     private var scrolledBack = false
     /// The navigation stack's swipe back, once the view shows in one.
     private weak var stackPop: UIGestureRecognizer?
-    /// The holds wait for the stack's swipe back, which a still finger at the left edge never
-    /// fails. Off, a hold and the swipe back race: the one that begins first stops the other.
-    var holdsWaitForSwipeBack = true
     nonisolated(unsafe) private var sizeObserver: NSObjectProtocol?
 
     static func font(_ size: TextSize) -> UIFont {
@@ -98,7 +95,7 @@ class AgentTerminalView: TerminalView {
         for handle in selectionHandles {
             for pan in handle.gestureRecognizers ?? [] { gesture.require(toFail: pan) }
         }
-        if let stackPop, waitsForSwipeBack(gesture) { gesture.require(toFail: stackPop) }
+        if let stackPop { gesture.require(toFail: stackPop) }
     }
 
     /// In a navigation stack the pans and long-presses, the selection's included, wait for its
@@ -112,13 +109,10 @@ class AgentTerminalView: TerminalView {
               pop !== stackPop else { return }
         stackPop = pop
         let handlePans = selectionHandles.flatMap { $0.gestureRecognizers ?? [] }
-        for gesture in (gestureRecognizers ?? []) + handlePans where waitsForSwipeBack(gesture) {
+        for gesture in (gestureRecognizers ?? []) + handlePans
+        where gesture is UIPanGestureRecognizer || gesture is UILongPressGestureRecognizer {
             gesture.require(toFail: pop)
         }
-    }
-
-    private func waitsForSwipeBack(_ gesture: UIGestureRecognizer) -> Bool {
-        gesture is UIPanGestureRecognizer || (holdsWaitForSwipeBack && gesture is UILongPressGestureRecognizer)
     }
 
     /// A lift ends any hold: the terminal may take the keys again.

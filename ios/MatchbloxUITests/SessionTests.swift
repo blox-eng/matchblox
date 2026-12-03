@@ -277,8 +277,9 @@ final class SessionTests: XCTestCase {
         XCTAssertGreaterThan(held, 2000, "the terminal holds less than the cap: its top is \(top), \(shown.count) rows")
     }
 
-    /// Native gestures through the history: swipes with momentum reach `line 1000` of 1500, and
-    /// a hold on its row, dragged along it, selects it; Copy puts it on the pasteboard.
+    /// Native gestures through the history: swipes with momentum reach `line 1000` of 1500. A hold
+    /// on `1000`, clear of the left edge where the swipe back wins, selects the word; its start
+    /// handle drags to the line's first letter, and Copy puts `line 1000` on the pasteboard.
     @MainActor
     func testScrollBack500LinesAndCopy() {
         let app = launched(extra: ["-uiTestPasteboard"])
@@ -304,18 +305,28 @@ final class SessionTests: XCTestCase {
         let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
         guard numbers.count == 4 else { return XCTFail("the row has no frame: \(row)") }
         let frame = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
-        let cell = frame.width / Double(row[row.index(after: tab)...].count)
+        let text = row[row.index(after: tab)...]
+        let cell = frame.width / Double(text.count)
+        guard let number = text.range(of: "1000") else { return XCTFail("the row has no 1000: \(row)") }
+        let word = Double(text.distance(from: text.startIndex, to: number.lowerBound))
+        let held = frame.minX + cell * (word + 1.5)
+        XCTAssertGreaterThan(held, 30, "the hold is in the left edge, where the swipe back wins")
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: frame.minX + cell * 0.5, dy: frame.midY))
-        start.press(forDuration: 1.2, thenDragTo: origin.withOffset(CGVector(dx: frame.minX + cell * 11, dy: frame.midY)))
+        origin.withOffset(CGVector(dx: held, dy: frame.midY)).press(forDuration: 1.2)
+        XCTAssertNotNil(copyItem(in: app), "no Copy after the hold: \(app.debugDescription)")
 
-        guard let copy = copyItem(in: app) else { return XCTFail("no Copy after the hold: \(app.debugDescription)") }
+        // The start handle stands on the word's first letter, at the row's top; the lower half of
+        // the row is clear of the menu over it.
+        let handle = origin.withOffset(CGVector(dx: frame.minX + cell * word, dy: frame.minY + frame.height * 0.75))
+        handle.press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: frame.minX, dy: frame.minY + frame.height * 0.75)))
+
+        guard let copy = copyItem(in: app) else { return XCTFail("no Copy after the handle's drag: \(app.debugDescription)") }
         copy.tap()
         let pasteboard = app.descendants(matching: .any)["ui-test-pasteboard"]
         XCTAssertTrue(pasteboard.waitForExistence(timeout: 5), app.debugDescription)
-        let copied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", target), object: pasteboard)
+        let copied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: pasteboard)
         XCTAssertEqual(XCTWaiter().wait(for: [copied], timeout: 5), .completed,
-                       "the pasteboard does not hold \(target): \(pasteboard.value ?? "nil")")
+                       "the pasteboard does not hold exactly \(target): \(pasteboard.value ?? "nil")")
     }
 
     /// The keyboard rises over the bottom of the screen: the pane shrinks above it and the belt,

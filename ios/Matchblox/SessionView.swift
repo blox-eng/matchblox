@@ -308,7 +308,6 @@ private final class SessionPaneView: UIView {
         terminal.inlinePredictionType = .no
         terminal.contentInsetAdjustmentBehavior = .never
         terminal.allowMouseReporting = false
-        terminal.holdsWaitForSwipeBack = false
         terminal.changeScrollback(PaneSnapshot.historyLines)
         terminal.terminalDelegate = self
         terminal.onFocus = { [weak belt] focused in belt?.keyboardUp = focused }
