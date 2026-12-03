@@ -80,10 +80,12 @@ func TestAHostCopyReachesTheDeskTerminal(t *testing.T) {
 	}
 }
 
+// noTmuxEnv is the env without $TMUX and $TMUX_PANE. It keeps
+// $TMUX_TMPDIR, so each server starts where tmuxtest's cleanup ends it.
 func noTmuxEnv() []string {
 	var env []string
 	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "TMUX") {
+		if !strings.HasPrefix(e, "TMUX=") && !strings.HasPrefix(e, "TMUX_PANE=") {
 			env = append(env, e)
 		}
 	}

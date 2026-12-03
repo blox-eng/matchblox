@@ -638,6 +638,7 @@ type Model struct {
 	beside                    string            // the agent pane's id; "" before the split, and where it failed
 	deskFrame                 bool              // Doc.DeskFrame: the first-start notice has been shown
 	frameKind                 string            // header|bar|review when this process is a desk frame; "" the list
+	agentKeys                 bool              // on the desk, a pane other than the list has the keys
 	barMode                   string            // @matchblox_mode: LIST, AGENT, …, or CONFIRM, KEYS, a tab, and the question
 	keySheet                  *keySheet         // the keys sheet over the list; nil while it is closed
 	cogSheet                  *cogSheet         // Machine over the list; nil while it is closed
@@ -977,7 +978,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.watchDeskMode(), next)
 	case deskModeMsg:
-		m.barMode = msg.mode
+		m.barMode, m.agentKeys = msg.mode, !msg.list
 		if msg.live != nil {
 			m.shellLive = msg.live
 		}

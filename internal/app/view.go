@@ -81,7 +81,36 @@ func (m Model) render() string {
 		}
 		return paint(f, m.st.ground, w)
 	}
+	if m.deskEdgeOn() {
+		return m.withDeskEdge(m.frame(w-1), w-1)
+	}
 	return m.frame(w)
+}
+
+// deskEdge is the list's right edge on the four-pane desk, lit on the half
+// that says where the keys are.
+const deskEdge = "▕"
+
+// deskEdgeOn: this is the list pane of an open four-pane desk. There tmux
+// paints a whole pane's outline, so the list draws its own lit edge.
+func (m Model) deskEdgeOn() bool {
+	return m.deskFrame && m.frameKind == "" && m.opt.Beside && m.beside != ""
+}
+
+// withDeskEdge pads each line of f to w and adds the edge: lit on the top
+// half while the list has the keys, on the bottom half while the agent has
+// them, as tmux's border did between two panes.
+func (m Model) withDeskEdge(f string, w int) string {
+	lines := strings.Split(f, "\n")
+	for i, l := range lines {
+		l = ansi.Truncate(l, w, "")
+		edge := " "
+		if top := i < m.height/2; top != m.agentKeys {
+			edge = m.st.accent.Render(deskEdge)
+		}
+		lines[i] = l + strings.Repeat(" ", max(w-ansi.StringWidth(l), 0)) + edge
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m Model) frame(w int) string {

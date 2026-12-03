@@ -85,13 +85,19 @@ func keptPane(run func(args ...string) (string, error), console string) string {
 	return pane
 }
 
-// livePane: tmux still has pane.
+// livePane: tmux does not say that pane is gone. A tmux that does not
+// answer in time (a busy machine) says nothing: the pane counts as live,
+// because a second agent pane split beside a live one stays with no
+// console to close it.
 func livePane(run func(args ...string) (string, error), pane string) bool {
 	if !paneID.MatchString(pane) {
 		return false
 	}
-	got, err := run("display", "-p", "-t", pane, "#{pane_id}")
-	return err == nil && strings.TrimSpace(got) == pane
+	if got, err := run("display", "-p", "-t", pane, "#{pane_id}"); err == nil && strings.TrimSpace(got) == pane {
+		return true
+	}
+	all, err := run("list-panes", "-a", "-F", "#{pane_id}")
+	return err != nil || slices.Contains(strings.Fields(all), pane)
 }
 
 // windowSize is the console window's width and height; 0 for what tmux
