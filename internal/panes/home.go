@@ -65,6 +65,21 @@ func HomeArgv(inTmux, haveTmux bool, name string, self []string) []string {
 	return append(append(mux.Command("", "-u"), "new-session", "-A", "-s", name, "-e", HomeEnv+"=1"), self...)
 }
 
+// HomeSwitchArgv is the command for a console typed in a tmux pane outside
+// its home session: it starts the home session when it is not there (exists
+// false), then moves client, the terminal that shows the pane, to it. With
+// no client, or no binary, it is nil and the console runs in place.
+func HomeSwitchArgv(name string, self []string, exists bool, client string) []string {
+	if client == "" || len(self) == 0 {
+		return nil
+	}
+	argv := mux.Command("", "-u")
+	if !exists {
+		argv = append(append(append(argv, "new-session", "-d", "-s", name, "-e", HomeEnv+"=1"), self...), ";")
+	}
+	return append(argv, "switch-client", "-c", client, "-t", name)
+}
+
 // ConsoleEnv names the console session a new console runs in, when the
 // gate picked it already: the phone's open names the same one (#486).
 const ConsoleEnv = "MATCHBLOX_CONSOLE"
