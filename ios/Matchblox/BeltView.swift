@@ -123,6 +123,9 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     var onSend: ([UInt8]) -> Void = { _ in }
     /// The match head rolled `lines` lines (positive: older). The answer says where they went.
     var onHead: (Int) -> HeadRoute = { _ in .nothing }
+    /// The match head rolled `notches` detents (positive: older), before any speed; nil hands
+    /// the roll to `onHead`.
+    var onHeadNotches: (Int) -> HeadRoute? = { _ in nil }
     /// VoiceOver paged the terminal with the match head (true: toward older lines).
     var onHeadPage: (Bool) -> HeadRoute = { _ in .nothing }
     /// A tap on the Ctrl key: the terminal arms or disarms ctrl for the next typed key.
@@ -210,6 +213,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     private lazy var headDriver: HeadDriver = {
         let driver = HeadDriver(radius: Self.headRadius)
         driver.onLines = { [weak self] lines in self?.onHead(lines) ?? .nothing }
+        driver.onNotches = { [weak self] notches in self?.onHeadNotches(notches) }
         driver.say = { [weak self] message in self?.flash(message) }
         driver.draw = { [weak self] turn, heat, struck in self?.drawHead(turn: turn, heat: heat, struck: struck) }
         driver.onClick = { [weak self] in self?.onSend(Self.enter) }
@@ -1070,12 +1074,20 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     /// tmux) shows as Steer, and the person's pick for the console stays saved.
     var inSession = false {
         didSet {
-            trayModel.offered = inSession ? BeltLayout.inSession : BeltLayout.allCases
+            trayModel.offered = inSession ? BeltLayout.inSession : BeltLayout.picked
             if inSession {
                 turn(to: layout.forSession)
                 trayModel.freshBox(inUse: layout)
             }
         }
+    }
+
+    /// A review shows: the drawer offers Review beside the five, and the belt turns to it without
+    /// saving it, so the person's pick stays the layout to go back to.
+    func showReview() {
+        trayModel.offered = BeltLayout.allCases
+        turn(to: .review)
+        trayModel.freshBox(inUse: .review)
     }
 
     /// Turns to `layout` as the console's board asks, and keeps the person's pick saved.

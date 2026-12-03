@@ -329,6 +329,8 @@ Surface: authentication
 
 - 2026-12-02: review round 1 fixed (a20eb9f2..9b924987). The owner kept the hook forwarders for every hook name (a 50-commit rebase in a match ≈ 1 s): a repository hook added mid-session must still run.
 
+- 2026-12-03, Task 14: "back from files → NEEDS YOU" becomes "back from files → home (`onClose`)". Home is being replaced by one list, so the review is one view, `ReviewEntry(review:host:onClose:)`, that home calls from its review row and that hands back with `onClose`; a chat key hands back the session's id. The REVIEW belt is offered in the drawer only while a review shows (`BeltLayout.picked` elsewhere), and is never saved as the person's pick. The head's detents reach the review through `HeadDriver.onNotches`, before any speed, so one detent is one hunk. The wire is pinned by a Go-written vector, `testdata/phone/review.json` (`TestReviewWireMatchesTheVector`), which the Kit tests decode.
+
 ## Cold read
 
 Cold read: 2026-12-01, 2 fresh readers. Blocker 3, major 19, nit 16. Fixed 35, contested 0, for the person 1, declined 2. Second read: 21 left (blocker 2, major 12, nit 7), listed for the owner with the approval request.

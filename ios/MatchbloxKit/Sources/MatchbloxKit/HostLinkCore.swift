@@ -100,6 +100,18 @@ public actor HostLinkCore {
         return await phone.send(act, id: id)
     }
 
+    /// Sends one act and waits for its answer; nil, and nothing sent, when the link is not live,
+    /// and nil too when it drops before the answer.
+    public func ask(_ act: PhoneAct, id: String) async -> PhoneStream.Reply? {
+        guard let phone else { return nil }
+        return await phone.ask(act, id: id)
+    }
+
+    /// The review and rule cards of this connection's last snapshot.
+    public func reviews() async -> ReviewSnapshot {
+        await phone?.reviews ?? ReviewSnapshot()
+    }
+
     /// Opens a listed session by its phone id. The stream ends when the session ends, is
     /// refused or is closed; ending it closes the session.
     public func openPane(id: String, cols: Int, rows: Int) async -> AsyncStream<PaneEvent> {
@@ -433,5 +445,16 @@ public actor HostLinkCore {
 
     private static func code(_ side: PhoneStream.Outdated) -> String {
         side == .host ? "matchblox" : "pocket"
+    }
+}
+
+/// A review's acts go over the link, each with a fresh id.
+extension HostLinkCore: ReviewHost {
+    public nonisolated var name: String { label }
+
+    public func ask(_ act: PhoneAct) async -> ReviewReply {
+        guard let reply = await ask(act, id: UUID().uuidString) else { return .unreached }
+        if let err = reply.err { return .refused(err) }
+        return .answered(reply.body)
     }
 }
