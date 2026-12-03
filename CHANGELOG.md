@@ -6,6 +6,17 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.74.3] - 2026-12-03
+
+### Fixed
+
+- **A busy machine keeps one agent pane.** A slow tmux
+  answer counted as a gone agent pane, and ⏎ split a second one. The old
+  pane stayed, and nothing closed it. Now only tmux's own word that the
+  pane is gone makes a new one.
+
+## [0.74.2] - 2026-12-03
+
 ### Fixed
 
 - **A pane's snapshot names its mouse modes.** A full-screen agent such
@@ -2380,7 +2391,9 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.3...HEAD
+[0.74.3]: https://github.com/blox-eng/matchblox/compare/v0.74.2...v0.74.3
+[0.74.2]: https://github.com/blox-eng/matchblox/compare/v0.74.1...v0.74.2
 [0.74.1]: https://github.com/blox-eng/matchblox/compare/v0.74.0...v0.74.1
 [0.74.0]: https://github.com/blox-eng/matchblox/compare/v0.73.0...v0.74.0
 [0.73.0]: https://github.com/blox-eng/matchblox/compare/v0.72.1...v0.73.0
