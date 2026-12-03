@@ -22,8 +22,6 @@ extension SSHSession: ConsoleSource {}
 struct ConsoleView: View {
     let host: Host
     let onHosts: (() -> Void)?
-    /// `‹` back to Needs you, for a session opened from it.
-    let onNeedsYou: (() -> Void)?
     let onScanAgain: () -> Void
 
     @State private var connection: ConsoleConnection
@@ -31,33 +29,25 @@ struct ConsoleView: View {
 
     init(
         host: Host,
-        open: Int? = nil,
         onFailure: @escaping (ConnectFailure) -> Void,
         onHosts: (() -> Void)?,
-        onNeedsYou: (() -> Void)? = nil,
         onScanAgain: @escaping () -> Void
     ) {
         self.host = host
         self.onHosts = onHosts
-        self.onNeedsYou = onNeedsYou
         self.onScanAgain = onScanAgain
-        _connection = State(initialValue: ConsoleConnection(host: host, open: open, onFailure: onFailure))
+        _connection = State(initialValue: ConsoleConnection(host: host, onFailure: onFailure))
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let onNeedsYou {
-                backBar(onNeedsYou)
-            }
-            ZStack {
-                TerminalRepresentable(connection: connection, onHosts: onHosts)
-                if connection.showsCover {
-                    cover
-                } else if let failure = connection.keptFailure {
-                    keptFailure(failure)
-                } else if connection.reconnecting {
-                    BreathingLine()
-                }
+        ZStack {
+            TerminalRepresentable(connection: connection, onHosts: onHosts)
+            if connection.showsCover {
+                cover
+            } else if let failure = connection.keptFailure {
+                keptFailure(failure)
+            } else if connection.reconnecting {
+                BreathingLine()
             }
         }
         .sheet(isPresented: Binding(get: { connection.invite }, set: { connection.invite = $0 })) {
@@ -78,25 +68,6 @@ struct ConsoleView: View {
             default: break
             }
         }
-    }
-
-    /// A strip over the terminal, so the `‹` hides none of its rows.
-    private func backBar(_ back: @escaping () -> Void) -> some View {
-        HStack(spacing: 0) {
-            Button(action: back) {
-                Text("‹")
-                    .font(.title2)
-                    .foregroundStyle(Theme.accent)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Back to Needs you")
-            .accessibilityIdentifier("back-needs-you")
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 4)
-        .background(Theme.bg)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
     }
 
     private var cover: some View {
@@ -657,6 +628,8 @@ final class ConsoleConnection {
         case failed(ConnectFailure)
         /// `exited`: the host sent an exit status. With none, the network dropped the session.
         case ended(sawOutput: Bool, exited: Bool)
+        /// The session opened and the console drew nothing within `Opening.firstDrawWait`.
+        case silent
     }
 
     private struct UnlockFailed: Error {
@@ -664,6 +637,8 @@ final class ConsoleConnection {
     }
 
     private(set) var phase = Phase.connecting
+    /// The session open now drew nothing in time: it was closed, so a blank screen never stays.
+    @ObservationIgnored private var silent = false
     /// When this connect began: the match on the cover strikes once for each one.
     private(set) var strike = Date()
     /// The tries ran past `QuietRetry.window`: the console says it is still trying.
@@ -704,8 +679,6 @@ final class ConsoleConnection {
     @ObservationIgnored private var registered = false
     /// Cancelled with the console: nothing registers from the background.
     @ObservationIgnored private var registration: Task<Void, Never>?
-    /// The session a tapped link opens; the console opens plainly once it has been live.
-    @ObservationIgnored private var openSession: Int?
     private let host: Host
     private let onFailure: (ConnectFailure) -> Void
     #if DEBUG
@@ -723,9 +696,8 @@ final class ConsoleConnection {
         ProcessInfo.processInfo.arguments.contains("-demoSlowInvite") ? .seconds(20) : .seconds(2)
     }
 
-    init(host: Host, open: Int?, onFailure: @escaping (ConnectFailure) -> Void) {
+    init(host: Host, onFailure: @escaping (ConnectFailure) -> Void) {
         self.host = host
-        self.openSession = open
         self.onFailure = onFailure
     }
 
@@ -879,6 +851,10 @@ final class ConsoleConnection {
             case .failed(let failed):
                 consoleLog.error("connect failed: \(String(describing: failed), privacy: .public)")
                 failure = failed
+            case .silent:
+                consoleLog.error("console drew nothing")
+                phase = .failed(Opening.silentMessage(host: host.label), scanAgain: false)
+                return
             case .ended(sawOutput: _, exited: false):
                 consoleLog.error("session dropped with no exit status")
                 // The session opened, so the address is right. One that lasted starts its tries
@@ -982,12 +958,13 @@ final class ConsoleConnection {
         let size = terminalSize
         let output: AsyncStream<Data>
         do {
-            output = try await session.open(command: Opening.consoleCommand(host: host, open: openSession), pty: size)
+            output = try await session.open(command: "matchblox console", pty: size)
         } catch {
             return .failed(error)
         }
         guard !Task.isCancelled else { return .ended(sawOutput: false, exited: false) }
         let sawOutput = await serve(session, output: output, openedAt: size)
+        if silent { return .silent }
         return .ended(sawOutput: sawOutput, exited: await session.exitStatus != nil)
     }
 
@@ -1017,16 +994,18 @@ final class ConsoleConnection {
             terminal?.getTerminal().resetToInitialState()
             terminal?.forgetScrollBack()
         }
-        phase = .live
-        stillTrying = false
-        // The demo starts over each time it opens: it keeps no screen.
-        wasLive = !host.isDemo
         var sight = HostSight()
         sight.markSeen(host.fingerprint)
-        // Teach BOX once after the first console land (pair or demo) on the visible belt.
-        onBecameLive()
-        let opened = openSession != nil
-        openSession = nil
+        // The console is live once it draws: until then the cover says it connects. One that
+        // draws nothing in time is closed and says so, never a blank screen.
+        silent = false
+        let watch = Task { [weak self] in
+            try? await Task.sleep(for: Opening.firstDrawWait)
+            guard let self, !Task.isCancelled else { return }
+            self.silent = true
+            await source.close()
+        }
+        defer { watch.cancel() }
         let now = terminalSize
         if now != size {
             sink.yield(.resize(cols: now.cols, rows: now.rows))
@@ -1039,12 +1018,20 @@ final class ConsoleConnection {
         var signal = AgentSignalFilter()
         consoleMarks = false
         paneAgent = PaneAgent()
-        if opened { paneAgent.opened(at: ContinuousClock.now) }
         settling?.cancel()
         settling = nil
         onAgent(nil)
         onBoard("")
         for await chunk in output {
+            if !sawOutput {
+                watch.cancel()
+                phase = .live
+                stillTrying = false
+                // The demo starts over each time it opens: it keeps no screen.
+                wasLive = !host.isDemo
+                // Teach BOX once after the first console land (pair or demo) on the visible belt.
+                onBecameLive()
+            }
             sawOutput = true
             let (pass, raw, board) = signal.feed(ArraySlice(chunk))
             if !pass.isEmpty {

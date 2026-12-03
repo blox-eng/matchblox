@@ -120,7 +120,8 @@ struct MatchbloxApp: App {
             RawConsole().on = false
         }
         #endif
-        _router = State(initialValue: Router(first: Opening.first(hosts: HostStore.standard.all()), raw: RawConsole().on))
+        let raw = RawConsole().on
+        _router = State(initialValue: Router(first: Opening.first(hosts: HostStore.standard.all(), raw: raw), raw: raw))
     }
 
     var body: some Scene {
@@ -171,7 +172,7 @@ struct MatchbloxApp: App {
                     notice: scanNotice,
                     onCode: open,
                     onDemo: store.all().contains(where: \.isDemo) ? nil : { go(.demoScan) },
-                    onCancel: store.all().isEmpty ? nil : { go(Opening.first(hosts: store.all())) }
+                    onCancel: store.all().isEmpty ? nil : { go(Opening.first(hosts: store.all(), raw: RawConsole().on)) }
                 )
             case .demoScan:
                 DemoScanView(
@@ -181,7 +182,7 @@ struct MatchbloxApp: App {
                             go(.needsYou)
                         }
                     },
-                    onBack: { go(Opening.first(hosts: store.all())) }
+                    onBack: { go(Opening.first(hosts: store.all(), raw: RawConsole().on)) }
                 )
             case .pair(let draft):
                 PairingView(
@@ -195,10 +196,9 @@ struct MatchbloxApp: App {
                     onScanAgain: { go(.scan) }
                 )
                 .id(draft.payload.key)
-            case .console(let host, let session):
+            case .console(let host):
                 ConsoleView(
                     host: host,
-                    open: session,
                     onFailure: { failure in
                         var sight = HostSight()
                         sight.markFailed(host.fingerprint)
@@ -219,7 +219,7 @@ struct MatchbloxApp: App {
             case .needsYou, .session:
                 NeedsYouView(
                     model: needsYou,
-                    onConsole: { go(.console($0, open: nil)) },
+                    onConsole: RawConsole().on ? { go(.console($0)) } : nil,
                     onSession: { host, session in
                         router.open(SessionTarget(host: host, id: session.id, name: session.name), from: .needsYou, raw: RawConsole().on)
                     },
@@ -234,7 +234,7 @@ struct MatchbloxApp: App {
                     host: host,
                     failure: failure,
                     store: store,
-                    onRetry: { go(.console($0, open: nil)) },
+                    onRetry: { go(.console($0)) },
                     onScanAgain: { go(.scan) }
                 )
             case .island:
@@ -339,10 +339,15 @@ struct MatchbloxApp: App {
                 if host.fingerprint == live?.fingerprint {
                     router.back()
                 } else {
-                    go(.console(host, open: nil))
+                    go(RawConsole().on ? .console(host) : .needsYou)
                 }
             },
             onBack: { router.back() },
+            onRawConsole: { on in
+                RawConsole().on = on
+                // Off, nothing shows the console: not even the one under home.
+                if !on, case .console = router.base { go(.hosts) }
+            },
             onNeedsYou: store.all().isEmpty ? nil : { go(.needsYou) },
             onPair: { go(.scan) },
             onIsland: { go(.island) },
@@ -378,7 +383,7 @@ struct MatchbloxApp: App {
             } else if case .console = router.base {
                 return
             } else {
-                go(Opening.first(hosts: store.all()))
+                go(Opening.first(hosts: store.all(), raw: RawConsole().on))
             }
             return
         }

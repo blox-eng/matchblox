@@ -21,7 +21,7 @@ final class OpeningTests: XCTestCase {
         LastPlace(defaults: defaults).remember(.session(desk, id: "a1b2c3d4e5f6", name: "api"))
         let kept = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("pocket.") }.mapValues { "\($0)" }
         XCTAssertEqual(kept, ["pocket.last.host": desk.fingerprint, "pocket.last.id": "a1b2c3d4e5f6"])
-        XCTAssertEqual(Opening.first(hosts: [desk], last: LastPlace(defaults: defaults)), .session(desk, id: "a1b2c3d4e5f6", name: ""))
+        XCTAssertEqual(Opening.first(hosts: [desk], last: LastPlace(defaults: defaults), raw: false), .session(desk, id: "a1b2c3d4e5f6", name: ""))
     }
 
     /// An older link names a session by number: no number opens a session any more (the owner,
@@ -37,56 +37,59 @@ final class OpeningTests: XCTestCase {
     }
 
     func testFirstRoute() {
-        XCTAssertEqual(Opening.first(hosts: [], last: place()), .hosts)
+        XCTAssertEqual(Opening.first(hosts: [], last: place(), raw: false), .hosts)
     }
 
     /// Needs you is the first screen for one paired host or several: their sessions on one screen.
     func testPairedHostsOpenOnNeedsYou() {
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: place()), .needsYou)
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: place()), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: place(), raw: false), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: place(), raw: false), .needsYou)
     }
 
-    /// The owner relaunched Pocket and had to find the host and the session again: the console
-    /// they left from opens again, on its session.
-    func testRelaunchOpensTheConsoleLeftFrom() {
+    /// The owner relaunched Pocket and had to find the host again: with `Raw console` on, the
+    /// console they left from opens again, on its list, as does the computer of a kept session.
+    /// Off, no launch shows the console.
+    func testRelaunchOpensTheConsoleLeftFromOnlyInRawMode() {
+        let hosts = [host("ws-1"), host("ws-2")]
         let last = place()
-        last.remember(.console(host("ws-2"), open: 17))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: last), .console(host("ws-2"), open: 17))
-        last.remember(.console(host("ws-1"), open: nil))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1"), host("ws-2")], last: last), .console(host("ws-1"), open: nil))
+        last.remember(.console(host("ws-2")))
+        XCTAssertEqual(Opening.first(hosts: hosts, last: last, raw: true), .console(host("ws-2")))
+        XCTAssertEqual(Opening.first(hosts: hosts, last: last, raw: false), .needsYou)
+        last.remember(.session(host("ws-1"), id: "a1b2c3d4e5f6", name: "api"))
+        XCTAssertEqual(Opening.first(hosts: hosts, last: last, raw: true), .console(host("ws-1")))
     }
 
     /// Back on Needs you or the hosts screen, the owner left the console: the next launch opens Needs you.
     func testLeavingTheConsoleForgetsIt() {
         for away in [Route.needsYou, .hosts] {
             let last = place()
-            last.remember(.console(host("ws-1"), open: 3))
+            last.remember(.console(host("ws-1")))
             last.remember(away)
-            XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .needsYou)
+            XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last, raw: true), .needsYou)
         }
     }
 
     /// A host out of reach keeps the place: the next launch tries the same console again.
     func testAnUnreachableHostKeepsThePlace() {
         let last = place()
-        last.remember(.console(host("ws-1"), open: 3))
+        last.remember(.console(host("ws-1")))
         last.remember(.reach(host("ws-1"), .unreachable))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .console(host("ws-1"), open: 3))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last, raw: true), .console(host("ws-1")))
     }
 
     /// A removed host and the demo never open at launch.
     func testARemovedHostOrTheDemoOpensNeedsYou() {
         let last = place()
-        last.remember(.console(host("gone"), open: 2))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last), .needsYou)
+        last.remember(.console(host("gone")))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: last, raw: true), .needsYou)
         let demo = place()
-        demo.remember(.console(.demo, open: nil))
-        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: demo), .needsYou)
+        demo.remember(.console(.demo))
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: demo, raw: true), .needsYou)
     }
 
     /// A host with no phone mode opens its console, as before, with the line that says what to update.
     func testFallbackRouteIsTheConsole() {
-        XCTAssertEqual(Opening.fallback(host: host("desk")), .console(host("desk"), open: nil))
+        XCTAssertEqual(Opening.fallback(host: host("desk")), .console(host("desk")))
         XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .host), "Update matchblox on desk for the native list")
         XCTAssertEqual(Opening.fallbackLine(host: "desk", update: .pocket), "Update Pocket for the native list of desk")
     }
@@ -119,11 +122,21 @@ final class OpeningTests: XCTestCase {
     func testReconnectMessagesAreDistinct() {
         let failures: [ConnectFailure] = [.unreachable, .hostKeyChanged, .refused, .closed("x")]
         let messages = failures.map { Opening.message(for: $0, host: "ws-1") }
-            + [Opening.removedNotice([host("ws-1")]), Opening.endedMessage(host: "ws-1"), Opening.stopsAtOnceMessage(host: "ws-1")]
+            + [Opening.removedNotice([host("ws-1")]), Opening.endedMessage(host: "ws-1"), Opening.stopsAtOnceMessage(host: "ws-1"),
+               Opening.silentMessage(host: "ws-1")]
         XCTAssertEqual(Set(messages).count, messages.count)
         for message in messages {
             XCTAssertFalse(message.replacingOccurrences(of: "iPhone", with: "").lowercased().contains("phone"), message)
         }
+    }
+
+    /// A console that opens and draws nothing left a blank screen with no way out but the host.
+    func testSilentMessageNamesTheFix() {
+        XCTAssertEqual(
+            Opening.silentMessage(host: "ws-1"),
+            "matchblox console on ws-1 opened but shows nothing. Tap Try again."
+        )
+        XCTAssertEqual(Opening.firstDrawWait, .seconds(15))
     }
 
     func testRemovedNoticeNamesTheFix() {

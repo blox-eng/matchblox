@@ -5,8 +5,8 @@ import SwiftUI
 /// computer, and one line for every other session.
 struct NeedsYouView: View {
     @Bindable var model: NeedsYouModel
-    /// A computer's console, on its list of sessions.
-    let onConsole: (Host) -> Void
+    /// A computer's console, on its list of sessions: nil unless `Raw console` is on.
+    let onConsole: ((Host) -> Void)?
     /// One session's pane, by its phone id and name.
     let onSession: (Host, PhoneSession) -> Void
     /// Pocket's home, with its settings.
@@ -233,7 +233,7 @@ struct NeedsYouView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             ForEach(model.links) { link in
-                Button { onConsole(link.host) } label: {
+                Button { onConsole?(link.host) } label: {
                     HStack(spacing: 5) {
                         Circle()
                             .fill(Self.dot(link.phase))
@@ -246,8 +246,9 @@ struct NeedsYouView: View {
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
+                .disabled(onConsole == nil)
                 .accessibilityLabel("\(link.label), \(Self.word(link.phase))")
-                .accessibilityHint("Opens the console of \(link.label)")
+                .accessibilityHint(onConsole == nil ? Text("") : Text("Opens the console of \(link.label)"))
                 .accessibilityIdentifier("computer-\(link.label)")
             }
         }
@@ -397,13 +398,17 @@ struct NeedsYouView: View {
     private var notices: some View {
         ForEach(model.links) { link in
             if case .outdated(let outdated) = link.phase {
-                Button { onConsole(link.host) } label: {
-                    Text(Opening.fallbackLine(host: link.label, update: outdated))
-                        .foregroundStyle(Theme.warn)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                let line = Text(Opening.fallbackLine(host: link.label, update: outdated))
+                    .foregroundStyle(Theme.warn)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                if let onConsole {
+                    Button { onConsole(link.host) } label: {
+                        line.contentShape(Rectangle())
+                    }
+                    .accessibilityHint("Opens the console of \(link.label)")
+                } else {
+                    line
                 }
-                .accessibilityHint("Opens the console of \(link.label)")
             }
         }
         ForEach(model.problems, id: \.self) { problem in

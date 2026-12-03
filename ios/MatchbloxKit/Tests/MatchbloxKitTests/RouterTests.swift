@@ -86,7 +86,7 @@ final class RouterTests: XCTestCase {
         raw.on = true
         XCTAssertTrue(RawConsole(defaults: defaults).on)
         for router in everyOpen() {
-            XCTAssertEqual(router.base, .console(desk, open: nil))
+            XCTAssertEqual(router.base, .console(desk))
             XCTAssertNil(router.session)
         }
     }
@@ -101,17 +101,17 @@ final class RouterTests: XCTestCase {
     }
 
     func testBuzzWhileHomeIsOverTheRawConsole() throws {
-        var router = Router(first: .console(desk, open: nil))
+        var router = Router(first: .console(desk), raw: true)
         router.box()
         XCTAssertEqual(router.layer, .home)
         router.go(.island)
         XCTAssertEqual(router.layer, .island)
-        XCTAssertEqual(router.base, .console(desk, open: nil))
+        XCTAssertEqual(router.base, .console(desk))
         router.back()
         XCTAssertEqual(router.layer, .home)
 
         router.open(try link(id: api.id), hosts: [desk, buildBox], raw: true)
-        XCTAssertEqual(router.base, .console(desk, open: nil))
+        XCTAssertEqual(router.base, .console(desk))
         XCTAssertNil(router.layer)
         XCTAssertNil(router.session)
     }

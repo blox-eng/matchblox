@@ -1,7 +1,8 @@
 import Foundation
 
 /// `matchblox://open?host=<8 hex>&id=<12 hex>`: opens a session of a host in the app by its
-/// phone id. An older `session=<n>` link still reads; without either, the host's console.
+/// phone id. An older `session=<n>` link still reads, and opens Needs you, as one with neither
+/// does; in raw mode every link opens the host's console (`Router.open`).
 public struct OpenLink: Equatable, Sendable {
     public let host: String
     public let id: String?
@@ -48,9 +49,6 @@ public struct OpenLink: Equatable, Sendable {
         let item = id.map { "&id=\($0)" } ?? session.map { "&session=\($0)" } ?? ""
         return URL(string: "matchblox://open?host=\(host)" + item)!
     }
-
-    /// The command that opens the same session on the host, or the console.
-    public var command: String { session.map { "matchblox console --open \($0)" } ?? "matchblox console" }
 
     static func isHost8(_ s: String) -> Bool {
         s.utf8.count == 8 && s.utf8.allSatisfy(isLowerHex)

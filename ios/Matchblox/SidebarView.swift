@@ -5,7 +5,8 @@ import SwiftUI
 /// Pocket's own settings.
 struct SidebarView: View {
     let model: NeedsYouModel
-    let onConsole: (Host) -> Void
+    /// Nil unless `Raw console` is on: no computer opens its console then.
+    let onConsole: ((Host) -> Void)?
     let onSpace: (String) -> Void
     let onSettings: () -> Void
     let onPair: () -> Void
@@ -18,7 +19,7 @@ struct SidebarView: View {
                     .frame(minHeight: 44)
                 section("Computers") {
                     ForEach(model.links) { link in
-                        Button { onConsole(link.host) } label: {
+                        Button { onConsole?(link.host) } label: {
                             HStack(spacing: 8) {
                                 Circle()
                                     .fill(NeedsYouView.dot(link.phase))
@@ -32,8 +33,9 @@ struct SidebarView: View {
                             }
                             .row()
                         }
+                        .disabled(onConsole == nil)
                         .accessibilityLabel("\(link.label), \(status(link))")
-                        .accessibilityHint("Opens the console of \(link.label)")
+                        .accessibilityHint(onConsole == nil ? Text("") : Text("Opens the console of \(link.label)"))
                         .accessibilityIdentifier("sidebar-computer-\(link.label)")
                     }
                 }

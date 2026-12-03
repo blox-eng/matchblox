@@ -194,13 +194,7 @@ extension Opening {
             return hosts.isEmpty ? .scan : .hosts
         }
         if let id = link.id { return .session(host, id: id, name: "") }
-        return link.session == nil ? .console(host, open: nil) : .needsYou
-    }
-
-    /// The command a console runs: one session when the route came from a link.
-    public static func consoleCommand(host: Host, open: Int?) -> String {
-        guard let open, let link = OpenLink(host: host8(host.fingerprint), session: open) else { return "matchblox console" }
-        return link.command
+        return link.session == nil ? .console(host) : .needsYou
     }
 
     public static func notReachable(host: String) -> String {

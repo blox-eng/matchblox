@@ -30,9 +30,9 @@ final class DemoHostTests: XCTestCase {
         XCTAssertEqual(Set(row[0].keys), ["label", "address", "port", "user", "fingerprint"])
     }
 
-    /// The demo opens on Needs you, fed by its bundled phone state; its console is a tap away.
+    /// The demo opens on Needs you, fed by its bundled phone state.
     func testOneDemoHostOpensNeedsYou() {
-        XCTAssertEqual(Opening.first(hosts: [.demo]), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [.demo], raw: false), .needsYou)
     }
 
     func testPairingARealHostRemovesTheDemo() throws {

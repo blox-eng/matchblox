@@ -118,11 +118,11 @@ public struct Router: Equatable, Sendable {
 
     /// The console of `host` on its list; the one already open stays as it was.
     private mutating func console(_ host: Host) {
-        if case .console(let live, _) = base, live == host {
+        if case .console(let live) = base, live == host {
             leave()
             layer = nil
         } else {
-            go(.console(host, open: nil))
+            go(.console(host))
         }
     }
 
