@@ -37,8 +37,6 @@ public struct Router: Equatable, Sendable {
     public private(set) var layer: Layer?
     /// Sessions opened so far: a second tap on the same session opens it again.
     public private(set) var opens = 0
-    /// Sessions left whose streams the app has still to close; it empties the list.
-    public var closing: [SessionPlace] = []
 
     /// A kept session opens over Needs you, so `‹` goes there.
     public init(first: Route, raw: Bool = false) {
@@ -55,7 +53,6 @@ public struct Router: Equatable, Sendable {
             console(target.host)
             return
         }
-        leave()
         layer = nil
         base = from
         session = SessionPlace(target: target, from: from)
@@ -86,7 +83,7 @@ public struct Router: Equatable, Sendable {
 
     public mutating func back() {
         if session != nil {
-            leave()
+            session = nil
             return
         }
         switch layer {
@@ -98,7 +95,7 @@ public struct Router: Equatable, Sendable {
     /// `BOX`: home, over the raw console so `‹` finds it as it was.
     public mutating func box() {
         if case .console = base {
-            leave()
+            session = nil
             layer = .home
         } else {
             go(.hosts)
@@ -106,7 +103,7 @@ public struct Router: Equatable, Sendable {
     }
 
     public mutating func go(_ next: Route) {
-        leave()
+        session = nil
         if case .console = base, layer != nil, next == .island {
             layer = .island
             return
@@ -125,16 +122,10 @@ public struct Router: Equatable, Sendable {
     /// The console of `host` on its list; the one already open stays as it was.
     private mutating func console(_ host: Host) {
         if case .console(let live) = base, live == host {
-            leave()
+            session = nil
             layer = nil
         } else {
             go(.console(host))
         }
-    }
-
-    private mutating func leave() {
-        guard let session else { return }
-        closing.append(session)
-        self.session = nil
     }
 }

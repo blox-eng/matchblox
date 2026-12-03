@@ -15,14 +15,10 @@ final class RouterTests: XCTestCase {
         try XCTUnwrap(OpenLink(host: "f10f7812", id: id, session: session))
     }
 
-    /// The stream of the first session closes before the second opens: a key typed on the way
-    /// can only reach the session on screen.
-    func testOpeningAnotherSessionClosesTheFirst() {
+    func testOpeningAnotherSessionReplacesTheFirst() {
         var router = Router(first: .needsYou)
         router.open(api, from: .needsYou, raw: false)
-        XCTAssertEqual(router.closing, [])
         router.open(web, from: .needsYou, raw: false)
-        XCTAssertEqual(router.closing, [SessionPlace(target: api, from: .needsYou)])
         XCTAssertEqual(router.session, SessionPlace(target: web, from: .needsYou))
     }
 
@@ -33,7 +29,6 @@ final class RouterTests: XCTestCase {
         router.back()
         XCTAssertNil(router.session)
         XCTAssertEqual(router.base, .needsYou)
-        XCTAssertEqual(router.closing, [SessionPlace(target: api, from: .needsYou)])
     }
 
     func testBoxOpensHome() {
@@ -43,7 +38,6 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(router.base, .hosts)
         XCTAssertNil(router.session)
         XCTAssertNil(router.layer)
-        XCTAssertEqual(router.closing, [SessionPlace(target: api, from: .needsYou)])
     }
 
     /// The session a link names, which the app opens once nothing covers Needs you.

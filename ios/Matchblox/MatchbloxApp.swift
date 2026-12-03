@@ -302,7 +302,6 @@ struct MatchbloxApp: App {
     /// Keeps one stream, the open session's: a new open closes the one before it, and a session
     /// the router left is closed. A session that ends goes back, and Needs you says so.
     private func followRouter() {
-        if !router.closing.isEmpty { router.closing = [] }
         guard let open = router.session else {
             session?.close()
             return
