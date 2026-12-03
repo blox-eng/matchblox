@@ -237,9 +237,10 @@ func TestAPhoneComesBackToItsOwnConsole(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("SSH_TTY", "/dev/ttys004")
 	t.Setenv("SSH_ORIGINAL_COMMAND", remote.ConsoleCommand)
-	oldArgs, oldRun, oldList := os.Args, gateRun, homeListing
-	t.Cleanup(func() { os.Args, gateRun, homeListing = oldArgs, oldRun, oldList })
+	oldArgs, oldRun, oldList, oldRuns := os.Args, gateRun, homeListing, consoleRuns
+	t.Cleanup(func() { os.Args, gateRun, homeListing, consoleRuns = oldArgs, oldRun, oldList, oldRuns })
 	gateRun = func([]string) error { return nil }
+	consoleRuns = func(string) bool { return true }
 	open := func(listing, id string) string {
 		t.Helper()
 		t.Setenv(panes.ConsoleEnv, "")
@@ -263,6 +264,12 @@ func TestAPhoneComesBackToItsOwnConsole(t *testing.T) {
 	}
 	if got := open("matchblox\t1\t\nmatchblox-2\t1\t\nmatchblox-3\t0\t\n", "0123456789ab"); got != "matchblox-4" {
 		t.Errorf("with its console shown elsewhere the phone got %q, want matchblox-4", got)
+	}
+	// A console that no longer runs there is not the phone's to come back
+	// to: it held a bare shell, and no console moved the phone (2026-12-02).
+	consoleRuns = func(name string) bool { return name != "matchblox-4" }
+	if got := open("matchblox\t1\t\nmatchblox-4\t0\t\n", "0123456789ab"); got != "matchblox-2" {
+		t.Errorf("with no console left in its matchblox-4 the phone got %q, want a fresh matchblox-2", got)
 	}
 }
 

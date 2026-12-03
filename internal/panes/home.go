@@ -3,6 +3,7 @@ package panes
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,27 @@ func onHome(args ...string) []string { return append(mux.Command(""), args...) }
 // HomeMarkArgv marks the session of the console's pane as a console's own.
 func HomeMarkArgv(pane string) []string {
 	return onHome("set-option", "-t", pane, HomeOption, "1")
+}
+
+// ConsolePaneOption marks the pane a console runs in. A pane option dies
+// with its pane: a session whose console exited, or a shell that took its
+// name, has no pane with it.
+const ConsolePaneOption = "@matchblox_console"
+
+// ConsoleMarkArgv marks pane as the one its console runs in.
+func ConsoleMarkArgv(pane string) []string {
+	return onHome("set-option", "-p", "-t", pane, ConsolePaneOption, "1")
+}
+
+// ConsoleRunsArgv lists the console mark of each pane of session.
+func ConsoleRunsArgv(session string) []string {
+	return onHome("list-panes", "-s", "-t", "="+session, "-F", "#{"+ConsolePaneOption+"}")
+}
+
+// ConsoleRuns reads ConsoleRunsArgv's listing: a pane of the session runs
+// its console.
+func ConsoleRuns(listing string) bool {
+	return slices.Contains(strings.Fields(listing), "1")
 }
 
 // HomeArgv is the command that runs the console in its own tmux session,
