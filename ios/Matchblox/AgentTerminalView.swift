@@ -88,19 +88,21 @@ class AgentTerminalView: TerminalView {
     }
 
     /// SwiftTerm adds its mouse and selection pans only once it needs them: they wait for the
-    /// selection's handles, and for the stack's swipe back, too.
+    /// selection's handles, and the pans for the stack's swipe back, too.
     override func addGestureRecognizer(_ gesture: UIGestureRecognizer) {
         super.addGestureRecognizer(gesture)
         guard gesture is UIPanGestureRecognizer || gesture is UILongPressGestureRecognizer else { return }
         for handle in selectionHandles {
             for pan in handle.gestureRecognizers ?? [] { gesture.require(toFail: pan) }
         }
-        if let stackPop { gesture.require(toFail: stackPop) }
+        if let stackPop, gesture is UIPanGestureRecognizer { gesture.require(toFail: stackPop) }
     }
 
-    /// In a navigation stack the pans and long-presses, the selection's included, wait for its
-    /// swipe back. That swipe begins only within the left edge, so the pop wins there and
-    /// elsewhere fails at the touch's start.
+    /// In a navigation stack SwiftTerm's pans wait for its swipe back. That swipe begins only
+    /// within the left edge, so the pop wins there and elsewhere fails at the touch's start.
+    /// A hold does not wait: a still finger at the edge never fails the pop, so the swipe back
+    /// waits for the hold instead (`SwipeBack`). The handles' pans, which the hold waits for,
+    /// do not wait either, or the three would wait on each other.
     override func didMoveToWindow() {
         super.didMoveToWindow()
         var responder = next
@@ -108,9 +110,7 @@ class AgentTerminalView: TerminalView {
         guard window != nil, let pop = (responder as? UIViewController)?.navigationController?.interactivePopGestureRecognizer,
               pop !== stackPop else { return }
         stackPop = pop
-        let handlePans = selectionHandles.flatMap { $0.gestureRecognizers ?? [] }
-        for gesture in (gestureRecognizers ?? []) + handlePans
-        where gesture is UIPanGestureRecognizer || gesture is UILongPressGestureRecognizer {
+        for gesture in gestureRecognizers ?? [] where gesture is UIPanGestureRecognizer {
             gesture.require(toFail: pop)
         }
     }

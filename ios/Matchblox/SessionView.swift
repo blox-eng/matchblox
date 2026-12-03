@@ -429,4 +429,11 @@ private final class SwipeBack: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         (stack?.viewControllers.count ?? 0) > 1
     }
+
+    /// A still finger at the left edge selects: the swipe back waits for the terminal's hold,
+    /// which fails as soon as the finger moves.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                           shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
+        other is UILongPressGestureRecognizer && other.view is AgentTerminalView
+    }
 }
