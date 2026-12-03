@@ -128,6 +128,9 @@ func (w *World) Wire(s *service.Service) {
 	s.WorktreeStep = func(context.Context, string, string) ([]string, string, error) { return nil, "", errRefused }
 	s.MatchGit = func(context.Context, string, ...string) (string, error) { return "", nil } // the fixture has no git to read
 	s.WorkGit = func(context.Context, string, ...string) (string, error) { return "", nil }
+	s.ReviewGit = func(context.Context, string, ...string) ([]byte, error) { return nil, errRefused }
+	s.LearnRun = func(context.Context, []string, []byte) ([]byte, error) { return nil, errRefused }
+	s.HoldExe = "/usr/local/bin/matchblox" // a demo match's push is held as on a real machine; no git runs its hooks
 }
 
 // paneMouse says every demo agent reads the mouse, so a wheel in the chat goes
@@ -274,11 +277,15 @@ func (w *World) start(argv []string) error {
 	}
 	name, dir := argv[nameAt+1], argv[dirAt+1]
 	agent := argv[dirAt+2:]
-	// The real process inherits the launch context through env. Keep that
-	// wrapper out of cmdline, as /proc does after env execs the agent.
+	// The real process inherits the launch context and the push hold
+	// through env. Keep that wrapper out of cmdline, as /proc does after env
+	// execs the agent.
 	contextEnv := ""
 	if len(agent) > 2 && agent[0] == "env" && strings.HasPrefix(agent[1], "MATCHBLOX_CONTEXT=") {
-		contextEnv, agent = agent[1]+"\x00", agent[2:]
+		agent = agent[1:]
+		for len(agent) > 1 && strings.Contains(agent[0], "=") {
+			contextEnv, agent = contextEnv+agent[0]+"\x00", agent[1:]
+		}
 	}
 	newPID, paneNo := firstPID+w.started, firstPane+w.started
 	newPane := "%" + strconv.Itoa(paneNo)

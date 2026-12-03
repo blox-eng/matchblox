@@ -30,6 +30,7 @@ type besideTmux struct {
 	using  string   // the window's active pane, "" when tmux does not say
 	chain  string   // the window's @matchblox_chain
 	cmd    string   // the agent pane's current command
+	start  string   // a pane's start command
 	agent  string   // what the agent pane shows, for capture-pane
 	slow   []string // commands that tmux does not answer in time
 	calls  [][]string
@@ -71,6 +72,9 @@ func (b *besideTmux) run(args ...string) (string, error) {
 		}
 		if args[len(args)-1] == "#{pane_current_command}" {
 			return b.cmd + "\n", nil
+		}
+		if args[len(args)-1] == "#{pane_start_command}" {
+			return b.start + "\n", nil
 		}
 		if args[len(args)-1] == "#{window_width} #{window_height}" && b.winH != "" {
 			return b.winW + " " + b.winH + "\n", nil

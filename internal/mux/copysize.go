@@ -73,7 +73,13 @@ var windowSizes = []string{"largest", "smallest", "manual", "latest"}
 // SizedWindows lists every window of the server with its mark. A window
 // with no mark is not in the list.
 func (t Tmux) SizedWindows() ([]SizedWindow, error) {
-	out, err := t.run(slices.Concat(t.commandArgv(), []string{"list-windows", "-a", "-F", "#{window_id}\t#{" + SizedMark + "}"}))
+	return t.markedWindows(SizedMark)
+}
+
+// markedWindows lists every window of the server whose option mark is set,
+// with its value.
+func (t Tmux) markedWindows(mark string) ([]SizedWindow, error) {
+	out, err := t.run(slices.Concat(t.commandArgv(), []string{"list-windows", "-a", "-F", "#{window_id}\t#{" + mark + "}"}))
 	if err != nil {
 		return nil, err
 	}

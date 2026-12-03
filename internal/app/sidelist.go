@@ -286,6 +286,11 @@ func (m Model) sidePanes(folded bool) []paneKey {
 
 func (m Model) buildSidePanes(folded bool) []paneKey {
 	var out []paneKey
+	if folded || !m.sideFold[sideNeed] {
+		for _, p := range m.proposals() {
+			out = append(out, proposalKey(p.host, p.ID))
+		}
+	}
 	for _, g := range m.sideGroups() {
 		if !folded && m.sideFold[g.state] {
 			continue

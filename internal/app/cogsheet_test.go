@@ -45,13 +45,16 @@ func plainBody(m Model) []string {
 	}
 	out := make([]string, len(lines)-3)
 	for i, l := range lines[3:] {
-		out[i] = strings.TrimRight(l, " ")
+		out[i] = strings.TrimRight(strings.TrimSuffix(l, deskEdge), " ") // the desk list's lit edge is not body
 	}
 	return out
 }
 
 func machinePlain(m Model) []string {
 	w := max(m.width, minWidth)
+	if m.deskEdgeOn() { // the lit edge takes the list's last column
+		w--
+	}
 	lines := m.machinePanel(w).lines
 	out := make([]string, len(lines))
 	for i, l := range lines {

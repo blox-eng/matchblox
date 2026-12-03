@@ -22,40 +22,35 @@ const FlipElsewhere = "prefix s flips from an agent's pane to its chain's room"
 // MatchOption marks an agent pane the service samples (mux.MatchOption).
 const MatchOption = "@matchblox_match"
 
-// flipFrom keeps, for the hand-off, the client that pressed and the pane it
-// pressed in. A format inside send-keys -H is not expanded, so the binding
-// writes them here first, and run-shell -C reads them back at the console.
-const flipFrom = "@matchblox_flip"
-
 // handOff is what the flip key does in a marked pane, as a tmux command
-// list: note the client's tty and pane, take the client to the console as
-// the way back does (goHome), and hand the console of the session it is
-// in now the kind, the tty and the pane, as one APC.
+// list: take the client to the console as the way back does (goTo), and
+// hand the console of the session it is in now the kind, the client's tty
+// and the pane it pressed in, as one APC.
 func handOff(kind string) string {
-	return noteFrom + " ; " + goHome[2] + " ; " + handIn("#{==:#{session_name},#{client_session}}", keycmd.FlipPrefix(kind))
+	return expanded(wayBack+" ; "+handIn("#{==:#{session_name},#{client_session}}", keycmd.FlipPrefix(kind), fromHere), toHere, consoleOf, fromHere, clientFrom)
 }
 
-// jumpOff is what ⌥ and digit n do in a marked pane: it hands the console
-// the digit, the tty and the pane as handOff does, but leaves the client
-// where it is. The console moves it, or types the key back for a phone, which
-// has no ⌥ and sent Esc then the digit. The console is the one goTo finds
-// that has a console pane, in jumpOption. With no console pane to read it,
-// the key goes on to the pane as typed.
-func jumpOff(n int) string {
-	toConsole := "#{&&:#{==:#{session_name},#{" + goToOption + "}}," + atHome + "}"
-	pick := "#{?" + aConsolePaneIn(toConsole) + ",#{" + goToOption + "},#{?" + aConsolePaneIn("#{==:#{session_name},"+Home+"}") +
-		"," + Home + ",#{?" + aConsolePaneIn("1") + "," + anyConsole + ",}}}"
-	in := "#{||:#{==:#{" + jumpOption + "}," + anyConsole + "},#{==:#{session_name},#{" + jumpOption + "}}}"
-	return noteFrom + ` ; run-shell -C "set-option -g ` + goToOption + ` ` + consoleOf + `" ; run-shell -C "set-option -g ` + jumpOption + ` '` + pick +
-		`'" ; if-shell -F "#{!=:#{` + jumpOption + `},}" { ` + handIn(in, keycmd.JumpPrefix(n)) + ` } { send-keys M-` + strconv.Itoa(n) + ` }`
-}
+// jumpOff is what ⌥ and a digit do in a marked pane, with digitHere for the
+// digit: it hands the console the digit, the tty and the pane as handOff
+// does, but leaves the client where it is. The console moves it, or types
+// the key back for a phone, which has no ⌥ and sent Esc then the digit. The
+// console is the one goTo finds when it has a console pane, else the first
+// console. With no console pane in either, the key goes on to the pane as
+// typed.
+var jumpOff = func() string {
+	to := "#{&&:#{==:#{session_name}," + toHere + "}," + atHome + "}"
+	pick := "#{?" + aConsolePaneIn(to) + "," + toHere + "," + Home + "}"
+	either := aConsolePaneIn("#{||:" + to + ",#{==:#{session_name}," + Home + "}}")
+	return filled(`if-shell -F "#{!=:`+either+`,}" { `+handIn("#{==:#{session_name},"+pick+"}", keycmd.FlipPrefix("jump"), digitHere+" "+fromHere)+
+		` } { send-keys M-`+digitHere+` }`, toHere, consoleOf, fromHere, clientFrom)
+}()
 
-// jumpOption is the session whose console a jump goes to, anyConsole for
-// every console's, or empty for none.
-const (
-	jumpOption = "@matchblox_jump"
-	anyConsole = "*"
-)
+// jumpOption holds jumpOff for every client alike; each ⌥ and digit expands
+// it in its own client's context, with its digit.
+const jumpOption = "@matchblox_jumpoff"
+
+// digitHere is the digit of jumpOff.
+const digitHere = "<n>"
 
 // aConsolePaneIn is not empty while a session where the format in is true
 // has a pane handIn sends to.
@@ -63,15 +58,12 @@ func aConsolePaneIn(in string) string {
 	return "#{S:#{?" + in + ",#{W:#{P:#{?" + isConsolePane + ",1,}}},}}"
 }
 
-// noteFrom keeps the client's tty and pane in flipFrom.
-const noteFrom = `run-shell -C "set-option -g ` + flipFrom + ` '#{client_tty} #{pane_id}'"`
-
-// handIn sends prefix, flipFrom and ESC \ to each console pane of the
-// sessions where the format in is true.
-func handIn(in, prefix string) string {
+// handIn sends prefix, text and ESC \ to each console pane of the sessions
+// where the format in is true.
+func handIn(in, prefix, text string) string {
 	return `run-shell -C "#{S:#{?` + in + `,#{W:#{P:#{?` + isConsolePane +
 		`,send-keys -t #{pane_id} -H ` + hexKeys(prefix) +
-		` ; send-keys -t #{pane_id} -l '#{` + flipFrom + `}' ; send-keys -t #{pane_id} -H 1b 5c ; ,}}},}}"`
+		` ; send-keys -t #{pane_id} -l '` + text + `' ; send-keys -t #{pane_id} -H 1b 5c ; ,}}},}}"`
 }
 
 // FlipKeysArgv binds ⌥s and ⌥n, and the phone's flip and next buttons
@@ -113,15 +105,14 @@ func FlipKeysArgv() []string {
 
 // JumpKeysArgv binds ⌥1 … ⌥9, beside FlipKeysArgv: one command would be
 // too long for tmux. In a marked pane each goes straight to that session's
-// pane (jumpOff); in any other pane it goes on as typed.
+// pane (jumpOff, kept once in jumpOption); in any other pane it goes on as
+// typed.
 func JumpKeysArgv() []string {
-	argv := mux.Command("")
+	argv := append(mux.Command(""), "set-option", "-g", jumpOption, jumpOff)
 	for n := 1; n <= 9; n++ {
-		if n > 1 {
-			argv = append(argv, ";")
-		}
 		key := "M-" + strconv.Itoa(n)
-		argv = append(argv, "bind-key", "-n", key, "if-shell", "-F", "#{"+MatchOption+"}", jumpOff(n), "send-keys "+key)
+		argv = append(argv, ";", "bind-key", "-n", key, "if-shell", "-F", "#{"+MatchOption+"}",
+			`run-shell -C "#{E;s/`+digitHere+`/`+strconv.Itoa(n)+`/:`+jumpOption+`}"`, "send-keys "+key)
 	}
 	return argv
 }

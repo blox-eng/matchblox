@@ -1,7 +1,9 @@
 package panes
 
 import (
+	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/blox-eng/matchblox/internal/keycmd"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -40,6 +42,51 @@ func ShellFlipArgv(table string, writeDesk bool) []string {
 func BesideKeysArgv() []string {
 	guard := "#{&&:" + atHome + ",#{" + sample.BesideOption + "}}"
 	return onHome("bind-key", "-n", BesideKey, "if-shell", "-F", guard, "run-shell -C '"+flipBeside+"'", "send-keys "+BesideKey)
+}
+
+// CloseBeforeOption keeps the line `tmux list-keys -T prefix x` gave before
+// matchblox bound it, so a second console start does not take matchblox's
+// own binding as the builder's.
+const CloseBeforeOption = "@matchblox_close_before"
+
+// closeKeyLine is a list-keys line for prefix x: its repeat flag, then the
+// command. tmux writes the line's command separators as `\;`.
+var closeKeyLine = regexp.MustCompile(`^bind-key\s+(-r\s+)?-T\s+prefix\s+x\s+(.+)$`)
+
+// CloseKeyBefore is the builder's own list-keys line for prefix x: keys, or
+// kept (CloseBeforeOption) where keys is matchblox's binding. It is ""
+// where x had no binding: then prefix x does nothing outside the console's
+// window, as before.
+func CloseKeyBefore(keys, kept string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(keys), "\n")
+	if strings.Contains(line, hexKeys(keycmd.ClosePrefix)) {
+		line = kept
+	}
+	if strings.Contains(line, hexKeys(keycmd.ClosePrefix)) || !closeKeyLine.MatchString(line) {
+		return ""
+	}
+	return line
+}
+
+// CloseKeyArgv binds prefix x. In a window that names its console it hands
+// the console the id of the pane with the keys, and tmux closes nothing:
+// the console knows which panes are its own. Elsewhere it runs the command
+// of before (CloseKeyBefore), with its repeat flag.
+func CloseKeyArgv(before string) []string {
+	guard := "#{&&:" + atHome + ",#{" + sample.ConsoleOption + "}}"
+	hand := "run-shell -C 'send-keys -t " + handTarget + " -H " + hexKeys(keycmd.ClosePrefix) +
+		" ; send-keys -t " + handTarget + " -l #{pane_id} ; send-keys -t " + handTarget + " -H 1b 5c'"
+	bind := []string{"bind-key"}
+	act := []string{"if-shell", "-F", guard, hand}
+	if m := closeKeyLine.FindStringSubmatch(before); m != nil {
+		if m[1] != "" {
+			bind = append(bind, "-r")
+		}
+		// One argument of if-shell is one command list: its separator is ;.
+		act = append(act, strings.ReplaceAll(strings.TrimSpace(m[2]), ` \; `, " ; "))
+	}
+	bind = append(append(bind, "-T", "prefix", "x"), act...)
+	return onHome(append([]string{"set-option", "-g", CloseBeforeOption, before, ";"}, bind...)...)
 }
 
 // endBeside, in a window whose console pane was #{hook_pane}, forgets the

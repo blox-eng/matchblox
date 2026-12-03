@@ -68,7 +68,7 @@ func (m Model) sideKeep() Model {
 	order := m.sideOrder()
 	at := m.sideAt
 	gone := !slices.ContainsFunc(m.sideSessions(), func(s sample.Session) bool { return paneOf(s) == at })
-	if at.waits() { // a waiting row is no session: it stays while the list draws it
+	if at.waits() || at.proposes() { // a waiting row or a rule card is no session: it stays while the list draws it
 		gone = !slices.Contains(order, at)
 	}
 	if at != (paneKey{}) && gone {
@@ -157,6 +157,14 @@ func (m Model) sideKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		// alt+letter, and the phone has no alt key: the letter types.
 		m.toLine()
 		next, cmd := m.lineKey(letterOf(k), s, ok)
+		return next, cmd, true
+	case m.sidePlace == placeChat && m.chosenSide().proposes():
+		if p, ok := m.chosenProposal(); ok {
+			if next, cmd, done := m.proposalKeyPress(k, p); done {
+				return next, cmd, true
+			}
+		}
+		next, cmd := m.listKey(k, s, ok) // a rule card has no line: the list keys act
 		return next, cmd, true
 	case m.sidePlace == placeChat && bkey.Matches(k, m.keys.side.Jump):
 		return m, m.jumpTo(int(k.Code-'0'), s.Host), true
@@ -360,6 +368,9 @@ func (m Model) noRowWhy() string {
 	switch {
 	case waits:
 		return v.Wait.Name + " waits for recover · matchblox recover reopens it"
+	case m.chosenSide().proposes():
+		rk := m.keys.rule
+		return "a rule card takes " + rk.Place.Help().Key + " for the place, " + rk.Yes.Help().Key + " or " + rk.No.Help().Key
 	case m.filter != "":
 		return `nothing matches "` + m.filter + `" · ` + m.keys.main.Back.Help().Key + " clears"
 	case m.boardHost != "":

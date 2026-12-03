@@ -2,6 +2,7 @@ package gitscan
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -281,5 +282,19 @@ func TestNameTellsSameNamedReposApart(t *testing.T) {
 	}
 	if got := Name(nil, "/dev/api"); got != "api" {
 		t.Errorf("Name with no report = %q, want api", got)
+	}
+}
+
+// OutputMax stops reading past max and says so; under it, it is Output.
+func TestOutputMaxStops(t *testing.T) {
+	out, err := OutputMax(exec.Command("git", "--version"), 1<<20)
+	if err != nil || !strings.HasPrefix(string(out), "git version") {
+		t.Fatalf("%q %v", out, err)
+	}
+	if out, err := OutputMax(exec.Command("git", "--version"), 3); !errors.Is(err, ErrTooLarge) || out != nil {
+		t.Fatalf("%q %v", out, err)
+	}
+	if _, err := OutputMax(exec.Command("git", "no-such-command"), 1<<20); err == nil {
+		t.Fatal("a failing git gave no error")
 	}
 }

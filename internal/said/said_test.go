@@ -26,6 +26,19 @@ var screenCases = []struct {
 
   Press enter to confirm or esc to cancel
 `, "Would you like to run the following command?", Permits},
+	// Codex 0.172.0, captured live: Folder access before the first turn.
+	{"codex folder access", `
+  Folder access
+  /work/app
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code
+  automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved.
+
+› 1. Trust and continue
+  2. Back to Agent Command Center
+
+  enter continue · esc back
+`, "Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code", Permits},
 	// Cursor's CLI, captured on a live machine.
 	{"cursor approval", `
   Run the shell command: touch second.txt && date

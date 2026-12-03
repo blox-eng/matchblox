@@ -25,10 +25,15 @@ func (h sideState) head() string {
 }
 
 // sideStateOf is the state of a session: the first rule that holds. A park
-// by the owner holds whatever else is true. A question, a permission or a
+// by the owner holds anything but a review. A question, a permission or a
 // go needs the owner even while the session works or the stoker holds it.
-// A session that waits on a ship runs on the agent's own state.
+// A session that waits on a ship runs on the agent's own state. A review
+// that waits, went out unreviewed or cannot be read needs the owner before
+// all of it: HELD is a park, and a finished match is idle.
 func (m Model) sideStateOf(s sample.Session) sideState {
+	if _, ok := m.reviewOf(s); ok {
+		return sideNeed
+	}
 	h, held := m.holdOf(s)
 	if p, ok := m.pendingOf(s); ok && p.kind == actPark { // a park sent shows at once
 		if p.park {
@@ -189,11 +194,12 @@ func (m Model) heldWhy(s sample.Session) string {
 }
 
 // needCount is every session that needs the owner, on every host in view
-// and in every chain, whatever the filters hide: one the owner parked is
-// not counted, nor one on a host that is not reached, nor one on a hidden
-// host that s does not show.
+// and in every chain, whatever the filters hide, and every rule proposal:
+// one the owner parked is not counted unless it has a review card, nor one
+// on a host that is not reached, nor one on a hidden host that s does not
+// show.
 func (m Model) needCount() int {
-	n := 0
+	n := len(m.proposals())
 	for _, s := range m.sideSessions() {
 		if m.sideStateOf(s) == sideNeed && !m.stale(s.Host) && (!m.hostHidden(s.Host) || m.inView(s.Host)) {
 			n++

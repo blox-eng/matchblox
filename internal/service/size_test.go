@@ -10,13 +10,14 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
+	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/tmuxtest"
 )
 
-// fakeWindows is a tmux that lists the windows of listed and notes each
-// argv it is asked to run.
+// fakeWindows is a tmux that lists the windows of listed with their sized
+// mark, none with a pocket mark, and notes each argv it is asked to run.
 type fakeWindows struct {
 	mu     sync.Mutex
 	ran    [][]string
@@ -29,7 +30,7 @@ func (f *fakeWindows) tmux(argv []string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ran = append(f.ran, slices.Clone(argv))
-	if slices.Contains(argv, "list-windows") {
+	if slices.Contains(argv, "#{window_id}\t#{"+mux.SizedMark+"}") {
 		return f.listed, nil
 	}
 	return "", nil
@@ -72,10 +73,14 @@ func TestStartPutsBackWindowsLeftSized(t *testing.T) {
 	unset := func(window string, tmux ...string) []string {
 		return append(tmux, "set-option", "-w", "-u", "-t", window, "window-size", ";", "set-option", "-w", "-u", "-t", window, "@matchblox-sized")
 	}
+	pockets := func(tmux ...string) []string {
+		return append(tmux, "list-windows", "-a", "-F", "#{window_id}\t#{@matchblox-pocket}")
+	}
 	on := []string{"tmux", "-L", "matchblox-test"}
 	want := [][]string{
 		list("tmux"), unset("@1", "tmux"), restore("@3", "latest", "tmux"),
 		list(on...), unset("@1", on...), restore("@3", "latest", on...),
+		pockets("tmux"), pockets(on...),
 	}
 	if got := f.steps(); !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("ran %q\nwant %q", got, want)
@@ -154,5 +159,70 @@ func TestAWatchNeverSizesTheAgentsWindow(t *testing.T) {
 	}
 	if got := tmux("display-message", "-p", "-t", "text", "#{"+mux.SizedMark+"}"); got != "" {
 		t.Fatalf("mark %q left after a start", got)
+	}
+}
+
+// TestRestoreCoversEveryServer: a phone can hold a window on any server an
+// agent runs on, so a start gives back the windows of each server its
+// first sample names, not only the builder's and the stoker's.
+func TestRestoreCoversEveryServer(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", server, "-f", "/dev/null"}, args...)...).CombinedOutput() //nolint:gosec // the test's own server
+		if err != nil {
+			t.Fatalf("tmux %q: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tmux("new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "cat")
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	layout := tmux("display-message", "-p", "-t", "work", "#{window_layout}")
+	tmux("resize-window", "-t", "work", "-x", "40", "-y", "20")
+	tmux("set-option", "-w", "-t", "work", mux.PocketMark, `{"window_size":"","cols":80,"rows":24,"layout":"`+layout+`","active":"`+pane+`"}`)
+
+	s := newTest(t, time.Hour)
+	s.sample = func() sample.Snapshot {
+		return sample.Snapshot{At: time.Now(), Sessions: []sample.Session{{Agent: "claude", PID: 41, Pane: sample.OnServer(pane, server), Name: "api", Status: "idle"}}}
+	}
+	run(t, s)
+	until(t, "the mark gone", func() bool { return tmux("show-options", "-wqv", "-t", "work", mux.PocketMark) == "" })
+	if got := tmux("show-options", "-wqv", "-t", "work", "window-size"); got != "" {
+		t.Errorf("window-size %q, want unset again", got)
+	}
+}
+
+// TestRestoreLeavesAHeldWindow: a phone can take a window between the
+// service's start and its first sample; the restore then leaves it held.
+func TestRestoreLeavesAHeldWindow(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", server, "-f", "/dev/null"}, args...)...).CombinedOutput() //nolint:gosec // the test's own server
+		if err != nil {
+			t.Fatalf("tmux %q: %v %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tmux("new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "cat")
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	s := newTest(t, time.Hour)
+	c, err := panestream.Open(t.Context(), server, pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	if err := s.sizer.Take(t.Context(), c, pane, 40, 20); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.sampled = []sample.Session{{Agent: "claude", PID: 41, Pane: sample.OnServer(pane, server), Name: "api"}}
+	s.mu.Unlock()
+	s.restorePockets()
+	if tmux("show-options", "-wqv", "-t", "work", mux.PocketMark) == "" {
+		t.Error("the restore dropped the mark of a held window")
+	}
+	if got := tmux("display-message", "-p", "-t", "work", "#{window_width}x#{window_height}"); got != "40x20" {
+		t.Errorf("the held window is %s, want 40x20", got)
 	}
 }

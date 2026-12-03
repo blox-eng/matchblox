@@ -139,6 +139,13 @@ func TestServiceHelloSaysPhone(t *testing.T) {
 	}
 }
 
+func TestServiceHelloSaysPanes(t *testing.T) {
+	s, ctx, _ := phoneTest(t, "toolu_1")
+	if _, h := connectPhone(t, ctx, s); !h.Panes {
+		t.Fatalf("hello %+v", h)
+	}
+}
+
 // A phone's process is not in a pane, yet its pick is a person's: the
 // gate's key line names them, as a console's terminal does.
 func TestPhonePickLands(t *testing.T) {

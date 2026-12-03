@@ -203,7 +203,7 @@ func TestPhoneChainIsNamedByItsFirstMember(t *testing.T) {
 	}
 }
 
-var update = flag.Bool("update", false, "write testdata/phone/demo.json from the hand-built docs")
+var update = flag.Bool("update", false, "write the vectors in testdata/phone from the hand-built values")
 
 const phoneVector = "../../testdata/phone/demo.json"
 
@@ -343,5 +343,16 @@ func TestPhoneSessionsOutsideTmuxHaveDistinctIDs(t *testing.T) {
 	}
 	if again := Phone(doc, "desk"); again.Sessions[3].ID != p.Sessions[3].ID {
 		t.Errorf("id changed between snapshots: %q, %q", p.Sessions[3].ID, again.Sessions[3].ID)
+	}
+}
+
+func TestIsPhoneID(t *testing.T) {
+	if !IsPhoneID("a1b2c3d4e5f6") {
+		t.Error("a1b2c3d4e5f6 is not a phone id")
+	}
+	for _, v := range []string{"A1B2C3D4E5F6", "a1b2c3d4e5f", "a1b2c3d4e5f60", "../../etc/pa", "%3", ""} {
+		if IsPhoneID(v) {
+			t.Errorf("%q is a phone id", v)
+		}
 	}
 }

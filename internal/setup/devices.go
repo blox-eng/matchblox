@@ -232,6 +232,12 @@ func Devices(home string) ([]Device, error) {
 	return out, nil
 }
 
+// PairedPhone: a phone key line with id lets the phone in.
+func PairedPhone(home, id string) bool {
+	ds, err := Devices(home)
+	return err == nil && ValidPairID(id) && slices.ContainsFunc(ds, func(d Device) bool { return d.Kind == "phone" && d.ID == id })
+}
+
 // RemoveDevice takes out the line of one phone or laptop, by its name (a
 // laptop's name is its key comment) or, when names repeat, by its
 // fingerprint. A device with an id also loses its note of MarkDeviceIn and

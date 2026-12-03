@@ -1,0 +1,242 @@
+package review
+
+import (
+	"errors"
+	"sync"
+	"testing"
+	"time"
+)
+
+func openStore(t *testing.T, root, repo, branch string) *Store {
+	t.Helper()
+	s, err := Open(root, repo, branch)
+	if err != nil {
+		t.Fatalf("Open(%q, %q): %v", repo, branch, err)
+	}
+	return s
+}
+
+func comment(head, file string, line int, text string) Comment {
+	return Comment{File: file, Line: line, Side: "new", Code: "return nil", Text: text, Head: head, At: time.Unix(1700000000, 0).UTC()}
+}
+
+func TestApprovalBindsOneHead(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
+	if err := s.Approve("3f9a2c1", "desk", Target{URL: "u", Ref: "refs/heads/feat"}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Approved("3f9a2c1") {
+		t.Fatal("3f9a2c1 is not approved")
+	}
+	if s.Approved("8b0e4d2") {
+		t.Fatal("8b0e4d2 is approved without a yes")
+	}
+}
+
+func TestApprovalNamesItsSource(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
+	if err := s.Approve("3f9a2c1", "phone", Target{URL: "u", Ref: "refs/heads/feat"}); err == nil {
+		t.Fatal("Approve from an unknown source: no error")
+	}
+}
+
+func TestUnsentCommentsSurvive(t *testing.T) {
+	root := t.TempDir()
+	s := openStore(t, root, "acme/shop", "feat/ux-pass")
+	want := []Comment{comment("3f9a2c1", "main.go", 12, "why nil?"), comment("3f9a2c1", "app.go", 4, "name it")}
+	for _, c := range want {
+		if err := s.Comment(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again := openStore(t, root, "acme/shop", "feat/ux-pass")
+	got := again.Unsent("3f9a2c1")
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("after reopen: %+v, want %+v", got, want)
+	}
+	if h := again.History(); len(h) != 0 {
+		t.Fatalf("history before a send: %+v", h)
+	}
+}
+
+func TestSendMovesComments(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
+	for _, c := range []Comment{comment("3f9a2c1", "main.go", 12, "a"), comment("3f9a2c1", "main.go", 30, "b")} {
+		if err := s.Comment(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Sent("3f9a2c1"); err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Unsent("3f9a2c1"); len(u) != 0 {
+		t.Fatalf("unsent after Sent: %+v", u)
+	}
+	if u := s.Unsent("8b0e4d2"); len(u) != 0 {
+		t.Fatalf("new head lists unsent: %+v", u)
+	}
+	h := s.History()
+	if len(h) != 1 {
+		t.Fatalf("history: %+v, want one send", h)
+	}
+	e := h[0]
+	if e.Kind != "send" || e.Head != "3f9a2c1" || e.Repo != "acme/shop" || e.Branch != "ux-pass" || len(e.Comments) != 2 {
+		t.Fatalf("entry: %+v", e)
+	}
+	if len(e.Files) != 1 || e.Files[0] != "main.go" {
+		t.Fatalf("files: %v, want [main.go]", e.Files)
+	}
+}
+
+func TestSendTwiceIsOneSend(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
+	if err := s.Comment(comment("3f9a2c1", "main.go", 1, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sent("3f9a2c1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sent("3f9a2c1"); !errors.Is(err, ErrNothingToSend) {
+		t.Fatalf("second Sent: %v, want ErrNothingToSend", err)
+	}
+	if h := s.History(); len(h) != 1 {
+		t.Fatalf("history: %d entries, want 1", len(h))
+	}
+}
+
+func TestTwoApprovalsAtOnce(t *testing.T) {
+	root := t.TempDir()
+	desk := openStore(t, root, "acme/shop", "ux-pass")
+	pocket := openStore(t, root, "acme/shop", "ux-pass")
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, a := range []struct {
+		s    *Store
+		from string
+	}{{desk, "desk"}, {pocket, "pocket"}} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = a.s.Approve("3f9a2c1", a.from, Target{URL: "u", Ref: "refs/heads/feat"})
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !desk.Approved("3f9a2c1") {
+		t.Fatal("not approved")
+	}
+	if h := desk.History(); len(h) != 1 || h[0].Kind != "ok" {
+		t.Fatalf("history: %+v, want one ok", h)
+	}
+}
+
+func TestDiscardNeedsYes(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
+	if err := s.Comment(comment("3f9a2c1", "main.go", 1, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Discard(""); err == nil {
+		t.Fatal("Discard without yes: no error")
+	}
+	if u := s.Unsent("3f9a2c1"); len(u) != 1 {
+		t.Fatalf("comments after a refused discard: %+v", u)
+	}
+	if err := s.Discard("yes"); err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Unsent("3f9a2c1"); len(u) != 0 {
+		t.Fatalf("comments after discard: %+v", u)
+	}
+}
+
+func TestHistoryIsPerRepo(t *testing.T) {
+	root := t.TempDir()
+	shop := openStore(t, root, "acme/shop", "ux-pass")
+	if err := shop.Approve("3f9a2c1", "desk", Target{URL: "u", Ref: "refs/heads/feat"}); err != nil {
+		t.Fatal(err)
+	}
+	web := openStore(t, root, "acme/web", "ux-pass")
+	if h := web.History(); len(h) != 0 {
+		t.Fatalf("acme/web history: %+v", h)
+	}
+	if web.Approved("3f9a2c1") {
+		t.Fatal("acme/web sees acme/shop's approval")
+	}
+	if h := shop.History(); len(h) != 1 || h[0].Repo != "acme/shop" {
+		t.Fatalf("acme/shop history: %+v", h)
+	}
+}
+
+func TestBaseIsKeptOnce(t *testing.T) {
+	root := t.TempDir()
+	s := openStore(t, root, "acme/shop", "ux-pass")
+	if err := s.SetBase("main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetBase("dev"); err != nil {
+		t.Fatal(err)
+	}
+	if b := openStore(t, root, "acme/shop", "ux-pass").Base(); b != "main" {
+		t.Fatalf("Base() = %q, want main", b)
+	}
+}
+
+func TestStoreRefusesEscapingNames(t *testing.T) {
+	for _, n := range []struct{ repo, branch string }{
+		{"../x", "main"},
+		{"a/../../b", "main"},
+		{"acme/shop", "../x"},
+		{"acme/shop", "a/../../b"},
+		{"", "main"},
+		{"acme/shop", ""},
+		{"..", "main"},
+	} {
+		if _, err := Open(t.TempDir(), n.repo, n.branch); err == nil {
+			t.Errorf("Open(%q, %q): no error", n.repo, n.branch)
+		}
+	}
+}
+
+// Hostile: a record of a remote's default is kept once; a later launch,
+// from a checkout the agent may have moved, does not overwrite it.
+func TestRecordedDefaultIsNeverOverwritten(t *testing.T) {
+	root := t.TempDir()
+	first := map[string]RemoteDefault{"u": {Branch: "main", SHA: "aaa"}}
+	if err := RecordDefaults(root, "acme/app", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordDefaults(root, "acme/app", map[string]RemoteDefault{"u": {Branch: "trunk", SHA: "bbb"}, "v": {Branch: "main", SHA: "ccc"}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Defaults(root, "acme/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["u"].Branch != "main" || got["u"].SHA != "aaa" || got["v"].SHA != "ccc" {
+		t.Fatalf("Defaults = %+v, want u kept at main aaa and v added", got)
+	}
+}
+
+// A second comment on a line takes the first one's place, and a comment
+// with no text takes the line's comment away, as in the review pane.
+func TestACommentReplacesItsLine(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "ux-pass")
+	for _, c := range []Comment{comment("3f9a2c1", "main.go", 12, "first"), comment("3f9a2c1", "main.go", 12, "second"), comment("3f9a2c1", "app.go", 4, "keep")} {
+		if err := s.Comment(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if u := s.Unsent("3f9a2c1"); len(u) != 2 || u[0].Text != "second" || u[1].Text != "keep" {
+		t.Fatalf("unsent %+v, want second and keep", u)
+	}
+	if err := s.Comment(comment("3f9a2c1", "main.go", 12, "")); err != nil {
+		t.Fatal(err)
+	}
+	if u := s.Unsent("3f9a2c1"); len(u) != 1 || u[0].Text != "keep" {
+		t.Fatalf("unsent %+v, want keep only", u)
+	}
+}
