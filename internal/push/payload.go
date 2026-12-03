@@ -91,6 +91,11 @@ type Buzz struct {
 	N      int    `json:"n"`
 	ID     string `json:"id,omitempty"`
 	Sealed []byte `json:"sealed"`
+	// Name is the machine of a wait the desk relays, and Via the desk's
+	// own Host8: the phone opens it through Via. Both are "" for the
+	// machine's own.
+	Name string `json:"name,omitempty"`
+	Via  string `json:"via,omitempty"`
 }
 
 // RegisterRequest is what the phone sends a host to be pushed to. Grants maps

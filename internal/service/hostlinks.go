@@ -56,6 +56,11 @@ type HostLinks struct {
 	after func(time.Duration) <-chan time.Time
 	// Changed is called after any link changes, outside the lock.
 	Changed func()
+	// OnState is given each new state of a live host, with the Host8 its
+	// hello named and ssh trusts, outside the lock. Nil: none.
+	OnState func(host, host8 string, st proto.State)
+	// endStream ends a phone's stream of a host that ended it there.
+	endStream func(rs *relayStream, why string)
 
 	mu    sync.Mutex
 	order []string
@@ -78,6 +83,11 @@ type hostLink struct {
 	// are the watches sent and not yet answered. A host may send a watch's
 	// first screen before its result, so that screen goes to asked's console.
 	watchers, asked map[string]*watcher
+	// opens are the phones' opens it owes an opened, by the id they went
+	// with; streams are the phones' streams it shows, by its own id. The
+	// streams stay over a lost link and resume on the next.
+	opens   map[string]*openWait
+	streams map[string]*relayStream
 	// st is the host's last state, without its history, found and used,
 	// which hist, found and used keep from the snapshots that had them.
 	// stGen counts its states, foundGen the changes of found or used.
@@ -144,7 +154,8 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 			continue
 		}
 		hctx, stop := context.WithCancel(ctx)
-		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1), watchers: map[string]*watcher{}, asked: map[string]*watcher{}}
+		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1), watchers: map[string]*watcher{}, asked: map[string]*watcher{},
+			opens: map[string]*openWait{}, streams: map[string]*relayStream{}}
 		l.links[h] = k
 		wg.Add(1)
 		go func() { defer wg.Done(); l.keep(hctx, k) }()
@@ -208,8 +219,15 @@ func (l *HostLinks) snapshot(k *hostLink, st proto.State) {
 	k.st, k.link.State = &st, &st
 	k.stGen++
 	l.ver++
+	host, host8 := k.link.Name, ""
+	if k.link.Hello != nil {
+		host8 = k.link.Hello.Host8
+	}
 	l.mu.Unlock()
 	l.changed()
+	if l.OnState != nil {
+		l.OnState(host, host8, st)
+	}
 }
 
 // hostsSeen is what one console was sent of the links: their change count,
@@ -349,7 +367,7 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 				l.update(k, func(link *proto.HostLink) { link.Hello = &h })
 				return versionErr{h.Version}
 			}
-			if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}, Relay: true}); err != nil {
+			if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: l.Self, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}, Relay: true}); err != nil {
 				return lost(err)
 			}
 			if !live {
@@ -370,6 +388,10 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			l.answered(k, env.ID, env.Body)
 		case proto.KindScreen, proto.KindCopy:
 			l.shown(k, env)
+		case proto.KindOpened:
+			l.paneOpened(k, env)
+		case proto.KindOutput, proto.KindEnded:
+			l.paneShown(k, env, l.endStream)
 		}
 	}
 }
@@ -471,7 +493,13 @@ func (s *Service) startLinks(ctx context.Context) {
 	}
 	path := s.HostsPath
 	keys, host8 := s.hostKeys()
-	l := &HostLinks{Self: s.hostName(), Keys: keys, Host8: host8, Known: s.KnownKeys, Dial: s.DialHost, Hosts: func() []string { return hosts.Read(path) }, Changed: s.broadcast}
+	l := &HostLinks{Self: s.hostName(), Keys: keys, Host8: host8, Known: s.KnownKeys, Dial: s.DialHost, Hosts: func() []string { return hosts.Read(path) }, Changed: s.broadcast,
+		OnState: func(host, host8 string, st proto.State) {
+			if s.Push != nil {
+				s.Push.OnHost(host, host8, st)
+			}
+		},
+		endStream: func(rs *relayStream, why string) { s.endRelayed(rs, why, false) }}
 	s.mu.Lock()
 	s.links = l
 	s.mu.Unlock()

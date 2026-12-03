@@ -91,9 +91,14 @@ func (s *Service) holdAt(pane string) (holds.Hold, bool) {
 // yet. A later sample that sees an id Rebinds the hold onto it.
 func parkPendingID(pane string) string { return "pane:" + pane }
 
-// park toggles the builder's hold on the session in pane: nothing types
-// into a parked session, and the stoker leaves it alone.
-func (s *Service) park(pane string) proto.Result {
+// park sets the builder's hold on the session in pane: text "" toggles
+// it, as a console's z does; "on" holds and "off" lets go, whatever it was,
+// as a phone asks. Nothing types into a parked session, and the stoker
+// leaves it alone.
+func (s *Service) park(pane, text string) proto.Result {
+	if text != "" && text != "on" && text != "off" {
+		return proto.Result{Err: phoneParkText}
+	}
 	if s.Holds == nil {
 		return proto.Result{Err: "parking is off"}
 	}
@@ -101,10 +106,16 @@ func (s *Service) park(pane string) proto.Result {
 		if h.By == holds.ByStoker {
 			return proto.Result{Err: h.Name + " is held by the stoker: z lets it go"}
 		}
+		if text == "on" {
+			return proto.Result{}
+		}
 		if _, _, err := s.Holds.Release(h.SessionID); err != nil {
 			return proto.Result{Err: err.Error()}
 		}
 		s.republish()
+		return proto.Result{}
+	}
+	if text == "off" {
 		return proto.Result{}
 	}
 	h, ok := s.newHold(pane)

@@ -148,11 +148,13 @@ func TestARelayKeepsTheRemoteChecks(t *testing.T) {
 
 // A phone reaches another machine only in Task 8: a pick, which a phone
 // may send to the desk, is refused for build-box.
+// A phone that is no pairing acts on no other machine; a paired one is
+// TestPhoneActsStayInTheAllowList's.
 func TestARelayFromAPhoneIsRefused(t *testing.T) {
 	desk, _, ctx := relayPair(t)
 	r := read(connectAs(t, ctx, desk, proto.ClientPhone))
 	res := r.actWith(t, "p", proto.Act{RecID: proto.PickPrefix + "%3", Which: "primary", Host: "build-box"})
-	if res.Err != phoneOnThisMachine {
+	if res.Err != phoneOnlyPicks {
 		t.Fatalf("a phone's act for build-box: %+v", res)
 	}
 }

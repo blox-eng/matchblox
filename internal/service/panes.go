@@ -86,9 +86,12 @@ type paneStream struct {
 // stream works under ctx, the service's, since it outlives a dropped link.
 func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
 	if env.Kind != proto.KindOpen {
+		if cl.phone && env.Kind != proto.KindPing && s.relayedKind(cl, env) {
+			return
+		}
 		var err error
 		switch {
-		case !cl.phone:
+		case !cl.phone && !cl.relay:
 			err = errors.New("pane streams go only to a phone")
 		case env.Kind == proto.KindPing:
 			_ = cl.c.Send(proto.KindPong, env.ID, struct{}{})
@@ -110,6 +113,23 @@ func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid i
 		return
 	}
 	device := s.phoneOf(h, pid, cl.from)
+	if cl.relay {
+		// A desk's link opens for the desk's phones: the desk checked
+		// that it listed the session, and the session is this machine's.
+		device = relayDevice + h.Host
+		if req.Host != "" {
+			_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Code: proto.CodeNotListed})
+			return
+		}
+	}
+	if req.Host = s.hostOf(req.Host); req.Host != "" {
+		if !cl.phone {
+			_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Code: proto.CodeRefused})
+			return
+		}
+		s.relayOpen(ctx, cl, env.ID, device, req)
+		return
+	}
 	if req.Resume != nil && s.resume(cl, env.ID, device, req) {
 		return
 	}
@@ -163,11 +183,17 @@ func (s *Service) resume(cl *client, envID, device string, req proto.PaneOpen) b
 // runs a tmux client.
 const maxStreams = 8
 
-// streamsOfLocked counts device's streams, live or parked.
+// streamsOfLocked counts device's streams, live or parked, of this
+// machine and relayed.
 func (s *Service) streamsOfLocked(device string) int {
 	n := 0
 	for _, st := range s.streams {
 		if st.device == device {
+			n++
+		}
+	}
+	for _, rs := range s.relayed {
+		if rs.device == device {
 			n++
 		}
 	}
@@ -528,7 +554,7 @@ func (s *Service) dropIfSilent(cl *client) (stop func() bool) {
 	}
 	return s.afterFunc(proto.PaneSilence, func() {
 		s.streamMu.Lock()
-		n := len(cl.streams)
+		n := len(cl.streams) + len(cl.relays)
 		s.streamMu.Unlock()
 		if n > 0 {
 			cl.c.Close()

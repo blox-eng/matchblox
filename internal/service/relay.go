@@ -185,6 +185,7 @@ func (l *HostLinks) linked(k *hostLink, c transport.Conn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	k.conn, k.waits = c, map[string]chan proto.Result{}
+	l.reopen(k, c, l.endStream)
 	for viewer, w := range k.watchers {
 		id, got := l.waitFor(k)
 		go func() {
@@ -212,6 +213,7 @@ func (l *HostLinks) unlinked(k *hostLink) {
 		got <- refuseText(k.link.Name + " is not reachable: the link ended")
 	}
 	k.conn, k.waits = nil, nil
+	l.unlinkedOpens(k)
 }
 
 // answered passes the host's result of the relayed act id to its asker.

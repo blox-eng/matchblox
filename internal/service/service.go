@@ -326,6 +326,10 @@ type Service struct {
 	// tickets are the phone's answer tickets, by id: memory only.
 	ticketMu sync.Mutex
 	tickets  map[string]ticket
+	// listed are the phone ids the phones were listed, by host ("": this
+	// machine), and when last: a phone opens and acts on these only.
+	listedMu sync.Mutex
+	listed   map[string]map[string]time.Time
 	ticketN  uint64
 
 	mu  sync.Mutex
@@ -502,6 +506,7 @@ type Service struct {
 	// streams are the open pane streams of every phone, by id.
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
+	relayed  map[string]*relayStream
 	// afterFunc runs f after d, until its stop: a phone's silence and a
 	// parked stream's grace (tests move their own clock).
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -529,6 +534,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		resizeWindow: sizer.Resize,
 		openCtl:      panestream.Open,
 		streams:      map[string]*paneStream{},
+		relayed:      map[string]*relayStream{},
 		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
@@ -1158,8 +1164,10 @@ type client struct {
 	histSent   bool
 	foundGen   uint64
 	usedGen    uint64
-	// streams are the pane streams this connection opened, by id.
+	// streams are the pane streams this connection opened, by id, and
+	// relays the ones of other machines it shows through the desk.
 	streams map[string]*paneStream
+	relays  map[string]*relayStream
 	// list: the console reads every machine from KindHosts; hostsSeen is
 	// what it was sent of them.
 	list      bool
@@ -1358,7 +1366,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	console := h.Client == proto.ClientConsole
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
 		console: console, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
-		streams: map[string]*paneStream{}, list: console && h.List, relay: console && h.Relay}
+		streams: map[string]*paneStream{}, relays: map[string]*relayStream{}, list: console && h.List, relay: console && h.Relay && !s.inAgentsPane(pid, from)}
 	if console {
 		cl.viewer, cl.out = "v"+strconv.FormatUint(s.viewers.Add(1), 10), newOutbox(connCtx, c)
 	}
@@ -1366,6 +1374,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	s.join(cl)
 	defer s.leave(cl)
 	defer s.parkStreams(cl)
+	defer s.parkRelayed(cl)
 	// Its watches end after its connection: a watch a host takes as it
 	// leaves is then kept by no one.
 	defer func() { connDone(); s.forgetWatcher(cl) }()
@@ -1380,7 +1389,12 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			case <-cl.kick:
 			}
 			if phone {
-				if st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device), keys, host8); ok && c.Send(proto.KindSnapshot, "", st) != nil {
+				st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device), keys, host8)
+				if !ok {
+					continue
+				}
+				s.noteListed(st)
+				if c.Send(proto.KindSnapshot, "", st) != nil {
 					c.Close()
 					return
 				}
@@ -1426,16 +1440,20 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown = true
 		}
-		if a.Host != "" {
-			go func(id string) {
-				a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
-				res := s.relay(connCtx, cl, a)
-				res.ActID = id
-				_ = c.Send(proto.KindResult, id, res)
-			}(env.ID)
-			continue
-		}
 		if phone {
+			a.Host = s.hostOf(a.Host) // the phone's rows name this machine too
+			if _, _, listed := phonePaneActOf(a); listed {
+				go func(id string) {
+					res, _ := s.phoneListedAct(connCtx, s.phoneOf(h, pid, a), a)
+					res.ActID = id
+					_ = c.Send(proto.KindResult, id, res)
+				}(env.ID)
+				continue
+			}
+			if a.Host != "" {
+				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
+				continue
+			}
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
 			_, _, reviews := reviewActOf(a.RecID)
 			_, _, rules := proposalActOf(a.RecID)
@@ -1449,6 +1467,21 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 				a.From = ""
 			}
 			a.FromPlaced = true
+		}
+		if a.Host != "" {
+			go func(id string) {
+				a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
+				res := s.relay(connCtx, cl, a)
+				res.ActID = id
+				_ = c.Send(proto.KindResult, id, res)
+			}(env.ID)
+			continue
+		}
+		if pane, ok := strings.CutPrefix(a.RecID, menuPrefix); ok {
+			res := s.menuAct(cl, pane)
+			res.ActID = env.ID
+			_ = c.Send(proto.KindResult, env.ID, res)
+			continue
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {
 			res := s.watchAct(s.viewerOf(connCtx, cl, a.Viewer, pane == ""), h.Client, a, pane)

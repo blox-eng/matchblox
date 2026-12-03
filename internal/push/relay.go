@@ -29,6 +29,9 @@ type Event struct {
 	PushType string
 	Priority int
 	Payload  []byte
+	// CollapseID is the apns-collapse-id of a device's alert: alerts of
+	// one id show as one. "": none.
+	CollapseID string
 }
 
 // Relay sends one event; it never retries and never queues.
@@ -51,6 +54,8 @@ type wireEvent struct {
 	PushType string          `json:"push_type"`
 	Priority int             `json:"priority"`
 	Payload  json.RawMessage `json:"payload"`
+	// CollapseID goes as apns-collapse-id.
+	CollapseID string `json:"collapse_id,omitempty"`
 }
 
 type httpRelay struct {
@@ -75,7 +80,7 @@ func NewHTTPRelay(base string, timeout time.Duration) Relay {
 
 func (r *httpRelay) Send(ctx context.Context, e Event) error {
 	body, err := json.Marshal(wireEvent{Target: e.Target, Kind: e.Kind, Grant: e.Grant,
-		PushType: e.PushType, Priority: e.Priority, Payload: json.RawMessage(e.Payload)})
+		PushType: e.PushType, Priority: e.Priority, Payload: json.RawMessage(e.Payload), CollapseID: e.CollapseID})
 	if err != nil {
 		return err
 	}

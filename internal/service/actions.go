@@ -313,7 +313,7 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 		return s.stokerAct(s.hostUnit(), verb, s.now())
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "park:"); ok {
-		return s.park(pane)
+		return s.park(pane, a.Text)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "snooze:"); ok {
 		return s.snooze(pane, a.Text)

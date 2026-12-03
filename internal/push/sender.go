@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/holds"
+	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -61,6 +62,10 @@ type Sender struct {
 	// paired device only; ok is false when it offers none. Nil: no buzz
 	// carries an answer.
 	Answers func(sessionID, device string) (Answer, bool)
+	// HostAnswers mints, on this machine, the answer to the menu a session
+	// of host waits at, as Answers does for its own. Nil: no buzz of
+	// another machine carries an answer.
+	HostAnswers func(host, sessionID, device string) (Answer, bool)
 
 	relay  Relay
 	phones Phones
@@ -69,11 +74,16 @@ type Sender struct {
 	hostFP string
 	now    func() time.Time
 
-	in     chan state.Doc
-	ctx    context.Context
-	cancel context.CancelFunc
-	once   sync.Once
-	done   chan struct{}
+	in chan state.Doc
+	// hostIn holds each host's newest doc, and hostKick wakes the worker
+	// for them.
+	hostMu   sync.Mutex
+	hostIn   map[string]hostDoc
+	hostKick chan struct{}
+	ctx      context.Context
+	cancel   context.CancelFunc
+	once     sync.Once
+	done     chan struct{}
 
 	mu     sync.Mutex
 	status string // push: <why>, or ""
@@ -81,10 +91,10 @@ type Sender struct {
 	starts error // why starts.v2.json did not read or write, or nil
 
 	// Only the worker touches what follows.
-	buzzSet     map[string]bool // the waits and finishes the last buzz saw, by session and kind
-	buzzAt      time.Time
-	reviewHeads map[string]string // the head each session's review buzzed at, by session name
-	last        *ContentState     // the last state sent to the island
+	pace        buzzPace             // this machine's buzzes
+	hostPace    map[string]*buzzPace // each host's, by name
+	reviewHeads map[string]string    // the head each session's review buzzed at, by session name
+	last        *ContentState        // the last state sent to the island
 	pctAt       time.Time
 	usageAt     time.Time
 	started     map[string]time.Time // push-to-start token -> last good start, kept in starts.v2.json
@@ -102,7 +112,7 @@ func NewSender(r Relay, p Phones, n *Numbers, dir, hostFP string, now func() tim
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // Close calls cancel
 	started, err := loadStarts(dir)
 	s := &Sender{relay: r, phones: p, n: n, dir: dir, hostFP: hostFP, now: now,
-		in: make(chan state.Doc, 1), ctx: ctx, cancel: cancel, done: make(chan struct{}),
+		in: make(chan state.Doc, 1), hostIn: map[string]hostDoc{}, hostKick: make(chan struct{}, 1), hostPace: map[string]*buzzPace{}, ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		started: started, starts: err, tried: map[string]time.Time{}, dead: map[string]bool{}, follows: map[string]string{}}
 	go s.run()
 	return s
@@ -219,8 +229,49 @@ func (s *Sender) run() {
 			return
 		case d := <-s.in:
 			s.handle(d)
+		case <-s.hostKick:
+			s.hostMu.Lock()
+			docs := s.hostIn
+			s.hostIn = map[string]hostDoc{}
+			s.hostMu.Unlock()
+			for name, d := range docs {
+				s.handleHost(name, d.host8, d.doc)
+			}
 		}
 	}
+}
+
+// hostDoc is a host's newest doc and its Host8.
+type hostDoc struct {
+	host8 string
+	doc   state.Doc
+}
+
+// OnHost hands the worker st, the newest state of host name, whose own
+// pushes are tagged host8; it never blocks, and keeps each host's newest.
+// The worker buzzes its new waits as OnDoc's, named name.
+func (s *Sender) OnHost(name, host8 string, st proto.State) {
+	s.hostMu.Lock()
+	s.hostIn[name] = hostDoc{host8: host8, doc: st.Doc}
+	s.hostMu.Unlock()
+	select {
+	case s.hostKick <- struct{}{}:
+	default:
+	}
+}
+
+// handleHost buzzes the new waits of host name's doc; the worker calls it.
+func (s *Sender) handleHost(name, host8 string, doc state.Doc) {
+	p := s.hostPace[name]
+	if p == nil {
+		p = &buzzPace{}
+		s.hostPace[name] = p
+	}
+	o := origin{label: name, host8: host8, name: name, via: Host8(s.hostFP), pace: p}
+	if s.HostAnswers != nil {
+		o.answer = func(sessionID, device string) (Answer, bool) { return s.HostAnswers(name, sessionID, device) }
+	}
+	s.buzzFrom(o, doc, s.phones.List(), s.now())
 }
 
 // handle applies the rules to one doc; the worker calls it.
@@ -231,7 +282,7 @@ func (s *Sender) handle(doc state.Doc) {
 		s.clear() // nothing is sent: an old failure says nothing now
 	}
 	s.forgetEnded(regs, now)
-	s.buzz(doc, regs, now)
+	s.buzzFrom(origin{label: s.HostLabel, host8: Host8(s.hostFP), pace: &s.pace, answer: s.Answers}, doc, regs, now)
 	s.reviewBuzz(doc, regs, now)
 	s.island(doc, regs, now)
 	renew := false
@@ -294,11 +345,28 @@ type buzzBody struct {
 	Buzz Buzz `json:"buzz"`
 }
 
-// buzz sends one buzz when a session starts to wait or finishes its turn, at
-// most each 30 s; one held back by the 30 s goes with the next doc after it.
-// An approval's or a plan's buzz waits up to 5 s for its menu to draw, and
-// seals the answer to it for each phone that registered Answers.
-func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
+// buzzPace is one machine's last buzz: the waits and finishes it saw, by
+// session and kind, and when it went.
+type buzzPace struct {
+	set map[string]bool
+	at  time.Time
+}
+
+// origin is the machine a buzz is about: this one, or a host the desk
+// links, with name its name and via this machine's Host8.
+type origin struct {
+	label, host8, name, via string
+	pace                    *buzzPace
+	answer                  func(sessionID, device string) (Answer, bool)
+}
+
+// buzzFrom sends one buzz when a session of o starts to wait or finishes
+// its turn, at most each 30 s per machine; one held back by the 30 s goes
+// with the next doc after it. An approval's or a plan's buzz waits up to
+// 5 s for its menu to draw, and seals the answer to it for each phone that
+// registered Answers. Its collapse id is o's Host8 and the pane, so the
+// same wait buzzed by the machine itself shows once.
+func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time.Time) {
 	set := map[string]bool{}
 	var fresh *queue.Item
 	parked := map[string]bool{}
@@ -312,15 +380,15 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 		// By session and kind: a finish that turns into a question buzzes again.
 		key := it.SessionID + "|" + strconv.FormatBool(waits(it))
 		set[key] = true
-		if !s.buzzSet[key] && (fresh == nil || buzzFirst(it, *fresh)) {
+		if !o.pace.set[key] && (fresh == nil || buzzFirst(it, *fresh)) {
 			fresh = &doc.Queue[i]
 		}
 	}
 	if fresh == nil {
-		s.buzzSet = set // only ends: nothing to buzz about
+		o.pace.set = set // only ends: nothing to buzz about
 		return
 	}
-	if !s.buzzAt.IsZero() && now.Sub(s.buzzAt) < buzzEvery {
+	if !o.pace.at.IsZero() && now.Sub(o.pace.at) < buzzEvery {
 		return
 	}
 	num := s.n.Session(fresh.SessionID)
@@ -331,37 +399,47 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 	if x.MenuUnread && now.Sub(fresh.Since) < menuDraw {
 		return // the next doc carries the drawn menu's answer
 	}
-	s.buzzAt, s.buzzSet = now, set
-	line := BuzzLine(s.HostLabel, *fresh, doc.Chains)
-	answerable := s.Answers != nil && waits(*fresh) && !x.MenuUnread &&
+	o.pace.at, o.pace.set = now, set
+	line := BuzzLine(o.label, *fresh, doc.Chains)
+	answerable := o.answer != nil && waits(*fresh) && !x.MenuUnread &&
 		(x.Wait == said.Approval.String() || x.Wait == said.Plan.String())
+	b := Buzz{Host: o.host8, N: num, ID: sample.PhoneID(x), Name: o.name, Via: o.via}
 	for _, r := range regs {
 		if !r.Buzz || r.DeviceToken == "" {
 			continue
 		}
 		var answer *Answer
 		if answerable && r.Answers {
-			if a, ok := s.Answers(fresh.SessionID, r.Device); ok {
+			if a, ok := o.answer(fresh.SessionID, r.Device); ok {
 				answer = &a
 			}
 		}
-		s.sendBuzz(r, num, sample.PhoneID(x), sealedLine(line, answer))
+		s.sendBuzz(r, b, o.host8+x.Pane, sealedLine(line, answer))
 	}
 }
 
-// sendBuzz seals plain to r's notify key and sends it as the buzz of
-// session num, whose phone id is id.
-func (s *Sender) sendBuzz(r Registration, num int, id string, plain []byte) {
+// sendBuzz seals plain to r's notify key and sends it as the buzz b, with
+// collapse as its collapse id.
+func (s *Sender) sendBuzz(r Registration, b Buzz, collapse string, plain []byte) {
 	sealed, err := Seal(r.NotifyKey, plain)
 	if err != nil {
 		s.fail("notify key")
 		return
 	}
-	var b buzzBody
-	b.APS.Alert.Body, b.APS.Sound, b.APS.Mutable = "matchblox", BuzzSound, 1
-	b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, ID: id, Sealed: sealed}
-	pl, _ := json.Marshal(b)
-	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
+	var body buzzBody
+	body.APS.Alert.Body, body.APS.Sound, body.APS.Mutable = "matchblox", BuzzSound, 1
+	b.Sealed = sealed
+	body.Buzz = b
+	pl, _ := json.Marshal(body)
+	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl, CollapseID: collapseID(collapse)})
+}
+
+// collapseID is id as APNs takes it: at most 64 bytes.
+func collapseID(id string) string {
+	if len(id) > 64 {
+		return id[:64]
+	}
+	return id
 }
 
 // ReviewBuzz is the sealed plaintext of a review's buzz: the session by
@@ -416,22 +494,23 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 			s.reviewHeads[r.Session] = r.Head // no phone reads it: nothing to send, now or later
 			continue
 		}
-		if !s.buzzAt.IsZero() && now.Sub(s.buzzAt) < buzzEvery {
+		if !s.pace.at.IsZero() && now.Sub(s.pace.at) < buzzEvery {
 			return // the head the window opens on goes then
 		}
 		num := s.n.Session(id)
 		if num == 0 {
 			continue // no number kept for it yet: it goes with a later doc
 		}
-		s.reviewHeads[r.Session], s.buzzAt = r.Head, now
+		s.reviewHeads[r.Session], s.pace.at = r.Head, now
 		b := ReviewBuzz{Kind: "review", N: num, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
 		for _, w := range r.Why {
 			b.Why = append(b.Why, w.Label)
 		}
 		plain, _ := json.Marshal(b) // strings and numbers only: it cannot fail
-		pid := sample.PhoneID(sessionOf(doc, id))
+		x := sessionOf(doc, id)
+		host8 := Host8(s.hostFP)
 		for _, reg := range phones {
-			s.sendBuzz(reg, num, pid, plain)
+			s.sendBuzz(reg, Buzz{Host: host8, N: num, ID: sample.PhoneID(x)}, host8+x.Pane+"/review", plain)
 		}
 	}
 }

@@ -1,0 +1,235 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/push"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/setup"
+)
+
+// notOnList refuses a phone's act or open on a session the desk did not
+// list to it.
+const notOnList = "That session is not on this list"
+
+// phoneParkText refuses a phone's park: with no on or off: a toggle sent
+// twice would undo itself.
+const phoneParkText = "a phone holds with on and lets go with off"
+
+// menuPrefix asks a host for the approve and reject picks of the menu in
+// a pane, with no ticket: the desk mints its own. Only a desk's link asks.
+const menuPrefix = "menu:"
+
+// listedFor is how long a phone id the desk listed stays one a phone may
+// name.
+const listedFor = 24 * time.Hour
+
+// mintWait bounds the desk's ask for a host's menu.
+const mintWait = 3 * time.Second
+
+// noteListed keeps the ids of p, a phone's snapshot, as listed now.
+func (s *Service) noteListed(p proto.PhoneState) {
+	now := s.now()
+	self := s.hostName()
+	s.listedMu.Lock()
+	defer s.listedMu.Unlock()
+	if s.listed == nil {
+		s.listed = map[string]map[string]time.Time{}
+	}
+	for _, x := range p.Sessions {
+		host := x.Host
+		if host == self {
+			host = ""
+		}
+		ids := s.listed[host]
+		if ids == nil {
+			ids = map[string]time.Time{}
+			s.listed[host] = ids
+		}
+		ids[x.ID] = now
+	}
+	for host, ids := range s.listed {
+		for id, at := range ids {
+			if now.Sub(at) > listedFor {
+				delete(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			delete(s.listed, host)
+		}
+	}
+}
+
+// wasListed tells if id on host was listed to a phone within listedFor.
+func (s *Service) wasListed(host, id string) bool {
+	s.listedMu.Lock()
+	at, ok := s.listed[host][id]
+	s.listedMu.Unlock()
+	return ok && s.now().Sub(at) <= listedFor
+}
+
+// hostOf is the host a phone names: "" for this machine.
+func (s *Service) hostOf(name string) string {
+	if name == s.hostName() {
+		return ""
+	}
+	return name
+}
+
+// sessionsOn are host's sessions now ("": this machine's), and false when
+// it is no live link of the desk.
+func (s *Service) sessionsOn(host string) ([]sample.Session, bool) {
+	if host == "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return append([]sample.Session(nil), s.cur.Sessions...), true
+	}
+	for _, l := range s.hostsState().Hosts {
+		if l.Name == host && l.Status == linkLive && l.State != nil {
+			return l.State.Sessions, true
+		}
+	}
+	return nil, false
+}
+
+// listedPane tells if the session in pane on host is one a phone was
+// listed.
+func (s *Service) listedPane(host, pane string) bool {
+	if pane == "" {
+		return false
+	}
+	sessions, ok := s.sessionsOn(host)
+	if !ok {
+		return false
+	}
+	for _, x := range sessions {
+		if x.Pane == pane {
+			return s.wasListed(host, sample.PhoneID(x))
+		}
+	}
+	return false
+}
+
+// phoneListedAct is a phone's act on a session the desk lists: a hold, a
+// snooze, a kill, and, on another machine, an answer. ok is false for any
+// other act: the phone's older allow list judges it.
+func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act) (res proto.Result, ok bool) {
+	host := s.hostOf(a.Host)
+	prefix, pane := phonePaneAct(a.RecID, host != "")
+	if prefix == "" {
+		return proto.Result{}, false
+	}
+	if device == "" {
+		return proto.Result{Err: phoneOnlyPicks}, true
+	}
+	if !s.listedPane(host, pane) {
+		return proto.Result{Err: notOnList}, true
+	}
+	switch {
+	case prefix == "park:" && a.Text != "on" && a.Text != "off":
+		return proto.Result{Err: phoneParkText}, true
+	case prefix == "kill:" && a.Confirm != "y":
+		return proto.Result{Err: "needs confirm"}, true
+	case prefix == proto.ChoosePrefix && a.Ticket == "":
+		return proto.Result{Err: phoneOnlyPicks}, true
+	}
+	// The gate's key line names the person; the pane it acts from is never
+	// the wire's.
+	a.From, a.FromPlaced, a.Phone = "", true, device
+	if host == "" {
+		// The desk's checks above are the console's z and kill: the act
+		// goes on as the person's at a console.
+		a.Console = true
+		return s.act(ctx, a), true
+	}
+	if prefix == proto.ChoosePrefix {
+		if !s.takeTicket(host, pane, a) {
+			return proto.Result{Err: "not sent: only the console or your paired phone answers a menu"}, true
+		}
+		// The desk checked the ticket; build-box checks its menu as it
+		// does a console's pick.
+		a.Ticket, a.Confirm = "", "y"
+	}
+	s.mu.Lock()
+	l := s.links
+	s.mu.Unlock()
+	if l == nil {
+		return refuseText(host + " is not in this desk's hosts"), true
+	}
+	return l.Act(ctx, host, a, "", nil), true
+}
+
+// phonePaneActOf is phonePaneAct for a, as the phone names its host.
+func phonePaneActOf(a proto.Act) (prefix, pane string, ok bool) {
+	prefix, pane = phonePaneAct(a.RecID, a.Host != "")
+	return prefix, pane, prefix != ""
+}
+
+// phonePaneAct is the prefix and pane of a phone's act on a listed
+// session, or "": a hold, a snooze or a kill anywhere, and an answer on
+// another machine (this machine's answers keep their own checks).
+func phonePaneAct(recID string, relayed bool) (prefix, pane string) {
+	prefixes := []string{"park:", "snooze:", "kill:"}
+	if relayed {
+		prefixes = append(prefixes, proto.PickPrefix, proto.ChoosePrefix)
+	}
+	for _, p := range prefixes {
+		if pane, ok := strings.CutPrefix(recID, p); ok {
+			return p, pane
+		}
+	}
+	return "", ""
+}
+
+// menuAct answers a desk's link with the picks of the menu in pane.
+func (s *Service) menuAct(cl *client, pane string) proto.Result {
+	if !cl.relay {
+		return proto.Result{Err: "only a desk's link reads a menu this way"}
+	}
+	ans, ok := s.menuAnswer(pane)
+	if !ok {
+		return proto.Result{Err: "no menu to answer in " + pane}
+	}
+	body, err := json.Marshal(ans)
+	if err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	return proto.Result{Body: body}
+}
+
+// MintHostAnswer is MintAnswer for a session of host: the desk reads the
+// menu there and keeps the ticket itself, so the answer comes back
+// through it.
+func (s *Service) MintHostAnswer(host, sessionID, device string) (push.Answer, bool) {
+	if !setup.ValidPairID(device) || sessionID == "" {
+		return push.Answer{}, false
+	}
+	sessions, ok := s.sessionsOn(host)
+	if !ok || host == "" {
+		return push.Answer{}, false
+	}
+	pane := ""
+	for _, x := range sessions {
+		if x.SessionID == sessionID {
+			pane = x.Pane
+		}
+	}
+	s.mu.Lock()
+	l := s.links
+	s.mu.Unlock()
+	if pane == "" || l == nil {
+		return push.Answer{}, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), mintWait)
+	defer cancel()
+	res := l.Act(ctx, host, proto.Act{RecID: menuPrefix + pane}, "", nil)
+	var ans push.Answer
+	if res.Err != "" || json.Unmarshal(res.Body, &ans) != nil || ans.Pane != pane {
+		return push.Answer{}, false
+	}
+	return s.keepTicket(host, ans, device), true
+}
