@@ -65,6 +65,7 @@ class AgentTerminalView: TerminalView {
         for isStart in [true, false] {
             let handle = SelectionHandle(isStart: isStart)
             let pan = UIPanGestureRecognizer(target: self, action: #selector(resizeSelection))
+            pan.delegate = handle
             handle.addGestureRecognizer(pan)
             for other in gestureRecognizers ?? [] where other is UIPanGestureRecognizer || other is UILongPressGestureRecognizer {
                 other.require(toFail: pan)
@@ -488,7 +489,7 @@ private final class SelectGate: NSObject, UIGestureRecognizerDelegate, UIEditMen
 }
 
 /// A generous touch target around each end of the highlighted text.
-private final class SelectionHandle: UIView {
+private final class SelectionHandle: UIView, UIGestureRecognizerDelegate {
     let isStart: Bool
 
     init(isStart: Bool) {
@@ -500,12 +501,13 @@ private final class SelectionHandle: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    /// Where the finger first touched, in the handle's own space.
+    /// Where the finger first touched, in the handle's own space. The pan hears the touch
+    /// at once; the view's own touchesBegan waits behind the scroll view's content delay.
     private(set) var touchDown = CGPoint(x: 22, y: 22)
 
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if let touch = touches.first { touchDown = touch.location(in: self) }
-        super.touchesBegan(touches, with: event)
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touchDown = touch.location(in: self)
+        return true
     }
 
     override func draw(_ rect: CGRect) {
