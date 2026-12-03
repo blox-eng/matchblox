@@ -110,8 +110,9 @@ final class DemoConsoleTests: XCTestCase {
         XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
         expectNeedsYou(app)
 
-        let desk = app.buttons["computer-desk"]
-        XCTAssertFalse(desk.isEnabled, "desk in Needs you's header still opens something")
+        XCTAssertFalse(app.buttons["computer-desk"].exists, "desk in Needs you's header looks tappable")
+        let desk = app.staticTexts["computer-desk"]
+        XCTAssertTrue(desk.exists, app.debugDescription)
         desk.tap()
         XCTAssertFalse(console.waitForExistence(timeout: 3), "desk in Needs you's header opened the console")
         expectNeedsYou(app)

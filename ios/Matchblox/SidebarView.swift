@@ -19,23 +19,29 @@ struct SidebarView: View {
                     .frame(minHeight: 44)
                 section("Computers") {
                     ForEach(model.links) { link in
-                        Button { onConsole?(link.host) } label: {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(NeedsYouView.dot(link.phase))
-                                    .frame(width: 8, height: 8)
-                                Text(link.label)
-                                    .foregroundStyle(Theme.fg)
-                                Spacer(minLength: 8)
-                                Text(status(link))
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.muted)
-                            }
-                            .row()
+                        let row = HStack(spacing: 8) {
+                            Circle()
+                                .fill(NeedsYouView.dot(link.phase))
+                                .frame(width: 8, height: 8)
+                            Text(link.label)
+                                .foregroundStyle(Theme.fg)
+                            Spacer(minLength: 8)
+                            Text(status(link))
+                                .font(.caption)
+                                .foregroundStyle(Theme.muted)
                         }
-                        .disabled(onConsole == nil)
+                        .row()
+                        Group {
+                            if let onConsole {
+                                Button { onConsole(link.host) } label: { row }
+                                    .accessibilityHint("Opens the console of \(link.label)")
+                            } else {
+                                row
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityAddTraits(.isStaticText)
+                            }
+                        }
                         .accessibilityLabel("\(link.label), \(status(link))")
-                        .accessibilityHint(onConsole == nil ? Text("") : Text("Opens the console of \(link.label)"))
                         .accessibilityIdentifier("sidebar-computer-\(link.label)")
                     }
                 }

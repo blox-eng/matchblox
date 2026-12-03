@@ -118,7 +118,7 @@ final class SessionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-openDemoHost", "-demoOldHost"]
         app.launch()
-        let desk = app.buttons["computer-desk"]
+        let desk = app.staticTexts["computer-desk"]
         XCTAssertTrue(desk.waitForExistence(timeout: 30), app.debugDescription)
         let says = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "needs an update"), object: desk)
         XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 10), .completed, desk.label)

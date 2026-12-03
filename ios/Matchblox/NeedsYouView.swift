@@ -233,22 +233,27 @@ struct NeedsYouView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             ForEach(model.links) { link in
-                Button { onConsole?(link.host) } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(Self.dot(link.phase))
-                            .frame(width: 8, height: 8)
-                        Text(link.label)
-                            .font(.caption)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                let chip = HStack(spacing: 5) {
+                    Circle()
+                        .fill(Self.dot(link.phase))
+                        .frame(width: 8, height: 8)
+                    Text(link.label)
+                        .font(.caption)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
                 }
-                .disabled(onConsole == nil)
+                .frame(minHeight: 44)
+                Group {
+                    if let onConsole {
+                        Button { onConsole(link.host) } label: { chip.contentShape(Rectangle()) }
+                            .accessibilityHint("Opens the console of \(link.label)")
+                    } else {
+                        chip
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityAddTraits(.isStaticText)
+                    }
+                }
                 .accessibilityLabel("\(link.label), \(Self.word(link.phase))")
-                .accessibilityHint(onConsole == nil ? Text("") : Text("Opens the console of \(link.label)"))
                 .accessibilityIdentifier("computer-\(link.label)")
             }
         }

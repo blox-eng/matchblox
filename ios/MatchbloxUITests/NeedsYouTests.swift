@@ -283,8 +283,8 @@ final class NeedsYouTests: XCTestCase {
         for heading in ["Computers", "Spaces", "Chains", "Usage", "Pocket"] {
             XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5), "no \(heading): \(app.debugDescription)")
         }
-        XCTAssertTrue(app.buttons["sidebar-computer-desk"].label.contains("live"), app.debugDescription)
-        XCTAssertTrue(app.buttons["sidebar-computer-build-box"].exists)
+        XCTAssertTrue(app.staticTexts["sidebar-computer-desk"].label.contains("live"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["sidebar-computer-build-box"].exists)
         XCTAssertTrue(app.buttons["space-matchblox"].label.contains("4"), app.buttons["space-matchblox"].label)
         XCTAssertTrue(app.buttons["space-billing"].label.contains("3"), app.buttons["space-billing"].label)
         XCTAssertTrue(app.buttons["space-site"].label.contains("2"))
@@ -302,9 +302,9 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     func testAnUnreachableHostDimsAndRefuses() {
         let app = launched(extra: ["-demoAsleep", "-demoActLog"])
-        let desk = app.buttons["computer-desk"]
+        let desk = app.staticTexts["computer-desk"]
         XCTAssertTrue(desk.label.contains("can't reach yet"), desk.label)
-        XCTAssertTrue(app.buttons["computer-build-box"].label.contains("live"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["computer-build-box"].label.contains("live"), app.debugDescription)
         let card = app.buttons["card-rate-limits"]
         XCTAssertTrue(card.label.contains("Can't reach desk yet · seen"), card.label)
         XCTAssertFalse(app.buttons["card-invoice-pdf"].label.contains("reach"), "a live computer's card looks unreachable")
@@ -329,7 +329,7 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     func testAnUnreachedComputerIsNotNothingNeedsYou() {
         let app = launched(extra: ["-demoSilent"], title: "Needs you · 2")
-        XCTAssertTrue(app.buttons["computer-desk"].label.contains("can't reach yet"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["computer-desk"].label.contains("can't reach yet"), app.debugDescription)
         app.buttons["clear-all"].tap()
         let clearAll = app.buttons["Clear all"]
         XCTAssertTrue(clearAll.waitForExistence(timeout: 5), app.debugDescription)

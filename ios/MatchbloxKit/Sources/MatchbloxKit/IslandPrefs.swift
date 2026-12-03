@@ -186,17 +186,6 @@ extension RegisterReply {
 }
 
 extension Opening {
-    /// A tapped `matchblox://open` link: that host's session by its phone id; an older link
-    /// with a session number alone opens Needs you, and a host alone its console. A host this
-    /// device does not know opens the hosts list.
-    public static func route(for link: OpenLink, hosts: [Host]) -> Route {
-        guard let host = hosts.first(where: { host8($0.fingerprint) == link.host }) else {
-            return hosts.isEmpty ? .scan : .hosts
-        }
-        if let id = link.id { return .session(host, id: id, name: "") }
-        return link.session == nil ? .console(host) : .needsYou
-    }
-
     public static func notReachable(host: String) -> String {
         "\(host) is not reachable: it changes at the next connect"
     }

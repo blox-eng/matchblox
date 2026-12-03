@@ -31,9 +31,13 @@ final class OpeningTests: XCTestCase {
                         fingerprint: "SHA256:8Q94EgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         let link = try XCTUnwrap(OpenLink(url: URL(string: "matchblox://open?host=f10f7812&session=3")!))
         XCTAssertNil(link.id)
-        XCTAssertEqual(Opening.route(for: link, hosts: [desk]), .needsYou)
+        var router = Router(first: .hosts)
+        router.open(link, hosts: [desk], raw: false)
+        XCTAssertEqual(router.base, .needsYou)
+        XCTAssertNil(router.session)
         let byID = try XCTUnwrap(OpenLink(host: "f10f7812", id: "a1b2c3d4e5f6"))
-        XCTAssertEqual(Opening.route(for: byID, hosts: [desk]), .session(desk, id: "a1b2c3d4e5f6", name: ""))
+        router.open(byID, hosts: [desk], raw: false)
+        XCTAssertEqual(router.session?.target, SessionTarget(host: desk, id: "a1b2c3d4e5f6", name: ""))
     }
 
     func testFirstRoute() {

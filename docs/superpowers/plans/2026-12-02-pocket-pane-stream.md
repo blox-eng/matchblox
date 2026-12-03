@@ -610,6 +610,8 @@ Surface: authentication
 
 - 2026-12-03, Task 36: (1) with `Raw console` off, no computer opens its console: Needs you's computer names in its header and sidebar stay buttons that show the computer's state but are disabled (`onConsole` is nil; `testAnOutdatedHostStaysOnNeedsYou` reads them as buttons), the outdated line is plain text, and a computer row on home opens Needs you; turning the setting off while home is over the console leaves the console for home. (2) `ConsoleView.onNeedsYou` and its `‹` bar go: the raw console is a base route, home is a BOX away, and raw mode keeps no tap-to-pane way back. (3) `Opening.first(hosts:last:raw:)` takes the mode: a kept console opens Needs you with it off, a kept session its computer's console with it on (`OpeningTests.testRelaunchOpensTheConsoleLeftFromOnlyInRawMode`). (4) With the number gone, `PaneAgent.opened(at:)`, `openWindow` and their two tests had no caller and go; `LastPlace` keeps no session number. (5) The silent-console test lives in `OpeningTests`, as the task says, not `ReconnectDelayTests` as on `87a17a87`. (6) `Opening.route(for:)` still gives `.console(host)` for a host-only link; nothing but its tests calls it (the router decides).
 
+- 2026-12-03, after Task 36: with `Raw console` off, the computer names in Needs you's header and sidebar are plain labels with the same state (static text, same identifiers), not disabled buttons: a control that does nothing is a dead end. `Opening.route(for:)` and its test go: the router is the one way to route a link; `testANumberOnlyLinkOpensNeedsYou` now opens its links through `Router.open`.
+
 ## Lens findings
 
 Engineering lens:
