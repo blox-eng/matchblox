@@ -565,26 +565,15 @@ func goHome() error {
 	if inTmux && err == nil && os.Getenv(panes.HomeEnv) != "1" {
 		// Typed in a pane outside the home session: the desk opens only
 		// there, so the terminal goes to it rather than a drawn chat in place.
-		argv = panes.HomeSwitchArgv(name, args, tmuxOK(tmux, "has-session", "-t", "="+name), tmuxOut(tmux, "display-message", "-p", "-t", os.Getenv("TMUX_PANE"), "#{client_tty}"))
+		on := mux.Command("")
+		exists := exec.Command(on[0], append(on[1:], "has-session", "-t", "="+name)...).Run() == nil                                         //nolint:gosec // fixed argv
+		client, _ := exec.Command(on[0], append(on[1:], "display-message", "-p", "-t", os.Getenv("TMUX_PANE"), "#{client_tty}")...).Output() //nolint:gosec // fixed argv
+		argv = panes.HomeSwitchArgv(name, args, exists, strings.TrimSpace(string(client)))
 	}
 	if argv == nil {
 		return nil
 	}
 	return execve(tmux, argv, os.Environ())
-}
-
-// tmuxOK runs a tmux command and says whether it succeeded.
-func tmuxOK(tmux string, args ...string) bool {
-	return exec.Command(tmux, args...).Run() == nil //nolint:gosec // fixed argv
-}
-
-// tmuxOut is a tmux command's output, trimmed; "" when it fails.
-func tmuxOut(tmux string, args ...string) string {
-	out, err := exec.Command(tmux, args...).Output() //nolint:gosec // fixed argv
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // homeName is the console session a new console runs in: the one the gate
