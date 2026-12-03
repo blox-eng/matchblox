@@ -184,7 +184,7 @@ struct SessionView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
                 } else {
-                    SessionPane(stream: stream, onBox: onBox)
+                    SessionPane(stream: stream, onBack: onBack, onBox: onBox)
                         .opacity(stream.phase == .dimmed ? 0.5 : 1)
                 }
                 if stream.phase == .dimmed, let reach = stream.reach {
@@ -284,10 +284,11 @@ private struct PasteboardNote: View {
 
 private struct SessionPane: UIViewRepresentable {
     let stream: SessionStream
+    let onBack: () -> Void
     let onBox: () -> Void
 
     func makeUIView(context: Context) -> SessionPaneView {
-        SessionPaneView(stream: stream, onBox: onBox)
+        SessionPaneView(stream: stream, onBack: onBack, onBox: onBox)
     }
 
     func updateUIView(_ view: SessionPaneView, context: Context) {}
@@ -304,7 +305,7 @@ private final class SessionPaneView: UIView {
     /// SwiftTerm disarms ctrl after the next typed key and posts this; its name is not public.
     private static let ctrlReset = Notification.Name("SwiftTerm.TerminalView.controlModifierReset")
 
-    init(stream: SessionStream, onBox: @escaping () -> Void) {
+    init(stream: SessionStream, onBack: @escaping () -> Void, onBox: @escaping () -> Void) {
         let terminal = AgentTerminalView(textSize: TextSize.load(from: .standard))
         let belt = BeltView()
         self.terminal = terminal
@@ -343,7 +344,14 @@ private final class SessionPaneView: UIView {
 
         belt.isDemo = stream.path.place.target.host.isDemo
         belt.commandsLive = true
-        belt.onSend = { [weak terminal] bytes in terminal?.send(bytes) }
+        // `◂ matchblox` leaves the session; a console's own code never reaches the agent's input.
+        belt.onSend = { [weak terminal] bytes in
+            switch PaneKey(bytes) {
+            case .back: onBack()
+            case .send(let bytes): terminal?.send(bytes)
+            case .drop: break
+            }
+        }
         belt.onHead = { [weak terminal] lines in terminal?.head(lines: lines) ?? .nothing }
         belt.onHeadPage = { [weak terminal] older in terminal?.headPage(older: older) ?? .nothing }
         belt.onCtrl = { [weak terminal, weak belt] in
