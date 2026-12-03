@@ -298,3 +298,9 @@ Cold read: 2026-12-03, 1 fresh reader. Blocker 1, major 11, nit 5. Fixed 16, con
 - Nits: the console golden comes from an `internal/app` test on the old code; drop `release-all`; Task 9 deletes Kit files only after Task 10 stops using them (merge the deletes into Task 10); snooze on a held session replaces its end time, and a stoker's hold is refused with "The stoker holds this session".
 
 For the person: the spec ruling says the console "dials none itself". This plan keeps jumps and login checks on interactive ssh (Calls, second item).
+
+## Changes during build
+
+- Task 1, done-when: `grep -n "func (m Model) groupOf" internal/app` cannot be empty. Existing `internal/app` tests call `m.groupOf`, `m.holdOf`, `m.agentOf` and `m.teamsOf`, and they stay unchanged. So `groupOf`, `waitOf`, `holdOf`, `headRow`, `needGroup`, `isStoker`, `teamsOf`, `headOf`, `agentOf` and `repoOf` stay on `Model` as one-line calls into `desklist`, which holds every rule body. The check is now: no rule body is left in `internal/app` (`indexChains`, `addHeads`, `headless`, `groupRanks`, `needOrder`, `together` and `spotsOf` are gone, and `chainAlive` is `desklist.Alive`).
+- Task 1, signature: `Build(in Input) ([]Row, Index)`. `Index` is the chain index the console draws with (`Of`, `Need`, `Present`, `Shown`, `Heads`, `Repo`, `Spots`); `Model.chainIx` is a `desklist.Index`. `Row.Key` is `desklist.Key{Host, PID}`. `Input.Hosts[0]` is the machine that builds the list: its rows have `Host == ""`, and `Session.Host` is always the `HostState.Name`.
+- Task 1, chain repo label: `Index.Repo` names a chain's repo from `Hosts[0]`'s git report, for every host, as the console did. Nothing in the console reads it today.

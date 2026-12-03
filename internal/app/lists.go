@@ -2,16 +2,15 @@ package app
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -88,20 +87,19 @@ func (m Model) stateOf(host string) *proto.State {
 		AccountsSkipped: m.skipped, LastAccount: m.lastAccount, LastAgent: m.keptAgent}, Found: m.found, Used: &used, Refreshes: m.refreshes}
 }
 
+// homeState is the home host's last state, as the list rules read it.
+func (m Model) homeState() proto.State {
+	st := *m.stateOf(m.opt.Host)
+	st.Sessions, st.Queue = m.homeAll.sessions, m.homeAll.queue
+	return st
+}
+
 // sessionsOf are the sessions host sent last.
 func (m Model) sessionsOf(host string) []sample.Session {
 	if host == m.opt.Host {
 		return m.homeAll.sessions
 	}
 	return m.stateOf(host).Sessions
-}
-
-// hostOrder is the place of a host in Hosts order: home first.
-func (m Model) hostOrder(host string) int {
-	if host == m.opt.Host {
-		return 0
-	}
-	return 1 + m.peerAt(host)
 }
 
 // machineOf is the machine a host last sampled.
@@ -119,14 +117,6 @@ func (m Model) limitsOf(host string) []limits.Account {
 	}
 	return m.stateOf(host).Limits
 }
-
-// rowKey is a session's identity across hosts: PIDs repeat on two hosts.
-type rowKey struct {
-	host string
-	pid  int
-}
-
-func keyOf(s sample.Session) rowKey { return rowKey{s.Host, s.PID} }
 
 // sortBy is Panes' column and its direction: rev is the other way from
 // the column's own (A to Z).
@@ -169,8 +159,6 @@ func (m *Model) refresh() {
 	}
 	m.queue, m.snap.Orphans = m.all.queue, m.all.orphans
 	m.recs = slices.DeleteFunc(slices.Clone(m.all.recs), m.recPrefs.dismissed)
-	// The stoker's own agent is not a lane: its waits show in the header.
-	sessions := slices.DeleteFunc(slices.Clone(m.all.sessions), m.isStoker)
 	switch m.tab {
 	case tabSessions:
 		m.recs = slices.DeleteFunc(m.recs, func(r advice.Rec) bool { return !keep(r.Title, r.Evidence) })
@@ -179,89 +167,25 @@ func (m *Model) refresh() {
 			return !keep(strconv.Itoa(o.PID), o.Comm, o.Cmdline, o.Cwd, o.Target)
 		})
 	}
-	need, since := map[rowKey]int{}, map[rowKey]time.Time{}
-	for _, s := range sessions {
-		need[keyOf(s)] = m.groupOf(s)
-		if it, ok := m.waitOf(s); ok {
-			since[keyOf(s)] = it.Since
+	in := desklist.Input{Hosts: []desklist.HostState{{Name: m.opt.Host, State: m.homeState()}}}
+	for _, l := range m.peers {
+		h := desklist.HostState{Name: l.host}
+		if l.have {
+			h.State = l.st
 		}
+		in.Hosts = append(in.Hosts, h)
 	}
-	m.snap.Sessions = sessions
-	m.indexChains() // a chain's group is its neediest match's in the list
-	sessions = m.addHeads(sessions, need, since)
-	rank := m.groupRanks(sessions, need)
-	slices.SortStableFunc(sessions, func(a, b sample.Session) int {
-		if c := rank[keyOf(a)] - rank[keyOf(b)]; c != 0 {
-			return c // the groups keep their order; the order works inside them
-		}
-		return needOrder(a, b, need, since, m.hostOrder)
-	})
-	sessions = m.together(sessions)
-	m.snap.Sessions = sessions
+	rows, ix := desklist.Build(in)
+	m.chainIx = ix
+	m.snap.Sessions = make([]sample.Session, len(rows))
+	for i, r := range rows {
+		m.snap.Sessions[i] = r.Session
+	}
 	for k := range m.picked {
 		if m.gitOf(k.host) != nil && !m.safeWorktree(k) {
 			delete(m.picked, k)
 		}
 	}
-}
-
-// groupRanks is the place of each session's group in the list: the
-// groups' own order.
-func (m Model) groupRanks(sessions []sample.Session, need map[rowKey]int) map[rowKey]int {
-	first := map[string]int{}
-	for _, s := range sessions {
-		l := m.groupLabel(s)
-		if n, ok := first[l]; !ok || need[keyOf(s)] < n {
-			first[l] = need[keyOf(s)]
-		}
-	}
-	labels := slices.SortedFunc(maps.Keys(first), func(a, b string) int {
-		if c := first[a] - first[b]; c != 0 {
-			return c
-		}
-		return strings.Compare(a, b)
-	})
-	rank := map[rowKey]int{}
-	for _, s := range sessions {
-		rank[keyOf(s)] = slices.Index(labels, m.groupLabel(s))
-	}
-	return rank
-}
-
-// needOrder orders two sessions inside a group: who waits for the person,
-// the oldest wait first; who works; then the quiet ones, the newest first:
-// the oldest sink to the bottom. group holds the need of each session,
-// since when it waits; a tie goes by name, then by host in hostOrder.
-func needOrder(a, b sample.Session, group map[rowKey]int, since map[rowKey]time.Time, hostOrder func(string) int) int {
-	ga := group[keyOf(a)]
-	c := ga - group[keyOf(b)]
-	switch {
-	case c != 0:
-	case ga == groupWaits:
-		c = since[keyOf(a)].Compare(since[keyOf(b)])
-	case ga == groupQuiet, ga == groupHeld:
-		c = cmpF(float64(a.Idle), float64(b.Idle))
-	}
-	if c == 0 {
-		c = strings.Compare(a.Name, b.Name)
-	}
-	if c == 0 {
-		c = hostOrder(a.Host) - hostOrder(b.Host)
-	}
-	if c == 0 {
-		c = a.PID - b.PID
-	}
-	return c
-}
-
-func cmpF(x, y float64) int {
-	switch {
-	case x < y:
-		return -1
-	case x > y:
-		return 1
-	}
-	return 0
 }
 
 func (s sortBy) panes(a, b paneRow) int {

@@ -1,16 +1,14 @@
 package app
 
 import (
-	"cmp"
-	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -20,9 +18,7 @@ import (
 type chainKey struct{ host, id string }
 
 // memberOf is a session as the chains name it.
-func memberOf(s sample.Session) chains.Member {
-	return chains.Member{SessionID: s.SessionID, Pane: s.Pane, PID: s.PID, Start: s.Start}
-}
+func memberOf(s sample.Session) chains.Member { return desklist.MemberOf(s) }
 
 // chainsOf are the chains host sent last.
 func (m Model) chainsOf(host string) *state.ChainsView {
@@ -32,149 +28,9 @@ func (m Model) chainsOf(host string) *state.ChainsView {
 	return m.stateOf(host).Chains
 }
 
-// chainIndex is what the chains say of the listed sessions, worked out once
-// in refresh: the frames only look it up.
-type chainIndex struct {
-	of      map[rowKey]chainKey          // the chain a session is in; a chain of one is no chain
-	need    map[chainKey]int             // the neediest group of the chain's listed matches
-	present map[chainKey]int             // the matches the host has, whatever the filter hides
-	shown   map[chainKey]int             // the matches in the list
-	heads   map[rowKey]state.ChainStoker // the head rows: the chain stoker of each
-	repo    map[chainKey]string          // the repo label of a chain with a head
-	spots   memberSpots                  // where each match is in m.all.sessions
-}
-
-// memberSpots finds a chain's member in m.all.sessions without a walk of
-// every session for each member: the first index of each match, by its
-// session id, and by its pane, pid and start with or without one.
-type memberSpots struct {
-	bySID     map[[2]string]int
-	byPPS     map[ppsSpot]int
-	byPPSOnly map[ppsSpot]int // the sessions with no session id
-}
-
-type ppsSpot struct {
-	host, pane string
-	pid        int
-	start      uint64
-}
-
-func (m Model) spotsOf(ss []sample.Session) memberSpots {
-	sp := memberSpots{bySID: map[[2]string]int{}, byPPS: map[ppsSpot]int{}, byPPSOnly: map[ppsSpot]int{}}
-	first := func(to map[ppsSpot]int, k ppsSpot, i int) {
-		if _, ok := to[k]; !ok {
-			to[k] = i
-		}
-	}
-	for i, s := range ss {
-		if m.isStoker(s) {
-			continue
-		}
-		pps := ppsSpot{s.Host, s.Pane, s.PID, s.Start}
-		first(sp.byPPS, pps, i)
-		if s.SessionID == "" {
-			first(sp.byPPSOnly, pps, i)
-		} else if _, ok := sp.bySID[[2]string{s.Host, s.SessionID}]; !ok {
-			sp.bySID[[2]string{s.Host, s.SessionID}] = i
-		}
-	}
-	return sp
-}
-
-// spot is the first index of the session on host that mb names, as
-// Member.Same matches; -1 for none.
-func (sp memberSpots) spot(host string, mb chains.Member) int {
-	pps := ppsSpot{host, mb.Pane, mb.PID, mb.Start}
-	if mb.SessionID == "" {
-		if i, ok := sp.byPPS[pps]; ok {
-			return i
-		}
-		return -1
-	}
-	at := -1
-	if i, ok := sp.bySID[[2]string{host, mb.SessionID}]; ok {
-		at = i
-	}
-	if i, ok := sp.byPPSOnly[pps]; ok && (at < 0 || i < at) {
-		at = i
-	}
-	return at
-}
-
-// indexChains works out which sessions are chained, and how needy their
-// chains are, from the sessions the host has and the ones listed. A chain
-// with one match present is no chain.
-func (m *Model) indexChains() {
-	ix := chainIndex{of: map[rowKey]chainKey{}}
-	present := map[chainKey]int{}
-	for _, s := range m.all.sessions {
-		if m.isStoker(s) {
-			continue
-		}
-		for _, c := range m.teamsOf(s) { // a match in two teams is present in both
-			present[chainKey{s.Host, c.ID}]++
-		}
-	}
-	// A match draws in the first of its teams that has another match here.
-	has := func(s sample.Session) (chainKey, bool) {
-		var first chainKey
-		for i, c := range m.teamsOf(s) {
-			k := chainKey{s.Host, c.ID}
-			if present[k] > 1 {
-				return k, true
-			}
-			if i == 0 {
-				first = k
-			}
-		}
-		return first, first.id != ""
-	}
-	of := map[rowKey]chainKey{}
-	for _, s := range m.all.sessions {
-		if k, ok := has(s); ok && !m.isStoker(s) {
-			of[keyOf(s)] = k
-		}
-	}
-	for _, s := range m.snap.Sessions {
-		if k, ok := has(s); ok {
-			of[keyOf(s)] = k
-		}
-	}
-	for r, k := range of {
-		if present[k] > 1 {
-			ix.of[r] = k
-		}
-	}
-	ix.present, ix.need, ix.shown = present, map[chainKey]int{}, map[chainKey]int{}
-	for _, s := range m.snap.Sessions {
-		if k, ok := ix.of[keyOf(s)]; ok {
-			g := m.groupOf(s)
-			if n, seen := ix.need[k]; !seen || g < n {
-				ix.need[k] = g
-			}
-			ix.shown[k]++
-			for _, c := range m.teamsOf(s) { // shown under its first team, not hidden from the others
-				if o := (chainKey{s.Host, c.ID}); o != k && ix.present[o] > 1 {
-					ix.shown[o]++
-				}
-			}
-		}
-	}
-	ix.spots = m.spotsOf(m.all.sessions)
-	m.chainIx = ix
-}
-
-// headOf is the chain stoker that heads chain k's fuse: its run is on or
-// its agent is alive. An ended unit, or one that rests with no agent,
-// heads nothing.
+// headOf is the chain stoker that heads chain k's fuse.
 func (m Model) headOf(k chainKey) (state.ChainStoker, bool) {
-	us := m.stateOf(k.host).Stokers
-	for i := len(us) - 1; i >= 0; i-- {
-		if u := us[i]; u.Chain == k.id && chainAlive(u) {
-			return u, true
-		}
-	}
-	return state.ChainStoker{}, false
+	return desklist.HeadOf(m.stateOf(k.host).Stokers, k.id)
 }
 
 // unitOf is the last chain stoker host lists for chain k, ended or not.
@@ -209,64 +65,13 @@ func (m Model) stokerChain(s sample.Session) (chainKey, bool) {
 	return chainKey{}, false
 }
 
-// agentOf is the session of chain stoker id's agent on host: tmux session
-// stoker-<id> on the stoker's server.
+// agentOf is the session of chain stoker id's agent on host.
 func (m Model) agentOf(host, id string) (sample.Session, bool) {
-	for _, s := range m.all.sessions {
-		if s.Host == host && m.isStoker(s) && s.TmuxSession() == sample.StokerSession+"-"+id {
-			return s, true
-		}
-	}
-	return sample.Session{}, false
-}
-
-// headless is the head row of a chain stoker whose run is on and whose
-// agent is gone: no pane, and a PID no process has.
-func headless(host, id string) sample.Session {
-	n, _ := strconv.Atoi(strings.TrimPrefix(id, "s"))
-	return sample.Session{Host: host, Name: sample.StokerSession, PID: -1 - n, Status: "idle"}
-}
-
-// addHeads puts the head row of each chain in ss into ss, its need into
-// the chain's and its group's rank and wait into need and since.
-func (m *Model) addHeads(ss []sample.Session, need map[rowKey]int, since map[rowKey]time.Time) []sample.Session {
-	ix := &m.chainIx
-	ix.heads, ix.repo = map[rowKey]state.ChainStoker{}, map[chainKey]string{}
-	keys := slices.Collect(maps.Keys(ix.shown))
-	slices.SortFunc(keys, func(a, b chainKey) int { return cmp.Or(cmp.Compare(a.host, b.host), cmp.Compare(a.id, b.id)) })
-	for _, k := range keys {
-		u, ok := m.headOf(k)
-		if !ok {
-			continue
-		}
-		for _, s := range ss {
-			if ko, ok := ix.of[keyOf(s)]; ok && ko == k {
-				ix.repo[k] = m.repoOf(s)
-				break
-			}
-		}
-		s, alive := m.agentOf(k.host, u.ID)
-		if !alive {
-			s = headless(k.host, u.ID)
-		}
-		r := keyOf(s)
-		ix.of[r], ix.heads[r] = k, u
-		g := m.groupOf(s)
-		need[r] = g
-		if it, ok := m.waitOf(s); ok {
-			since[r] = it.Since
-		}
-		ix.need[k] = min(ix.need[k], g)
-		ss = append(ss, s)
-	}
-	return ss
+	return desklist.AgentOf(m.all.sessions, host, m.stateOf(host).StokerServer, id)
 }
 
 // headRow is the chain stoker whose head row s is.
-func (m Model) headRow(s sample.Session) (state.ChainStoker, bool) {
-	u, ok := m.chainIx.heads[keyOf(s)]
-	return u, ok
-}
+func (m Model) headRow(s sample.Session) (state.ChainStoker, bool) { return m.chainIx.HeadRow(s) }
 
 // chainName is the name of chain k, as the service names it: its first
 // member's that host lists.
@@ -291,63 +96,12 @@ func (m Model) chainName(k chainKey) string {
 }
 
 func (m Model) chainKeyOf(s sample.Session) (chainKey, bool) {
-	k, ok := m.chainIx.of[keyOf(s)]
-	return k, ok
+	k, ok := m.chainIx.Of[desklist.KeyOf(s)]
+	return chainKey{k.Host, k.ID}, ok
 }
 
-// needGroup is the need group a session is listed in: its own, or the
-// neediest of its chain's matches in the list.
-func (m Model) needGroup(s sample.Session) int {
-	g := m.groupOf(s)
-	if k, ok := m.chainKeyOf(s); ok {
-		if n, ok := m.chainIx.need[k]; ok {
-			return min(g, n)
-		}
-	}
-	return g
-}
-
-// together moves each chain's matches in a group next to the first of
-// them, in need order, so its fuse is whole.
-func (m Model) together(ss []sample.Session) []sample.Session {
-	type block struct {
-		k     chainKey
-		label string
-	}
-	out := make([]sample.Session, 0, len(ss))
-	done := map[block]bool{}
-	for _, s := range ss {
-		k, ok := m.chainKeyOf(s)
-		if !ok {
-			out = append(out, s)
-			continue
-		}
-		b := block{k, m.groupLabel(s)}
-		if done[b] {
-			continue
-		}
-		done[b] = true
-		var mates []sample.Session
-		for _, o := range ss {
-			if ko, ok := m.chainKeyOf(o); ok && ko == k && m.groupLabel(o) == b.label {
-				mates = append(mates, o)
-			}
-		}
-		slices.SortStableFunc(mates, func(a, b sample.Session) int {
-			_, ha := m.headRow(a)
-			_, hb := m.headRow(b)
-			switch { // the head leads its chain
-			case ha && !hb:
-				return -1
-			case hb && !ha:
-				return 1
-			}
-			return m.groupOf(a) - m.groupOf(b)
-		})
-		out = append(out, mates...)
-	}
-	return out
-}
+// needGroup is the group a session is listed in: its own, or its chain's.
+func (m Model) needGroup(s sample.Session) int { return m.chainIx.NeedGroup(s, m.groupOf(s)) }
 
 // sparkKey is where a chain's spark is kept among the changes: apart from
 // every pane, whose ids have no colon.
@@ -375,18 +129,7 @@ func (m *Model) noteSparks(host string, next *state.ChainsView, now time.Time) {
 // teamsOf are the teams s is in, in the order they formed: it draws in the
 // first one's fuse.
 func (m Model) teamsOf(s sample.Session) []chains.Chain {
-	cv := m.chainsOf(s.Host)
-	if cv == nil {
-		return nil
-	}
-	me := memberOf(s)
-	var out []chains.Chain
-	for _, c := range cv.Chains {
-		if slices.ContainsFunc(c.Members, me.Same) {
-			out = append(out, c)
-		}
-	}
-	return out
+	return desklist.TeamsOf(m.chainsOf(s.Host), s)
 }
 
 // joinNews is the toast for a change of the teams from the console's last
@@ -488,7 +231,8 @@ func (m Model) headAct(s sample.Session, u state.ChainStoker) (tea.Model, tea.Cm
 		said := m.sayError(sealedFamily)
 		return m, said
 	}
-	return m.openChainSheet(m.chainIx.of[keyOf(s)]), nil
+	k, _ := m.chainKeyOf(s)
+	return m.openChainSheet(k), nil
 }
 
 // stokeChain is F on the selected row: the start sheet of its chain, or a
@@ -507,7 +251,8 @@ func (m Model) stokeChain() (tea.Model, tea.Cmd) {
 		return m, said
 	}
 	for i, h := range m.snap.Sessions {
-		if u, head := m.headRow(h); head && m.chainIx.of[keyOf(h)] == k {
+		hk, _ := m.chainKeyOf(h)
+		if u, head := m.headRow(h); head && hk == k {
 			m.selectRow(len(m.doors) + i)
 			return m.headAct(h, u)
 		}
@@ -541,7 +286,7 @@ func (m Model) openChainSheet(k chainKey) Model {
 	if u, ok := m.unitOf(k); ok {
 		name = u.Name // the service's name for it
 	}
-	m.sheet = &sheet{host: k.host, chain: k.id, chainName: name, matches: m.chainIx.present[k]}
+	m.sheet = &sheet{host: k.host, chain: k.id, chainName: name, matches: m.chainIx.Present[desklist.ChainKey{Host: k.host, ID: k.id}]}
 	m.pending = nil
 	return m
 }

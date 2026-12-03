@@ -24,6 +24,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/doors"
 	"github.com/blox-eng/matchblox/internal/filestamp"
 	"github.com/blox-eng/matchblox/internal/history"
@@ -424,8 +425,8 @@ type Model struct {
 	homeRules    []review.Proposal     // this host's rules the owner's like comments ask for
 	rulePlace    map[string]int        // the place picked on each rule card, by its id; copied on write
 	chains       *state.ChainsView
-	chainIx      chainIndex // worked out in refresh
-	room         *room      // the chain room on screen; nil when none
+	chainIx      desklist.Index // worked out in refresh
+	room         *room          // the chain room on screen; nil when none
 	reasons      map[string]proto.IdleReason
 	agents       []string                          // the agents a new session can start on the host
 	renames      map[string]string                 // the names sessions take at their next rest, by pane

@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -112,7 +113,7 @@ func (m Model) stokerRows() []stokerRow {
 		rows = append([]stokerRow{{kind: rowAgent, id: "agent"}}, rows...)
 	}
 	for _, u := range m.stokers {
-		if chainAlive(u) {
+		if desklist.Alive(u) {
 			rows = append(rows, stokerRow{kind: rowChain, id: "s:" + u.ID, unit: u.ID})
 			rows = append(rows, m.unitGoes(u)...)
 		}
@@ -136,13 +137,6 @@ func (m Model) unitGoes(u state.ChainStoker) []stokerRow {
 	return out
 }
 
-// chainAlive: the chain stoker's run is on or its agent is alive. An
-// ended one, or one that rests with no agent, only shows its card.
-func chainAlive(u state.ChainStoker) bool {
-	v := u.View
-	return v.On || v.PaneUp || v.Starting
-}
-
 // chainsAtWork counts host's chain stokers that are alive.
 func (m Model) chainsAtWork(host string) int {
 	us := m.stokers
@@ -151,7 +145,7 @@ func (m Model) chainsAtWork(host string) int {
 	}
 	n := 0
 	for _, u := range us {
-		if chainAlive(u) {
+		if desklist.Alive(u) {
 			n++
 		}
 	}
@@ -242,7 +236,7 @@ func (m Model) stokerKeys() []hint {
 		if u.View.PaneUp || u.View.Starting {
 			keys = append(keys, hintFor(mk.Open, "open the stoker"))
 		}
-		if chainAlive(u) {
+		if desklist.Alive(u) {
 			keys = append(keys, hintFor(mk.QuitAgent, ""))
 		}
 	} else if ok {

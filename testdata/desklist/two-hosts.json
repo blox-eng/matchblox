@@ -1,0 +1,63 @@
+{
+  "hosts": [
+    {
+      "name": "desk",
+      "state": {
+        "stoker_server": "mbx",
+        "queue": [
+          {"pane": "%2", "target": "work:docs", "name": "docs", "state": "waiting", "since": "2026-12-03T10:00:00Z"},
+          {"pane": "%3", "target": "work:migrate", "name": "migrate", "state": "waiting", "since": "2026-12-02T09:00:00Z"}
+        ],
+        "holds": [
+          {"session_id": "sid-parked", "pane": "%5", "name": "parked", "by": "you", "at": "2026-12-03T08:00:00Z"}
+        ],
+        "chains": {
+          "chains": [
+            {"id": "c1", "name": "c1", "repo": "", "members": [{"session_id": "sid-a"}, {"session_id": "sid-b"}]}
+          ]
+        },
+        "stokers": [
+          {"id": "s1", "chain": "c1", "name": "chain-a", "view": {"on": true, "pane_up": true}}
+        ],
+        "sessions": [
+          {"pid": 101, "pane": "%1", "target": "work:api-fix", "name": "api-fix", "status": "idle", "permits": true, "idle_ns": 60000000000},
+          {"pid": 102, "pane": "%2", "target": "work:docs", "name": "docs", "status": "idle", "idle_ns": 120000000000},
+          {"pid": 103, "pane": "%3", "target": "work:migrate", "name": "migrate", "status": "idle", "idle_ns": 300000000000},
+          {"pid": 104, "pane": "%4", "target": "work:pocket", "name": "pocket", "status": "busy", "busy": true},
+          {"pid": 105, "pane": "%5", "target": "work:parked", "name": "parked", "session_id": "sid-parked", "status": "idle", "idle_ns": 60000000000},
+          {"pid": 106, "pane": "%6", "target": "work:notes", "name": "notes", "status": "idle", "idle_ns": 600000000000},
+          {"pid": 107, "pane": "%7", "target": "work:chain-a", "name": "chain-a", "session_id": "sid-a", "status": "busy", "busy": true},
+          {"pid": 108, "pane": "%8", "target": "work:chain-b", "name": "chain-b", "session_id": "sid-b", "status": "idle", "idle_ns": 3600000000000},
+          {"pid": 109, "pane": "%9@mbx", "target": "stoker-s1:0", "name": "stoker-s1", "status": "idle", "permits": true, "idle_ns": 30000000000},
+          {"pid": 110, "pane": "%10", "target": "work:cold", "name": "cold", "status": "idle", "idle_ns": 108000000000000}
+        ]
+      }
+    },
+    {
+      "name": "build-box",
+      "state": {
+        "stoker_server": "mbx",
+        "queue": [
+          {"pane": "%3", "target": "work:question", "name": "question", "state": "waiting", "since": "2026-12-03T09:30:00Z"}
+        ],
+        "chains": {
+          "chains": [
+            {"id": "c2", "name": "c2", "repo": "", "members": [{"session_id": "sid-x"}, {"session_id": "sid-y"}]}
+          ]
+        },
+        "stokers": [
+          {"id": "s2", "chain": "c2", "name": "chain-x", "view": {"on": true}}
+        ],
+        "sessions": [
+          {"pid": 201, "pane": "%1", "target": "work:notes", "name": "notes", "status": "idle", "idle_ns": 600000000000},
+          {"pid": 202, "pane": "%2", "target": "work:review", "name": "review", "status": "busy", "busy": true, "permits": true},
+          {"pid": 203, "pane": "%3", "target": "work:question", "name": "question", "status": "idle", "idle_ns": 60000000000,
+           "ask": {"id": "t1", "questions": [{"question": "Allow the edit?", "options": []}]}},
+          {"pid": 204, "pane": "%4", "target": "work:api-fix", "name": "api-fix", "status": "busy", "busy": true},
+          {"pid": 205, "pane": "%5", "target": "work:chain-x", "name": "chain-x", "session_id": "sid-x", "status": "idle", "idle_ns": 120000000000},
+          {"pid": 206, "pane": "%6", "target": "work:chain-y", "name": "chain-y", "session_id": "sid-y", "status": "busy", "busy": true}
+        ]
+      }
+    }
+  ]
+}
