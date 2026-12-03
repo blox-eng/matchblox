@@ -6,14 +6,17 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
-## [0.74.2] - 2026-12-03
-
 ### Fixed
 
 - **One agent pane stays beside the list on a busy machine.** A slow tmux
   answer counted as a gone agent pane, and ⏎ split a second one. The old
   pane stayed, and nothing closed it. Now only tmux's own word that the
   pane is gone makes a new one.
+
+## [0.74.2] - 2026-12-03
+
+### Fixed
+
 - **`matchblox` in tmux opens the desk.** Typed in a tmux session of your
   own, the console ran there with a drawn chat and a second input line
   under the agent's own. Now it moves that terminal to its home session,
