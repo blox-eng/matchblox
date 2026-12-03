@@ -26,7 +26,7 @@ final class BeltLayoutsTests: XCTestCase {
     func testSteerLayout() throws {
         let keys = try catalog().keys(.steer, agent: "claude", mine: [])
         XCTAssertEqual(keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
-        XCTAssertEqual(keys.map(\.cells), [1, 2, 2, 2, 1, 1, 1, 1])
+        XCTAssertEqual(keys.map(\.cells), [1, 2, 2, 2, 1, 1, 1, 1, 1, 1])
     }
 
     func testTmuxLayout() throws {
