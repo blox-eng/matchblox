@@ -41,6 +41,45 @@ final class SessionTests: XCTestCase {
                       "the title's row \(frame) is outside the terminal \(terminal.frame)")
     }
 
+    /// The raw console, too, shrinks above the keyboard: its last row, where the agent's input
+    /// line is, ends above the keyboard and the belt on it.
+    @MainActor
+    func testTheRawConsoleShowsAboveTheKeyboard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost", "-rawConsole", "-uiTestTerminalText"]
+        app.launch()
+        let desk = app.buttons["computer-desk"]
+        XCTAssertTrue(desk.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
+        desk.tap()
+        let terminal = app.descendants(matching: .any)["demo-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 30), app.debugDescription)
+
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        let hide = app.buttons["Hide keyboard"].firstMatch
+        XCTAssertTrue(hide.waitForExistence(timeout: 10), app.debugDescription)
+
+        let rows = app.descendants(matching: .any)["ui-test-rows"]
+        var last = CGRect.null
+        let top = min(keyboard.frame.minY, hide.frame.minY)
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            last = (rows.value as? String ?? "").components(separatedBy: "\n").compactMap { row -> CGRect? in
+                guard let tab = row.firstIndex(of: "\t") else { return nil }
+                let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
+                guard numbers.count == 4 else { return nil }
+                return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+            }.max { $0.maxY < $1.maxY } ?? .null
+            if !last.isNull, last.maxY <= top, terminal.frame.maxY <= top { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        XCTAssertFalse(last.isNull, "the console shows no rows: \(rows.value ?? "nil")")
+        XCTAssertLessThanOrEqual(last.maxY, top, "the console's last row \(last) is under the keyboard and its belt, from \(top)")
+        XCTAssertLessThanOrEqual(terminal.frame.maxY, top, "the console \(terminal.frame) runs under the keyboard and its belt, from \(top)")
+    }
+
     /// The app switcher keeps a snapshot of the screen: away from it, the privacy cover hides the
     /// pane, and back on it the pane shows again.
     @MainActor

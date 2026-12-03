@@ -26,8 +26,8 @@ All notable changes to matchblox are in this file. The format follows
   showed a striking match, then nothing, or the console's list. Now it
   opens on the session's pane, sessions past 9 and with no number too.
 - **The keyboard leaves the input line visible.** The keyboard hid the
-  agent's input line. Now the pane shrinks above it, and what you type
-  shows.
+  agent's input line. Now the pane shrinks above it, in the raw console
+  too, and what you type shows.
 - **`BOX` opens home.** It closed the drawer, and home never opened.
 - **The demo leaves once you pair.** Pocket offered the demo beside a real
   computer and listed it as a machine. Only a phone with no computer offers

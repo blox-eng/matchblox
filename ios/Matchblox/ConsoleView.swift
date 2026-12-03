@@ -50,6 +50,7 @@ struct ConsoleView: View {
                 BreathingLine()
             }
         }
+        .ignoresSafeArea(.keyboard)
         .sheet(isPresented: Binding(get: { connection.invite }, set: { connection.invite = $0 })) {
             InviteSheet(
                 onPair: {
@@ -190,7 +191,7 @@ private struct TerminalRepresentable: UIViewRepresentable {
     let connection: ConsoleConnection
     var onHosts: (() -> Void)?
 
-    func makeUIView(context: Context) -> UIStackView {
+    func makeUIView(context: Context) -> UIView {
         let terminal = ConsoleTerminalView(textSize: TextSize.load(from: .standard))
         terminal.onHome = { [weak connection] in connection?.goHome() }
         let bg = UIColor(Theme.bg)
@@ -250,10 +251,22 @@ private struct TerminalRepresentable: UIViewRepresentable {
         #endif
         let stack = UIStackView(arrangedSubviews: [screen, belts.dock])
         stack.axis = .vertical
-        return stack
+        // The stack ends on the keyboard's top edge, belt included, so the keyboard never
+        // covers the input line. SwiftUI's own keyboard inset is off for this screen.
+        let view = UIView()
+        view.backgroundColor = bg
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        return view
     }
 
-    func updateUIView(_ stack: UIStackView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// A tapped link asks first: `Open in Safari` (http and https only), `Copy link`, `Cancel`.
