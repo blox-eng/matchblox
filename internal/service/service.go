@@ -464,6 +464,9 @@ type Service struct {
 	updates     state.UpdateFile
 	updateMu    sync.Mutex
 	updateTicks <-chan time.Time
+	// expireTicks wakes the loop that lifts snoozes (tests). Nil: a
+	// ticker of expireEvery.
+	expireTicks <-chan time.Time
 	// loadedAt is when loadUpdate read the file: an install recorded
 	// before it is one an earlier service made. Under updateMu.
 	loadedAt time.Time
@@ -708,6 +711,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.copyLoop(ctx)
 	go s.workLoop(ctx)
 	go s.reviewsLoop(ctx)
+	go s.expireLoop(ctx)
 	s.loadHistory()
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
@@ -800,6 +804,9 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 			}
 		}
 		if err := s.Holds.Prune(present, s.now()); err != nil {
+			s.cur.Errors = append(s.cur.Errors, "holds: "+err.Error())
+		}
+		if _, err := s.Holds.Expire(s.now(), asksOf(s.cur.Sessions)); err != nil {
 			s.cur.Errors = append(s.cur.Errors, "holds: "+err.Error())
 		}
 		s.cur.Holds = s.Holds.List()

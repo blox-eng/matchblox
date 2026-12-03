@@ -316,3 +316,6 @@ For the person: the spec ruling says the console "dials none itself". This plan 
 - Task 1, chain repo label: `Index.Repo` names a chain's repo from `Hosts[0]`'s git report, for every host, as the console did. Nothing in the console reads it today.
 
 - Owner, 2026-12-03, after approval: the Live Activity joins the scope. Added Task 13b and a spec done-when line.
+- Task 2, signature: `Store.Expire(now, asks) ([]Hold, error)`. A hold file that will not write keeps the holds and says why, as `Prune` does; the doc shows it under `holds:`.
+- Task 2, "until it asks": a hold snoozed on a session that asks now would lift at once. `Expire` lifts an `UntilAsks` hold only on an ask after it saw the session ask nothing since the hold (kept in memory, like `seen`). After a restart, a session that still asks stays held until its next ask.
+- Task 2, `snooze:` is one of `yours`, as `park:` is: console only until Task 8 lets the phone send it.
