@@ -30,7 +30,7 @@ class AgentTerminalView: TerminalView {
     fileprivate var selecting = false
     private var selectionHandles: [SelectionHandle] = []
     private var selectionLens: UIImageView?
-    private var selectionDragOrigin: CGPoint?
+    private var selectionGrabOffset: CGPoint?
     private let selectGate = SelectGate()
     private lazy var editMenu = UIEditMenuInteraction(delegate: selectGate)
     /// The size the text has now; a pinch changes it, in whole points.
@@ -183,10 +183,10 @@ class AgentTerminalView: TerminalView {
     @objc private func resizeSelection(_ pan: UIPanGestureRecognizer) {
         guard let handle = pan.view as? SelectionHandle else { return }
         let point = pan.location(in: self)
-        let target = selectionDragOrigin.map { origin -> CGPoint in
-            let translation = pan.translation(in: self)
-            return CGPoint(x: origin.x + translation.x, y: origin.y + translation.y)
-        }
+        // The end moves with the finger from where it touched the handle. A pan's translation
+        // starts only once the pan is recognized, about 10 pt later: the end then trailed the
+        // finger by a letter.
+        let target = selectionGrabOffset.map { CGPoint(x: point.x + $0.x, y: point.y + $0.y) }
         switch pan.state {
         case .began:
             editMenu.dismissMenu()
@@ -194,9 +194,11 @@ class AgentTerminalView: TerminalView {
             let endpoint = handle.isStart ? selection.start : selection.end
             selection.pivot = handle.isStart ? selection.end : selection.start
             selection.selectionMode = .character
-            selectionDragOrigin = CGPoint(x: (CGFloat(endpoint.col) + 0.5) * cellSize.width,
-                                          y: (CGFloat(endpoint.row) + 0.5) * cellSize.height)
-            showSelectionLens(at: selectionDragOrigin ?? point)
+            let center = CGPoint(x: (CGFloat(endpoint.col) + 0.5) * cellSize.width,
+                                 y: (CGFloat(endpoint.row) + 0.5) * cellSize.height)
+            let touched = convert(handle.touchDown, from: handle)
+            selectionGrabOffset = CGPoint(x: center.x - touched.x, y: center.y - touched.y)
+            showSelectionLens(at: center)
         case .changed:
             guard let target, let spot = cell(at: target) else { return }
             selection.pivotExtend(row: spot.row, col: spot.col)
@@ -207,7 +209,7 @@ class AgentTerminalView: TerminalView {
                 selection.pivotExtend(row: spot.row, col: spot.col)
             }
             selecting = false
-            selectionDragOrigin = nil
+            selectionGrabOffset = nil
             hideSelectionLens()
             if pan.state == .ended, selection.active {
                 editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
@@ -497,6 +499,14 @@ private final class SelectionHandle: UIView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// Where the finger first touched, in the handle's own space.
+    private(set) var touchDown = CGPoint(x: 22, y: 22)
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let touch = touches.first { touchDown = touch.location(in: self) }
+        super.touchesBegan(touches, with: event)
+    }
 
     override func draw(_ rect: CGRect) {
         UIColor.systemBlue.setFill()
