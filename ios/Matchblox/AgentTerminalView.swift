@@ -39,6 +39,9 @@ class AgentTerminalView: TerminalView {
     private var scrolledBack = false
     /// The navigation stack's swipe back, once the view shows in one.
     private weak var stackPop: UIGestureRecognizer?
+    /// The holds wait for the stack's swipe back, which a still finger at the left edge never
+    /// fails. Off, a hold and the swipe back race: the one that begins first stops the other.
+    var holdsWaitForSwipeBack = true
     nonisolated(unsafe) private var sizeObserver: NSObjectProtocol?
 
     static func font(_ size: TextSize) -> UIFont {
@@ -88,21 +91,19 @@ class AgentTerminalView: TerminalView {
     }
 
     /// SwiftTerm adds its mouse and selection pans only once it needs them: they wait for the
-    /// selection's handles, and the pans for the stack's swipe back, too.
+    /// selection's handles, and for the stack's swipe back, too.
     override func addGestureRecognizer(_ gesture: UIGestureRecognizer) {
         super.addGestureRecognizer(gesture)
         guard gesture is UIPanGestureRecognizer || gesture is UILongPressGestureRecognizer else { return }
         for handle in selectionHandles {
             for pan in handle.gestureRecognizers ?? [] { gesture.require(toFail: pan) }
         }
-        if let stackPop, gesture is UIPanGestureRecognizer { gesture.require(toFail: stackPop) }
+        if let stackPop, waitsForSwipeBack(gesture) { gesture.require(toFail: stackPop) }
     }
 
-    /// In a navigation stack SwiftTerm's pans wait for its swipe back. That swipe begins only
-    /// within the left edge, so the pop wins there and elsewhere fails at the touch's start.
-    /// A hold does not wait: a still finger at the edge never fails the pop, so the swipe back
-    /// waits for the hold instead (`SwipeBack`). The handles' pans, which the hold waits for,
-    /// do not wait either, or the three would wait on each other.
+    /// In a navigation stack the pans and long-presses, the selection's included, wait for its
+    /// swipe back. That swipe begins only within the left edge, so the pop wins there and
+    /// elsewhere fails at the touch's start.
     override func didMoveToWindow() {
         super.didMoveToWindow()
         var responder = next
@@ -110,9 +111,14 @@ class AgentTerminalView: TerminalView {
         guard window != nil, let pop = (responder as? UIViewController)?.navigationController?.interactivePopGestureRecognizer,
               pop !== stackPop else { return }
         stackPop = pop
-        for gesture in gestureRecognizers ?? [] where gesture is UIPanGestureRecognizer {
+        let handlePans = selectionHandles.flatMap { $0.gestureRecognizers ?? [] }
+        for gesture in (gestureRecognizers ?? []) + handlePans where waitsForSwipeBack(gesture) {
             gesture.require(toFail: pop)
         }
+    }
+
+    private func waitsForSwipeBack(_ gesture: UIGestureRecognizer) -> Bool {
+        gesture is UIPanGestureRecognizer || (holdsWaitForSwipeBack && gesture is UILongPressGestureRecognizer)
     }
 
     /// A lift ends any hold: the terminal may take the keys again.
