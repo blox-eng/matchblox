@@ -560,7 +560,16 @@ func goHome() error {
 	if self == "" {
 		return nil
 	}
-	argv := panes.HomeArgv(os.Getenv("TMUX") != "", err == nil, homeName(), append([]string{self}, os.Args[1:]...))
+	inTmux, args, name := os.Getenv("TMUX") != "", append([]string{self}, os.Args[1:]...), homeName()
+	argv := panes.HomeArgv(inTmux, err == nil, name, args)
+	if inTmux && err == nil && os.Getenv(panes.HomeEnv) != "1" {
+		// Typed in a pane outside the home session: the desk opens only
+		// there, so the terminal goes to it rather than a drawn chat in place.
+		on := mux.Command("")
+		exists := exec.Command(on[0], append(on[1:], "has-session", "-t", "="+name)...).Run() == nil                                         //nolint:gosec // fixed argv
+		client, _ := exec.Command(on[0], append(on[1:], "display-message", "-p", "-t", os.Getenv("TMUX_PANE"), "#{client_tty}")...).Output() //nolint:gosec // fixed argv
+		argv = panes.HomeSwitchArgv(name, args, exists, strings.TrimSpace(string(client)))
+	}
 	if argv == nil {
 		return nil
 	}
