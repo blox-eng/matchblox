@@ -13,8 +13,6 @@ private let linkLog = Logger(subsystem: "matchblox", category: "link")
 /// (`SharedUnlock`) and dials a new connection.
 actor SSHLinkTransport: LinkTransport {
     static let command = "matchblox serve --stdio"
-    /// Face ID was cancelled or failed: every feed stops with this line, and one Try again opens them all.
-    static let lockedLine = "Face ID did not unlock, so your agents stay hidden."
 
     private let host: Host
     private let unlock: SharedUnlock<LAContext>
@@ -34,7 +32,7 @@ actor SSHLinkTransport: LinkTransport {
         do {
             key = try await unlock.open { DeviceKey.nioKey(try DeviceKey.load(host: fingerprint, context: $0)) }
         } catch {
-            locked = error is LAError ? Self.lockedLine : "The key of \(host.label) is still locked. Open its console to unlock it."
+            locked = error is LAError ? Opening.faceIDLine : Opening.keyLockedLine(host: host.label)
             throw .refused
         }
         locked = nil

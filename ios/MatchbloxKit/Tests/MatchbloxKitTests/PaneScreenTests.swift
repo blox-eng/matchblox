@@ -165,17 +165,44 @@ final class PaneScreenTests: XCTestCase {
 
     func testEachCodeSaysItsLine() {
         let lines = [
-            PaneCode.noTmux: "api runs outside tmux on desk",
+            PaneCode.noTmux: "api runs outside tmux on desk. Run it inside tmux to open it here.",
             PaneCode.tmux: "Update tmux on desk to 3.2 or later to open sessions in Pocket",
             "matchblox": "Update matchblox on desk to open sessions in Pocket",
             "pocket": "Update Pocket to open sessions on desk",
-            PaneCode.full: "8 sessions are open on desk. Close one to open another.",
+            PaneCode.full: "Pocket holds 8 sessions on desk. An unused one closes within 30 s; then tap Try again.",
+            "": "Can't open api on desk. Tap Try again.",
         ]
         for (code, line) in lines {
             var screen = PaneScreen(name: "api", host: "desk")
             _ = screen.apply(.refused(code: code))
             XCTAssertEqual(screen.phase, .refused(line), code)
         }
+    }
+
+    /// No refusal is a dead end: each line names what to do, and none sends the owner to a
+    /// console the default mode never shows.
+    func testEveryRefusalNamesItsFix() {
+        let codes = [PaneCode.noTmux, PaneCode.tmux, PaneCode.refused, PaneCode.full, "matchblox", "pocket", "", "later"]
+        var events = codes.map { PaneEvent.refused(code: $0) }
+        let failures: [ConnectFailure] = [.hostKeyChanged, .refused, .unreachable, .closed("eof")]
+        events += failures.map { .stopped(line: Opening.feedStopLine($0, host: "desk")) }
+        events += [.stopped(line: Opening.faceIDLine), .stopped(line: Opening.keyLockedLine(host: "desk"))]
+        for event in events {
+            var screen = PaneScreen(name: "api", host: "desk")
+            _ = screen.apply(event)
+            guard case .refused(let line) = screen.phase else {
+                XCTFail("\(event) did not refuse: \(screen.phase)")
+                continue
+            }
+            XCTAssertTrue(["Try again", "Update", "Run"].contains { line.contains($0) }, line)
+            XCTAssertFalse(line.localizedCaseInsensitiveContains("console"), line)
+        }
+    }
+
+    func testAnErrWithNoCodeSaysTheHostsWords() {
+        var screen = PaneScreen(name: "api", host: "desk")
+        _ = screen.apply(.opened(PaneOpened(stream: "", err: "tmux timed out")))
+        XCTAssertEqual(screen.phase, .refused("Can't open api on desk: tmux timed out. Tap Try again."))
     }
 
     /// A session opened from a link has no name until the feed gives it: its lines read well

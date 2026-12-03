@@ -168,8 +168,11 @@ public actor HostLinkCore {
         await act(schedule.on(.pathSatisfied, at: now()))
     }
 
-    /// Try again on a session out of reach: a link that waits dials now.
+    /// Try again on a session out of reach or refused: a link that waits or stopped dials now,
+    /// and the next open is sent again.
     public func tryAgain() async {
+        outdated = nil
+        stopped = nil
         await act(schedule.on(.tryAgain, at: now()))
     }
 

@@ -64,10 +64,17 @@ final class SessionStream {
     /// The line over a dimmed screen; it changes only with `phase`.
     var reach: String? { screen.reach }
 
-    /// The link dials now, not at its next try.
+    /// The link dials now, not at its next try. A refused session opens again: the pane comes
+    /// back at the opening line, and its terminal opens the stream at its size.
     func tryAgain() {
         guard let core else { return }
-        Task { await core.tryAgain() }
+        Task {
+            await core.tryAgain()
+            guard case .refused = phase, !closed else { return }
+            reading = nil
+            screen = PaneScreen(name: name, host: computer)
+            phase = screen.phase
+        }
     }
 
     /// The feed named the session: every later line says the name.
@@ -162,10 +169,15 @@ struct SessionView: View {
             topBar
             ZStack(alignment: .top) {
                 if case .refused(let line) = stream.phase {
-                    Text(line)
-                        .foregroundStyle(Theme.fg)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(16)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(line)
+                            .foregroundStyle(Theme.fg)
+                        Button("Try again") { stream.tryAgain() }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(Theme.bg)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(16)
                 } else {
                     SessionPane(stream: stream, onBox: onBox)
                         .opacity(stream.phase == .dimmed ? 0.5 : 1)

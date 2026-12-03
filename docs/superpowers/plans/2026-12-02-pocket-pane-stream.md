@@ -686,7 +686,7 @@ Carried fixes from `origin/fix/demo-before-pairing` (it merges `fix/open-unnumbe
 - Pocket's clock: ping 5 s, dead at 12 s, foreground probe 2 s then redial with the backoff reset, background grace 30 s, retry waits capped at 2 s while a session shows, and an `NWPathMonitor` redial at once.
 - The router puts the session on a `NavigationStack` path, which gives iOS swipe-back; home and the island stay a layer only over the raw console.
 - A computer row on home opens Needs you in native mode, its console in raw mode — native never shows the console. So spec step 4's "home for a session opened from home" is not reachable in native mode today; the router keeps `from`, so a session row on home would return there.
-- A session outside tmux cannot stream: the screen says `<name> runs outside tmux on <computer>` (`notmux`). The spec does not name this case.
+- A session outside tmux cannot stream: the screen says `<name> runs outside tmux on <computer>. Run it inside tmux to open it here.` (`notmux`). The spec does not name this case.
 - The phone id moves to `sample.PhoneID` so `push` needs no `proto` import; it rides in the plain `Buzz`, `Need` and `Top` (a 12-hex hash, no name), so a tap opens it even when the notification extension cannot open the sealed part. "`PushNumbers` keeps only names" is read as: its numbers stay only as keys of the names the island shows; `SessionOf` goes, and no tap resolves a number. A link with a number and no id still parses and opens Needs you (RULING).
 - The gate passes the key line's id as `--device`, and the relay overwrites the hello's `Device`: a resume and the open's `phoneOf` check then rest on the key line, never on the request.
 - The demo's pane stream is Swift in process with a bundled fixture and local echo, so the UI tests need no host.
@@ -697,7 +697,7 @@ Carried fixes from `origin/fix/demo-before-pairing` (it merges `fix/open-unnumbe
 - tmux 3.2 or later is the claim by tmux's changelog (`pause-after`, `ignore-size`); it is tested on 3.4 only, with no CI matrix: the docs say "3.2 or later", the risk on 3.2/3.3 is named here (eng review 10).
 - The reader of a control client never blocks: a bounded buffer per stream and a sender goroutine, so keys and resets never wait behind a slow phone (eng review 4).
 - `refused` says `Can't open <name> on <computer>. Run matchblox pair on <computer> again.`: `refused` means only a key line without an id. The spec does not name it.
-- `full` says `8 sessions are open on <computer>. Close one to open another.`: a phone holds at most 8 streams at once, and the 9th open gets `full`. The spec does not name it.
+- `full` says `Pocket holds 8 sessions on <computer>. An unused one closes within 30 s; then tap Try again.`: a phone holds at most 8 streams at once, live or parked, and the 9th open gets `full`; a parked stream ends within 30 s of its link's drop (15 s silence, 15 s `PaneGrace`). The spec does not name it.
 - Three PRs in order: A, host pane stream, additive behind `Hello.Panes`; B, Pocket; C, removal, only after the owner approves B's TestFlight build; docs, changelog and landing per PR — the owner, 2026-12-02.
 - A split window zooms the agent's pane while the phone views it; `Give` and the crash restore undo it; `on Pocket` explains it — the owner, 2026-12-02.
 - The snapshot carries the terminal modes (cursor on, keypad cursor, keypad, scroll region, alternate screen), and Pocket sets them after the text — the owner, 2026-12-02.

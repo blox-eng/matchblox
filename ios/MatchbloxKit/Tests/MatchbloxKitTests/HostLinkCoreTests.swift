@@ -162,7 +162,7 @@ final class HostLinkCoreTests: XCTestCase {
     }
 
     func testFaceIDStopsTheFeedAndSessionsWithOneLine() async throws {
-        let faceID = "Face ID did not unlock, so your agents stay hidden."
+        let faceID = Opening.faceIDLine
         let link = FakeLink(failures: [.refused], locked: faceID)
         let core = HostLinkCore(transport: link, label: "desk")
         var feed = core.feed().makeAsyncIterator()
@@ -174,6 +174,23 @@ final class HostLinkCoreTests: XCTestCase {
         let stop = await pane.next()
         XCTAssertEqual(stop, .stopped(line: faceID))
         XCTAssertNotEqual(faceID, Opening.feedStopLine(.refused, host: "desk"))
+    }
+
+    /// Try again on a stopped session dials again and sends its open, not the stop at once.
+    func testTryAgainReopensAStoppedSession() async throws {
+        let link = FakeLink(failures: [.hostKeyChanged])
+        let core = HostLinkCore(transport: link, label: "desk")
+        var first = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        let stop = await first.next()
+        XCTAssertEqual(stop, .stopped(line: Opening.feedStopLine(.hostKeyChanged, host: "desk")))
+
+        await core.tryAgain()
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("the redial") { await link.dials == 2 }
+        await link.say(hello())
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 1)
+        let opened = await pane.next()
+        guard case .opened? = opened else { return XCTFail("the reopen heard \(String(describing: opened))") }
     }
 
     func testOpenBeforeLiveWaitsForTheHello() async throws {

@@ -15,8 +15,8 @@ on a session opens its pane: see [Open a session](#open-a-session).
   agent, repo and computer, its age, its name, its state (`Asks`,
   `Allow?` or `Done`) and two lines of what it says.
 - One Face ID prompt opens every paired computer. If you cancel it, the
-  screen says `Face ID did not unlock, so your agents stay hidden.` Tap
-  `Try again` to ask once more for all of them.
+  screen says `Face ID did not unlock. Tap Try again.` Tap `Try again` to
+  ask once more for all of them.
 - The header says `Needs you · N`. Each computer has a dot: live,
   connecting, or out of reach.
 - The switch under the header groups the cards by **Chain**, **Repo** or
@@ -167,10 +167,12 @@ new one closes the one before.
   live when the link does.
 - **A session that ends** goes back to Needs you, with a line such as
   `api ended on desk`.
-- **When it cannot open,** the screen says why, in place of the pane:
-  `api runs outside tmux on desk`,
-  `8 sessions are open on desk. Close one to open another.`, or a line
-  that names what to update:
+- **When it cannot open,** the screen says why and what to do, in place of
+  the pane, with `Try again`:
+  `api runs outside tmux on desk. Run it inside tmux to open it here.`,
+  `Pocket holds 8 sessions on desk. An unused one closes within 30 s; then tap Try again.`,
+  `Can't open api on desk: <the computer's reason>. Tap Try again.`, or a
+  line that names what to update:
   `Update matchblox on desk to open sessions in Pocket`,
   `Update tmux on desk to 3.2 or later to open sessions in Pocket`, or,
   for a computer newer than Pocket,

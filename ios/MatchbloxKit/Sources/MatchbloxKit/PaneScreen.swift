@@ -77,7 +77,7 @@ public struct PaneScreen: Equatable, Sendable {
                 return fresh(snap, seq: snap.seq)
             }
             if !opened.resumed {
-                stop(opened.code)
+                stop(opened.code, err: opened.err)
             } else if opened.stream == stream {
                 phase = .live
                 reach = nil
@@ -143,18 +143,19 @@ public struct PaneScreen: Equatable, Sendable {
         return lastFeed
     }
 
-    private mutating func stop(_ code: String) {
+    /// `err` is the host's own words, said when the code names no known case.
+    private mutating func stop(_ code: String, err: String = "") {
         stream = nil
         reach = nil
         switch code {
         case PaneCode.gone: phase = .ended("\(Self.called(name, first: true)) ended on \(host)")
         case PaneCode.refused: phase = .refused("Can't open \(Self.called(name)) on \(host). Run matchblox pair on \(host) again.")
-        case PaneCode.noTmux: phase = .refused("\(Self.called(name, first: true)) runs outside tmux on \(host)")
+        case PaneCode.noTmux: phase = .refused("\(Self.called(name, first: true)) runs outside tmux on \(host). Run it inside tmux to open it here.")
         case PaneCode.tmux: phase = .refused(Opening.updateLine(host: host, need: .tmux))
         case "matchblox": phase = .refused(Opening.updateLine(host: host, need: .matchblox))
         case "pocket": phase = .refused(Opening.updateLine(host: host, need: .pocket))
-        case PaneCode.full: phase = .refused("8 sessions are open on \(host). Close one to open another.")
-        default: phase = .refused("Can't open \(Self.called(name)) on \(host).")
+        case PaneCode.full: phase = .refused("Pocket holds 8 sessions on \(host). An unused one closes within 30 s; then tap Try again.")
+        default: phase = .refused("Can't open \(Self.called(name)) on \(host)\(err.isEmpty ? "" : ": \(err)"). Tap Try again.")
         }
     }
 

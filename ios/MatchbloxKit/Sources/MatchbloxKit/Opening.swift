@@ -42,6 +42,15 @@ public enum Opening {
         }
     }
 
+    /// Face ID was cancelled or failed: every feed and session stops with this line, and one Try
+    /// again opens them all.
+    public static let faceIDLine = "Face ID did not unlock. Tap Try again."
+
+    /// The key would not load for a reason other than Face ID.
+    public static func keyLockedLine(host: String) -> String {
+        "The key of \(host) is still locked. Tap Try again to unlock it."
+    }
+
     /// The one line over that console: which side to update.
     public static func fallbackLine(host: String, update: PhoneStream.Outdated) -> String {
         switch update {
