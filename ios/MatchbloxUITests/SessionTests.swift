@@ -314,6 +314,9 @@ final class SessionTests: XCTestCase {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         origin.withOffset(CGVector(dx: held, dy: frame.midY)).press(forDuration: 1.2)
         XCTAssertNotNil(copyItem(in: app), "no Copy after the hold: \(app.debugDescription)")
+        let rowsAfterHold = (app.descendants(matching: .any)["ui-test-rows"].value as? String ?? "")
+            .components(separatedBy: "\n")
+            .filter { ["line 999", "line 1000"].contains(($0.components(separatedBy: "\t").last ?? "").trimmingCharacters(in: .whitespaces)) }
 
         // The start handle stands on the word's first letter, at the row's top; the lower half of
         // the row is clear of the menu over it.
@@ -326,7 +329,7 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(pasteboard.waitForExistence(timeout: 5), app.debugDescription)
         let copied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: pasteboard)
         XCTAssertEqual(XCTWaiter().wait(for: [copied], timeout: 5), .completed,
-                       "the pasteboard does not hold exactly \(target): \(pasteboard.value ?? "nil")")
+                       "the pasteboard does not hold exactly \(target): \(pasteboard.value ?? "nil"); held \(row), then \(rowsAfterHold)")
     }
 
     /// The keyboard rises over the bottom of the screen: the pane shrinks above it and the belt,

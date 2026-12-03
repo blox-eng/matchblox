@@ -182,6 +182,10 @@ class AgentTerminalView: TerminalView {
     @objc private func resizeSelection(_ pan: UIPanGestureRecognizer) {
         guard let handle = pan.view as? SelectionHandle else { return }
         let point = pan.location(in: self)
+        let target = selectionDragOrigin.map { origin -> CGPoint in
+            let translation = pan.translation(in: self)
+            return CGPoint(x: origin.x + translation.x, y: origin.y + translation.y)
+        }
         switch pan.state {
         case .began:
             editMenu.dismissMenu()
@@ -193,13 +197,14 @@ class AgentTerminalView: TerminalView {
                                           y: (CGFloat(endpoint.row) + 0.5) * cellSize.height)
             showSelectionLens(at: selectionDragOrigin ?? point)
         case .changed:
-            guard let origin = selectionDragOrigin else { return }
-            let translation = pan.translation(in: self)
-            let target = CGPoint(x: origin.x + translation.x, y: origin.y + translation.y)
-            guard let spot = cell(at: target) else { return }
+            guard let target, let spot = cell(at: target) else { return }
             selection.pivotExtend(row: spot.row, col: spot.col)
             showSelectionLens(at: target)
         case .ended, .cancelled, .failed:
+            // The lift may carry the finger's last move, which no .changed reported.
+            if pan.state == .ended, let target, let spot = cell(at: target) {
+                selection.pivotExtend(row: spot.row, col: spot.col)
+            }
             selecting = false
             selectionDragOrigin = nil
             hideSelectionLens()
