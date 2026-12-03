@@ -2,6 +2,12 @@ import Foundation
 
 public enum BeltLayout: String, CaseIterable, Codable, Sendable {
     case steer, commands, tmux, mine, board
+    /// The review of a change: the head rolls one hunk a detent. The belt shows it only while a
+    /// review shows, and never keeps it as the person's pick.
+    case review
+
+    /// The layouts the drawer offers outside a review.
+    public static let picked: [BeltLayout] = allCases.filter { $0 != .review }
 }
 
 /// One row of the console's command table (`testdata/keys/commands.json`). A command key
@@ -63,6 +69,7 @@ public struct KeyCatalog: Sendable {
         case .commands: Self.homeRow + commands.filter { $0.agent == agent }.map(Self.key)
         case .mine: mine.compactMap { known[$0.id] }
         case .board: board.keys
+        case .review: ReviewBelt.keys
         }
     }
 

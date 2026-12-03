@@ -34,6 +34,14 @@ public struct KeyFace: Equatable, Sendable {
             spoken = BoardBelt.spoken(of: key.id) ?? board
             return
         }
+        if let review = ReviewBelt.label(of: key.id) {
+            label = review
+            size = review.count > 1 ? .word : .glyph
+            mark = nil
+            isCommand = false
+            spoken = ReviewBelt.spoken(of: key.id) ?? review
+            return
+        }
         if let command = catalog.command(key.id) {
             label = command.label
             size = .word
@@ -67,9 +75,11 @@ extension BeltLayout {
     /// The UserDefaults key of the layout in use.
     public static let storeKey = "belt.layout"
 
-    /// Steer until the builder picks another; a stored value the app does not know is Steer.
+    /// Steer until the builder picks another; a stored value the app does not know is Steer, and
+    /// so is Review, which is no pick.
     public static func load(from store: UserDefaults) -> BeltLayout {
-        store.string(forKey: storeKey).flatMap(BeltLayout.init(rawValue:)) ?? .steer
+        let stored = store.string(forKey: storeKey).flatMap(BeltLayout.init(rawValue:)) ?? .steer
+        return stored == .review ? .steer : stored
     }
 
     public func save(to store: UserDefaults) {

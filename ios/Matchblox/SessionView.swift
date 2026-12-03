@@ -32,7 +32,7 @@ final class SessionStream {
     /// The screen follows the pane's phase, not each byte it draws.
     private(set) var phase: PaneScreen.Phase
     @ObservationIgnored private var screen: PaneScreen
-    @ObservationIgnored private let core: HostLinkCore?
+    @ObservationIgnored let core: HostLinkCore?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var sizing: Task<Void, Never>?
     @ObservationIgnored private var closed = false
@@ -170,6 +170,7 @@ struct SessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            ReviewBanner(core: stream.core, session: stream.path.place.target.id, onBox: onBox)
             ZStack(alignment: .top) {
                 if case .refused(let line) = stream.phase {
                     VStack(alignment: .leading, spacing: 12) {

@@ -2,15 +2,16 @@ import XCTest
 @testable import MatchbloxKit
 
 final class MatchTrayTests: XCTestCase {
+    /// The five a tray offers outside a review.
     private func matches(_ tray: MatchTray) -> [MatchTray.Match] {
-        BeltLayout.allCases.map(tray.match)
+        BeltLayout.picked.map(tray.match)
     }
 
     // MARK: The matches
 
     func testTheLayoutInUseBurnsAndTheRestAreReady() {
         let tray = MatchTray(inUse: .steer)
-        XCTAssertEqual(BeltLayout.allCases, [.steer, .commands, .tmux, .mine, .board])
+        XCTAssertEqual(BeltLayout.picked, [.steer, .commands, .tmux, .mine, .board])
         XCTAssertEqual(matches(tray), [.burns, .ready, .ready, .ready, .ready])
     }
 
