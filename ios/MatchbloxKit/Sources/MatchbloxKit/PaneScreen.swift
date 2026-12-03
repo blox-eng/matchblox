@@ -152,6 +152,7 @@ public struct PaneScreen: Equatable, Sendable {
         case PaneCode.noTmux: phase = .refused("\(Self.called(name, first: true)) runs outside tmux on \(host)")
         case PaneCode.tmux: phase = .refused(Opening.updateLine(host: host, need: .tmux))
         case "matchblox": phase = .refused(Opening.updateLine(host: host, need: .matchblox))
+        case "pocket": phase = .refused(Opening.updateLine(host: host, need: .pocket))
         case PaneCode.full: phase = .refused("8 sessions are open on \(host). Close one to open another.")
         default: phase = .refused("Can't open \(Self.called(name)) on \(host).")
         }

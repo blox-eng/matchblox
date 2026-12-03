@@ -171,9 +171,11 @@ new one closes the one before.
   `api runs outside tmux on desk`,
   `8 sessions are open on desk. Close one to open another.`, or a line
   that names what to update:
-  `Update matchblox on desk to open sessions in Pocket` or
-  `Update tmux on desk to 3.2 or later to open sessions in Pocket`. The
-  computer needs matchblox 0.74.0 or later and tmux 3.2 or later.
+  `Update matchblox on desk to open sessions in Pocket`,
+  `Update tmux on desk to 3.2 or later to open sessions in Pocket`, or,
+  for a computer newer than Pocket,
+  `Update Pocket to open sessions on desk`. The computer needs matchblox
+  0.74.0 or later and tmux 3.2 or later.
 
 ### On the desk
 

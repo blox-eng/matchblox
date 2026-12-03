@@ -168,6 +168,7 @@ final class PaneScreenTests: XCTestCase {
             PaneCode.noTmux: "api runs outside tmux on desk",
             PaneCode.tmux: "Update tmux on desk to 3.2 or later to open sessions in Pocket",
             "matchblox": "Update matchblox on desk to open sessions in Pocket",
+            "pocket": "Update Pocket to open sessions on desk",
             PaneCode.full: "8 sessions are open on desk. Close one to open another.",
         ]
         for (code, line) in lines {
