@@ -7,8 +7,8 @@ into a pane and back without tmux keys.
 ## Needs you
 
 Pocket opens on **Needs you**, over every paired computer. It shows the
-sessions that need you, and you answer them from this one screen. The
-console stays one tap away.
+sessions that need you, and you answer them from this one screen. A tap
+on a session opens its pane: see [Open a session](#open-a-session).
 
 - A session is a card when it asks a question, shows an approval, or
   finished a turn that you did not see on this phone. A card shows its
@@ -55,8 +55,9 @@ console stays one tap away.
 - If the computer refuses the answer, the sheet says why and keeps the
   mark. Tap again to send again.
 - Swipe the sheet down, or tap outside it, to close it.
-- `Open session ▸` opens the session's pane in the console. Opening a
-  session marks its finished turn as seen.
+- `Open session ▸` opens the session's pane (see
+  [Open a session](#open-a-session)). Opening a session marks its finished
+  turn as seen.
 
 ### Swipe, snooze and clear
 
@@ -94,7 +95,8 @@ The match head stays at the bottom of the screen, under your thumb.
 Tap `☰`, or swipe in from the left edge. The sidebar shows:
 
 - **Computers**: each paired computer, live, connecting or out of reach,
-  and when it was last seen. Tap one to open its console.
+  and when it was last seen. With `Raw console` on, tap one to open its
+  console.
 - **Spaces**: the repos and the count of sessions in each. Tap one to show
   only its sessions.
 - **Chains**: each chain and its count of sessions.
@@ -115,11 +117,84 @@ Tap `☰`, or swipe in from the left edge. The sidebar shows:
   on desk again.`), a key the computer refuses, or a computer it never
   reached (`Can't reach build-box. Open it to check its address, then tap
   Try again.`).
-- A computer needs this version of matchblox for Needs you. An older one
-  opens in the console, as before, with one line:
-  `Update matchblox on desk for the native list`. Update matchblox on that
-  computer. When Pocket is the older side, the line says
-  `Update Pocket for the native list of desk`.
+- A computer needs this version of matchblox for Needs you. For an older
+  one, Needs you says `Update matchblox on desk for the native list`, and
+  the sidebar says `needs an update`. Update matchblox on that computer.
+  When Pocket is the older side, the line says
+  `Update Pocket for the native list of desk`. Pocket never opens the
+  console in its place. With `Raw console` on, tap the line to open that
+  computer's console.
+
+## Open a session
+
+A tap on a card, a line of `Other sessions`, `Open session ▸`, a buzz or
+the island opens that session's own pane, with its screen and up to 2000
+lines of its history already drawn. No list, no console and no cover come
+first. Pocket names the session by its phone id, so a session past 9, or
+one with no number, opens the same way. One session is open at a time: a
+new one closes the one before.
+
+- **The top bar** has `‹`, the session's name and its computer, such as
+  `api desk`. While the pane takes a moment, a line says
+  `Opening api on desk…`.
+- **Back:** tap `‹`, or swipe in from the left edge, to go back to Needs
+  you. Open the matchbox tray and tap `BOX` to go home; the keyboard goes
+  down with it.
+- **Scroll** with your finger, as in any iOS app: the swipe coasts, and it
+  goes back through the pane's history. The match head on the belt
+  scrolls too, and a pinch makes the text bigger or smaller. Typing brings
+  the pane back to its bottom.
+- **Select and copy:** press and hold on a word to select it, and drag with
+  the same finger to select more. Drag a handle to adjust it. When you
+  lift, the menu offers Copy, `Open link` for a link in the selection, and
+  Paste. At the very left edge of the screen the swipe back wins, as in
+  Safari and Mail: hold a little further in, then drag the start handle to
+  the line's first letter.
+- **Links:** tap a link. The phone offers `Open in Safari`, `Copy link` and
+  `Cancel`, as in the console. A tap never clicks in the agent.
+- **Type:** tap the keyboard icon on the handle row. The pane shrinks above
+  the keyboard and the belt, and the agent draws its input line in the rows
+  left, so what you type stays in view. Keys, the belt and the match head
+  reach this session only.
+- **Lock and return:** away from Pocket, the pane is hidden, so the app
+  switcher shows none of it. Pocket keeps its link for 30 s in the
+  background, then hangs up. When you come back, the same session shows,
+  caught up with what you missed, with no blank frame. Face ID asks again
+  only after 5 minutes away.
+- **A dropped link:** the screen keeps its last frame, dimmed, with
+  `Can't reach desk · trying again` and `Try again`. No key is sent while
+  it is dimmed. Pocket tries again by itself, and the screen comes back
+  live when the link does.
+- **A session that ends** goes back to Needs you, with a line such as
+  `api ended on desk`.
+- **When it cannot open,** the screen says why, in place of the pane:
+  `api runs outside tmux on desk`,
+  `8 sessions are open on desk. Close one to open another.`, or a line
+  that names what to update:
+  `Update matchblox on desk to open sessions in Pocket` or
+  `Update tmux on desk to 3.2 or later to open sessions in Pocket`. The
+  computer needs matchblox 0.74.0 or later and tmux 3.2 or later.
+
+### On the desk
+
+The phone never moves the desk's terminal. While the phone shows a pane,
+that agent's window takes the phone's size, shows that pane alone (a split
+window zooms it), and the window's tmux status line ends with `on Pocket`.
+When the phone leaves the session, or within 30 s after its link drops,
+the window gets back its size, its zoom and the pane that was active.
+
+### Raw console
+
+`Raw console` on home turns on the old way: a computer opens the matchblox
+console on its list, and you drive it with the belt. A computer on home, a
+computer's name on Needs you, a card, a buzz and the island each open that
+computer's console on its list; pick the row and press Return, as on the
+desk. The session screen never shows in this mode.
+
+It is off by default. Off, no screen shows the console: a computer's name
+on Needs you is a label, and a computer on home opens Needs you. Turn it
+off while a console is open under home, and that console closes. Pocket
+never switches between the two by itself.
 
 ## The matchblox app
 
@@ -203,8 +278,8 @@ terminal.`
   stays in the Secure Enclave of the device. Each host has its own key.
 - With no host, home opens: pair a host or try the demo. With a host,
   the app opens on [Needs you](#needs-you). `Settings` in its sidebar
-  opens home, which lists the hosts. Tap a host to open its console, or
-  `+ pair a host` to add one. From a live console, pull the drawer and
+  opens home, which lists the hosts. Tap a host to open Needs you (its
+  console, with `Raw console` on), or `+ pair a host` to add one. From a live console, pull the drawer and
   tap `BOX` (or tap `Hosts` on the cover) to open home. `‹ host` returns
   to that console.
   Home also holds Live Activity, text size, privacy and sponsor.
@@ -282,8 +357,9 @@ camera and asks for no permission. On a fresh install, home opens first;
 called `demo`.
 
 The demo opens on Needs you, with the sessions of two made-up computers,
-desk and build-box. An answer there makes its session work. Tap a computer
-in the sidebar for the console demo.
+desk and build-box. An answer there makes its session work. Tap a session
+to open its pane: what you type there shows on its prompt. With
+`Raw console` on, tap a computer in the sidebar for the console demo.
 
 The console demo runs the real console on a made-up machine inside the app. It needs no
 network and starts fresh each time it opens. The list opens with
@@ -351,11 +427,14 @@ Nothing connects to a host from the background.
   more, or resets, at most each 5 minutes. A wait breaks through the Usage
   face for 60 s. The compact island shows the fullest window of the
   accounts a session works for now; an idle account stays in the list.
-- **A tap opens the session:** the app asks for Face ID, connects and opens
-  the console on that session: on it. If the session has ended, the
-  console says `That session ended.`
-- **A tap goes back:** when that host's console is open behind the island,
-  a tap brings it back and jumps to the session the island shows. The screen
+- **A tap opens the session:** after Face ID, if it asks, the app opens
+  the pane of the session the buzz or the island names, as a tap on its
+  card does (see [Open a session](#open-a-session)). A second tap on the
+  same buzz opens it again. One with no session opens Needs you. If the
+  session has ended, Needs you says so, such as `api ended on desk`. With
+  `Raw console` on, the tap opens that computer's console on its list.
+- **A tap goes back to the console:** with `Raw console` on and that host's
+  console open behind the island, a tap brings the console back. The screen
   stays while the app connects again, with a thin line that breathes over
   the top, and keys you type then go once it is back. The app keeps trying
   for as long as it is open, 1, 2, 4, 8 s apart and then every 10 s; a
