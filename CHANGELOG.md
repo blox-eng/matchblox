@@ -13,6 +13,10 @@ All notable changes to matchblox are in this file. The format follows
   under the agent's own. Now it moves that terminal to its home session,
   where the agent's pane is beside the list, `ctrl+q` flips the keys and
   `s` switches hosts.
+- **The list's edge says where the keys are.** On the four-pane desk,
+  tmux lit the whole outline of the pane with the keys. Now the outline
+  stays plain, and the list's right edge lights its top half while the
+  list has the keys, and its bottom half while the agent has them.
 
 ## [0.74.1] - 2026-12-02
 

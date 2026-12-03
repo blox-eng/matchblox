@@ -286,3 +286,15 @@ func TestAPersonsControlModeTerminalCounts(t *testing.T) {
 		t.Fatalf("deskOf = %q from %q, want the control-mode terminal %s", desk, list, tty)
 	}
 }
+
+// TestDeskFrameLightsNoWholePane: with four panes tmux paints the whole
+// outline of the pane that has the keys. The desk keeps the border plain;
+// the list's own edge says where the keys are (TestDeskEdgeLightsItsHalf).
+func TestDeskFrameLightsNoWholePane(t *testing.T) {
+	e := newDeskEnv(t, "160", "40")
+	e.tmux("set-option", "-g", "pane-border-style", "fg=#444444")
+	e.start(t)
+	if got := e.tmux("show-options", "-wv", "-t", e.console, "pane-active-border-style"); got != "fg=#444444" {
+		t.Fatalf("pane-active-border-style = %q, want the plain border fg=#444444", got)
+	}
+}

@@ -175,7 +175,9 @@ keys in the list, and `Enter` gives it the keys. Each terminal has
 [its own console](keys.md#each-terminal-its-own-console).
 Typed in another tmux session, `matchblox` moves that terminal to its home
 session, so the agent's pane is beside the list there too.
-`ctrl+q` flips the keys between the list and the agent. A box (a consent,
+`ctrl+q` flips the keys between the list and the agent. The list's right
+edge lights its top half while the list has the keys, and its bottom half
+while the agent has them. A box (a consent,
 the launch sheet, a form, the ssh prompt) takes the whole window while it
 is open, with the list and the agent dim behind it. See
 [The agent beside the list](keys.md#the-agent-beside-the-list).
