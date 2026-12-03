@@ -10,7 +10,7 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
-- **One agent pane stays beside the list on a busy machine.** A slow tmux
+- **A busy machine keeps one agent pane.** A slow tmux
   answer counted as a gone agent pane, and ⏎ split a second one. The old
   pane stayed, and nothing closed it. Now only tmux's own word that the
   pane is gone makes a new one.
