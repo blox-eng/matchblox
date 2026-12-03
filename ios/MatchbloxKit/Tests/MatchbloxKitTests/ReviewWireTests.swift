@@ -103,4 +103,16 @@ final class ReviewWireTests: XCTestCase {
         XCTAssertEqual(ReviewFile(new: "limits/big.json", tooLarge: true, added: 48210).cannotDraw,
                        "48,210 lines · too large to draw · open in your editor")
     }
+
+    func testASessionWaitsByItsPhoneID() {
+        let waits = ReviewCard(id: "a1b2c3d4e5f6", pane: "%3", name: "api-fix", state: "waits")
+        let pushed = ReviewCard(id: "0826bd707857", pane: "%4", name: "billing", state: "pushed-unreviewed")
+        let unread = ReviewCard(id: "77aa88bb99cc", pane: "%5", name: "spike", state: "cannot-read")
+        let snapshot = ReviewSnapshot(host: "build-box", reviews: [waits, pushed, unread])
+        XCTAssertEqual(snapshot.waiting(session: "a1b2c3d4e5f6"), waits)
+        XCTAssertEqual(snapshot.waiting(session: "0826bd707857"), pushed)
+        XCTAssertNil(snapshot.waiting(session: "77aa88bb99cc"), "a checkout that cannot be read has no review to open")
+        XCTAssertNil(snapshot.waiting(session: "%3"), "a pane is not a session id")
+        XCTAssertNil(snapshot.waiting(session: ""))
+    }
 }

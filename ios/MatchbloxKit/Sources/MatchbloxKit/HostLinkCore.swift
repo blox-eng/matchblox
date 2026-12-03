@@ -68,6 +68,8 @@ public actor HostLinkCore {
     private var dropped: Set<String> = []
     private var seen: Date?
     private var downSince: ContinuousClock.Instant?
+    /// Who reads the review cards: each gets them after every snapshot.
+    private var reviewFeeds: [UUID: AsyncStream<ReviewSnapshot>.Continuation] = [:]
 
     /// `log` gets one line per open, with no pane text. `snapshotRead` runs where a snapshot is read.
     /// `now` is the link's clock, moved by the tests past its waits.
@@ -110,6 +112,25 @@ public actor HostLinkCore {
     /// The review and rule cards of this connection's last snapshot.
     public func reviews() async -> ReviewSnapshot {
         await phone?.reviews ?? ReviewSnapshot()
+    }
+
+    /// The review cards now, then again after each snapshot, until the stream is dropped. It
+    /// keeps only the newest: a slow reader skips to the cards of now.
+    public nonisolated func reviewFeed() -> AsyncStream<ReviewSnapshot> {
+        let (cards, out) = AsyncStream<ReviewSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let key = UUID()
+        out.onTermination = { _ in Task { await self.dropReviewFeed(key) } }
+        Task { await self.addReviewFeed(key, out) }
+        return cards
+    }
+
+    private func addReviewFeed(_ key: UUID, _ out: AsyncStream<ReviewSnapshot>.Continuation) async {
+        reviewFeeds[key] = out
+        out.yield(await reviews())
+    }
+
+    private func dropReviewFeed(_ key: UUID) {
+        reviewFeeds[key] = nil
     }
 
     /// Opens a listed session by its phone id. The stream ends when the session ends, is
@@ -318,6 +339,10 @@ public actor HostLinkCore {
             seen = Date()
             state = event
             feedOut?.yield(event)
+            if !reviewFeeds.isEmpty {
+                let cards = await reviews()
+                for out in reviewFeeds.values { out.yield(cards) }
+            }
         case .result, .error:
             seen = Date()
             feedOut?.yield(event)
