@@ -1,0 +1,300 @@
+Spec: docs/superpowers/specs/2026-12-03-pocket-one-list-design.md
+Spec approved: 2026-12-03
+Test command: go vet ./... && go test -race -timeout 18m ./... && swift test --package-path ios/MatchbloxKit (UI tests: `make -C ios uitest` on macOS CI, workflow `ios-demo`)
+Plan approved: no
+Next: builder:build
+
+# Plan: Pocket shows every machine in the desk's own list
+
+Base: branch `build/one-list` off `build/pane-stream-pocket` (#591). The session screen, `PaneWire` and the raw console setting exist only there. Main has none of them.
+
+## What exists today
+
+- The list rules are methods of the console's `Model` (`internal/app`). `refresh` (`lists.go:162`) runs `groupOf` (`sessions.go:51`), `waitOf`, `holdOf`, `indexChains`/`addHeads`/`headRow`/`headless`/`needGroup`/`together` (`fuse.go`), `groupRanks` and `needOrder` (`lists.go:210,235`). They read the merged sessions, the queue, each host's holds, stokers and chains, and `hostOrder` (`lists.go:100`). The view filters (`inBoard` in `boardcols.go`, `inView`/`boardHost` in `sidehosts.go`, `inSpace` in `spaces.go`, the search) are applied by the views that draw, not by `refresh`. They stay in the console, untouched.
+- `park:` and a `release:` of the builder's hold are refused unless the act comes from a console (`actions.go:235`, `a.Console`, set for `ClientConsole` at `service.go:1401`). `park:` toggles.
+- Only the console dials other machines: `Shell.openTicked` (`layers.go:164`) → `opt.Open` → `remote.Connect` (`remote.go:346`, `ssh … matchblox serve --stdio`). On a peer link it reads `KindSnapshot`/`KindResult`/`KindScreen`/`KindCopy` and sends acts (`sendPeerID`, `peers.go:134`) and `watch:`/`keys:` acts (`chatwatch.go`). Jumps and login checks use separate interactive ssh (`remote.JumpSSH`, `login.go`) and are not data links.
+- The service knows no other host. The phone feed is `proto.Phone(s.cur, s.hostName())` (`service.go:1204`), with no group, order or hold time. Phone acts are limited to `pick:`, ticketed `choose:`, `review*:` and `proposal-*:` (`service.go:1370-1384`). The pane stream resolves ids only in `s.cur` (`panes.go:29`); an unknown id gets `CodeGone`.
+- Holds have no end time (`internal/holds/holds.go`). Park/release are `park:`/`release:` acts (`internal/service/holds.go`). Kill is `kill:<pane>` with `Confirm:"y"`, and `Text:"anyway"` for a working or waiting session (`lifecycle.go:44,273`).
+- Pocket computes its own groups and marks: `Cards.swift` (`Cards`, `Grouping`, `Marks`), `HeadStops.swift`, `NeedsYouModel` (`marks`, `grouping`, `head`, `space`). Home is `NeedsYouView` + `SidebarView` + `PileView` + `HeadControl`. Each directly paired host is its own `Link`, keyed by `Host.fingerprint` (the SSH host-key fingerprint).
+- "ws-1" is only an example host name in docs and tests. The spec's "`ws-1` narrowed set" means the console's `s` host view (`boardHost`).
+
+## Settled here (gaps from the spec's second cold read)
+
+- **Host order:** home first, then the hosts file order (`hosts.Read`), hidden hosts included, as `linked()` does today.
+- **Wait times:** each host's own `proto.State.Queue[].Since`, as today. The relay carries the state unchanged.
+- **"Asks":** `asks = s.AtMenu() || s.Permits || s.Asks || s.Ask != nil` on `sample.Session`. That covers a drawn menu, a permit, an adapter-less agent's question, and an adapter's question (the same `Ask` the phone gets today). The phone reads a computed `asks` bool and never derives it.
+- **Row host:** `desklist.Row.Host` is `""` for the machine that builds the list, and the hosts-file name for the others. The console maps `""` to `m.opt.Host`, and the phone list maps it to `s.hostName()`, each at its own edge.
+- **Group order:** the desk sends the rows already in group order (`groupRanks`). The phone starts a new group each time `group` changes, and knows no group order of its own.
+- **Holds from the phone and the relay:** the relay link says hello as `ClientConsole`, with the desk's own key, the same trust as today's console link. The desk forwards an act only after its own checks (Task 5 for a console, Task 8 for a phone). A phone holds with `park:` and `Text:"on"`, and releases with `Text:"off"`. Both are idempotent, and they are allowed only from a phone, for a listed pane. A console's `park:` with no text keeps toggling.
+- **Host keys:** the remote's hello gains `HostKeys []string`, the SHA256 fingerprints of its own SSH host keys, and `Host8`, the id its push already uses. The desk passes both on in `PhoneHost`. The phone dedupes when any of `HostKeys` equals its pinned `Host.fingerprint`. The desk's relayed push uses the remote's `Host8` in `apns-collapse-id`.
+- **A new host key:** a host whose key is not known yet has status `blocked`, why "new machine: run matchblox connect build-box on desk". The console's connect prompt (`connectask.go`) stays. After it, the console sends `redial:<host>`, and the service dials again.
+- **Relayed open:** `PaneOpen` and `Act` get a `Host` field. `""` means the desk itself.
+- **Not listed:** a new `CodeNotListed = "notlisted"`. The service keeps the phone ids it listed in the last 24 h for each host. An id it never listed, or an unknown host, gets `notlisted`. An id it listed that is gone gets `gone`.
+- **No double push:** the desk's push for a relayed row sets `apns-collapse-id = Host8 + pane`, with the remote's own `Host8`. A direct pairing's push from that machine sets the same id, so the phone shows one notification.
+- **The "one link" check:** it means one `matchblox serve --stdio` from `desk` on `build-box`. Jumps stay on interactive ssh. See Calls.
+
+## File map
+
+Go
+- `internal/desklist/desklist.go` (create) — the list rules as pure code: `Build(in Input) []Row`, from `groupOf` … `together`.
+- `internal/desklist/desklist_test.go` (create) — the rules' tests and the golden fixture of two hosts.
+- `internal/app/sessions.go`, `fuse.go`, `lists.go` (change) — `refresh` calls `desklist.Build`, then applies its view filters. The moved code is deleted.
+- `internal/holds/holds.go` (change) — `Hold.Until`, `Hold.UntilAsks`, `Store.Expire(now, asks)`.
+- `internal/service/holds.go` (change) — the `snooze:` act; expiry on each doc.
+- `internal/proto/proto.go`, `phone.go`, `pane.go` (change) — `Act.Host`, `PaneOpen.Host`, `CodeNotListed`, `PhoneSession.Group/Asks/Headless/HeldUntil`, `PhoneState.Hosts []PhoneHost`, `Hello.List`, `KindHosts`.
+- `internal/service/hostlinks.go` (create) — dials each host in the hosts file, keeps its state, redials, and reports its status.
+- `internal/service/relay.go` (create) — forwards acts, watch screens and pane streams to a host link, and maps results back.
+- `internal/service/service.go` (change) — the phone allow-list, the phone list from `desklist`, `KindHosts` to consoles.
+- `internal/service/panes.go` (change) — `Host` on open, `notlisted`.
+- `internal/push/sender.go` (change) — pushes for relayed rows, the collapse id.
+- `internal/app/peers.go`, `layers.go`, `chatwatch.go`, `model.go` (change) — the console reads hosts from `KindHosts` and sends acts with `Host`; it dials nothing.
+- `cmd/matchblox/main.go` (change) — `openHost` no longer dials peers; the service gets the hosts path.
+- `testdata/phone/demo.json`, `pane.json`, `testdata/desklist/two-hosts.json` (change/create) — the shared vectors (edited with the Edit tool).
+
+iOS
+- `ios/MatchbloxKit/Sources/MatchbloxKit/PhoneState.swift` (change) — decodes the new fields and `hosts`.
+- `ios/MatchbloxKit/Sources/MatchbloxKit/DeskList.swift` (create) — the rows of one chip choice: a filter over the desk's order, no sorting.
+- `Cards.swift`, `HeadStops.swift` and their tests (delete) — the phone's own rules.
+- `ios/Matchblox/NeedsYouModel.swift` (change) — one list from the desk, chips, acts; no marks, grouping, head or space.
+- `ios/Matchblox/NeedsYouView.swift` (change) — chips, limits line, groups, rows, tap and long press, notices.
+- `ios/Matchblox/RowSwipes.swift` (create) — hold, snooze and kill swipes and the kill confirmation.
+- `SidebarView.swift`, `PileView.swift`, `HeadControl.swift` (delete) — gone from home.
+- `ios/Matchblox/SessionView.swift`, `PaneWire` callers (change) — open with `Host`; the reconnect line.
+- `ios/Matchblox/HostsView.swift` (change) — the ⚙ screen: the direct-pairing notice.
+- `ios/Matchblox/NotificationAnswer.swift` (change) — answers a relayed row through the desk.
+- `ios/MatchbloxUITests/NeedsYouTests.swift` (change) — rewritten for the new home.
+
+Docs
+- `docs/phone.md`, `docs/remote.md`, `CHANGELOG.md`, `www/` (change) — what the owner can now do.
+
+## Tasks
+
+### Task 1: one copy of the list rules
+
+- **Files:** `internal/desklist/desklist.go`, `desklist_test.go`, `testdata/desklist/two-hosts.json`, `internal/app/sessions.go`, `fuse.go`, `lists.go`.
+- **Test first:** `TestBuildMatchesTheConsoleOrder`. Row hosts are `""` (desk) and `"build-box"`. Input: the fixture of two hosts (desk + build-box), with a menu, a permit, a queue wait from yesterday and one from now, a hold, a chain with a head and a headless head, and two sessions of the same name on both hosts. Assert the rows' `(host, name, group)` order equals the order the console drew before the move. Capture that order once from `refresh` on the old code as the golden file. Also `TestAsksIsMenuPermitOrAsk`: a session in WAITS by its queue only has `Asks == false`; one with `Ask != nil` and no menu has `Asks == true`.
+- **Run:** `go test ./internal/desklist/ ./internal/app/`. Before: fails, because the package does not exist. After: passes, and every existing `internal/app` test passes.
+- **Do:** create `desklist.Input{Hosts []HostState}`, where `HostState` is `{Name string; State proto.State}` in host order. Create `Row{Host, Key, Session sample.Session, Group int, Asks, Head, Headless bool, Chain string}`. Move `groupOf`, `waitOf`, `holdOf`, `indexChains`, `addHeads`, `headRow`, `headless`, `needGroup`, `groupRanks`, `needOrder` and `together` in as functions over `Input`. `hostOrder` is the index in `Input.Hosts`. Drop stoker sessions first, as `refresh` does. `refresh` builds `Input` from `m.homeAll` and `m.peers`, calls `Build`, then applies `inBoard`/`inView`/`inSpace` and the search.
+- **Done when:** both tests pass, and no rule function is left in `internal/app` (`grep -n "func (m Model) groupOf" internal/app` is empty).
+- **Commit:** `refactor(desklist): one copy of the list rules for the console and the phone`
+
+### Task 2: a hold can end by itself
+
+- **Files:** `internal/holds/holds.go`, `holds_test.go`, `internal/service/holds.go`, its test.
+- **Test first:** `TestExpireLiftsAHoldPastItsEnd`: a hold with `Until = now-1s` is gone after `Expire(now, …)`; one with `Until = now+1m` stays. `TestExpireLiftsUntilAsksWhenItAsks`: `UntilAsks` lifts only when the asks function says true for its session. Service: `TestSnoozeActHoldsAndLifts`: a `snooze:%3` act with `Text:"15m"` holds; after the clock passes 15 min, the next doc has no hold.
+- **Run:** `go test ./internal/holds/ ./internal/service/ -run 'Expire|Snooze'`. Before: does not compile. After: passes.
+- **Do:** add `Until time.Time` and `UntilAsks bool` (json `until,omitzero`, `until_asks,omitempty`) to `Hold`, and `Store.Expire(now time.Time, asks func(Hold) bool) []Hold`. Add the `snooze:<pane>` act: `Text` is `15m`, `1h` or `asks`, and any other text is refused with "Snooze takes 15m, 1h or asks". On each doc, call `Expire` and `republish` when it lifted any hold.
+- **Done when:** the three tests pass.
+- **Commit:** `feat(holds): a snooze is a hold that lifts itself`
+
+### Task 3: the wire names a host, a group and a not-listed id
+
+- **Files:** `internal/proto/proto.go`, `phone.go`, `pane.go`, `phone_test.go`, `pane_test.go`, `testdata/phone/pane.json`.
+- **Test first:** extend `TestPhoneGoldenMatchesTheVector` and `TestPaneWireMatchesTheVector` with the new fields: a `build-box` row in WAITS with `asks:true`, a held row with `held_until`, a headless head, `hosts` with one reachable and one unreachable host (`why`, `host_keys`, `host8`), `open` with `host`, and an `opened` with `code:"notlisted"`.
+- **Run:** `go test ./internal/proto/`. Before: the vectors differ. After: passes; the vectors are updated with the Edit tool.
+- **Do:** add `Act.Host`, `PaneOpen.Host`, `CodeNotListed`, `PhoneSession{Group string; Asks, Headless bool; HeldUntil time.Time}`, `PhoneHost{Name, Fingerprint string; Reachable bool; Why string; Meters []PhoneMeter}`, `PhoneState.Hosts`, `Hello.List bool`, `Hello.HostKeys []string`, `Hello.Host8 string`, `Hello.Relay bool`, and `KindHosts` with `HostsState{Hosts []HostLink}`, where `HostLink` is `{Name, Status, Why string; State *State}`. The demo.json vector moves to Task 7, where the list code writes it.
+- **Done when:** the proto tests pass.
+- **Commit:** `feat(proto): the phone list names each row's machine and group`
+
+### Task 4: the desk's service dials the other machines
+
+- **Files:** `internal/service/hostlinks.go`, `hostlinks_test.go`, `cmd/matchblox/main.go`.
+- Surface: secrets
+- **Test first:** with a fake `Dial` (`func(ctx, host) (transport.Conn, error)`): `TestHostLinksDialEachHostInOrder` (two hosts, states kept in file order); `TestHostLinksRedialWithBackoff` (250 ms doubling to 10 s); `TestABlockingErrorStopsRedials` (`remote.ErrHostKeyChanged` → status `blocked`, why "host key changed: check it on desk", no more dials); `TestANewHostKeyWaitsForConnect` (an unknown key → `blocked`, why "new machine: run matchblox connect build-box on desk"; a `redial:build-box` act dials again). Hostile: `TestAHostNamedLikeAFlagIsNeverDialed`: `HostLinks` given the names `-oProxyCommand=x` and `a b` checks each with `remote.ValidHost` and never calls `Dial` for them (`hosts.Read` already drops them; this guards a second caller). `TestNoKeyMaterialInStatus`: every status and why string for a failed dial holds no `BEGIN`, no path under `.ssh`, and no fingerprint of the desk's key.
+- **Run:** `go test -race ./internal/service/ -run HostLinks`. Before: fails. After: passes.
+- **Do:** `HostLinks{Dial; Hosts func() []string}` with one goroutine per host. The hello is `ClientConsole`, with `Reads:["review"]` as the console's. It keeps the last `proto.State` per host and a status (`live`, `reaching`, `blocked`). It re-reads the hosts file on change. `main.go` passes `hosts.Path()` and `remote.Connect` with `remote.KeyPath(home)` to the service. The service answers its own hello with `HostKeys` (from `/etc/ssh/ssh_host_*_key.pub`) and `Host8`.
+- **Done when:** the tests pass.
+- **Commit:** `feat(service): the desk dials every machine in its hosts file`
+
+### Task 5: acts and watch screens go through the desk
+
+- **Files:** `internal/service/relay.go`, `relay_test.go`, `service.go`.
+- Surface: an agent's tools
+- **Test first:** with two in-process services joined by a pipe: `TestARelayedActRunsOnItsHost` (`park:%3` with `Host:"build-box"` holds on build-box, and the result returns with the console's act id); `TestAWatchOnAHostStreamsItsScreen`. Hostile: `TestAnActForAnUnknownHostIsRefused` ("build-box is not in this desk's hosts"); `TestARelayKeepsTheRemoteChecks`: a relayed `kill:%3` with no `Confirm` is refused by the remote with its own words.
+- **Run:** `go test -race ./internal/service/ -run Relay`. Before: fails. After: passes.
+- **Do:** for an act with `Host != ""`, look up the link. Unknown host → refuse. Not live → refuse with the link's why. Otherwise send it on with a new id, map the result back, and pass `KindScreen`/`KindCopy` back to the asking console.
+- **Done when:** the tests pass.
+- **Commit:** `feat(service): the desk carries acts to the machine that runs the agent`
+
+### Task 6: the console reads every machine from the service
+
+- **Files:** `internal/app/peers.go`, `layers.go`, `chatwatch.go`, `model.go`, `remote.go`, `cmd/matchblox/main.go`, their tests.
+- **Test first:** `TestConsoleDrawsHostsFromTheService`: a fake home conn sends `KindHosts` with build-box live and the console's list shows build-box's sessions. `TestConsoleSendsPeerActsHome`: an act on a build-box row goes to the home conn with `Host:"build-box"`. `TestConsoleShowsABlockedHost`: status `blocked` draws the same host row and words as `remote.ErrHostKeyChanged` does today. `TestOpenDialsNoPeer`: `Shell.openTicked` calls `Open` for `""` (this machine) only, also when the first ticked host is `build-box`.
+- **Run:** `go test ./internal/app/ ./cmd/matchblox/`. Before: fail. After: pass, and every existing peer-row, refusal and chat-watch test still passes after it moves onto `KindHosts`.
+- **Do:** `m.peers` keeps its role as the per-host view, but it is filled from `KindHosts`. `sendPeerID` and `watchConn` send home with `Host`. Delete `dialPeer`, `peerRedial` and the per-peer conns. `openOn` opens only the local service. After the connect prompt, the console sends `redial:<host>`. Jumps and login checks stay as they are (Calls).
+- **Done when:** the tests pass. By hand, on two machines: with the console open on desk, `pgrep -af 'matchblox serve --stdio'` on build-box shows one process.
+- **Commit:** `refactor(app): the console reads other machines from its own service`
+
+### Task 7: the phone gets the desk's list of every machine
+
+- **Files:** `internal/service/service.go`, `phonelist.go` (create), `phonelist_test.go`, `internal/proto/phone_test.go`, `testdata/phone/demo.json`.
+- Surface: authentication
+- **Test first:** `TestPhoneListIsTheConsoleOrder`: the Task 1 fixture through the service gives the phone rows in the console's order, each with its host and group. `TestPhoneHostsNameReachability`: a reaching host is `reachable:false` with why "not reachable — desk tries again", and its rows are left out. `TestHelloSaysList`. `TestPhoneHostsCarryTheRemoteHostKeys`. `TestPhoneGoldenMatchesTheVector` changes: it writes demo.json from `testdata/desklist/two-hosts.json` through the phone list code, so Swift reads exactly what `Build` gives.
+- **Run:** `go test ./internal/service/ -run PhoneList`. Before: fails. After: passes.
+- **Do:** `phoneStateFor` builds `desklist.Input` from `s.cur` plus `HostLinks`, calls `Build`, and maps rows to `PhoneSession` in order, with `""` mapped to `s.hostName()`. `hosts` carries each host's meters, `HostKeys`, `Host8` and status.
+- **Done when:** the tests pass.
+- **Commit:** `feat(service): the phone gets the desk's own list of every machine`
+
+### Task 8: the phone can hold, snooze, kill and open on any listed machine, and nothing else
+
+- **Files:** `internal/service/service.go`, `panes.go`, `relay.go`, `push/sender.go`, their tests.
+- Surface: authentication, an agent's tools
+- **Test first (hostile first):**
+  - `TestPhoneOpensOnlyListedSessions`: `open{id, host:"build-box"}` for an id never listed → `notlisted`; `host:"evil"` → `notlisted` and no dial; `host:"-oProxyCommand=x"` → `notlisted`; a listed id that ended → `gone`.
+  - `TestPhoneActsStayInTheAllowList`: `keys:`, `watch:` and `release-all` from a phone → refused; `park:`, `release:`, `snooze:` and `kill:` → allowed only for a listed pane on a listed host.
+  - `TestPhoneKillNeedsItsConfirm`: `kill:` without `Confirm:"y"` → refused.
+  - `TestPhoneParkTwiceStaysHeld`: two `park:` with `Text:"on"` → held; `Text:"off"` → free; a `park:` from a phone with no text → refused. A console's `park:` still toggles.
+  - Then the happy path: `TestRelayedPaneStreams` (open, output, input, size and close through desk, with resume after a dropped link) and `TestRelayedWaitPushesOnceWithCollapseID`.
+- **Run:** `go test -race ./internal/service/ ./internal/push/ -run 'Phone|Relayed'`. Before: fails. After: passes.
+- **Do:** add `park:` (with `on`/`off` only), `snooze:` and `kill:` (with `Confirm:"y"` and `Text:"anyway"`, sent by the phone's own kill confirmation) to the phone allow-list, each checked against the listed ids of its host. Relay pane kinds for `Host != ""` to the link. The remote accepts pane kinds from a console link that says `Hello.Relay = true`, with the device name `relay:<desk>`. A remote too old for that answers the open with an error, and the phone shows "Update matchblox on build-box to open its sessions". Keep the listed ids per host for 24 h. Add `push.Sender.OnHost(name, host8 string, st proto.State)`, called on each new state of a host link. It buzzes for that host's new waits as `OnDoc` does for the local doc, with the host name in the payload and a ticket minted by the desk. Every buzz sets `apns-collapse-id`. A ticketed `choose:` for a relayed row is checked on the desk, then sent on as `pick:`.
+- **Done when:** the tests pass.
+- **Commit:** `feat(service): the phone reaches every listed session through the desk`
+
+### Task 9: Pocket reads the desk's list
+
+- **Files:** `PhoneState.swift`, `DeskList.swift`, `DeskListTests.swift`, `PhoneStateTests.swift`, `PhoneLinksTests.swift` (drop its `Cards`/`Marks` uses); delete `Cards.swift`, `HeadStops.swift`, `PileLayout.swift` and their tests.
+- **Test first:** `testDeskListKeepsTheDesksOrder`: demo.json, chip `All` → the rows in file order, a new group each time `group` changes, no group without rows. `testAChipShowsOneMachine`: chip `build-box` → only its rows and its meters. `testAnOldDeskHasNoList`: a hello without `list` → `DeskList.outdated == true`.
+- **Run:** `swift test --package-path ios/MatchbloxKit --filter 'DeskList|PhoneState'`. Before: does not compile. After: passes; the full Kit suite passes.
+- **Do:** decode the new fields. `DeskList(state:chip:)` filters and splits into groups and never sorts.
+- **Done when:** the tests pass, and `grep -rnE "struct Cards|enum Grouping|struct Marks\b|struct HeadStops" ios/MatchbloxKit/Sources` is empty.
+- **Commit:** `feat(pocket): read the desk's list instead of sorting on the phone`
+
+### Task 10: one home screen
+
+- **Files:** `NeedsYouModel.swift`, `NeedsYouView.swift`, `MatchbloxApp.swift`, `NeedsYouTests.swift`; delete `SidebarView.swift`, `PileView.swift`, `HeadControl.swift`.
+- **Test first (UI, demo):**
+  - `testHomeIsOneList`: no `Sidebar` button, no grouping switcher, no `head` element; the groups show in desk order.
+  - `testChipsSwitchMachines`: tap `build-box` → only its rows and its limits line; tap `All` → both.
+  - `testTapOpensSheetOnlyWhenItAsks`: an asking row opens `AnswerSheet`; a WORKING row and a turn-ended WAITS row open the session.
+  - `testLongPressOpensTheSession` on an asking row.
+  - `testHeadlessHeadSaysSo`: tap shows "This chain runs without a pane".
+  - `testUnreachableMachineSaysSo`: `-demoBuildBoxDown` → grey chip and "build-box: not reachable — desk tries again".
+  - `testOldDeskSaysUpdate`: `-demoOldDesk` → "Update matchblox on desk to see every machine".
+  - `testOpensOnAll`.
+- **Run:** `make -C ios uitest` (CI `ios-demo`). Before: fails. After: passes.
+- **Do:** the model holds the links, the desk's `PhoneState`, `chip` (default `All`), `sheet`, `banner` and `toast`. It drops `marks`, `grouping`, `open`, `head` and `space`. The view: a chips row, the limits line, groups of rows, ⚙ → `HostsView`. The demo stream gains `build-box` rows and the `-demoBuildBoxDown`/`-demoOldDesk` flags.
+- **Done when:** the UI tests pass.
+- **Commit:** `feat(pocket): one home list with a chip per machine`
+
+### Task 11: swipe to hold, snooze or kill
+
+- **Files:** `RowSwipes.swift`, `NeedsYouView.swift`, `NeedsYouModel.swift`, `NeedsYouTests.swift`.
+- Surface: an agent's tools
+- **Test first (UI, demo, `-demoActLog`):**
+  - `testFullSwipeRightHolds`: the row moves to HELD and the act `park:<pane>` with `host` is logged; Undo sends `release:`.
+  - `testFullSwipeLeftSnoozes15m`: `snooze:` with `15m`.
+  - `testSnoozeOffersThreeTimes`: 15 min, 1 h, "Until it asks again".
+  - Hostile: `testKillAlwaysAsks`: a full left swipe never sends `kill:`; the Kill button shows "Kill api-fix on build-box?"; Cancel sends nothing; Kill sends `kill:` with `confirm:"y"`, `text:"anyway"`.
+- **Run:** `make -C ios uitest`. Before: fails. After: passes.
+- **Do:** leading swipe: Hold (full swipe). Trailing swipe: Snooze (full swipe = 15 min) and Kill (never full). Kill opens a confirmation dialog with a destructive button. Acts go through `NeedsYouModel.send` with the row's host.
+- **Done when:** the UI tests pass.
+- **Commit:** `feat(pocket): swipe a row to hold, snooze or kill it`
+
+### Task 12: a session on another machine opens like a local one
+
+- **Files:** `SessionView.swift`, `PaneWire.swift` (Kit), their tests.
+- **Test first:** Kit `testOpenCarriesTheHost` (the open body has `host:"build-box"`), `testNotListedSaysSo` (`notlisted` → "That session is not on this list"). UI `testRemoteSessionOpensAndGoesBack` (demo build-box row → session → type, scroll, ◂ home), `testDroppedLinkSaysReconnecting` (`-demoDropPane` → "build-box dropped — reconnecting", then back).
+- **Run:** `swift test --package-path ios/MatchbloxKit --filter Pane` and `make -C ios uitest`. Before: fails. After: passes.
+- **Do:** pass the row's host into the open and resume. Map `notlisted` and the reconnect state to the spec's words.
+- **Done when:** the tests pass.
+- **Commit:** `feat(pocket): open a session on any machine the desk reaches`
+
+### Task 13: one pairing, one notification
+
+- **Files:** `NeedsYouModel.swift`, `HostsView.swift`, `NotificationAnswer.swift`, `NeedsYouTests.swift`.
+- **Test first:** UI `testDirectPairingShowsOnce`: a demo host that is also paired directly (same fingerprint as a desk `hosts` entry) shows its rows once. ⚙ shows "build-box now comes through desk — Remove the direct pairing", and the button removes the pairing. Kit `testAnswerForARelayedRowGoesToTheDesk`: the answer's target is the desk host, with `host:"build-box"`.
+- **Run:** `make -C ios uitest` and `swift test --package-path ios/MatchbloxKit`. Before: fails. After: passes.
+- **Do:** skip the link for any directly paired host whose fingerprint is in the desk's `hosts`. Route a notification answer for a relayed row to the desk.
+- **Done when:** the tests pass.
+- **Commit:** `feat(pocket): a machine the desk reaches needs no pairing of its own`
+
+### Task 14: docs and landing
+
+- **Files:** `docs/phone.md`, `docs/remote.md`, `CHANGELOG.md` (Unreleased), `www/`.
+- **Test first:** the docs check (`go test ./internal/docscheck/`) and `.github/scripts/landing-guard.sh "feat(pocket): …" <body> origin/main`.
+- **Run:** before: `grep -n "through the desk" docs/phone.md` finds nothing. After: it finds the new section, and the guard passes.
+- **Do:** describe one pairing, the desk relay, the chips, the swipes and the older-desk notice. The changelog headline has at most 7 words.
+- **Done when:** the docs check and the landing guard pass.
+- **Commit:** `docs: Pocket shows every machine through the desk`
+
+### Task 15: review
+
+- Load `builder:review` with the spec, this plan and the test command. Fix each Critical and Important finding test-first; at most two rounds.
+- A TestFlight build from the branch goes to the owner. The merge waits for the owner's approval of that build.
+
+## Lens findings
+
+Engineering
+- Scope: about 30 files and 4 new parts (`desklist`, `hostlinks`, `relay`, `RowSwipes`). That is over the smell line, and the owner chose "all at once" knowing it (spec ruling). No change, because each part serves a ruling. Cut: no new console screen, no repo filter, no phone-side hold list.
+- Reuse: `remote.Connect`, `remote.ValidHost`, `hosts.Read`, the existing `park:`/`release:`/`kill:` acts and the pane stream code. No new dependency.
+- Boundaries: the service owns the per-host states and the list. The console and the phone only read them. One owner per fact.
+- Production failures: a host's ssh hangs (Task 4, redial backoff); a host key changes (Task 4, blocked); the desk restarts while a phone streams a build-box pane (Task 8, resume test); the hosts file has an invalid line (Task 4 hostile test); an old desk (Task 10, `testOldDeskSaysUpdate`); an old remote matchblox that refuses `ClientRelay` panes (added to Task 8: the opened says "Update matchblox on build-box to open its sessions").
+- Regression: the console's peer rows, refusal words, chat watch and host rows. Task 6 keeps their tests and moves them onto `KindHosts`. The console's order is pinned by the Task 1 golden before the move.
+- Performance: `Build` runs once per doc over every host's sessions (estimated: under 200 sessions). The service already builds the doc per change. The phone list adds one pass. Home renders at most a few hundred rows in a `LazyVStack`; the iPhone 13 check is a manual device check (Calls).
+
+Design
+- States of home: empty (no session on any machine: "Nothing needs you. Agents show here as they start." — Task 10); loading (the chips' dots pulse until the first list); errors (unreachable host, old desk, not listed, dropped session — Tasks 10 and 12); success (the list). Rated 8: a 10 also names when the desk last heard from a reachable host. No change, because the spec does not ask for it.
+- Kill confirmation: names the session and the machine; a destructive red button; Cancel is the default. Rated 9.
+- One actor, one job: home = the owner choosing what to answer or open. ⚙ is a separate screen.
+
+Architecture
+- The contract is in `internal/proto` and pinned by the `testdata/phone` vectors that Go and Swift both read (the project's rule).
+- Old clients: Swift ignores unknown keys, so 0.9.x Pocket reads the new list. An old desk is detected by `Hello.List` (Task 10).
+- The same write twice: a repeated `park:` toggles in today's code. A phone that retries a hold would undo it. Changed: Task 8 makes a phone `park:` idempotent (hold, never toggle), with the test `TestPhoneParkTwiceStaysHeld`.
+- Agent tools: the phone's acts are an allow-list with a test per act (Task 8).
+
+## Calls
+
+- The relay link uses the desk's own key with console trust on the remote, as today's console link does. The desk's checks are the gate for the phone. Cost if wrong: a desk compromise reaches build-box, which is already true today.
+
+- The spec's done-when line "no second SSH link (`ss` shows one)" is read as "one `matchblox serve --stdio` from desk on build-box". Jumps into a pane and login checks stay on interactive ssh, because they are terminals for the owner, not data links. Cost if wrong: moving jumps onto the service is a second, larger change.
+- The iPhone 13 scroll check (spec done-when) runs by hand on a device; CI has no device.
+- The build branch is based on #591's branch, so #591 merges first or together with this work.
+
+## Spec check
+
+| Spec line | Task |
+|---|---|
+| build-box's sessions show, each named build-box | Task 7, Task 10 |
+| Same group and order on the desk and the phone | Task 1 (golden), Task 7, Task 9 |
+| A chip shows one machine and its limits; All shows both | Task 9, Task 10 |
+| A tap on an asking row opens the sheet; on a working row opens the session | Task 10 |
+| A build-box session opens, types, scrolls, ◂ goes home | Task 12 |
+| build-box off → grey chip and the line | Task 4, Task 7, Task 10 |
+| No sidebar, no switcher, no step ball | Task 10 |
+| An unlisted id or host → "That session is not on this list" | Task 8, Task 12 |
+| 40 sessions scroll with no dropped frames | Calls (device check) |
+| Full right swipe holds; Undo | Task 2, Task 8, Task 11 |
+| Snooze 15 min holds and comes back | Task 2, Task 11 |
+| Kill asks first; Cancel; Kill ends | Task 8, Task 11 |
+| One serve link from desk to build-box | Task 6 |
+| Anti-goal: different groups or order | Task 1, Task 9 |
+| Anti-goal: a tap answers without the question shown | Task 10 |
+| Anti-goal: a swipe kills with no confirmation | Task 11 |
+| Anti-goal: the phone opens what desk does not list | Task 8 |
+| Anti-goal: desk's key reaches the phone | Task 4 (`TestNoKeyMaterialInStatus`), Task 7 |
+| Anti-goal: an unreachable machine shows an empty list with no word | Task 7, Task 10 |
+| Anti-goal: 40 sessions stutter | Calls (device check) |
+| Older desk notice | Task 10 |
+| Long press opens | Task 10 |
+| Headless head line | Task 10 |
+| Direct-pairing notice | Task 13 |
+| Reconnect line | Task 12 |
+| Relayed notifications, no double push | Task 8, Task 13 |
+
+## Cold read
+
+Cold read: 2026-12-03, 1 fresh reader. Blocker 1, major 11, nit 5. Fixed 16, contested 0, for the person 1, declined 0. Second read: 14 left (blocker 1, major 9, nit 4). They are not fixed here, because a fix after the second read gets no reader. `build` takes each as a plan change (its section 5), before the task it names:
+- Blocker, Tasks 3/7: `TestPhoneGoldenMatchesTheVector` is in `internal/proto` and cannot call the service's list code. The demo.json golden moves to `internal/service`.
+- Major, Holds: Undo sends `park:` `off`, not `release:`. The desk turns a phone `on`/`off` into a toggle only when the hold state differs, so the remote's console toggle stays correct.
+- Major, Task 1: also move `isStoker`, `teamsOf`, `headOf`, `agentOf`, `spotsOf`, `repoOf` and `chainsOf`, and return the chain index the console draws with. Build home's `Input` from `homeAll` and `m.chains`.
+- Major, Task 1: `refresh` applies no view filter. Leave the filters where they are.
+- Major, Task 6: keep `openOn`'s remote-home case through the service (open home, show the ticked host first), not a direct dial.
+- Major, Task 6: `HostLink` also carries the peer's `Hello`, `Lost`, `Redialing` and `Backoff` for `helloOf`, `refusal` and the mismatch checks.
+- Major, Task 3: `PhoneHost` has `HostKeys` and `Host8`, not `Fingerprint`.
+- Major, Task 8: acts name a pane; the check maps the pane to the listed `PhoneID` of that host.
+- Major, runs: each task's `-run` names every one of its tests.
+- Major, snooze: a 30 s timer runs `Expire`, and a lifted hold whose row asks goes through the push path (test in Task 2).
+- Nits: the console golden comes from an `internal/app` test on the old code; drop `release-all`; Task 9 deletes Kit files only after Task 10 stops using them (merge the deletes into Task 10); snooze on a held session replaces its end time, and a stoker's hold is refused with "The stoker holds this session".
+
+For the person: the spec ruling says the console "dials none itself". This plan keeps jumps and login checks on interactive ssh (Calls, second item).
