@@ -88,9 +88,10 @@ func TestARegistrationHoldsTheRequestInline(t *testing.T) {
 }
 
 // TestTheContentStateFixtureHasNoName: every string in a content state is a
-// tag, a state, a window short name or a time; no name can leave the host.
+// tag, a phone id, a state, a need's kind, a window short name or a time; no
+// name can leave the host.
 func TestTheContentStateFixtureHasNoName(t *testing.T) {
-	ok := regexp.MustCompile(`^([0-9a-f]{8}|burns|waits|done|out|quiet|5h|wk|mo|\d{4}-.*Z)$`)
+	ok := regexp.MustCompile(`^([0-9a-f]{8}|[0-9a-f]{12}|command|burns|waits|done|out|quiet|5h|wk|mo|\d{4}-.*Z)$`)
 	var doc any
 	if err := json.Unmarshal(fixture(t, "content-state.json"), &doc); err != nil {
 		t.Fatal(err)

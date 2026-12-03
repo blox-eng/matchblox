@@ -16,6 +16,12 @@ public struct OpenLink: Equatable, Sendable {
         self.session = session
     }
 
+    /// The link of an id a push names: one that is not a phone id gives the host's link, which
+    /// opens Needs you, never a session.
+    public static func pushed(host: String, id: String?) -> OpenLink? {
+        OpenLink(host: host, id: id.flatMap { isPhoneID($0) ? $0 : nil })
+    }
+
     public init?(url: URL) {
         guard url.scheme == "matchblox", url.host == "open", url.path.isEmpty,
               let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,

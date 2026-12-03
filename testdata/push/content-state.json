@@ -3,7 +3,9 @@
   "burn": 2,
   "wait": 1,
   "wait_at": "2026-10-21T15:00:00Z",
-  "top": {"n": 3, "state": "waits", "pct": 45, "out": "2026-10-21T16:40:00Z"},
+  "top": {"n": 3, "state": "waits", "pct": 45, "out": "2026-10-21T16:40:00Z", "id": "11a43da8125d"},
+  "needs": [{"n": 3, "kind": "command", "id": "11a43da8125d"}],
+  "need": 1,
   "accounts": [
     {"n": 1, "windows": [{"name": "5h", "pct": 62, "resets": "2026-10-21T17:00:00Z"}, {"name": "wk", "pct": 31, "resets": "2026-10-26T09:00:00Z"}], "lasts": true},
     {"n": 2, "windows": [{"name": "5h", "pct": 93, "resets": "2026-10-21T17:00:00Z"}, {"name": "wk", "pct": 71, "resets": "2026-10-26T09:00:00Z"}], "lasts": false, "runs_out": "2026-10-21T16:15:00Z"}

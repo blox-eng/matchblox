@@ -108,10 +108,10 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(IslandLook.button(nil), "Open")
     }
 
-    /// The link opens the top session, and the host's console when nothing is on top.
+    /// The link opens the top session by its id, and Needs you when nothing is on top.
     func testTheLinkOpensTheTopSession() throws {
         let s = try fixture()
-        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&session=3")
+        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
         var none = s
         none.top = nil
         XCTAssertEqual(IslandLook.link(none)?.absoluteString, "matchblox://open?host=f10f7812")
@@ -213,7 +213,7 @@ final class IslandLookTests: XCTestCase {
         let userInfo: [AnyHashable: Any] = ["buzz": ["host": "f10f7812", "n": 3, "sealed": v.sealed.base64EncodedString()]]
         let got = try XCTUnwrap(BuzzPayload.open(userInfo) { try openBuzz($0, key: key) })
         XCTAssertEqual(got.body, v.plain)
-        XCTAssertEqual(got.link.absoluteString, "matchblox://open?host=f10f7812&session=3")
+        XCTAssertEqual(got.link.absoluteString, "matchblox://open?host=f10f7812")
     }
 
     func testALockedPhoneShowsThePlaceholderNotTheLine() {

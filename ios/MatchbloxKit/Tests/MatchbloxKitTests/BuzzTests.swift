@@ -1,6 +1,7 @@
 import CryptoKit
 import XCTest
 @testable import MatchbloxKit
+import struct MatchbloxKit.Host
 
 final class BuzzTests: XCTestCase {
     struct Vector: Decodable {
@@ -28,14 +29,19 @@ final class BuzzTests: XCTestCase {
     private func opened(_ vector: String) throws -> (body: String, link: URL, answer: BuzzAnswer?) {
         let v: Vector = try PushFixture.load(vector)
         let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: v.privateKey)
-        let userInfo: [AnyHashable: Any] = ["buzz": ["host": "f10f7812", "n": 3, "sealed": v.sealed.base64EncodedString()]]
-        return try XCTUnwrap(BuzzPayload.open(userInfo) { try openBuzz($0, key: key) })
+        return try XCTUnwrap(BuzzPayload.open(buzz(v.sealed, id: "6acdd60b1d88")) { try openBuzz($0, key: key) })
+    }
+
+    private func buzz(_ sealed: Data, id: Any? = nil) -> [AnyHashable: Any] {
+        var b: [String: Any] = ["host": "f10f7812", "n": 3, "sealed": sealed.base64EncodedString()]
+        b["id"] = id
+        return ["buzz": b]
     }
 
     func testAnswerVectorOpens() throws {
         let got = try opened("answer-vector")
         XCTAssertEqual(got.body, "work-1 · desk asks: \"Bash\"")
-        XCTAssertEqual(got.link.absoluteString, "matchblox://open?host=f10f7812&session=3")
+        XCTAssertEqual(got.link.absoluteString, "matchblox://open?host=f10f7812&id=6acdd60b1d88")
         XCTAssertEqual(got.answer, BuzzAnswer(
             pane: "%3", pid: 4242, start: 917, sign: "5f0c2d9a7e31b864",
             approve: .init(n: 1, text: "Yes"),
@@ -67,5 +73,54 @@ final class BuzzTests: XCTestCase {
         let notJSON = BuzzPayload.sealed("{not json")
         XCTAssertEqual(notJSON.line, "{not json")
         XCTAssertNil(notJSON.answer)
+    }
+
+    /// The id comes from a push: anything but a phone id gives the host's link, and in native
+    /// mode that opens Needs you, never a session or the console.
+    func testABadIDOpensNeedsYou() throws {
+        let v: Vector = try PushFixture.load("seal-vector")
+        let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: v.privateKey)
+        let desk = Host(label: "desk", address: "desk.local", port: 22, user: "dev",
+                        fingerprint: "SHA256:8Q94EgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        let bad: [Any] = ["%3", "../../etc/pa", "A1B2C3D4E5F6", "6acdd60b1d8", "6acdd60b1d880", "",
+                          "6acdd60b1d88&session=3", "6acdd60b1d88\n", 3]
+        for id in bad {
+            let userInfo = buzz(v.sealed, id: id)
+            XCTAssertEqual(BuzzPayload.link(userInfo)?.absoluteString, "matchblox://open?host=f10f7812", "\(id)")
+            let got = try XCTUnwrap(BuzzPayload.open(userInfo) { try openBuzz($0, key: key) }, "\(id)")
+            XCTAssertEqual(got.link.absoluteString, "matchblox://open?host=f10f7812", "\(id)")
+            var island = IslandState(host: "f10f7812", burn: 0, wait: 1, top: .init(n: 3, state: "waits", pct: 0), accounts: [], stoker: false)
+            island.top?.id = id as? String
+            XCTAssertEqual(IslandLook.link(island)?.absoluteString, "matchblox://open?host=f10f7812", "\(id)")
+
+            var router = Router(first: .hosts)
+            router.open(try XCTUnwrap(OpenLink(url: got.link)), hosts: [desk], raw: false)
+            XCTAssertEqual(router.base, .needsYou, "\(id)")
+            XCTAssertNil(router.session, "\(id)")
+        }
+    }
+
+    func testLinksOpenByID() throws {
+        var s = IslandState(host: "f10f7812", burn: 0, wait: 1, top: .init(n: 3, state: "waits", pct: 0, id: "11a43da8125d"), accounts: [], stoker: false)
+        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
+        s.top?.id = nil
+        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812")
+
+        let v: Vector = try PushFixture.load("seal-vector")
+        let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: v.privateKey)
+        let byID = try XCTUnwrap(BuzzPayload.open(buzz(v.sealed, id: "6acdd60b1d88")) { try openBuzz($0, key: key) })
+        XCTAssertEqual(byID.link.absoluteString, "matchblox://open?host=f10f7812&id=6acdd60b1d88")
+        let noID = try XCTUnwrap(BuzzPayload.open(buzz(v.sealed)) { try openBuzz($0, key: key) })
+        XCTAssertEqual(noID.link.absoluteString, "matchblox://open?host=f10f7812")
+    }
+
+    /// The extension could not open the seal, so `userInfo["open"]` is absent: the app's tap
+    /// still opens the session from the plain id.
+    func testAFailedSealStillOpensByID() throws {
+        let v: Vector = try PushFixture.load("seal-vector")
+        let userInfo = buzz(v.sealed, id: "6acdd60b1d88")
+        XCTAssertNil(BuzzPayload.open(userInfo) { _ in throw BuzzError.malformed })
+        XCTAssertEqual(BuzzPayload.link(userInfo)?.absoluteString, "matchblox://open?host=f10f7812&id=6acdd60b1d88")
+        XCTAssertNil(BuzzPayload.link(["aps": [:]]))
     }
 }

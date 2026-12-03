@@ -46,8 +46,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// Approve or Decline sends the buzz's answer to its host, with the app left in the
     /// background (`NotificationAnswer`). A tapped buzz opens its session through the link handling of
-    /// a tapped island: `userInfo["open"]`, which the buzz extension sets, else the buzz's host
-    /// and number.
+    /// a tapped island: `userInfo["open"]`, which the buzz extension sets, else the link of the
+    /// buzz's plain id (`BuzzPayload.link`).
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             return
         }
         let url = (userInfo["open"] as? String).flatMap(URL.init(string:)).flatMap(OpenLink.init(url:))?.url
-            ?? BuzzPayload.event(userInfo).flatMap { OpenLink(host: $0.host, session: $0.n) }?.url
+            ?? BuzzPayload.link(userInfo)
         if let url {
             Task { @MainActor in UIApplication.shared.open(url) }
         }

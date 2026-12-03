@@ -68,12 +68,14 @@ public struct IslandState: Codable, Hashable, Sendable {
         public var state: String  // burns, waits, done, out or quiet
         public var pct: Int
         public var out: Date?
+        /// The session's phone id; an older host sends none.
+        public var id: String?
 
-        public init(n: Int, state: String, pct: Int, out: Date? = nil) {
-            self.n = n; self.state = state; self.pct = pct; self.out = out
+        public init(n: Int, state: String, pct: Int, out: Date? = nil, id: String? = nil) {
+            self.n = n; self.state = state; self.pct = pct; self.out = out; self.id = id
         }
 
-        enum CodingKeys: String, CodingKey { case n, state, pct, out }
+        enum CodingKeys: String, CodingKey { case n, state, pct, out, id }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -81,6 +83,7 @@ public struct IslandState: Codable, Hashable, Sendable {
             state = try c.decode(String.self, forKey: .state)
             pct = try c.decode(Int.self, forKey: .pct)
             out = try RFC3339.decode(c, .out)
+            id = try c.decodeIfPresent(String.self, forKey: .id)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -89,6 +92,7 @@ public struct IslandState: Codable, Hashable, Sendable {
             try c.encode(state, forKey: .state)
             try c.encode(pct, forKey: .pct)
             try RFC3339.encode(out, &c, .out)
+            try c.encodeIfPresent(id, forKey: .id)
         }
     }
 
@@ -96,7 +100,8 @@ public struct IslandState: Codable, Hashable, Sendable {
     public struct Need: Codable, Hashable, Sendable {
         public var n: Int
         public var kind: String
-        public init(n: Int, kind: String) { self.n = n; self.kind = kind }
+        public var id: String?
+        public init(n: Int, kind: String, id: String? = nil) { self.n = n; self.kind = kind; self.id = id }
     }
 
     public var host: String
@@ -217,10 +222,11 @@ public struct WindowUse: Codable, Hashable, Sendable {
 public struct BuzzEvent: Codable, Hashable, Sendable {
     public var host: String
     public var n: Int
+    public var id: String?
     public var sealed: Data
 
-    public init(host: String, n: Int, sealed: Data) {
-        self.host = host; self.n = n; self.sealed = sealed
+    public init(host: String, n: Int, id: String? = nil, sealed: Data) {
+        self.host = host; self.n = n; self.id = id; self.sealed = sealed
     }
 }
 
