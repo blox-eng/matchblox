@@ -15,7 +15,8 @@ import (
 // that no one approved or let through, or "cannot-read" with Note saying why.
 type Summary struct {
 	Session string   `json:"session"`
-	Pane    string   `json:"pane,omitempty"` // the session's pane: two sessions may share a name
+	Pane    string   `json:"pane,omitempty"`   // the session's pane: two sessions may share a name
+	Folder  string   `json:"folder,omitempty"` // of a review no session owns: its checkout's base name
 	Repo    string   `json:"repo"`
 	Branch  string   `json:"branch"`
 	Head    string   `json:"head"`
@@ -67,6 +68,9 @@ func (s Summary) Of(pane, name string) bool {
 // Card names the card: its session, pane, branch and head.
 func (s Summary) Card() string {
 	parts := []string{s.Session}
+	if s.Session == "" {
+		parts = []string{"no session · " + s.Folder}
+	}
 	if s.Pane != "" {
 		parts = append(parts, "("+s.Pane+")")
 	}

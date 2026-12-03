@@ -167,6 +167,9 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 		dir := fmt.Sprintf("/work/m%d", i)
 		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
 		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
+		if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: fmt.Sprintf("%%%d", i), Dir: dir, Branch: "feature"}); err != nil {
+			tb.Fatal(err)
+		}
 	}
 	s.mu.Lock()
 	s.cur.Sessions = sessions
@@ -624,6 +627,9 @@ func (w *scanWorld) singleBranch() {
 	w.s.mu.Lock()
 	w.s.cur.Sessions[0].Cwd = clone
 	w.s.mu.Unlock()
+	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Dir: clone, Branch: "feat"}); err != nil {
+		w.t.Fatal(err) // the match works in the clone now
+	}
 }
 
 // holdPush pushes branch to origin as the hold lets it go: Judge with
@@ -835,6 +841,7 @@ func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 		{Name: "api-fix", Pane: "%1", PID: 1, Cwd: "/work/api"},
 	}
 	s.mu.Unlock()
+	pushFrom(t, s, "%1", "/work/api")
 	s.scanReviews(t.Context())
 	got := s.State().Reviews
 	if len(got) != 1 || got[0].Pane != "%1" || got[0].State != "waits" {
@@ -843,5 +850,128 @@ func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 	cards := proto.PhoneReviews(s.State().Doc)
 	if len(cards) != 1 || cards[0].Pane != "%1" || cards[0].ID != sample.PhoneID(s.State().Sessions[1]) {
 		t.Fatalf("phone cards = %+v, want one on %%1", cards)
+	}
+}
+
+// pushFrom records that pane pushed branch feature from dir.
+func pushFrom(t *testing.T, s *Service, pane, dir string) {
+	t.Helper()
+	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: pane, Dir: dir, Branch: "feature", At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// worktrees is two sessions started in /work/main, each pushing from a
+// worktree of its own: api-fix in %1 from /work/a, ui-fix in %2 from
+// /work/b. The main checkout has local commits of its own.
+func worktrees(t *testing.T) (*Service, *scriptedGit) {
+	t.Helper()
+	s, g := reviewTest(t, 0)
+	for dir, head := range map[string]string{"/work/main": "5a5a5a5", "/work/a": "3f9a2c1", "/work/b": "4e5f6a7"} {
+		g.matches[dir] = &fakeMatch{head: head, branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(t, "feature")}
+	}
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{
+		{Name: "api-fix", Pane: "%1", PID: 1, Cwd: "/work/main"},
+		{Name: "ui-fix", Pane: "%2", PID: 2, Cwd: "/work/main"},
+	}
+	s.mu.Unlock()
+	return s, g
+}
+
+// headsBy is each review's head by its session, "" for one no session owns.
+func headsBy(sums []review.Summary) map[string]string {
+	out := map[string]string{}
+	for _, r := range sums {
+		out[r.Session+r.Pane] = r.Head
+	}
+	return out
+}
+
+// Two sessions in one folder push from two worktrees: each gets its own
+// card, and the main checkout's change is shown once, by no session.
+func TestAReviewFollowsThePush(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%1", "/work/a")
+	pushFrom(t, s, "%2", "/work/b")
+	s.scanReviews(t.Context())
+	got := s.State().Reviews
+	want := map[string]string{"api-fix%1": "3f9a2c1", "ui-fix%2": "4e5f6a7", "": "5a5a5a5"}
+	if !reflect.DeepEqual(headsBy(got), want) || len(got) != 3 {
+		t.Fatalf("reviews %+v, want heads %v", got, want)
+	}
+	for _, r := range got {
+		if r.Session == "" && r.Folder != "main" {
+			t.Fatalf("the unowned review names folder %q, want main", r.Folder)
+		}
+	}
+	cards := map[string]string{}
+	for _, c := range proto.PhoneReviews(s.State().Doc) {
+		cards[c.Pane] = c.Head
+	}
+	if !reflect.DeepEqual(cards, map[string]string{"%1": "3f9a2c1", "%2": "4e5f6a7"}) {
+		t.Fatalf("phone cards by pane %v", cards)
+	}
+}
+
+// A shared folder with local commits and no push recorded: one review, by
+// no session, and no phone card.
+func TestAnUnpushedFolderIsUnowned(t *testing.T) {
+	s, _ := worktrees(t)
+	s.scanReviews(t.Context())
+	got := s.State().Reviews
+	if len(got) != 1 || got[0].Session != "" || got[0].Pane != "" || got[0].Head != "5a5a5a5" || got[0].Folder != "main" {
+		t.Fatalf("reviews %+v, want one unowned of main", got)
+	}
+	if cards := proto.PhoneReviews(s.State().Doc); len(cards) != 0 {
+		t.Fatalf("phone cards %+v, want none", cards)
+	}
+}
+
+// The pane that pushed has died, or was no pane (a plain shell): the
+// review is no session's.
+func TestADeadOrNoPaneLeavesTheReviewUnowned(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%9", "/work/a")
+	pushFrom(t, s, "", "/work/b")
+	s.scanReviews(t.Context())
+	for _, r := range s.State().Reviews {
+		if r.Session != "" || r.Pane != "" {
+			t.Fatalf("review %+v is owned, want none", r)
+		}
+	}
+	if n := len(s.State().Reviews); n != 3 {
+		t.Fatalf("%d reviews, want 3", n)
+	}
+}
+
+// A recorded checkout that was deleted is dropped from the record.
+func TestADeletedCheckoutIsForgotten(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%1", "/work/gone")
+	pushFrom(t, s, "%2", "/work/b")
+	s.scanReviews(t.Context())
+	ps, err := review.Pushes(s.reviewsRoot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ps) != 1 || ps[0].Dir != "/work/b" {
+		t.Fatalf("pushes %+v, want b's alone", ps)
+	}
+}
+
+// The review a session opens is of the checkout it pushed from, not of
+// the folder it started in.
+func TestTheReviewOpensWhereThePushWas(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	wt := filepath.Join(filepath.Dir(w.repo), "wt")
+	w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
+	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Dir: wt, Branch: "wt-work"}); err != nil {
+		t.Fatal(err)
+	}
+	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
+	var read proto.ReviewRead
+	if res.Err != "" || json.Unmarshal([]byte(res.Body), &read) != nil || read.Dir != wt {
+		t.Fatalf("the review read %q (%s), want %s", read.Dir, res.Err, wt)
 	}
 }

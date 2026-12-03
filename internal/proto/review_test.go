@@ -17,7 +17,7 @@ func TestPhoneReviewsNameNoPath(t *testing.T) {
 	var doc state.Doc
 	doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", Number: 2, PID: 9, Start: 4, Cwd: "/srv/work/ux"}}
 	doc.Reviews = []review.Summary{
-		{Session: "ux-pass", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Commits: 3, Files: 4, Added: 212, Removed: 38,
+		{Session: "ux-pass", Pane: "%3", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Commits: 3, Files: 4, Added: 212, Removed: 38,
 			Why: []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}}, State: "waits", Note: "/srv/work/ux secret"},
 		{Session: "gone", State: "waits"},
 	}
@@ -56,9 +56,9 @@ func TestPhoneReviewFollowsThePane(t *testing.T) {
 	if len(got) != 1 || got[0].Pane != "%1" || got[0].ID != sample.PhoneID(doc.Sessions[1]) {
 		t.Fatalf("cards %+v, want one on %%1", got)
 	}
-	doc.Reviews[0].Pane = "" // an older service names no pane: by name
-	if got := PhoneReviews(doc); len(got) != 1 {
-		t.Fatalf("cards %+v from a service that names no pane, want one", got)
+	doc.Reviews[0].Session, doc.Reviews[0].Pane, doc.Reviews[0].Folder = "", "", "app" // no session's
+	if got := PhoneReviews(doc); len(got) != 0 {
+		t.Fatalf("cards %+v of a review no session owns, want none", got)
 	}
 }
 

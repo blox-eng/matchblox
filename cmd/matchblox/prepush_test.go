@@ -620,7 +620,7 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 	head := strings.Repeat("a", 40)
 	refs := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
-	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", "upstream", "/nowhere/remote.git")
+	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", "", "upstream", "/nowhere/remote.git")
 	if want := "push waits: the review cannot see what upstream has: fetch it"; why != want {
 		t.Fatalf("got %q, want %q", why, want)
 	}
@@ -1000,5 +1000,39 @@ func TestHoldReadsTheServiceConfig(t *testing.T) {
 	w.commit(w.repo, ".github/workflows/x.yml")
 	if out, err := w.try(append(w.match(), "MATCHBLOX_CONFIG="+cfg), w.repo, "push", "-q", "origin", "feat"); err != nil {
 		t.Fatalf("gate off in the service's config: the push waits: %v\n%s", err, out)
+	}
+}
+
+// withPane is env with TMUX_PANE set to pane, or unset when pane is "".
+func withPane(env []string, pane string) []string {
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "TMUX_PANE=") })
+	if pane != "" {
+		env = append(env, "TMUX_PANE="+pane)
+	}
+	return env
+}
+
+// The hold records each push it judges, waiting or not: the pane it runs
+// in and the checkout it pushes from. A plain shell records no pane.
+func TestHoldRecordsThePaneAndTheCheckout(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	if out, err := w.try(withPane(w.match(), "%7"), filepath.Join(w.repo, ".github"), "push", "origin", "feat"); err == nil {
+		t.Fatalf("the push went:\n%s", out)
+	}
+	top, err := filepath.EvalSymlinks(w.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := review.Pushes(w.reviews)
+	if err != nil || len(ps) != 1 {
+		t.Fatalf("pushes %+v, %v: want one", ps, err)
+	}
+	if p := ps[0]; p.Pane != "%7" || p.Dir != top || p.Branch != "feat" || p.Head != head || p.At.IsZero() {
+		t.Fatalf("push %+v, want %%7 from %s on feat at %s", p, top, head[:7])
+	}
+	_, _ = w.try(withPane(w.match(), ""), w.repo, "push", "origin", "feat")
+	if ps, _ := review.Pushes(w.reviews); len(ps) != 1 || ps[0].Pane != "" {
+		t.Fatalf("pushes %+v from a plain shell, want one with no pane", ps)
 	}
 }

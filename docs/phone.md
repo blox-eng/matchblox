@@ -17,7 +17,8 @@ console stays one tap away.
 - A session whose push waits for your review is a card too, with its
   commits, files and why. A push that changes no file but rewrites
   history also counts the commits it drops: the review's `drops` field,
-  which an older Pocket ignores.
+  which an older Pocket ignores. A review no session owns, such as a
+  folder no push came from, sends no card: it waits on the desk.
 - One Face ID prompt opens every paired computer. If you cancel it, the
   screen says `Face ID did not unlock, so your agents stay hidden.` Tap
   `Try again` to ask once more for all of them.

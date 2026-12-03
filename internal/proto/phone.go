@@ -79,11 +79,11 @@ type PhoneReview struct {
 }
 
 // PhoneReviews are the review cards of doc's sessions: no path, note or
-// repository leaves the host in them.
+// repository leaves the host in them, nor a review no session owns.
 func PhoneReviews(doc state.Doc) []PhoneReview {
 	var out []PhoneReview
 	for _, r := range doc.Reviews {
-		if !review.NeedsOwner(r.State) {
+		if !review.NeedsOwner(r.State) || r.Pane == "" {
 			continue
 		}
 		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return r.Of(s.Pane, s.Name) })

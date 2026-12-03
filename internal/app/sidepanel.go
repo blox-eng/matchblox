@@ -238,17 +238,17 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 		}
 		groups = slices.Insert(groups, at, sideGroup{state: sideIdle}) // its head holds the exited agents
 	}
-	props := m.proposals()
-	if len(props) > 0 && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.state == sideNeed }) {
+	props, unowned := m.proposals(), m.unownedReviews()
+	if len(props)+len(unowned) > 0 && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.state == sideNeed }) {
 		groups = slices.Insert(groups, 0, sideGroup{state: sideNeed}) // its head holds the rule cards
 	}
 	for _, g := range groups {
 		units := m.sideShows(g)
-		rules := 0
+		rules, loose := 0, 0
 		if g.state == sideNeed {
-			rules = len(props)
+			rules, loose = len(props), len(unowned)
 		}
-		if len(units) == 0 && rules == 0 && (!exited || g.state != sideIdle) {
+		if len(units) == 0 && rules+loose == 0 && (!exited || g.state != sideIdle) {
 			continue
 		}
 		if len(lines) > 0 {
@@ -258,7 +258,7 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 		if m.sideFold[g.state] {
 			fold = "  +"
 		}
-		add(fit(" "+st.label.Render(g.state.head()+" · "+strconv.Itoa(m.sideCount(g, units)+rules))+st.faint.Render(fold), w), sideHit{head: true, state: g.state}, false)
+		add(fit(" "+st.label.Render(g.state.head()+" · "+strconv.Itoa(m.sideCount(g, units)+rules+loose))+st.faint.Render(fold), w), sideHit{head: true, state: g.state}, false)
 		if m.sideFold[g.state] {
 			continue
 		}
@@ -266,6 +266,11 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 			k := proposalKey(p.host, p.ID)
 			for _, l := range m.proposalCard(p, w, k == chosen) {
 				add(l, sideHit{k: k, state: g.state}, k == chosen)
+			}
+		}
+		for _, r := range unowned[:loose] {
+			for _, l := range m.unownedRow(r, w) {
+				add(l, sideHit{state: g.state}, false)
 			}
 		}
 		for _, u := range units {

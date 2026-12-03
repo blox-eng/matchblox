@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -43,7 +44,7 @@ type reviewScan struct {
 	cfgStamp string
 	cfg      config.Review
 	cfgErr   error                    // the config does not parse: no match is judged
-	seen     map[string]reviewSeen    // by reviewKey
+	seen     map[string]reviewSeen    // by checkout folder
 	props    map[string]repoProposals // by repository
 }
 
@@ -90,20 +91,34 @@ func (s *Service) scanReviews(ctx context.Context) {
 	s.mu.Lock()
 	sessions := s.cur.Sessions
 	s.mu.Unlock()
+	pushes, _ := review.Pushes(s.reviewsRoot()) // one that cannot be read owns nothing: each review shows, by no session
+	owners := reviewOwners{pushes: pushes, live: map[string]sample.Session{}}
+	for _, x := range sessions {
+		if x.Pane != "" && x.Name != "" {
+			owners.live[x.Pane] = x
+		}
+	}
 	type job struct {
-		key, name, pane, dir string
-		last                 reviewSeen
-		next                 reviewSeen
+		dir    string
+		pushed bool // a push was recorded from dir; else it is a session's start folder
+		last   reviewSeen
+		next   reviewSeen
 	}
 	var jobs []*job
-	keys := map[string]bool{}
-	for _, x := range sessions {
-		key := reviewKey(x)
-		if x.Name == "" || x.Cwd == "" || keys[key] {
-			continue
+	byDir := map[string]*job{}
+	add := func(dir string, pushed bool) {
+		if byDir[dir] == nil {
+			byDir[dir] = &job{dir: dir, pushed: pushed, last: sc.seen[dir]}
+			jobs = append(jobs, byDir[dir])
 		}
-		keys[key] = true
-		jobs = append(jobs, &job{key: key, name: x.Name, pane: x.Pane, dir: x.Cwd, last: sc.seen[key]})
+	}
+	for _, p := range pushes {
+		add(p.Dir, true)
+	}
+	for _, x := range sessions {
+		if x.Name != "" && x.Cwd != "" {
+			add(x.Cwd, false)
+		}
 	}
 	var wg sync.WaitGroup
 	pool := make(chan struct{}, reviewPool)
@@ -112,7 +127,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 		pool <- struct{}{}
 		go func() {
 			defer func() { <-pool; wg.Done() }()
-			j.next = s.reviewOf(ctx, run, j.name, j.pane, j.dir, j.last)
+			j.next = s.reviewOf(ctx, run, j.dir, j.last)
 		}()
 	}
 	wg.Wait()
@@ -120,18 +135,45 @@ func (s *Service) scanReviews(ctx context.Context) {
 		return // cut short: what each match says is unknown, not cannot-read
 	}
 	seen := make(map[string]reviewSeen, len(jobs))
+	pushedGit := map[string]bool{}
+	var gone []string
+	for _, j := range jobs {
+		seen[j.dir] = j.next
+		switch {
+		case j.pushed && j.next.gitDir == "" && len(j.next.sums) == 0:
+			gone = append(gone, j.dir) // no checkout there any more
+		case j.pushed:
+			pushedGit[j.next.gitDir] = true
+		}
+	}
+	if err := review.ForgetPushes(s.reviewsRoot(), gone); err != nil {
+		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts:", err)
+	}
 	var sums []review.Summary
 	var quiet []string
-	for _, j := range jobs {
-		seen[j.key] = j.next
-		sums = append(sums, j.next.sums...)
-		quiet = append(quiet, j.next.quiet...)
-	}
-	sc.seen = seen
 	var order []proposalFrom
 	for _, j := range jobs {
-		order = append(order, proposalFrom{j.key, j.name, j.pane})
+		if !j.pushed && j.next.gitDir != "" && pushedGit[j.next.gitDir] {
+			continue // a start folder in a checkout a push was recorded from: read there
+		}
+		for _, r := range j.next.sums {
+			x, ok := owners.of(j.dir, r.Branch, j.pushed)
+			r.Session, r.Pane, r.Folder = x.Name, x.Pane, ""
+			if !ok {
+				r.Folder = filepath.Base(j.dir)
+			}
+			sums = append(sums, r)
+		}
+		quiet = append(quiet, j.next.quiet...)
+		from := proposalFrom{key: j.dir}
+		if x, ok := owners.of(j.dir, "", j.pushed); ok {
+			from.name, from.pane = x.Name, x.Pane
+		} else if i := slices.IndexFunc(sessions, func(x sample.Session) bool { return x.Cwd == j.dir && x.Name != "" }); i >= 0 {
+			from.name, from.pane = sessions[i].Name, sessions[i].Pane
+		}
+		order = append(order, from)
 	}
+	sc.seen = seen
 	props := s.proposalsOf(order, seen)
 	note := ""
 	if slices.Sort(quiet); len(quiet) > 0 {
@@ -148,22 +190,63 @@ func (s *Service) scanReviews(ctx context.Context) {
 	}
 }
 
-// reviewKey keys a session's review: its pane, which no two sessions
-// share at once, or its name outside tmux.
-func reviewKey(x sample.Session) string {
-	if x.Pane != "" {
-		return x.Pane
+// reviewOwners tells whose a review is: the live session in the pane
+// that pushed last from its checkout and branch. A session's start folder
+// is no one's: the folder an agent started in need not be where it works.
+type reviewOwners struct {
+	pushes []review.Push             // oldest first
+	live   map[string]sample.Session // by pane
+}
+
+// of is the owner of the review of branch in dir: the pane that pushed it
+// last, else the pane that pushed from dir last. "": any branch.
+func (o reviewOwners) of(dir, branch string, pushed bool) (sample.Session, bool) {
+	if !pushed {
+		return sample.Session{}, false
 	}
-	return "name " + x.Name
+	last := func(match func(review.Push) bool) (review.Push, bool) {
+		for i := len(o.pushes) - 1; i >= 0; i-- {
+			if match(o.pushes[i]) {
+				return o.pushes[i], true
+			}
+		}
+		return review.Push{}, false
+	}
+	p, ok := last(func(p review.Push) bool { return p.Dir == dir && p.Branch == branch && branch != "" })
+	if !ok {
+		p, ok = last(func(p review.Push) bool { return p.Dir == dir })
+	}
+	if !ok || p.Pane == "" {
+		return sample.Session{}, false
+	}
+	x, ok := o.live[p.Pane]
+	return x, ok
+}
+
+// checkoutOf is where x works: the checkout its pane pushed from last,
+// else the folder it started in.
+func (s *Service) checkoutOf(x sample.Session) string {
+	pushes, _ := review.Pushes(s.reviewsRoot())
+	for i := len(pushes) - 1; i >= 0; i-- {
+		if p := pushes[i]; x.Pane != "" && p.Pane == x.Pane {
+			return p.Dir
+		}
+	}
+	return x.Cwd
+}
+
+// reviewLogger is where the scan logs: reviewLog, else stderr.
+func (s *Service) reviewLogger() io.Writer {
+	if s.reviewLog != nil {
+		return s.reviewLog
+	}
+	return os.Stderr
 }
 
 // logReviews logs each card of now that was not in was, and each card of
 // was that is gone: what a phone or a desk showed can be told afterwards.
 func (s *Service) logReviews(was, now []review.Summary) {
-	w := s.reviewLog
-	if w == nil {
-		w = os.Stderr
-	}
+	w := s.reviewLogger()
 	lines := func(sums []review.Summary) []string {
 		out := make([]string, len(sums))
 		for i, r := range sums {
@@ -185,13 +268,13 @@ func (s *Service) logReviews(was, now []review.Summary) {
 }
 
 // reviewOf reads the match name in dir again when its stamp changed.
-func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, pane, dir string, last reviewSeen) reviewSeen {
+func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, last reviewSeen) reviewSeen {
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
 	defer cancel()
 	next := reviewSeen{dir: dir}
 	cannot := func(err error) reviewSeen {
 		next.stamp = ""
-		next.sums = []review.Summary{{Session: name, Pane: pane, Repo: next.repo, State: "cannot-read", Note: err.Error()}}
+		next.sums = []review.Summary{{Repo: next.repo, State: "cannot-read", Note: err.Error()}}
 		return next
 	}
 	if last.dir == dir && last.gitDir != "" {
@@ -238,7 +321,7 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, name, pane, 
 		next.sums = last.sums
 		return next
 	}
-	sums, quiet, err := s.judgeMatch(ctx, run, name, pane, dir, next)
+	sums, quiet, err := s.judgeMatch(ctx, run, dir, next)
 	if err != nil {
 		return cannot(err)
 	}
@@ -293,7 +376,7 @@ type reviewRef struct {
 // 2026-12-01): a remote ref whose review has no record at all was pushed
 // before the review, and its head is kept as a pass, not judged. quiet
 // names those refs. From then on every ref is judged.
-func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, pane, dir string, m reviewSeen) (sums []review.Summary, quiet []string, err error) {
+func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string, m reviewSeen) (sums []review.Summary, quiet []string, err error) {
 	headFile, err := os.ReadFile(filepath.Join(m.gitDir, "HEAD"))
 	if err != nil {
 		return nil, nil, err
@@ -354,7 +437,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, pane
 	judge := func(in review.JudgeInput, state string) (bool, error) {
 		in.Repo, in.Stop, in.Surfaces = m.repo, cfg.StopFor(m.repo), cfg.SurfacesOrDefault()
 		cannot := func(err error) (bool, error) {
-			sums = append(sums, review.Summary{Session: name, Pane: pane, Repo: m.repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
+			sums = append(sums, review.Summary{Repo: m.repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
 			return true, nil
 		}
 		if in.Branch == "" {
@@ -374,7 +457,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, name, pane
 		case j.Done || !j.Verdict.Waits:
 			return false, nil
 		}
-		sums = append(sums, review.SummaryOf(name, pane, j.Review, j.Verdict, state))
+		sums = append(sums, review.SummaryOf("", "", j.Review, j.Verdict, state))
 		return true, nil
 	}
 	ownRemote := "origin"
@@ -711,6 +794,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
 	}
+	x.Cwd = s.checkoutOf(x)
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
 	defer cancel()
 	run := s.reviewGit()

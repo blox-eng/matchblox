@@ -16,7 +16,7 @@ All notable changes to matchblox are in this file. The format follows
   could not be explained once it was gone. Now `matchblox status` lists
   each review with its session, pane, branch, head, state and reasons, and
   the service logs one line when a card appears and one when it clears.
-- **A review card stays on its own session.** Two sessions with one
+- **A review card stays on its session.** Two sessions with one
   name could swap review cards, on the desk and on the phone, so a push
   that waits in one folder could show on a session in another. Now a card
   follows the session's pane, and shows only on the session whose push
@@ -25,6 +25,11 @@ All notable changes to matchblox are in this file. The format follows
   could show a review card with 0 commits and 0 files and no reason you
   could see. Now such a card says `rewrites history · drops 2 commits`,
   and a push with nothing to read and no rewrite does not wait.
+- **Reviews go to the session that pushed.** Two agents started in one
+  folder and each pushing from its own worktree both showed the start
+  folder's change. Now each push notes its pane and checkout, and each
+  session gets only the card of what it pushed. A folder no push came from
+  shows its review once, under a `no session` row, and never on the phone.
 
 ## [0.74.3] - 2026-12-03
 

@@ -194,12 +194,13 @@ func (m Model) heldWhy(s sample.Session) string {
 }
 
 // needCount is every session that needs the owner, on every host in view
-// and in every chain, whatever the filters hide, and every rule proposal:
+// and in every chain, whatever the filters hide, every rule proposal and
+// every review no session owns:
 // one the owner parked is not counted unless it has a review card, nor one
 // on a host that is not reached, nor one on a hidden host that s does not
 // show.
 func (m Model) needCount() int {
-	n := len(m.proposals())
+	n := len(m.proposals()) + len(m.unownedReviews())
 	for _, s := range m.sideSessions() {
 		if m.sideStateOf(s) == sideNeed && !m.stale(s.Host) && (!m.hostHidden(s.Host) || m.inView(s.Host)) {
 			n++

@@ -149,6 +149,22 @@ ux-pass  pushed without review · D review it now · head 3f9a2c1
 The change is already out. `D` opens it: read it, and send comments for
 a fix, or `y` to approve the head. The card then leaves.
 
+## Which session gets the card
+
+A review belongs to the session that pushed it, in the checkout it pushed
+from. Each push the hold judges, whether it waits or goes, notes the
+agent's tmux pane, its checkout (a git worktree counts as its own), the
+branch and the head. The card for that checkout and branch goes to the
+session in the pane that pushed last, and `D` opens that checkout.
+
+Two agents started in one folder that each push from a worktree of their
+own each get only their own card.
+
+A folder an agent started in that no push was noted from, a pane that has
+closed, or a push from a plain shell with no pane: matchblox shows that
+review once, under a `no session · <folder>` row in `NEEDS YOU`, and sends
+no phone card for it. A checkout that was deleted is forgotten.
+
 ## The review cannot read
 
 When matchblox cannot read a match's change, the card says so, with the
