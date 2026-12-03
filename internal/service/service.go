@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"net"
@@ -33,10 +34,12 @@ import (
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
+	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/recovery"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/ships"
@@ -87,6 +90,8 @@ type Service struct {
 	// the socket file; Serve stops when either changes. Empty Exe: no check.
 	Exe      string
 	ExeEvery time.Duration
+	// HoldExe is the matchblox a match's hook forwarders run. Empty: Exe.
+	HoldExe string
 	// ExeAt is Exe as the process started on it. Nil: the watch's first look
 	// stands for it, so a binary replaced before that look is the one it
 	// knows.
@@ -100,6 +105,9 @@ type Service struct {
 	// Home is the builder's home directory, where the accounts live. Empty:
 	// os.UserHomeDir().
 	Home string
+	// phoneKey keys the phone tokens of this host; phoneToken makes it once.
+	phoneKey     []byte
+	phoneKeyOnce sync.Once
 	// GOOS is the system the codex socket check is for. Empty: runtime.GOOS.
 	GOOS string
 	// Setup is the machine the doors are for. Nil: no doors (fixtures).
@@ -123,6 +131,16 @@ type Service struct {
 	StokerAgent string
 	// LookPath finds a command on PATH. Nil: exec.LookPath.
 	LookPath func(string) (string, error)
+	// ConfigPath is the config file the service was started with: the
+	// review scan, learn and each match's hold read it. Empty:
+	// config.Path().
+	ConfigPath string
+	// LearnRun runs the agent CLI headless, with stdin, for the rules a
+	// sent review proposes (RunHeadless). Nil: no rule is learned.
+	LearnRun func(ctx context.Context, argv []string, stdin []byte) ([]byte, error)
+	learnLog io.Writer      // where a failed learn is logged. Nil: stderr
+	learner  learner        // when each repository last asked the model
+	learning sync.WaitGroup // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its
 	// recipes are the launch sheet's chips. Empty: none.
 	Ways string
@@ -179,6 +197,9 @@ type Service struct {
 	MatchGit func(ctx context.Context, dir string, args ...string) (string, error)
 	// WorkGit answers the workspace check's read-only git commands. Nil: git.
 	WorkGit func(ctx context.Context, dir string, args ...string) (string, error)
+	// ReviewGit answers the review scan's read-only git commands, whose
+	// diff can be long. Nil: git.
+	ReviewGit gitscan.Runner
 	// Activity is the builder's last key in any tmux client: it keeps a
 	// stoker that rests resting while they work in a pane.
 	Activity func() time.Time
@@ -250,6 +271,8 @@ type Service struct {
 	// alone is when the last console closed; zero while one is open. A new
 	// service starts alone.
 	alone time.Time
+
+	reviewScan reviewScan
 
 	interval time.Duration
 	gitEvery time.Duration
@@ -450,9 +473,23 @@ type Service struct {
 	// on disk, under updateMu.
 	installing atomic.Bool
 	installed  string
+
+	// sizer holds the windows phones show, and gives them back.
+	sizer *panestream.Sizer
+	// resizeWindow sizes a stream's window (tests slow it).
+	resizeWindow func(ctx context.Context, c *panestream.Ctl, pane string, cols, rows int) error
+	// openCtl starts a pane stream's control client (tests count them).
+	openCtl func(ctx context.Context, server, pane string) (*panestream.Ctl, error)
+	// streams are the open pane streams of every phone, by id.
+	streamMu sync.Mutex
+	streams  map[string]*paneStream
+	// afterFunc runs f after d, until its stop: a phone's silence and a
+	// parked stream's grace (tests move their own clock).
+	afterFunc func(d time.Duration, f func()) (stop func() bool)
 }
 
 func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
+	sizer := panestream.NewSizer()
 	s := &Service{
 		Binary:    "dev",
 		ExeEvery:  time.Minute,
@@ -466,9 +503,14 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		scanReqs:  make(chan scanReq, 64),
 		scanEnd:   make(chan struct{}),
 
-		sampleKick: make(chan struct{}, 1),
-		queue:      queue.New(),
-		works:      workCache{asks: make(chan workKey, 64)},
+		sampleKick:   make(chan struct{}, 1),
+		queue:        queue.New(),
+		works:        workCache{asks: make(chan workKey, 64)},
+		sizer:        sizer,
+		resizeWindow: sizer.Resize,
+		openCtl:      panestream.Open,
+		streams:      map[string]*paneStream{},
+		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
 		StokerAgent: cfg.Stoker.Agent,
@@ -497,6 +539,10 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 	s.Actions = actions.Runner{Check: actions.CheckGuard, Idle: s.idle, Resting: s.resting, Answerable: s.answerable, Messageable: s.messageable, Asking: s.asking, Menu: s.menu, Stokable: s.stokable, PeerStokable: s.peerStokable}
 	return s
 }
+
+// SampleWith makes f the sampler of a service made with a nil one, before
+// Serve: a test seam for tests outside this package.
+func (s *Service) SampleWith(f func() sample.Snapshot) { s.sample = f }
 
 func (s *Service) now() time.Time {
 	if s.Now != nil {
@@ -648,6 +694,12 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.loadFound()
 	s.loadUsed()
+	if s.Exe != "" {
+		// The matches launched before run the forwarders by this binary now.
+		if err := review.WriteHooks(s.hooksRoot(), s.Exe); err != nil {
+			fmt.Fprintln(os.Stderr, "matchblox: the match hooks were not written:", err)
+		}
+	}
 	s.loadUpdate()
 	go s.updateLoop(ctx)
 	go s.gitLoop(ctx)
@@ -655,12 +707,16 @@ func (s *Service) Run(ctx context.Context) {
 	go s.foundLoop(ctx)
 	go s.copyLoop(ctx)
 	go s.workLoop(ctx)
+	go s.reviewsLoop(ctx)
 	s.loadHistory()
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
 	for first := true; ; first = false {
 		s.readSpool()
 		s.publish(s.sample(), rec)
+		if first {
+			s.restorePockets() // the first sample names every server an agent runs on
+		}
 		s.followChains(ctx)
 		s.renameAtRest(ctx)
 		s.stoke(ctx, s.now())
@@ -731,7 +787,11 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	if s.Holds != nil {
 		present := make(map[string]bool, len(s.cur.Sessions))
 		for _, x := range s.cur.Sessions {
-			present[x.SessionID] = true
+			if x.SessionID != "" {
+				present[x.SessionID] = true
+			} else if x.Pane != "" {
+				present[parkPendingID(x.Pane)] = true
+			}
 			if x.Pane == "" {
 				continue
 			}
@@ -769,6 +829,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
+	s.endUnlisted()
 	s.joinedOut(joined)
 	s.markMatches(snap.Sessions)
 	if s.Recovery != nil {
@@ -1058,9 +1119,14 @@ type client struct {
 	// console: the hello said a console. from is where its process runs:
 	// a copy goes to it only while that is no agent's pane (aConsole).
 	console bool
-	// phone: the hello said a phone. It gets PhoneState and may only pick.
+	// phone: the hello said a phone. It gets PhoneState and may only pick
+	// and review.
 	phone bool
-	from  proto.Act
+	// reviews: the hello reads reviews. Else its snapshots hold none.
+	reviews bool
+	// device: a phone's paired id, from its gate's key line.
+	device string
+	from   proto.Act
 	// watch is the pane this console streams; screenKick wakes watchLoop
 	// before its next tick.
 	watch      atomic.Pointer[watched]
@@ -1068,6 +1134,8 @@ type client struct {
 	histSent   bool
 	foundGen   uint64
 	usedGen    uint64
+	// streams are the pane streams this connection opened, by id.
+	streams map[string]*paneStream
 }
 
 func (s *Service) join(cl *client) {
@@ -1122,21 +1190,30 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	}
 	st.Clones = s.cloneList()
 	st.Refreshes = s.refreshList()
+	if !cl.reviews {
+		st.Reviews, st.ReviewNote, st.Proposals, st.Unheld = nil, "", nil, nil // an older console
+	}
 	return st, true
 }
 
-// phoneOnlyPicks refuses every act of a phone but pick:, and choose: with
-// the ticket its notification carried.
+// phoneOnlyPicks refuses every act of a phone but pick:, choose: with the
+// ticket its notification carried, the review acts and the proposal acts.
 const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
-// phoneStateFor is the next snapshot for a phone: only what its cards show.
-func (s *Service) phoneStateFor() (proto.PhoneState, bool) {
+// phoneStateFor is the next snapshot for a phone: only what its cards show,
+// and the review cards when it reads them.
+func (s *Service) phoneStateFor(reviews bool) (proto.PhoneState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
 		return proto.PhoneState{}, false
 	}
-	return proto.Phone(s.cur, s.hostName()), true
+	p := proto.Phone(s.cur, s.hostName())
+	if reviews {
+		p.Reviews = proto.PhoneReviews(s.cur)
+		p.Proposals = proto.PhoneProposals(s.cur)
+	}
+	return p, true
 }
 
 // hostName is the host name in the hello and the phone's state.
@@ -1158,12 +1235,13 @@ func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 // whatever the act says.
 func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) error {
 	defer c.Close()
-	stop := context.AfterFunc(ctx, func() { c.Close() })
+	closeConn := c.Close // c becomes a phoneConn below
+	stop := context.AfterFunc(ctx, func() { _ = closeConn() })
 	defer stop()
 
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true,
+		Phone: true, Panes: true,
 	}); err != nil {
 		return err
 	}
@@ -1223,11 +1301,16 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		from.FromKnown = true
 	}
 	phone := h.Client == proto.ClientPhone
+	if phone {
+		c = phoneConn{Conn: c, afterFunc: s.afterFunc}
+	}
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, phone: phone, from: from}
+		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
+		streams: map[string]*paneStream{}}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
+	defer s.parkStreams(cl)
 
 	done := make(chan struct{})
 	defer close(done)
@@ -1239,7 +1322,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			case <-cl.kick:
 			}
 			if phone {
-				if st, ok := s.phoneStateFor(); ok && c.Send(proto.KindSnapshot, "", st) != nil {
+				if st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device)); ok && c.Send(proto.KindSnapshot, "", st) != nil {
 					c.Close()
 					return
 				}
@@ -1261,9 +1344,16 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		go s.watchLoop(connCtx, cl)
 	}
 	for {
+		silent := s.dropIfSilent(cl)
 		env, err := c.Recv()
+		silent()
 		if err != nil {
 			return nil
+		}
+		switch env.Kind {
+		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
+			s.paneKind(ctx, cl, h, pid, env)
+			continue
 		}
 		if env.Kind != proto.KindAct {
 			continue
@@ -1279,7 +1369,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		}
 		if phone {
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
-			if !ticketed && !strings.HasPrefix(a.RecID, proto.PickPrefix) {
+			_, _, reviews := reviewActOf(a.RecID)
+			_, _, rules := proposalActOf(a.RecID)
+			if !ticketed && !reviews && !rules && !strings.HasPrefix(a.RecID, proto.PickPrefix) {
 				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
 				continue
 			}

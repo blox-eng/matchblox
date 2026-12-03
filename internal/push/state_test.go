@@ -28,8 +28,11 @@ func doc(ss []sample.Session, q []queue.Item, as ...limits.Account) state.Doc {
 }
 
 func sess(id string, busy bool, started time.Time) sample.Session {
-	return sample.Session{SessionID: id, Busy: busy, Started: started}
+	return sample.Session{SessionID: id, Pane: "%" + id, Busy: busy, Started: started}
 }
+
+// idOf is the phone id of sess(id, …).
+func idOf(id string) string { return sample.PhoneID(sess(id, false, time.Time{})) }
 
 func TestAWaitComesBeforeABurn(t *testing.T) {
 	n := openNumbers(t, t.TempDir())
@@ -107,7 +110,7 @@ func TestTheNewestChangeLeads(t *testing.T) {
 		{SessionID: "d-new", State: queue.StateFinished, Since: t0.Add(-1 * time.Minute)},
 	}
 	got := Build(doc(ss, q), fp, n, t0)
-	want := []Need{{n.Session("q-new"), "question"}, {n.Session("q-old"), "question"}, {n.Session("d-new"), "done"}}
+	want := []Need{{N: n.Session("q-new"), Kind: "question", ID: idOf("q-new")}, {N: n.Session("q-old"), Kind: "question", ID: idOf("q-old")}, {N: n.Session("d-new"), Kind: "done", ID: idOf("d-new")}}
 	if !slices.Equal(got.Needs, want) || got.Top.N != n.Session("q-new") {
 		t.Fatalf("needs %+v top %+v, want %+v led by q-new", got.Needs, got.Top, want)
 	}
@@ -253,7 +256,7 @@ func TestWhatNeedsYouLeadsInOrder(t *testing.T) {
 		{SessionID: "d2", State: queue.StateFinished, Since: t0.Add(-4 * time.Minute)},
 	}
 	got := Build(doc(ss, q), fp, n, t0)
-	want := []Need{{n.Session("p1"), "command"}, {n.Session("w1"), "question"}, {n.Session("d2"), "done"}}
+	want := []Need{{N: n.Session("p1"), Kind: "command", ID: idOf("p1")}, {N: n.Session("w1"), Kind: "question", ID: idOf("w1")}, {N: n.Session("d2"), Kind: "done", ID: idOf("d2")}}
 	if got.Need != 4 || !slices.Equal(got.Needs, want) {
 		t.Fatalf("need %d %+v, want 4 %+v", got.Need, got.Needs, want)
 	}
@@ -342,8 +345,9 @@ func TestBuildMatchesTheFixture(t *testing.T) {
 		mk("b", 93, 71, &limits.Outlook{Out: time.Date(2026, 10, 21, 16, 15, 0, 0, time.UTC)}))
 	d.Stoker = &stoker.View{Mode: stoker.Mode{On: true}}
 	got, _ := json.Marshal(Build(d, "SHA256:"+"8Q94EmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE", n, now))
-	// The fixture is also the state of a host from before the needs list, which the
-	// phone's tests decode as such; this host adds what needs the person on top of it.
+	// The fixture is also the state of a host from before the needs list and the
+	// phone ids, which the phone's tests decode as such; this host adds what needs
+	// the person and the phone ids on top of it.
 	var cs ContentState
 	if err := json.Unmarshal(want, &cs); err != nil {
 		t.Fatal(err)
@@ -351,7 +355,11 @@ func TestBuildMatchesTheFixture(t *testing.T) {
 	if cs.Need != 0 || cs.Needs != nil {
 		t.Fatal("the fixture names needs: it is no longer the state of an older host")
 	}
-	cs.Needs, cs.Need = []Need{{N: 3, Kind: "command"}}, 1
+	if cs.Top.ID != "" {
+		t.Fatal("the fixture names a phone id: it is no longer the state of an older host")
+	}
+	cs.Top.ID = sample.PhoneID(s3)
+	cs.Needs, cs.Need = []Need{{N: 3, Kind: "command", ID: sample.PhoneID(s3)}}, 1
 	wantNow, _ := json.Marshal(cs)
 	if string(wantNow) != string(got) {
 		t.Fatalf("\n got %s\nwant %s", got, wantNow)

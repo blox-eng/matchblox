@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,6 +122,31 @@ func Git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
 	return cmd.Output()
+}
+
+// ErrTooLarge: git said more than the reader takes.
+var ErrTooLarge = errors.New("git said more than matchblox reads")
+
+// OutputMax is cmd.Output, which stops reading past max bytes: it kills
+// git and gives ErrTooLarge.
+func OutputMax(cmd *exec.Cmd, max int) ([]byte, error) {
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	out, rerr := io.ReadAll(io.LimitReader(pipe, int64(max)+1))
+	if len(out) > max {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, ErrTooLarge
+	}
+	if err := cmd.Wait(); err != nil {
+		return out, err
+	}
+	return out, rerr
 }
 
 // Merged lists branch names whose pull requests merged. Nil when unknown.

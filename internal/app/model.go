@@ -33,6 +33,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/release"
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/transport"
@@ -417,6 +418,11 @@ type Model struct {
 	gave         map[paneKey]time.Time // when this console gave the pane the keys: a session with no id has no KeysAt
 	reviewing    *reviewOn             // the review that has the agent seat, nil: none
 	homeStart    map[string]string     // the branch each session of this host started from, by name
+	reviewNote   string                // the scan's one line for the foot: the review starts quiet
+	homeReviews  []review.Summary      // this host's matches whose push waits, or went out unreviewed
+	homeUnheld   map[string]string     // why the push of this host's match is not held, by name
+	homeRules    []review.Proposal     // this host's rules the owner's like comments ask for
+	rulePlace    map[string]int        // the place picked on each rule card, by its id; copied on write
 	chains       *state.ChainsView
 	chainIx      chainIndex // worked out in refresh
 	room         *room      // the chain room on screen; nil when none
@@ -644,6 +650,7 @@ type Model struct {
 	boxZoom                   bool              // a box or an animation has the window: the list's pane is zoomed for it
 	boxBack                   []string          // the agent pane's screen, drawn dim behind the box
 	showing                   bool              // a choice runs in the agent pane
+	closing                   bool              // a prefix x waits for tmux
 	showNext                  *action           // the choice made while one ran: it runs next
 	besideShows               paneKey           // the session the agent pane shows; zero when none or a chain view
 	previewSeq                int               // the list's latest move: only its preview runs
@@ -711,7 +718,7 @@ func helloOn(c transport.Conn, bin string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: bin, Client: proto.ClientConsole}); err != nil {
+		if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: bin, Client: proto.ClientConsole, Reads: []string{"review"}}); err != nil {
 			return lostMsg{err, c}
 		}
 		return nil
@@ -819,6 +826,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key, tty, ok := keycmd.ParseTapped(string(apc)); ok && remote.ClientTTY(tty) {
 			return m.beltTap(key, tty)
+		}
+		if pane, ok := keycmd.ParseClose(string(apc)); ok {
+			return m.closePane(pane)
 		}
 		if string(apc) == keycmd.ViewerKey {
 			m.away = false // a terminal came to show the console
@@ -958,6 +968,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.sizeCmd(m.width), look)
 	case besideSizeMsg:
 		m.winW, m.winH = msg.w, msg.h
+	case closedMsg:
+		return m.closed(msg)
 	case deskPollMsg:
 		next := m.modePollLoop()
 		if !m.deskFrame || m.frameKind != "" {
@@ -1099,7 +1111,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.shipReport = st.Ships
 		m.holds, m.reasons, m.chains = st.Holds, st.Reasons, st.Chains
 		m.takeKeysAt(m.homeAll.sessions, st)
-		m.homeStart = st.StartBranch
+		m.homeStart, m.reviewNote, m.homeReviews, m.homeRules = st.StartBranch, st.ReviewNote, st.Reviews, st.Proposals
+		m.homeUnheld = st.Unheld
 		m.agents, m.renames, m.accounts, m.signIns = st.Agents, st.Renames, st.Accounts, st.SignIns
 		m.skipped = st.AccountsSkipped
 		m.lastAccount, m.keptAgent = st.LastAccount, st.LastAgent

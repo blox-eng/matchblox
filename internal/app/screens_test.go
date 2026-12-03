@@ -29,7 +29,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
-var update = flag.Bool("update", false, "TestScreens: write the golden screens in testdata/screens")
+var update = flag.Bool("update", false, "TestScreens and the review tests: write the golden frames in testdata/screens and internal/app/testdata/review")
 
 // demoAt is the demo machine's clock, as the replay starts it.
 var demoAt = time.Date(2026, 10, 1, 22, 50, 0, 0, time.UTC)

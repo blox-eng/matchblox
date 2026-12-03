@@ -1,0 +1,155 @@
+package app
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
+)
+
+func waitingReview(name string) review.Summary {
+	return review.Summary{Session: name, Repo: "acme/app", Branch: "feature", Head: "3f9a2c1e5b",
+		Commits: 3, Files: 4, Added: 212, Removed: 38,
+		Why: []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}}, State: "waits"}
+}
+
+// reviewModel is a console with ux-pass idle for a day (it finished) and
+// the summary sum on its host.
+func reviewModel(t *testing.T, sum review.Summary, edit func(*proto.State, sample.Session)) (Model, sample.Session) {
+	t.Helper()
+	s := boardMatch("ux-pass", time.Hour)
+	s.Idle = 30 * time.Hour
+	st := boardState(s)
+	st.Reviews = []review.Summary{sum}
+	if edit != nil {
+		edit(&st, s)
+	}
+	m := boardModel(t, st)
+	return m, m.all.sessions[0]
+}
+
+func TestReviewCardInNeedsYou(t *testing.T) {
+	m, s := reviewModel(t, waitingReview("ux-pass"), nil)
+	if h := m.sideStateOf(s); h != sideNeed {
+		t.Fatalf("a waiting review is %v, want NEEDS YOU", h.head())
+	}
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 3 || !strings.Contains(got[0], "ux-pass") ||
+		!strings.Contains(got[1], "review waits · 3 commits · 4 files +212 −38") ||
+		!strings.Contains(got[2], "why  ci .github/workflows/test.yml") {
+		t.Fatalf("the card reads %q", got)
+	}
+	if n := m.needCount(); n != 1 {
+		t.Errorf("needCount = %d, want 1", n)
+	}
+	if other, _ := reviewModel(t, waitingReview("someone-else"), nil); other.needCount() != 0 {
+		t.Errorf("another match's review counts for ux-pass")
+	}
+}
+
+func TestPushedWithoutReviewCard(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.State = "pushed-unreviewed"
+	m, s := reviewModel(t, sum, nil)
+	if h := m.sideStateOf(s); h != sideNeed {
+		t.Fatalf("a push without review is %v, want NEEDS YOU", h.head())
+	}
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · D review it now · head 3f9a2c1") {
+		t.Fatalf("the card reads %q", got)
+	}
+	// A narrow list drops the head, never the way out.
+	got = plainLines(m.sideRow(s, 40, false, sideLink{}))
+	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · D review") || strings.Contains(got[1], "…") {
+		t.Fatalf("at 40 columns the card reads %q", got)
+	}
+}
+
+// TestCannotReadCard: a review the scan cannot read is never silent.
+func TestCannotReadCard(t *testing.T) {
+	sum := review.Summary{Session: "ux-pass", State: "cannot-read", Note: "git log: bad object"}
+	m, s := reviewModel(t, sum, nil)
+	if h := m.sideStateOf(s); h != sideNeed {
+		t.Fatalf("a review that cannot be read is %v, want NEEDS YOU", h.head())
+	}
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "the review cannot read · git log: bad object") {
+		t.Fatalf("the card reads %q", got)
+	}
+}
+
+// TestReviewIsNotHeld: HELD is a park; a review that waits is never in it,
+// whoever holds the match.
+func TestReviewIsNotHeld(t *testing.T) {
+	for _, by := range []string{holdByYou, "stoker"} {
+		m, s := reviewModel(t, waitingReview("ux-pass"), func(st *proto.State, s sample.Session) {
+			st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: by, Why: "not the priority"})
+		})
+		if h := m.sideStateOf(s); h != sideNeed {
+			t.Errorf("held by %s: a waiting review is %v, want NEEDS YOU", by, h.head())
+		}
+		for _, l := range plainLines(m.sideRow(s, 80, true, sideLink{})) {
+			if strings.Contains(strings.ToLower(l), "held") {
+				t.Errorf("held by %s: a row says %q", by, l)
+			}
+		}
+	}
+}
+
+func TestDeskReadsReviews(t *testing.T) {
+	f := newFake()
+	if msg := helloOn(f, "v1")(); msg != nil {
+		t.Fatalf("hello: %v", msg)
+	}
+	if len(f.sent) != 1 || f.sent[0].Kind != proto.KindHello {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	var h proto.Hello
+	if err := json.Unmarshal(f.sent[0].Body, &h); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(h.Reads, []string{"review"}) {
+		t.Errorf("the desk's hello reads %q, want [review]", h.Reads)
+	}
+}
+
+// TestReviewCardShowsEscapesAsText: a path, a label, a note or a head from
+// git or the store draws its control characters as text, never as codes
+// the owner's terminal runs.
+func TestReviewCardShowsEscapesAsText(t *testing.T) {
+	waits := waitingReview("ux-pass")
+	waits.Why = []review.Reason{{Label: "ci\x1b[2J", Path: ".github/workflows/\x1b]52;c;aGk=\x07x.yml"}}
+	pushed := waitingReview("ux-pass")
+	pushed.State, pushed.Head = "pushed-unreviewed", "\x1b[31mab"
+	broken := review.Summary{Session: "ux-pass", State: "cannot-read", Note: "bad \x1b[2Jobject"}
+	for _, sum := range []review.Summary{waits, pushed, broken} {
+		m, s := reviewModel(t, sum, nil)
+		for _, l := range m.sideRow(s, 160, false, sideLink{}) {
+			if strings.Contains(l, "\x1b]52") || strings.Contains(l, "\x1b[2J") || strings.Contains(l, "\x1b[31mab") || strings.ContainsRune(l, '\x07') {
+				t.Errorf("%s: the card draws a raw escape: %q", sum.State, l)
+			}
+		}
+	}
+}
+
+// TestHoldEnvUnarmedIsShown: a match whose hold could not arm says so on
+// its row, chosen or not, with the reason drawn as text.
+func TestHoldEnvUnarmedIsShown(t *testing.T) {
+	m, s := reviewModel(t, review.Summary{}, func(st *proto.State, s sample.Session) {
+		st.Unheld = map[string]string{s.Name: "hooks not written: \x1b[2Jread-only"}
+	})
+	for _, chosen := range []bool{false, true} {
+		got := plainLines(m.sideRow(s, 120, chosen, sideLink{}))
+		if len(got) < 2 || !strings.Contains(got[1], "push not held · hooks not written: ") {
+			t.Fatalf("chosen %v: the row reads %q", chosen, got)
+		}
+		if strings.Contains(strings.Join(m.sideRow(s, 120, chosen, sideLink{}), ""), "\x1b[2J") {
+			t.Fatalf("chosen %v: the reason draws a raw escape", chosen)
+		}
+	}
+}
