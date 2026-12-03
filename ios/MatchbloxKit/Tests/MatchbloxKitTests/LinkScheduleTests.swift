@@ -61,6 +61,22 @@ final class LinkScheduleTests: XCTestCase {
         XCTAssertEqual(waits(sessionShown: false, count: 5), [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(10)])
     }
 
+    /// A session that opens during a long wait cuts it to 2 s: Opening… never sits 10 s.
+    func testASessionShownCutsALongWaitTo2s() {
+        var link = LinkSchedule()
+        _ = link.on(.foreground, at: t)
+        var now = t
+        for _ in 0..<5 {
+            _ = link.on(.dialFailed(.unreachable), at: now)
+            while link.tick(at: now) != [.dial] { now += .milliseconds(100) }
+        }
+        _ = link.on(.dialFailed(.unreachable), at: now)
+        XCTAssertEqual(link.tick(at: now + .seconds(3)), [], "the wait is past 2 s before a session shows")
+        _ = link.on(.sessionShown(true), at: now + .seconds(3))
+        XCTAssertEqual(link.tick(at: now + .milliseconds(4900)), [])
+        XCTAssertEqual(link.tick(at: now + .seconds(5)), [.dial], "the session's wait ends 2 s after it shows")
+    }
+
     func testPathBackDialsAtOnce() {
         var link = LinkSchedule()
         _ = link.on(.foreground, at: t)

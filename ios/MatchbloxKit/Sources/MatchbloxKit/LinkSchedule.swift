@@ -91,6 +91,9 @@ public struct LinkSchedule: Equatable, Sendable {
             return [.dial]
         case .sessionShown(let shown):
             sessionShown = shown
+            if shown, case .waiting(let until) = state, until > now + Self.sessionWait {
+                state = .waiting(until: now + Self.sessionWait)
+            }
             return []
         case .tryAgain:
             switch state {
