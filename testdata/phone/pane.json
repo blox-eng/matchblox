@@ -30,6 +30,10 @@
         "keypad": true,
         "scroll_upper": 3,
         "scroll_lower": 9,
+        "mouse_standard": false,
+        "mouse_button": false,
+        "mouse_any": true,
+        "mouse_sgr": true,
         "text": "\u001b[1mready\u001b[0m\r\n\u003e "
       }
     }
@@ -78,6 +82,10 @@
         "keypad": true,
         "scroll_upper": 3,
         "scroll_lower": 9,
+        "mouse_standard": false,
+        "mouse_button": false,
+        "mouse_any": true,
+        "mouse_sgr": true,
         "text": "\u001b[1mready\u001b[0m\r\n\u003e "
       }
     }

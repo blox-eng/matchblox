@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A pane's snapshot names its mouse modes.** A full-screen agent such
+  as Claude Code reads the mouse and keeps no scrollback, and the snapshot
+  a phone gets did not say so. It now names the mouse modes the agent
+  turned on, so Pocket can scroll it with wheel events.
+
 ## [0.74.3] - 2026-12-03
 
 ### Fixed
