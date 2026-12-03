@@ -1,7 +1,7 @@
 Spec: docs/superpowers/specs/2026-12-03-pocket-one-list-design.md
 Spec approved: 2026-12-03
 Test command: go vet ./... && go test -race -timeout 18m ./... && swift test --package-path ios/MatchbloxKit (UI tests: `make -C ios uitest` on macOS CI, workflow `ios-demo`)
-Plan approved: no
+Plan approved: 2026-12-03 by the owner
 Next: builder:build
 
 # Plan: Pocket shows every machine in the desk's own list
@@ -247,7 +247,7 @@ Architecture
 
 - The relay link uses the desk's own key with console trust on the remote, as today's console link does. The desk's checks are the gate for the phone. Cost if wrong: a desk compromise reaches build-box, which is already true today.
 
-- The spec's done-when line "no second SSH link (`ss` shows one)" is read as "one `matchblox serve --stdio` from desk on build-box". Jumps into a pane and login checks stay on interactive ssh, because they are terminals for the owner, not data links. Cost if wrong: moving jumps onto the service is a second, larger change.
+- Confirmed by the owner, 2026-12-03 (approval of this plan): the spec's done-when line "no second SSH link (`ss` shows one)" is read as "one `matchblox serve --stdio` from desk on build-box". Jumps into a pane and login checks stay on interactive ssh, because they are terminals for the owner, not data links. Cost if wrong: moving jumps onto the service is a second, larger change.
 - The iPhone 13 scroll check (spec done-when) runs by hand on a device; CI has no device.
 - The build branch is based on #591's branch, so #591 merges first or together with this work.
 
