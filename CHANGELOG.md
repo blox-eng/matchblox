@@ -8,6 +8,10 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **A pane's snapshot names its mouse modes.** A full-screen agent such
+  as Claude Code reads the mouse and keeps no scrollback, and the snapshot
+  a phone gets did not say so. It now names the mouse modes the agent
+  turned on, so Pocket can scroll it with wheel events.
 - **`matchblox` in tmux opens the desk.** Typed in a tmux session of your
   own, the console ran there with a drawn chat and a second input line
   under the agent's own. Now it moves that terminal to its home session,
