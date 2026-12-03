@@ -3,9 +3,9 @@ import XCTest
 
 final class PaneKeyTests: XCTestCase {
     /// `◂ matchblox` on a session leaves it: it typed "matchblox" into the agent's input.
-    func testTheHomeKeyGoesBack() {
+    func testTheHomeKeyGoesBack() throws {
         XCTAssertEqual(PaneKey(HomeKey.bytes), .back)
-        XCTAssertEqual(PaneKey(KeyBar.bytes(for: "◂")), .back)
+        XCTAssertEqual(PaneKey(try XCTUnwrap(KeyBar.bytes(for: "◂"))), .back)
     }
 
     /// A console's act (`m`, `c`, `z`…) and the board's answer never reach a pane.
