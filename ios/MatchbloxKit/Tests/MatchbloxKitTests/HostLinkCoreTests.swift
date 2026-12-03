@@ -106,8 +106,8 @@ final class HostLinkCoreTests: XCTestCase {
         return #"{"kind":"\#(kind)"\#(head),"body":\#(json)}"#
     }
 
-    private func until(_ what: String, _ check: () async -> Bool) async {
-        for _ in 0..<500 {
+    private func until(_ what: String, tries: Int = 500, _ check: () async -> Bool) async {
+        for _ in 0..<tries {
             if await check() { return }
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -260,6 +260,22 @@ final class HostLinkCoreTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         let dials = await link.dials
         XCTAssertEqual(dials, 2)
+    }
+
+    /// While a session shows, a dropped link redials within 2 s each time, not after the
+    /// feed's longer waits.
+    func testRetryWhileASessionShowsWaitsAtMost2s() async throws {
+        let link = FakeLink(failures: Array(repeating: .unreachable, count: 5))
+        let clock = LinkClock()
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(20), now: { clock.now })
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        for dials in 1...5 {
+            let dimmed = await pane.next()
+            XCTAssertEqual(dimmed, .dimmed, "dial \(dials) failed")
+            clock.advance(.seconds(2))
+            await until("dial \(dials + 1) within 2 s", tries: 50) { await link.dials == dials + 1 }
+        }
+        withExtendedLifetime(core) {}
     }
 
     func testADropReachesBothAndResumes() async throws {

@@ -57,7 +57,10 @@ public actor HostLinkCore {
     /// This connection's hello and latest state, for a feed that subscribes while it is live.
     private var hello: PhoneStream.Event?
     private var state: PhoneStream.Event?
-    private var panes: [Int: Pane] = [:]
+    /// While any session shows, a failed dial waits at most `LinkSchedule`'s 2 s.
+    private var panes: [Int: Pane] = [:] {
+        didSet { _ = schedule.on(.sessionShown(!panes.isEmpty), at: now()) }
+    }
     private var nextPane = 0
     /// Answers that came before their open's request id was known.
     private var early: [String: PaneOpened] = [:]
