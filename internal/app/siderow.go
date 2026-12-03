@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
@@ -51,6 +52,11 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	case says == "":
 		says = word
 	}
+	var why, tight, full string
+	if r, ok := m.reviewOf(s); ok && !m.asksNow(s) && !m.goWaitsOn(s) {
+		says, why = m.reviewLines(r)
+		full, tight = says, m.reviewTight(r)
+	}
 	pending, isPending := m.pendingOf(s)
 	switch {
 	case !isPending:
@@ -63,6 +69,9 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	}
 	if h != sideNeed && h != sideDone && !chosen && !isPending {
 		says = ""
+	}
+	if why := m.unheldOf(s); why != "" && (says == "" || chosen && h != sideNeed) {
+		says = "push not held · " + reviewVisible(why)
 	}
 	two := says != "" || s.Record != ""
 
@@ -106,9 +115,53 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	}
 	pad := "   " + cont + "  "
 	room = max(w-lipgloss.Width(pad), 0)
+	if says == full && tight != "" && lipgloss.Width(says) > room {
+		says = tight
+	}
 	text := withRecord(questionFits(says, room), s.Record, room)
 	text = ansi.Truncate(text, room, "…")
-	return []string{line, fit(pad+m.st.faint.Render(text), w)}
+	lines := []string{line, fit(pad+m.st.faint.Render(text), w)}
+	if why != "" {
+		lines = append(lines, fit(pad+m.st.faint.Render(ansi.Truncate(why, room, "…")), w))
+	}
+	return lines
+}
+
+// reviewLines are the review card's two lines: what the review says, and
+// why the push waits ("" when the gate gave no reason).
+func (m Model) reviewLines(r review.Summary) (says, why string) {
+	switch r.State {
+	case "pushed-unreviewed":
+		says = "pushed without review · " + m.keys.desk.Diff.Help().Key + " review it now · head " + reviewVisible(shortHead(r.Head))
+	case "cannot-read":
+		return "the review cannot read · " + reviewVisible(r.Note), ""
+	default:
+		says = "review waits · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
+			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed)
+	}
+	if len(r.Why) == 0 {
+		return says, ""
+	}
+	reasons := make([]string, len(r.Why))
+	for i, w := range r.Why {
+		reasons[i] = strings.TrimSpace(reviewVisible(strings.ToLower(w.Label) + " " + w.Path))
+	}
+	return says, "why  " + strings.Join(reasons, " · ")
+}
+
+// reviewTight is the review card's line for a narrow list, "" when the
+// full line is the only one: a push without review keeps its key and
+// drops the head.
+func (m Model) reviewTight(r review.Summary) string {
+	if r.State != "pushed-unreviewed" {
+		return ""
+	}
+	return "pushed without review · " + m.keys.desk.Diff.Help().Key + " review"
+}
+
+// shortHead is a commit as the review names it: its first seven digits.
+func shortHead(sha string) string {
+	return sha[:min(len(sha), 7)]
 }
 
 // questionWords lead a question's line; minQuestion is the room a question

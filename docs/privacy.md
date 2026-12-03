@@ -88,6 +88,6 @@ here with a new "last updated" date.
 
 ## Contact
 
-Questions about privacy: **martin@yankovs.com**. Security reports: use GitHub
+Questions about privacy: **privacy@matchblox.com**. Security reports: use GitHub
 private vulnerability reporting at
 https://github.com/blox-eng/matchblox/security/advisories/new (see SECURITY.md).

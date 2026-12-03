@@ -5,11 +5,14 @@ package config
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -43,6 +46,7 @@ type Config struct {
 	Push          Push     `toml:"push"`
 	Chains        Chains   `toml:"chains"`
 	Update        Update   `toml:"update"`
+	Review        Review   `toml:"review"`
 }
 
 const (
@@ -62,6 +66,84 @@ func (u Update) ModeOr() string {
 		return UpdateOffer
 	}
 	return u.Mode
+}
+
+// Review says when a match's push waits for the owner to read it.
+type Review struct {
+	Gate  string                `toml:"gate"`  // "off", "sensitive" (default), "careful" or "every"
+	Repos map[string]RepoReview `toml:"repos"` // by "owner/name"
+	// Surfaces are path globs by label. A label named here replaces that
+	// label's default globs; the other labels keep theirs.
+	Surfaces map[string][]string `toml:"surfaces"`
+	// Learn is whether a sent review's comments go to the agent CLI to
+	// propose rules: "auto" (default) or "off".
+	Learn string `toml:"learn"`
+}
+
+const (
+	LearnAuto = "auto"
+	LearnOff  = "off"
+)
+
+// LearnOr is the learn mode, "auto" when the file names none.
+func (r Review) LearnOr() string {
+	if r.Learn == "" {
+		return LearnAuto
+	}
+	return r.Learn
+}
+
+// RepoReview is one repository's own stop.
+type RepoReview struct {
+	Gate string `toml:"gate"`
+}
+
+// StopFor is the repository's own gate, else the one gate. A key names
+// the repository in any case, as GitHub does; one in the same case wins.
+func (r Review) StopFor(repo string) string {
+	if g := r.Repos[repo].Gate; g != "" {
+		return g
+	}
+	keys := slices.Sorted(maps.Keys(r.Repos))
+	for _, k := range keys {
+		if g := r.Repos[k].Gate; g != "" && strings.EqualFold(k, repo) {
+			return g
+		}
+	}
+	return r.Gate
+}
+
+// SurfacesOrDefault is the default surfaces with the file's labels laid over.
+func (r Review) SurfacesOrDefault() map[string][]string {
+	s := make(map[string][]string, len(defaultSurfaces)+len(r.Surfaces))
+	for label, globs := range defaultSurfaces {
+		s[label] = slices.Clone(globs)
+	}
+	for label, globs := range r.Surfaces {
+		s[label] = slices.Clone(globs)
+	}
+	return s
+}
+
+var defaultSurfaces = map[string][]string{
+	"auth":          {"**/auth/**", "**/login/**", "**/session*", "**/session*/**"},
+	"money":         {"**/billing/**", "**/payment*/**"},
+	"uploads":       {"**/upload*/**"},
+	"webhooks":      {"**/webhook*/**"},
+	"secrets":       {"**/.env*", "**/*secret*", "**/*secret*/**", "**/*.pem", "**/*.key"},
+	"ci":            {".github/workflows/**", ".gitlab-ci.yml", ".circleci/**"},
+	"agent-tools":   {"**/.claude/**", "AGENTS.md", "CLAUDE.md", "**/hooks/**"},
+	"personal-data": {"**/users/**", "**/people/**"},
+	"migrations":    {"**/migrations/**", "**/*.sql"},
+	"lockfiles":     {"go.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.lock"},
+}
+
+func validStop(gate string) error {
+	switch gate {
+	case "off", "sensitive", "careful", "every":
+		return nil
+	}
+	return errors.New(`is "` + gate + `": use off, sensitive, careful or every`)
 }
 
 // Chains are the matches on one host, in any repo, that hear from each other.
@@ -212,6 +294,7 @@ func Default() Config {
 		Limits: Limits{QuietHours: "23:00-08:00", QuietDays: []string{"Sat", "Sun"}, Quiet: defaultQuiet},
 		Push:   Push{Relay: "https://matchblox.sh"},
 		Chains: Chains{Notice: true, Send: "chain"},
+		Review: Review{Gate: "sensitive"},
 	}
 }
 
@@ -249,6 +332,17 @@ func Load(path string) (Config, error) {
 	}
 	if m := c.Update.ModeOr(); m != UpdateOffer && m != UpdateAuto && m != UpdateOff {
 		return c, errors.New(`update.mode: "` + m + `" is not "offer", "auto" or "off"`)
+	}
+	if m := c.Review.LearnOr(); m != LearnAuto && m != LearnOff {
+		return c, errors.New(`review.learn: "` + m + `" is not "auto" or "off"`)
+	}
+	if err := validStop(c.Review.Gate); err != nil {
+		return c, errors.New("review.gate " + err.Error())
+	}
+	for repo, r := range c.Review.Repos {
+		if err := validStop(r.Gate); r.Gate != "" && err != nil {
+			return c, errors.New(`review.repos."` + repo + `".gate ` + err.Error())
+		}
 	}
 	for i := range c.Groups {
 		re, err := regexp.Compile(c.Groups[i].Container)

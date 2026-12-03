@@ -1,8 +1,9 @@
 // Package push holds what the host sends the phone through the relay: the
 // content state of the Live Activity, the buzz, and the phone's registration.
-// A payload holds only numbers, states, times and percents; no session name,
-// account name, provider, path or text. The testdata/push fixtures are read by
-// the Swift tests too.
+// A payload holds only numbers, states, times, percents and phone ids. It
+// names a session by its number (a label) and its phone id (a hash), never by
+// name; no account name, provider, path or text. The testdata/push fixtures
+// are read by the Swift tests too.
 package push
 
 import (
@@ -34,14 +35,17 @@ type ContentState struct {
 // MaxNeeds is how many sessions that need the person the lock screen names.
 const MaxNeeds = 3
 
-// Need is a session that waits for the person, by number. Kind is command
-// (a permission), question or done (its turn finished).
+// Need is a session that waits for the person, by number and phone id. Kind
+// is command (a permission), question, done (its turn finished) or review
+// (its push waits for the owner's review, went out unreviewed or cannot be
+// read).
 type Need struct {
 	N    int    `json:"n"`
 	Kind string `json:"kind"`
+	ID   string `json:"id,omitempty"`
 }
 
-// Top is the session the island leads with, by number.
+// Top is the session the island leads with, by number and phone id.
 // TopChain is a chain on the island: its number (Numbers.Chain), what it
 // needs (asks, waits, burns or quiet), its stoker's plan steps done of
 // all, and the chain stokers that run on the host.
@@ -58,6 +62,7 @@ type Top struct {
 	State string    `json:"state"` // burns, waits, done, out or idle
 	Pct   int       `json:"pct"`   // 0..100, in steps of 5
 	Out   time.Time `json:"out,omitzero"`
+	ID    string    `json:"id,omitempty"`
 }
 
 // AccountUse is one account's windows, by number.
@@ -84,6 +89,7 @@ type WindowUse struct {
 type Buzz struct {
 	Host   string `json:"host"`
 	N      int    `json:"n"`
+	ID     string `json:"id,omitempty"`
 	Sealed []byte `json:"sealed"`
 }
 
@@ -99,6 +105,9 @@ type RegisterRequest struct {
 	Buzz        bool              `json:"buzz"`
 	Answers     bool              `json:"answers,omitempty"`
 	Island      *IslandReg        `json:"island,omitempty"`
+	// Reads, as a hello's: "review" for an app that shows a review's buzz.
+	// An older app gets none.
+	Reads []string `json:"reads,omitempty"`
 }
 
 // IslandReg is what the host needs to start and update the Live Activity.

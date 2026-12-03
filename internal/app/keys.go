@@ -40,6 +40,8 @@ type keymaps struct {
 	board    boardKeys
 	side     sideKeys
 	desk     deskKeys
+	review   reviewKeys
+	rule     ruleKeys
 }
 
 type shellKeymaps struct {
@@ -62,6 +64,7 @@ var shadowsMain = map[string]map[string]bool{
 	"ask":      {"esc": true, "enter": true, "c": true},
 	"board":    {"c": true, "s": true, "a": true, "n": true},
 	"side":     {"enter": true, "esc": true, "up": true, "down": true},
+	"review":   {"n": true, "s": true, "y": true, "f": true},
 }
 
 func defaultKeys() keymaps {
@@ -186,6 +189,14 @@ func defaultKeys() keymaps {
 			Jump:     bind(ks("alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9"), "⌥1-9", "jump"),
 			Flip:     bind(ks("ctrl+q"), "ctrl+q", "agent"),
 		},
+		review: reviewKeys{
+			NextHunk: bind(ks("n"), "n", "next hunk"),
+			PrevHunk: bind(ks("p"), "p", "previous hunk"),
+			Viewed:   bind(ks("v"), "v", "viewed"),
+			Side:     bind(ks("s"), "s", "side by side"),
+			OK:       bind(ks("y"), "y", "ok to push"),
+			Files:    bind(ks("f"), "f", "file list"),
+		},
 		// desk names the keys the sheet lists that no other layer owns.
 		// bindings() is the four the belt and the docs name. The shell's
 		// ctrl+d and the review's page keys stay off it.
@@ -197,6 +208,11 @@ func defaultKeys() keymaps {
 			ShellEnd: bind(ks("ctrl+d"), "ctrl+d", "end"),
 			PageUp:   bind(ks("pgup"), "pgup", "page up"),
 			PageDown: bind(ks("pgdown"), "pgdown", "page down"),
+		},
+		rule: ruleKeys{
+			Place: bind(ks("1", "2", "3"), "1 2 3", "place"),
+			Yes:   bind(ks("y"), "y", "start it"),
+			No:    bind(ks("n"), "n", "drop it"),
 		},
 	}
 }
@@ -329,6 +345,17 @@ func (k boardKeys) bindings() []bkey.Binding {
 // screen; HideList hides or shows the list, from either place. Jump
 // chooses the session with that number on the chosen session's host.
 type sideKeys struct{ Enter, Erase, Leave, Up, Down, Unhide, List, HideList, Jump, Flip bkey.Binding }
+
+// reviewKeys are the review pane's own: n and p go from hunk to hunk, v
+// marks the file viewed, s draws old and new side by side, y says the head
+// is ok to push, and f goes back to a large diff's file list.
+type reviewKeys struct{ NextHunk, PrevHunk, Viewed, Side, OK, Files bkey.Binding }
+
+func (k reviewKeys) bindings() []bkey.Binding {
+	return []bkey.Binding{k.NextHunk, k.PrevHunk, k.Viewed, k.Side, k.OK, k.Files}
+}
+
+type ruleKeys struct{ Place, Yes, No bkey.Binding }
 
 // deskKeys are the desk keys no other layer owns: ? opens the keys sheet,
 // , opens Machine, t asks for the shell, D is the diff, and ctrl+d

@@ -20,12 +20,17 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/askpass"
+	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/hosts"
 	"github.com/blox-eng/matchblox/internal/login"
+	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/pair"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/setup"
+	"github.com/blox-eng/matchblox/internal/tmuxtest"
 	"github.com/blox-eng/matchblox/internal/transport"
 )
 
@@ -516,4 +521,251 @@ func TestInstallOnRealSSHD(t *testing.T) {
 	}
 	run(alone(key))
 	run(alone(filepath.Join(h.dir, "builder")))
+}
+
+// paneHost is a real sshd whose far `serve --stdio` reaches a service in
+// this test process, which lists one claude session in a pane of the
+// test's own tmux server. HOME, every XDG dir and TMUX_TMPDIR point into
+// the test's directories, so neither the service nor tmux reaches a real one.
+type paneHost struct {
+	realHost
+	exe, tmuxServer, pane, id string
+}
+
+func startPaneHost(t *testing.T) paneHost {
+	t.Helper()
+	h := startSSHD(t)
+	for k, v := range map[string]string{"HOME": h.laptop, "XDG_DATA_HOME": filepath.Join(h.laptop, "data"),
+		"XDG_CACHE_HOME": filepath.Join(h.laptop, "cache"), "TMUX_TMPDIR": filepath.Join(h.dir, "ltmux")} {
+		if err := os.MkdirAll(v, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(k, v)
+	}
+	// ssh from here runs as sshd runs the gate: outside tmux.
+	for _, k := range []string{"TMUX", "TMUX_PANE"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+	server := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", server, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		if err != nil {
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tmux("new-session", "-d", "-s", "api", "-x", "80", "-y", "24", `printf 'MARKER-api\n'; PS1='$ ' exec sh`)
+	pane := tmux("display-message", "-p", "-t", "api", "#{pane_id}")
+	var pid int
+	if _, err := fmt.Sscan(tmux("display-message", "-p", "-t", "api", "#{pane_pid}"), &pid); err != nil {
+		t.Fatal(err)
+	}
+	x := sample.Session{Agent: "claude", Name: "api", Pane: mux.OnServer(pane, server), PID: pid, Target: "api:0.0"}
+
+	s := service.New(config.Default(), nil, nil)
+	s.SampleWith(func() sample.Snapshot { return sample.Snapshot{At: time.Now(), Sessions: []sample.Session{x}} })
+	sock := filepath.Join(h.dir, "run", "matchblox", "matchblox.sock")
+	l, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go s.Serve(ctx, l) //nolint:errcheck // ends with the test
+	t.Cleanup(func() {
+		cancel()
+		l.Close()
+		// startSSHD's cleanup stops the socket's owner: here, this process.
+		os.Remove(sock + ".lock")
+	})
+	for deadline := time.Now().Add(5 * time.Second); len(s.State().Sessions) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the service never sampled the pane")
+		}
+	}
+	return paneHost{realHost: h, exe: filepath.Join(h.far, ".local", "bin", "matchblox"), tmuxServer: server, pane: pane, id: sample.PhoneID(x)}
+}
+
+func (h paneHost) tmux(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("tmux", append([]string{"-L", h.tmuxServer, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+	if err != nil {
+		t.Fatalf("tmux %q: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (h paneHost) controlClients(t *testing.T) int {
+	return strings.Count(h.tmux(t, "list-clients", "-F", "#{client_control_mode}"), "1")
+}
+
+// key makes a key pair and puts its line, with options, in the far
+// authorized_keys; it gives the private key's path.
+func (h paneHost) key(t *testing.T, name, typ, options string) string {
+	t.Helper()
+	priv := filepath.Join(h.dir, "key-"+name)
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", typ, "-N", "", "-C", name, "-f", priv).CombinedOutput(); err != nil { //nolint:gosec // test
+		t.Fatalf("ssh-keygen %s: %v %s", name, err, out)
+	}
+	pub, err := os.ReadFile(priv + ".pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(h.far, ".ssh", "authorized_keys"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintf(f, "%s %s", options, pub); err != nil {
+		t.Fatal(err)
+	}
+	return priv
+}
+
+// serveOver dials `matchblox serve --stdio` with key, as Pocket does, and
+// gives the stream and every envelope read from it.
+func (h paneHost) serveOver(t *testing.T, key string) (transport.Conn, <-chan proto.Envelope) {
+	t.Helper()
+	c := exec.Command("ssh", "-T", "-i", key, "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes", //nolint:gosec // test
+		"-o", "ControlMaster=no", "-o", "ControlPath=none", "--", "ws-1", remote.ServeCommand)
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := c.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	conn := transport.Stdio(out, in)
+	envs := make(chan proto.Envelope, 256)
+	go func() {
+		defer close(envs)
+		for {
+			env, err := conn.Recv()
+			if err != nil {
+				return
+			}
+			envs <- env
+		}
+	}()
+	t.Cleanup(func() {
+		conn.Close()
+		if err := c.Wait(); err != nil && t.Failed() {
+			t.Logf("ssh: %v\n%s", err, stderr.String())
+		}
+	})
+	return conn, envs
+}
+
+// envelopeOf skips every envelope until one of kind with envelope id envID.
+func envelopeOf(t *testing.T, envs <-chan proto.Envelope, kind proto.Kind, envID string) proto.Envelope {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case env, ok := <-envs:
+			if !ok {
+				t.Fatalf("the stream ended before %s %q", kind, envID)
+			}
+			if env.Kind == kind && env.ID == envID {
+				return env
+			}
+		case <-deadline:
+			t.Fatalf("no %s %q within 5 s", kind, envID)
+		}
+	}
+}
+
+// phoneOpen says a phone's hello, checks the service's, and opens id as
+// envelope o1; it gives the reply and how long it took.
+func phoneOpen(t *testing.T, conn transport.Conn, envs <-chan proto.Envelope, id string) (proto.PaneOpened, int, time.Duration) {
+	t.Helper()
+	if err := conn.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientPhone, Device: "ffffffffffff"}); err != nil {
+		t.Fatal(err)
+	}
+	var h proto.Hello
+	if err := json.Unmarshal(envelopeOf(t, envs, proto.KindHello, "").Body, &h); err != nil || !h.Panes {
+		t.Fatalf("the service's hello %+v, %v: want panes", h, err)
+	}
+	at := time.Now()
+	if err := conn.Send(proto.KindOpen, "o1", proto.PaneOpen{ID: id, Cols: 60, Rows: 20}); err != nil {
+		t.Fatal(err)
+	}
+	env := envelopeOf(t, envs, proto.KindOpened, "o1")
+	took := time.Since(at)
+	var got proto.PaneOpened
+	if err := json.Unmarshal(env.Body, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got, len(env.Body), took
+}
+
+// TestALaptopKeyCannotOpenAPane: a laptop's key line streams the service
+// but names no device, so an open claiming a phone is refused and starts
+// no control client.
+func TestALaptopKeyCannotOpenAPane(t *testing.T) {
+	h := startPaneHost(t)
+	laptop := h.key(t, "laptop", "ed25519", `restrict,command="'`+h.exe+`' gate"`)
+	conn, envs := h.serveOver(t, laptop)
+	got, _, _ := phoneOpen(t, conn, envs, h.id)
+	if got.Code != proto.CodeRefused || got.Snapshot != nil || got.Stream != "" {
+		t.Fatalf("a laptop key's open: %+v", got)
+	}
+	if n := h.controlClients(t); n != 0 {
+		t.Fatalf("%d control clients on the pane's server", n)
+	}
+}
+
+// TestAPhoneKeyOpensAPaneOnARealSSHD: a phone's key line opens the listed
+// pane through sshd and the gate; the reply to the open is the snapshot,
+// and keys typed on the stream reach the pane.
+func TestAPhoneKeyOpensAPaneOnARealSSHD(t *testing.T) {
+	h := startPaneHost(t)
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s within 5 s", what)
+			}
+		}
+	}
+	until("marker on the pane", func() bool { return strings.Contains(h.tmux(t, "capture-pane", "-p", "-t", h.pane), "MARKER-api") })
+	phone := h.key(t, "phone", "ecdsa", `restrict,pty,command="'`+h.exe+`' gate phone 0123456789ab"`)
+	conn, envs := h.serveOver(t, phone)
+
+	got, size, took := phoneOpen(t, conn, envs, h.id)
+	if got.Code != "" || got.Err != "" || got.Snapshot == nil || got.Stream == "" {
+		t.Fatalf("opened %+v", got)
+	}
+	t.Logf("open to opened: %d ms, %d bytes", took.Milliseconds(), size)
+	if !strings.Contains(got.Snapshot.Text, "MARKER-api") {
+		t.Errorf("the snapshot lacks the pane's marker: %q", got.Snapshot.Text)
+	}
+	if took > time.Second || size > 64<<10 {
+		t.Errorf("open to opened took %v and %d bytes; want at most 1 s and 64 KiB for an 80x24 pane", took, size)
+	}
+
+	if err := conn.Send(proto.KindInput, "i1", proto.PaneInput{Stream: got.Stream, Data: []byte("echo hi\r")}); err != nil {
+		t.Fatal(err)
+	}
+	until("hi in the pane", func() bool {
+		for _, line := range strings.Split(h.tmux(t, "capture-pane", "-p", "-t", h.pane), "\n") {
+			if strings.TrimSpace(line) == "hi" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// The stream gives the pane back, so no control client outlives the test.
+	if err := conn.Send(proto.KindClose, "c1", proto.PaneClose{Stream: got.Stream}); err != nil {
+		t.Fatal(err)
+	}
+	until("control client gone", func() bool { return h.controlClients(t) == 0 })
 }

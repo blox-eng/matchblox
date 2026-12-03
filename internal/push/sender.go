@@ -81,17 +81,18 @@ type Sender struct {
 	starts error // why starts.v2.json did not read or write, or nil
 
 	// Only the worker touches what follows.
-	buzzSet map[string]bool // the waits and finishes the last buzz saw, by session and kind
-	buzzAt  time.Time
-	last    *ContentState // the last state sent to the island
-	pctAt   time.Time
-	usageAt time.Time
-	started map[string]time.Time // push-to-start token -> last good start, kept in starts.v2.json
-	tried   map[string]time.Time // push-to-start token -> last failed start
-	dead    map[string]bool      // push-to-start tokens the relay answered 410
-	follows map[string]string    // device -> its push-to-start token at the last doc, "" for none
-	failed  *ContentState        // the state whose channel update failed last, until one goes
-	failAt  time.Time
+	buzzSet     map[string]bool // the waits and finishes the last buzz saw, by session and kind
+	buzzAt      time.Time
+	reviewHeads map[string]string // the head each session's review buzzed at, by session name
+	last        *ContentState     // the last state sent to the island
+	pctAt       time.Time
+	usageAt     time.Time
+	started     map[string]time.Time // push-to-start token -> last good start, kept in starts.v2.json
+	tried       map[string]time.Time // push-to-start token -> last failed start
+	dead        map[string]bool      // push-to-start tokens the relay answered 410
+	follows     map[string]string    // device -> its push-to-start token at the last doc, "" for none
+	failed      *ContentState        // the state whose channel update failed last, until one goes
+	failAt      time.Time
 }
 
 // NewSender starts the sender's one worker; Close stops it. dir is the state
@@ -231,6 +232,7 @@ func (s *Sender) handle(doc state.Doc) {
 	}
 	s.forgetEnded(regs, now)
 	s.buzz(doc, regs, now)
+	s.reviewBuzz(doc, regs, now)
 	s.island(doc, regs, now)
 	renew := false
 	for _, r := range regs {
@@ -276,10 +278,11 @@ func buzzFirst(a, b queue.Item) bool {
 
 // buzzBody is the APNs alert of a buzz. The alert names nothing; the Notification
 // Service Extension (mutable-content) opens buzz.sealed with the notify key and
-// shows the line. buzz.host and buzz.n are in clear so a tap opens the session.
+// shows the line. buzz.host, buzz.n and buzz.id are in clear so a tap opens the
+// session even when the extension cannot open the sealed part.
 //
 //	{"aps":{"alert":{"body":"matchblox"},"sound":"pinch-ember.wav","mutable-content":1},
-//	 "buzz":{"host":"f10f7812","n":3,"sealed":"<base64 enc‖ciphertext>"}}
+//	 "buzz":{"host":"f10f7812","n":3,"id":"<phone id>","sealed":"<base64 enc‖ciphertext>"}}
 type buzzBody struct {
 	APS struct {
 		Alert struct {
@@ -342,16 +345,94 @@ func (s *Sender) buzz(doc state.Doc, regs []Registration, now time.Time) {
 				answer = &a
 			}
 		}
-		sealed, err := Seal(r.NotifyKey, sealedLine(line, answer))
-		if err != nil {
-			s.fail("notify key")
+		s.sendBuzz(r, num, sample.PhoneID(x), sealedLine(line, answer))
+	}
+}
+
+// sendBuzz seals plain to r's notify key and sends it as the buzz of
+// session num, whose phone id is id.
+func (s *Sender) sendBuzz(r Registration, num int, id string, plain []byte) {
+	sealed, err := Seal(r.NotifyKey, plain)
+	if err != nil {
+		s.fail("notify key")
+		return
+	}
+	var b buzzBody
+	b.APS.Alert.Body, b.APS.Sound, b.APS.Mutable = "matchblox", BuzzSound, 1
+	b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, ID: id, Sealed: sealed}
+	pl, _ := json.Marshal(b)
+	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
+}
+
+// ReviewBuzz is the sealed plaintext of a review's buzz: the session by
+// number, the change's counts and the gate's labels. No path, line, head
+// or repository: the change itself goes only over the phone's connection.
+type ReviewBuzz struct {
+	Kind    string   `json:"kind"` // "review"
+	N       int      `json:"n"`
+	Commits int      `json:"commits"`
+	Files   int      `json:"files"`
+	Added   int      `json:"added"`
+	Removed int      `json:"removed"`
+	Why     []string `json:"why,omitempty"`
+}
+
+// reviewBuzz buzzes for a new head whose push waits for a review, to each
+// phone that reads reviews, at most each buzzEvery with every other buzz:
+// heads held back go as the newest when the window opens. A session the
+// owner parked does not buzz, and a review that went out unreviewed or
+// cannot be read does not either: it waits in NEEDS YOU.
+func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
+	if s.reviewHeads == nil {
+		s.reviewHeads = map[string]string{}
+	}
+	ids := map[string]string{}
+	for _, x := range doc.Sessions {
+		if x.Name != "" && x.SessionID != "" {
+			ids[x.Name] = x.SessionID
+		}
+	}
+	for name := range s.reviewHeads {
+		if ids[name] == "" {
+			delete(s.reviewHeads, name)
+		}
+	}
+	parked := map[string]bool{}
+	for _, h := range doc.Holds {
+		parked[h.SessionID] = parked[h.SessionID] || h.By == holds.ByYou
+	}
+	var phones []Registration
+	for _, reg := range regs {
+		if reg.Buzz && reg.DeviceToken != "" && slices.Contains(reg.Reads, "review") {
+			phones = append(phones, reg)
+		}
+	}
+	for _, r := range doc.Reviews {
+		id := ids[r.Session]
+		if r.State != "waits" || r.Head == "" || id == "" || parked[id] || s.reviewHeads[r.Session] == r.Head {
 			continue
 		}
-		var b buzzBody
-		b.APS.Alert.Body, b.APS.Sound, b.APS.Mutable = "matchblox", BuzzSound, 1
-		b.Buzz = Buzz{Host: Host8(s.hostFP), N: num, Sealed: sealed}
-		pl, _ := json.Marshal(b)
-		_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl})
+		if len(phones) == 0 {
+			s.reviewHeads[r.Session] = r.Head // no phone reads it: nothing to send, now or later
+			continue
+		}
+		if !s.buzzAt.IsZero() && now.Sub(s.buzzAt) < buzzEvery {
+			return // the head the window opens on goes then
+		}
+		num := s.n.Session(id)
+		if num == 0 {
+			continue // no number kept for it yet: it goes with a later doc
+		}
+		s.reviewHeads[r.Session], s.buzzAt = r.Head, now
+		b := ReviewBuzz{Kind: "review", N: num, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
+		for _, w := range r.Why {
+			b.Why = append(b.Why, w.Label)
+		}
+		plain, _ := json.Marshal(b) // strings and numbers only: it cannot fail
+		pid := sample.PhoneID(sessionOf(doc, id))
+		for _, reg := range phones {
+			s.sendBuzz(reg, num, pid, plain)
+		}
 	}
 }
 
@@ -467,7 +548,10 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 		return
 	}
 	cs := Build(doc, s.hostFP, s.n, now)
-	if !numbered(cs) {
+	noReviews := doc
+	noReviews.Reviews = nil
+	older := Build(noReviews, s.hostFP, s.n, now) // for an app that reads no reviews
+	if !numbered(cs) || !numbered(older) {
 		return // a number that could not be written down: Status says so
 	}
 	prio, due := s.due(cs, now)
@@ -483,12 +567,16 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 	channels := map[string]bool{}
 	for _, r := range follow {
 		tok, ch := r.Island.StartToken, r.Island.Channel
+		st := older
+		if slices.Contains(r.Reads, "review") {
+			st = cs
+		}
 		if !s.needStart(tok, now) {
 			startedAll = false
 		} else {
-			b := liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "start", State: cs,
+			b := liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "start", State: st,
 				AttributesType: "IslandAttributes", Attributes: &islandAttributes{Host: cs.Host},
-				Channel: ch, Alert: &startAlert{Title: "matchblox", Body: "matchblox"}, StaleDate: staleDate(cs, now)}}
+				Channel: ch, Alert: &startAlert{Title: "matchblox", Body: "matchblox"}, StaleDate: staleDate(st, now)}}
 			pl, _ := json.Marshal(b)
 			err := s.send(r, Event{Target: tok, Kind: "start", PushType: "liveactivity", Priority: 10, Payload: pl})
 			var re *RelayError
@@ -510,7 +598,7 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 			continue
 		}
 		channels[ch] = true
-		pl, _ := json.Marshal(liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "update", State: cs, StaleDate: staleDate(cs, now)}})
+		pl, _ := json.Marshal(liveBody{APS: liveAPS{Timestamp: now.Unix(), Event: "update", State: st, StaleDate: staleDate(st, now)}})
 		// A refused update counts as gone, as before the retry: Status says it,
 		// and the next change tries the channel again.
 		if err := s.send(r, Event{Target: ch, Kind: "channel", PushType: "liveactivity", Priority: prio, Payload: pl}); err != nil && passing(err) {

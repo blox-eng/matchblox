@@ -467,3 +467,22 @@ func TestTheFootReopensThemAll(t *testing.T) {
 		t.Fatalf("one waiting match: pending %+v", p)
 	}
 }
+
+// TestTheFootSaysTheReviewStartsQuiet: the scan that starts watching
+// branches pushed before the review says so once, muted, at the list's
+// foot; it is no part the arrows or a tap choose.
+func TestTheFootSaysTheReviewStartsQuiet(t *testing.T) {
+	st := loginState(nil)
+	st.ReviewNote = "review watches 2 pushed branches from today"
+	m := boardModel(t, st)
+	line, spans := m.sideFoot(160)
+	if !strings.Contains(plainLines([]string{line})[0], st.ReviewNote) {
+		t.Fatalf("the foot reads %q, want %q", plainLines([]string{line})[0], st.ReviewNote)
+	}
+	if slices.Contains(footTexts(m), st.ReviewNote) || len(spans) != len(m.footParts()) {
+		t.Fatalf("the note is a foot part: %q", footTexts(m))
+	}
+	if line, _ := boardModel(t, loginState(nil)).sideFoot(160); strings.Contains(line, "review watches") {
+		t.Fatalf("the foot reads %q with no note", line)
+	}
+}

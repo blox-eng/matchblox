@@ -1,12 +1,14 @@
 package panes
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -506,18 +508,79 @@ func attach(t *testing.T, sock, target string) *os.File {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	go drain(ptmx)
+	d := &drawing{}
+	drawn.Store(ptmx, d)
+	t.Cleanup(func() { drawn.Delete(ptmx) })
+	go drain(ptmx, d)
 	return ptmx
 }
 
-// drain reads what tmux draws, so a full terminal never blocks it.
-func drain(f *os.File) {
+// drawn is what tmux drew last on each attached terminal.
+var drawn sync.Map // *os.File to *drawing
+
+type drawing struct {
+	mu    sync.Mutex
+	b     []byte
+	total int // bytes drawn since attach; a mark counts these, so a trim keeps it
+}
+
+// drawingKept is how much of a terminal's output a drawing keeps.
+const drawingKept = 64 << 10
+
+// drain reads what tmux draws, so a full terminal never blocks it, and
+// keeps its end in d.
+func drain(f *os.File, d *drawing) {
 	b := make([]byte, 4096)
 	for {
-		if _, err := f.Read(b); err != nil {
+		n, err := f.Read(b)
+		d.mu.Lock()
+		d.b, d.total = append(d.b, b[:n]...), d.total+n
+		if len(d.b) > drawingKept {
+			d.b = d.b[len(d.b)-drawingKept:]
+		}
+		d.mu.Unlock()
+		if err != nil {
 			return
 		}
 	}
+}
+
+func TestDrewSinceKeepsItsMarkPastTheKeptEnd(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &drawing{}
+	drawn.Store(r, d)
+	t.Cleanup(func() { drawn.Delete(r) })
+	go drain(r, d)
+	_, _ = w.Write(bytes.Repeat([]byte("."), drawingKept))
+	_ = w.Close()
+	var mark int
+	waitFor(t, func() bool { _, mark = drewSince(r, 0); return mark == drawingKept })
+	d.mu.Lock() // as drain does once the drawing is full
+	d.b, d.total = append(d.b, "(y/n)"...), d.total+5
+	if len(d.b) > drawingKept {
+		d.b = d.b[len(d.b)-drawingKept:]
+	}
+	d.mu.Unlock()
+	if s, next := drewSince(r, mark); s != "(y/n)" || next != drawingKept+5 {
+		t.Fatalf("drew %q, next mark %d", s, next)
+	}
+}
+
+// drewSince is what tmux drew on f after the mark from, and the next mark.
+func drewSince(f *os.File, from int) (string, int) {
+	v, ok := drawn.Load(f)
+	if !ok {
+		return "", from
+	}
+	d := v.(*drawing)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	at := from - (d.total - len(d.b)) // the bytes before d.b are trimmed
+	at = max(0, min(at, len(d.b)))
+	return string(d.b[at:]), d.total
 }
 
 func waitFor(t *testing.T, ok func() bool) {
@@ -747,5 +810,105 @@ func TestATerminalElsewhereTellsTheConsoleNothing(t *testing.T) {
 	waitFor(t, func() bool { b, _ := os.ReadFile(typed); return strings.Contains(string(b), "x") })
 	if b, _ := os.ReadFile(typed); strings.Contains(string(b), "matchblox") {
 		t.Errorf("the hook typed into another session: %q", b)
+	}
+}
+
+// TestHomeListSkipsAControlClient: a pane stream's control client on a
+// console's session is no terminal there, so the phone may take that
+// console back; a real terminal still counts.
+func TestHomeListSkipsAControlClient(t *testing.T) {
+	sock := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", sock, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		if err != nil {
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	tmux("new-session", "-d", "-s", Home, "cat")
+	tmux("new-session", "-d", "-s", Home+"-2", "cat")
+	attach(t, sock, Home)
+	waitFor(t, func() bool { return len(clientTTYs(tmux)) == 1 })
+	tmuxtest.Control(t, sock, Home+"-2", "-f", "ignore-size")
+
+	got := ParseHomeList(tmux(HomeListArgv()[1:]...))
+	if n, ok := got[Home+"-2"]; !ok || n != 0 {
+		t.Errorf("%s-2 with a control client: %d terminals (listed %v), want 0", Home, n, ok)
+	}
+	if got[Home] != 1 {
+		t.Errorf("%s with a terminal: %d, want 1", Home, got[Home])
+	}
+}
+
+// TestAControlClientSendsNoViewerKey: a pane stream's control client that
+// attaches to an agent's session tells the console nothing.
+func TestAControlClientSendsNoViewerKey(t *testing.T) {
+	sock, tmux, got := consolePane(t)
+	tmux(ViewerHookArgv()[1:]...)
+	tmux("new-session", "-d", "-s", "work", "cat")
+	viewer := eventLine(uv.UnknownApcEvent(keycmd.ViewerKey))
+	tmuxtest.Control(t, sock, "work", "-f", "ignore-size")
+	time.Sleep(300 * time.Millisecond)
+	for _, l := range paneRead(t, got) {
+		if l == viewer {
+			t.Fatal("a control client on an agent's session told the console")
+		}
+	}
+}
+
+// TestAPersonsControlModeTerminalCounts: tmux -CC on a terminal's tty
+// (iTerm2's integration) is a terminal of its session; a piped control
+// client beside it still is not.
+func TestAPersonsControlModeTerminalCounts(t *testing.T) {
+	sock := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", sock, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		if err != nil {
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	tmux("new-session", "-d", "-s", Home, "cat")
+	tmuxtest.Control(t, sock, Home, "-f", "ignore-size")
+	tmuxtest.ControlTerminal(t, sock, Home)
+	if got := ParseHomeList(tmux(HomeListArgv()[1:]...))[Home]; got != 1 {
+		t.Errorf("%s with a control-mode terminal and a piped control client: %d terminals, want 1", Home, got)
+	}
+}
+
+// TestConsoleRunsOnlyWhileItsPaneLives: a console session whose console
+// pane is gone, with only the view beside it left, or one a shell took
+// over under the same name, runs no console. A phone sent there saw a bare
+// prompt, and no console moved it to the session it opened (2026-12-02).
+func TestConsoleRunsOnlyWhileItsPaneLives(t *testing.T) {
+	sock := tmuxtest.Server(t)
+	tmux := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("tmux", append([]string{"-L", sock, "-f", os.DevNull}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		if err != nil {
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runs := func() bool { t.Helper(); return ConsoleRuns(tmux(ConsoleRunsArgv("matchblox-3")[1:]...)) }
+	console := tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "matchblox-3", "sleep", "600")
+	tmux("split-window", "-d", "-t", console, "sleep", "600")
+	if runs() {
+		t.Fatal("a session whose console never marked its pane runs a console")
+	}
+	tmux(ConsoleMarkArgv(console)[1:]...)
+	if !runs() {
+		t.Fatal("the marked console pane is not seen")
+	}
+	tmux("kill-pane", "-t", console)
+	if runs() {
+		t.Fatal("the view left beside a gone console counts as a console")
+	}
+	tmux("kill-session", "-t", "=matchblox-3")
+	tmux("new-session", "-d", "-s", "matchblox-3", "sleep", "600")
+	if runs() {
+		t.Fatal("a shell under the console's name counts as a console")
 	}
 }

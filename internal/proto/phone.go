@@ -1,15 +1,16 @@
 package proto
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -26,6 +27,86 @@ type PhoneState struct {
 	Sessions []PhoneSession `json:"sessions"`
 	Chains   []PhoneChain   `json:"chains,omitempty"`
 	Meters   []PhoneMeter   `json:"meters,omitempty"`
+	// Reviews are the review cards, only to a phone whose hello reads
+	// ReadReview.
+	Reviews []PhoneReview `json:"reviews,omitempty"`
+	// Proposals are the rule cards, only to a phone whose hello reads
+	// ReadReview.
+	Proposals []PhoneProposal `json:"proposals,omitempty"`
+}
+
+// PhoneProposal is a rule card: the rule and the words of the three
+// comments it comes from. No repository, file or code leaves the host in
+// it. The phone answers it with ProposalYesPrefix or ProposalNoPrefix and
+// the ID.
+type PhoneProposal struct {
+	ID       string   `json:"id"`
+	Rule     string   `json:"rule"`
+	Slug     string   `json:"slug"`
+	Comments []string `json:"comments"`
+}
+
+// PhoneProposals are the rule cards of doc.
+func PhoneProposals(doc state.Doc) []PhoneProposal {
+	var out []PhoneProposal
+	for _, p := range doc.Proposals {
+		pp := PhoneProposal{ID: p.ID, Rule: p.Rule, Slug: p.Slug}
+		for _, c := range p.Comments {
+			pp.Comments = append(pp.Comments, c.Text)
+		}
+		out = append(out, pp)
+	}
+	return out
+}
+
+// PhoneReview is a session's review card: its push waits ("waits"), a
+// remote has a head of it no one reviewed ("pushed-unreviewed"), or its
+// checkout cannot be read ("cannot-read"). Why are the gate's labels.
+type PhoneReview struct {
+	ID      string   `json:"id"`
+	Number  int      `json:"number,omitempty"`
+	Pane    string   `json:"pane"`
+	Name    string   `json:"name"`
+	Branch  string   `json:"branch,omitempty"`
+	Head    string   `json:"head,omitempty"`
+	State   string   `json:"state"`
+	Commits int      `json:"commits"`
+	Files   int      `json:"files"`
+	Added   int      `json:"added"`
+	Removed int      `json:"removed"`
+	Why     []string `json:"why,omitempty"`
+}
+
+// PhoneReviews are the review cards of doc's sessions: no path, note or
+// repository leaves the host in them.
+func PhoneReviews(doc state.Doc) []PhoneReview {
+	var out []PhoneReview
+	for _, r := range doc.Reviews {
+		if !review.NeedsOwner(r.State) {
+			continue
+		}
+		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return s.Name != "" && s.Name == r.Session })
+		if i < 0 {
+			continue
+		}
+		s := doc.Sessions[i]
+		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head,
+			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
+		for _, w := range r.Why {
+			pr.Why = append(pr.Why, w.Label)
+		}
+		out = append(out, pr)
+	}
+	return out
+}
+
+// PhoneToken stands for a folder or a remote's url on the phone: the
+// phone names it back, and the host compares the token of its own. key is
+// the host's own secret, so a guessed path or url cannot be checked.
+func PhoneToken(key []byte, s string) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(s))
+	return "t:" + hex.EncodeToString(mac.Sum(nil)[:12])
 }
 
 // PhoneSession is one session as a card or a line of Other sessions.
@@ -73,7 +154,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 	p := PhoneState{Host: host, At: doc.At, Sessions: []PhoneSession{}}
 	for _, s := range doc.Sessions {
 		ps := PhoneSession{
-			ID:       phoneID(s),
+			ID:       sample.PhoneID(s),
 			Number:   s.Number,
 			Pane:     s.Pane,
 			Name:     s.Name,
@@ -116,10 +197,18 @@ func Phone(doc state.Doc, host string) PhoneState {
 	return p
 }
 
-// phoneID is a hash, so the phone never learns the process id.
-func phoneID(s sample.Session) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s/%d/%d", s.Pane, s.PID, s.Start))
-	return hex.EncodeToString(sum[:6])
+// IsPhoneID reports whether v has the form of a PhoneID: 12 lowercase hex
+// digits.
+func IsPhoneID(v string) bool {
+	if len(v) != 12 {
+		return false
+	}
+	for _, c := range v {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // phoneRepo is the base name of the checkout cwd is in. Outside a

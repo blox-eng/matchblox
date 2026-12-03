@@ -6,6 +6,100 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **One agent pane stays beside the list on a busy machine.** A slow tmux
+  answer counted as a gone agent pane, and ⏎ split a second one. The old
+  pane stayed, and nothing closed it. Now only tmux's own word that the
+  pane is gone makes a new one.
+
+## [0.74.2] - 2026-12-03
+
+### Fixed
+
+- **`matchblox` in tmux opens the desk.** Typed in a tmux session of your
+  own, the console ran there with a drawn chat and a second input line
+  under the agent's own. Now it moves that terminal to its home session,
+  where the agent's pane is beside the list, `ctrl+q` flips the keys and
+  `s` switches hosts.
+- **The list's edge says where the keys are.** On the four-pane desk,
+  tmux lit the whole outline of the pane with the keys. Now the outline
+  stays plain, and the list's right edge lights its top half while the
+  list has the keys, and its bottom half while the agent has them.
+
+## [0.74.1] - 2026-12-02
+
+### Fixed
+
+- **A phone never lands on a bare shell.** A phone that comes back goes to
+  the console it left only while that console still runs. Before, a
+  console session that had lost its console kept the phone on a shell
+  prompt, and Pocket could open no session.
+
+## [0.74.0] - 2026-12-02
+
+### Added
+
+- **Phones can stream an agent's pane.** `matchblox serve` sends a listed
+  agent's pane to a paired phone that asks for it: the screen and up to
+  2000 lines of history, then each change, and the phone's keys reach that
+  pane only. While the phone shows it, the window takes the phone's size
+  and the desk says `on Pocket`. The window gets its size back when the
+  phone leaves, or within 30 s of a dropped link. The host knows the phone
+  by the key it signs in with, never by what it says. Today's Pocket still
+  opens the console; the Pocket that opens a session this way comes next.
+  It needs tmux 3.2 or newer.
+- **Close one agent's pane, and keep the others.** `prefix x` in the
+  console's window closes the pane the keys are in. Its agent goes on, and
+  the other panes of the chain view take its room. The last view leaves
+  one agent pane, ready for the next ⏎. The list, an open review, an
+  agent's own pane and a pane that shows no view stay, and the bar says
+  why. Elsewhere, `prefix x` runs your own binding of `x`, or tmux's.
+
+### Changed
+
+- **A buzz names its session by a hash.** A buzz and each session on the
+  island carry the session's phone id beside its number: 12 hex
+  characters of a hash of its pane, process and start time. No name, path
+  or text leaves the host in clear.
+
+### Fixed
+
+- **Two terminals can go back at once.** `ctrl+a m`, a tap on
+  `◂ matchblox` or `⌥s` pressed in two terminals at the same moment now
+  takes each to its own console. Before, both could land on the console of
+  the terminal that pressed last.
+- **A tmux control client is not a terminal.** A client in tmux control
+  mode, such as a phone's pane stream, no longer counts as a terminal on
+  the desk: it does not hide the USAGE logos, and it never reads as you at
+  the keyboard.
+
+## [0.73.0] - 2026-12-02
+
+### Added
+
+- **Read an agent's change before it pushes.** `D` on the desk shows the
+  change file by file, as on a pull request. A comment on a line goes to
+  the agent, and `y` says the head is ok to push. An agent's push that
+  touches a sensitive path, such as CI, sign-in or secrets, waits for
+  your read. Your own push never waits. A push that went around the wait
+  shows as `pushed without review`.
+
+## [0.72.1] - 2026-12-01
+
+### Fixed
+
+- **A switch to Codex starts its first prompt.** Codex 0.172's TUI dropped
+  the launch prompt while an HTTP MCP server was connecting: the pane sat
+  idle and Enter queued. A start or a switch now disables those HTTP
+  servers for that invocation only, and the first prompt runs. Stdio MCP
+  servers stay. The account's configuration is not written. The new
+  Folder access screen reads as a permission prompt.
+- **`z` parks a Codex session that has no id.** When matchblox cannot tell
+  which rollout is the pane's (two Codex in one directory, a `/new`, or
+  before the first turn), `z` still parks that pane. A later sample that
+  sees an id keeps the park on that conversation.
+
 ## [0.72.0] - 2026-11-30
 
 ### Added
@@ -2291,7 +2385,12 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.72.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.2...HEAD
+[0.74.2]: https://github.com/blox-eng/matchblox/compare/v0.74.1...v0.74.2
+[0.74.1]: https://github.com/blox-eng/matchblox/compare/v0.74.0...v0.74.1
+[0.74.0]: https://github.com/blox-eng/matchblox/compare/v0.73.0...v0.74.0
+[0.73.0]: https://github.com/blox-eng/matchblox/compare/v0.72.1...v0.73.0
+[0.72.1]: https://github.com/blox-eng/matchblox/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/blox-eng/matchblox/compare/v0.71.2...v0.72.0
 [0.71.2]: https://github.com/blox-eng/matchblox/compare/v0.71.1...v0.71.2
 [0.71.1]: https://github.com/blox-eng/matchblox/compare/v0.71.0...v0.71.1

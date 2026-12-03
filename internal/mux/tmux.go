@@ -99,9 +99,15 @@ func (t Tmux) InMode(pane string) (bool, error) {
 	return strings.TrimSpace(out) != "0", nil
 }
 
+// PipedClient is true, in a list-clients format, for a control client with
+// no tty: a pane stream's reader, not a person. tmux -CC on a terminal
+// (iTerm2's integration) has a tty and is a person.
+const PipedClient = "#{&&:#{client_control_mode},#{==:#{client_tty},}}"
+
 func (t Tmux) TypedAt(pane string) time.Time {
 	tmux, id := t.targetArgv(pane)
-	out, err := t.run(slices.Concat(tmux, []string{"list-clients", "-F", "#{client_activity} #{pane_id}"}))
+	// A pane stream's reader types no key: its line is blank.
+	out, err := t.run(slices.Concat(tmux, []string{"list-clients", "-F", "#{?" + PipedClient + ",,#{client_activity} #{pane_id}}"}))
 	if err != nil {
 		return time.Time{}
 	}

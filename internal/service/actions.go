@@ -124,6 +124,24 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 	if strings.HasPrefix(a.RecID, proto.PastePrefix) && !a.Console {
 		return proto.Result{Err: noPaste} // no agent, stoker or CLI: the paste is the line's
 	}
+	if prefix, pane, ok := reviewActOf(a.RecID); ok {
+		if _, fromMatch := s.sessionAt(a.From); !a.Console && a.Phone == "" || fromMatch {
+			return proto.Result{Err: noReview} // an agent never reviews, nor approves its own push
+		}
+		if a.Phone != "" && !s.pairedPhone(a.Phone) {
+			return proto.Result{Err: notPaired}
+		}
+		return s.reviewAct(ctx, a, prefix, pane)
+	}
+	if id, yes, ok := proposalActOf(a.RecID); ok {
+		if _, fromMatch := s.sessionAt(a.From); !a.Console && a.Phone == "" || fromMatch {
+			return proto.Result{Err: noReview} // an agent never makes its own rules
+		}
+		if a.Phone != "" && !s.pairedPhone(a.Phone) {
+			return proto.Result{Err: notPaired}
+		}
+		return s.proposalAct(ctx, a, id, yes)
+	}
 	if typesInto(a) {
 		s.typingActs.add()
 		defer s.typingActs.done()

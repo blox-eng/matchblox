@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -47,6 +48,12 @@ func writeMode(run func(args ...string) (string, error), console, mode string) {
 
 func setDeskOptions(run func(args ...string) (string, error), console, agent, accent, header, bar string) error {
 	if _, err := run(remote.BesideArgv(console, agent, accent)[1:]...); err != nil {
+		return err
+	}
+	// With four panes tmux would paint the whole outline of the pane that
+	// has the keys; the list's lit edge says it instead (withDeskEdge).
+	plain, _ := run("show-options", "-gwv", "pane-border-style")
+	if _, err := run("set-option", "-w", "-t", console, "pane-active-border-style", cmp.Or(strings.TrimSpace(plain), "default")); err != nil {
 		return err
 	}
 	for _, kv := range [][2]string{{sample.HeaderOption, header}, {sample.BarOption, bar}} {

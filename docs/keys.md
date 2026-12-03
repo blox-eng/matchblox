@@ -123,6 +123,25 @@ at the right. Under 100 columns, and on Pocket, the sidebar stays, and
 | `g` | Tiles the chain's agents in the agent seat, up to four. The header and the bar stay. |
 | `G` | Opens the chain's room in the list. The header and the bar stay. |
 
+### The review
+
+`D` on the desk opens the review of the chosen match in the agent seat:
+see [Review before the push](review.md). These keys act in the review.
+
+| Key | What it does |
+|---|---|
+| `D` | Opens the review of the chosen match's change. |
+| `]`, `[` | Next and previous file. |
+| `n`, `p` | Next and previous hunk. |
+| `↑`, `↓` | Choose the line above or below. |
+| `v` | Marks the file read, or not read again. |
+| `s` | Shows old and new side by side, from 160 columns. `s` again shows one column. |
+| `c` | Opens a comment on the chosen line. |
+| `⏎` | In a comment, adds it. A comment left empty takes the line's comment away. With no comment open, sends every comment to the agent's pane as one message. In the file list, opens the chosen file. |
+| `f` | In a large diff, goes from a file back to the file list. |
+| `y` | Says the head is ok to push. The agent's pane gets `review ok · push 3f9a2c1`. With comments not sent, asks `discard 2 comments and push? type yes` first. |
+| `Esc` | Closes a comment, then leaves the review. |
+
 ### Each terminal, its own console
 
 `matchblox` in a terminal joins the console `matchblox` while no terminal
@@ -239,6 +258,7 @@ A click on a pane gives it the keys. The chords are tmux's:
 | Chord | What it does |
 |---|---|
 | `prefix z` | Zooms the pane the keys are in, and again unzooms. |
+| `prefix x` | Closes the view the keys are in. Its agent goes on, and the other panes take its room. The last view leaves its pane with "⏎ on a row shows its agent here." The list, an open review, an agent's own pane and a pane that shows no view stay, and the bar says why. Outside the console's window, `prefix x` runs your own binding of `x`, or tmux's. |
 | `ctrl+q` | From a pane back to the list, and from the list to the member used last. |
 
 ### The flip from a pane
