@@ -160,7 +160,7 @@ final class DemoConsoleTests: XCTestCase {
         // keyboard on the demo; the belt's key does, and a letter types in the line.
         openTheChat(app, row: "spark-docs")
         app.buttons["Show keyboard"].firstMatch.tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         terminal.typeText("hi")
         expect(in: app, step: "the typed text in the chat's line", "label CONTAINS %@", "› hi")
@@ -195,7 +195,7 @@ final class DemoConsoleTests: XCTestCase {
         keep(app, "7 chat with no keyboard")
 
         app.buttons["Show keyboard"].firstMatch.tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         let hide = app.buttons["Hide keyboard"].firstMatch
         XCTAssertTrue(hide.waitForExistence(timeout: 10), "the belt's key did not raise the keyboard")
         hide.tap()
@@ -298,7 +298,7 @@ final class DemoConsoleTests: XCTestCase {
         let before = presses(on: terminal)
         tapRow(in: app, containing: "flint-auth")
         expect(in: app, step: "the chat after the tap on flint-auth", "label CONTAINS %@", "send to flint-auth")
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), "the tap did not raise the keyboard. " + app.debugDescription)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue((terminal.value as? String ?? "").hasPrefix("press=\(before + 1) release=\(before + 1) "), "the tap on the row did not click exactly once: \(terminal.value ?? "")")
@@ -320,7 +320,7 @@ final class DemoConsoleTests: XCTestCase {
         }
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: (Double(row) + 0.5) / Double(rows.count))).tap()
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         Thread.sleep(forTimeInterval: 2)
         let counts = terminal.value as? String ?? ""
         let presses = Int(counts.components(separatedBy: " ").first?.dropFirst("press=".count) ?? "") ?? -1
@@ -469,13 +469,6 @@ final class DemoConsoleTests: XCTestCase {
             if allow.exists { allow.tap() }
         }
         return nil
-    }
-
-    /// The system's one-time "slide to type" tip covers the screen the first time the keyboard rises.
-    @MainActor
-    private func dismissKeyboardTip(in app: XCUIApplication) {
-        let next = app.buttons["Continue"]
-        if next.waitForExistence(timeout: 2) { next.tap() }
     }
 
     @MainActor

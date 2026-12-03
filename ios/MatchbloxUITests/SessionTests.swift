@@ -152,8 +152,7 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(line.waitForNonExistence(timeout: 7), "the line stayed: \(app.debugDescription)")
         XCTAssertFalse(app.buttons["Try again"].exists, app.debugDescription)
         app.buttons["Show keyboard"].firstMatch.tap()
-        let next = app.buttons["Continue"]
-        if next.waitForExistence(timeout: 2) { next.tap() }
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
         app.typeText("live-again")
         expect(terminal, holds: "live-again")
@@ -326,8 +325,7 @@ final class SessionTests: XCTestCase {
         let app = launched()
         _ = openSession(app, "pocket-belt")
         app.buttons["Show keyboard"].firstMatch.tap()
-        let next = app.buttons["Continue"]
-        if next.waitForExistence(timeout: 2) { next.tap() }
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
