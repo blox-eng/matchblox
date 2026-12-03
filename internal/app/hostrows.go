@@ -253,10 +253,10 @@ func (m Model) unblockHost(b blockedHost) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// peerTryAgain dials peer i again, after the builder fixed what its row
-// showed.
+// peerTryAgain asks the service to dial peer i again, after the builder
+// fixed what its row showed.
 func (m Model) peerTryAgain(i int) (tea.Model, tea.Cmd) {
-	if m.peers[i].redial == nil {
+	if m.conn == nil || m.lost {
 		said := m.sayError(m.peers[i].host + " cannot try again from this console")
 		return m, said
 	}
@@ -265,8 +265,20 @@ func (m Model) peerTryAgain(i int) (tea.Model, tea.Cmd) {
 	p.blocked, p.mismatch = nil, false
 	m.say("trying " + p.host + " again…")
 	p.lost, p.redialing = true, true
-	host, gen, id := p.host, m.opt.Gen, p.id
-	return m, func() tea.Msg { return peerRedialMsg{host, gen, id} }
+	return m, m.redialHost(p.host)
+}
+
+// redialPrefix asks the service to dial a host of its hosts file again.
+const redialPrefix = "redial:"
+
+// redialHost asks the service to dial host again now. Nil for this
+// machine, or with no service.
+func (m *Model) redialHost(host string) tea.Cmd {
+	if host == "" || m.conn == nil {
+		return nil
+	}
+	_, cmd := m.sendOn(m.conn, proto.Act{RecID: redialPrefix + host})
+	return cmd
 }
 
 // hostNote is host's live note on Hosts: its sessions, those that wait,

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/blox-eng/matchblox/internal/proto"
 	"io"
 	"slices"
 	"strings"
@@ -152,8 +153,9 @@ func TestAHostThatIsNotReachedKeepsItsRows(t *testing.T) {
 		t.Fatalf("the host's place:\n%s", f)
 	}
 	next, cmd := key(opened, "enter")
-	if msgs := cmdMsgs(cmd); !slices.ContainsFunc(msgs, func(msg tea.Msg) bool { r, ok := msg.(peerRedialMsg); return ok && r.host == "ws-1" }) {
-		t.Errorf("⏎ in the host's place does not redial ws-1: %v", msgs)
+	drain(cmd)
+	if acts := next.(Model).conn.(*fakeConn).acts(); !slices.ContainsFunc(acts, func(a proto.Act) bool { return a.RecID == "redial:ws-1" }) {
+		t.Errorf("⏎ in the host's place does not ask the service to redial ws-1: %v", recIDs(acts))
 	}
 	if f := next.(Model).flash; !strings.Contains(f, "ws-1") {
 		t.Errorf("the redial says %q", f)
@@ -175,16 +177,16 @@ func firstCard(m Model) Model {
 
 func TestAWaitOnAHostNotReachedIsNotCounted(t *testing.T) {
 	now := lostAt
-	m, _, conns := hostsAt(t, &now, "", 104, 30, "ws-1")
+	m, _, _ := hostsAt(t, &now, "", 104, 30, "ws-1")
 	m.splashDone = true
 	home := hostState(sess(1, "api-auth", "%1", nil))
 	asks := hostState(sess(2, "train-loop", "%2", func(s *sample.Session) { s.Permits = true }))
 	m = upd(t, m, stateMsg(stateAt(home, now)))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(asks)})
+	m = upd(t, m, linkState("ws-1", asks))
 	if n := m.needCount(); n != 1 {
 		t.Fatalf("with ws-1 reached the count is %d, want 1", n)
 	}
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: lostMsg{err: io.EOF, conn: conns["ws-1"]}})
+	m = upd(t, m, linkLost("ws-1", io.EOF))
 	now = lostAt.Add(40 * time.Second)
 	m = upd(t, m, stateMsg(stateAt(home, now)))
 	if n := m.needCount(); n != 0 {

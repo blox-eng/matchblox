@@ -822,7 +822,7 @@ func runConsole(path string, cfg config.Config, root string, noMotion bool, host
 		Base:          base,
 		Hosts:         func() []string { return hosts.Read(list) },
 		SSHHosts:      func() []string { return hosts.SSHHosts(home) },
-		Open:          func(h string) app.Options { return openHost(path, home, h) },
+		Open:          func(string) app.Options { return openHost(path) },
 		Remove:        func(h string) error { return hosts.Remove(list, h) },
 		Hidden:        func() []string { return hosts.Hidden(hidden) },
 		Hide:          func(h string) error { return hosts.Hide(hidden, h) },
@@ -896,21 +896,15 @@ func consoleKeys(home string) *app.Keys {
 	return k
 }
 
-// openHost dials a host for the shell: "" is this machine's service,
-// started when needed; another host goes over ssh with the matchblox key.
-// A host that cannot be reached yet still opens: the console says why and
-// offers the fix.
-func openHost(path, home, host string) app.Options {
-	if host == "" {
-		c, err := ensureService(path)
-		return app.Options{Conn: c, DialErr: err, Local: true,
-			Redial: func() (transport.Conn, error) { return ensureService(path) },
-			Owner:  func() int { return transport.Owner(path) }}
-	}
-	t := remote.Target{Host: host, Key: remote.KeyPath(home)}
-	dial := func() (transport.Conn, error) { return remote.Connect(context.Background(), t) }
-	c, err := dial()
-	return app.Options{Conn: c, DialErr: err, Redial: dial, Host: host}
+// openHost opens this machine's service for the shell, started when
+// needed. It dials no other host: the service reaches each one and sends
+// the console what it knows of them. A service that cannot be reached yet
+// still opens: the console says why and offers the fix.
+func openHost(path string) app.Options {
+	c, err := ensureService(path)
+	return app.Options{Conn: c, DialErr: err, Local: true,
+		Redial: func() (transport.Conn, error) { return ensureService(path) },
+		Owner:  func() int { return transport.Owner(path) }}
 }
 
 // paneRE is a tmux pane id, as tmux sets TMUX_PANE.

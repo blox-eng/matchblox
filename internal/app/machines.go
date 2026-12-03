@@ -29,14 +29,12 @@ type machineRow struct {
 // machineRowOf is host's row: its state from its link or the home fields.
 func (m Model) machineRowOf(host string) machineRow {
 	lost, have, at, gap, blocked, mismatch, version, silent := m.lost, m.have, m.at, m.gap, m.blocked, m.mismatch, m.host.Version, m.silent
-	var dialErr error
 	if i := m.peerAt(host); host != m.opt.Host && i >= 0 {
 		l := m.peers[i]
-		lost, have, at, gap, blocked, mismatch, version = l.lost, l.have, l.at, l.gap, l.blocked, l.mismatch, l.hello.Version
-		dialErr, silent = l.dialErr, l.silent
+		lost, have, at, gap, blocked, mismatch, version, silent = l.lost, l.have, l.at, l.gap, l.blocked, l.mismatch, l.hello.Version, l.silent
 	}
 	r := machineRow{host: host}
-	unreached := &blockedHost{host: host, err: cmp.Or(blocked, dialErr)}
+	unreached := &blockedHost{host: host, err: blocked}
 	switch {
 	case mismatch:
 		r.gone, r.block = "runs another version", &blockedHost{host: host, other: true, version: version}
@@ -47,7 +45,7 @@ func (m Model) machineRowOf(host string) machineRow {
 		if d := m.now().Sub(at); d >= time.Minute {
 			r.gone += " (" + brief(d) + " ago)"
 		}
-	case !have && (lost || blocked != nil || dialErr != nil):
+	case !have && (lost || blocked != nil):
 		r.gone, r.block = "never reached", unreached
 	case !have:
 		r.gone = "connecting…"

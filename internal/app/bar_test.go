@@ -57,10 +57,10 @@ func TestBarShowsBusyLoopOnThatHostOnly(t *testing.T) {
 	now := lostAt
 	gpu := healthy()
 	gpu.Orphans = []sample.Orphan{{PID: 4242, Start: 7, Comm: "bash", CPU: 99, HotFor: time.Hour, Parent: "init", Kill: []string{"kill", "4242"}}}
-	m, _, conns := hostsAt(t, &now, "", 160, 30, "gpu-1", "ws-1")
+	m, _, _ := hostsAt(t, &now, "", 160, 30, "gpu-1", "ws-1")
 	m = upd(t, m, stateMsg(stateAt(healthy(), now)))
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: stateMsg(stateAt(gpu, now))})
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(stateAt(healthy(), now))})
+	m = upd(t, m, linkState("gpu-1", stateAt(gpu, now)))
+	m = upd(t, m, linkState("ws-1", stateAt(healthy(), now)))
 	m.deskFrame = true
 
 	raw := newFrame("bar", m).View().Content

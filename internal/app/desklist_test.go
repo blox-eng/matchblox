@@ -30,11 +30,11 @@ func TestConsoleOrderIsTheDeskListGolden(t *testing.T) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		t.Fatal(err)
 	}
-	home, peer := newFake(), newFake()
-	m := New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: in.Hosts[1].Name, Conn: peer}}})
+	home := newFake()
+	m := New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: in.Hosts[1].Name}}})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, _ = next.Update(stateMsg(in.Hosts[0].State))
-	next, _ = next.Update(peerMsg{host: in.Hosts[1].Name, conn: peer, msg: stateMsg(in.Hosts[1].State)})
+	next, _ = next.Update(linkState(in.Hosts[1].Name, in.Hosts[1].State))
 	m = next.(Model)
 	type row struct {
 		Host  string `json:"host"`

@@ -218,7 +218,7 @@ func TestKeysAtFollowsTheSnapshot(t *testing.T) {
 	home := hostState(sess(1, "home-api", "%1", namedIdle("home-api", "sid-home")))
 	peer := hostState(sess(2, "peer-api", "%2", namedIdle("peer-api", "sid-peer")))
 	peer.KeysAt = map[string]time.Time{"sid-peer": time.Now().Add(time.Hour)}
-	m, ws := twoHosts(t, home, peer)
+	m, _ = twoHosts(t, home, peer)
 	if h := m.sideStateOf(sessionNamed(m, "sid-peer")); h != sideIdle {
 		t.Fatalf("peer KeysAt set: group %s, want IDLE", h.head())
 	}
@@ -229,7 +229,7 @@ func TestKeysAtFollowsTheSnapshot(t *testing.T) {
 		t.Fatalf("home snapshot wiped the peer's KeysAt: group %s", h.head())
 	}
 	peer.KeysAt = nil
-	next, _ = m.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(peer)})
+	next, _ = m.Update(linkState("ws-1", peer))
 	m = next.(Model)
 	if h := m.sideStateOf(sessionNamed(m, "sid-peer")); h != sideIdle {
 		t.Fatalf("peer KeysAt nil, no turn end seen: group %s, want IDLE", h.head())

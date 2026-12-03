@@ -15,15 +15,15 @@ import (
 )
 
 func TestTNotReached(t *testing.T) {
-	home, gpu := newFake(), newFake()
+	home := newFake()
 	var next tea.Model = New(Options{
 		NoMotion: true, Conn: home, Now: func() time.Time { return demoAt },
-		Peers: []Peer{{Host: "gpu-1", Conn: gpu}}, Beside: true, Pane: "%1",
+		Peers: []Peer{{Host: "gpu-1"}}, Beside: true, Pane: "%1",
 	})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	next, _ = next.Update(stateMsg(hostState()))
 	ux := hostState(sess(7, "ux-pass", "%7", func(s *sample.Session) { s.Cwd = "/wt/ux-pass" }))
-	next, _ = next.Update(peerMsg{host: "gpu-1", conn: gpu, msg: stateMsg(ux)})
+	next, _ = next.Update(linkState("gpu-1", ux))
 	m := next.(Model)
 	m.splashDone = true
 	m.deskFrame = true
@@ -44,11 +44,11 @@ func TestTNotReached(t *testing.T) {
 // local pane. t splits on gpu-1, never on the console's tmux, and the
 // word shell is only on gpu-1's row.
 func TestTReachedPeerSplitsThere(t *testing.T) {
-	home, gpu := newFake(), newFake()
+	home := newFake()
 	var local []string
 	var next tea.Model = New(Options{
 		NoMotion: true, Conn: home, Now: func() time.Time { return demoAt },
-		Peers: []Peer{{Host: "gpu-1", Conn: gpu}}, Beside: true, Pane: "%1",
+		Peers: []Peer{{Host: "gpu-1"}}, Beside: true, Pane: "%1",
 		Tmux: func(args ...string) (string, error) {
 			local = append(local, strings.Join(args, " "))
 			if len(args) > 0 && args[0] == "display" {
@@ -60,7 +60,7 @@ func TestTReachedPeerSplitsThere(t *testing.T) {
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	next, _ = next.Update(stateMsg(hostState(sess(1, "local-pane", "%3", func(s *sample.Session) { s.Cwd = "/tmp/local" }))))
 	ux := hostState(sess(7, "ux-pass", "%3", func(s *sample.Session) { s.Cwd = "/wt/ux-pass" }))
-	next, _ = next.Update(peerMsg{host: "gpu-1", conn: gpu, msg: stateMsg(ux)})
+	next, _ = next.Update(linkState("gpu-1", ux))
 	m := next.(Model)
 	m.splashDone = true
 	m.deskFrame = true
@@ -178,10 +178,11 @@ func TestTDeadPaneSaysWhy(t *testing.T) {
 // in the list, the desk frame on. It returns the model before gpu-1's state.
 func peerShellModel(t *testing.T) (Model, *fakeConn, proto.State) {
 	t.Helper()
-	home, gpu := newFake(), newFake()
+	home := newFake()
+	gpu := home.peerView("gpu-1")
 	var next tea.Model = New(Options{
 		NoMotion: true, Conn: home, Now: func() time.Time { return demoAt },
-		Peers: []Peer{{Host: "gpu-1", Conn: gpu}}, Beside: true, Pane: "%1",
+		Peers: []Peer{{Host: "gpu-1"}}, Beside: true, Pane: "%1",
 		Tmux: func(args ...string) (string, error) { return "", nil },
 	})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
@@ -199,7 +200,7 @@ func peerShellModel(t *testing.T) (Model, *fakeConn, proto.State) {
 // A failed call is not made again on the next snapshot (review of
 // 2026-11-27, Important 4).
 func TestPeerShellLookupIsACmd(t *testing.T) {
-	m, gpu, ux := peerShellModel(t)
+	m, _, ux := peerShellModel(t)
 	var mu sync.Mutex
 	var calls []string
 	release := make(chan struct{})
@@ -234,7 +235,7 @@ func TestPeerShellLookupIsACmd(t *testing.T) {
 			return m, nil
 		}
 	}
-	snapshot := peerMsg{host: "gpu-1", conn: gpu, msg: stateMsg(ux)}
+	snapshot := linkState("gpu-1", ux)
 
 	m, cmd := update(m, snapshot)
 	if n := count(); n != 0 {
@@ -273,8 +274,8 @@ func TestPeerShellLookupIsACmd(t *testing.T) {
 	// A failed lookup is marked tried: the next snapshot asks nothing.
 	close(release)
 	fail = true
-	m2, gpu2, ux2 := peerShellModel(t)
-	m2, cmd = update(m2, peerMsg{host: "gpu-1", conn: gpu2, msg: stateMsg(ux2)})
+	m2, _, ux2 := peerShellModel(t)
+	m2, cmd = update(m2, linkState("gpu-1", ux2))
 	for _, msg := range cmdMsgs(cmd) {
 		if l, ok := msg.(shellLookupMsg); ok {
 			next, _ := m2.Update(l)
@@ -282,7 +283,7 @@ func TestPeerShellLookupIsACmd(t *testing.T) {
 		}
 	}
 	before := count()
-	_, cmd = update(m2, peerMsg{host: "gpu-1", conn: gpu2, msg: stateMsg(ux2)})
+	_, cmd = update(m2, linkState("gpu-1", ux2))
 	for _, msg := range cmdMsgs(cmd) {
 		if _, ok := msg.(shellLookupMsg); ok {
 			t.Fatal("a failed lookup was asked again on the next snapshot")

@@ -166,10 +166,9 @@ func TestAPhoneTakesNoCopies(t *testing.T) {
 func TestAHostCopySaysWhereFrom(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	tm := &screenTmux{clients: []string{"/dev/pts/4\t" + activeAt(now) + "\t/dev/pts/4" + "\tmatchblox"}}
-	ws := newFake()
-	m := copyConsole(tm, now, Peer{Host: "ws-1", Conn: ws})
+	m := copyConsole(tm, now, Peer{Host: "ws-1"})
 	m.besideShows = paneKey{"ws-1", "%7"}
-	next, _ := m.Update(peerMsg{host: "ws-1", conn: ws, msg: copyMsg{Text: "hi"}})
+	next, _ := m.Update(copyMsg{Text: "hi", Host: "ws-1"})
 	if got := next.(Model).noticeText; !strings.HasPrefix(got, "copied: 2 characters from ws-1") {
 		t.Fatalf("said %q, want copied: 2 characters from ws-1", got)
 	}
@@ -194,10 +193,9 @@ func TestAHostCopyNeedsItsHostOnScreen(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tm := &screenTmux{clients: []string{"/dev/pts/4\t" + activeAt(now.Add(-c.active)) + "\t/dev/pts/4\tmatchblox"}}
-			ws := newFake()
-			m := copyConsole(tm, now, Peer{Host: "ws-1", Conn: ws})
+			m := copyConsole(tm, now, Peer{Host: "ws-1"})
 			m.besideShows = c.shows
-			next, _ := m.Update(peerMsg{host: "ws-1", conn: ws, msg: copyMsg{Text: "hi"}})
+			next, _ := m.Update(copyMsg{Text: "hi", Host: "ws-1"})
 			if got := len(tm.loads) == 1; got != c.loads {
 				t.Fatalf("loaded %q, said %q; want a load: %v", tm.loads, next.(Model).noticeText, c.loads)
 			}
@@ -210,13 +208,12 @@ func TestAHostCopyNeedsItsHostOnScreen(t *testing.T) {
 func TestAHostCopyDuringAJump(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	tm := &screenTmux{clients: []string{"/dev/pts/4\t" + activeAt(now) + "\t/dev/pts/4\t" + remote.HostSessionName("ws-1", "0a1b2c3d")}}
-	ws := newFake()
-	next, _ := copyConsole(tm, now, Peer{Host: "ws-1", Conn: ws}).Update(peerMsg{host: "ws-1", conn: ws, msg: copyMsg{Text: "hi"}})
+	next, _ := copyConsole(tm, now, Peer{Host: "ws-1"}).Update(copyMsg{Text: "hi", Host: "ws-1"})
 	if len(tm.loads) != 1 || tm.loads[0][5] != "/dev/pts/4" {
 		t.Fatalf("loaded %q, said %q", tm.loads, next.(Model).noticeText)
 	}
 	tm = &screenTmux{clients: []string{"/dev/pts/4\t" + activeAt(now) + "\t/dev/pts/4\t" + remote.HostSessionName("ws-2", "0a1b2c3d")}}
-	if _, _ = copyConsole(tm, now, Peer{Host: "ws-1", Conn: ws}).Update(peerMsg{host: "ws-1", conn: ws, msg: copyMsg{Text: "hi"}}); len(tm.loads) != 0 {
+	if _, _ = copyConsole(tm, now, Peer{Host: "ws-1"}).Update(copyMsg{Text: "hi", Host: "ws-1"}); len(tm.loads) != 0 {
 		t.Fatalf("a jump to ws-2 took ws-1's copy: %q", tm.loads)
 	}
 }
@@ -265,10 +262,9 @@ func TestAWrappedURLIsCopiedWhole(t *testing.T) {
 func TestAHostCopyOfAWrappedURLLoadsWhole(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	tm := &screenTmux{clients: []string{"/dev/pts/4\t" + activeAt(now) + "\t/dev/pts/4" + "\tmatchblox"}}
-	ws := newFake()
-	m := copyConsole(tm, now, Peer{Host: "ws-1", Conn: ws})
+	m := copyConsole(tm, now, Peer{Host: "ws-1"})
 	m.besideShows = paneKey{"ws-1", "%7"}
-	_, _ = m.Update(peerMsg{host: "ws-1", conn: ws, msg: copyMsg{Text: "   https://a.example/x%2F\n     %2Fy\n"}})
+	_, _ = m.Update(copyMsg{Text: "   https://a.example/x%2F\n     %2Fy\n", Host: "ws-1"})
 	if !slices.Equal(tm.loaded, []string{"https://a.example/x%2F%2Fy"}) {
 		t.Fatalf("loaded %q, want the URL whole", tm.loaded)
 	}

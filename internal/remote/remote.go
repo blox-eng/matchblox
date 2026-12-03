@@ -535,3 +535,41 @@ func AgentMarkAllowed(argv []string) bool {
 	return len(argv) == 7 && PaneID(argv[4]) && len(keycmd.ForAgent(argv[6])) > 0 &&
 		slices.Equal(argv, AgentMarkArgv(argv[4], argv[6]))
 }
+
+// The words a desk's link gives each reason a host is blocked; BlockedErr
+// reads them back.
+var blockedWords = []struct {
+	err    error
+	prefix string
+}{
+	{ErrHostKeyChanged, "host key changed: "},
+	{ErrHostKeyUnknown, "new machine: "},
+	{ErrNotInstalled, "matchblox is not installed: "},
+	{ErrNotConnected, "not connected: "},
+}
+
+// BlockedWhy is what blocks host, and its fix on self, the desk. It never
+// quotes err: what ssh says can name the key and its file.
+func BlockedWhy(err error, host, self string) string {
+	if errors.Is(err, ErrHostKeyChanged) {
+		return blockedWords[0].prefix + "check it on " + self
+	}
+	connect := "run matchblox connect " + host + " on " + self
+	for _, w := range blockedWords[1:] {
+		if errors.Is(err, w.err) {
+			return w.prefix + connect
+		}
+	}
+	return blockedWords[len(blockedWords)-1].prefix + connect
+}
+
+// BlockedErr is the reason a why of BlockedWhy names, so a console draws
+// a host its desk cannot reach as it draws one it could not dial itself.
+func BlockedErr(why string) error {
+	for _, w := range blockedWords {
+		if strings.HasPrefix(why, w.prefix) {
+			return w.err
+		}
+	}
+	return ErrNotConnected
+}

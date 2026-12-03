@@ -13,10 +13,11 @@ import (
 // the hidden file, as Machine › Hosts does.
 type showHostMsg struct{ host string }
 
-// hostHidden: the builder hid host, so all hosts leaves it out. The home
-// host is never hidden.
+// hostHidden: the builder hid host, so all hosts leaves it out. This
+// machine, the home, is hidden only while the console shows another host
+// first.
 func (m Model) hostHidden(host string) bool {
-	return host != m.opt.Host && slices.Contains(m.hiddenHosts, hostName(host))
+	return slices.Contains(m.hiddenHosts, hostName(host))
 }
 
 // inView: host is the one s shows, or all hosts show and host is not

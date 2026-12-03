@@ -510,14 +510,14 @@ func TestAStokerHostDoesNotPreview(t *testing.T) {
 }
 
 func TestAPeerAgentAsksBeforeItShows(t *testing.T) {
-	home, ws := newFake(), newFake()
+	home := newFake()
 	tm := &besideTmux{winW: "160", alive: true}
 	opt := Options{NoMotion: true, Conn: home, Now: func() time.Time { return demoAt }, Beside: true, Pane: "%1", Tmux: tm.run,
-		Peers: []Peer{{Host: "ws-1", Conn: ws}}}
+		Peers: []Peer{{Host: "ws-1"}}}
 	var next tea.Model = New(opt)
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 40, Height: 50})
 	next, _ = next.Update(stateMsg(proto.State{}))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(boardFixture(t))})
+	next, _ = next.Update(linkState("ws-1", boardFixture(t)))
 	m := next.(Model)
 	m.splashDone = true
 	m.viewPrefs.CopyCheckedPhone, m.viewPrefs.CopyCheckedDesk = true, true
@@ -541,14 +541,14 @@ func TestAPeerAgentAsksBeforeItShows(t *testing.T) {
 
 func TestAPeerPreviewsOnlyAfterItsConsent(t *testing.T) {
 	restNow(t)
-	home, ws := newFake(), newFake()
+	home := newFake()
 	tm := &besideTmux{winW: "160", alive: true}
 	opt := Options{NoMotion: true, Conn: home, Now: func() time.Time { return demoAt }, Beside: true, Pane: "%1", Tmux: tm.run,
-		Peers: []Peer{{Host: "ws-1", Conn: ws}}}
+		Peers: []Peer{{Host: "ws-1"}}}
 	var next tea.Model = New(opt)
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 40, Height: 50})
 	next, _ = next.Update(stateMsg(proto.State{}))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(boardFixture(t))})
+	next, _ = next.Update(linkState("ws-1", boardFixture(t)))
 	m := next.(Model)
 	m.splashDone = true
 	m.viewPrefs.CopyCheckedPhone, m.viewPrefs.CopyCheckedDesk = true, true
@@ -713,14 +713,14 @@ func tapRow(t *testing.T, m Model, name string) (tea.Model, tea.Cmd) {
 }
 
 func TestAPeerViewWaitsWhenItEnds(t *testing.T) {
-	home, ws := newFake(), newFake()
+	home := newFake()
 	tm := &besideTmux{winW: "160", alive: true}
 	opt := Options{NoMotion: true, Conn: home, Now: func() time.Time { return demoAt }, Beside: true, Pane: "%1", Tmux: tm.run,
-		Peers: []Peer{{Host: "ws-1", Conn: ws}}}
+		Peers: []Peer{{Host: "ws-1"}}}
 	var next tea.Model = New(opt)
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 40, Height: 50})
 	next, _ = next.Update(stateMsg(proto.State{}))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(boardFixture(t))})
+	next, _ = next.Update(linkState("ws-1", boardFixture(t)))
 	m := next.(Model)
 	m.splashDone = true
 	m = feed(t, m, m.besideCmd())
@@ -985,14 +985,14 @@ func TestBigGOpensTheRoom(t *testing.T) {
 }
 
 func TestAPeerChainAsksOnceBeforeItShows(t *testing.T) {
-	home, ws := newFake(), newFake()
+	home := newFake()
 	tm := &besideTmux{winW: "160", alive: true}
 	opt := Options{NoMotion: true, Conn: home, Now: func() time.Time { return demoAt }, Beside: true, Pane: "%1", Tmux: tm.run,
-		Peers: []Peer{{Host: "ws-1", Conn: ws}}}
+		Peers: []Peer{{Host: "ws-1"}}}
 	var next tea.Model = New(opt)
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 40, Height: 50})
 	next, _ = next.Update(stateMsg(proto.State{}))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(chainOf(t, loginNames...))})
+	next, _ = next.Update(linkState("ws-1", chainOf(t, loginNames...)))
 	m := next.(Model)
 	m.splashDone = true
 	m = feed(t, m, m.besideCmd())

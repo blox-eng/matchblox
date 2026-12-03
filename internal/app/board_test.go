@@ -134,15 +134,14 @@ func boardShot(t testing.TB, st proto.State, w, h int, edit func(*Model)) Model 
 		}
 	}
 	opt := Options{NoMotion: true, Conn: newFake(), Now: func() time.Time { return demoAt }}
-	peer := newFake()
 	if len(gpu.Sessions) > 0 {
-		opt.Peers = []Peer{{Host: "gpu-1", Conn: peer}}
+		opt.Peers = []Peer{{Host: "gpu-1"}}
 	}
 	var next tea.Model = (New(opt))
 	next, _ = next.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	next, _ = next.Update(stateMsg(home))
 	if len(gpu.Sessions) > 0 {
-		next, _ = next.Update(peerMsg{host: "gpu-1", conn: peer, msg: stateMsg(gpu)})
+		next, _ = next.Update(linkState("gpu-1", gpu))
 	}
 	m := next.(Model)
 	m.splashDone = true

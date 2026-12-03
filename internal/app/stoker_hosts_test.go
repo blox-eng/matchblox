@@ -24,8 +24,8 @@ func stokedHosts(t *testing.T, home, ws, gpu *proto.StokerView) (Model, *fakeCon
 		return st
 	}
 	m = upd(t, m, stateMsg(state(1, "home-1", "%1", home)))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(state(2, "ws-run", "%2", ws))})
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: stateMsg(state(3, "gpu-run", "%3", gpu))})
+	m = upd(t, m, linkState("ws-1", state(2, "ws-run", "%2", ws)))
+	m = upd(t, m, linkState("gpu-1", state(3, "gpu-run", "%3", gpu)))
 	return m, homeConn, conns
 }
 
@@ -92,14 +92,15 @@ func TestStokerRestIsThatHostsOnly(t *testing.T) {
 	}
 }
 
-// TestStokerTakeOverRefusedByItsHost: the home host is lost; the question
-// of a healthy peer's stoker still goes through.
+// TestStokerTakeOverRefusedByItsHost: the home host is lost, and with it
+// the way to every other host: the question of a peer's stoker goes
+// nowhere, and the console says ws-1 is not connected.
 func TestStokerTakeOverRefusedByItsHost(t *testing.T) {
 	m, _, conns := stokedHosts(t, nil, nightView(), nil)
 	m.lost = true
 	m = selectRow(t, m, "ws-run")
 	nm := pressAll(m, "ctrl+o", "y").(Model)
-	if got := stokerActs(conns["ws-1"]); !slices.Equal(got, []string{"stoker:rest"}) {
+	if got := stokerActs(conns["ws-1"]); len(got) != 0 || !strings.Contains(nm.flash, "ws-1 is not connected") {
 		t.Fatalf("ws-1 got %v, flash %q", got, nm.flash)
 	}
 }

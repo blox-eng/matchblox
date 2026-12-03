@@ -137,7 +137,8 @@ func TestTheWheelMovesTheChosenCard(t *testing.T) {
 
 // TestEnterOnAnotherHostsCardGoesIntoItsPane (R3.9): ⏎ on a card of
 // another host goes into its pane over that host's ssh, behind ⏎; with
-// the home service lost, a card of another host still acts on its host.
+// the home service lost, a card of another host acts on nothing: its acts
+// went through that service, and the row says so.
 func TestCtrlOOnAnotherHostsRowGoesIntoItsPane(t *testing.T) {
 	m := portShot(t, 120, 40, "ember-billing", nil)
 	s := matchOf(t, m, "ember-billing")
@@ -148,8 +149,8 @@ func TestCtrlOOnAnotherHostsRowGoesIntoItsPane(t *testing.T) {
 		t.Fatalf("ctrl+o on gpu-1's row: %+v, want the jump into %s on gpu-1", p, s.Pane)
 	}
 	m.lost = true
-	if p := pressOn(m, "x").pending; p == nil || p.host != "gpu-1" {
-		t.Fatalf("x on gpu-1's row with home lost: %+v, want its kill on gpu-1", p)
+	if got := pressOn(m, "x"); got.pending != nil || got.flash != "gpu-1 is not connected." {
+		t.Fatalf("x on gpu-1's row with home lost: %+v, flash %q, want it refused", got.pending, got.flash)
 	}
 }
 

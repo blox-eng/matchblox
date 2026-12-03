@@ -393,14 +393,8 @@ func blockedWhy(err error, host, self string) string {
 		return fmt.Sprintf("is version %d, %s is version %d: update matchblox on %s", v.v, self, proto.Version, self)
 	case errors.As(err, &v):
 		return fmt.Sprintf("is version %d, %s is version %d: %s", v.v, self, proto.Version, connect)
-	case errors.Is(err, remote.ErrHostKeyChanged):
-		return "host key changed: check it on " + self
-	case errors.Is(err, remote.ErrHostKeyUnknown):
-		return "new machine: " + connect
-	case errors.Is(err, remote.ErrNotInstalled):
-		return "matchblox is not installed: " + connect
 	}
-	return "not connected: " + connect
+	return remote.BlockedWhy(err, host, self)
 }
 
 // reachWhy names why a dial failed in ssh's known words, or not at all:
