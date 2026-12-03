@@ -57,7 +57,28 @@ const (
 	// sent to each console: one Copy. A console that does not know the kind
 	// skips it.
 	KindCopy Kind = "copy"
+	// KindHosts is the service's link to each other machine, sent to each
+	// console whose hello asks for the List: one HostsState.
+	KindHosts Kind = "hosts"
 )
+
+type HostsState struct {
+	Hosts []HostLink `json:"hosts"`
+}
+
+// HostLink is the desk service's link to one machine of the hosts file.
+// Hello is the machine's own hello; Lost, Redialing and Backoff say where
+// a dropped link is in its redial.
+type HostLink struct {
+	Name      string        `json:"name"`
+	Status    string        `json:"status"`
+	Why       string        `json:"why,omitempty"`
+	State     *State        `json:"state,omitempty"`
+	Hello     *Hello        `json:"hello,omitempty"`
+	Lost      bool          `json:"lost,omitempty"`
+	Redialing bool          `json:"redialing,omitempty"`
+	Backoff   time.Duration `json:"backoff,omitempty"`
+}
 
 // CopyBuffer names the paste buffer a console loads to put a copy on its
 // screen, and starts each name it uses: a service sends no copy of it on.
@@ -98,6 +119,16 @@ type Hello struct {
 	// for a console or a phone that draws the review card in NEEDS YOU.
 	// A client that does not name it gets no review in its snapshots.
 	Reads []string `json:"reads,omitempty"`
+	// List, in a console's hello: it reads every machine from the
+	// service's KindHosts and dials none itself.
+	List bool `json:"list,omitempty"`
+	// HostKeys are the SHA256 fingerprints of the service's own SSH host
+	// keys, and Host8 the id its pushes carry.
+	HostKeys []string `json:"host_keys,omitempty"`
+	Host8    string   `json:"host8,omitempty"`
+	// Relay, in a console's hello: the desk's service links to this one
+	// for its list.
+	Relay bool `json:"relay,omitempty"`
 }
 
 // ReadReview, in a hello's Reads: the client shows reviews.
@@ -178,6 +209,8 @@ type Act struct {
 	Start uint64 `json:"start,omitempty"`
 	// Ticket is the one-use answer ticket a phone's choose: act carries.
 	Ticket string `json:"ticket,omitempty"`
+	// Host is the machine the desk relays the act to; "": the desk.
+	Host string `json:"host,omitempty"`
 	// Phone is the paired device the act came from. The service sets it
 	// from the hello; it never comes over the wire.
 	Phone string `json:"-"`

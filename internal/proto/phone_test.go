@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -353,6 +354,54 @@ func TestIsPhoneID(t *testing.T) {
 	for _, v := range []string{"A1B2C3D4E5F6", "a1b2c3d4e5f", "a1b2c3d4e5f60", "../../etc/pa", "%3", ""} {
 		if IsPhoneID(v) {
 			t.Errorf("%q is a phone id", v)
+		}
+	}
+}
+
+// TestPhoneStateNamesHostsAndGroups: the desk's list names each row's
+// machine, group and hold end, and each machine's reach, and an old list
+// that has none of them carries none of their keys.
+func TestPhoneStateNamesHostsAndGroups(t *testing.T) {
+	held := time.Date(2026, 12, 3, 10, 15, 0, 0, time.UTC)
+	want := PhoneState{
+		Host: "desk",
+		At:   time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+		Sessions: []PhoneSession{
+			{ID: "b2c3d4e5f6a1", Pane: "%4", Name: "api", Agent: "claude", Host: "build-box", Word: "waits", Group: "WAITS", Asks: true},
+			{ID: "c3d4e5f6a1b2", Pane: "%2", Name: "docs", Agent: "claude", Host: "desk", Word: "idle", Group: "HELD", HeldUntil: held},
+			{ID: "d4e5f6a1b2c3", Pane: "%5", Name: "chain", Agent: "claude", Host: "desk", Word: "idle", Group: "READY", Headless: true},
+		},
+		Hosts: []PhoneHost{
+			{Name: "desk", HostKeys: []string{"SHA256:desk"}, Host8: "d35k0001", Reachable: true,
+				Meters: []PhoneMeter{{Account: "work", Window: "5h", Percent: 40}}},
+			{Name: "build-box", HostKeys: []string{"SHA256:bb-ed", "SHA256:bb-rsa"}, Host8: "b0x00001", Why: "ssh: connect timed out"},
+		},
+	}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"group":"WAITS"`, `"asks":true`, `"held_until":"2026-12-03T10:15:00Z"`, `"headless":true`,
+		`"hosts":[`, `"host_keys":["SHA256:desk"]`, `"host8":"d35k0001"`, `"reachable":true`, `"why":"ssh: connect timed out"`} {
+		if !bytes.Contains(b, []byte(k)) {
+			t.Errorf("list lacks %s: %s", k, b)
+		}
+	}
+	var got PhoneState
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("round trip = %+v, want %+v", got, want)
+	}
+
+	old, err := json.Marshal(PhoneState{Sessions: []PhoneSession{{ID: "a1b2c3d4e5f6"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"group", "asks", "headless", "held_until", "hosts"} {
+		if bytes.Contains(old, []byte(`"`+k+`"`)) {
+			t.Errorf("an old list carries %q: %s", k, old)
 		}
 	}
 }

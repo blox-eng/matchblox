@@ -57,6 +57,24 @@
     }
   },
   {
+    "kind": "open",
+    "json": {
+      "id": "b2c3d4e5f6a1",
+      "host": "build-box",
+      "cols": 40,
+      "rows": 20
+    }
+  },
+  {
+    "kind": "opened",
+    "json": {
+      "stream": "",
+      "err": "the desk does not list this session",
+      "code": "notlisted",
+      "resumed": false
+    }
+  },
+  {
     "kind": "output",
     "json": {
       "stream": "s1",

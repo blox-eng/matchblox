@@ -35,6 +35,8 @@ final class PaneWireTests: XCTestCase {
             PaneOpened(stream: "s1", resumed: true, snapshot: screen),
             PaneOpened(stream: "", err: "the session ended", code: PaneCode.gone),
             PaneOpened(stream: "", err: "a phone shows at most 8 panes at once", code: PaneCode.full),
+            PaneOpen(id: "b2c3d4e5f6a1", host: "build-box", cols: 40, rows: 20),
+            PaneOpened(stream: "", err: "the desk does not list this session", code: PaneCode.notListed),
             PaneOutput(stream: "s1", seq: 8, data: Data([0x1b, 0x5b, 0x4b, 0x6f, 0x6b, 0x0d, 0x0a, 0x00, 0xff])),
             PaneOutput(stream: "s1", seq: 9, reset: screen),
             PaneInput(stream: "s1", data: Data("yes\r".utf8)),

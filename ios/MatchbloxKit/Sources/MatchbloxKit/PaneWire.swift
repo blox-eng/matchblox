@@ -10,16 +10,21 @@ public enum PaneCode {
     public static let tmux = "tmux"
     public static let refused = "refused"
     public static let full = "full"
+    /// The desk never listed this session or machine.
+    public static let notListed = "notlisted"
 }
 
 public struct PaneOpen: Codable, Equatable, Sendable {
     public var id: String
+    /// The machine the session runs on, through the desk; nil for the desk itself.
+    public var host: String?
     public var cols: Int
     public var rows: Int
     public var resume: PaneResume?
 
-    public init(id: String, cols: Int, rows: Int, resume: PaneResume? = nil) {
+    public init(id: String, host: String? = nil, cols: Int, rows: Int, resume: PaneResume? = nil) {
         self.id = id
+        self.host = host
         self.cols = cols
         self.rows = rows
         self.resume = resume
