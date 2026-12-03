@@ -107,6 +107,10 @@ what the stop before it holds, and more:
 | goes to the default branch | `default-branch` | | | ● | ● |
 | does anything | `every` | | | | ● |
 
+A push with no new commit and no changed file has nothing to read. It
+waits only when it rewrites pushed history, and then its card says what it
+drops: `review waits · rewrites history · drops 2 commits`.
+
 A test file is `*_test.*`, `*.test.*`, `*.spec.*`, or a file under
 `test/` or `tests/`.
 

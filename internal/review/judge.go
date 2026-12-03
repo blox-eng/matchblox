@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -163,6 +164,9 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		ToDefault: in.Remote.DefaultBranch == "" || in.Ref == "refs/heads/"+in.Remote.DefaultBranch,
 		Rewrites:  rewrites,
 	}
+	if rewrites {
+		f.Drops = dropped(git, sha, in.RemoteSHA, last)
+	}
 	for _, e := range history[max(0, len(history)-recentReviews):] {
 		for _, p := range e.Files {
 			if !slices.Contains(f.Commented, p) {
@@ -171,6 +175,23 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		}
 	}
 	return Judgment{Review: r, Verdict: Decide(in.Stop, r, f, in.Surfaces)}, nil
+}
+
+// dropped counts the commits of the old heads, the remote's and the last
+// pass, that sha lacks.
+func dropped(git func(...string) (string, error), sha string, old ...string) int {
+	args := []string{"rev-list", "--count", "--ignore-missing"}
+	for _, o := range old {
+		if o != "" && o != sha {
+			args = append(args, o)
+		}
+	}
+	out, err := git(append(args, "--not", sha)...)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(out)
+	return n
 }
 
 // newCommits are the commits of base..sha that the remote has on no branch

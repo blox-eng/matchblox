@@ -2,6 +2,7 @@ package proto
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,5 +59,20 @@ func TestPhoneReviewFollowsThePane(t *testing.T) {
 	doc.Reviews[0].Pane = "" // an older service names no pane: by name
 	if got := PhoneReviews(doc); len(got) != 1 {
 		t.Fatalf("cards %+v from a service that names no pane, want one", got)
+	}
+}
+
+// A phone's card of a rewrite with no file says how many commits it drops.
+func TestPhoneReviewSaysWhatARewriteDrops(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "api-fix", Pane: "%1"}}
+	doc.Reviews = []review.Summary{{Session: "api-fix", Pane: "%1", Head: "3f9a2c1", State: "waits", Drops: 2,
+		Why: []review.Reason{{Label: "history"}}, Note: "rewrites history · drops 2 commits"}}
+	got := PhoneReviews(doc)
+	if len(got) != 1 || got[0].Drops != 2 || !slices.Equal(got[0].Why, []string{"history"}) {
+		t.Fatalf("cards %+v, want one that drops 2 for history", got)
+	}
+	if b, _ := json.Marshal(got[0]); !strings.Contains(string(b), `"drops":2`) {
+		t.Fatalf("the wire reads %s", b)
 	}
 }

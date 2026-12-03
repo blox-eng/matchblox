@@ -136,6 +136,10 @@ func (m Model) reviewLines(r review.Summary) (says, why string) {
 	case "cannot-read":
 		return "the review cannot read · " + reviewVisible(r.Note), ""
 	default:
+		if r.Commits == 0 && r.Files == 0 && r.Note != "" { // a rewrite that says what it drops
+			says = "review waits · " + reviewVisible(r.Note)
+			break
+		}
 		says = "review waits · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
 			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed)
 	}

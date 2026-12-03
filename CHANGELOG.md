@@ -21,6 +21,10 @@ All notable changes to matchblox are in this file. The format follows
   that waits in one folder could show on a session in another. Now a card
   follows the session's pane, and shows only on the session whose push
   waits.
+- **A history rewrite says what it drops.** A push that changed no file
+  could show a review card with 0 commits and 0 files and no reason you
+  could see. Now such a card says `rewrites history · drops 2 commits`,
+  and a push with nothing to read and no rewrite does not wait.
 
 ## [0.74.3] - 2026-12-03
 

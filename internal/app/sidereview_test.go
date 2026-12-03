@@ -167,3 +167,16 @@ func TestReviewCardFollowsThePane(t *testing.T) {
 		t.Fatalf("a review of its own pane is not in NEEDS YOU")
 	}
 }
+
+// A push that changes no file but rewrites history says what it drops,
+// never a bare "0 commits · 0 files".
+func TestReviewCardSaysWhatARewriteDrops(t *testing.T) {
+	sum := review.Summary{Session: "ux-pass", Branch: "feature", Head: "3f9a2c1e5b", State: "waits", Drops: 2,
+		Why: []review.Reason{{Label: "history"}}, Note: "rewrites history · drops 2 commits"}
+	m, s := reviewModel(t, sum, nil)
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 3 || !strings.Contains(got[1], "review waits · rewrites history · drops 2 commits") ||
+		strings.Contains(got[1], "0 files") || !strings.Contains(got[2], "why  history") {
+		t.Fatalf("the card reads %q", got)
+	}
+}

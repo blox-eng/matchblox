@@ -26,6 +26,7 @@ type Summary struct {
 	Why     []Reason `json:"why,omitempty"`
 	State   string   `json:"state"`
 	Note    string   `json:"note,omitempty"`
+	Drops   int      `json:"drops,omitempty"` // the commits a rewrite takes off the remote
 }
 
 // NeedsOwner: a review in state needs the owner before anything else of
@@ -37,7 +38,16 @@ func NeedsOwner(state string) bool {
 // SummaryOf sums up r, which waits for the reasons of v.
 func SummaryOf(session, pane string, r Review, v Verdict, state string) Summary {
 	sum := Summary{Session: session, Pane: pane, Repo: r.Repo, Branch: r.Branch, Head: r.Head,
-		Commits: len(r.Commits), Files: len(r.Files), Why: v.Why, State: state}
+		Commits: len(r.Commits), Files: len(r.Files), Why: v.Why, State: state, Drops: v.Drops}
+	if sum.Commits == 0 && sum.Files == 0 && v.Waits { // only a rewrite: say what it drops
+		sum.Note = "rewrites history"
+		switch {
+		case v.Drops == 1:
+			sum.Note += " · drops 1 commit"
+		case v.Drops > 1:
+			sum.Note += fmt.Sprintf(" · drops %d commits", v.Drops)
+		}
+	}
 	for _, f := range r.Files {
 		sum.Added += f.Added
 		sum.Removed += f.Removed

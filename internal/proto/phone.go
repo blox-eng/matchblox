@@ -75,6 +75,7 @@ type PhoneReview struct {
 	Added   int      `json:"added"`
 	Removed int      `json:"removed"`
 	Why     []string `json:"why,omitempty"`
+	Drops   int      `json:"drops,omitempty"` // of a rewrite: the commits it takes off the remote
 }
 
 // PhoneReviews are the review cards of doc's sessions: no path, note or
@@ -91,7 +92,7 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 		}
 		s := doc.Sessions[i]
 		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head,
-			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
+			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed, Drops: r.Drops}
 		for _, w := range r.Why {
 			pr.Why = append(pr.Why, w.Label)
 		}
