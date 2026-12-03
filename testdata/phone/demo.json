@@ -1,228 +1,243 @@
 [
   {
     "host": "desk",
-    "at": "2026-11-29T09:41:00Z",
+    "at": "0001-01-01T00:00:00Z",
     "sessions": [
       {
-        "id": "0826bd707857",
-        "number": 1,
+        "id": "a3c65041dd67",
         "pane": "%1",
-        "name": "ios-native-list",
-        "agent": "claude",
+        "name": "api-fix",
+        "agent": "",
         "host": "desk",
-        "repo": "matchblox",
-        "chain": "ios-native-list",
-        "word": "idle",
-        "busy": false,
-        "ask": {
-          "id": "toolu_1",
-          "questions": [
-            {
-              "question": "How should the native list be fed?",
-              "header": "Feed",
-              "options": [
-                {
-                  "label": "Phone state",
-                  "description": "a trimmed snapshot from the service"
-                },
-                {
-                  "label": "Drawn cells",
-                  "description": "parse the terminal as today"
-                },
-                {
-                  "label": "Both",
-                  "description": "phone state first, cells as a fallback"
-                }
-              ]
-            }
-          ]
-        },
-        "said": [
-          "The list can be fed three ways.",
-          "Each keeps the phone free of paths.",
-          "How should the native list be fed?"
-        ],
-        "status_at": "2026-11-29T09:41:00Z",
-        "turn_end": "2026-11-29T09:41:00Z"
-      },
-      {
-        "id": "7f8905ec3101",
-        "number": 2,
-        "pane": "%2",
-        "name": "rate-limits",
-        "agent": "codex",
-        "host": "desk",
-        "repo": "billing",
-        "chain": "rate-limits",
+        "repo": "",
         "word": "idle",
         "busy": false,
         "permits": true,
-        "said": [
-          "Run the limits migration on the test database?"
-        ],
-        "status_at": "2026-11-29T09:40:00Z",
-        "turn_end": "2026-11-29T09:40:00Z"
+        "group": "WAITS FOR YOU",
+        "asks": true
       },
       {
-        "id": "7acd9832c4cd",
-        "number": 3,
+        "id": "a06491672538",
+        "pane": "%9@mbx",
+        "name": "stoker-s1",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "word": "idle",
+        "busy": false,
+        "permits": true,
+        "group": "WAITS FOR YOU",
+        "asks": true
+      },
+      {
+        "id": "ec313dabd779",
+        "pane": "%7",
+        "name": "chain-a",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "chain": "chain-a",
+        "word": "busy",
+        "busy": true,
+        "group": "WAITS FOR YOU"
+      },
+      {
+        "id": "b9682f8fae9b",
+        "pane": "%8",
+        "name": "chain-b",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "chain": "chain-a",
+        "word": "idle",
+        "busy": false,
+        "group": "WAITS FOR YOU"
+      },
+      {
+        "id": "cb3d218f65b7",
         "pane": "%3",
-        "name": "pocket-belt",
-        "agent": "claude",
+        "name": "migrate",
+        "agent": "",
         "host": "desk",
-        "repo": "matchblox",
-        "chain": "ios-native-list",
+        "repo": "",
         "word": "idle",
         "busy": false,
-        "said": [
-          "The belt scrolls with felt detents.",
-          "Tests pass."
-        ],
-        "status_at": "2026-11-29T09:39:00Z",
-        "turn_end": "2026-11-29T09:39:00Z"
+        "group": "WAITS FOR YOU"
       },
       {
-        "id": "8aaf2a20f33d",
-        "number": 4,
-        "pane": "%4",
-        "name": "billing-fix",
-        "agent": "claude",
-        "host": "desk",
-        "repo": "billing",
-        "chain": "rate-limits",
-        "word": "busy",
-        "busy": true,
-        "said": [
-          "Reading the invoice totals."
-        ],
-        "status_at": "2026-11-29T09:35:00Z"
-      },
-      {
-        "id": "ca2072e9a66c",
-        "number": 5,
-        "pane": "%5",
-        "name": "desk-frame",
-        "agent": "codex",
-        "host": "desk",
-        "repo": "matchblox",
-        "chain": "ios-native-list",
-        "word": "busy",
-        "busy": true,
-        "said": [
-          "Drawing the frame around the list."
-        ],
-        "status_at": "2026-11-29T09:38:00Z"
-      },
-      {
-        "id": "081be73d8119",
-        "number": 6,
-        "pane": "%6",
-        "name": "old-spike",
-        "agent": "claude",
-        "host": "desk",
-        "repo": "matchblox",
-        "word": "held",
-        "busy": false,
-        "said": [
-          "Parked until the spike is needed."
-        ],
-        "status_at": "2026-11-29T08:11:00Z",
-        "turn_end": "2026-11-29T08:11:00Z"
-      }
-    ],
-    "chains": [
-      {
-        "name": "ios-native-list",
-        "count": 3
-      },
-      {
-        "name": "rate-limits",
-        "count": 2
-      }
-    ],
-    "meters": [
-      {
-        "account": "Max",
-        "window": "5h",
-        "percent": 42,
-        "resets": "2026-11-29T11:41:00Z"
-      }
-    ]
-  },
-  {
-    "host": "build-box",
-    "at": "2026-11-29T09:41:00Z",
-    "sessions": [
-      {
-        "id": "0826bd707857",
-        "number": 1,
-        "pane": "%1",
-        "name": "docs-site",
-        "agent": "codex",
+        "id": "16f9d9591599",
+        "pane": "%3",
+        "name": "question",
+        "agent": "",
         "host": "build-box",
-        "repo": "site",
-        "word": "idle",
-        "busy": false,
-        "said": [
-          "The docs build is green.",
-          "Three pages moved under Guides."
-        ],
-        "status_at": "2026-11-29T09:37:00Z",
-        "turn_end": "2026-11-29T09:37:00Z"
-      },
-      {
-        "id": "7f8905ec3101",
-        "number": 2,
-        "pane": "%2",
-        "name": "invoice-pdf",
-        "agent": "claude",
-        "host": "build-box",
-        "repo": "billing",
-        "chain": "invoice-pdf",
+        "repo": "",
         "word": "idle",
         "busy": false,
         "ask": {
-          "id": "toolu_9",
+          "id": "t1",
           "questions": [
             {
-              "question": "Which font should the invoice PDF use?",
-              "options": [
-                {
-                  "label": "Inter"
-                },
-                {
-                  "label": "Source Serif"
-                }
-              ]
+              "question": "Allow the edit?",
+              "options": []
             }
           ]
         },
-        "said": [
-          "Which font should the invoice PDF use?"
-        ],
-        "status_at": "2026-11-29T09:40:00Z",
-        "turn_end": "2026-11-29T09:40:00Z"
+        "group": "WAITS FOR YOU",
+        "asks": true
       },
       {
-        "id": "7acd9832c4cd",
-        "number": 3,
-        "pane": "%3",
-        "name": "landing-copy",
-        "agent": "claude",
+        "id": "a2fc3e2f1409",
+        "pane": "%2",
+        "name": "docs",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "word": "idle",
+        "busy": false,
+        "group": "WAITS FOR YOU"
+      },
+      {
+        "id": "36a41287087d",
+        "pane": "%4",
+        "name": "api-fix",
+        "agent": "",
         "host": "build-box",
-        "repo": "site",
+        "repo": "",
         "word": "busy",
         "busy": true,
-        "said": [
-          "Rewriting the hero line."
-        ],
-        "status_at": "2026-11-29T09:39:00Z"
+        "group": "WORKING"
+      },
+      {
+        "id": "a8b5cd94d326",
+        "pane": "",
+        "name": "stoker",
+        "agent": "",
+        "host": "build-box",
+        "repo": "",
+        "word": "idle",
+        "busy": false,
+        "group": "WORKING",
+        "headless": true
+      },
+      {
+        "id": "fdc2fb4d0793",
+        "pane": "%6",
+        "name": "chain-y",
+        "agent": "",
+        "host": "build-box",
+        "repo": "",
+        "chain": "chain-x",
+        "word": "busy",
+        "busy": true,
+        "group": "WORKING"
+      },
+      {
+        "id": "3c025fc0722c",
+        "pane": "%5",
+        "name": "chain-x",
+        "agent": "",
+        "host": "build-box",
+        "repo": "",
+        "chain": "chain-x",
+        "word": "idle",
+        "busy": false,
+        "group": "WORKING"
+      },
+      {
+        "id": "4e0b36a4abf1",
+        "pane": "%4",
+        "name": "pocket",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "word": "busy",
+        "busy": true,
+        "group": "WORKING"
+      },
+      {
+        "id": "3d3e51b92583",
+        "pane": "%2",
+        "name": "review",
+        "agent": "",
+        "host": "build-box",
+        "repo": "",
+        "word": "busy",
+        "busy": true,
+        "permits": true,
+        "group": "WORKING",
+        "asks": true
+      },
+      {
+        "id": "55f62604bc0f",
+        "pane": "%6",
+        "name": "notes",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "word": "idle",
+        "busy": false,
+        "group": "QUIET"
+      },
+      {
+        "id": "c5cea0c8c644",
+        "pane": "%1",
+        "name": "notes",
+        "agent": "",
+        "host": "build-box",
+        "repo": "",
+        "word": "idle",
+        "busy": false,
+        "group": "QUIET"
+      },
+      {
+        "id": "37fe7f5cfe89",
+        "pane": "%10",
+        "name": "cold",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "word": "idle",
+        "busy": false,
+        "group": "QUIET"
+      },
+      {
+        "id": "2fb5e0765d5b",
+        "pane": "%5",
+        "name": "parked",
+        "agent": "",
+        "host": "desk",
+        "repo": "",
+        "word": "held",
+        "busy": false,
+        "group": "HELD"
       }
     ],
     "chains": [
       {
-        "name": "invoice-pdf",
-        "count": 1
+        "name": "chain-a",
+        "count": 2
+      },
+      {
+        "name": "chain-x",
+        "count": 2
+      }
+    ],
+    "hosts": [
+      {
+        "name": "desk",
+        "host_keys": [
+          "SHA256:ZGVzayBlZDI1NTE5IGhvc3Qga2V5IGZha2UgZm9yIGRlbW8"
+        ],
+        "host8": "d0e1f2a3",
+        "reachable": true
+      },
+      {
+        "name": "build-box",
+        "host_keys": [
+          "SHA256:YnVpbGQtYm94IGVkMjU1MTkgaG9zdCBrZXkgZmFrZQ"
+        ],
+        "host8": "b0c1d2e3",
+        "reachable": true
       }
     ]
   }

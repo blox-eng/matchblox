@@ -1242,15 +1242,17 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 // ticket its notification carried, the review acts and the proposal acts.
 const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
-// phoneStateFor is the next snapshot for a phone: only what its cards show,
-// and the review cards when it reads them.
-func (s *Service) phoneStateFor(reviews bool) (proto.PhoneState, bool) {
+// phoneStateFor is the next snapshot for a phone: the desk's own list of
+// every machine, and the review cards when it reads them. keys and host8
+// name this machine, as its hello does.
+func (s *Service) phoneStateFor(reviews bool, keys []string, host8 string) (proto.PhoneState, bool) {
+	links := s.hostsState().Hosts
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
 		return proto.PhoneState{}, false
 	}
-	p := proto.Phone(s.cur, s.hostName())
+	p := phoneList(proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, s.cur, links)
 	if reviews {
 		p.Reviews = proto.PhoneReviews(s.cur)
 		p.Proposals = proto.PhoneProposals(s.cur)
@@ -1284,7 +1286,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	keys, host8 := s.hostKeys()
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true, Panes: true, HostKeys: keys, Host8: host8,
+		Phone: true, Panes: true, List: true, HostKeys: keys, Host8: host8,
 	}); err != nil {
 		return err
 	}
@@ -1373,7 +1375,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			case <-cl.kick:
 			}
 			if phone {
-				if st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device)); ok && c.Send(proto.KindSnapshot, "", st) != nil {
+				if st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device), keys, host8); ok && c.Send(proto.KindSnapshot, "", st) != nil {
 					c.Close()
 					return
 				}

@@ -123,7 +123,8 @@ type Hello struct {
 	// A client that does not name it gets no review in its snapshots.
 	Reads []string `json:"reads,omitempty"`
 	// List, in a console's hello: it reads every machine from the
-	// service's KindHosts and dials none itself.
+	// service's KindHosts and dials none itself. In the service's hello:
+	// a phone's snapshot is the desk's own list of every machine.
 	List bool `json:"list,omitempty"`
 	// HostKeys are the SHA256 fingerprints of the service's own SSH host
 	// keys, and Host8 the id its pushes carry.
