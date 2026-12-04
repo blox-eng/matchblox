@@ -183,8 +183,9 @@ func (w *worktree) indexSide() side {
 	return mapSide(m)
 }
 
-// sidePairs are the files that differ from a to b, with no renames.
-func (r *repo) sidePairs(a, b side, ps pathspec) ([]pair, error) {
+// sidePairs are the files that differ from a to b, renames found when
+// asked.
+func (r *repo) sidePairs(a, b side, ps pathspec, renames bool) ([]pair, error) {
 	paths := slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(a.paths), b.paths...))))
 	var out []pair
 	for _, p := range paths {
@@ -207,6 +208,75 @@ func (r *repo) sidePairs(a, b side, ps pathspec) ([]pair, error) {
 		}
 		out = append(out, pair{oldPath: p, newPath: p, from: from, to: to})
 	}
+	if !renames {
+		return out, nil
+	}
+	return r.findRenames(out)
+}
+
+// renameLimit is the most deleted or added files whose content the
+// search for renames compares, as git's diff.renameLimit bounds it.
+const renameLimit = 1000
+
+// findRenames joins a deleted file and an added one into a rename: the
+// same content first, then the most alike when they keep half or more,
+// as git's -M does.
+func (r *repo) findRenames(pairs []pair) ([]pair, error) {
+	var gone, added []int
+	for i, p := range pairs {
+		switch {
+		case p.to == nil && p.from.mode != filemode.Submodule:
+			gone = append(gone, i)
+		case p.from == nil && p.to.mode != filemode.Submodule:
+			added = append(added, i)
+		}
+	}
+	if len(gone) == 0 || len(added) == 0 {
+		return pairs, nil
+	}
+	taken := map[int]bool{}
+	join := func(g, a, score int) {
+		pairs[a].oldPath, pairs[a].from, pairs[a].score = pairs[g].oldPath, pairs[g].from, score
+		taken[g], taken[a] = true, true
+	}
+	for _, a := range added {
+		for _, g := range gone {
+			if !taken[g] && pairs[g].from.hash == pairs[a].to.hash {
+				join(g, a, 100)
+				break
+			}
+		}
+	}
+	if len(gone) <= renameLimit && len(added) <= renameLimit {
+		for _, a := range added {
+			best, score := -1, 49
+			for _, g := range gone {
+				if taken[g] || taken[a] {
+					continue
+				}
+				if err := r.ctx.Err(); err != nil {
+					return nil, err
+				}
+				n, err := r.similarity(pair{from: pairs[g].from, to: pairs[a].to})
+				if err != nil {
+					return nil, err
+				}
+				if n > score {
+					best, score = g, n
+				}
+			}
+			if best >= 0 {
+				join(best, a, score)
+			}
+		}
+	}
+	out := make([]pair, 0, len(pairs))
+	for i, p := range pairs {
+		if !taken[i] || p.to != nil {
+			out = append(out, p)
+		}
+	}
+	slices.SortStableFunc(out, func(x, y pair) int { return strings.Compare(x.sortPath(), y.sortPath()) })
 	return out, nil
 }
 
@@ -579,19 +649,19 @@ func diffCmd(r *repo, out *bytes.Buffer, args []string) error {
 			if ferr != nil {
 				return ferr
 			}
-			pairs, err = r.sidePairs(mapSide(files), w.indexSide(), ps)
+			pairs, err = r.sidePairs(mapSide(files), w.indexSide(), ps, !f.has("--no-renames"))
 		case len(commits) == 1:
 			files, ferr := r.treeFiles(commits[0])
 			if ferr != nil {
 				return ferr
 			}
-			pairs, err = r.sidePairs(mapSide(files), w.side(files), ps)
+			pairs, err = r.sidePairs(mapSide(files), w.side(files), ps, !f.has("--no-renames"))
 		default:
 			idx := map[string]file{}
 			for p, e := range w.stage0() {
 				idx[p] = file{mode: e.Mode, hash: e.Hash}
 			}
-			pairs, err = r.sidePairs(w.indexSide(), w.side(idx), ps)
+			pairs, err = r.sidePairs(w.indexSide(), w.side(idx), ps, !f.has("--no-renames"))
 		}
 	default:
 		return unsupported("diff of these revisions")
@@ -682,10 +752,8 @@ func writeNumstat(w *bytes.Buffer, c counted, z bool) {
 		w.WriteString(counts + "\x00" + c.oldPath + "\x00" + c.newPath + "\x00")
 	case z:
 		w.WriteString(counts + c.sortPath() + "\x00")
-	case renamed:
-		w.WriteString(counts + quote(c.oldPath, false) + " => " + quote(c.newPath, false) + "\n")
 	default:
-		w.WriteString(counts + quote(c.sortPath(), false) + "\n")
+		w.WriteString(counts + statName(c) + "\n")
 	}
 }
 
@@ -720,6 +788,45 @@ func plural(n int) string {
 
 // writeStat writes git diff --stat as git does when its output is no
 // terminal: 80 columns.
+// statName is c's name in a stat: a rename shows old => new, its common
+// folders once, as {old => new} between them.
+func statName(c counted) string {
+	if c.from == nil || c.to == nil || c.oldPath == c.newPath {
+		return quote(c.sortPath(), false)
+	}
+	a, b := c.oldPath, c.newPath
+	if qa, qb := quote(a, false), quote(b, false); qa != a || qb != b {
+		return qa + " => " + qb
+	}
+	at := func(s string, i int) byte { // git reads the string's end as a NUL
+		if i == len(s) {
+			return 0
+		}
+		return s[i]
+	}
+	pfx := 0
+	for i := 0; i < len(a) && i < len(b) && a[i] == b[i]; i++ {
+		if a[i] == '/' {
+			pfx = i + 1
+		}
+	}
+	sfx, adjust := 0, 0
+	if pfx > 0 {
+		adjust = 1
+	}
+	for i, j := len(a), len(b); pfx-adjust <= i && pfx-adjust <= j && at(a, i) == at(b, j); i, j = i-1, j-1 {
+		if at(a, i) == '/' {
+			sfx = len(a) - i
+		}
+	}
+	aMid, bMid := max(len(a)-pfx-sfx, 0), max(len(b)-pfx-sfx, 0)
+	mid := a[pfx:pfx+aMid] + " => " + b[pfx:pfx+bMid]
+	if pfx+sfx == 0 {
+		return mid
+	}
+	return a[:pfx] + "{" + mid + "}" + a[len(a)-sfx:]
+}
+
 func writeStat(w *bytes.Buffer, cs []counted) {
 	if len(cs) == 0 {
 		return
@@ -727,7 +834,7 @@ func writeStat(w *bytes.Buffer, cs []counted) {
 	const width = 80
 	maxLen, maxChange, numberWidth, binWidth := 0, 0, 0, 0
 	for _, c := range cs {
-		maxLen = max(maxLen, runewidth.StringWidth(quote(c.sortPath(), false)))
+		maxLen = max(maxLen, runewidth.StringWidth(statName(c)))
 		if c.binary {
 			binWidth = max(binWidth, 14+len(fmt.Sprint(c.added))+len(fmt.Sprint(c.freed)))
 			numberWidth = 3
@@ -752,7 +859,7 @@ func writeStat(w *bytes.Buffer, cs []counted) {
 		}
 	}
 	for _, c := range cs {
-		name, prefix := quote(c.sortPath(), false), ""
+		name, prefix := statName(c), ""
 		if runewidth.StringWidth(name) > nameWidth {
 			prefix = "..."
 			keep := max(nameWidth-3, 0)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,7 +13,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/blox-eng/matchblox/internal/gitsafe"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/remote"
 	"github.com/blox-eng/matchblox/internal/review"
 )
@@ -30,65 +29,39 @@ const (
 
 var errReviewBig = errors.New("git's answer is too large")
 
-// reviewGit runs git in dir on the host that owns the session and returns
-// its stdout: "" is this machine, else ssh to that peer. A test replaces it.
-// An error never carries git's stderr: it can quote a line of a file.
+// reviewGit reads git args in dir on the host that owns the session and
+// returns the answer: "" is this machine, in-process, else that peer's
+// matchblox over ssh. A test replaces it. An error never carries what was
+// read: it can quote a line of a file.
 var reviewGit = func(host, dir string, args ...string) (string, error) {
-	argv := slices.Concat([]string{"git"}, gitsafe.Args, []string{"--no-optional-locks", "-c", "core.quotepath=off", "-C", dir}, args)
-	noIndex := slices.Contains(args, "--no-index") // exit 1 is "the files differ", not a failure
+	var out []byte
+	var err error
 	if host != "" {
-		out, err := hostRun(peerGitArgv(host, argv))
-		if noIndex && exitOne(err) {
-			err = nil
-		}
-		if err == nil && len(out) > reviewGitMax {
-			return "", errReviewBig
-		}
-		return out, err
+		var s string
+		s, err = hostRun(peerGitArgv(host, dir, args))
+		out = []byte(s)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		out, err = gitread.Run(ctx, dir, args...)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // read-only git commands, separate argv
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }), append(gitsafe.Env, "GIT_TERMINAL_PROMPT=0")...)
-	out := &capBuf{max: reviewGitMax}
-	cmd.Stdout = out
-	if err := cmd.Run(); err != nil && (!noIndex || !exitOne(err)) {
-		if out.over {
-			return "", errReviewBig
-		}
+	switch {
+	case err != nil:
 		return "", fmt.Errorf("git %s did not succeed", args[0])
+	case len(out) > reviewGitMax:
+		return "", errReviewBig
 	}
-	return string(out.b), nil
+	return string(out), nil
 }
 
-// exitOne tells if err is a process that exited with status 1.
-func exitOne(err error) bool {
-	var ee *exec.ExitError
-	return errors.As(err, &ee) && ee.ExitCode() == 1
-}
-
-// peerGitArgv is ssh that runs the git argv on host, as the builder's own
-// login, and prints its stdout.
-func peerGitArgv(host string, git []string) []string {
-	script := remote.Quote(append([]string{"/bin/sh", "-c", `PATH="` + remote.HostPath + `:$PATH"; export PATH; export ` + strings.Join(gitsafe.Env, " ") + `; exec "$@"`, "sh"}, git...))
+// peerGitArgv is ssh that has matchblox on host, as the builder's own
+// login, read git args in dir and print the answer. A peer whose
+// matchblox has no gitread does not answer.
+func peerGitArgv(host, dir string, args []string) []string {
+	read := slices.Concat([]string{"matchblox", "gitread", "-C", dir, "--"}, args)
+	script := remote.Quote(append([]string{"/bin/sh", "-c", `PATH="` + remote.HostPath + `:$PATH"; export PATH; exec "$@"`, "sh"}, read...))
 	argv := append([]string{"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"}, remote.NoForward()...)
 	return append(argv, "--", host, script)
-}
-
-// capBuf keeps what is written to it, up to max bytes.
-type capBuf struct {
-	b    []byte
-	max  int
-	over bool
-}
-
-func (c *capBuf) Write(p []byte) (int, error) {
-	if len(c.b)+len(p) > c.max {
-		c.over = true
-		return 0, errReviewBig
-	}
-	c.b = append(c.b, p...)
-	return len(p), nil
 }
 
 // reviewLine is a line of a file's diff, as the review draws it. kind is

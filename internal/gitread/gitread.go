@@ -11,13 +11,14 @@
 //
 // Where it answers otherwise than git: a diff uses go-git's Myers line
 // diff, not --histogram, so its hunks may differ while its files, counts
-// and new text agree; a diff against the working tree or the index finds
-// no renames, a rename there is a deletion and an addition; a rename's
-// score is its own, near git's; an abbreviated hash is always 7 digits;
-// status reads a submodule's HEAD, not its own changes, and ignores
+// and new text agree; a rename's score is its own, near git's, and
+// renames are looked for whatever diff.renames says, among at most 1000
+// files a side; an abbreviated hash is always 7 digits; status reads a
+// submodule's HEAD, not its own changes, and ignores
 // status.showUntrackedFiles; branch names a detached HEAD "detached at"
 // its commit; linked worktrees list by their folder's name; neither the
-// system config nor a config include is read.
+// system config nor a config include is read; a revision is a sha or a
+// ref, never one with ^ or ~ after it.
 package gitread
 
 import (

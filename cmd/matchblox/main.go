@@ -149,6 +149,8 @@ func run(args []string) error {
 			return gateMain(args[1:])
 		case "prepush":
 			os.Exit(prepush(args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
+		case "gitread":
+			os.Exit(gitreadMain(args[1:], os.Stdout, os.Stderr))
 		case "authorize":
 			return authorize(args[1:])
 		case "pair":

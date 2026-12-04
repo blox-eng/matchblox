@@ -198,7 +198,7 @@ func TestSameBytesAsGit(t *testing.T) {
 		if err != nil && !slices.Contains(tc.args, "--no-index") {
 			t.Fatalf("git %s: %v", name, err)
 		}
-		got, err := gitread.Run(context.Background(), dir, readerArgs(tc.args)...)
+		got, err := gitread.Run(context.Background(), dir, tc.args...)
 		if err != nil {
 			t.Errorf("gitread %s: %v", name, err)
 			continue
@@ -207,16 +207,6 @@ func TestSameBytesAsGit(t *testing.T) {
 			t.Errorf("gitread %s\n got: %q\nwant: %q", name, got, want)
 		}
 	}
-}
-
-// readerArgs is what a caller passes for the reader: -M where git was
-// told --no-renames, as the reader finds none against the working tree.
-func readerArgs(args []string) []string {
-	out := slices.Clone(args)
-	if i := slices.Index(out, "--no-renames"); i >= 0 && out[0] == "diff" {
-		out[i] = "-M"
-	}
-	return out
 }
 
 // TestSameAnswerAsGit: a command whose answer is its exit status answers
@@ -275,6 +265,41 @@ func TestBrokenHeadIsNoRepository(t *testing.T) {
 	}
 }
 
+// TestRenameAgainstTheWorkingTree: a file moved and edited in the
+// checkout, staged or not, is one rename, as git's -M finds it.
+func TestRenameAgainstTheWorkingTree(t *testing.T) {
+	f := newFixture(t)
+	body := "one\ntwo\nthree\nfour\nfive\nsix\n"
+	dir := f.repo(map[string]string{"notes.txt": body, "same.txt": "same\n", "other.txt": "other\n", "docs/guide/a.md": body})
+	f.git(dir, "mv", "notes.txt", "list.txt")
+	write(t, filepath.Join(dir, "list.txt"), body+"seven\n")
+	f.git(dir, "mv", "same.txt", "moved.txt")
+	f.git(dir, "mv", "docs/guide/a.md", "docs/guide/b.md")
+	diff := []string{"--no-color", "--no-ext-diff", "--no-textconv", "-M"}
+	for _, args := range [][]string{
+		append(append([]string{"diff", "--numstat", "-z"}, diff...), "--end-of-options", "HEAD"),
+		append(append([]string{"diff", "--name-status"}, diff...), "--end-of-options", "HEAD"),
+		append(append([]string{"diff", "--cached", "--numstat"}, diff...), "--end-of-options", "HEAD"),
+		{"diff", "--stat"},
+		{"diff", "--cached", "--stat"},
+		{"diff", "--shortstat", "HEAD"},
+		append(append([]string{"diff", "-U3"}, diff...), "--end-of-options", "HEAD"),
+	} {
+		want, err := f.try(dir, append(slices.Clone(safe), args...)...)
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		got, err := gitread.Run(context.Background(), dir, args...)
+		if err != nil {
+			t.Errorf("gitread %v: %v", args, err)
+			continue
+		}
+		if string(got) != want {
+			t.Errorf("gitread %v\n got: %q\nwant: %q", args, got, want)
+		}
+	}
+}
+
 // TestSamePatchAsGit: a patch may split its hunks otherwise than git's
 // histogram does, but parses to the same files and counts, and applies to
 // the old side to give the new.
@@ -295,7 +320,7 @@ func TestSamePatchAsGit(t *testing.T) {
 		{
 			args: append(append([]string{"diff", "-U3"}, flags...), "--no-renames", "--end-of-options", "main"),
 			old:  "main", new: "",
-			numstat: append(append([]string{"diff", "--numstat", "-z"}, flags...), "-M", "--end-of-options", "main"),
+			numstat: append(append([]string{"diff", "--numstat", "-z"}, flags...), "--no-renames", "--end-of-options", "main"),
 		},
 		{
 			args: append(append([]string{"diff", "-U3"}, flags...), "-M", "--end-of-options", "main", "feature", "--", ":(literal)a.txt", ":(literal)tail.txt"),
@@ -311,7 +336,7 @@ func TestSamePatchAsGit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("git %s: %v", name, err)
 		}
-		got, err := gitread.Run(context.Background(), d.dir, readerArgs(tc.args)...)
+		got, err := gitread.Run(context.Background(), d.dir, tc.args...)
 		if err != nil {
 			t.Fatalf("gitread %s: %v", name, err)
 		}
