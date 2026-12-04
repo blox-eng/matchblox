@@ -73,7 +73,7 @@ The card reads the whole branch against the point where it left the
 default branch, as its pull request does. It blocks nothing: it is not in
 `NEEDS YOU`, counts in no `need you` number and goes to no phone. `D`
 opens it; with several, `D` lists the branches and `⏎` opens the chosen
-one. `y` approves its head. The card then leaves,
+one. While a card of the session waits, the list starts with that card. `y` approves its head. The card then leaves,
 and stays away while later pushes change only the files you approved,
 also after a rebase or an amend. A push that changes another file brings
 it back. The card also leaves once the branch is merged: when the

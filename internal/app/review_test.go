@@ -1970,6 +1970,27 @@ func TestDListsTheBranchesReadyForReview(t *testing.T) {
 	}
 }
 
+// D on a session whose card waits, with a branch ready for review too,
+// lists the card first, then the ready branch.
+func TestDListsTheReadyBranchesUnderAWaitingCard(t *testing.T) {
+	repo := reviewRepo(t)
+	d := newReviewDesk(t, repo, "main")
+	d.m.homeReviews = append(d.m.homeReviews,
+		review.Summary{Session: "ux-pass", Pane: "%7", Branch: "fix-1", Head: "3f9a2c1e5b", Commits: 1, Files: 1, State: "ready", Dir: repo},
+		review.Summary{Session: "ux-pass", Pane: "%7", Branch: "risky", Head: "9e8d7c6b5a", Commits: 2, Files: 1, State: "waits", Dir: repo})
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	if d.m.menu == nil || len(d.m.menu.items) != 2 || !strings.Contains(d.m.menu.items[0].label, "risky") || !strings.Contains(d.m.menu.items[1].label, "fix-1") {
+		t.Fatalf("D opened %+v, want a list of risky, then fix-1", d.m.menu)
+	}
+	d.press(t, "down")
+	d.press(t, "enter")
+	rs := d.tm.respawns()
+	if len(rs) != 1 || !slices.Contains(rs[0], "fix-1") {
+		t.Fatalf("respawns %q, want the review of fix-1", rs)
+	}
+}
+
 // Hostile: the agent replaces the card's commit, in its clone, with an
 // innocent one. The desk shows the commit itself.
 func TestTheDeskShowsTheCommitNotItsReplacement(t *testing.T) {

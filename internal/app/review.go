@@ -96,8 +96,12 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 		return m, m.reviewFocus() // already open: the keys go back to it
 	}
 	r, carded := m.reviewOf(s)
-	if ready := m.readyOf(s); carded && r.State == "ready" && len(ready) > 1 {
-		return m.listReady(s, ready), nil
+	list := m.readyOf(s)
+	if carded && r.State != "ready" {
+		list = append([]review.Summary{r}, list...)
+	}
+	if carded && len(list) > 1 {
+		return m.listReady(s, list), nil
 	}
 	return m, m.openReview(s, host, r, carded)
 }
@@ -117,13 +121,18 @@ func (m Model) readyOf(s sample.Session) []review.Summary {
 	return out
 }
 
-// listReady opens the list of s's branches ready for review under its
-// row: ⏎ opens the chosen branch's review.
-func (m Model) listReady(s sample.Session, ready []review.Summary) Model {
+// listReady opens the list of s's cards under its row, a card that needs
+// the owner first, then the branches ready for review: ⏎ opens the chosen
+// card's review.
+func (m Model) listReady(s sample.Session, cards []review.Summary) Model {
 	host := cmp.Or(s.Host, m.opt.Host)
-	items := make([]menuItem, len(ready))
-	for i, r := range ready {
-		items[i] = menuItem{label: reviewVisible(r.Branch) + " · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file"),
+	items := make([]menuItem, len(cards))
+	for i, r := range cards {
+		label := reviewVisible(r.Branch)
+		if r.State != "ready" {
+			label += " · " + reviewVisible(r.State)
+		}
+		items[i] = menuItem{label: label + " · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file"),
 			run: func(m *Model) tea.Cmd { return m.openReview(s, host, r, true) }}
 	}
 	m = m.openMenuOnChosen()
