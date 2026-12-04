@@ -28,34 +28,42 @@ const zeroSHA = "0000000000000000000000000000000000000000"
 
 // pushAct judges the push a match's pre-push hook asks about, as the
 // hook's process pid: why it waits, "" when it goes. Only a line to the
-// remote's default branch is judged; every other line goes. Each branch
+// remote's default branch is judged; every other line goes, also when the
+// service cannot ask the remote, read its config or open its records.
+// The remote's own word names the default branch, else the clone's
+// record of it, else main or master. Each branch
 // of a push from a checkout is recorded with its owner and whether it
 // waits, and the pass of each line that goes is kept: in the service's
 // records, which no match can write.
 func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto.PushReply {
 	ctx, cancel := context.WithTimeout(ctx, pushJudgeTimeout)
 	defer cancel()
-	records, err := s.reviewRecords()
-	if err != nil {
-		return proto.PushReply{Why: "push waits: the review cannot open its records: " + err.Error()}
-	}
 	if !filepath.IsAbs(ask.Dir) {
 		return proto.PushReply{Why: "push waits: matchblox cannot tell which checkout pushes"}
 	}
 	run := s.reviewGit()
-	remote, err := review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL)
+	repo := review.RepoKey(ctx, run, ask.Dir)
+	var fault string // why a line to the default branch waits unjudged
+	records, err := s.reviewRecords()
 	if err != nil {
-		return proto.PushReply{Why: review.RemoteUnseen(remote)}
+		fault = "push waits: the review cannot open its records: " + err.Error()
+	}
+	remote, err := review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL)
+	if err != nil && fault == "" {
+		fault = review.RemoteUnseen(remote)
+	}
+	if remote.DefaultBranch == "" {
+		remote.DefaultBranch = s.cloneDefault(ctx, run, ask.Dir, repo, ask.Remote, ask.URL)
 	}
 	cfg, err := config.Load(s.configPath())
-	if err != nil { // it may hold a stricter gate
-		return proto.PushReply{Why: "push waits: config.toml does not parse: " + err.Error()}
+	if err != nil && fault == "" { // it may hold a stricter gate
+		fault = "push waits: config.toml does not parse: " + err.Error()
 	}
 	h := hold{run: run, dir: ask.Dir, reviews: s.reviewsRoot(), records: records, remote: remote,
-		repo: review.RepoKey(ctx, run, ask.Dir), surfaces: cfg.Review.SurfacesOrDefault()}
+		repo: repo, surfaces: cfg.Review.SurfacesOrDefault()}
 	h.stop = cfg.Review.StopFor(h.repo)
 	top, _ := run(ctx, ask.Dir, "rev-parse", "--show-toplevel")
-	checkout := strings.TrimSpace(string(top)) == ask.Dir // a bare clone has none
+	checkout := records != nil && strings.TrimSpace(string(top)) == ask.Dir // a bare clone has none
 	owner := s.pushOwner(pid)
 	var passes []review.Pass
 	var why string
@@ -71,7 +79,11 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 			continue // a delete or a tag: neither lands on the default branch
 		}
 		held := false
-		if why == "" && (remote.DefaultBranch == "" || branch == remote.DefaultBranch) {
+		switch toDefault := branch == remote.DefaultBranch || remote.DefaultBranch == "" && (branch == "main" || branch == "master"); {
+		case !toDefault || why != "":
+		case fault != "":
+			why, held = fault, true
+		default:
 			p, w := h.ref(ctx, branch, local, remoteRef, remoteSHA)
 			if held = w != ""; held {
 				why = w
@@ -232,4 +244,18 @@ func (s *Service) startOf(pid int) (uint64, bool) {
 		return s.procStart(pid)
 	}
 	return startOf(pid)
+}
+
+// cloneDefault is the default branch of the remote called name at url as
+// the clone knows it, when the remote does not say: the record made before
+// the agent ran, else what its remote-tracking refs say. "" none.
+func (s *Service) cloneDefault(ctx context.Context, run gitscan.Runner, dir, repo, name, url string) string {
+	if recorded, err := review.Defaults(s.reviewsRoot(), repo); err == nil && recorded[url].Branch != "" {
+		return recorded[url].Branch
+	}
+	_, views, err := refViews(ctx, run, dir, map[string]string{name: url})
+	if err != nil {
+		return ""
+	}
+	return views[name].DefaultBranch
 }

@@ -1033,3 +1033,40 @@ func TestTheServiceRecordsTheCheckoutOfAPush(t *testing.T) {
 		t.Fatalf("pushes %+v, %v after a bare clone's push, want the one", ps, err)
 	}
 }
+
+// The service cannot ask the remote (no credentials in its environment,
+// say). A work branch still goes; only a push to the clone's default
+// branch waits, for the remote it cannot see.
+func TestAWorkBranchGoesWhenTheServiceCannotAskTheRemote(t *testing.T) {
+	w := newHookWorld(t)
+	asks := w.svc.ReviewGit
+	w.svc.ReviewGit = func(ctx context.Context, d string, args ...string) ([]byte, error) {
+		if args[0] == "ls-remote" {
+			return nil, errors.New("Permission denied (publickey)")
+		}
+		return asks(ctx, d, args...)
+	}
+	w.work()
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil || w.remoteHas("feat") != head {
+		t.Fatalf("a work branch waits: %v\n%s", err, out)
+	}
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat:main")
+	if want := "push waits: the review cannot see what origin has: fetch it"; err == nil || !strings.Contains(out, want) {
+		t.Fatalf("got %v\n%s\nwant %q", err, out, want)
+	}
+}
+
+// A new, empty remote names no default branch: the first push of a work
+// branch to it goes.
+func TestTheFirstPushToAnEmptyRemoteGoes(t *testing.T) {
+	w := newHookWorld(t)
+	fresh := filepath.Join(filepath.Dir(w.remote), "fresh.git")
+	w.git(w.env, w.repo, "init", "-q", "--bare", fresh)
+	w.git(w.env, w.repo, "remote", "add", "fresh", fresh)
+	w.work()
+	w.commit(w.repo, ".github/workflows/x.yml")
+	if out, err := w.try(w.match(), w.repo, "push", "fresh", "feat"); err != nil {
+		t.Fatalf("the first push of a work branch waits: %v\n%s", err, out)
+	}
+}
