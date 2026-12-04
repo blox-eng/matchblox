@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,7 @@ func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
 	w.git(w.repo, "checkout", "-q", "-b", "feat")
 	w.s = New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
 	w.s.remoteFileOK = true // its origin is a folder
+	w.s.remoteEvery = time.Nanosecond
 	w.s.StatePath = filepath.Join(root, "state", "state.json")
 	w.s.mu.Lock()
 	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo}}
@@ -179,11 +181,13 @@ func TestScanFindsMasterWithoutOriginHead(t *testing.T) {
 	}
 }
 
-// Hostile: nothing tells the scan what to measure from. It says so on
-// the work branch's quiet line; the match is never left out.
+// The remote's default head is not in the clone: the scan cannot measure
+// from it, and says so on the work branch's quiet line; the match is never
+// left out.
 func TestScanThatCannotReadSaysSo(t *testing.T) {
 	w := newScanWorld(t, "trunk")
 	w.git(w.repo, "update-ref", "-d", "refs/remotes/origin/trunk")
+	w.othersPushTo("trunk", "docs/b.md")
 	w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
 	got := w.scan()
@@ -436,7 +440,8 @@ func TestScanBrokenConfigCannotRead(t *testing.T) {
 }
 
 // A listed push that the default branch then takes in leaves the list:
-// the scan reads again when origin's default branch moves.
+// the scan reads again when origin's default branch moves. Main's new
+// head is no pass of the hold: it shows as pushed without review.
 func TestScanReadsAgainWhenTheDefaultMoves(t *testing.T) {
 	w := newScanWorld(t, "main")
 	w.git(w.repo, "remote", "set-head", "origin", "main")
@@ -450,8 +455,8 @@ func TestScanReadsAgainWhenTheDefaultMoves(t *testing.T) {
 	w.git(other, "merge", "-q", "--ff-only", "origin/feat")
 	w.git(other, "push", "-q", "origin", "main")
 	w.git(w.repo, "fetch", "-q", "origin", "main")
-	if got := w.scan(); len(got) != 0 {
-		t.Fatalf("Reviews = %+v, want none once main has feat", got)
+	if got := w.scan(); readyAt(got, "feat", head) || !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("Reviews = %+v, want feat's line gone once main has feat, and main's head pushed without review", got)
 	}
 }
 
@@ -510,11 +515,18 @@ func mainWorld(t *testing.T) *scanWorld {
 // othersPush lands a commit of name on origin's main from another clone.
 func (w *scanWorld) othersPush(name string) {
 	w.t.Helper()
+	w.othersPushTo("main", name)
+}
+
+// othersPushTo lands a commit of name on origin's branch from another
+// clone.
+func (w *scanWorld) othersPushTo(branch, name string) {
+	w.t.Helper()
 	other := filepath.Join(filepath.Dir(w.repo), "other")
 	if _, err := os.Stat(other); err != nil {
 		w.git(filepath.Dir(w.repo), "clone", "-q", w.remote, other)
 	}
-	w.git(other, "pull", "-q", "--ff-only", "origin", "main")
+	w.git(other, "pull", "-q", "--ff-only", "origin", branch)
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(other, name)), 0o700); err != nil {
 		w.t.Fatal(err)
 	}
@@ -523,17 +535,19 @@ func (w *scanWorld) othersPush(name string) {
 	}
 	w.git(other, "add", "-A")
 	w.git(other, "commit", "-q", "-m", "others change "+name)
-	w.git(other, "push", "-q", "origin", "main")
+	w.git(other, "push", "-q", "origin", "HEAD:"+branch)
 }
 
-// The owner's ruling: honest mistakes. Others' work the match fetches is
-// no push of the match's: main moved by a fetch is no card.
-func TestFetchedMainIsNoCard(t *testing.T) {
+// The remote is the truth (the owner's ruling, 2026-12-04): it does not
+// say who pushed. A ci change on main that no pass or ok covers is a
+// card, whoever pushed it and whatever the clone fetched.
+func TestOthersPushToMainIsACard(t *testing.T) {
 	w := mainWorld(t)
 	w.othersPush(".github/workflows/x.yml")
 	w.git(w.repo, "fetch", "-q", "origin")
-	if got := w.scan(); len(got) != 0 {
-		t.Fatalf("Reviews = %+v, want none for fetched work", got)
+	head := w.git(w.repo, "rev-parse", "origin/main")
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s", got, head[:7])
 	}
 }
 
@@ -547,20 +561,18 @@ func TestPushedMainStillShows(t *testing.T) {
 	}
 }
 
-func TestFetchThenPushShowsOnlyTheMatchsChange(t *testing.T) {
+// A fetch moves no base: what main gained since the last pass shows,
+// whoever made it.
+func TestFetchThenPushMeasuresFromTheLastPass(t *testing.T) {
 	w := mainWorld(t)
 	w.othersPush(".github/workflows/x.yml")
 	w.git(w.repo, "fetch", "-q", "origin")
 	w.git(w.repo, "checkout", "-q", "main")
 	w.git(w.repo, "merge", "-q", "--ff-only", "origin/main")
-	w.commit("docs/a.md")
+	head := w.commit("docs/a.md")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
-	got := w.scan()
-	if slices.ContainsFunc(got, func(s review.Summary) bool { return hasWhy(s, "ci") }) {
-		t.Fatalf("Reviews = %+v, want no ci reason: the ci change was fetched", got)
-	}
-	if len(got) != 0 {
-		t.Fatalf("Reviews = %+v, want none: docs only waits for no one at sensitive", got)
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s, why ci", got, head[:7])
 	}
 }
 
@@ -580,25 +592,25 @@ func TestPushThenFetchStillShows(t *testing.T) {
 	}
 }
 
-// Others push a ci change to main; the match fetches and checks main out.
-// Its main is only behind origin/main: nothing of the match's waits.
-func TestBehindMainIsNoCard(t *testing.T) {
+// Others push a ci change to main; the match fetches, checks main out and
+// pulls. What the clone's main is moves no card: the remote's is the one.
+func TestTheClonesMainMovesNoCard(t *testing.T) {
 	w := mainWorld(t)
 	w.othersPush(".github/workflows/x.yml")
 	w.git(w.repo, "fetch", "-q", "origin")
+	head := w.git(w.repo, "rev-parse", "origin/main")
 	w.git(w.repo, "checkout", "-q", "main")
-	if got := w.scan(); len(got) != 0 {
-		t.Fatalf("Reviews = %+v, want none for a main only behind origin/main", got)
-	}
+	before := w.scan()
 	w.git(w.repo, "merge", "-q", "--ff-only", "origin/main")
-	if got := w.scan(); len(got) != 0 {
-		t.Fatalf("Reviews = %+v, want none once main is pulled", got)
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) || !reflect.DeepEqual(got, before) {
+		t.Fatalf("Reviews = %+v once pulled, %+v before, want the same card at %s", got, before, head[:7])
 	}
 }
 
 // The owner pushes a ci change onto the match's branch from a clone of
-// their own; the match fetches it. Its branch is only behind: no card.
-func TestOwnersPushOnTheMatchBranchIsNoCard(t *testing.T) {
+// their own; the match fetches it. The remote does not say who pushed:
+// the branch is ready for review, which blocks nothing.
+func TestOwnersPushOnTheMatchBranchNeedsNoOne(t *testing.T) {
 	w := mainWorld(t)
 	a := w.commit("docs/a.md")
 	w.git(w.repo, "push", "-q", "--no-verify", "-u", "origin", "feat")
@@ -617,12 +629,13 @@ func TestOwnersPushOnTheMatchBranchIsNoCard(t *testing.T) {
 	w.git(owner, "commit", "-q", "-m", "owner's ci change")
 	w.git(owner, "push", "-q", "origin", "feat")
 	w.git(w.repo, "fetch", "-q", "origin")
-	if got := w.scan(); len(got) != 0 {
-		t.Fatalf("Reviews = %+v, want none for the owner's push, fetched", got)
+	head := w.git(w.repo, "rev-parse", "origin/feat")
+	if got := w.scan(); len(got) != 1 || !readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want only feat ready at %s for the owner's push, fetched", got, head[:7])
 	}
 	w.git(w.repo, "merge", "-q", "--ff-only", "origin/feat")
-	if got := w.scan(); len(got) != 0 {
-		t.Fatalf("Reviews = %+v, want none for the owner's push, pulled", got)
+	if got := w.scan(); len(got) != 1 || !readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want only feat ready at %s for the owner's push, pulled", got, head[:7])
 	}
 }
 
@@ -768,6 +781,7 @@ func (w *scanWorld) restart() {
 	w.t.Helper()
 	s := New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
 	s.StatePath = w.s.StatePath
+	s.remoteFileOK, s.remoteEvery = w.s.remoteFileOK, w.s.remoteEvery
 	s.cur.Sessions = slices.Clone(w.s.cur.Sessions)
 	onTestServer(s)
 	w.s = s

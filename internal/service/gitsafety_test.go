@@ -518,8 +518,8 @@ func TestAnUnpushedCommitOnMainIsNoCard(t *testing.T) {
 }
 
 // A repository whose default branch is trunk, with no origin/HEAD in the
-// clone: the service measures from its recorded default, and with none it
-// never judges a work branch as the default branch.
+// clone: the service measures from the remote's own HEAD, recorded or not,
+// and never judges a work branch as the default branch.
 func TestAWorkBranchIsNeverJudgedAsTheDefault(t *testing.T) {
 	for _, recorded := range []bool{true, false} {
 		t.Run(fmt.Sprint("recorded: ", recorded), func(t *testing.T) {
@@ -534,7 +534,7 @@ func TestAWorkBranchIsNeverJudgedAsTheDefault(t *testing.T) {
 				t.Fatalf("Reviews = %+v: a work branch needs the owner", got)
 			}
 			i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "feat" })
-			if i < 0 || got[i].Head != head || got[i].State != "ready" || recorded != (got[i].Note == "") {
+			if i < 0 || got[i].Head != head || got[i].State != "ready" || got[i].Note != "" {
 				t.Fatalf("Reviews = %+v, want feat ready at %s", got, head[:7])
 			}
 		})

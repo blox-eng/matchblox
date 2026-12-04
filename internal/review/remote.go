@@ -34,7 +34,7 @@ func AskRemote(ctx context.Context, run gitscan.Runner, dir, name, url string) (
 			}
 			continue
 		}
-		if !IsSHA(left) {
+		if !isHex(left) {
 			return v, fmt.Errorf("ls-remote answered %q", line)
 		}
 		if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
@@ -47,6 +47,11 @@ func AskRemote(ctx context.Context, run gitscan.Runner, dir, name, url string) (
 // RemoteUnseen is why a push waits when what v has cannot be read.
 func RemoteUnseen(v RemoteView) string {
 	return "push waits: the review cannot see what " + v.Name + " has: fetch it"
+}
+
+// isHex: s names an object in hex.
+func isHex(s string) bool {
+	return s != "" && len(s) <= 64 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 // IsSHA: s is a full commit name, sha-1 or sha-256.

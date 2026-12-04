@@ -204,8 +204,18 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 			return []byte("origin\tgit@example.com:acme/app.git (fetch)\norigin\tgit@example.com:acme/app.git (push)\n"), nil
 		}
 		return []byte("git@example.com:acme/app.git\n"), nil
-	case "reflog", "ls-remote":
+	case "reflog":
 		return nil, nil
+	case "ls-remote": // what for-each-ref says of origin
+		def := "0b1c2d3"
+		if m.remote != "" && !m.work {
+			def = m.remote
+		}
+		heads := "ref: refs/heads/" + m.def() + "\tHEAD\n" + def + "\tHEAD\n" + def + "\trefs/heads/" + m.def() + "\n"
+		if m.remote != "" && m.work {
+			heads += m.remote + "\trefs/heads/" + m.branch + "\n"
+		}
+		return []byte(heads), nil
 	case "merge-base":
 		if slices.Contains(args, "--is-ancestor") { // the base is an ancestor of all, and each commit of itself
 			if a := args[len(args)-2]; a != m.mergeBase && a != last {
@@ -266,6 +276,7 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 	s.StatePath = filepath.Join(tb.TempDir(), "state.json")
 	g := newScriptedGit()
 	s.ReviewGit, s.reviewGone = g.run, g.gone
+	s.remoteEvery = time.Nanosecond // each checkout's scripted remote is its own
 	var sessions []sample.Session
 	for i := range n {
 		dir := fmt.Sprintf("/work/m%d", i)

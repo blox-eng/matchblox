@@ -20,8 +20,7 @@ var ErrUnseen = errors.New("review: the remote's default branch is not in this c
 const maxWalk = 5000
 
 // RemoteView is what a remote has: the branch its HEAD names and the commit
-// of each branch. The hold asks the remote; the scan reads the clone's
-// remote-tracking refs.
+// of each branch, as the service asked the remote.
 type RemoteView struct {
 	Name, URL     string            // URL keys the store's passes
 	DefaultBranch string            // "" when unknown
@@ -41,11 +40,8 @@ type JudgeInput struct {
 	Store     *Store
 	Stop      string
 	Surfaces  map[string][]string
-	// Seen are heads judged on their own: SHA is measured from the newest
-	// of them it descends from, as from an approval.
-	Seen []string
-	// Held are commits the remote is known to have held at Ref, such as
-	// the reflog of a remote-tracking ref: a pass to one of them was taken.
+	// Held are commits the remote is known to have held at Ref, as the
+	// service saw it: a pass to one of them was taken.
 	Held []string
 	// Passes are the heads the hold let go to Ref on Remote, oldest first,
 	// from the service's records.
@@ -108,9 +104,6 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		return Judgment{Done: true}, nil
 	}
 	defaultSHA := in.Remote.DefaultSHA()
-	for _, s := range in.Seen {
-		marks[s] = true
-	}
 	base := ""
 	if len(marks) > 0 {
 		args := []string{"rev-list", "--topo-order", "--max-count=" + fmt.Sprint(maxWalk), "--ignore-missing", sha}
@@ -284,8 +277,7 @@ func landed(git func(...string) (string, error), defaultSHA, sha string, files [
 // Ready reads a work branch as its pull request does: in.SHA against its
 // merge base with the remote's default branch, every commit since. Done:
 // nothing to read, the branch landed on the default branch, or a head of
-// in.Ref that the owner approved, that was passed or that a fetch brought
-// (in.Seen) covers it: in.SHA descends from it and the commits since
+// in.Ref that the owner approved or that was passed covers it: in.SHA descends from it and the commits since
 // change no file that head did not, or in.SHA is a rebase of it whose
 // change has no file that head's change did not.
 func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (Judgment, error) {
@@ -323,7 +315,7 @@ func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	if err != nil {
 		return Judgment{}, err
 	}
-	marks := append(slices.Clone(in.Passes), in.Seen...)
+	marks := slices.Clone(in.Passes)
 	for head, a := range k.Approvals {
 		if a.For.URL == in.Remote.URL && a.For.Ref == in.Ref {
 			marks = append(marks, head)

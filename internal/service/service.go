@@ -139,18 +139,19 @@ type Service struct {
 	ConfigPath string
 	// LearnRun runs the agent CLI headless, with stdin, for the rules a
 	// sent review proposes (RunHeadless). Nil: no rule is learned.
-	LearnRun   func(ctx context.Context, argv []string, stdin []byte) ([]byte, error)
-	learnLog   io.Writer                    // where a failed learn is logged. Nil: stderr
-	reviewLog  io.Writer                    // where a review card that appears or clears is logged. Nil: stderr
-	reviewGone func(dir string) bool        // whether no checkout is at dir. Nil: the folder is not on disk
-	procStart  func(pid int) (uint64, bool) // when pid started. Nil: startOf
-	procCwd    func(pid int) (string, bool) // the folder pid works in. Nil: cwdOf
-	reviewRecs recordsOpen                  // the signed records of passes and pushes
-	remoteSeen remoteSeen                   // the branches each remote had when the service last asked it
-	pushAsks   askSlots                     // a slot per push the service judges at once
-	remoteWait time.Duration                // how long a push's ask of its remote may take. 0: remoteAskTimeout
-	learner    learner                      // when each repository last asked the model
-	learning   sync.WaitGroup               // the asks in flight
+	LearnRun    func(ctx context.Context, argv []string, stdin []byte) ([]byte, error)
+	learnLog    io.Writer                    // where a failed learn is logged. Nil: stderr
+	reviewLog   io.Writer                    // where a review card that appears or clears is logged. Nil: stderr
+	reviewGone  func(dir string) bool        // whether no checkout is at dir. Nil: the folder is not on disk
+	procStart   func(pid int) (uint64, bool) // when pid started. Nil: startOf
+	procCwd     func(pid int) (string, bool) // the folder pid works in. Nil: cwdOf
+	reviewRecs  recordsOpen                  // the signed records of passes and pushes
+	remotes     remoteHeads                  // what each remote had when the service last asked it
+	remoteEvery time.Duration                // how often a remote is asked. 0: remoteEvery
+	pushAsks    askSlots                     // a slot per push the service judges at once
+	remoteWait  time.Duration                // how long a push's ask of its remote may take. 0: remoteAskTimeout
+	learner     learner                      // when each repository last asked the model
+	learning    sync.WaitGroup               // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its
 	// recipes are the launch sheet's chips. Empty: none.
 	Ways string

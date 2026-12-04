@@ -88,7 +88,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		fault = review.RemoteUnseen(remote)
 	}
 	if err == nil {
-		s.remoteSeen.saw(remote.URL, remote.Heads, ask.Refs)
+		s.remotes.keep(remote.URL, remote, ask.Refs, s.now())
 	}
 	guard := s.guarded(ctx, run, ask.Dir, records, ask.Remote, &remote)
 	cfg, err := config.Load(s.configPath())
@@ -387,54 +387,100 @@ func (s *Service) reviewRecords() (*review.Records, error) {
 	return r, nil
 }
 
-// remoteSeen is the branches of each remote, by url, as the service last
-// asked it, with the branches of the push it asked for: those are there
-// once the push goes.
-type remoteSeen struct {
-	mu       sync.Mutex
-	branches map[string]map[string]bool
-	gen      int // changes with branches
+// remoteEvery is how often the service asks one remote what it has: in
+// between, the scan reads the answer it kept.
+const remoteEvery = 30 * time.Second
+
+// remoteHeads is what each remote had, by url, as the service last asked
+// it: its own ls-remote, never the clone's refs, which the agent writes.
+type remoteHeads struct {
+	mu sync.Mutex
+	by map[string]remoteAnswer
 }
 
-// saw keeps the branches of the remote at url: heads, and the branch of
-// each line of refs, a push's lines, that is no delete.
-func (r *remoteSeen) saw(url string, heads map[string]string, refs string) {
-	has := map[string]bool{}
-	for b := range heads {
-		has[b] = true
+// remoteAnswer is a remote's last answer, and when it was last asked: an
+// ask that fails keeps the answer before it.
+type remoteAnswer struct {
+	view     review.RemoteView
+	answered bool
+	asked    time.Time
+	held     []string // each head of its default branch an answer showed, the newest last
+}
+
+// remoteHeldKept is how many heads of a default branch the service keeps
+// of the answers it saw.
+const remoteHeldKept = 100
+
+// remoteView is what the remote called name at url has: the answer kept,
+// while it is younger than remoteEvery, else a new ask. false: the remote
+// never answered.
+func (s *Service) remoteView(ctx context.Context, dir, name, url string) (review.RemoteView, bool) {
+	every := s.remoteEvery
+	if every == 0 {
+		every = remoteEvery
 	}
+	r := &s.remotes
+	r.mu.Lock()
+	a, ok := r.by[url]
+	r.mu.Unlock()
+	if !ok || s.now().Sub(a.asked) >= every {
+		v, err := s.askRemote(ctx, proto.PushAsk{Dir: dir, Remote: name, URL: url})
+		if err == nil {
+			r.keep(url, v, "", s.now())
+			return v, true
+		}
+		r.mu.Lock()
+		r.init()
+		a = r.by[url]
+		a.asked = s.now()
+		r.by[url] = a
+		r.mu.Unlock()
+	}
+	v := a.view
+	v.Name = name
+	return v, a.answered
+}
+
+func (r *remoteHeads) init() {
+	if r.by == nil {
+		r.by = map[string]remoteAnswer{}
+	}
+}
+
+// keep keeps v as what the remote at url has, with each work branch of
+// refs, a push's lines that go: those are there once the push goes.
+func (r *remoteHeads) keep(url string, v review.RemoteView, refs string, at time.Time) {
+	v.Heads = maps.Clone(v.Heads)
 	for line := range strings.SplitSeq(refs, "\n") {
-		if f := strings.Fields(line); len(f) == 4 {
-			if b, ok := strings.CutPrefix(f[2], "refs/heads/"); ok {
-				has[b] = f[1] != zeroSHA
+		f := strings.Fields(line)
+		if len(f) != 4 {
+			continue
+		}
+		if b, ok := strings.CutPrefix(f[2], "refs/heads/"); ok && b != v.DefaultBranch {
+			if f[1] == zeroSHA {
+				delete(v.Heads, b)
+			} else {
+				v.Heads[b] = f[1]
 			}
 		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.branches == nil {
-		r.branches = map[string]map[string]bool{}
+	r.init()
+	held := r.by[url].held
+	if sha := v.DefaultSHA(); sha != "" && !slices.Contains(held, sha) {
+		held = append(held, sha)
+		held = held[max(0, len(held)-remoteHeldKept):]
 	}
-	if !maps.Equal(r.branches[url], has) {
-		r.branches[url] = has
-		r.gen++
-	}
+	r.by[url] = remoteAnswer{view: v, answered: true, asked: at, held: held}
 }
 
-// stamp changes when what a remote has does.
-func (r *remoteSeen) stamp() string {
+// held is each head of the default branch of the remote at url that an
+// answer showed since the service started.
+func (r *remoteHeads) held(url string) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return fmt.Sprintf("remotes %d;", r.gen)
-}
-
-// gone: the remote at url had no branch when the service last asked it.
-// A remote never asked has every branch.
-func (r *remoteSeen) gone(url, branch string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	has, asked := r.branches[url]
-	return asked && !has[branch]
+	return slices.Clone(r.by[url].held)
 }
 
 // recordsOpen is the service's records, once they open.

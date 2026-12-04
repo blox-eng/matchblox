@@ -61,7 +61,8 @@ type reviewSeen struct {
 	dir, gitDir, commonDir string
 	gitStamp, stamp        string // stamp "": decide again next scan
 	repo                   string
-	remotes                map[string]string // push url by remote name
+	remotes                map[string]string            // push url by remote name
+	views                  map[string]review.RemoteView // what each remote answered, by name
 	sums                   []review.Summary
 	quiet                  []string // remote refs this read kept as they were
 }
@@ -540,7 +541,13 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 	if err != nil {
 		return cannot(fmt.Errorf("the review cannot open its records: %w", err))
 	}
-	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + s.remoteSeen.stamp() + s.reviewScan.cfgStamp
+	next.views = map[string]review.RemoteView{}
+	for _, name := range sortedKeys(next.remotes) {
+		if v, ok := s.remoteView(ctx, dir, name, next.remotes[name]); ok {
+			next.views[name] = v
+		}
+	}
+	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + viewsStamp(next.views) + s.reviewScan.cfgStamp
 	if next.stamp == last.stamp {
 		next.sums = last.sums
 		return next
@@ -554,6 +561,20 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 		next.stamp = "" // read it again next scan
 	}
 	return next
+}
+
+// viewsStamp changes when what a remote of views has does.
+func viewsStamp(views map[string]review.RemoteView) string {
+	var b strings.Builder
+	for _, name := range sortedKeys(views) {
+		v := views[name]
+		fmt.Fprintf(&b, "%s %s %s", name, v.URL, v.DefaultBranch)
+		for _, h := range sortedKeys(v.Heads) {
+			fmt.Fprintf(&b, " %s=%s", h, v.Heads[h])
+		}
+		b.WriteString(";")
+	}
+	return b.String()
 }
 
 // hasGitAbove: dir or a folder above it has a .git, so a git that cannot
@@ -587,60 +608,51 @@ func pushURLs(ctx context.Context, run gitscan.Runner, dir string) (map[string]s
 
 // reviewRef is one ref of one remote the scan judges.
 type reviewRef struct {
-	remote, branch, ref, sha string // branch: the review it is read in
+	branch, ref, sha string // branch: the review it is read in
 }
 
-// judgeMatch judges each ref a remote has of the match's work, and each
-// remote's default branch, when no approval or pass covers it, and the
-// local head of the branch checked out when it is not what origin has.
-// A remote's default branch and its commit come from the record made
-// without the agent (recordRemoteDefaults) when there is one.
+// judgeMatch judges what each remote of the match has, as the service
+// asked it (remoteView), never as the clone's refs say: the head of its
+// default branch when no pass or approval covers it, each branch of the
+// match's work there, and each push the hold held. A remote that never
+// answered is judged by nothing but its held pushes.
+//
+// The default branch's head is measured from the passes of the hold,
+// else from what the remote had when the service first knew it: the
+// record made at a session's launch or at the scan's first answer.
 //
 // The first read of a repository starts quiet (the owner's ruling,
 // 2026-12-01): a remote ref whose review has no record at all was pushed
 // before the review, and its head is kept as a pass, not judged. quiet
 // names those refs. From then on every ref is judged.
 func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string, m reviewSeen, records *review.Records) (sums []review.Summary, quiet []string, err error) {
-	local, tracking, err := refViews(ctx, run, dir, m.remotes)
+	local, _, err := refViews(ctx, run, dir, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	recorded := records.Defaults()
-	views := map[string]review.RemoteView{} // what Judge measures from
-	var trusted []string
-	for r, v := range tracking {
-		if rd, ok := recorded[v.URL]; ok {
-			heads := maps.Clone(v.Heads)
-			heads[rd.Branch] = rd.SHA
-			if _, fetched := s.trackingLog(ctx, run, dir, m.repo, v.URL, r, rd.Branch, records, func(sha string) bool { return sha == rd.SHA }); fetched != "" {
-				heads[rd.Branch] = fetched
-			}
-			v = review.RemoteView{Name: v.Name, URL: v.URL, DefaultBranch: rd.Branch, Heads: heads}
-			trusted = append(trusted, heads[rd.Branch])
-		}
-		views[r] = v
-	}
-	if len(trusted) == 0 { // no record: what the clone last saw
-		for _, v := range tracking {
-			if sha := v.DefaultSHA(); sha != "" {
-				trusted = append(trusted, sha)
-			}
-		}
-	}
-	mine, err := madeHere(ctx, run, dir, trusted)
+	pushes, err := records.Pushes()
 	if err != nil {
 		return nil, nil, err
 	}
-	var watch []reviewRef
-	for _, r := range sortedKeys(tracking) {
-		_, isRecorded := recorded[tracking[r].URL]
-		def := views[r].DefaultBranch
-		for _, b := range sortedKeys(tracking[r].Heads) {
-			sha := tracking[r].Heads[b]
-			if b == def && isRecorded || b != def && (mine[sha] || local[b] != "") {
-				watch = append(watch, reviewRef{remote: r, branch: b, ref: "refs/heads/" + b, sha: sha})
+	defaults := records.Defaults()
+	views := map[string]review.RemoteView{} // by remote name: what it answered
+	for name, v := range m.views {
+		if v.DefaultBranch == "" {
+			v.DefaultBranch = defaults[v.URL].Branch
+		}
+		for _, b := range []string{"main", "master"} {
+			if v.DefaultBranch == "" && v.Heads[b] != "" {
+				v.DefaultBranch = b
 			}
 		}
+		if sha := v.DefaultSHA(); sha != "" && defaults[v.URL].SHA == "" {
+			first := map[string]review.RemoteDefault{v.URL: {Branch: v.DefaultBranch, SHA: sha}}
+			if err := records.RecordDefaults(first); err != nil {
+				return nil, nil, err
+			}
+			defaults[v.URL] = first[v.URL]
+		}
+		views[name] = v
 	}
 	cfg := s.reviewScan.cfg
 	// judge lists in.SHA when it waits, or when it cannot be judged.
@@ -697,57 +709,65 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		}
 		return nil
 	}
-	ownRemote := "origin"
-	if _, ok := views[ownRemote]; !ok {
-		ownRemote = sortedKeys(views)[0]
+	var trusted []string // what the remotes had first: no commit of the match's
+	for _, v := range views {
+		if sha := defaults[v.URL].SHA; sha != "" {
+			trusted = append(trusted, sha)
+		}
+	}
+	mine, err := madeHere(ctx, run, dir, trusted)
+	if err != nil {
+		return nil, nil, err
+	}
+	pushedHere := func(branch string) bool {
+		return slices.ContainsFunc(pushes, func(p review.PushRecord) bool { return p.Dir == dir && p.Branch == branch })
 	}
 	// A review starts once per checkout and per repository a remote is: a
 	// remote the agent adds or points elsewhere starts nothing quiet again.
 	checkoutStarted := records.Started(m.commonDir)
-	started := map[string]bool{}
-	for _, v := range views {
-		started[v.URL] = checkoutStarted || records.Started(repoOf(v.URL, m.repo))
-	}
-	for _, w := range watch {
-		if slices.Contains(trusted, w.sha) {
-			continue // what the remote had before the agent ran: nothing of the match's
-		}
-		if !started[views[w.remote].URL] {
-			kept, err := s.startQuiet(repoOf(views[w.remote].URL, m.repo), views[w.remote].URL, w, records)
-			if err != nil {
-				return nil, nil, err
+	for _, name := range sortedKeys(views) {
+		v := views[name]
+		started := checkoutStarted || records.Started(repoOf(v.URL, m.repo))
+		for _, b := range sortedKeys(v.Heads) {
+			w := reviewRef{branch: b, ref: "refs/heads/" + b, sha: v.Heads[b]}
+			isDefault := b == v.DefaultBranch
+			switch {
+			case !isDefault && local[b] == "" && !mine[w.sha] && !pushedHere(b):
+				continue // no branch of the match's work
+			case isDefault && (w.sha == defaults[v.URL].SHA || records.Passed(v.URL, w.ref, w.sha)):
+				continue // what the remote had before the agent ran, or what the hold let go
 			}
-			if kept {
-				quiet = append(quiet, m.repo+" "+views[w.remote].URL+" "+w.ref)
+			if !started {
+				kept, err := s.startQuiet(repoOf(v.URL, m.repo), v.URL, w, records)
+				if err != nil {
+					return nil, nil, err
+				}
+				if kept {
+					quiet = append(quiet, m.repo+" "+v.URL+" "+w.ref)
+					continue
+				}
+			}
+			in := review.JudgeInput{SHA: w.sha, Branch: b, Ref: w.ref, RemoteSHA: w.sha, Remote: v, Held: s.remotes.held(v.URL)}
+			if !isDefault {
+				if err := ready(in); err != nil {
+					return nil, nil, err
+				}
 				continue
 			}
-		}
-		in := review.JudgeInput{SHA: w.sha, Branch: w.branch, Ref: w.ref, RemoteSHA: w.sha, Remote: views[w.remote]}
-		held, fetched := s.trackingLog(ctx, run, dir, m.repo, views[w.remote].URL, w.remote, w.branch, records, func(string) bool { return false })
-		in.Held = held
-		if fetched != "" {
-			in.Seen = []string{fetched}
-		}
-		if def := views[w.remote].DefaultBranch; w.branch != def { // with no default known, never judged as one
-			if s.remoteSeen.gone(views[w.remote].URL, w.branch) {
-				continue // merged and deleted, say: nothing to review there
-			}
-			if err := ready(in); err != nil {
+			in.Remote.Heads = maps.Clone(v.Heads)
+			in.Remote.Heads[b] = defaults[v.URL].SHA // measured from what it had first
+			if err := judge(in, "pushed-unreviewed"); err != nil {
 				return nil, nil, err
 			}
-			continue
-		}
-		if err := judge(in, "pushed-unreviewed"); err != nil {
-			return nil, nil, err
 		}
 	}
 	// Review is at the push (the owner's ruling): a commit never pushed is
 	// no card. A push the gate held has its card at the head it held,
 	// while it is the branch's newest push and the remote has what it had
 	// then: a newer push, or the remote moving on, drops it.
-	pushes, err := records.Pushes()
-	if err != nil {
-		return nil, nil, err
+	ownRemote := "origin"
+	if _, ok := m.remotes[ownRemote]; !ok && len(m.remotes) > 0 {
+		ownRemote = sortedKeys(m.remotes)[0]
 	}
 	shown := map[string]bool{}
 	for i := len(pushes) - 1; i >= 0; i-- {
@@ -756,11 +776,19 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			continue
 		}
 		shown[p.Branch] = true
-		remoteSHA := tracking[ownRemote].Heads[p.Branch]
+		v, answered := views[ownRemote]
+		remoteSHA := v.Heads[p.Branch]
+		if !answered { // the remote cannot be asked: measured from what it had first, the card stays as it was
+			d, ok := defaults[m.remotes[ownRemote]]
+			if !ok {
+				continue
+			}
+			v, remoteSHA = review.RemoteView{Name: ownRemote, URL: m.remotes[ownRemote], DefaultBranch: d.Branch, Heads: map[string]string{d.Branch: d.SHA}}, p.Over
+		}
 		if !p.Held || remoteSHA == p.Head || remoteSHA != p.Over {
 			continue
 		}
-		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: views[ownRemote]}
+		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: v, Held: s.remotes.held(v.URL)}
 		if err := judge(in, "waits"); err != nil {
 			return nil, nil, err
 		}
@@ -783,47 +811,6 @@ func repoOf(url, fallback string) string {
 		return key
 	}
 	return fallback
-}
-
-// trackingLog reads the reflog of remote's branch in the clone: held is
-// every commit it held, and fetched the newest a fetch left there, as long
-// as each push before it was let go by the hold, approved or trusted: a
-// fetch brings others' work, which no review is about. The owner's ruling
-// (honest mistakes, not a hostile agent) is why the reflog's own words are
-// trusted. It reads the whole reflog: a push older than any window still
-// holds the base. fetched is "" when the reflog cannot be read: the ref is
-// measured as before.
-func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo, url, remote, branch string, records *review.Records, trusted func(string) bool) (held []string, fetched string) {
-	out, err := run(ctx, dir, "reflog", "show", "--format=%H %gs", "--end-of-options", "refs/remotes/"+remote+"/"+branch)
-	if err != nil {
-		return nil, ""
-	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	store, err := review.Open(s.reviewsRoot(), repo, branch)
-	if err != nil {
-		store = nil
-	} else {
-		store.SealedBy(records)
-	}
-	ref := "refs/heads/" + branch
-	settled := func(sha string) bool {
-		return trusted(sha) || records.Passed(url, ref, sha) || store != nil && store.Approved(sha)
-	}
-	pending := false
-	for i := len(lines) - 1; i >= 0; i-- { // oldest first
-		sha, msg, ok := strings.Cut(lines[i], " ")
-		if !ok {
-			continue
-		}
-		held = append(held, sha)
-		switch {
-		case msg == "update by push":
-			pending = pending || !settled(sha)
-		case !pending && (strings.HasPrefix(msg, "fetch") || strings.HasPrefix(msg, "pull") || strings.HasPrefix(msg, "clone: ")):
-			fetched = sha
-		}
-	}
-	return held, fetched
 }
 
 // startQuiet keeps w's head as a pass when its review has no record at
