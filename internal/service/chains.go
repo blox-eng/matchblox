@@ -258,7 +258,7 @@ const noRenameChain = "only the person names a chain: run matchblox chain rename
 // person does it, at the console or in a shell; each member hears the new
 // name and how to leave. Callers hold mu.
 func (s *Service) renameLocked(st *chains.Store, names string, a proto.Act) (proto.Result, bool) {
-	if _, agent := s.sessionAtLocked(a.From); agent {
+	if _, agent := s.sessionAtLocked(a.From); agent || !a.Console && !a.FromPlaced { // an unplaced sender may be an agent
 		return refuseText(noRenameChain), false
 	}
 	old, name, _ := strings.Cut(names, "=")

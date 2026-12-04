@@ -878,8 +878,8 @@ func TestThePersonRenamesAChain(t *testing.T) {
 	mustChain(t, s, "%1", proto.ChainPrefix+"%2")
 	chainInbox(s, fourSessions[1])
 	for _, a := range []proto.Act{
-		{RecID: proto.ChainPrefix + "rename:one=hearth"},                 // the shell
-		{RecID: proto.ChainPrefix + "rename:hearth=home", Console: true}, // the console
+		{RecID: proto.ChainPrefix + "rename:one=hearth", FromPlaced: true}, // the shell
+		{RecID: proto.ChainPrefix + "rename:hearth=home", Console: true},   // the console
 	} {
 		if res := s.act(context.Background(), a); res.Err != "" {
 			t.Fatalf("%+v: %+v", a, res)
@@ -907,8 +907,9 @@ func TestOnlyThePersonRenamesAChainToAProperName(t *testing.T) {
 	for a, want := range map[proto.Act]string{
 		{RecID: proto.ChainPrefix + "rename:one=mine", From: "%1"}:                noRenameChain,
 		{RecID: proto.ChainPrefix + "rename:one=mine", From: "%3", Console: true}: noRenameChain,
-		{RecID: proto.ChainPrefix + "rename:one=two words"}:                       "a name is letters, digits, - and _, and starts with a letter or a digit",
-		{RecID: proto.ChainPrefix + "rename:none=x"}:                              "no chain is named none",
+		{RecID: proto.ChainPrefix + "rename:one=mine"}:                            noRenameChain, // unplaced
+		{RecID: proto.ChainPrefix + "rename:one=two words", FromPlaced: true}:     "a name is letters, digits, - and _, and starts with a letter or a digit",
+		{RecID: proto.ChainPrefix + "rename:none=x", FromPlaced: true}:            "no chain is named none",
 	} {
 		if res := s.act(context.Background(), a); res.Err != want {
 			t.Errorf("%+v = %+v, want %q", a, res, want)
