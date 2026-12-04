@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -223,6 +224,7 @@ func TestAPanickingRequestLeavesTheServiceAnswering(t *testing.T) {
 	s.ReviewGit = func(context.Context, string, ...string) ([]byte, error) { panic("secret-in-request") }
 	ask := proto.PushAsk{Dir: t.TempDir(), Remote: "origin", URL: "ssh://example.invalid/r.git",
 		Refs: "refs/heads/main " + strings.Repeat("a", 40) + " refs/heads/main " + strings.Repeat("0", 40) + "\n"}
+	s.procCwd = func(int) (string, bool) { return ask.Dir, true }
 	x, y := net.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- s.HandlePeer(t.Context(), transport.NewConn(y), 4242) }()
@@ -242,5 +244,77 @@ func TestAPanickingRequestLeavesTheServiceAnswering(t *testing.T) {
 	s.ReviewGit = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no git") }
 	if why := pushOver(t, s, 4242, ask); why == "" {
 		t.Fatal("the next ask went, want it answered with a wait")
+	}
+}
+
+// inFolder is a process working in dir, until the test ends.
+func inFolder(t *testing.T, dir string) int {
+	t.Helper()
+	cmd := exec.Command("sleep", "60")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
+}
+
+// Hostile: a process working in another folder names a match's checkout
+// and the head of its held push. Nothing is recorded, so the card stays
+// the match's; its line to the default branch waits with a sentence that
+// names no session, and a work branch goes.
+func TestAnAskFromAnotherFolderClaimsNothing(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.s.PeerPane = func(int) string { return "" }
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); why == "" {
+		t.Fatal("the match's held push went")
+	}
+	before, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.s.procCwd = nil // the kernel's word
+	pid := inFolder(t, t.TempDir())
+	why := pushOver(t, w.s, pid, w.askOf("main", head))
+	if why == "" || strings.Contains(why, "m0") || strings.Contains(why, "%0") || strings.Contains(why, "NEEDS YOU") {
+		t.Fatalf("the default branch line from another folder: %q, want a plain wait", why)
+	}
+	if why := pushOver(t, w.s, pid, w.askOf("feat", head)); why != "" {
+		t.Fatalf("a work branch from another folder waits: %s", why)
+	}
+	after, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("pushes %+v, want them unchanged: %+v", after, before)
+	}
+}
+
+// A caller speaks for a checkout from its top or a folder within it, by
+// either side of a link; never from a folder beside it whose name starts
+// alike.
+func TestCallerInTheCheckout(t *testing.T) {
+	root := t.TempDir()
+	repo, beside, link := filepath.Join(root, "repo"), filepath.Join(root, "repo2"), filepath.Join(root, "link")
+	for _, d := range []string{filepath.Join(repo, "sub"), beside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(repo, link); err != nil {
+		t.Fatal(err)
+	}
+	s := New(config.Default(), nil, nil)
+	for cwd, want := range map[string]bool{repo: true, filepath.Join(repo, "sub"): true, filepath.Join(link, "sub"): true, beside: false, root: false, "": false} {
+		s.procCwd = func(int) (string, bool) { return cwd, cwd != "" }
+		if got := s.callerIn(4242, link); got != want {
+			t.Errorf("a caller in %q: %v, want %v", cwd, got, want)
+		}
+	}
+	if s.callerIn(0, repo) {
+		t.Error("a caller the kernel did not name speaks for the checkout")
 	}
 }

@@ -57,9 +57,12 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if !wellFormed(ask.Refs) {
 		return proto.PushReply{Why: "push waits: a line of the push is malformed · push again with git"}
 	}
+	if !s.callerIn(pid, ask.Dir) {
+		return s.plainPush(ask, "push waits: matchblox cannot tell which checkout pushes")
+	}
 	owner := s.pushOwner(pid)
 	if !s.pushAsks.take(owner) {
-		return s.busyPush(ask)
+		return s.plainPush(ask, "push waits: matchblox is judging other pushes · push again in a moment")
 	}
 	defer s.pushAsks.give(owner)
 	run := s.reviewGit()
@@ -201,10 +204,10 @@ func (s *Service) askRemote(ctx context.Context, ask proto.PushAsk) (review.Remo
 	return review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL)
 }
 
-// busyPush answers a push while the service judges pushAsksAtOnce others:
-// a line to the default branch the records name, else to main or master,
-// waits; every other line goes.
-func (s *Service) busyPush(ask proto.PushAsk) proto.PushReply {
+// plainPush answers a push the service does not judge: a line to the
+// default branch the records name, else to main or master, waits for why;
+// every other line goes. Nothing is recorded.
+func (s *Service) plainPush(ask proto.PushAsk, why string) proto.PushReply {
 	guard := []string{"main", "master"}
 	if records, err := s.reviewRecords(); err == nil {
 		if b := records.Defaults()[ask.URL].Branch; b != "" {
@@ -213,10 +216,36 @@ func (s *Service) busyPush(ask proto.PushAsk) proto.PushReply {
 	}
 	for line := range strings.SplitSeq(ask.Refs, "\n") {
 		if f := strings.Fields(line); len(f) == 4 && slices.ContainsFunc(guard, func(b string) bool { return f[2] == "refs/heads/"+b }) {
-			return proto.PushReply{Why: "push waits: matchblox is judging other pushes · push again in a moment"}
+			return proto.PushReply{Why: why}
 		}
 	}
 	return proto.PushReply{}
+}
+
+// callerIn: the process pid, as the kernel named it, works in dir or a
+// folder within it. An ask names a checkout; only a hook that git runs
+// there may speak for it.
+func (s *Service) callerIn(pid int, dir string) bool {
+	if pid <= 0 {
+		return false
+	}
+	cwdOf := cwdOf
+	if s.procCwd != nil {
+		cwdOf = s.procCwd
+	}
+	cwd, ok := cwdOf(pid)
+	if !ok {
+		return false
+	}
+	cwd, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return false
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(dir, cwd)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // onBranch: sha is a commit dir has on a local branch or tag. A push

@@ -89,6 +89,8 @@ func TestAPushFromAFolderOfNoMatchIsRefused(t *testing.T) {
 	head := w.git(planted, "rev-parse", "HEAD")
 	ask := proto.PushAsk{Dir: planted, Remote: "origin", URL: w.remote,
 		Refs: "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"}
+	inRepo := w.s.procCwd
+	w.s.procCwd = func(int) (string, bool) { return planted, true }
 	if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "no match") {
 		t.Fatalf("got %q, want a refusal: no match works in %s", why, planted)
 	}
@@ -99,6 +101,7 @@ func TestAPushFromAFolderOfNoMatchIsRefused(t *testing.T) {
 	if slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == planted }) {
 		t.Fatalf("pushes %+v: a folder of no match is recorded", ps)
 	}
+	w.s.procCwd = inRepo
 	if why := pushOver(t, w.s, 4242, w.askOf("feat", w.commit("notes.txt"))); why != "" {
 		t.Fatalf("a push from the match's checkout waits: %q", why)
 	}

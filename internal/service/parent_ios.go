@@ -6,3 +6,6 @@ func parentOf(int) (int, bool) { return 0, false }
 
 // startOf finds no start on iOS, for the same reason.
 func startOf(int) (uint64, bool) { return 0, false }
+
+// cwdOf finds no folder on iOS.
+func cwdOf(int) (string, bool) { return "", false }

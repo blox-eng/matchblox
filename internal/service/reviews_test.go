@@ -134,11 +134,15 @@ func kept(s *Service) ([]review.PushRecord, error) {
 }
 
 // onTestServer puts each session's pane on the tests' tmux server, each
-// process started at 1.
+// process started at 1 and working in the first session's folder.
 func onTestServer(s *Service) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.procStart = func(int) (uint64, bool) { return 1, true }
+	if len(s.cur.Sessions) > 0 {
+		cwd := s.cur.Sessions[0].Cwd
+		s.procCwd = func(int) (string, bool) { return cwd, true }
+	}
 	s.cur.Panes = nil
 	for _, x := range s.cur.Sessions {
 		s.cur.Panes = append(s.cur.Panes, sample.Pane{ID: x.Pane, PID: testPanePID(x.Pane), Socket: testSocket, Server: testServer})

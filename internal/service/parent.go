@@ -40,3 +40,14 @@ func startOf(pid int) (uint64, bool) {
 	}
 	return uint64(ms), true
 }
+
+// cwdOf is the folder pid works in, as the system names it: /proc on
+// Linux, proc_pidinfo on macOS.
+func cwdOf(pid int) (string, bool) {
+	p, err := process.NewProcess(int32(pid)) //nolint:gosec // a pid fits in int32
+	if err != nil {
+		return "", false
+	}
+	cwd, err := p.Cwd()
+	return cwd, err == nil && cwd != ""
+}

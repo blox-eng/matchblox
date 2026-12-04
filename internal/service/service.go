@@ -144,6 +144,7 @@ type Service struct {
 	reviewLog  io.Writer                    // where a review card that appears or clears is logged. Nil: stderr
 	reviewGone func(dir string) bool        // whether no checkout is at dir. Nil: the folder is not on disk
 	procStart  func(pid int) (uint64, bool) // when pid started. Nil: startOf
+	procCwd    func(pid int) (string, bool) // the folder pid works in. Nil: cwdOf
 	reviewRecs recordsOpen                  // the signed records of passes and pushes
 	remoteSeen remoteSeen                   // the branches each remote had when the service last asked it
 	pushAsks   askSlots                     // a slot per push the service judges at once
