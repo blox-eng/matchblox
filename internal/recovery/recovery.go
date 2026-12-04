@@ -11,11 +11,13 @@ import (
 	"errors"
 	"io/fs"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
@@ -229,7 +231,7 @@ func ReadCheckout(dir string) Checkout {
 	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
 	defer cancel()
 	git := func(args ...string) (string, error) {
-		c := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // a folder of the builder's
+		c := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...) //nolint:gosec // a folder of the builder's
 		c.WaitDelay = time.Second
 		out, err := c.Output()
 		return strings.TrimSpace(string(out)), err

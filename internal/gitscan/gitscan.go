@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 )
 
 type Report struct {
@@ -119,7 +121,7 @@ type Input struct {
 type Runner func(ctx context.Context, dir string, args ...string) ([]byte, error)
 
 func Git(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...) //nolint:gosec // argv, never a shell string
 	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
 	return cmd.Output()
 }

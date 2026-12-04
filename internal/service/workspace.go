@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
@@ -25,7 +26,7 @@ type gitRunner func(ctx context.Context, dir string, args ...string) (string, er
 func workGit(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir}, args...)...) //nolint:gosec // fixed read-only git commands, separate argv
+	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"--no-optional-locks", "-C", dir}, args)...) //nolint:gosec // fixed read-only git commands, separate argv
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
 	var out, stderr matchOutput
 	cmd.Stdout, cmd.Stderr = &out, &stderr

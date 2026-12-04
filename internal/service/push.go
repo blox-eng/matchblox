@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -163,7 +164,7 @@ func (s *Service) remoteGit() gitscan.Runner {
 	}
 	dir := s.recordsRoot()
 	return func(ctx context.Context, _ string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "protocol.ext.allow=never"}, args...)...) //nolint:gosec // ls-remote with its own argv
+		cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-c", "protocol.ext.allow=never"}, args)...) //nolint:gosec // ls-remote with its own argv
 		cmd.Dir = dir
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }),
 			"GIT_CEILING_DIRECTORIES="+filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")

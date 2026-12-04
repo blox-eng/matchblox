@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/remote"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
@@ -1435,7 +1436,7 @@ func (s *Service) account(n proto.NewSession) (*onAccount, error) {
 // origin.
 func worktreeStep(ctx context.Context, dir, branch string) ([]string, string, error) {
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output() //nolint:gosec // argv, never a shell string
+		out, err := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...).Output() //nolint:gosec // argv, never a shell string
 		return strings.TrimSpace(string(out)), err
 	}
 	root, err := git("rev-parse", "--show-toplevel")

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
@@ -1047,7 +1048,7 @@ func readOnlyGit(ctx context.Context, dir string, apart bool, args ...string) (s
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", dir}, args...)...) //nolint:gosec // fixed read-only git commands, separate argv
+	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"--no-optional-locks", "-C", dir}, args)...) //nolint:gosec // fixed read-only git commands, separate argv
 	var out, stderr matchOutput
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if apart {

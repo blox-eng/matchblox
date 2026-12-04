@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -983,13 +984,10 @@ func (s *Service) reviewGit() gitscan.Runner {
 // asked.
 func scanGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	pre := []string{
-		"--no-pager", "--no-optional-locks",
-		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull,
-		"-c", "diff.external=", "-c", "core.sshCommand=false", "-c", "protocol.allow=never",
-		"-c", "credential.helper=", "-c", "core.askPass=false", "-c", "core.pager=cat",
-		"-C", dir,
+		"--no-optional-locks", "-c", "core.sshCommand=false", "-c", "protocol.allow=never",
+		"-c", "credential.helper=", "-c", "core.askPass=false", "-C", dir,
 	}
-	cmd := exec.CommandContext(ctx, "git", append(pre, args...)...) //nolint:gosec // fixed read-only git commands, separate argv
+	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, pre, args)...) //nolint:gosec // fixed read-only git commands, separate argv
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GIT_CONFIG_NOSYSTEM=")
 	}), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")

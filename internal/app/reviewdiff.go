@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/remote"
 	"github.com/blox-eng/matchblox/internal/review"
 )
@@ -33,7 +34,7 @@ var errReviewBig = errors.New("git's answer is too large")
 // its stdout: "" is this machine, else ssh to that peer. A test replaces it.
 // An error never carries git's stderr: it can quote a line of a file.
 var reviewGit = func(host, dir string, args ...string) (string, error) {
-	argv := append([]string{"git", "--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-C", dir}, args...)
+	argv := slices.Concat([]string{"git"}, gitsafe.Args, []string{"--no-optional-locks", "-c", "core.quotepath=off", "-C", dir}, args)
 	noIndex := slices.Contains(args, "--no-index") // exit 1 is "the files differ", not a failure
 	if host != "" {
 		out, err := hostRun(peerGitArgv(host, argv))
