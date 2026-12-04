@@ -86,6 +86,9 @@ actor DemoPhoneStream: PhoneFeed {
         out.yield(.live(host: state.host, panes: true, list: true))
         out.yield(.state(state))
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-demoDropPane") {
+            Task { await DemoMachineDrops.shared.listen { [weak self] machine in await self?.lose(machine) } }
+        }
         // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoAsleep") {
             out.yield(.reaching(since: Date().addingTimeInterval(-4 * 60), says: true))
@@ -102,6 +105,21 @@ actor DemoPhoneStream: PhoneFeed {
             }
         }
         #endif
+    }
+
+    /// The UI test's lost machine: for 5 s desk lists it as not reachable, without its rows, as
+    /// the desk does while it reconnects; then as before.
+    private func lose(_ machine: String) async {
+        guard let i = state.hosts.firstIndex(where: { $0.name == machine }), state.hosts[i].reachable else { return }
+        let before = state
+        state.hosts[i].reachable = false
+        state.hosts[i].why = "not reachable — desk tries again"
+        state.sessions.removeAll { $0.host == machine }
+        out?.yield(.state(state))
+        try? await Task.sleep(for: .seconds(5))
+        state.hosts = before.hosts
+        state.sessions = before.sessions
+        out?.yield(.state(state))
     }
 
     private func ask(_ session: PhoneSession) {
@@ -213,6 +231,23 @@ actor DemoPhoneStream: PhoneFeed {
         return .sent
     }
 }
+
+#if DEBUG
+/// The UI test's lost machine: the demo pane that streams a session of it tells the demo desk,
+/// whose list says it is not reachable for a while.
+actor DemoMachineDrops {
+    static let shared = DemoMachineDrops()
+    private var listeners: [@Sendable (String) async -> Void] = []
+
+    func listen(_ listener: @escaping @Sendable (String) async -> Void) {
+        listeners.append(listener)
+    }
+
+    func drop(_ machine: String) async {
+        for listener in listeners { await listener(machine) }
+    }
+}
+#endif
 
 /// The acts the demo's feeds received.
 @MainActor

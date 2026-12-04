@@ -281,7 +281,8 @@ final class HostLinkCoreTests: XCTestCase {
         await until("the resume") {
             await sent("open", on: link).contains { ($0["body"] as? [String: Any])?["resume"] != nil }
         }
-        let resume = try XCTUnwrap(await sent("open", on: link).compactMap { $0["body"] as? [String: Any] }.first { $0["resume"] != nil })
+        let reopens = await sent("open", on: link)
+        let resume = try XCTUnwrap(reopens.compactMap { $0["body"] as? [String: Any] }.first { $0["resume"] != nil })
         XCTAssertEqual(resume["host"] as? String, "build-box")
         withExtendedLifetime((remote, own)) {}
     }
@@ -301,7 +302,8 @@ final class HostLinkCoreTests: XCTestCase {
 
         await link.say(list())
         await until("the open") { await sent("open", on: link).count == 1 }
-        let open = try XCTUnwrap(await sent("open", on: link).first)
+        let sentOpens = await sent("open", on: link)
+        let open = try XCTUnwrap(sentOpens.first)
         let body = try XCTUnwrap(open["body"] as? [String: Any])
         XCTAssertEqual(body["host"] as? String, "build-box", "the open did not find its machine in the list")
         let request = try XCTUnwrap(open["id"] as? String)
@@ -315,7 +317,8 @@ final class HostLinkCoreTests: XCTestCase {
         // no machine.
         let own = await core.openPane(id: "0a0b0c0d0e0f", cols: 80, rows: 24)
         await until("the second open") { await sent("open", on: link).count == 2 }
-        let second = try XCTUnwrap(await sent("open", on: link).last?["body"] as? [String: Any])
+        let both = await sent("open", on: link)
+        let second = try XCTUnwrap(both.last?["body"] as? [String: Any])
         XCTAssertNil(second["host"], "the desk's own session names a machine")
         withExtendedLifetime(own) {}
     }

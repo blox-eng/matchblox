@@ -11,6 +11,11 @@ public enum PaneEvent: Equatable, Sendable {
     /// is, with no line, until the link is back.
     case held
     case live
+    /// The desk lost the link to the session's machine and reconnects there by itself: the
+    /// screen keeps its last frame, dimmed, and Try again on this phone's link would not help.
+    case machineDropped
+    /// The desk reaches the session's machine again.
+    case machineBack
     /// No open was sent: `code` is a `PaneCode`, or `matchblox` for a host that streams no panes.
     case refused(code: String)
     /// The link stopped and does not come back by itself: `line` says the fix.
@@ -32,7 +37,11 @@ public struct PaneScreen: Equatable, Sendable {
     /// The feed's name for the session: "" until the feed names it, and every line reads well
     /// without it.
     public var name: String
+    /// The machine the session runs on.
     public let host: String
+    /// The paired computer this phone's link reaches it through: `host` itself, or the desk
+    /// that relays it.
+    public let via: String
     public private(set) var phase = Phase.opening
     public private(set) var stream: String?
     public private(set) var seq: UInt64 = 0
@@ -50,10 +59,13 @@ public struct PaneScreen: Equatable, Sendable {
     public private(set) var reach: String?
     /// The output skipped a number or passed `keptOutput`: nothing more draws until a fresh screen comes.
     public private(set) var needsSnapshot = false
+    /// Dimmed because the desk lost the session's machine, not this phone's link.
+    public private(set) var reconnecting = false
 
-    public init(name: String, host: String) {
+    public init(name: String, host: String, via: String? = nil) {
         self.name = name
         self.host = host
+        self.via = via ?? host
     }
 
     /// The line under the top bar while the pane opens.
@@ -105,12 +117,22 @@ public struct PaneScreen: Equatable, Sendable {
                 lastFeed += bytes
             }
             return bytes
-        case .ended:
-            stop(PaneCode.gone)
+        case .ended(let why):
+            // A relayed stream the desk ends for its machine says why in its own words.
+            if why.isEmpty || why == PaneCode.gone {
+                stop(PaneCode.gone)
+            } else {
+                stream = nil
+                reach = nil
+                reconnecting = false
+                phase = .refused(why)
+            }
         case .dimmed:
-            guard phase == .live || phase == .opening || phase == .held else { return nil }
+            // This phone's own link dropping says more than the desk's link to the machine.
+            guard phase == .live || phase == .opening || phase == .held || reconnecting else { return nil }
             phase = .dimmed
-            reach = "Can't reach \(host) · trying again"
+            reach = "Can't reach \(via) · trying again"
+            reconnecting = false
         case .held:
             guard phase == .live else { return nil }
             phase = .held
@@ -118,11 +140,25 @@ public struct PaneScreen: Equatable, Sendable {
             guard phase == .dimmed else { return nil }
             phase = stream == nil ? .opening : .live
             reach = nil
+            reconnecting = false
+        case .machineDropped:
+            guard phase == .live || phase == .opening else { return nil }
+            phase = .dimmed
+            reach = "\(host) dropped — reconnecting"
+            reconnecting = true
+        case .machineBack:
+            guard reconnecting else { return nil }
+            reconnecting = false
+            if phase == .dimmed {
+                phase = stream == nil ? .opening : .live
+                reach = nil
+            }
         case .refused(let code):
             stop(code)
         case .stopped(let line):
             stream = nil
             reach = nil
+            reconnecting = false
             phase = .refused(line)
         }
         return nil
@@ -143,6 +179,7 @@ public struct PaneScreen: Equatable, Sendable {
         needsSnapshot = false
         phase = .live
         reach = nil
+        reconnecting = false
         lastFeed = Self.frame(snap)
         frameEnd = lastFeed.count
         return lastFeed
@@ -152,14 +189,16 @@ public struct PaneScreen: Equatable, Sendable {
     private mutating func stop(_ code: String, err: String = "") {
         stream = nil
         reach = nil
+        reconnecting = false
         switch code {
         case PaneCode.gone: phase = .ended("\(Self.called(name, first: true)) ended on \(host)")
-        case PaneCode.refused: phase = .refused("Can't open \(Self.called(name)) on \(host). Run matchblox pair on \(host) again.")
+        case PaneCode.refused: phase = .refused("Can't open \(Self.called(name)) on \(host). Run matchblox pair on \(via) again.")
         case PaneCode.noTmux: phase = .refused("\(Self.called(name, first: true)) runs outside tmux on \(host). Run it inside tmux to open it here.")
         case PaneCode.tmux: phase = .refused(Opening.updateLine(host: host, need: .tmux))
-        case "matchblox": phase = .refused(Opening.updateLine(host: host, need: .matchblox))
-        case "pocket": phase = .refused(Opening.updateLine(host: host, need: .pocket))
-        case PaneCode.full: phase = .refused("Pocket holds 8 sessions on \(host). An unused one closes within 30 s; then tap Try again.")
+        case "matchblox": phase = .refused(Opening.updateLine(host: via, need: .matchblox))
+        case "pocket": phase = .refused(Opening.updateLine(host: via, need: .pocket))
+        case PaneCode.notListed: phase = .refused("That session is not on this list")
+        case PaneCode.full: phase = .refused("Pocket holds 8 sessions on \(via). An unused one closes within 30 s; then tap Try again.")
         default: phase = .refused("Can't open \(Self.called(name)) on \(host)\(err.isEmpty ? "" : ": \(err)"). Tap Try again.")
         }
     }

@@ -273,9 +273,25 @@ final class NeedsYouModel {
         return true
     }
 
-    /// The session a row opens: on the paired host whose feed listed it.
+    /// The session a row opens: on the paired host whose feed listed it, on the row's machine.
     func target(of row: Row) -> SessionTarget? {
-        self.link(row.link).map { SessionTarget(host: $0.host, id: row.session.id, name: row.session.name) }
+        self.link(row.link).map {
+            SessionTarget(host: $0.host, id: row.session.id, name: row.session.name, machine: row.session.answerHost)
+        }
+    }
+
+    /// The machine a session opens on: the target's, else the one a feed of its host lists it
+    /// on, else nil, for the desk's list to name.
+    func machine(of target: SessionTarget) -> String? {
+        if let machine = target.machine { return machine }
+        return sessions(of: target.host).first { $0.id == target.id }?.answerHost
+    }
+
+    /// Whether a desk of `host` reaches `machine` now; nil when no list names it.
+    func reachable(_ machine: String, on host: Host) -> Bool? {
+        links.lazy.filter { $0.host.fingerprint == host.fingerprint && $0.list }
+            .compactMap { $0.state?.hosts.first { $0.name == machine }?.reachable }
+            .first
     }
 
     /// The sessions the feeds of `host` list now: the demo's computers share one host.

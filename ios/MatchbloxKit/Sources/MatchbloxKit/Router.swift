@@ -6,11 +6,15 @@ public struct SessionTarget: Equatable, Sendable {
     public let host: Host
     public let id: String
     public var name: String
+    /// The machine the paired desk relays the session to, "" for the desk's own; nil when the
+    /// tap does not know (a link, a buzz, the kept place), and the desk's list names it.
+    public let machine: String?
 
-    public init(host: Host, id: String, name: String) {
+    public init(host: Host, id: String, name: String, machine: String? = nil) {
         self.host = host
         self.id = id
         self.name = name
+        self.machine = machine
     }
 }
 

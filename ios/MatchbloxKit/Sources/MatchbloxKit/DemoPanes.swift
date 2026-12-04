@@ -2,6 +2,8 @@ import Foundation
 
 /// One demo computer's side of the pane stream, in process: each listed session has a pane in
 /// `testdata/phone/demo-panes.json`, and keys come back as output, as a local echo would. The
+/// panes of the other computers there are the machines it relays to: an open that names one
+/// opens its panes, as the desk relays them. The
 /// pane takes the phone's rows, as a host sizes it, with its last line on the bottom row.
 public struct DemoPanes: Sendable {
     public struct Pane: Codable, Equatable, Sendable {
@@ -29,6 +31,8 @@ public struct DemoPanes: Sendable {
 
     private struct Open: Sendable {
         let id: String
+        /// The machine the open named; "" for this computer's own.
+        let machine: String
         var seq: UInt64
         var rows: Int
         /// The keys echoed on the prompt's line: a new size draws them again.
@@ -38,6 +42,8 @@ public struct DemoPanes: Sendable {
     public let host: String
     /// The panes by phone id.
     public var panes: [String: Pane]
+    /// The panes of each machine it relays to, by its name, then by phone id.
+    public var relayed: [String: [String: Pane]]
     private var open: [String: Open] = [:]
     private var opens = 0
 
@@ -45,6 +51,12 @@ public struct DemoPanes: Sendable {
         let computers = try JSONDecoder().decode([Computer].self, from: fixture)
         self.host = host
         panes = computers.first(where: { $0.host == host })?.panes ?? [:]
+        relayed = Dictionary(computers.filter { $0.host != host }.map { ($0.host, $0.panes) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The machine an open stream's session runs on: "" for this computer's own.
+    public func machine(of stream: String) -> String? {
+        open[stream]?.machine
     }
 
     /// The streams open now.
@@ -70,7 +82,7 @@ public struct DemoPanes: Sendable {
             return [echo]
         case "size":
             guard let body = try? decoder.decode(Body<PaneSize>.self, from: line).body,
-                  var o = open[body.stream], let pane = panes[o.id] else { return [] }
+                  var o = open[body.stream], let pane = pane(of: o) else { return [] }
             o.seq += 1
             o.rows = body.rows
             open[body.stream] = o
@@ -90,7 +102,7 @@ public struct DemoPanes: Sendable {
     /// `tick <n>` on every open stream of a pane that ticks.
     public mutating func tick(_ n: Int) -> [Data] {
         var lines: [Data] = []
-        for (stream, o) in open.sorted(by: { $0.key < $1.key }) where panes[o.id]?.tick == true {
+        for (stream, o) in open.sorted(by: { $0.key < $1.key }) where pane(of: o)?.tick == true {
             if let line = output(stream, Data("\r\ntick \(n)".utf8)) { lines.append(line) }
         }
         return lines
@@ -102,15 +114,25 @@ public struct DemoPanes: Sendable {
         return Self.line("ended", id: nil, PaneEnded(stream: stream, why: PaneCode.gone))
     }
 
+    /// As the desk: a session of another machine than the open names was never listed so.
     private mutating func opened(_ request: PaneOpen) -> PaneOpened {
-        guard let pane = panes[request.id] else {
-            return PaneOpened(stream: "", err: "the session ended", code: PaneCode.gone)
+        let machine = request.host == host ? "" : request.host ?? ""
+        let shown = machine.isEmpty ? panes : relayed[machine] ?? [:]
+        guard let pane = shown[request.id] else {
+            let elsewhere = ([panes] + relayed.values).contains { $0[request.id] != nil }
+            return elsewhere
+                ? PaneOpened(stream: "", code: PaneCode.notListed)
+                : PaneOpened(stream: "", err: "the session ended", code: PaneCode.gone)
         }
         opens += 1
         let stream = "demo-\(opens)"
-        let o = Open(id: request.id, seq: 0, rows: request.rows)
+        let o = Open(id: request.id, machine: machine, seq: 0, rows: request.rows)
         open[stream] = o
         return PaneOpened(stream: stream, snapshot: Self.snapshot(pane, o))
+    }
+
+    private func pane(of o: Open) -> Pane? {
+        o.machine.isEmpty ? panes[o.id] : relayed[o.machine]?[o.id]
     }
 
     /// The pane at the phone's rows: history, then the screen, its last line on the bottom row. A

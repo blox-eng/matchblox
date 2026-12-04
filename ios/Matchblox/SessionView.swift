@@ -26,7 +26,12 @@ final class SessionStream {
     let path: SessionPath
     /// The router's count of opens: a second tap on the same session opens a new stream.
     let opens: Int
+    /// The machine the session runs on, as the top bar names it.
     let computer: String
+    /// The paired computer the link goes to: `computer`, or the desk that relays it.
+    let via: String
+    /// The machine the open names to the desk: "" for its own, nil for the desk's list to name.
+    let machine: String?
     /// The feed's name for the session: "" until the feed names it.
     private(set) var name: String
     /// The screen follows the pane's phase, not each byte it draws.
@@ -41,14 +46,18 @@ final class SessionStream {
     /// The session ended on its computer: the line says so.
     @ObservationIgnored var onEnded: (String) -> Void = { _ in }
 
-    init(place: SessionPlace, opens: Int, link: (core: HostLinkCore, computer: String)?) {
-        let computer = link?.computer ?? place.target.host.label
-        var screen = PaneScreen(name: place.target.name, host: computer)
-        if link == nil { _ = screen.apply(.stopped(line: PaneScreen.notPairedLine(host: computer))) }
+    /// `machine` is the target's, or the one home's list names for it.
+    init(place: SessionPlace, opens: Int, link: (core: HostLinkCore, computer: String)?, machine: String?) {
+        let via = link?.computer ?? place.target.host.label
+        let computer = machine.flatMap { $0.isEmpty ? nil : $0 } ?? via
+        var screen = PaneScreen(name: place.target.name, host: computer, via: via)
+        if link == nil { _ = screen.apply(.stopped(line: PaneScreen.notPairedLine(host: via))) }
         path = SessionPath(place: place)
         self.opens = opens
         core = link?.core
         self.computer = computer
+        self.via = via
+        self.machine = machine
         name = place.target.name
         self.screen = screen
         phase = screen.phase
@@ -61,11 +70,13 @@ final class SessionStream {
 
     var openingLine: String { PaneScreen.openingLine(name: name, host: computer) }
 
-    /// A session with no link has nothing to dial: its screen offers no Try again.
-    var canTryAgain: Bool { core != nil }
+    /// A session with no link has nothing to dial, and one whose machine the desk lost waits for
+    /// the desk: its screen offers no Try again.
+    var canTryAgain: Bool { core != nil && !reconnecting }
 
-    /// The line over a dimmed screen; it changes only with `phase`.
-    var reach: String? { screen.reach }
+    /// The line over a dimmed screen: this phone's link, or the desk's to the session's machine.
+    private(set) var reach: String?
+    private var reconnecting = false
 
     /// The link dials now, not at its next try. A refused session opens again: the pane comes
     /// back at the opening line, and its terminal opens the stream at its size.
@@ -75,8 +86,10 @@ final class SessionStream {
             await core.tryAgain()
             guard case .refused = phase, !closed else { return }
             reading = nil
-            screen = PaneScreen(name: name, host: computer)
+            screen = PaneScreen(name: name, host: computer, via: via)
             phase = screen.phase
+            reach = nil
+            reconnecting = false
         }
     }
 
@@ -97,8 +110,9 @@ final class SessionStream {
     func open(cols: Int, rows: Int) {
         guard reading == nil, !closed, let core = core else { return }
         let id = path.place.target.id
+        let machine = machine
         reading = Task {
-            for await event in await core.openPane(id: id, cols: cols, rows: rows) {
+            for await event in await core.openPane(id: id, host: machine, cols: cols, rows: rows) {
                 apply(event)
             }
         }
@@ -125,6 +139,13 @@ final class SessionStream {
         keys.yield(input)
     }
 
+    /// Home's list says whether the desk reaches the session's machine now. The desk's own
+    /// session hears nothing of it.
+    func machine(reachable: Bool) {
+        guard computer != via, !closed else { return }
+        apply(reachable ? .machineBack : .machineDropped)
+    }
+
     /// Ends the stream, which closes the session on its computer. No key goes after it.
     func close() {
         closed = true
@@ -137,6 +158,8 @@ final class SessionStream {
 
     private func apply(_ event: PaneEvent) {
         if let bytes = screen.apply(event) { feed(bytes) }
+        if screen.reach != reach { reach = screen.reach }
+        if screen.reconnecting != reconnecting { reconnecting = screen.reconnecting }
         guard screen.phase != phase else { return }
         phase = screen.phase
         if case .ended(let line) = phase { onEnded(line) }

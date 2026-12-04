@@ -164,6 +164,9 @@ struct MatchbloxApp: App {
             .onChange(of: router.session.map { needsYou.sessions(of: $0.target.host) } ?? []) { _, sessions in
                 if let host = router.session?.target.host { router.named(sessions, on: host) }
             }
+            .onChange(of: sessionMachineReach) { _, reachable in
+                if let reachable { session?.machine(reachable: reachable) }
+            }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
                 case .background:
@@ -300,6 +303,12 @@ struct MatchbloxApp: App {
         }
     }
 
+    /// Whether the desk reaches the open session's machine, from home's list.
+    private var sessionMachineReach: Bool? {
+        guard let session, let host = router.session?.target.host else { return nil }
+        return needsYou.reachable(session.computer, on: host)
+    }
+
     /// Where Pocket is, for the next launch: the open session, else the route under it.
     private var place: Route {
         guard let open = router.session else { return router.base }
@@ -320,7 +329,9 @@ struct MatchbloxApp: App {
         session?.close()
         needsYou.connect(hosts: store.all())
         let opens = router.opens
-        let stream = SessionStream(place: open, opens: opens, link: needsYou.link(for: open.target))
+        let stream = SessionStream(
+            place: open, opens: opens, link: needsYou.link(for: open.target), machine: needsYou.machine(of: open.target)
+        )
         stream.onEnded = { line in
             guard router.opens == opens, router.session != nil else { return }
             router.back()

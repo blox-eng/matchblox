@@ -97,6 +97,7 @@ actor DemoPaneStream: LinkTransport {
     #if DEBUG
     private let arguments = ProcessInfo.processInfo.arguments
     private var dropped = false
+    private var machineDropped = false
     private var downUntil: ContinuousClock.Instant?
 
     private enum Step: Sendable {
@@ -104,13 +105,20 @@ actor DemoPaneStream: LinkTransport {
         /// The link ends, and no open succeeds for 2 s.
         case drop
         case end(stream: String)
+        /// The desk loses the stream's machine for a while; the stream stays.
+        case dropMachine(String)
     }
 
-    /// The UI tests' link drop (once, 3 s after an open) and pane end (3 s after each open).
+    /// The UI tests' link drop (once, 3 s after an open), desk's lost machine (once, 3 s after
+    /// an open on it) and pane end (3 s after each open).
     private func afterOpen(_ stream: String) {
         if arguments.contains("-demoLinkDrop"), !dropped {
             dropped = true
             later(.seconds(3), .drop)
+        }
+        if arguments.contains("-demoDropPane"), !machineDropped, let machine = panes.machine(of: stream), !machine.isEmpty {
+            machineDropped = true
+            later(.seconds(3), .dropMachine(machine))
         }
         if arguments.contains("-demoEnd") {
             later(.seconds(3), .end(stream: stream))
@@ -136,6 +144,8 @@ actor DemoPaneStream: LinkTransport {
             hangUp()
         case .end(let stream):
             if let ended = panes.end(stream) { send([ended]) }
+        case .dropMachine(let machine):
+            Task { await DemoMachineDrops.shared.drop(machine) }
         }
     }
     #endif

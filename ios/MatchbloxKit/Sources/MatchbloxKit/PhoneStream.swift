@@ -106,9 +106,11 @@ public actor PhoneStream {
 
     /// Opens a listed session by its phone id; its `opened` names the returned request id.
     /// Nil, and nothing sent, when the stream is not live.
-    public func open(id: String, cols: Int, rows: Int, resume: PaneResume? = nil) async -> String? {
+    /// `host` names another machine the desk reaches; nil or "" opens one of the desk's own.
+    public func open(id: String, host: String? = nil, cols: Int, rows: Int, resume: PaneResume? = nil) async -> String? {
         let request = UUID().uuidString
-        return await say("open", PaneOpen(id: id, cols: cols, rows: rows, resume: resume), id: request) ? request : nil
+        let open = PaneOpen(id: id, host: host?.isEmpty == false ? host : nil, cols: cols, rows: rows, resume: resume)
+        return await say("open", open, id: request) ? request : nil
     }
 
     public func input(stream: String, data: Data) async -> Bool {
