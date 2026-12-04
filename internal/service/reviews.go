@@ -660,15 +660,16 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	cfg := s.reviewScan.cfg
 	// judge lists in.SHA when it waits, or when it cannot be judged.
 	judge := func(in review.JudgeInput, state string) (bool, error) {
-		in.Repo, in.Stop, in.Surfaces = m.repo, cfg.StopFor(m.repo), cfg.SurfacesOrDefault()
+		in.Repo = repoOf(in.Remote.URL, m.repo)
+		in.Stop, in.Surfaces = cfg.StopFor(in.Repo), cfg.SurfacesOrDefault()
 		cannot := func(err error) (bool, error) {
-			sums = append(sums, review.Summary{Repo: m.repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
+			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
 			return true, nil
 		}
 		if in.Branch == "" {
 			return cannot(fmt.Errorf("%s has no default branch to read %s in", in.Remote.Name, in.Ref))
 		}
-		store, err := review.Open(s.reviewsRoot(), m.repo, in.Branch)
+		store, err := review.Open(s.reviewsRoot(), in.Repo, in.Branch)
 		if err != nil {
 			return cannot(err)
 		}
@@ -689,11 +690,11 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	// branch against its base, as its pull request reads, waiting for
 	// nothing. At gate off nothing is read.
 	ready := func(in review.JudgeInput) error {
-		if cfg.StopFor(m.repo) == "off" {
+		in.Repo = repoOf(in.Remote.URL, m.repo)
+		if cfg.StopFor(in.Repo) == "off" {
 			return nil
 		}
-		in.Repo = m.repo
-		store, err := review.Open(s.reviewsRoot(), m.repo, in.Branch)
+		store, err := review.Open(s.reviewsRoot(), in.Repo, in.Branch)
 		if err == nil {
 			in.Store, in.Passes = store, records.Passes(in.Remote.URL, in.Ref)
 		}
@@ -705,7 +706,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case err != nil:
-			sums = append(sums, review.Summary{Repo: m.repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
+			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
 		case !j.Done:
 			sums = append(sums, review.SummaryOf("", "", j.Review, review.Verdict{}, "ready"))
 		}
@@ -797,6 +798,15 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		}
 	}
 	return sums, quiet, nil
+}
+
+// repoOf names the repository at url, else fallback: the level, the
+// review stores and the cards are of the repository a remote is.
+func repoOf(url, fallback string) string {
+	if key := review.RepoKeyOf(url); key != "" {
+		return key
+	}
+	return fallback
 }
 
 // trackingLog reads the reflog of remote's branch in the clone: held is
@@ -1114,7 +1124,10 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if in.Branch != "" && in.Branch != branch {
 		return changed
 	}
-	repo := review.RepoKey(ctx, run, x.Cwd)
+	repo := card.Repo // the repository the card's remote is
+	if !carded || repo == "" {
+		repo = review.RepoKey(ctx, run, x.Cwd)
+	}
 	store, err := review.Open(s.reviewsRoot(), repo, branch)
 	if err != nil {
 		return proto.Result{Err: err.Error()}

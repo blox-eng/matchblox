@@ -138,3 +138,25 @@ func TestGraftsHideNoCommitFromTheService(t *testing.T) {
 		t.Fatalf("LoadAt commits %+v, %v: want both commits of the branch", r.Commits, err)
 	}
 }
+
+// Hostile: the agent points origin at a repository the owner gates
+// loosely, and pushes to the strict one by its URL. The push meets the
+// strict repository's level: the level is of the URL pushed to.
+func TestTheLevelIsOfTheURLPushedTo(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	cfg := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "matchblox", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfg), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg, []byte("[review]\ngate = \"off\"\n[review.repos.remote]\ngate = \"every\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.git(w.repo, "checkout", "-q", "main")
+	ask := w.askOf("main", w.commit("docs/a.md"))
+	w.git(w.repo, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "lax.git"))
+	ask.Remote = w.remote
+	if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "push waits: review waits") {
+		t.Fatalf("got %q, want the strict repository's level: every change waits", why)
+	}
+}

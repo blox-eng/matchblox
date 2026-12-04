@@ -45,7 +45,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if !s.matchCheckout(ctx, run, ask.Dir) {
 		return proto.PushReply{Why: "push waits: matchblox finds no match working in " + ask.Dir}
 	}
-	repo := review.RepoKey(ctx, run, ask.Dir)
+	repo := repoOf(ask.URL, review.RepoKey(ctx, run, ask.Dir)) // the repository pushed to, not the one origin names
 	var fault string // why a line to the default branch waits unjudged
 	records, err := s.reviewRecords()
 	if err != nil {
