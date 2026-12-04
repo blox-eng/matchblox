@@ -115,4 +115,13 @@ final class ReviewWireTests: XCTestCase {
         XCTAssertNil(snapshot.waiting(session: "%3"), "a pane is not a session id")
         XCTAssertNil(snapshot.waiting(session: ""))
     }
+
+    func testAPushWithNoReviewStandsForItsSession() {
+        let waits = ReviewCard(id: "a1b2c3d4e5f6", pane: "%3", name: "api-fix", branch: "api-fix", state: "waits")
+        let pushed = ReviewCard(id: "a1b2c3d4e5f6", pane: "%3", name: "api-fix", branch: "feat-a", state: "pushed-unreviewed")
+        let other = ReviewCard(id: "0826bd707857", pane: "%4", name: "billing", state: "waits")
+        let snapshot = ReviewSnapshot(host: "desk", reviews: [waits, other, pushed, pushed])
+        XCTAssertEqual(snapshot.waiting, [pushed, other])
+        XCTAssertEqual(snapshot.waiting(session: "a1b2c3d4e5f6"), pushed)
+    }
 }
