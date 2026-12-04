@@ -2,14 +2,15 @@ package gitread_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/gitread"
 )
 
 // TestProgramsOfTheConfig: a write the owner asks for is refused in a
-// repository whose config names a program, or, when it fetches, a remote
-// that is no https or ssh URL.
+// repository whose config sets anything but the few inert settings, or,
+// when it fetches, has a remote that is no https or ssh URL.
 func TestProgramsOfTheConfig(t *testing.T) {
 	for _, tc := range []struct {
 		key, value string
@@ -35,6 +36,10 @@ func TestProgramsOfTheConfig(t *testing.T) {
 		{"diff.x.textconv", "x", false, false},
 		{"merge.x.driver", "x", false, false},
 		{"submodule.recurse", "true", false, false},
+		{"core.alternateRefsCommand", "x", false, false},
+		{"core.autocrlf", "true", false, false},
+		{"branch.main.merge", "refs/heads/main", true, true},
+		{"core.logAllRefUpdates", "true", true, true},
 	} {
 		f := newFixture(t)
 		dir := f.repo(map[string]string{"a.txt": "one\n"})
@@ -42,5 +47,29 @@ func TestProgramsOfTheConfig(t *testing.T) {
 		if err := gitread.Programs(context.Background(), dir, tc.fetch); (err == nil) != tc.ok {
 			t.Errorf("%s=%s (fetch %v): %v, want ok %v", tc.key, tc.value, tc.fetch, err, tc.ok)
 		}
+	}
+}
+
+// TestReaderStaysInTheRepository: alternates, or a working tree that
+// core.worktree sets elsewhere, would have the reader read another
+// folder: it refuses the repository.
+func TestReaderStaysInTheRepository(t *testing.T) {
+	for name, plant := range map[string]func(f *fixture, dir string){
+		"alternates": func(f *fixture, dir string) {
+			other := f.repo(map[string]string{"b.txt": "two\n"})
+			write(t, filepath.Join(dir, ".git", "objects", "info", "alternates"), filepath.Join(other, ".git", "objects")+"\n")
+		},
+		"core.worktree": func(f *fixture, dir string) {
+			f.git(dir, "config", "core.worktree", t.TempDir())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := f.repo(map[string]string{"a.txt": "one\n"})
+			plant(f, dir)
+			if out, err := gitread.Run(context.Background(), dir, "status", "--porcelain=v1", "-z", "--no-renames"); err == nil {
+				t.Errorf("status = %q, want a refusal", out)
+			}
+		})
 	}
 }

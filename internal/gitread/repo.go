@@ -70,6 +70,17 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	if err := refuse(r.local); err != nil {
 		return nil, err
 	}
+	if wt, ok := r.local.get("core.worktree"); ok {
+		if !filepath.IsAbs(wt) {
+			wt = filepath.Join(r.gitDir, wt)
+		}
+		if real, err := filepath.EvalSymlinks(wt); err != nil || real != r.top {
+			return nil, errors.New("gitread: refused: the repository has its working tree elsewhere")
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(r.common, "objects", "info", "alternates")); err == nil {
+		return nil, errors.New("gitread: refused: the repository borrows objects from another")
+	}
 	r.all = append(userConfig(), r.local...)
 	g, err := git.PlainOpenWithOptions(r.top, &git.PlainOpenOptions{EnableDotGitCommonDir: true})
 	if err != nil {

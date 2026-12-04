@@ -85,6 +85,22 @@ func TestFastForwardRunsNoProgramOfTheCheckout(t *testing.T) {
 		"upload-pack": func(t *testing.T, app, script string) {
 			gitreadtest.Git(t, app, "config", "remote.origin.uploadpack", script)
 		},
+		"alternate refs command": func(t *testing.T, app, script string) {
+			other := filepath.Join(t.TempDir(), "other.git")
+			gitreadtest.Git(t, app, "clone", "-q", "--bare", app, other)
+			if err := os.WriteFile(filepath.Join(app, ".git", "objects", "info", "alternates"), []byte(filepath.Join(other, "objects")+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gitreadtest.Git(t, app, "config", "core.alternateRefsCommand", script)
+		},
+		"core.worktree": func(t *testing.T, app, script string) {
+			elsewhere := t.TempDir()
+			if err := os.WriteFile(filepath.Join(elsewhere, ".gitattributes"), []byte("* filter=planted\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			gitreadtest.Git(t, app, "config", "core.worktree", elsewhere)
+			gitreadtest.Git(t, app, "config", "--global", "filter.planted.smudge", script)
+		},
 		"ext remote": func(t *testing.T, app, script string) {
 			gitreadtest.Git(t, app, "config", "remote.origin.url", "ext::"+script+" %S")
 			gitreadtest.Git(t, app, "config", "protocol.ext.allow", "always")
@@ -93,7 +109,7 @@ func TestFastForwardRunsNoProgramOfTheCheckout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, app := behindClone(t)
 			rest := "exit 1" // as upload-pack or a helper: no answer
-			if name == "smudge filter" {
+			if name == "smudge filter" || name == "core.worktree" {
 				rest = "cat"
 			}
 			script, marker := gitreadtest.Program(t, rest)

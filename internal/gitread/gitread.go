@@ -5,9 +5,10 @@
 // pager), no replace ref or graft stands in for a commit, nothing is
 // fetched, and nothing in the repository is written, not even the index.
 //
-// A repository it cannot read whole is refused before any read: a partial
-// clone or a promisor remote, sha256, a format version above 1 or an
-// extension it does not know. extensions.worktreeConfig is honoured.
+// A repository it cannot read whole, or that reads from elsewhere, is
+// refused before any read: a partial clone or a promisor remote,
+// alternates, a working tree set by core.worktree, sha256, a format
+// version above 1 or an extension it does not know. extensions.worktreeConfig is honoured.
 //
 // Where it answers otherwise than git: a diff uses go-git's Myers line
 // diff, not --histogram, so its hunks may differ while its files, counts
