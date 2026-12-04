@@ -342,6 +342,11 @@ func (q *Queue) Merge(sessions []sample.Session, now time.Time) {
 			items = append(items, menuWait(s.SessionID, s, Item{}, now))
 			continue
 		}
+		if it, ok := q.autoOff[s.SessionID]; ok && s.SessionID != "" && !s.Permits && !q.asksPermission(s.SessionID, s, now) {
+			it.Pane, it.Target, it.Name = s.Pane, s.Target, s.Name
+			items = append(items, it)
+			continue
+		}
 		if s.ReportsWait() {
 			items = append(items, reportedWait(s.SessionID, s, now))
 			continue
@@ -369,6 +374,14 @@ func (q *Queue) Merge(sessions []sample.Session, now time.Time) {
 			delete(q.replies, id)
 			delete(q.stopped, id)
 			delete(q.talks, id)
+			delete(q.autoOff, id)
+		}
+	}
+	for id, it := range q.autoOff {
+		// A session that sent no hook is not in q.hooked: its entry goes
+		// once the sampler has lost it for UnseenGrace.
+		if _, hooked := q.hooked[id]; !hooked && !slices.ContainsFunc(sessions, func(s sample.Session) bool { return s.SessionID == id }) &&
+			now.Sub(it.Since) > UnseenGrace {
 			delete(q.autoOff, id)
 		}
 	}

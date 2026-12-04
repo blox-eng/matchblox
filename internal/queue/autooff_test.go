@@ -95,3 +95,20 @@ func TestAutoOffOutlivesAPromptButNotTheSession(t *testing.T) {
 		t.Fatal("a session the sampler lost keeps its auto-off entry past UnseenGrace")
 	}
 }
+
+func TestAutoOffShowsForASessionWithNoHooks(t *testing.T) {
+	q := New()
+	q.SetAutoOff("s1", "%1", autoOffLine, at(0))
+	if got := stateOf(t, q, session("s1", "%1", "api", "idle", time.Minute), at(1)); got != StateAutoOff {
+		t.Fatalf("got %q, want %q", got, StateAutoOff)
+	}
+	menu := session("s1", "%1", "api", "idle", time.Minute)
+	menu.Permits = true
+	if got := stateOf(t, q, menu, at(2)); got != StatePermission {
+		t.Fatalf("at a prompt read from the pane: %q, want %q", got, StatePermission)
+	}
+	q.Merge(nil, at(3).Add(UnseenGrace+time.Second))
+	if _, ok := q.autoOff["s1"]; ok {
+		t.Fatal("a session with no hooks that the sampler lost keeps its auto-off entry")
+	}
+}
