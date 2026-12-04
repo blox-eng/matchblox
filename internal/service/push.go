@@ -80,8 +80,14 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		}
 		local, remoteRef, remoteSHA := f[1], f[2], strings.TrimPrefix(f[3], zeroSHA) // "": the remote has none
 		branch, isBranch := strings.CutPrefix(remoteRef, "refs/heads/")
-		if local == zeroSHA || !isBranch {
-			continue // a delete or a tag: neither lands on the default branch
+		switch {
+		case !isBranch:
+			continue // a tag never lands on the default branch
+		case local == zeroSHA && slices.Contains(guard, branch) && why == "":
+			why = "push waits: deleting " + branch + " on " + ask.Remote + " waits for you, as a rewrite does"
+			continue
+		case local == zeroSHA:
+			continue // a work branch's delete
 		}
 		held := false
 		switch {

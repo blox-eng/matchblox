@@ -340,3 +340,21 @@ func TestAHeldHeadTheRemoteMovesPastClears(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want none: main moved past the held head", got)
 	}
 }
+
+// Deleting the default branch on the remote waits, as a rewrite does; a
+// work branch's delete goes.
+func TestDeletingTheDefaultBranchWaits(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	main := w.git(w.repo, "rev-parse", "main")
+	zero := strings.Repeat("0", 40)
+	del := func(branch, at string) proto.PushAsk {
+		return proto.PushAsk{Dir: w.repo, Remote: "origin", URL: w.remote, Refs: "(delete) " + zero + " refs/heads/" + branch + " " + at + "\n"}
+	}
+	if why := pushOver(t, w.s, 4242, del("main", main)); !strings.Contains(why, "push waits") {
+		t.Fatalf("got %q, want deleting main to wait", why)
+	}
+	if why := pushOver(t, w.s, 4242, del("feat", main)); why != "" {
+		t.Fatalf("deleting a work branch waits: %q", why)
+	}
+}
