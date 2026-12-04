@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/transport"
@@ -88,5 +92,33 @@ func TestTheServiceRecordsAHeldPush(t *testing.T) {
 	ps = slices.DeleteFunc(ps, func(p review.PushRecord) bool { return p.Head == "" })
 	if len(ps) != 1 || ps[0].Owner != (review.Owner{}) || ps[0].Branch != "main" || ps[0].Head != head || !ps[0].Held {
 		t.Fatalf("pushes %+v, want one held, of no owner", ps)
+	}
+}
+
+// Hostile: a match plants a repository in the temp folder or in the
+// service's state folder, whose config runs a command over ssh. The
+// service asks a remote from a folder of its own, and git finds no
+// repository there or above it: nothing of the planted config runs.
+func TestRemoteGitReadsNoPlantedRepo(t *testing.T) {
+	tmp, state := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("HOME", t.TempDir())
+	s := New(config.Default(), nil, nil)
+	s.StatePath = filepath.Join(state, "state.json")
+	if _, err := s.reviewRecords(); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "ran")
+	for _, dir := range []string{tmp, state} {
+		for _, args := range [][]string{{"init", "-q", dir}, {"-C", dir, "config", "core.sshCommand", "touch " + marker + "; false"}} {
+			if out, err := exec.Command("git", args...).CombinedOutput(); err != nil { //nolint:gosec // the test's own git
+				t.Fatalf("git %q: %v\n%s", args, err, out)
+			}
+		}
+	}
+	_, _ = review.AskRemote(t.Context(), s.remoteGit(), "", "origin", "ssh://git@example.invalid/remote.git")
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the planted repository's core.sshCommand ran as the service")
 	}
 }

@@ -143,17 +143,21 @@ func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA strin
 	return review.Pass{URL: h.remote.URL, Ref: remoteRef, Head: head}, ""
 }
 
-// remoteGit asks a remote what it has: ReviewGit, else git run outside
-// every checkout, so no config a match writes takes part, with the
-// owner's own config and credentials.
+// remoteGit asks a remote what it has: ReviewGit, else git run in the
+// service's own records folder, with the owner's own config and
+// credentials. git looks for no repository above that folder: one a match
+// planted in a shared folder, such as the temp folder, would run its
+// config as the service.
 func (s *Service) remoteGit() gitscan.Runner {
 	if s.ReviewGit != nil {
 		return s.ReviewGit
 	}
+	dir := s.recordsRoot()
 	return func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "-c", "protocol.ext.allow=never"}, args...)...) //nolint:gosec // ls-remote with its own argv
-		cmd.Dir = os.TempDir()
-		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+		cmd.Dir = dir
+		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }),
+			"GIT_CEILING_DIRECTORIES="+filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 		return gitscan.OutputMax(cmd, review.MaxDiff)
 	}
 }
