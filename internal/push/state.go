@@ -160,18 +160,7 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	// The neediest session's chain; none when it is in no chain, and the
 	// island shows that session alone.
 	if len(cands) > 0 {
-		if ch, ok := chainOf(doc.Chains, cands[0].s.SessionID); ok {
-			tc := &TopChain{N: n.Chain(ch.ID), State: chainState[cands[0].state]}
-			for _, u := range doc.Stokers {
-				if u.View.On {
-					tc.Stokers++
-				}
-				if u.Chain == ch.ID {
-					tc.Done, tc.Steps = u.View.PlanProgress()
-				}
-			}
-			cs.Chain = tc
-		}
+		cs.Chain = topChain(doc, cands[0].s.SessionID, cands[0].state, n)
 	}
 
 	for _, a := range doc.Limits {
@@ -199,6 +188,25 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		cs.Accounts = cs.Accounts[:MaxAccounts]
 	}
 	return cs
+}
+
+// topChain is the island's chain of the session sessionID of doc, whose
+// state is state; nil when it is in no chain.
+func topChain(doc state.Doc, sessionID, state string, n *Numbers) *TopChain {
+	ch, ok := chainOf(doc.Chains, sessionID)
+	if !ok {
+		return nil
+	}
+	tc := &TopChain{N: n.Chain(ch.ID), State: chainState[state]}
+	for _, u := range doc.Stokers {
+		if u.View.On {
+			tc.Stokers++
+		}
+		if u.Chain == ch.ID {
+			tc.Done, tc.Steps = u.View.PlanProgress()
+		}
+	}
+	return tc
 }
 
 func waits(it queue.Item) bool {

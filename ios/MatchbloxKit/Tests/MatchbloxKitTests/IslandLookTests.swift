@@ -1,6 +1,7 @@
 import CryptoKit
 import XCTest
 @testable import MatchbloxKit
+import struct MatchbloxKit.Host
 
 final class IslandLookTests: XCTestCase {
     let utc = TimeZone(identifier: "UTC")!
@@ -115,6 +116,32 @@ final class IslandLookTests: XCTestCase {
         var none = s
         none.top = nil
         XCTAssertEqual(IslandLook.link(none)?.absoluteString, "matchblox://open?host=f10f7812")
+    }
+
+    /// The island's top on another machine: the tap names it through the desk, and an asking top
+    /// opens its answer sheet; one that asks nothing opens the session.
+    func testIslandLinkOpensTheTopRowOnItsMachine() throws {
+        var s = try fixture()
+        s.top?.host = "build-box"
+        s.top?.asks = true
+        let url = try XCTUnwrap(IslandLook.link(s))
+        XCTAssertEqual(url.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d&machine=build-box&ask=1")
+        let link = try XCTUnwrap(OpenLink(url: url))
+        XCTAssertEqual(link.machine, "build-box")
+        XCTAssertTrue(link.ask)
+        let desk = Host(label: "desk", address: "desk.local", port: 22, user: "dev",
+                        fingerprint: "SHA256:8Q94EgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        XCTAssertEqual(Router.target(of: link, hosts: [desk]),
+                       SessionTarget(host: desk, id: "11a43da8125d", name: "", machine: "build-box"))
+        var onBox = PhoneSession(id: "11a43da8125d", pane: "%3", name: "question", host: "build-box", word: "idle")
+        XCTAssertTrue(link.names(onBox))
+        onBox.host = "laptop"
+        XCTAssertFalse(link.names(onBox), "the same id on another machine is another session")
+
+        s.top?.asks = false
+        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d&machine=build-box")
+        s.top?.host = ""
+        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
     }
 
     /// A face that shows nothing (a host not followed) opens nothing on a tap.

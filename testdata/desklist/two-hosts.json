@@ -36,7 +36,7 @@
           {"id": "s1", "chain": "c1", "name": "chain-a", "view": {"on": true, "pane_up": true}}
         ],
         "sessions": [
-          {"pid": 101, "pane": "%1", "target": "work:api-fix", "name": "api-fix", "agent": "claude", "cwd": "/src/billing/api",
+          {"pid": 101, "pane": "%1", "target": "work:api-fix", "name": "api-fix", "agent": "claude", "cwd": "/src/billing/api", "session_id": "sid-api-fix",
            "status": "idle", "permits": true, "idle_ns": 60000000000, "status_at": "2026-12-03T10:29:00Z",
            "said": "The migration adds two columns to invoices.\nRun the migrations on the test database?"},
           {"pid": 102, "pane": "%2", "target": "work:docs", "name": "docs", "agent": "claude", "cwd": "/src/site",
@@ -106,11 +106,11 @@
           {"pid": 202, "pane": "%2", "target": "work:review", "name": "review", "agent": "claude", "cwd": "/work/matchblox",
            "status": "busy", "busy": true, "permits": true, "status_at": "2026-12-03T10:29:00Z",
            "said": "Allow running the test suite?"},
-          {"pid": 203, "pane": "%3", "target": "work:question", "name": "question", "agent": "claude", "cwd": "/work/billing",
+          {"pid": 203, "pane": "%3", "target": "work:question", "name": "question", "agent": "claude", "cwd": "/work/billing", "session_id": "sid-question",
            "status": "idle", "idle_ns": 60000000000, "status_at": "2026-12-03T09:30:00Z",
            "said": "The invoice PDF needs a font.\nAllow the edit?",
            "ask": {"id": "t1", "questions": [{"question": "Allow the edit?", "options": [{"label": "Yes"}, {"label": "No"}]}]}},
-          {"pid": 204, "pane": "%4", "target": "work:api-fix", "name": "api-fix", "agent": "codex", "cwd": "/work/billing",
+          {"pid": 204, "pane": "%4", "target": "work:api-fix", "name": "api-fix", "agent": "codex", "cwd": "/work/billing", "session_id": "sid-box-api-fix",
            "status": "busy", "busy": true, "status_at": "2026-12-03T10:15:00Z",
            "said": "Reading the invoice totals."},
           {"pid": 205, "pane": "%5", "target": "work:chain-x", "name": "chain-x", "agent": "claude", "cwd": "/work/matchblox", "session_id": "sid-x",

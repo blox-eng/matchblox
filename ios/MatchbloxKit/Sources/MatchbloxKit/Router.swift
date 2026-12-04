@@ -74,16 +74,16 @@ public struct Router: Equatable, Sendable {
         if raw {
             console(host)
         } else if let id = link.id {
-            open(SessionTarget(host: host, id: id, name: ""), from: .needsYou, raw: false)
+            open(SessionTarget(host: host, id: id, name: "", machine: link.machine), from: .needsYou, raw: false)
         } else {
             go(.needsYou)
         }
     }
 
-    /// The session a link names by its id, on a paired host.
+    /// The session a link names by its id, on a paired host, on the machine the link names.
     public static func target(of link: OpenLink, hosts: [Host]) -> SessionTarget? {
         guard let id = link.id, let host = hosts.first(where: { host8($0.fingerprint) == link.host }) else { return nil }
-        return SessionTarget(host: host, id: id, name: "")
+        return SessionTarget(host: host, id: id, name: "", machine: link.machine)
     }
 
     /// A layer goes first: from home over a session, `‹` finds the session as it was.

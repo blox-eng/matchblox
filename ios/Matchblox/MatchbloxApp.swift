@@ -433,13 +433,30 @@ struct MatchbloxApp: App {
         root.dismiss(animated: true) { router.open(target, from: .needsYou, raw: RawConsole().on) }
     }
 
-    /// A tapped session (`matchblox://open`) opens through `openSession`, other links through the
+    /// An asking row the island or a link names opens its answer sheet over home, on its machine;
+    /// a sheet or another screen that covers home closes first.
+    private func answer(_ row: NeedsYouModel.Row) {
+        go(.needsYou)
+        let root = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
+        guard needsYou.sheet == nil, let root, root.presentedViewController != nil else {
+            needsYou.sheet = row
+            return
+        }
+        root.dismiss(animated: true) { needsYou.sheet = row }
+    }
+
+    /// A tapped session (`matchblox://open`) opens through `openSession`, an asking one through
+    /// `answer`, other links through the
     /// router; an open console gives way to them and to a new pairing code only.
     private func open(_ url: URL) {
         if url.host == "open" {
             if let link = OpenLink(url: url) {
                 if !RawConsole().on, let target = Router.target(of: link, hosts: store.all()) {
-                    openSession(target)
+                    if link.ask, let row = needsYou.row(named: link, on: target.host) {
+                        answer(row)
+                    } else {
+                        openSession(target)
+                    }
                 } else {
                     router.open(link, hosts: store.all(), raw: RawConsole().on)
                 }

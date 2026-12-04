@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -66,6 +67,10 @@ type Sender struct {
 	// of host waits at, as Answers does for its own. Nil: no buzz of
 	// another machine carries an answer.
 	HostAnswers func(host, sessionID, device string) (Answer, bool)
+	// Machines are the other machines the desk reaches now, with their
+	// last states, in hosts-file order: the island leads with the desk's
+	// list over all of them. Nil: this machine's list alone.
+	Machines func() []desklist.HostState
 
 	relay  Relay
 	phones Phones
@@ -632,10 +637,14 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 	if len(follow) == 0 {
 		return
 	}
-	cs := Build(doc, s.hostFP, s.n, now)
+	var machines []desklist.HostState
+	if s.Machines != nil {
+		machines = s.Machines()
+	}
+	cs := Island(doc, machines, s.hostFP, s.n, now)
 	noReviews := doc
 	noReviews.Reviews = nil
-	older := Build(noReviews, s.hostFP, s.n, now) // for an app that reads no reviews
+	older := Island(noReviews, machines, s.hostFP, s.n, now) // for an app that reads no reviews
 	if !numbered(cs) || !numbered(older) {
 		return // a number that could not be written down: Status says so
 	}

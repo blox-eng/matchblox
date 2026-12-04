@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -827,6 +828,10 @@ func (s *Service) names() proto.Result {
 		chs = s.cur.Chains.Chains
 	}
 	s.mu.Unlock()
+	// The island may lead with a session of another machine.
+	for _, m := range s.IslandMachines() {
+		sessions = append(slices.Clip(sessions), m.State.Sessions...)
+	}
 	n := &proto.Names{Sessions: map[int]string{}, Accounts: map[int]string{}, Chains: map[int]string{}}
 	if s.PushNumbers != nil {
 		n.Sessions, n.Accounts, n.Chains = s.PushNumbers.Names(sessions, accounts, chs)

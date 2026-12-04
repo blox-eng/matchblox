@@ -117,9 +117,11 @@ func TestTheContentStateFixtureHasNoName(t *testing.T) {
 }
 
 // secretDoc is one session, api in /work/secret-client at %3 with pid 41,
-// that asks: its buzz and its island are what a phone gets for it.
+// that asks at a drawn menu: its buzz and its island are what a phone gets
+// for it.
 func secretDoc() (state.Doc, sample.Session) {
-	s := sample.Session{SessionID: "sid-api", Name: "api", Cwd: "/work/secret-client", Pane: "%3", PID: 41, Start: 917, Started: t0}
+	s := sample.Session{SessionID: "sid-api", Name: "api", Cwd: "/work/secret-client", Pane: "%3", PID: 41, Start: 917, Started: t0,
+		Status: "idle", Permits: true}
 	s.Progress = &sample.Progress{Pct: 40}
 	s.Out = t0.Add(time.Hour)
 	return doc([]sample.Session{s}, []queue.Item{{SessionID: s.SessionID, Pane: "%3", Name: "api",
@@ -188,7 +190,7 @@ func TestPayloadNamesSessionsOnlyByID(t *testing.T) {
 		}
 	}
 	top, _ := island["top"].(map[string]any)
-	if got := keysOf(top); !slices.Equal(got, []string{"id", "n", "out", "pct", "state"}) {
+	if got := keysOf(top); !slices.Equal(got, []string{"asks", "id", "n", "out", "pct", "state"}) {
 		t.Errorf("top keys %v", got)
 	}
 	if top["id"] != id {

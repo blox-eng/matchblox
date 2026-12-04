@@ -76,3 +76,16 @@ func byPhoneID(p proto.PhoneState) map[string]proto.PhoneSession {
 	}
 	return m
 }
+
+// IslandMachines are the machines the desk reaches now, with their last
+// states, in hosts-file order: the island's list reads them as the phone's
+// does. A machine it dials again, or that refused it, hands in nothing.
+func (s *Service) IslandMachines() []desklist.HostState {
+	var out []desklist.HostState
+	for _, l := range s.hostsState().Hosts {
+		if l.Status == linkLive && l.State != nil {
+			out = append(out, desklist.HostState{Name: l.Name, State: *l.State})
+		}
+	}
+	return out
+}

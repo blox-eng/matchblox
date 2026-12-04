@@ -70,12 +70,17 @@ public struct IslandState: Codable, Hashable, Sendable {
         public var out: Date?
         /// The session's phone id; an older host sends none.
         public var id: String?
+        /// The machine the desk lists it on; "" for the desk's own, and from an older desk.
+        public var host = ""
+        /// It asks (a drawn menu, a permit or a question): a tap opens its answer sheet.
+        public var asks = false
 
-        public init(n: Int, state: String, pct: Int, out: Date? = nil, id: String? = nil) {
+        public init(n: Int, state: String, pct: Int, out: Date? = nil, id: String? = nil, host: String = "", asks: Bool = false) {
             self.n = n; self.state = state; self.pct = pct; self.out = out; self.id = id
+            self.host = host; self.asks = asks
         }
 
-        enum CodingKeys: String, CodingKey { case n, state, pct, out, id }
+        enum CodingKeys: String, CodingKey { case n, state, pct, out, id, host, asks }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,6 +89,8 @@ public struct IslandState: Codable, Hashable, Sendable {
             pct = try c.decode(Int.self, forKey: .pct)
             out = try RFC3339.decode(c, .out)
             id = try c.decodeIfPresent(String.self, forKey: .id)
+            host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+            asks = try c.decodeIfPresent(Bool.self, forKey: .asks) ?? false
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -93,6 +100,8 @@ public struct IslandState: Codable, Hashable, Sendable {
             try c.encode(pct, forKey: .pct)
             try RFC3339.encode(out, &c, .out)
             try c.encodeIfPresent(id, forKey: .id)
+            if !host.isEmpty { try c.encode(host, forKey: .host) }
+            if asks { try c.encode(asks, forKey: .asks) }
         }
     }
 
@@ -101,7 +110,30 @@ public struct IslandState: Codable, Hashable, Sendable {
         public var n: Int
         public var kind: String
         public var id: String?
-        public init(n: Int, kind: String, id: String? = nil) { self.n = n; self.kind = kind; self.id = id }
+        /// The machine the desk lists it on; "" for the desk's own, and from an older desk.
+        public var host = ""
+
+        public init(n: Int, kind: String, id: String? = nil, host: String = "") {
+            self.n = n; self.kind = kind; self.id = id; self.host = host
+        }
+
+        enum CodingKeys: String, CodingKey { case n, kind, id, host }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            n = try c.decode(Int.self, forKey: .n)
+            kind = try c.decode(String.self, forKey: .kind)
+            id = try c.decodeIfPresent(String.self, forKey: .id)
+            host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(n, forKey: .n)
+            try c.encode(kind, forKey: .kind)
+            try c.encodeIfPresent(id, forKey: .id)
+            if !host.isEmpty { try c.encode(host, forKey: .host) }
+        }
     }
 
     public var host: String

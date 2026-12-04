@@ -358,6 +358,14 @@ final class NeedsYouModel {
         }
     }
 
+    /// The row home lists that a link names, on a feed of `host`: an asking island top or buzz
+    /// opens its answer sheet. Nil before a list names it.
+    func row(named link: OpenLink, on host: Host) -> Row? {
+        sections.lazy.flatMap(\.rows).first {
+            self.link($0.link)?.host.fingerprint == host.fingerprint && link.names($0.session)
+        }
+    }
+
     /// The machine a session opens on: the target's, else the one a feed of its host lists it
     /// on, else nil, for the desk's list to name.
     func machine(of target: SessionTarget) -> String? {

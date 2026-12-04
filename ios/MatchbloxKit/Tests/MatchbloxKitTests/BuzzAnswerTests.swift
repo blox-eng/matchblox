@@ -58,7 +58,8 @@ final class BuzzAnswerTests: XCTestCase {
         XCTAssertEqual(event.machine, "build-box")
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: answer.requestLine(pick: .approve, host: event.machine)) as? [String: Any])
         XCTAssertEqual(obj["host"] as? String, "build-box")
-        XCTAssertEqual(BuzzPayload.link(relayed), OpenLink.pushed(host: "d0e1f2a3", id: "a3c65041dd67")?.url, "a tap opens it through desk")
+        XCTAssertEqual(BuzzPayload.link(relayed)?.absoluteString, "matchblox://open?host=d0e1f2a3&id=a3c65041dd67&machine=build-box",
+                       "a tap opens it on build-box through desk")
 
         // The machine's own buzz goes to the machine and names none.
         let own: [AnyHashable: Any] = ["buzz": ["host": "d0e1f2a3", "n": 3, "sealed": "AAAA"] as [String: Any]]

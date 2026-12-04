@@ -43,6 +43,8 @@ type Need struct {
 	N    int    `json:"n"`
 	Kind string `json:"kind"`
 	ID   string `json:"id,omitempty"`
+	// Host is the machine the desk lists it on; "" for the desk's own.
+	Host string `json:"host,omitempty"`
 }
 
 // Top is the session the island leads with, by number and phone id.
@@ -63,6 +65,11 @@ type Top struct {
 	Pct   int       `json:"pct"`   // 0..100, in steps of 5
 	Out   time.Time `json:"out,omitzero"`
 	ID    string    `json:"id,omitempty"`
+	// Host is the machine the desk lists it on; "" for the desk's own.
+	Host string `json:"host,omitempty"`
+	// Asks: a drawn menu, a permit or a question, which the phone's
+	// answer sheet takes; a tap on any other opens the session.
+	Asks bool `json:"asks,omitempty"`
 }
 
 // AccountUse is one account's windows, by number.

@@ -90,10 +90,12 @@ public enum IslandLook {
         return end
     }
 
-    /// Where a tap and the button go: the top session of this host by its id, else (idle, quiet
-    /// or no id) the host, which opens Needs you.
+    /// Where a tap and the button go: the top session by its id, on the machine the desk lists it
+    /// on, to its answer sheet when it asks; else (idle, quiet or no id) the host, which opens
+    /// Needs you.
     public static func link(_ s: IslandState) -> URL? {
-        OpenLink.pushed(host: s.host, id: state(s.top) == .idle ? nil : s.top?.id)?.url
+        guard let top = s.top, state(top) != .idle else { return OpenLink.pushed(host: s.host, id: nil)?.url }
+        return OpenLink.pushed(host: s.host, id: top.id, machine: top.host, ask: top.asks)?.url
     }
 
     /// The link of one render: none for a face that shows nothing, so a tap there opens nothing.
@@ -253,9 +255,9 @@ public enum BuzzPayload {
 
     /// The link a tap on the buzz opens, from its plain id: it needs no opened seal. A buzz
     /// with no phone id gives the host's link, which opens Needs you. A relayed buzz opens
-    /// through its desk, whose list names the machine.
+    /// through its desk, on the machine it names.
     public static func link(_ userInfo: [AnyHashable: Any]) -> URL? {
-        event(userInfo).flatMap { OpenLink.pushed(host: $0.target, id: $0.id) }?.url
+        event(userInfo).flatMap { OpenLink.pushed(host: $0.target, id: $0.id, machine: $0.machine) }?.url
     }
 
     /// The line to show, the link a tap opens and the answer, if the buzz carries one; nil when
@@ -264,7 +266,7 @@ public enum BuzzPayload {
         _ userInfo: [AnyHashable: Any],
         open: (Data) throws -> String
     ) -> (body: String, link: URL, answer: BuzzAnswer?)? {
-        guard let e = event(userInfo), let link = OpenLink.pushed(host: e.target, id: e.id),
+        guard let e = event(userInfo), let link = OpenLink.pushed(host: e.target, id: e.id, machine: e.machine),
               let text = try? open(e.sealed)
         else { return nil }
         let (line, answer) = sealed(text)
