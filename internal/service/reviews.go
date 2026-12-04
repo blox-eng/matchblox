@@ -214,19 +214,20 @@ func (s *Service) scanReviews(ctx context.Context) {
 				continue
 			}
 			x, at, ok := owners.owner(c, r.Branch, r.Head)
+			if !ok && !owners.pushed(c.dir, r.Branch, r.Head) {
+				continue // no agent works here: the owner's own commits are no card
+			}
 			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", c.dir
 			if !ok {
-				r.Folder = filepath.Base(c.dir)
+				r.Folder = c.dir // on the desk only: the phone gets no card no session owns
 			}
 			pushedAt[len(sums)] = at
 			sums = append(sums, r)
 		}
 		quiet = append(quiet, c.quiet...)
-		from := proposalFrom{key: c.dir}
-		if x, ok := owners.of(c, "", ""); ok {
-			from.name, from.pane = x.Name, x.Pane
+		if x, ok := owners.of(c, "", ""); ok { // a rule starts only where a session lives
+			order = append(order, proposalFrom{key: c.dir, name: x.Name, pane: x.Pane})
 		}
-		order = append(order, from)
 	}
 	// A session's cards go newest push first, then those of its folder:
 	// CardOf, which the desk and the phone open, takes the first.
@@ -361,6 +362,11 @@ type checkout struct {
 	sums      []review.Summary
 	quiet     []string
 	started   []sample.Session // by pane
+}
+
+// pushed: an agent's push from dir named head of branch.
+func (o reviewOwners) pushed(dir, branch, head string) bool {
+	return slices.ContainsFunc(o.pushes, func(p review.PushRecord) bool { return p.Dir == dir && p.Branch == branch && p.Head == head })
 }
 
 // pushedFrom is how near a push from dir comes to r: 2 for its head, 1

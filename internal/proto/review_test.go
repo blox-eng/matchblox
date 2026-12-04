@@ -87,3 +87,15 @@ func TestPhoneGetsAReadyCard(t *testing.T) {
 		t.Fatalf("cards %+v, want one ready", got)
 	}
 }
+
+// A session that runs outside tmux has no pane: its card reaches the
+// phone by its name. A card no session owns never does.
+func TestASessionOutsideTmuxGetsItsCardOnThePhone(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "bare", PID: 5, Number: 3}}
+	doc.Reviews = []review.Summary{{Session: "bare", Head: "3f9a2c1", State: "waits"}, {Folder: "/work/app", Head: "4e5f6a7", State: "waits"}}
+	got := PhoneReviews(doc)
+	if len(got) != 1 || got[0].Name != "bare" || got[0].Head != "3f9a2c1" {
+		t.Fatalf("cards %+v, want bare's alone", got)
+	}
+}

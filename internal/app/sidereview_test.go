@@ -181,21 +181,30 @@ func TestReviewCardSaysWhatARewriteDrops(t *testing.T) {
 	}
 }
 
-// A review no session owns is a "no session" row in NEEDS YOU, named by
-// its folder, that says how to clear it. It counts nowhere: nothing can
-// act on it until a session starts in its folder.
+// A review no session owns is a row of its own under its full path: it
+// counts nowhere, so the group's head shows no count over it, and it
+// names no key that cannot act on it.
 func TestUnownedReviewIsANoSessionRow(t *testing.T) {
 	sum := waitingReview("")
-	sum.Folder = "app"
+	sum.Folder = "/work/app"
 	m, _ := reviewModel(t, sum, nil)
 	if n := m.needCount(); n != 0 {
 		t.Fatalf("needCount = %d, want 0", n)
 	}
 	text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
-	for _, want := range []string{"no session · app", "review waits · 3 commits · 4 files +212 −38", "start a session in app to review it", "NEEDS YOU · 0"} {
+	for _, want := range []string{"no session · /work/app", "review waits · 3 commits · 4 files +212 −38", "start a session in /work/app to review it"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the list has no %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "NEEDS YOU · 0") {
+		t.Fatalf("the head counts 0 over a row:\n%s", text)
+	}
+	sum.State = "pushed-unreviewed"
+	m, _ = reviewModel(t, sum, nil)
+	text = strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
+	if !strings.Contains(text, "pushed without review · head 3f9a2c1") || strings.Contains(text, "D review") {
+		t.Fatalf("the row names a key it has no use for:\n%s", text)
 	}
 }
 

@@ -30,11 +30,15 @@ func (m Model) unownedReviews() []review.Summary {
 }
 
 // unownedRow is the "no session" row of r in w: its folder, what the
-// review says and why, and how to clear it.
+// review says and why, and how to clear it. It names no key: nothing acts
+// on it until a session starts there.
 func (m Model) unownedRow(r review.Summary, w int) []string {
 	st := m.st
 	room := max(w-5, 1)
 	says, why := m.reviewLines(r)
+	if r.State == "pushed-unreviewed" {
+		says = "pushed without review · head " + reviewVisible(shortHead(r.Head))
+	}
 	lines := []string{
 		fit("   "+st.text.Bold(true).Render(ansi.Truncate("no session · "+reviewVisible(r.Folder), room, "…")), w),
 		fit("     "+st.faint.Render(ansi.Truncate(says, room, "…")), w),

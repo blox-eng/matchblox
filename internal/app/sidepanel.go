@@ -258,7 +258,11 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 		if m.sideFold[g.state] {
 			fold = "  +"
 		}
-		add(fit(" "+st.label.Render(g.state.head()+" · "+strconv.Itoa(m.sideCount(g, units)+rules))+st.faint.Render(fold), w), sideHit{head: true, state: g.state}, false)
+		head := g.state.head()
+		if n := m.sideCount(g, units) + rules; n > 0 || loose == 0 { // no-session rows count nowhere
+			head += " · " + strconv.Itoa(n)
+		}
+		add(fit(" "+st.label.Render(head)+st.faint.Render(fold), w), sideHit{head: true, state: g.state}, false)
 		if m.sideFold[g.state] {
 			continue
 		}

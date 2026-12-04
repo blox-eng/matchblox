@@ -328,3 +328,15 @@ func TestYesStartsInTheProposalsCheckout(t *testing.T) {
 		t.Fatalf("the rule's match started in %q, want %s", dirs, w.repo)
 	}
 }
+
+// A rule starts only where a live session works: a checkout an agent
+// pushed from, whose session has closed, proposes nothing.
+func TestAProposalStartsOnlyWhereAnOwnerLives(t *testing.T) {
+	w, _ := proposalWorld(t)
+	w.s.mu.Lock()
+	w.s.cur.Sessions = nil
+	w.s.mu.Unlock()
+	if ps := w.scan(); len(w.s.State().Proposals) != 0 {
+		t.Fatalf("proposals %+v with no live session (reviews %+v), want none", w.s.State().Proposals, ps)
+	}
+}

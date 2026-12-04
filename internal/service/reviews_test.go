@@ -1075,8 +1075,11 @@ func TestACardWhosePusherIsGoneGoesToASessionBelow(t *testing.T) {
 // session started in its checkout: the review is no session's.
 func TestADeadOrNoPaneLeavesTheReviewUnowned(t *testing.T) {
 	s, _ := worktrees(t)
-	pushFrom(t, s, "%9", "/work/a")
-	pushFrom(t, s, "", "/work/b")
+	for _, p := range []struct{ pane, dir, head string }{{"%9", "/work/a", "3f9a2c1"}, {"", "/work/b", "4e5f6a7"}} {
+		push := withDir(pushBy(p.pane), p.dir, "feature")
+		push.Head = p.head
+		recordPush(t, s, push)
+	}
 	s.scanReviews(t.Context())
 	got := s.State().Reviews
 	for _, r := range got {
@@ -1547,6 +1550,34 @@ func TestAPhoneErrorNamesNoFolder(t *testing.T) {
 		res := reviewActAs(t, w, pocketHello, a.prefix, a.in)
 		if res.Err == "" || strings.Contains(res.Err, folder) {
 			t.Errorf("%s: the phone is told %q", a.prefix, res.Err)
+		}
+	}
+}
+
+// The owner's own commits in a checkout where no session lives are no
+// card: an ownerless checkout shows only the heads an agent's push named,
+// under its full path.
+func TestTheOwnersPushInAnOwnerlessCheckoutShowsNothing(t *testing.T) {
+	s, g := worktrees(t)
+	p := withDir(pushBy("%9"), "/work/a", "feature") // an agent that has gone
+	p.Head = "3f9a2c1"
+	recordPush(t, s, p)
+	pushFrom(t, s, "%9", "/work/b") // a push of b's branch, at no head of b's
+	s.scanReviews(t.Context())
+	var unowned []string
+	for _, r := range s.State().Reviews {
+		if r.Session == "" {
+			unowned = append(unowned, r.Folder+" "+r.Head)
+		}
+	}
+	if !slices.Equal(unowned, []string{"/work/a 3f9a2c1"}) {
+		t.Fatalf("no-session cards %q of %+v, want /work/a's agent head alone, by its full path", unowned, s.State().Reviews)
+	}
+	g.set("/work/a", func(m *fakeMatch) { m.head = "7c7c7c7" }) // the owner commits on top
+	s.scanReviews(t.Context())
+	for _, r := range s.State().Reviews {
+		if r.Session == "" && r.Head == "7c7c7c7" {
+			t.Fatalf("the owner's own head shows: %+v", r)
 		}
 	}
 }
