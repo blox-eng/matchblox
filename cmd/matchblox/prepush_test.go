@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -687,6 +688,61 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 	if !slices.Contains(asked, "ls-remote --symref -- /nowhere/remote.git HEAD refs/heads/*") {
 		t.Fatalf("the remote was never asked: %q", asked)
+	}
+}
+
+// With no socket file, the hook says matchblox is not running; with one
+// it cannot connect to, as in a sandbox that blocks it, that it cannot
+// reach matchblox. Either way only the default branch waits.
+func TestHoldTellsNotRunningFromUnreachable(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	run := func(_ context.Context, dir string, args ...string) ([]byte, error) {
+		switch args[0] {
+		case "rev-parse":
+			return []byte(dir), nil
+		case "ls-remote":
+			return []byte("ref: refs/heads/main\tHEAD\n" + head + "\tHEAD\n" + head + "\trefs/heads/main\n"), nil
+		}
+		return nil, nil
+	}
+	dir := func() string { // a socket folder as the service keeps it
+		d := t.TempDir()
+		if err := os.Chmod(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	stale := filepath.Join(dir(), "stale.sock")
+	l, err := net.Listen("unix", stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	l.Close() //nolint:errcheck // a socket file no service listens on
+	blocked := filepath.Join(dir(), "blocked.sock")
+	b, err := net.Listen("unix", blocked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err := os.Chmod(blocked, 0); err != nil {
+		t.Fatal(err)
+	}
+	unreachable := "push waits: cannot reach matchblox (a sandbox may block its socket) · start it or allow its socket, then push again"
+	for _, c := range []struct{ name, sock, want string }{
+		{"no socket file", filepath.Join(dir(), "no.sock"), "push waits: matchblox is not running · start it, then push again"},
+		{"a socket no one answers", stale, unreachable},
+		{"a socket the hook may not open", blocked, unreachable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			work := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
+			if why := holdPush(t.Context(), run, []byte(work), c.sock, "origin", "ssh://example.invalid/r.git"); why != "" {
+				t.Fatalf("a work branch waits: %q", why)
+			}
+			if why := holdPush(t.Context(), run, []byte(strings.ReplaceAll(work, "feat", "main")), c.sock, "origin", "ssh://example.invalid/r.git"); why != c.want {
+				t.Fatalf("got %q, want %q", why, c.want)
+			}
+		})
 	}
 }
 

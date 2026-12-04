@@ -211,6 +211,7 @@ Read cold against the spec: each done-when line maps below; each round-4 item ha
 - Round 7 (crash): the push act takes only lines of four fields with whole shas (`wellFormed`); any other line makes the push wait with a sentence that quotes none of it, and no sha in `push.go` is cut unchecked. `HandlePeer` recovers a panic: that connection closes, and the log gets one line naming no part of the request. `TestAMalformedLineWaitsAndCrashesNothing`, `TestAPanickingRequestLeavesTheServiceAnswering`.
 - Round 7 (migrate): `Records.Migrate` writes its mark before it reads an old store, so a move that fails partway never runs again; an entry the records cannot take is skipped and named in the error the service logs. `TestAFailedMoveNeverRunsAgain`, `TestABadOldEntryLeavesTheGoodOnesMoved`.
 - Round 7 (slots): the push act's slots are per owner, as `pushOwner` names it from the peer pid (the unnamed owner is one): at most `pushAsksPerOwner` = 2 of `pushAsksAtOnce` = 4. Its ask of the remote has its own `remoteAskTimeout` of 10 s inside the 50 s judgment. `TestOneOwnerHoldingItsAsksBlocksNoOther`, `TestARemoteThatNeverAnswersTimesOut`.
+- Round 7 (socket): the hook says matchblox is not running only when the socket or its folder is missing (`fs.ErrNotExist`); any other failure to ask (refused, permission denied, a folder that fails its check) says it cannot reach matchblox, a sandbox may block its socket. Only default-branch lines wait either way. `TestHoldTellsNotRunningFromUnreachable`, `TestNoServiceOnlyTheDefaultBranchWaits`.
 
 ## Review round 5 fixes
 

@@ -145,6 +145,13 @@ is `main` and `master`:
 push waits: matchblox is not running · start it, then push again
 ```
 
+When the socket is there but the hook cannot connect to it, as in a
+sandbox that blocks it, the same pushes wait with:
+
+```
+push waits: cannot reach matchblox (a sandbox may block its socket) · start it or allow its socket, then push again
+```
+
 ## The gate
 
 Set the gate in `config.toml`, under `[review]`. The default is

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,9 +141,13 @@ func withoutOwnHooksParam(env []string) []string {
 // remote and reads each line of the default branch.
 const pushAskWait = 60 * time.Second
 
-// noService is why a push to the default branch waits when no service
-// answers: nothing else may judge it.
-const noService = "push waits: matchblox is not running · start it, then push again"
+// noService and unreachable are why a push to the default branch waits
+// when no service answers: nothing else may judge it. With its socket
+// file there, the service may run where a sandbox blocks the socket.
+const (
+	noService   = "push waits: matchblox is not running · start it, then push again"
+	unreachable = "push waits: cannot reach matchblox (a sandbox may block its socket) · start it or allow its socket, then push again"
+)
 
 // holdPush is why a match's push to the remote called name at url waits,
 // "" when it goes. refs is git's pre-push stdin: one line per ref, local
@@ -164,8 +169,13 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, sock, name, 
 		}
 	}
 	var reply proto.PushReply
-	if err := transport.Ask(sock, pushAskWait, proto.KindPush, proto.PushAsk{Dir: dir, Remote: name, URL: url, Refs: string(refs)}, &reply); err == nil {
+	err := transport.Ask(sock, pushAskWait, proto.KindPush, proto.PushAsk{Dir: dir, Remote: name, URL: url, Refs: string(refs)}, &reply)
+	if err == nil {
 		return reply.Why
+	}
+	why := unreachable
+	if errors.Is(err, fs.ErrNotExist) {
+		why = noService
 	}
 	guard := []string{remote.DefaultBranch}
 	if remote.DefaultBranch == "" {
@@ -180,7 +190,7 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, sock, name, 
 		if seen != nil {
 			return review.RemoteUnseen(remote) + " · only default-branch pushes wait"
 		}
-		return noService
+		return why
 	}
 	return ""
 }
