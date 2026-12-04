@@ -30,15 +30,28 @@ type Push struct {
 // namespace.
 func Pusher() Push { return Push{Procs: Ancestry(), NS: PidNamespace()} }
 
+// maxPushesPerBranch is how many heads pushed from one checkout and
+// branch are kept.
+const maxPushesPerBranch = 4
+
 // pushesFile holds this host's pushes, at the reviews root: "%" is escaped
 // in every repository's folder name, so none is called this.
 const pushesFile = "pushes%.json"
 
-// RecordPush keeps p as the last push from its checkout and branch.
+// RecordPush keeps p as the last push of its head from its checkout and
+// branch, with the newest few other heads of that checkout and branch.
 func RecordPush(root string, p Push) error {
 	return editPushes(root, func(ps []Push) []Push {
-		ps = slices.DeleteFunc(ps, func(o Push) bool { return o.Dir == p.Dir && o.Branch == p.Branch })
-		return append(ps, p)
+		ps = append(slices.DeleteFunc(ps, func(o Push) bool { return o.Dir == p.Dir && o.Branch == p.Branch && o.Head == p.Head }), p)
+		n := 0
+		for i := len(ps) - 1; i >= 0; i-- {
+			if o := ps[i]; o.Dir == p.Dir && o.Branch == p.Branch {
+				if n++; n > maxPushesPerBranch {
+					ps = slices.Delete(ps, i, i+1)
+				}
+			}
+		}
+		return ps
 	})
 }
 

@@ -1924,3 +1924,20 @@ func TestLargeDiffReturnsToFileList(t *testing.T) {
 		t.Fatalf("f did not go back to the file list on the same file: filesView %v at %d", f.rev.filesView, f.rev.at)
 	}
 }
+
+// D on a card of a branch the checkout is not on does not show that
+// checkout's branch: it says which branch to check out, and where.
+func TestAReviewOfAnotherBranchSaysToCheckItOut(t *testing.T) {
+	repo := reviewRepo(t)
+	got := loadReview(reviewSpec{name: "ux-pass", dir: repo, base: "main", branch: "fix-1"})
+	if want := "the review is of fix-1, and " + filepath.Base(repo) + " is on ux-pass · check out fix-1 there to review it"; got.why != want || got.diff != nil {
+		t.Fatalf("the review read %q, want %q", got.why, want)
+	}
+	if got := loadReview(reviewSpec{name: "ux-pass", dir: repo, base: "main", branch: "ux-pass"}); got.why != "" || got.diff == nil {
+		t.Fatalf("the review of the branch it is on: %q", got.why)
+	}
+	f, err := reviewFrameFromArgv(New(Options{}), []string{"--kind=review", "--session", "ux-pass", "--pane", "%7", "--dir", repo, "--branch", "fix-1"})
+	if err != nil || f.rev.spec.branch != "fix-1" {
+		t.Fatalf("the frame's spec %+v, %v", f.rev.spec, err)
+	}
+}

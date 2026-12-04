@@ -181,7 +181,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 	for _, c := range cos {
 		slices.SortStableFunc(c.started, func(a, b sample.Session) int { return cmp.Compare(a.Pane, b.Pane) })
 		for _, r := range c.sums {
-			x, ok := owners.of(c, r.Branch)
+			x, ok := owners.of(c, r.Branch, r.Head)
 			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", c.dir
 			if !ok {
 				r.Folder = filepath.Base(c.dir)
@@ -190,7 +190,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 		}
 		quiet = append(quiet, c.quiet...)
 		from := proposalFrom{key: c.dir}
-		if x, ok := owners.of(c, ""); ok {
+		if x, ok := owners.of(c, "", ""); ok {
 			from.name, from.pane = x.Name, x.Pane
 		}
 		order = append(order, from)
@@ -285,17 +285,19 @@ type checkout struct {
 	started []sample.Session // by pane
 }
 
-// of is the owner of the review of branch in c ("": any branch): the
-// pane that pushed it from c last, else the pane that pushed from c last,
-// else a session started in c, the one whose pane pushed there last first.
+// of is the owner of the review of branch and head in c ("": any): the
+// pane that pushed that head from c, else the pane that pushed the branch
+// from c last, else the pane that pushed from c last, else a session
+// started in c, the one whose pane pushed there last first.
 // A pane whose newest push is from another checkout owns none of c's:
 // the review it opens is that other one.
-func (o reviewOwners) of(c *checkout, branch string) (sample.Session, bool) {
+func (o reviewOwners) of(c *checkout, branch, head string) (sample.Session, bool) {
 	worksIn := func(x sample.Session) bool {
 		p, ok := o.newest(x)
 		return !ok || p.Dir == c.dir
 	}
 	for _, match := range []func(review.Push) bool{
+		func(p review.Push) bool { return head != "" && p.Head == head },
 		func(p review.Push) bool { return branch != "" && p.Branch == branch },
 		func(review.Push) bool { return true },
 	} {
@@ -909,6 +911,13 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		return strings.TrimSpace(string(out)), err
 	}
 	if prefix == proto.ReviewPrefix {
+		s.mu.Lock()
+		card, _ := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
+		s.mu.Unlock()
+		on, _ := git("symbolic-ref", "--short", "-q", "HEAD")
+		if why := review.OffBranch(card.Branch, filepath.Base(x.Cwd), on); why != "" {
+			return proto.Result{Err: why}
+		}
 		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd))
 	}
 	var in proto.ReviewAct

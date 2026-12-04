@@ -1,14 +1,17 @@
 package review
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
 
-// The record keeps, for each checkout and branch, the push tried last.
-func TestRecordPushKeepsTheLastPerCheckoutAndBranch(t *testing.T) {
+// The record keeps each push, oldest first, until its checkout is
+// forgotten.
+func TestRecordPushKeepsEachUntilItsCheckoutIsForgotten(t *testing.T) {
 	root := t.TempDir()
 	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	for _, p := range []Push{
@@ -24,8 +27,8 @@ func TestRecordPushKeepsTheLastPerCheckoutAndBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Dir != "/work/b" || got[1].Procs[0] != 3 || got[1].Head != "3333333" {
-		t.Fatalf("pushes %+v, want b's, then a's by %%3", got)
+	if len(got) != 3 || got[1].Dir != "/work/b" || got[2].Procs[0] != 3 || got[2].Head != "3333333" {
+		t.Fatalf("pushes %+v, want a's, b's, then a's by 3", got)
 	}
 	if err := ForgetPushes(root, []string{"/work/a"}); err != nil {
 		t.Fatal(err)
@@ -53,5 +56,30 @@ func TestACorruptPushesFileHeals(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, pushesFile+".bad")); err != nil {
 		t.Fatalf("the bad file was not kept aside: %v", err)
+	}
+}
+
+// Each head pushed from a checkout and branch is kept, the newest few:
+// two sessions that share a checkout each own the head they pushed.
+func TestRecordPushKeepsEachHeadTheNewestFew(t *testing.T) {
+	root := t.TempDir()
+	for i := range maxPushesPerBranch + 2 {
+		if err := RecordPush(root, Push{Procs: []int{i + 2}, Dir: "/work/a", Branch: "feat", Head: fmt.Sprint(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RecordPush(root, Push{Procs: []int{99}, Dir: "/work/a", Branch: "feat", Head: "2"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Pushes(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var heads []string
+	for _, p := range got {
+		heads = append(heads, p.Head)
+	}
+	if want := []string{"3", "4", "5", "2"}; !slices.Equal(heads, want) || got[len(got)-1].Procs[0] != 99 {
+		t.Fatalf("heads %v (%+v), want %v, the last pushed again by 99", heads, got, want)
 	}
 }

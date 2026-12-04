@@ -1224,3 +1224,34 @@ func TestTheDeskActsInTheFolderOfTheCard(t *testing.T) {
 		})
 	}
 }
+
+// Two sessions share a checkout and push one branch in turn: the card of
+// the head %1 pushed is %1's, though %2 pushed that branch since.
+func TestASharedCheckoutsCardIsThePanesThatPushedItsHead(t *testing.T) {
+	s, _ := worktrees(t)
+	for _, p := range []struct{ pane, head string }{{"%1", "5a5a5a5"}, {"%2", "9b9b9b9"}} {
+		push := withDir(pushBy(p.pane), "/work/main", "feature")
+		push.Head = p.head
+		if err := review.RecordPush(s.reviewsRoot(), push); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.scanReviews(t.Context())
+	if got := headsBy(s.State().Reviews); got["api-fix%1"] != "5a5a5a5" || len(got) != 1 {
+		t.Fatalf("reviews by owner %v, want 5a5a5a5 on api-fix in %%1", got)
+	}
+}
+
+// A card of a branch the checkout is not on does not open another
+// branch's diff: the read says which branch to check out, and where.
+func TestACardOfAnotherBranchSaysToCheckItOut(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.commit("a.go")
+	w.s.mu.Lock()
+	w.s.cur.Reviews = []review.Summary{{Session: "ux-pass", Pane: "%0", Branch: "fix-1", Head: "3f9a2c1", State: "pushed-unreviewed", Dir: w.repo}}
+	w.s.mu.Unlock()
+	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
+	if want := "the review is of fix-1, and " + filepath.Base(w.repo) + " is on feat · check out fix-1 there to review it"; res.Err != want {
+		t.Fatalf("the read: %+v, want %q", res, want)
+	}
+}

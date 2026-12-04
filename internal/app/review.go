@@ -21,10 +21,10 @@ import (
 
 // reviewSpec is what the list tells the review pane about the session it
 // reviews: its name for the head, the host and pane the send goes to, the
-// folder git runs in, and the branch it started from. host is "" for this
-// machine.
+// folder git runs in, the branch it started from, and the branch of its
+// card. host is "" for this machine.
 type reviewSpec struct {
-	name, host, pane, dir, base string
+	name, host, pane, dir, base, branch string
 }
 
 // reviewOn is the review the list opened in the agent seat. host and pane
@@ -53,6 +53,9 @@ func reviewArgv(self string, spec reviewSpec) []string {
 	}
 	if spec.base != "" {
 		argv = append(argv, "--base", spec.base)
+	}
+	if spec.branch != "" {
+		argv = append(argv, "--branch", spec.branch)
 	}
 	return argv
 }
@@ -89,7 +92,7 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 	}
 	spec := reviewSpec{name: m.cardName(s), pane: s.Pane, dir: s.Cwd, base: m.startBranch(s)}
 	if r, ok := m.reviewOf(s); ok && r.Dir != "" {
-		spec.dir = r.Dir // where it pushed from, which the service acts in
+		spec.dir, spec.branch = r.Dir, r.Branch // where it pushed from, which the service acts in
 	}
 	if host != m.opt.Host {
 		spec.host = host

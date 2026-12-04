@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -196,6 +197,10 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	}
 	if out, err := git("rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(out) != "true" {
 		return noGit
+	}
+	on, _ := git("symbolic-ref", "--short", "-q", "HEAD")
+	if why := review.OffBranch(spec.branch, filepath.Base(spec.dir), strings.TrimSpace(on)); why != "" {
+		return reviewLoaded{why: why}
 	}
 	against, sha, gone := review.Base(git, spec.base)
 	if sha == "" {

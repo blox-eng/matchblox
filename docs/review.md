@@ -162,7 +162,10 @@ set. A pane owns only the review of the checkout it pushed from last, and
 never a push from before its tmux server started.
 
 Two agents started in one folder that each push from a worktree of their
-own each get only their own card.
+own each get only their own card. Two agents that share one checkout each
+get the card of the head they pushed. A card of a branch its checkout is
+no longer on does not open another branch's diff: it says
+`the review is of <branch>, and <folder> is on <other> · check out <branch> there to review it`.
 
 When no noted push names a live session (the pane closed, the push came
 from a plain shell, a sandbox kept the hook from writing its note, or the
