@@ -29,6 +29,10 @@ All notable changes to matchblox are in this file. The format follows
   agent's input line. Now the pane shrinks above it, in the raw console
   too, and what you type shows.
 - **`BOX` opens home.** It closed the drawer, and home never opened.
+- **The console keeps its header after resizing.** When Pocket's
+  console changed size while it drew, its top rows could keep old text:
+  "reading your matches…" in place of the header, and a lone count. Now
+  each full redraw starts from the whole screen.
 - **The demo leaves once you pair.** Pocket offered the demo beside a real
   computer and listed it as a machine. Only a phone with no computer offers
   it now.

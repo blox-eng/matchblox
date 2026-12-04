@@ -1029,6 +1029,8 @@ final class ConsoleConnection {
         var sawOutput = false
         // The agent signal comes out before SwiftTerm sees the bytes: the terminal never draws it.
         var signal = AgentSignalFilter()
+        // A resize can leave a region the console ended at its old rows: each full redraw resets it.
+        var margins = RedrawMargins()
         consoleMarks = false
         paneAgent = PaneAgent()
         settling?.cancel()
@@ -1046,7 +1048,8 @@ final class ConsoleConnection {
                 onBecameLive()
             }
             sawOutput = true
-            let (pass, raw, board) = signal.feed(ArraySlice(chunk))
+            let (signalled, raw, board) = signal.feed(ArraySlice(chunk))
+            let pass = margins.feed(signalled[...])
             if !pass.isEmpty {
                 terminal?.feed(byteArray: pass[...])
             }
