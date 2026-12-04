@@ -59,7 +59,7 @@ func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
 	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo}}
 	w.s.mu.Unlock()
 	onTestServer(w.s)
-	if err := review.RecordPush(context.Background(), w.s.reviewsRoot(), withDir(pushBy("%0"), w.repo, "feat")); err != nil {
+	if err := recordPushTo(w.s, withDir(pushBy("%0"), w.repo, "feat")); err != nil {
 		t.Fatal(err)
 	}
 	// a service that watched this repository before: no branch starts quiet

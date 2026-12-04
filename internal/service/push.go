@@ -17,6 +17,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
 )
 
 // pushJudgeTimeout bounds the judgment of one push: the remote is asked
@@ -27,9 +28,10 @@ const zeroSHA = "0000000000000000000000000000000000000000"
 
 // pushAct judges the push a match's pre-push hook asks about, as the
 // hook's process pid: why it waits, "" when it goes. Only a line to the
-// remote's default branch is judged; every other line goes. The pass of
-// each line that goes is kept in the service's records, which no match can
-// write.
+// remote's default branch is judged; every other line goes. Each branch
+// of a push from a checkout is recorded with its owner and whether it
+// waits, and the pass of each line that goes is kept: in the service's
+// records, which no match can write.
 func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto.PushReply {
 	ctx, cancel := context.WithTimeout(ctx, pushJudgeTimeout)
 	defer cancel()
@@ -52,7 +54,11 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	h := hold{run: run, dir: ask.Dir, reviews: s.reviewsRoot(), records: records, remote: remote,
 		repo: review.RepoKey(ctx, run, ask.Dir), surfaces: cfg.Review.SurfacesOrDefault()}
 	h.stop = cfg.Review.StopFor(h.repo)
+	top, _ := run(ctx, ask.Dir, "rev-parse", "--show-toplevel")
+	checkout := strings.TrimSpace(string(top)) == ask.Dir // a bare clone has none
+	owner := s.pushOwner(pid)
 	var passes []review.Pass
+	var why string
 	sc := bufio.NewScanner(strings.NewReader(ask.Refs))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
@@ -61,14 +67,26 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		}
 		local, remoteRef, remoteSHA := f[1], f[2], f[3]
 		branch, isBranch := strings.CutPrefix(remoteRef, "refs/heads/")
-		if local == zeroSHA || !isBranch || remote.DefaultBranch != "" && branch != remote.DefaultBranch {
-			continue // a delete, a tag or a work branch: only what lands on the default branch waits
+		if local == zeroSHA || !isBranch {
+			continue // a delete or a tag: neither lands on the default branch
 		}
-		p, why := h.ref(ctx, branch, local, remoteRef, remoteSHA)
-		if why != "" {
-			return proto.PushReply{Why: why}
+		held := false
+		if why == "" && (remote.DefaultBranch == "" || branch == remote.DefaultBranch) {
+			p, w := h.ref(ctx, branch, local, remoteRef, remoteSHA)
+			if held = w != ""; held {
+				why = w
+			} else {
+				passes = append(passes, p)
+			}
 		}
-		passes = append(passes, p)
+		if checkout {
+			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, Branch: branch, Head: local, Held: held}); err != nil {
+				fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
+			}
+		}
+	}
+	if why != "" {
+		return proto.PushReply{Why: why}
 	}
 	for _, p := range passes {
 		if err := records.AddPass(p); err != nil {
@@ -161,4 +179,53 @@ type recordsOpen struct {
 	once sync.Once
 	r    *review.Records
 	err  error
+}
+
+// pushOwner is the session whose process pid is, as the kernel named it
+// to the service: the pane PeerPane finds by pid's parents, else a
+// session outside tmux whose process is among them, by its name. Each
+// comes with the pid it was found by and that process's start, so a pid
+// another process takes later owns nothing. Nothing the hook sends names
+// the owner.
+func (s *Service) pushOwner(pid int) review.Owner {
+	if pid <= 0 {
+		return review.Owner{}
+	}
+	s.mu.Lock()
+	panes, sessions := slices.Clone(s.cur.Panes), slices.Clone(s.cur.Sessions)
+	s.mu.Unlock()
+	if pane := s.PeerPane(pid); pane != "" {
+		i := slices.IndexFunc(panes, func(p sample.Pane) bool { return p.ID == pane })
+		if i < 0 {
+			return review.Owner{}
+		}
+		start, ok := s.startOf(panes[i].PID)
+		if !ok {
+			return review.Owner{}
+		}
+		return review.Owner{Pane: pane, PID: panes[i].PID, Start: start}
+	}
+	for cur, hops := pid, 0; cur > 1 && hops < 64; hops++ {
+		for _, x := range sessions {
+			if x.Pane == "" && x.Name != "" && x.PID == cur {
+				if start, ok := s.startOf(cur); ok {
+					return review.Owner{Session: x.Name, PID: cur, Start: start}
+				}
+			}
+		}
+		next, ok := parentOf(cur)
+		if !ok {
+			break
+		}
+		cur = next
+	}
+	return review.Owner{}
+}
+
+// startOf is when pid started: procStart, else the system's word.
+func (s *Service) startOf(pid int) (uint64, bool) {
+	if s.procStart != nil {
+		return s.procStart(pid)
+	}
+	return startOf(pid)
 }

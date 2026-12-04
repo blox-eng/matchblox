@@ -1004,3 +1004,32 @@ func TestHoldReadsTheServiceConfig(t *testing.T) {
 		t.Fatalf("gate off in the service's config: the push waits: %v\n%s", err, out)
 	}
 }
+
+// The service records each branch of a push it judges, from the top of
+// the checkout, also when git ran in a subfolder. A push from no working
+// tree (a bare clone) is judged and records nothing.
+func TestTheServiceRecordsTheCheckoutOfAPush(t *testing.T) {
+	w := newHookWorld(t)
+	w.svc.PeerPane = func(int) string { return "" }
+	w.work()
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	if out, err := w.try(w.match(), filepath.Join(w.repo, ".github"), "push", "origin", "feat"); err != nil {
+		t.Fatalf("a work branch waits: %v\n%s", err, out)
+	}
+	top, err := filepath.EvalSymlinks(w.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := w.records().Pushes()
+	if err != nil || len(ps) != 1 || ps[0].Dir != top || ps[0].Branch != "feat" || ps[0].Head != head || ps[0].Held {
+		t.Fatalf("pushes %+v, %v: want one from %s on feat at %s", ps, err, top, head[:7])
+	}
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	w.git(w.env, w.repo, "clone", "-q", "--bare", w.repo, bare)
+	if out, err := w.try(w.match(), bare, "push", w.remote, "feat:bare-feat"); err != nil {
+		t.Fatalf("a push from a bare clone waits: %v\n%s", err, out)
+	}
+	if ps, err := w.records().Pushes(); err != nil || len(ps) != 1 {
+		t.Fatalf("pushes %+v, %v after a bare clone's push, want the one", ps, err)
+	}
+}

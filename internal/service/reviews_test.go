@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
-	"github.com/blox-eng/matchblox/internal/filelock"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
@@ -80,18 +79,46 @@ func testPanePID(pane string) int {
 	return 1000 + int(h.Sum32()%50000)
 }
 
-// pushBy is a push whose hook ran under pane's shell: no pane for "".
-func pushBy(pane string) review.Push {
+// pushBy is the owner of a push whose hook ran under pane's shell, which
+// started at 1: none for "".
+func pushBy(pane string) review.Owner {
 	if pane == "" {
-		return review.Push{Procs: []int{70001, 70000}}
+		return review.Owner{}
 	}
-	return review.Push{Procs: []int{70001, 70000, testPanePID(pane), 2}}
+	return review.Owner{Pane: pane, PID: testPanePID(pane), Start: 1}
 }
 
-// onTestServer puts each session's pane on the tests' tmux server.
+// recordPushTo keeps p in s's signed records, as s's push act does.
+func recordPushTo(s *Service, p review.PushRecord) error {
+	records, err := s.reviewRecords()
+	if err != nil {
+		return err
+	}
+	return records.RecordPush(p)
+}
+
+func recordPush(t *testing.T, s *Service, p review.PushRecord) {
+	t.Helper()
+	if err := recordPushTo(s, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// kept is the pushes s keeps.
+func kept(s *Service) ([]review.PushRecord, error) {
+	records, err := s.reviewRecords()
+	if err != nil {
+		return nil, err
+	}
+	return records.Pushes()
+}
+
+// onTestServer puts each session's pane on the tests' tmux server, each
+// process started at 1.
 func onTestServer(s *Service) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.procStart = func(int) (uint64, bool) { return 1, true }
 	s.cur.Panes = nil
 	for _, x := range s.cur.Sessions {
 		s.cur.Panes = append(s.cur.Panes, sample.Pane{ID: x.Pane, PID: testPanePID(x.Pane), Socket: testSocket, Server: testServer})
@@ -210,7 +237,7 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 		dir := fmt.Sprintf("/work/m%d", i)
 		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
 		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
-		if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy(fmt.Sprintf("%%%d", i)), dir, "feature")); err != nil {
+		if err := recordPushTo(s, withDir(pushBy(fmt.Sprintf("%%%d", i)), dir, "feature")); err != nil {
 			tb.Fatal(err)
 		}
 	}
@@ -671,7 +698,7 @@ func (w *scanWorld) singleBranch() {
 	w.s.mu.Lock()
 	w.s.cur.Sessions[0].Cwd = clone
 	w.s.mu.Unlock()
-	if err := review.RecordPush(context.Background(), w.s.reviewsRoot(), withDir(pushBy("%0"), clone, "feat")); err != nil {
+	if err := recordPushTo(w.s, withDir(pushBy("%0"), clone, "feat")); err != nil {
 		w.t.Fatal(err) // the match works in the clone now
 	}
 }
@@ -898,16 +925,15 @@ func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 	}
 }
 
-// withDir is p from dir, of branch, now.
-func withDir(p review.Push, dir, branch string) review.Push {
-	p.Dir, p.Branch, p.At = dir, branch, time.Now()
-	return p
+// withDir is a push of owner from dir, of branch, now.
+func withDir(owner review.Owner, dir, branch string) review.PushRecord {
+	return review.PushRecord{Owner: owner, Dir: dir, Branch: branch, At: time.Now()}
 }
 
 // pushFrom records that pane pushed branch feature from dir.
 func pushFrom(t *testing.T, s *Service, pane, dir string) {
 	t.Helper()
-	if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy(pane), dir, "feature")); err != nil {
+	if err := recordPushTo(s, withDir(pushBy(pane), dir, "feature")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -941,25 +967,30 @@ func headsBy(sums []review.Summary) map[string]string {
 }
 
 // Two sessions in one folder push from two worktrees: each gets its own
-// card, and the main checkout's change is shown once, by no session.
+// card, and the main checkout's change goes to a session started there,
+// the first by pane: never to "no session" while one lives there.
 func TestAReviewFollowsThePush(t *testing.T) {
 	s, _ := worktrees(t)
 	pushFrom(t, s, "%1", "/work/a")
 	pushFrom(t, s, "%2", "/work/b")
 	s.scanReviews(t.Context())
-	got := s.State().Reviews
-	want := map[string]string{"api-fix%1": "3f9a2c1", "ui-fix%2": "4e5f6a7", "": "5a5a5a5"}
-	if !reflect.DeepEqual(headsBy(got), want) || len(got) != 3 {
-		t.Fatalf("reviews %+v, want heads %v", got, want)
+	var got []string
+	for _, r := range s.State().Reviews {
+		got = append(got, r.Pane+" "+r.Dir+" "+r.Head)
 	}
-	for _, r := range got {
-		if r.Session == "" && r.Folder != "main" {
-			t.Fatalf("the unowned review names folder %q, want main", r.Folder)
-		}
+	slices.Sort(got)
+	want := []string{"%1 /work/a 3f9a2c1", "%1 /work/main 5a5a5a5", "%2 /work/b 4e5f6a7"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("reviews %q, want %q", got, want)
+	}
+	if card, _ := review.CardOf(s.State().Reviews, "%1", "api-fix"); card.Dir != "/work/a" {
+		t.Fatalf("api-fix opens %+v, want the card it pushed, of /work/a", card)
 	}
 	cards := map[string]string{}
 	for _, c := range proto.PhoneReviews(s.State().Doc) {
-		cards[c.Pane] = c.Head
+		if c.Head != "5a5a5a5" {
+			cards[c.Pane] = c.Head
+		}
 	}
 	if !reflect.DeepEqual(cards, map[string]string{"%1": "3f9a2c1", "%2": "4e5f6a7"}) {
 		t.Fatalf("phone cards by pane %v", cards)
@@ -986,7 +1017,7 @@ func TestAnUnpushedFolderGoesToASessionInIt(t *testing.T) {
 // gets its review, though that push was of another branch.
 func TestAnUnownedCardGoesToTheSessionThatPushedThere(t *testing.T) {
 	s, _ := worktrees(t)
-	if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy("%2"), "/work/main", "other")); err != nil {
+	if err := recordPushTo(s, withDir(pushBy("%2"), "/work/main", "other")); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -1040,7 +1071,7 @@ func TestADeletedCheckoutIsForgotten(t *testing.T) {
 	pushFrom(t, s, "%1", "/work/gone")
 	pushFrom(t, s, "%2", "/work/b")
 	s.scanReviews(t.Context())
-	ps, err := review.Pushes(s.reviewsRoot())
+	ps, err := kept(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1055,59 +1086,13 @@ func TestTheReviewOpensWhereThePushWas(t *testing.T) {
 	w, _ := reviewActWorld(t)
 	wt := filepath.Join(filepath.Dir(w.repo), "wt")
 	w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
-	if err := review.RecordPush(context.Background(), w.s.reviewsRoot(), withDir(pushBy("%0"), wt, "wt-work")); err != nil {
+	if err := recordPushTo(w.s, withDir(pushBy("%0"), wt, "wt-work")); err != nil {
 		t.Fatal(err)
 	}
 	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
 	var read proto.ReviewRead
 	if res.Err != "" || json.Unmarshal([]byte(res.Body), &read) != nil || read.Dir != wt {
 		t.Fatalf("the review read %q (%s), want %s", read.Dir, res.Err, wt)
-	}
-}
-
-// The machine restarted: a new tmux server's pane shell has the pid a
-// process of an old push had. A push from before the server started is
-// no pane's of it.
-func TestAReviewDoesNotFollowAReusedPid(t *testing.T) {
-	s, _ := worktrees(t)
-	s.mu.Lock()
-	for i := range s.cur.Panes {
-		s.cur.Panes[i].ServerStart = fmt.Sprint(time.Now().Unix())
-	}
-	s.mu.Unlock()
-	p := withDir(pushBy("%1"), "/work/a", "feature")
-	p.At = time.Now().Add(-time.Hour)
-	if err := review.RecordPush(context.Background(), s.reviewsRoot(), p); err != nil {
-		t.Fatal(err)
-	}
-	s.scanReviews(t.Context())
-	for _, r := range s.State().Reviews {
-		if r.Pane == "%1" && r.Head == "3f9a2c1" {
-			t.Fatalf("review %+v follows a pid of a server that started after the push", r)
-		}
-	}
-}
-
-// Hostile: the agent in %2 says it is in %1 ($TMUX_PANE=%1), or the
-// hook ran in a sandbox whose pids are its own. The push is the pane's
-// whose shell is in the hook's process line, in the service's pid
-// namespace: %2's, or none.
-func TestAPushIsThePanesItsHookRanUnder(t *testing.T) {
-	s, _ := worktrees(t)
-	p := withDir(pushBy("%2"), "/work/a", "feature")
-	t.Setenv("TMUX_PANE", "%1")
-	if err := review.RecordPush(context.Background(), s.reviewsRoot(), p); err != nil {
-		t.Fatal(err)
-	}
-	sandboxed := withDir(pushBy("%1"), "/work/b", "feature")
-	sandboxed.NS = "pid:[1]"
-	if err := review.RecordPush(context.Background(), s.reviewsRoot(), sandboxed); err != nil {
-		t.Fatal(err)
-	}
-	s.reviewNS = "pid:[2]"
-	s.scanReviews(t.Context())
-	if got := headsBy(s.State().Reviews); got["ui-fix%2"] != "3f9a2c1" || got["api-fix%1"] == "4e5f6a7" {
-		t.Fatalf("reviews by owner %v, want /work/a's on ui-fix in %%2, and /work/b's not on %%1", got)
 	}
 }
 
@@ -1127,7 +1112,7 @@ func TestAStokerPushOwnsItsStokerPane(t *testing.T) {
 		{ID: "%3", PID: testPanePID("%3"), Socket: testSocket, Server: testServer},
 	}
 	s.mu.Unlock()
-	if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy("%3@stoker"), "/work/a", "feature")); err != nil {
+	if err := recordPushTo(s, withDir(pushBy("%3@stoker"), "/work/a", "feature")); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -1149,7 +1134,7 @@ func TestADeletedInRepoWorktreeIsForgotten(t *testing.T) {
 	for range 2 {
 		s.scanReviews(t.Context())
 	}
-	if ps, err := review.Pushes(s.reviewsRoot()); err != nil || len(ps) != 0 {
+	if ps, err := kept(s); err != nil || len(ps) != 0 {
 		t.Fatalf("pushes %+v, %v: want none", ps, err)
 	}
 	for _, r := range s.State().Reviews {
@@ -1159,9 +1144,9 @@ func TestADeletedInRepoWorktreeIsForgotten(t *testing.T) {
 	}
 }
 
-// One pane pushed from /work/a, then from /work/b: it owns only b's
-// review, which is what its review opens. a's waits by no session.
-func TestOnePaneTwoCheckoutsOneCard(t *testing.T) {
+// One pane pushed from /work/a, then from /work/b: it owns both reviews,
+// and opens the one it pushed last first.
+func TestOnePaneTwoCheckoutsTwoCards(t *testing.T) {
 	s, _ := worktrees(t)
 	pushFrom(t, s, "%1", "/work/a")
 	pushFrom(t, s, "%1", "/work/b")
@@ -1172,12 +1157,9 @@ func TestOnePaneTwoCheckoutsOneCard(t *testing.T) {
 			mine = append(mine, r.Head)
 		}
 	}
-	if !slices.Equal(mine, []string{"4e5f6a7"}) || len(s.State().Reviews) != 3 {
-		t.Fatalf("%%1 owns heads %v of %+v, want b's alone", mine, s.State().Reviews)
-	}
-	x, _ := s.sessionAt("%1")
-	if dir := s.checkoutOf(x); dir != "/work/b" {
-		t.Fatalf("the review of %%1 opens %s, want /work/b", dir)
+	slices.Sort(mine)
+	if !slices.Equal(mine, []string{"3f9a2c1", "4e5f6a7", "5a5a5a5"}) {
+		t.Fatalf("%%1 owns heads %v of %+v, want a's, b's and main's", mine, s.State().Reviews)
 	}
 }
 
@@ -1205,7 +1187,7 @@ func TestTheDeskActsInTheFolderOfTheCard(t *testing.T) {
 			w.s.mu.Lock()
 			w.s.cur.Sessions[0].Cwd = cwd
 			w.s.mu.Unlock()
-			if err := review.RecordPush(context.Background(), w.s.reviewsRoot(), withDir(pushBy("%0"), pushed, branch)); err != nil {
+			if err := recordPushTo(w.s, withDir(pushBy("%0"), pushed, branch)); err != nil {
 				t.Fatal(err)
 			}
 			w.s.scanReviews(t.Context())
@@ -1235,7 +1217,7 @@ func TestASharedCheckoutsCardIsThePanesThatPushedItsHead(t *testing.T) {
 	for _, p := range []struct{ pane, head string }{{"%1", "5a5a5a5"}, {"%2", "9b9b9b9"}} {
 		push := withDir(pushBy(p.pane), "/work/main", "feature")
 		push.Head = p.head
-		if err := review.RecordPush(context.Background(), s.reviewsRoot(), push); err != nil {
+		if err := recordPushTo(s, push); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1271,7 +1253,7 @@ func TestAPushedBranchShowsOnceAcrossWorktrees(t *testing.T) {
 	for _, p := range []struct{ pane, dir, head string }{{"%1", "/work/a", "3f9a2c1"}, {"%2", "/work/b", "4e5f6a7"}} {
 		push := withDir(pushBy(p.pane), p.dir, "feature")
 		push.Head = p.head
-		if err := review.RecordPush(context.Background(), s.reviewsRoot(), push); err != nil {
+		if err := recordPushTo(s, push); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1291,33 +1273,6 @@ func TestAPushedBranchShowsOnceAcrossWorktrees(t *testing.T) {
 	}
 }
 
-// A hook that holds the pushes lock does not stall the scan: it leaves
-// the forget for a later scan.
-func TestTheScanDoesNotWaitOnThePushesLock(t *testing.T) {
-	s, _ := worktrees(t)
-	pushFrom(t, s, "%1", "/work/gone")
-	lock, err := filelock.Lock(filepath.Join(s.reviewsRoot(), ".pushes.lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() { s.scanReviews(t.Context()); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		_ = lock.Close()
-		t.Fatal("the scan waits on the pushes lock")
-	}
-	if ps, _ := review.Pushes(s.reviewsRoot()); len(ps) != 1 {
-		t.Fatalf("pushes %+v, want the gone checkout's kept while the lock is held", ps)
-	}
-	_ = lock.Close()
-	s.scanReviews(t.Context())
-	if ps, _ := review.Pushes(s.reviewsRoot()); len(ps) != 0 {
-		t.Fatalf("pushes %+v, want none once the lock is free", ps)
-	}
-}
-
 // A push whose pane is gone is forgotten after 14 days; a live pane's
 // push, and a newer one, are kept.
 func TestAPushOfAClosedPaneAgesOut(t *testing.T) {
@@ -1328,12 +1283,12 @@ func TestAPushOfAClosedPaneAgesOut(t *testing.T) {
 	}{{"%9", "/work/a", "feature", 15 * 24 * time.Hour}, {"%9", "/work/a", "other", 24 * time.Hour}, {"%1", "/work/b", "feature", 15 * 24 * time.Hour}} {
 		push := withDir(pushBy(p.pane), p.dir, p.branch)
 		push.At = time.Now().Add(-p.age)
-		if err := review.RecordPush(context.Background(), s.reviewsRoot(), push); err != nil {
+		if err := recordPushTo(s, push); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s.scanReviews(t.Context())
-	ps, err := review.Pushes(s.reviewsRoot())
+	ps, err := kept(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1343,5 +1298,148 @@ func TestAPushOfAClosedPaneAgesOut(t *testing.T) {
 	}
 	if !slices.Equal(kept, []string{"/work/a other", "/work/b feature"}) {
 		t.Fatalf("pushes kept %q, want a's newer one and b's of a live pane", kept)
+	}
+}
+
+// Hostile: the agent writes push records by hand, unsigned or signed with
+// a key of its own, naming its pane for another session's checkout. They
+// own nothing: the card stays with the session started there.
+func TestAForgedPushRecordMovesNoCard(t *testing.T) {
+	s, _ := worktrees(t)
+	records, err := s.reviewRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := review.OpenRecords(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.RecordPush(withDir(pushBy("%2"), "/work/main", "feature")); err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := os.ReadFile(filepath.Join(other.Dir(), "pushes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsigned := fmt.Sprintf(`{"owner":{"pane":"%%2","pid":%d,"start":1},"dir":"/work/main","branch":"feature","head":"5a5a5a5","at":%q}`,
+		testPanePID("%2"), time.Now().UTC().Format(time.RFC3339))
+	forged := "[" + unsigned + "," + strings.Trim(strings.TrimSpace(string(theirs)), "[]") + "]"
+	if err := os.WriteFile(filepath.Join(records.Dir(), "pushes.json"), []byte(forged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.scanReviews(t.Context())
+	if got := headsBy(s.State().Reviews); got["api-fix%1"] != "5a5a5a5" || got["ui-fix%2"] != "" {
+		t.Fatalf("reviews by owner %v, want main's on api-fix in %%1, none on %%2", got)
+	}
+}
+
+// A session started in a checkout keeps its card there though its newest
+// push is from another checkout: a live session in a checkout never
+// leaves a "no session" row.
+func TestALiveSessionInACheckoutIsNeverNoSession(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%1", "/work/a")
+	pushFrom(t, s, "%2", "/work/b")
+	s.scanReviews(t.Context())
+	for _, r := range s.State().Reviews {
+		if r.Session == "" {
+			t.Fatalf("review %+v is no session's, with two live sessions started in /work/main", r)
+		}
+	}
+	if got := headsBy(s.State().Reviews); got["api-fix%1"] == "" && got["ui-fix%2"] == "" {
+		t.Fatalf("reviews %v", got)
+	}
+}
+
+// A session started in a subfolder of a checkout, with no push recorded,
+// owns that checkout's card.
+func TestASessionStartedInASubfolderOwnsTheCheckout(t *testing.T) {
+	s, g := reviewTest(t, 0)
+	g.matches["/work/a"] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(t, "feature")}
+	g.matches["/work/a/web"] = g.matches["/work/a"]
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{{Name: "web", Pane: "%3", PID: 3, Cwd: "/work/a/web"}}
+	s.mu.Unlock()
+	onTestServer(s)
+	s.scanReviews(t.Context())
+	if card, ok := review.CardOf(s.State().Reviews, "%3", "web"); !ok || card.Head != "3f9a2c1" {
+		t.Fatalf("web's card %+v of %+v", card, s.State().Reviews)
+	}
+}
+
+// The machine restarted: a new tmux server has a pane of the same id, and
+// its shell took the pid the old one had. A push from the old pane is
+// none of the new one's: the shell started at another time.
+func TestAReusedPidOwnsNothing(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%1", "/work/a")
+	s.procStart = func(pid int) (uint64, bool) { return 2, true } // every process started after the push's
+	s.scanReviews(t.Context())
+	for _, r := range s.State().Reviews {
+		if r.Pane == "%1" && r.Head == "3f9a2c1" {
+			t.Fatalf("review %+v follows a pid another process took", r)
+		}
+	}
+}
+
+// After a tmux restart the pane id comes back with another shell: the
+// push of the old pane owns nothing.
+func TestATmuxRestartOwnsNothing(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%1", "/work/a")
+	s.mu.Lock()
+	for i := range s.cur.Panes {
+		s.cur.Panes[i].PID += 7
+	}
+	s.mu.Unlock()
+	s.scanReviews(t.Context())
+	for _, r := range s.State().Reviews {
+		if r.Pane == "%1" && r.Head == "3f9a2c1" {
+			t.Fatalf("review %+v follows a pane id of another tmux server", r)
+		}
+	}
+}
+
+// An agent that runs outside tmux has no pane: its push is its session's,
+// by name, and the card stays on it.
+func TestASessionOutsideTmuxKeepsItsCardByName(t *testing.T) {
+	s, _ := worktrees(t)
+	s.mu.Lock()
+	s.cur.Sessions = append(s.cur.Sessions, sample.Session{Name: "bare", PID: 500, Cwd: "/work/elsewhere"})
+	s.mu.Unlock()
+	recordPush(t, s, withDir(review.Owner{Session: "bare", PID: 500, Start: 1}, "/work/a", "feature"))
+	s.scanReviews(t.Context())
+	card, ok := review.CardOf(s.State().Reviews, "", "bare")
+	if !ok || card.Head != "3f9a2c1" || card.Session != "bare" || card.Pane != "" {
+		t.Fatalf("bare's card %+v of %+v", card, s.State().Reviews)
+	}
+}
+
+// Two worktrees see one head pushed without review. The worktree that
+// pushed it has no live session any more: the card goes to the worktree
+// whose session lives, never to a "no session" row.
+func TestADuplicateCardGoesToTheOwnedWorktree(t *testing.T) {
+	s, g := worktrees(t)
+	common := t.TempDir()
+	for _, dir := range []string{"/work/a", "/work/b"} {
+		g.matches[dir].commonDir = common
+	}
+	p := withDir(pushBy("%9"), "/work/a", "feature")
+	p.Head = "3f9a2c1"
+	recordPush(t, s, p)
+	pushFrom(t, s, "%2", "/work/b")
+	s.scanReviews(t.Context()) // the repository's first read: what origin has starts quiet
+	for _, dir := range []string{"/work/a", "/work/b"} {
+		g.set(dir, func(m *fakeMatch) { m.remote = "3f9a2c1" })
+	}
+	s.scanReviews(t.Context())
+	var copies []string
+	for _, r := range s.State().Reviews {
+		if r.Head == "3f9a2c1" {
+			copies = append(copies, r.Pane+" "+r.Dir)
+		}
+	}
+	if !slices.Equal(copies, []string{"%2 /work/b"}) {
+		t.Fatalf("3f9a2c1 shows as %q in %+v, want once, on %%2 in /work/b", copies, s.State().Reviews)
 	}
 }

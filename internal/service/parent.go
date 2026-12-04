@@ -23,3 +23,20 @@ func parentOf(pid int) (int, bool) {
 	}
 	return int(pp), true
 }
+
+// startOf is when pid started: clock ticks after boot from /proc, else
+// the system's create time. A pid another process takes later has another.
+func startOf(pid int) (uint64, bool) {
+	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok {
+		return p.StartTime, true
+	}
+	p, err := process.NewProcess(int32(pid)) //nolint:gosec // a pid fits in int32
+	if err != nil {
+		return 0, false
+	}
+	ms, err := p.CreateTime()
+	if err != nil || ms <= 0 {
+		return 0, false
+	}
+	return uint64(ms), true
+}

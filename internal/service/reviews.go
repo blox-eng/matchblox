@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,7 +97,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 	s.mu.Lock()
 	sessions := s.cur.Sessions
 	s.mu.Unlock()
-	owners, err := s.reviewOwners() // pushes that cannot be read own nothing: each review goes to a session in its checkout
+	owners, err := s.reviewOwners() // records that cannot be read own nothing: each review goes to a session in its checkout
 	if msg := fmt.Sprint(err); err != nil && msg != sc.pushErr {
 		fmt.Fprintln(s.reviewLogger(), "matchblox:", msg)
 	}
@@ -171,31 +170,41 @@ func (s *Service) scanReviews(ctx context.Context) {
 			cos = append(cos, c)
 		}
 		for _, x := range sessions {
-			if x.Cwd == j.dir && x.Name != "" && x.Pane != "" {
+			if x.Cwd == j.dir && x.Name != "" {
 				c.started = append(c.started, x)
 			}
 		}
 	}
-	forget := func(p review.Push) bool {
-		_, live := owners.pusher(p)
+	forget := func(p review.PushRecord) bool {
+		i := slices.IndexFunc(owners.pushes, func(q review.PushRecord) bool { return q == p })
+		_, live := owners.live[i]
 		return slices.Contains(gone, p.Dir) || !live && s.now().Sub(p.At) > pushKept
 	}
 	if slices.ContainsFunc(owners.pushes, forget) {
-		s.forgetPushes(ctx, forget)
+		s.forgetPushes(forget)
 	}
 	// The worktrees of one repository share its refs, so each reads the same
-	// remote head: its card shows once, in the checkout that pushed it.
+	// remote head: its card shows once, in a checkout a live session owns
+	// first, then in the one that pushed it.
 	type cardKey struct{ commonDir, branch, head string }
 	holder := map[cardKey]*checkout{}
+	rank := func(c *checkout, r review.Summary) int {
+		n := owners.pushedFrom(c.dir, r)
+		if _, owned := owners.of(c, r.Branch, r.Head); owned {
+			n += 10
+		}
+		return n
+	}
 	for _, c := range cos {
 		for _, r := range c.sums {
 			k := cardKey{c.commonDir, r.Branch, r.Head}
-			if h, ok := holder[k]; c.commonDir != "" && (!ok || owners.pushedFrom(c.dir, r) > owners.pushedFrom(h.dir, r)) {
+			if h, ok := holder[k]; c.commonDir != "" && (!ok || rank(c, r) > rank(h, r)) {
 				holder[k] = c
 			}
 		}
 	}
 	var sums []review.Summary
+	pushedAt := map[int]time.Time{} // by index in sums: when the push that owns it was made
 	var quiet []string
 	var order []proposalFrom
 	for _, c := range cos {
@@ -204,11 +213,12 @@ func (s *Service) scanReviews(ctx context.Context) {
 			if h, ok := holder[cardKey{c.commonDir, r.Branch, r.Head}]; ok && h != c {
 				continue
 			}
-			x, ok := owners.of(c, r.Branch, r.Head)
+			x, at, ok := owners.owner(c, r.Branch, r.Head)
 			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", c.dir
 			if !ok {
 				r.Folder = filepath.Base(c.dir)
 			}
+			pushedAt[len(sums)] = at
 			sums = append(sums, r)
 		}
 		quiet = append(quiet, c.quiet...)
@@ -218,6 +228,18 @@ func (s *Service) scanReviews(ctx context.Context) {
 		}
 		order = append(order, from)
 	}
+	// A session's cards go newest push first, then those of its folder:
+	// CardOf, which the desk and the phone open, takes the first.
+	byPush := make([]int, len(sums))
+	for i := range byPush {
+		byPush[i] = i
+	}
+	slices.SortStableFunc(byPush, func(a, b int) int { return pushedAt[b].Compare(pushedAt[a]) })
+	sorted := make([]review.Summary, len(sums))
+	for i, j := range byPush {
+		sorted[i] = sums[j]
+	}
+	sums = sorted
 	sc.seen = seen
 	if records, err := s.reviewRecords(); err == nil && records.Bad() != sc.bad {
 		if sc.bad = records.Bad(); sc.bad > 0 {
@@ -240,69 +262,99 @@ func (s *Service) scanReviews(ctx context.Context) {
 	}
 }
 
-// reviewOwners tells whose a review is (of): the pushes kept, the live
-// sessions they may name and the panes those run in.
+// reviewOwners tells whose a review is (of): the pushes the service
+// recorded, and the live session that made each, by its index.
 type reviewOwners struct {
-	pushes []review.Push             // oldest first
-	live   map[string]sample.Session // by pane id, as the sample names it
-	panes  map[string]sample.Pane    // by pane id: its shell's pid and its tmux server
-	ns     string                    // the service's pid namespace
+	pushes []review.PushRecord    // oldest first
+	live   map[int]sample.Session // by index in pushes: the owner, while it lives
 }
 
-// reviewOwners are the pushes kept and the live sessions they may name.
+// reviewOwners are the pushes recorded and their live owners. A record
+// whose owner is gone, or whose pid another process took since, has none.
 func (s *Service) reviewOwners() (reviewOwners, error) {
-	pushes, err := review.Pushes(s.reviewsRoot())
-	o := reviewOwners{pushes: pushes, live: map[string]sample.Session{}, panes: map[string]sample.Pane{}, ns: cmp.Or(s.reviewNS, review.PidNamespace())}
+	o := reviewOwners{live: map[int]sample.Session{}}
+	records, err := s.reviewRecords()
+	if err != nil {
+		return o, err
+	}
+	if o.pushes, err = records.Pushes(); err != nil {
+		return o, err
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, x := range s.cur.Sessions {
-		if x.Pane != "" && x.Name != "" {
-			o.live[x.Pane] = x
+	sessions, panes := slices.Clone(s.cur.Sessions), slices.Clone(s.cur.Panes)
+	s.mu.Unlock()
+	starts := map[int]uint64{}
+	startOf := func(pid int) uint64 {
+		if v, ok := starts[pid]; ok {
+			return v
+		}
+		v, _ := s.startOf(pid)
+		starts[pid] = v
+		return v
+	}
+	for i, p := range o.pushes {
+		if x, ok := liveOwner(p.Owner, sessions, panes, startOf); ok {
+			o.live[i] = x
 		}
 	}
-	for _, p := range s.cur.Panes {
-		o.panes[p.ID] = p
-	}
-	return o, err
+	return o, nil
 }
 
-// pusher is the live session whose pane's shell is nearest the hook in
-// p's process line, on any tmux server the sampler reads. A line from
-// another pid namespace names none of them, nor does a pane whose server
-// started after the push: its shell only took a pid of the old line.
-func (o reviewOwners) pusher(p review.Push) (sample.Session, bool) {
-	if p.NS != "" && o.ns != "" && p.NS != o.ns {
+// liveOwner is the live session ow names: in its pane, whose shell is
+// still ow's pid, or outside tmux by its name and pid; either while that
+// pid's process started when ow's did.
+func liveOwner(ow review.Owner, sessions []sample.Session, panes []sample.Pane, startOf func(int) uint64) (sample.Session, bool) {
+	if ow.PID <= 0 || ow.Pane == "" && ow.Session == "" {
 		return sample.Session{}, false
 	}
-	for _, pid := range p.Procs {
-		for id, x := range o.live {
-			if pane := o.panes[id]; pid > 1 && pane.PID == pid && !serverAfter(pane, p.At) {
-				return x, true
+	for _, x := range sessions {
+		switch {
+		case ow.Pane != "":
+			i := slices.IndexFunc(panes, func(p sample.Pane) bool { return p.ID == ow.Pane })
+			if x.Pane != ow.Pane || i < 0 || panes[i].PID != ow.PID {
+				continue
 			}
+		case x.Pane != "" || x.Name != ow.Session || x.PID != ow.PID:
+			continue
+		}
+		if startOf(ow.PID) == ow.Start {
+			return x, true
 		}
 	}
 	return sample.Session{}, false
 }
 
-// serverAfter: pane's tmux server started after at.
-func serverAfter(pane sample.Pane, at time.Time) bool {
-	start, err := strconv.ParseInt(pane.ServerStart, 10, 64)
-	return err == nil && at.Before(time.Unix(start, 0))
+// same: a and b are one session, by pane, or by name outside tmux.
+func same(a, b sample.Session) bool {
+	if a.Pane != "" || b.Pane != "" {
+		return a.Pane == b.Pane
+	}
+	return a.Name != "" && a.Name == b.Name
 }
 
-// newest is the last push of x's pane.
-func (o reviewOwners) newest(x sample.Session) (review.Push, bool) {
+// newest is the last push of x, and when x last pushed from dir ("": none).
+func (o reviewOwners) newest(x sample.Session) (review.PushRecord, bool) {
 	for i := len(o.pushes) - 1; i >= 0; i-- {
-		if y, ok := o.pusher(o.pushes[i]); ok && y.Pane == x.Pane {
+		if y, ok := o.live[i]; ok && same(x, y) {
 			return o.pushes[i], true
 		}
 	}
-	return review.Push{}, false
+	return review.PushRecord{}, false
+}
+
+// pushedAt is when x last pushed from dir, zero for never.
+func (o reviewOwners) pushedAt(x sample.Session, dir string) time.Time {
+	for i := len(o.pushes) - 1; i >= 0; i-- {
+		if y, ok := o.live[i]; ok && same(x, y) && o.pushes[i].Dir == dir {
+			return o.pushes[i].At
+		}
+	}
+	return time.Time{}
 }
 
 // checkout is one checkout the scan read: the folder a push was recorded
 // from, else the first start folder in it, and the live sessions that
-// started in it.
+// started in it or in a folder below it.
 type checkout struct {
 	dir       string
 	commonDir string // the repository's git folder, which its worktrees share
@@ -327,41 +379,49 @@ func (o reviewOwners) pushedFrom(dir string, r review.Summary) int {
 	return n
 }
 
-// of is the owner of the review of branch and head in c ("": any): the
-// pane that pushed that head from c, else the pane that pushed the branch
-// from c last, else the pane that pushed from c last, else a session
-// started in c, the one whose pane pushed there last first.
-// A pane whose newest push is from another checkout owns none of c's:
-// the review it opens is that other one.
+// of is the owner of the review of branch and head in c ("": any), in the
+// spec's order: the live session that pushed that head from c; else the
+// one that pushed that branch from c, the latest first; else a live
+// session started in c or below it, or whose newest push is from c, the
+// one that pushed from c last first. None: the review is no session's.
 func (o reviewOwners) of(c *checkout, branch, head string) (sample.Session, bool) {
-	worksIn := func(x sample.Session) bool {
-		p, ok := o.newest(x)
-		return !ok || p.Dir == c.dir
-	}
-	for _, match := range []func(review.Push) bool{
-		func(p review.Push) bool { return head != "" && p.Head == head },
-		func(p review.Push) bool { return branch != "" && p.Branch == branch },
-		func(review.Push) bool { return true },
+	x, _, ok := o.owner(c, branch, head)
+	return x, ok
+}
+
+// owner is of, and when the push from c that found it was made: zero for
+// an owner found by its folder.
+func (o reviewOwners) owner(c *checkout, branch, head string) (x sample.Session, pushed time.Time, ok bool) {
+	for _, match := range []func(review.PushRecord) bool{
+		func(p review.PushRecord) bool { return head != "" && p.Head == head },
+		func(p review.PushRecord) bool { return branch != "" && p.Branch == branch },
 	} {
 		for i := len(o.pushes) - 1; i >= 0; i-- {
 			if p := o.pushes[i]; p.Dir == c.dir && match(p) {
-				if x, ok := o.pusher(p); ok && worksIn(x) {
-					return x, true
+				if x, ok := o.live[i]; ok {
+					return x, p.At, true
 				}
 			}
 		}
 	}
-	for _, x := range c.started {
-		if worksIn(x) {
-			return x, true
+	in := slices.Clone(c.started)
+	for i, x := range o.live {
+		if p, _ := o.newest(x); p.Dir == c.dir && o.pushes[i].Dir == c.dir && !slices.ContainsFunc(in, func(y sample.Session) bool { return same(x, y) }) {
+			in = append(in, x)
 		}
 	}
-	return sample.Session{}, false
+	var at time.Time
+	for i, y := range in {
+		if t := o.pushedAt(y, c.dir); i == 0 || t.After(at) {
+			x, at = y, t
+		}
+	}
+	return x, time.Time{}, len(in) > 0
 }
 
 // checkoutOf is where x works: the folder of its card (review.CardOf),
-// which the desk opens too, else the checkout its pane pushed from last,
-// else the folder it started in.
+// which the desk opens too, else the checkout it pushed from last, else
+// the folder it started in.
 func (s *Service) checkoutOf(x sample.Session) string {
 	s.mu.Lock()
 	r, ok := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
@@ -376,13 +436,14 @@ func (s *Service) checkoutOf(x sample.Session) string {
 	return x.Cwd
 }
 
-// forgetPushes drops the pushes forget names, unless a hook holds the
-// pushes for more than a moment: the next scan tries again.
-func (s *Service) forgetPushes(ctx context.Context, forget func(review.Push) bool) {
-	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancel()
-	if err := review.ForgetPushes(ctx, s.reviewsRoot(), forget); err != nil && ctx.Err() == nil {
-		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts and closed panes:", err)
+// forgetPushes drops the pushes forget names.
+func (s *Service) forgetPushes(forget func(review.PushRecord) bool) {
+	records, err := s.reviewRecords()
+	if err == nil {
+		err = records.ForgetPushes(forget)
+	}
+	if err != nil {
+		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts and closed sessions:", err)
 	}
 }
 

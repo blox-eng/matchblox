@@ -1,0 +1,92 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/transport"
+)
+
+// pushOver asks s about a push as a hook whose process is pid, as the
+// kernel names it, and is why the push waits.
+func pushOver(t *testing.T, s *Service, pid int, ask proto.PushAsk) string {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	x, y := net.Pipe()
+	go s.HandlePeer(ctx, transport.NewConn(y), pid) //nolint:errcheck // ends with the test
+	c := transport.NewConn(x)
+	defer c.Close()
+	next(t, c, proto.KindHello)
+	go func() { _ = c.Send(proto.KindPush, "", ask) }()
+	var r proto.PushReply
+	if err := json.Unmarshal(next(t, c, proto.KindPush).Body, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r.Why
+}
+
+// askOf is the push of local to branch from w's checkout.
+func (w *scanWorld) askOf(branch, local string) proto.PushAsk {
+	before := w.git(w.repo, "ls-remote", "origin", "refs/heads/"+branch)
+	remote := strings.Repeat("0", 40)
+	if f := strings.Fields(before); len(f) > 0 {
+		remote = f[0]
+	}
+	return proto.PushAsk{Dir: w.repo, Remote: "origin", URL: w.remote,
+		Refs: "refs/heads/" + branch + " " + local + " refs/heads/" + branch + " " + remote + "\n"}
+}
+
+// A sandbox numbers its processes apart, but the kernel gives the service
+// the hook's pid as the host sees it: its parents lead to the pane, and
+// the push is that pane's session's. Nothing the hook sends names a pane.
+func TestASandboxPidIsTheHostPid(t *testing.T) {
+	w := newScanWorld(t, "main")
+	parents := map[int]int{9001: 9000, 9000: testPanePID("%0")}
+	w.s.PeerPane = func(pid int) string {
+		w.s.mu.Lock()
+		panes := w.s.cur.Panes
+		w.s.mu.Unlock()
+		return paneOfPID(pid, func(p int) (int, bool) { q, ok := parents[p]; return q, ok }, panes)
+	}
+	head := w.commit("notes.txt")
+	if why := pushOver(t, w.s, 9001, w.askOf("feat", head)); why != "" {
+		t.Fatalf("a work branch push waits: %s", why)
+	}
+	ps, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps = slices.DeleteFunc(ps, func(p review.PushRecord) bool { return p.Head == "" }) // the world's own record
+	want := review.Owner{Pane: "%0", PID: testPanePID("%0"), Start: 1}
+	if len(ps) != 1 || ps[0].Owner != want || ps[0].Dir != w.repo || ps[0].Branch != "feat" || ps[0].Head != head || ps[0].Held {
+		t.Fatalf("pushes %+v, want one of %%0 from %s on feat at %s", ps, w.repo, head[:7])
+	}
+}
+
+// A push the gate holds is recorded as held, with its head; a push from
+// a process in no session's pane is recorded with no owner.
+func TestTheServiceRecordsAHeldPush(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.s.PeerPane = func(int) string { return "" }
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	why := pushOver(t, w.s, 4242, w.askOf("main", head))
+	if want := "push waits: review waits in NEEDS YOU · why: ci · head " + head[:7]; why != want {
+		t.Fatalf("got %q, want %q", why, want)
+	}
+	ps, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps = slices.DeleteFunc(ps, func(p review.PushRecord) bool { return p.Head == "" })
+	if len(ps) != 1 || ps[0].Owner != (review.Owner{}) || ps[0].Branch != "main" || ps[0].Head != head || !ps[0].Held {
+		t.Fatalf("pushes %+v, want one held, of no owner", ps)
+	}
+}
