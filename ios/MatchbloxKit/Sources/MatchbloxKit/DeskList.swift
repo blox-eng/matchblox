@@ -6,6 +6,10 @@ import Foundation
 public struct DeskList: Equatable, Sendable {
     public enum Chip: Hashable, Sendable {
         case all
+        /// The paired computer's own rows.
+        case own
+        /// A machine the desk lists by this name: never the paired computer's own, which may
+        /// share it.
         case machine(String)
     }
 
@@ -31,9 +35,13 @@ public struct DeskList: Equatable, Sendable {
             rows = state.sessions
             meters = state.meters
             hosts = state.hosts
+        case .own:
+            rows = state.sessions.filter(\.own)
+            hosts = state.hosts.filter(\.own)
+            meters = state.meters
         case .machine(let name):
-            rows = state.sessions.filter { $0.host == name }
-            hosts = state.hosts.filter { $0.name == name }
+            rows = state.sessions.filter { !$0.own && $0.host == name }
+            hosts = state.hosts.filter { !$0.own && $0.name == name }
             meters = hosts.first?.meters ?? (name == state.host ? state.meters : [])
         }
         var groups: [Group] = []

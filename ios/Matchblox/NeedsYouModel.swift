@@ -32,6 +32,9 @@ final class NeedsYouModel {
         let feed: any PhoneFeed
         /// The computer's name, from its pairing: never what its stream says it is.
         let label: String
+        /// The host key the phone pinned at pairing, which a desk's list must name to stand in
+        /// for this computer.
+        let fingerprint: String
         var phase: Phase = .connecting
         var state: PhoneState?
         /// The hello said `list`: the state is the desk's own list of every machine.
@@ -58,16 +61,37 @@ final class NeedsYouModel {
         var rows: [Row]
     }
 
-    /// A machine chip: one machine of a desk's list, or a paired computer that sends none.
+    /// A machine chip: one machine of a desk's list, or a paired computer that sends none. It is
+    /// keyed by its link and host, never by its name, which two machines may share.
     struct Machine: Identifiable, Equatable {
+        let source: OnePairing.Source
         let name: String
         let reachable: Bool
         /// Why the desk does not reach it now.
         let why: String
         /// The paired computer that reaches it.
         let via: String
+        /// The chip's words: the name, and the computer that reaches it when another machine
+        /// shares the name.
+        var label: String
 
-        var id: String { name }
+        var id: OnePairing.Source { source }
+    }
+
+    /// What home shows: every machine, or one.
+    enum Pick: Hashable {
+        case all
+        case machine(OnePairing.Source)
+    }
+
+    /// A computer paired directly that a desk now reaches: its rows come through `via`.
+    struct Direct: Identifiable, Equatable {
+        let link: Int
+        let host: Host
+        let name: String
+        let via: String
+
+        var id: Int { link }
     }
 
     /// A review that waits for the owner, on the link it came on.
@@ -80,7 +104,9 @@ final class NeedsYouModel {
 
     private(set) var links: [Link] = []
     /// The machine home shows, or every machine.
-    var chip: DeskList.Chip = .all
+    var chip: Pick = .all
+    /// Which link shows each machine, so each shows once.
+    private(set) var pairing = OnePairing()
     private(set) var now = Date()
     /// The row whose sheet is up.
     var sheet: Row?
@@ -120,11 +146,28 @@ final class NeedsYouModel {
     /// (`answer`, `hold`, …) for the words of a refusal.
     @ObservationIgnored private var pending: [String: (link: Int, what: String, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
-    /// Each link's rows for the chip, as its desk ordered them.
+    /// Each link's rows for the chip, as its desk ordered them, without the machines another
+    /// link shows.
     private var lists: [(link: Link, list: DeskList)] {
         links.compactMap { link in
-            link.state.map { (link: link, list: DeskList(state: $0, chip: chip, list: link.list)) }
+            guard let state = link.state, let chip = deskChip(on: link) else { return nil }
+            var shown = state
+            shown.sessions.removeAll { pairing.hidden.contains(.of($0, link: link.id)) }
+            return (link: link, list: DeskList(state: shown, chip: chip, list: link.list))
         }
+    }
+
+    /// The pick as `link`'s desk names it; nil when the pick is a machine of another link.
+    private func deskChip(on link: Link) -> DeskList.Chip? {
+        switch chip {
+        case .all: return .all
+        case .machine(let source) where source.link == link.id: return source.host.map(DeskList.Chip.machine) ?? .own
+        case .machine: return nil
+        }
+    }
+
+    private func covered(_ link: Link) -> Bool {
+        pairing.hidden.contains(.own(link.id))
     }
 
     /// The desk's groups, in its order. A second paired computer adds its rows to the group of
@@ -146,51 +189,66 @@ final class NeedsYouModel {
     }
 
     /// One chip per machine: each desk's list of machines, or a paired computer that sends none.
+    /// A machine another link shows has no chip here.
     var machines: [Machine] {
         var out: [Machine] = []
         for link in links {
             let hosts = link.state?.hosts ?? []
+            let live = link.phase == .live
             if link.list, !hosts.isEmpty {
-                for host in hosts where !out.contains(where: { $0.name == host.name }) {
-                    out.append(Machine(name: host.name, reachable: host.reachable && link.phase == .live, why: host.why, via: link.label))
+                for host in hosts {
+                    let source = OnePairing.Source.of(host, link: link.id)
+                    guard !pairing.hidden.contains(source) else { continue }
+                    out.append(Machine(source: source, name: host.name, reachable: host.reachable && live, why: host.why, via: link.label, label: host.name))
                 }
-            } else if !out.contains(where: { $0.name == link.label }) {
-                out.append(Machine(name: link.label, reachable: link.phase == .live, why: "", via: link.label))
+            } else if !covered(link) {
+                out.append(Machine(source: .own(link.id), name: link.label, reachable: live, why: "", via: link.label, label: link.label))
             }
+        }
+        for i in out.indices where out.filter({ $0.name == out[i].name }).count > 1 && out[i].source.host != nil {
+            out[i].label = "\(out[i].name) via \(out[i].via)"
         }
         return out
     }
 
-    /// The limits line: the chosen machine's, or under `All` the paired machine's.
+    /// The limits line: the chosen machine's, or under `All` the first paired computer's that
+    /// shows by itself.
     var meters: [PhoneMeter] {
         switch chip {
         case .all:
-            return lists.first?.list.meters ?? []
-        case .machine(let name):
-            let shown = lists.first { $0.list.hosts.contains { $0.name == name } || $0.link.label == name }
-            return shown?.list.meters ?? []
+            return lists.first { !covered($0.link) }?.list.meters ?? []
+        case .machine(let source):
+            return lists.first { $0.link.id == source.link }?.list.meters ?? []
         }
     }
 
     /// The machines the chip shows that a live desk cannot reach now.
     var unreachable: [Machine] {
         machines.filter { machine in
-            guard !machine.reachable, links.contains(where: { $0.label == machine.via && $0.phase == .live }) else { return false }
-            if case .machine(let name) = chip { return name == machine.name }
+            guard !machine.reachable, links.contains(where: { $0.id == machine.source.link && $0.phase == .live }) else { return false }
+            if case .machine(let source) = chip { return source == machine.source }
             return true
         }
     }
 
     /// The computers whose matchblox sends its own sessions and no list of every machine.
     var outdatedDesks: [String] {
-        links.filter { $0.state != nil && !$0.list }.map(\.label)
+        links.filter { $0.state != nil && !$0.list && !covered($0) }.map(\.label)
+    }
+
+    /// The computers paired directly that a desk now reaches, for ⚙ to offer their removal.
+    var direct: [Direct] {
+        pairing.through.compactMap { item in
+            guard let link = self.link(item.link), let via = self.link(item.via) else { return nil }
+            return Direct(link: link.id, host: link.host, name: link.label, via: via.label)
+        }
     }
 
     /// The reviews that wait for the owner, on the machines the chip shows: a desk's reviews are
     /// its own.
     var reviews: [Review] {
         links.flatMap { link -> [Review] in
-            if case .machine(let name) = chip, name != link.label { return [] }
+            if case .machine(let source) = chip, source != .own(link.id) { return [] }
             return link.reviews.reviews
                 .filter { $0.state == "waits" || $0.state == "pushed-unreviewed" }
                 .map { Review(link: link.id, card: $0) }
@@ -212,15 +270,13 @@ final class NeedsYouModel {
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
                 for feed in DemoPhoneStream.load(now: now) {
-                    add(host: host, label: feed.label, feed: feed)
+                    add(host: host, label: feed.label, fingerprint: feed.fingerprint, feed: feed)
                 }
             } else {
-                add(host: host, label: host.label, feed: hostLinks.link(host))
+                add(host: host, label: host.label, fingerprint: host.fingerprint, feed: hostLinks.link(host))
             }
         }
-        if case .machine(let name) = chip, !machines.contains(where: { $0.name == name }) {
-            chip = .all
-        }
+        refreshPairing()
         if clock == nil {
             clock = Task { [weak self] in
                 while !Task.isCancelled {
@@ -234,6 +290,26 @@ final class NeedsYouModel {
     /// Pocket left or came back to the screen: the unlock keeps the console's grace.
     func scene(active: Bool) {
         hostLinks.scene(active: active)
+    }
+
+    /// Drops a demo computer paired directly, as removing its pairing does for a real one.
+    func removeDemo(link id: Int) {
+        guard let link = self.link(id), link.host.isDemo else { return }
+        tasks.removeValue(forKey: id)?.cancel()
+        finishAll(link: id) { "\(link.label) is removed; the \($0) was not sent" }
+        names.remove(id: id)
+        links.removeAll { $0.id == id }
+        refreshPairing()
+    }
+
+    /// Works out again which link shows each machine, after any link's state or reach changes.
+    private func refreshPairing() {
+        pairing.update(links.map {
+            OnePairing.Feed(link: $0.id, fingerprint: $0.fingerprint, state: $0.state, live: $0.phase == .live && $0.list)
+        })
+        if case .machine(let source) = chip, !machines.contains(where: { $0.source == source }) {
+            chip = .all
+        }
     }
 
     /// Why feeds stopped, once each: one cancelled Face ID stops every computer with one line.
@@ -255,7 +331,7 @@ final class NeedsYouModel {
     /// never stands empty and quiet while one of them may have agents waiting.
     var reachLines: [String] {
         links.compactMap { link in
-            guard link.problem == nil else { return nil }
+            guard link.problem == nil, !covered(link) else { return nil }
             switch link.phase {
             case .reaching(let since, says: true):
                 return link.state == nil
@@ -381,8 +457,8 @@ final class NeedsYouModel {
         }
     }
 
-    private func add(host: Host, label: String, feed: any PhoneFeed) {
-        let link = Link(id: nextID, host: host, feed: feed, label: names.add(id: nextID, label: label))
+    private func add(host: Host, label: String, fingerprint: String, feed: any PhoneFeed) {
+        let link = Link(id: nextID, host: host, feed: feed, label: names.add(id: nextID, label: label), fingerprint: fingerprint)
         nextID += 1
         links.append(link)
         listen(link)
@@ -419,11 +495,13 @@ final class NeedsYouModel {
         case .live(_, _, let list):
             links[id].phase = .live
             links[id].list = list
+            refreshPairing()
         case .state(let state):
             let before = Set(asking.map(Self.key))
             links[id].state = names.claim(state, for: link)
             links[id].problem = nil
             now = Date()
+            refreshPairing()
             let after = asking
             if seeded.contains(link), let new = after.first(where: { !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
                 drop(new)
@@ -442,8 +520,10 @@ final class NeedsYouModel {
             links[id].problem = why
         case .outdated(let outdated):
             links[id].phase = .outdated(outdated)
+            refreshPairing()
         case .reaching(let since, let says):
             links[id].phase = .reaching(since: since, says: says)
+            refreshPairing()
             let label = links[id].label
             finishAll(link: link) { "Can't reach \(label) yet; the \($0) was not sent" }
         case .opened, .output, .ended, .pong:

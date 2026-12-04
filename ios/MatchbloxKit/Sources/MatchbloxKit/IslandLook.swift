@@ -248,13 +248,14 @@ public enum BuzzPayload {
               let n = b["n"] as? Int,
               let s = b["sealed"] as? String, let sealed = Data(base64Encoded: s)
         else { return nil }
-        return BuzzEvent(host: host, n: n, id: b["id"] as? String, sealed: sealed)
+        return BuzzEvent(host: host, n: n, id: b["id"] as? String, sealed: sealed, name: b["name"] as? String, via: b["via"] as? String)
     }
 
     /// The link a tap on the buzz opens, from its plain id: it needs no opened seal. A buzz
-    /// with no phone id gives the host's link, which opens Needs you.
+    /// with no phone id gives the host's link, which opens Needs you. A relayed buzz opens
+    /// through its desk, whose list names the machine.
     public static func link(_ userInfo: [AnyHashable: Any]) -> URL? {
-        event(userInfo).flatMap { OpenLink.pushed(host: $0.host, id: $0.id) }?.url
+        event(userInfo).flatMap { OpenLink.pushed(host: $0.target, id: $0.id) }?.url
     }
 
     /// The line to show, the link a tap opens and the answer, if the buzz carries one; nil when
@@ -263,7 +264,7 @@ public enum BuzzPayload {
         _ userInfo: [AnyHashable: Any],
         open: (Data) throws -> String
     ) -> (body: String, link: URL, answer: BuzzAnswer?)? {
-        guard let e = event(userInfo), let link = OpenLink.pushed(host: e.host, id: e.id),
+        guard let e = event(userInfo), let link = OpenLink.pushed(host: e.target, id: e.id),
               let text = try? open(e.sealed)
         else { return nil }
         let (line, answer) = sealed(text)

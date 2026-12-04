@@ -19,11 +19,16 @@ struct HostsView: View {
     let onDemo: () -> Void
     /// Called after each confirmed remove (clear `‹ host` when that host went; last host stays on home).
     let onHostRemoved: (Host) -> Void
+    /// The computers paired directly that a desk now reaches: each offers its removal.
+    var direct: [NeedsYouModel.Direct] = []
+    /// Removes the demo's direct computer, which has no pairing of its own to remove.
+    var onRemoveDemo: (Int) -> Void = { _ in }
 
     @State private var hosts: [Host] = []
     @State private var removedNotice: String?
     @State private var problem: String?
     @State private var pendingRemove: Host?
+    @State private var pendingDirect: Int?
     @State private var textSize = TextSize.load(from: .standard)
     @State private var prefs = IslandSettings.prefs
     @State private var raw = RawConsole().on
@@ -93,6 +98,9 @@ struct HostsView: View {
                     } else {
                         ForEach(hosts) { host in
                             hostBlock(host)
+                        }
+                        ForEach(direct) { item in
+                            directBlock(item)
                         }
                         Button(action: onPair) { tall("+ pair a host") }
                             .foregroundStyle(Theme.accent)
@@ -213,6 +221,41 @@ struct HostsView: View {
                 if value.translation.width < -40 { pendingRemove = host }
             }
         )
+    }
+
+    /// A computer the phone pairs with directly that a desk now reaches: its sessions show once,
+    /// through the desk, and its own pairing can go. The remove asks first.
+    @ViewBuilder
+    private func directBlock(_ item: NeedsYouModel.Direct) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(item.name) now comes through \(item.via)")
+                .foregroundStyle(Theme.muted)
+            Button { pendingDirect = item.link } label: { tall("Remove the direct pairing") }
+                .foregroundStyle(Theme.accent)
+            if pendingDirect == item.link {
+                Text("Remove the direct pairing of \(item.name)? Its sessions still show through \(item.via).")
+                    .foregroundStyle(Theme.muted)
+                    .font(.footnote)
+                HStack(spacing: 24) {
+                    Button { removeDirect(item) } label: { tall("remove") }
+                        .foregroundStyle(Theme.neg)
+                        .accessibilityIdentifier("direct-remove-confirm")
+                    Button { pendingDirect = nil } label: { tall("keep") }
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("direct-remove-keep")
+                }
+            }
+        }
+    }
+
+    private func removeDirect(_ item: NeedsYouModel.Direct) {
+        pendingDirect = nil
+        if item.host.isDemo {
+            onRemoveDemo(item.link)
+            removedNotice = "The direct pairing of \(item.name) is removed."
+        } else {
+            confirmRemove(item.host)
+        }
     }
 
     @ViewBuilder

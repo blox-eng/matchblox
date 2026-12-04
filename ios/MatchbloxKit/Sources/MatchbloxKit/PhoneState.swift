@@ -266,6 +266,8 @@ public struct PhoneHost: Codable, Equatable, Sendable {
     /// Why the desk does not reach it now.
     public var why: String
     public var meters: [PhoneMeter]
+    /// The linked computer's own entry, as `PhoneLinks.claim` found it: not on the wire.
+    public var own = false
 
     public init(name: String, hostKeys: [String] = [], host8: String = "", reachable: Bool, why: String = "", meters: [PhoneMeter] = []) {
         self.name = name

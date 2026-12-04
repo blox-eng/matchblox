@@ -56,10 +56,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let userInfo = response.notification.request.content.userInfo
         if let choice = BuzzAnswer.choice(action: response.actionIdentifier),
            let answer = BuzzAnswer(userInfo: userInfo),
-           let host = BuzzPayload.event(userInfo)?.host {
+           let event = BuzzPayload.event(userInfo) {
             let name = BuzzAnswer.name(line: response.notification.request.content.body)
             Task { @MainActor in
-                await NotificationAnswer.send(choice, answer: answer, host: host, name: name)
+                await NotificationAnswer.send(choice, answer: answer, host: event.target, machine: event.machine, name: name)
                 completionHandler()
             }
             return
@@ -395,7 +395,10 @@ struct MatchbloxApp: App {
                 if HomeRemove.clearsBack(removedFingerprint: host.fingerprint, backFingerprint: live?.fingerprint) {
                     go(.hosts)
                 }
-            }
+                needsYou.connect(hosts: store.all())
+            },
+            direct: needsYou.direct,
+            onRemoveDemo: { needsYou.removeDemo(link: $0) }
         )
     }
 

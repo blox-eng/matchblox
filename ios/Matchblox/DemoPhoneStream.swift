@@ -7,6 +7,8 @@ import Observation
 /// the session working and moves it to WORKING, as the desk does.
 actor DemoPhoneStream: PhoneFeed {
     nonisolated let label: String
+    /// The host key its own entry names, as a paired computer's pinned key.
+    nonisolated let fingerprint: String
     private var state: PhoneState
     /// Each held row as it was before its hold, by phone id, and where it stood: letting go
     /// puts it back.
@@ -18,6 +20,7 @@ actor DemoPhoneStream: PhoneFeed {
 
     init(state: PhoneState) {
         label = state.host
+        fingerprint = state.hosts.first { $0.name == state.host }?.hostKeys.first ?? Host.demoFingerprint
         self.state = state
         listed = Set(state.sessions.map(\.id))
     }
@@ -28,7 +31,18 @@ actor DemoPhoneStream: PhoneFeed {
               let data = try? Data(contentsOf: url),
               let states = try? PhoneState.decodeList(data)
         else { return [] }
-        return states.map { DemoPhoneStream(state: $0.moved(to: now)) }
+        let feeds = states.map { DemoPhoneStream(state: $0.moved(to: now)) }
+        #if DEBUG
+        // The UI test's build-box, paired directly before desk, which also reaches it.
+        if ProcessInfo.processInfo.arguments.contains("-demoDirectBuildBox"), let desk = states.first.map({ $0.moved(to: now) }),
+           let box = desk.hosts.first(where: { $0.name == "build-box" }) {
+            let direct = PhoneState(
+                host: box.name, at: desk.at, sessions: desk.sessions.filter { $0.host == box.name }, meters: box.meters, hosts: [box]
+            )
+            return [DemoPhoneStream(state: direct)] + feeds
+        }
+        #endif
+        return feeds
     }
 
     nonisolated func events() -> AsyncStream<PhoneStream.Event> {

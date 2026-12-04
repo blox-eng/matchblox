@@ -224,10 +224,23 @@ public struct BuzzEvent: Codable, Hashable, Sendable {
     public var n: Int
     public var id: String?
     public var sealed: Data
+    /// The machine of a wait a desk relays, and the desk's Host8: nil for the machine's own.
+    public var name: String?
+    public var via: String?
 
-    public init(host: String, n: Int, id: String? = nil, sealed: Data) {
-        self.host = host; self.n = n; self.id = id; self.sealed = sealed
+    public init(host: String, n: Int, id: String? = nil, sealed: Data, name: String? = nil, via: String? = nil) {
+        self.host = host; self.n = n; self.id = id; self.sealed = sealed; self.name = name; self.via = via
     }
+
+    /// A desk relays this wait: it names both the machine and itself.
+    private var relayed: Bool { !(name ?? "").isEmpty && !(via ?? "").isEmpty }
+
+    /// The Host8 of the paired computer an answer and a tap go to: the desk that relays the
+    /// wait, else the machine itself.
+    public var target: String { relayed ? via ?? host : host }
+
+    /// The machine an answer names to the desk; "" for the paired computer's own wait.
+    public var machine: String { relayed ? name ?? "" : "" }
 }
 
 public struct IslandReg: Codable, Hashable, Sendable {
@@ -269,20 +282,22 @@ public struct RegisterRequest: Codable, Hashable, Sendable {
     /// The app answers a menu from the notification, so an approval's buzz seals the answer too.
     public var answers: Bool
     public var island: IslandReg?
+    /// What the app shows beyond a wait, as its hello says: `review` gets a review's buzz.
+    public var reads: [String]
 
     public init(
         deviceToken: String, grants: [String: String], notifyKey: Data, buzz: Bool, answers: Bool = false,
-        island: IslandReg? = nil
+        island: IslandReg? = nil, reads: [String] = ["review"]
     ) {
         self.deviceToken = deviceToken; self.grants = grants; self.notifyKey = notifyKey
-        self.buzz = buzz; self.answers = answers; self.island = island
+        self.buzz = buzz; self.answers = answers; self.island = island; self.reads = reads
     }
 
     enum CodingKeys: String, CodingKey {
         case deviceToken = "device_token"
         case grants
         case notifyKey = "notify_key"
-        case buzz, answers, island
+        case buzz, answers, island, reads
     }
 
     /// A request with no `answers` is from an app that cannot answer.
@@ -294,6 +309,7 @@ public struct RegisterRequest: Codable, Hashable, Sendable {
         buzz = try c.decode(Bool.self, forKey: .buzz)
         answers = try c.decodeIfPresent(Bool.self, forKey: .answers) ?? false
         island = try c.decodeIfPresent(IslandReg.self, forKey: .island)
+        reads = try c.decodeIfPresent([String].self, forKey: .reads) ?? []
     }
 }
 

@@ -42,7 +42,10 @@ public struct PhoneLinks: Equatable, Sendable {
         }
         claimed.hosts = state.hosts.map { host in
             var host = host
-            if host.name == desk { host.name = name }
+            if host.name == desk {
+                host.name = name
+                host.own = true
+            }
             return host
         }
         return claimed

@@ -81,7 +81,7 @@ struct NeedsYouView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(model.machines) { machine in
-                        chip(machine.name, reach: machine.reachable, id: "chip-\(machine.name)", to: .machine(machine.name))
+                        chip(machine.label, reach: machine.reachable, id: "chip-\(machine.label)", to: .machine(machine.source))
                     }
                     chip("All", reach: nil, id: "chip-all", to: .all)
                 }
@@ -104,7 +104,7 @@ struct NeedsYouView: View {
     }
 
     /// A chip: a machine with its reach dot, or `All`. The chosen one stands out.
-    private func chip(_ name: String, reach: Bool?, id: String, to chip: DeskList.Chip) -> some View {
+    private func chip(_ name: String, reach: Bool?, id: String, to chip: NeedsYouModel.Pick) -> some View {
         let on = model.chip == chip
         return Button {
             withAnimation(move) { model.chip = chip }
@@ -330,7 +330,7 @@ struct NeedsYouView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(machine.name): not reachable — \(machine.via) tries again")
                     .foregroundStyle(Theme.muted)
-                if model.chip == .machine(machine.name), !machine.why.isEmpty {
+                if model.chip == .machine(machine.source), !machine.why.isEmpty {
                     Text(machine.why)
                         .font(.footnote)
                         .foregroundStyle(Theme.faint)
