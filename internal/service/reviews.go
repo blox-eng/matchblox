@@ -214,7 +214,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 				continue
 			}
 			x, at, ok := owners.owner(c, r.Branch, r.Head)
-			if !ok && !owners.pushed(c.dir, r.Branch, r.Head) {
+			if !ok && r.State != "cannot-read" && !owners.pushed(c.dir, r.Branch, r.Head) {
 				continue // no agent works here: the owner's own commits are no card
 			}
 			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", c.dir

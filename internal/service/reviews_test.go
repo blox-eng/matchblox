@@ -1581,3 +1581,20 @@ func TestTheOwnersPushInAnOwnerlessCheckoutShowsNothing(t *testing.T) {
 		}
 	}
 }
+
+// A checkout an agent pushed from that git cannot read says so on its
+// no-session row: that is no commit of the owner's to keep quiet.
+func TestAnOwnerlessCheckoutThatCannotBeReadSaysSo(t *testing.T) {
+	s, g := worktrees(t)
+	pushFrom(t, s, "%9", "/work/a")
+	s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if dir == "/work/a" && args[0] == "for-each-ref" {
+			return nil, errors.New("fatal: bad object")
+		}
+		return g.run(ctx, dir, args...)
+	}
+	s.scanReviews(t.Context())
+	if !slices.ContainsFunc(s.State().Reviews, func(r review.Summary) bool { return r.Folder == "/work/a" && r.State == "cannot-read" }) {
+		t.Fatalf("reviews %+v, want /work/a's cannot-read row", s.State().Reviews)
+	}
+}
