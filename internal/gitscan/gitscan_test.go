@@ -72,7 +72,7 @@ func TestScan(t *testing.T) {
 	for _, wt := range r.Worktrees {
 		got[filepath.Base(wt.Path)] = wt
 	}
-	if wt := got["done"]; !wt.Safe || wt.Dirty != 0 || strings.Join(wt.Remove, " ") != "git -C "+repo+" worktree remove "+wt.Path {
+	if wt := got["done"]; !wt.Safe || wt.Dirty != 0 || strings.Join(wt.Remove, " ") != "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "+repo+" worktree remove "+wt.Path {
 		t.Errorf("done = %+v", wt)
 	}
 	if wt := got["untracked"]; wt.Safe || wt.Dirty != 1 {

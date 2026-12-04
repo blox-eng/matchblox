@@ -397,7 +397,8 @@ func (s *Scanner) scanRepo(ctx context.Context, path string, in Input, sessionsI
 		}
 		wt.Safe = wt.Merged && wt.Dirty == 0 && !wt.InUse
 		if wt.Safe {
-			wt.Remove = []string{"git", "-C", path, "worktree", "remove", wt.Path}
+			// The repository's hooks and file monitor are the agent's: off.
+			wt.Remove = []string{"git", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-C", path, "worktree", "remove", wt.Path}
 		}
 	}
 	return r, nil

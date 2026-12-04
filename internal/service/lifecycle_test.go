@@ -262,7 +262,7 @@ func TestNewAddsAWorktreeForABranch(t *testing.T) {
 		t.Fatalf("err %q ran %q", res.Err, *ran)
 	}
 	wt := filepath.Join(filepath.Dir(repo), "blox-api-feat-88-x")
-	if got, want := strings.Join(seatLaunch((*ran)[0]), " "), "git -C "+repo+" worktree add --no-track -b feat/88-x "+wt+" HEAD"; got != want {
+	if got, want := strings.Join(seatLaunch((*ran)[0]), " "), "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "+repo+" worktree add --no-track -b feat/88-x "+wt+" HEAD"; got != want {
 		t.Fatalf("ran %q, want %q", got, want)
 	}
 	if got := strings.Join(seatLaunch((*ran)[1]), " "); !strings.HasSuffix(got, "-s blox-api-feat-88-x -n blox-api-feat-88-x -c "+wt+" claude --name blox-api-feat-88-x") {

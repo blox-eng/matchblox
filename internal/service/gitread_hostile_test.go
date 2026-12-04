@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/gitread/gitreadtest"
@@ -97,5 +100,40 @@ func TestChainNewsRunsNoDiffProgram(t *testing.T) {
 				t.Fatal("chain news ran the checkout's diff program")
 			}
 		})
+	}
+}
+
+// Hostile: the agent plants a post-checkout hook in the repository a new
+// session's worktree is added to. Adding it, as the owner asked, runs it
+// not.
+func TestWorktreeAddRunsNoHook(t *testing.T) {
+	w := newScanWorld(t, "main")
+	script, marker := gitreadtest.Program(t, "exit 0")
+	hook := filepath.Join(w.repo, ".git", "hooks", "post-checkout")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(script, hook); err != nil {
+		t.Fatal(err)
+	}
+	gitreadtest.Git(t, w.repo, "checkout", "-q", "main")
+	if !gitreadtest.Ran(marker) {
+		t.Fatal("git checkout did not run the planted hook: the plant proves nothing")
+	}
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	argv, wt, err := worktreeStep(t.Context(), w.repo, "side")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil { //nolint:gosec // the step under test
+		t.Fatalf("%v: %v\n%s", argv, err, out)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "README.md")); err != nil {
+		t.Fatalf("the worktree was not added: %v", err)
+	}
+	if gitreadtest.Ran(marker) {
+		t.Fatal("adding the worktree ran the repository's hook")
 	}
 }

@@ -1457,7 +1457,8 @@ func worktreeStep(ctx context.Context, dir, branch string) ([]string, string, er
 	if _, err := git("rev-parse", "--verify", "-q", "refs/remotes/origin/HEAD"); err == nil {
 		base = "origin/HEAD"
 	}
-	return []string{"git", "-C", root, "worktree", "add", "--no-track", "-b", branch, wt, base}, wt, nil
+	// The repository's hooks and file monitor are the agent's: off.
+	return []string{"git", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-C", root, "worktree", "add", "--no-track", "-b", branch, wt, base}, wt, nil
 }
 
 // recordNew keeps a session unit u's stoker started in the run: it counts
