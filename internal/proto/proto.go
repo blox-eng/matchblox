@@ -285,7 +285,8 @@ const (
 // approves the head for a push and tells the agent; discard drops the
 // unsent comments; send pastes the unsent comments to the agent and moves
 // them to the history; sent moves them to the history after the desk's
-// own paste went.
+// own paste went; dismiss drops the card of a held push for good, and the
+// push still waits.
 const (
 	ReviewPrefix         = "review:"
 	ReviewSendPrefix     = "review-send:"
@@ -294,6 +295,7 @@ const (
 	ReviewOKPrefix       = "review-ok:"
 	ReviewDiscardPrefix  = "review-discard:"
 	ReviewSentPrefix     = "review-sent:"
+	ReviewDismissPrefix  = "review-dismiss:"
 )
 
 // The proposal acts answer a rule proposal, named after the colon, as the

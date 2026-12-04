@@ -820,7 +820,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			}
 			v, remoteSHA = review.RemoteView{Name: nameOf(url), URL: url, DefaultBranch: d.Branch, Heads: map[string]string{d.Branch: d.SHA}}, p.Over
 		}
-		if remoteSHA == p.Head || remoteSHA != p.Over {
+		if remoteSHA == p.Head || remoteSHA != p.Over || records.Dismissed(url, "refs/heads/"+p.Branch, p.Head, p.Over) {
 			continue
 		}
 		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: v, Held: s.remotes.held(v.URL)}
@@ -1067,7 +1067,7 @@ func (s *Service) pairedPhone(id string) bool {
 
 // reviewActOf is the review act recID names, and its pane.
 func reviewActOf(recID string) (prefix, pane string, ok bool) {
-	for _, p := range []string{proto.ReviewPrefix, proto.ReviewSendPrefix, proto.ReviewCommentPrefix, proto.ReviewCommentsPrefix, proto.ReviewOKPrefix, proto.ReviewDiscardPrefix, proto.ReviewSentPrefix} {
+	for _, p := range []string{proto.ReviewPrefix, proto.ReviewSendPrefix, proto.ReviewCommentPrefix, proto.ReviewCommentsPrefix, proto.ReviewOKPrefix, proto.ReviewDiscardPrefix, proto.ReviewSentPrefix, proto.ReviewDismissPrefix} {
 		if pane, ok := strings.CutPrefix(recID, p); ok {
 			return p, pane, true
 		}
@@ -1153,6 +1153,11 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	}
 	store.SealedBy(records) // an ok is the service's own, signed
 	switch prefix {
+	case proto.ReviewDismissPrefix:
+		if !carded || card.State != "waits" || card.Head != in.Head || card.URL == "" {
+			return proto.Result{Err: "only the card of a held push is dismissed"}
+		}
+		return errResult(records.Dismiss(review.Dismissal{URL: card.URL, Ref: "refs/heads/" + branch, Head: head, Over: card.Over}))
 	case proto.ReviewCommentPrefix:
 		c := in.Comment
 		if c == nil || c.File == "" || c.Line < 1 || c.Side != "old" && c.Side != "new" {

@@ -262,3 +262,42 @@ func TestEveryHeldPushHasACard(t *testing.T) {
 		}
 	})
 }
+
+// Hostile: only the owner dismisses a held card, at a console or on a
+// paired phone; a match's own act is refused. The dismissal is signed and
+// kept: the card stays gone after a restart, and the push still waits.
+func TestTheOwnerDismissesAHeldCard(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.s.PeerPane = func(int) string { return "%0" }
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.held("main", head)
+	if got := w.scan(); len(got) != 1 || got[0].State != "waits" {
+		t.Fatalf("Reviews = %+v, want main waiting", got)
+	}
+	raw, err := json.Marshal(proto.ReviewAct{Head: head, Dir: w.repo, Branch: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := proto.Act{RecID: proto.ReviewDismissPrefix + "%0", Text: string(raw), Console: true, FromPlaced: true}
+	if res := actOver(t, w.s, 4242, proto.ClientConsole, a); res.Err != noReview {
+		t.Fatalf("the match's own dismiss: %+v, want %q", res, noReview)
+	}
+	if got := w.scan(); len(got) != 1 {
+		t.Fatalf("Reviews = %+v after the match's dismiss, want the card", got)
+	}
+	if res := w.reviewAct(proto.ReviewDismissPrefix, proto.ReviewAct{Head: head, Dir: w.repo, Branch: "main"}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want the card dismissed", got)
+	}
+	w.restart()
+	w.s.PeerPane = func(int) string { return "%0" }
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v after a restart, want the card still dismissed", got)
+	}
+	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.Contains(why, "why: ci") {
+		t.Fatalf("got %q, want the push to wait still", why)
+	}
+}

@@ -2060,3 +2060,31 @@ func TestTheDeskReadsFromTheCardsBase(t *testing.T) {
 		t.Fatalf("the review %+v, want fetch first for a base the clone lacks", got)
 	}
 }
+
+// d dismisses the card of a held push, and only one: on a ready line it
+// sends nothing and its hint is not shown.
+func TestDDismissesOnlyAHeldCard(t *testing.T) {
+	for _, state := range []string{"waits", "ready"} {
+		t.Run(state, func(t *testing.T) {
+			dir := reviewRepo(t)
+			head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+			d := newReviewDesk(t, dir, "main")
+			d.m.homeReviews = append(d.m.homeReviews, review.Summary{Session: "ux-pass", Pane: "%7", Branch: "main", Head: head, Commits: 1, Files: 2, State: state, Dir: dir})
+			d.choose(t, "ux-pass")
+			d.press(t, "D")
+			f := d.answerLast(t, d.frame(t), proto.ReviewCommentsPrefix, proto.Result{Body: []byte("{}")})
+			held := strings.Contains(lastLine(frameText(f)), "d dismiss")
+			_ = frameKey(t, f, "d")
+			acts := d.actsOn(proto.ReviewDismissPrefix)
+			if state == "ready" {
+				if len(acts) != 0 || held {
+					t.Fatalf("a ready line: acts %+v, hint %v, want none", acts, held)
+				}
+				return
+			}
+			if !held || len(acts) != 1 || acts[0].RecID != proto.ReviewDismissPrefix+"%7" || reviewOf(t, acts[0]).Head != head || reviewOf(t, acts[0]).Branch != "main" {
+				t.Fatalf("a held card: acts %+v, hint %v, want one dismiss of main at %s", acts, held, head[:7])
+			}
+		})
+	}
+}

@@ -101,6 +101,7 @@ func reviewFrameFromArgv(m Model, args []string) (frameModel, error) {
 	fs.StringVar(&spec.branch, "branch", "", "")
 	fs.StringVar(&spec.head, "head", "", "")
 	fs.StringVar(&spec.from, "from", "", "")
+	fs.BoolVar(&spec.held, "held", false, "")
 	if err := fs.Parse(args); err != nil {
 		return frameModel{}, err
 	}
@@ -267,6 +268,22 @@ func (m *frameModel) reviewSendID(prefix string, in proto.ReviewAct) (string, te
 	return id, cmd
 }
 
+// reviewDismiss asks the service to drop the held push's card for good:
+// the push still waits.
+func (m *frameModel) reviewDismiss() tea.Cmd {
+	r := m.rev
+	raw, err := json.Marshal(proto.ReviewAct{Head: r.spec.head, Dir: r.spec.dir, Branch: r.spec.branch})
+	if err != nil {
+		return nil
+	}
+	id, cmd := m.sendOn(m.conn, proto.Act{RecID: proto.ReviewDismissPrefix + r.spec.pane, Text: string(raw)})
+	if r.pending == nil {
+		r.pending = map[string]string{}
+	}
+	r.pending[id] = proto.ReviewDismissPrefix
+	return cmd
+}
+
 // reviewAnswer is the service's answer to a review act.
 func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 	r := m.rev
@@ -299,6 +316,11 @@ func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 	case proto.ReviewCommentPrefix:
 		if res.Err != "" {
 			r.note = "the comment is here only: " + why
+		}
+	case proto.ReviewDismissPrefix:
+		r.note = "dismissed · the push still waits for an ok"
+		if res.Err != "" {
+			r.note = "not dismissed: " + why
 		}
 	case proto.ReviewDiscardPrefix:
 		if res.Err != "" {
@@ -475,6 +497,9 @@ func (m frameModel) reviewKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.reviewHand(reviewAct{Act: "leave"})
+	}
+	if r.spec.held && bkey.Matches(k, m.keys.review.Dismiss) {
+		return m, m.reviewDismiss()
 	}
 	f := r.file()
 	if !r.ready || f == nil {
@@ -1218,6 +1243,9 @@ func (m frameModel) reviewFoot(w int) string {
 	list := ""
 	if r.diff != nil && r.diff.big {
 		list = " · " + m.keys.review.Files.Help().Key + " file list"
+	}
+	if r.spec.held {
+		list += " · " + m.keys.review.Dismiss.Help().Key + " dismiss"
 	}
 	if len(r.comments) == 0 {
 		return " " + m.st.muted.Render(k.add+" comments a line · "+next+" "+prev+" files"+list+" · "+k.move+" lines")

@@ -71,6 +71,9 @@ const (
 	pushesRecord   = "pushes.json"
 	defaultsRecord = "defaults.json"
 	startsRecord   = "starts.json"
+	dismissRecord  = "dismissed.json"
+	// dismissedKept is how many dismissed cards are kept.
+	dismissedKept = 500
 	// passesPerRef is how many passes are kept per remote and ref.
 	passesPerRef = 100
 	// pushesPerBranch is how many heads are kept per checkout and branch.
@@ -407,7 +410,7 @@ func (r *Records) migrateRepo(dir, repo string) []error {
 // Stamp changes when a record is written.
 func (r *Records) Stamp() string {
 	stamp := ""
-	for _, name := range []string{passesRecord, pushesRecord, defaultsRecord} {
+	for _, name := range []string{passesRecord, pushesRecord, defaultsRecord, dismissRecord} {
 		if fi, err := os.Stat(filepath.Join(r.dir, name)); err == nil {
 			stamp += fmt.Sprintf("%d:%d;", fi.ModTime().UnixNano(), fi.Size())
 		} else {
@@ -486,6 +489,59 @@ func (r *Records) Defaults() map[string]RemoteDefault {
 		d[x.URL] = x.RemoteDefault
 	}
 	return d
+}
+
+// Dismissal is the owner's word that the card of a held push of Head to
+// Ref on the remote at URL, which had Over then, is gone for good. It lets
+// nothing go.
+type Dismissal struct {
+	URL  string    `json:"url"`
+	Ref  string    `json:"ref"`
+	Head string    `json:"head"`
+	Over string    `json:"over,omitempty"`
+	At   time.Time `json:"at"`
+	MAC  string    `json:"mac"`
+}
+
+func (r *Records) dismissed() ([]Dismissal, error) {
+	return readSigned(r, dismissRecord, func(d Dismissal) string { return d.MAC }, func(d Dismissal) Dismissal {
+		d.MAC = ""
+		d.MAC = r.mac(d)
+		return d
+	})
+}
+
+// Dismiss keeps d, signed.
+func (r *Records) Dismiss(d Dismissal) error {
+	if d.URL == "" || d.Ref == "" || d.Head == "" {
+		return errors.New("review: a dismissal needs its remote, ref and head")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.dismissed()
+	if err != nil {
+		all = nil
+	}
+	if r.isDismissed(all, d.URL, d.Ref, d.Head, d.Over) {
+		return nil
+	}
+	d.At = time.Now().UTC()
+	d.MAC = ""
+	d.MAC = r.mac(d)
+	all = append(all, d)
+	return r.write(dismissRecord, all[max(0, len(all)-dismissedKept):])
+}
+
+// Dismissed: the owner dismissed the card of head to ref at url, over over.
+func (r *Records) Dismissed(url, ref, head, over string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, _ := r.dismissed()
+	return r.isDismissed(all, url, ref, head, over)
+}
+
+func (r *Records) isDismissed(all []Dismissal, url, ref, head, over string) bool {
+	return slices.ContainsFunc(all, func(d Dismissal) bool { return d.URL == url && d.Ref == ref && d.Head == head && d.Over == over })
 }
 
 // MarkStarted keeps that the review watches repo from now.

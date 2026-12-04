@@ -140,6 +140,7 @@ see [Review before the push](review.md). These keys act in the review.
 | `⏎` | In a comment, adds it. A comment left empty takes the line's comment away. With no comment open, sends every comment to the agent's pane as one message. In the file list, opens the chosen file. |
 | `f` | In a large diff, goes from a file back to the file list. |
 | `y` | Says the head is ok to push. The agent's pane gets `review ok · push 3f9a2c1`. With comments not sent, asks `discard 2 comments and push? type yes` first. |
+| `d` | On a held push's card only: dismisses the card for good. The push still waits for a `y`. |
 | `Esc` | Closes a comment, then leaves the review. |
 
 ### Each terminal, its own console
