@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Summary is what the service tells consoles of one match's change: its
@@ -90,16 +92,17 @@ func OffBranch(branch, folder, on string) string {
 	return "the review is of " + branch + ", and " + folder + " is on " + cmp.Or(on, "no branch") + " · check out " + branch + " there to review it"
 }
 
-// Card names the card: its session, pane, branch and head.
+// Card names the card: its session, pane, branch and head, as one line
+// of plain text.
 func (s Summary) Card() string {
-	parts := []string{s.Session}
+	parts := []string{plain(s.Session)}
 	if s.Session == "" {
-		parts = []string{"no session · " + s.Folder}
+		parts = []string{"no session · " + plain(s.Folder)}
 	}
 	if s.Pane != "" {
-		parts = append(parts, "("+s.Pane+")")
+		parts = append(parts, "("+plain(s.Pane)+")")
 	}
-	for _, p := range []string{s.Branch, short(s.Head)} {
+	for _, p := range []string{plain(s.Branch), plain(short(s.Head))} {
 		if p != "" {
 			parts = append(parts, p)
 		}
@@ -107,19 +110,31 @@ func (s Summary) Card() string {
 	return strings.Join(parts, " ")
 }
 
-// Line is the card and what it says: its state, why it waits and its note.
+// Line is the card and what it says: its state, why it waits and its
+// note, as one line of plain text.
 func (s Summary) Line() string {
 	var says []string
 	for _, w := range s.Why {
-		says = append(says, w.Label)
+		says = append(says, plain(w.Label))
 	}
 	if s.Note != "" {
-		says = append(says, s.Note)
+		says = append(says, plain(s.Note))
 	}
 	if len(says) == 0 {
-		return s.Card() + " " + s.State
+		return s.Card() + " " + plain(s.State)
 	}
-	return s.Card() + " " + s.State + ": " + strings.Join(says, " · ")
+	return s.Card() + " " + plain(s.State) + ": " + strings.Join(says, " · ")
+}
+
+// plain is s without control or format characters or bytes that are no
+// UTF-8: no escape, new line or bidi mark of a branch name or a git error reaches a terminal or a log.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError { // RuneError: a byte that is no UTF-8, such as a raw C1
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // Stamp changes when the store's record or history changes: a reader
