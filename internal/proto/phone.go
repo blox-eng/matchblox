@@ -60,8 +60,9 @@ func PhoneProposals(doc state.Doc) []PhoneProposal {
 }
 
 // PhoneReview is a session's review card: its push waits ("waits"), a
-// remote has a head of it no one reviewed ("pushed-unreviewed"), or its
-// checkout cannot be read ("cannot-read"). Why are the gate's labels.
+// remote has a head of it no one reviewed ("pushed-unreviewed"), its
+// checkout cannot be read ("cannot-read"), or a branch it pushed is ready
+// for review and blocks nothing ("ready"). Why are the gate's labels.
 type PhoneReview struct {
 	ID      string   `json:"id"`
 	Number  int      `json:"number,omitempty"`

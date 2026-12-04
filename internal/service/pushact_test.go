@@ -14,6 +14,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/transport"
 )
 
@@ -120,5 +121,29 @@ func TestRemoteGitReadsNoPlantedRepo(t *testing.T) {
 	_, _ = review.AskRemote(t.Context(), s.remoteGit(), "", "origin", "ssh://git@example.invalid/remote.git")
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the planted repository's core.sshCommand ran as the service")
+	}
+}
+
+// Hostile: an agent's process asks the service about the head another
+// session pushed, without pushing it. The card stays with the session
+// that pushed it first.
+func TestALaterAskOfTheSameHeadMovesNoCard(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.s.mu.Lock()
+	w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m1", Pane: "%1", Cwd: t.TempDir()})
+	w.s.mu.Unlock()
+	onTestServer(w.s)
+	panes := map[int]string{100: "%0", 101: "%1"}
+	w.s.PeerPane = func(pid int) string { return panes[pid] }
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	for _, pid := range []int{100, 101} {
+		if why := pushOver(t, w.s, pid, w.askOf("feat", head)); why != "" {
+			t.Fatalf("pid %d: %q", pid, why)
+		}
+	}
+	w.s.scanReviews(t.Context())
+	if card, ok := review.CardOf(w.s.State().Reviews, "%0", "m0"); !ok || card.Head != head {
+		t.Fatalf("reviews %+v, want feat's card on %%0, which pushed it first", w.s.State().Reviews)
 	}
 }

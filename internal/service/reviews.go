@@ -384,7 +384,8 @@ func (o reviewOwners) pushedFrom(dir string, r review.Summary) int {
 }
 
 // of is the owner of the review of branch and head in c ("": any), in the
-// spec's order: the live session that pushed that head from c; else the
+// spec's order: the live session that pushed that head from c first (a
+// later ask about the head by another process moves nothing); else the
 // one that pushed that branch from c, the latest first; else a live
 // session started in c or below it, or whose newest push is from c, the
 // one that pushed from c last first. None: the review is no session's.
@@ -396,16 +397,14 @@ func (o reviewOwners) of(c *checkout, branch, head string) (sample.Session, bool
 // owner is of, and when the push from c that found it was made: zero for
 // an owner found by its folder.
 func (o reviewOwners) owner(c *checkout, branch, head string) (x sample.Session, pushed time.Time, ok bool) {
-	for _, match := range []func(review.PushRecord) bool{
-		func(p review.PushRecord) bool { return head != "" && p.Head == head },
-		func(p review.PushRecord) bool { return branch != "" && p.Branch == branch },
-	} {
-		for i := len(o.pushes) - 1; i >= 0; i-- {
-			if p := o.pushes[i]; p.Dir == c.dir && match(p) {
-				if x, ok := o.live[i]; ok {
-					return x, p.At, true
-				}
-			}
+	for i, p := range o.pushes {
+		if x, ok := o.live[i]; ok && p.Dir == c.dir && head != "" && p.Head == head {
+			return x, p.At, true
+		}
+	}
+	for i := len(o.pushes) - 1; i >= 0; i-- {
+		if x, ok := o.live[i]; ok && o.pushes[i].Dir == c.dir && branch != "" && o.pushes[i].Branch == branch {
+			return x, o.pushes[i].At, true
 		}
 	}
 	in := slices.Clone(c.started)

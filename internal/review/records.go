@@ -250,8 +250,9 @@ func (r *Records) pushes() ([]PushRecord, error) {
 	return readSigned(r, pushesRecord, func(p PushRecord) string { return p.MAC }, r.signPush)
 }
 
-// RecordPush keeps p as the last push of its head from its checkout and
-// branch, with the newest few other heads of that checkout and branch.
+// RecordPush keeps p as its owner's last push of its head from its
+// checkout and branch, beside other owners' records of that head, with
+// the newest few records of that checkout and branch.
 func (r *Records) RecordPush(p PushRecord) error {
 	if p.At.IsZero() {
 		p.At = time.Now().UTC()
@@ -263,7 +264,7 @@ func (r *Records) RecordPush(p PushRecord) error {
 		all = nil
 	}
 	same := func(o PushRecord) bool { return o.Dir == p.Dir && o.Branch == p.Branch }
-	all = append(slices.DeleteFunc(all, func(o PushRecord) bool { return same(o) && o.Head == p.Head }), r.signPush(p))
+	all = append(slices.DeleteFunc(all, func(o PushRecord) bool { return same(o) && o.Head == p.Head && o.Owner == p.Owner }), r.signPush(p))
 	for n, i := 0, len(all)-1; i >= 0; i-- {
 		if same(all[i]) {
 			if n++; n > pushesPerBranch {

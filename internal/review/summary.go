@@ -20,7 +20,7 @@ import (
 type Summary struct {
 	Session string   `json:"session"`
 	Pane    string   `json:"pane,omitempty"`   // the session's pane: two sessions may share a name
-	Folder  string   `json:"folder,omitempty"` // of a review no session owns: its checkout's base name
+	Folder  string   `json:"folder,omitempty"` // of a review no session owns: its checkout's full path
 	Dir     string   `json:"dir,omitempty"`    // the checkout the review reads: where the desk and the service read and act
 	Repo    string   `json:"repo"`
 	Branch  string   `json:"branch"`
