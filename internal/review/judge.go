@@ -14,7 +14,7 @@ import (
 
 // ErrUnseen means the clone lacks the remote's default branch, which the
 // judgment is measured from: fetch it.
-var ErrUnseen = errors.New("review: the remote's default branch is not in this clone")
+var ErrUnseen = errors.New("fetch first: this clone lacks the remote's default branch")
 
 // maxWalk is how far back Judge looks for an approved or passed ancestor.
 const maxWalk = 5000
@@ -84,7 +84,7 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		return Judgment{}, err
 	}
 	if in.RemoteSHA != "" && !has(in.RemoteSHA) {
-		return Judgment{}, fmt.Errorf("%s's %s is not in this clone: fetch it", in.Remote.Name, short(in.RemoteSHA))
+		return Judgment{}, fmt.Errorf("fetch first: this clone lacks %s's %s", in.Remote.Name, short(in.RemoteSHA))
 	}
 	// An ok counts only for the remote and ref it was given for.
 	k.Approvals = maps.Clone(k.Approvals)

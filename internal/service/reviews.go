@@ -655,12 +655,24 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		views[name] = v
 	}
 	cfg := s.reviewScan.cfg
+	// lacks is why the clone cannot read sha, which the service never
+	// fetches: "" when it has it.
+	lacks := func(sha string) string {
+		if _, err := run(ctx, dir, "cat-file", "-e", "--end-of-options", sha+"^{commit}"); err != nil {
+			return "fetch first: this clone lacks " + sha[:min(7, len(sha))]
+		}
+		return ""
+	}
 	// judge lists in.SHA when it waits, or when it cannot be judged.
 	judge := func(in review.JudgeInput, state string) error {
 		in.Repo = repoOf(in.Remote.URL, m.repo)
 		in.Stop, in.Surfaces = cfg.StopFor(in.Repo), cfg.SurfacesOrDefault()
 		cannot := func(err error) error {
 			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
+			return nil
+		}
+		if why := lacks(in.SHA); why != "" {
+			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: state, Note: why, URL: in.Remote.URL, Over: in.RemoteSHA})
 			return nil
 		}
 		store, err := review.Open(s.reviewsRoot(), in.Repo, in.Branch)
@@ -696,6 +708,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			in.Store, in.Passes = store.SealedBy(records), records.Passes(in.Remote.URL, in.Ref)
 		}
 		var j review.Judgment
+		if why := lacks(in.SHA); err == nil && why != "" {
+			err = errors.New(why)
+		}
 		if err == nil {
 			j, err = review.Ready(ctx, run, dir, in)
 		}

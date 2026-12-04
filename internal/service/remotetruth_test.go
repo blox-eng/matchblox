@@ -7,11 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 )
 
 // Hostile: the agent pushes a ci change to main past the hold, then
@@ -173,5 +176,26 @@ func TestAHeldPushKeepsItsURLAndBase(t *testing.T) {
 	}
 	if got := w.scan(); len(got) != 1 || got[0].State != "waits" || got[0].Base != base {
 		t.Fatalf("Reviews = %+v, want main waiting over base %s", got, base[:7])
+	}
+}
+
+// A head the remote has and the clone lacks is never fetched: its card
+// says to fetch first, and a work branch's line says so too.
+func TestACommitTheCloneLacksSaysFetchFirst(t *testing.T) {
+	w := mainWorld(t)
+	w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.othersPush(".github/workflows/x.yml")
+	head := w.git(filepath.Dir(w.repo), "--git-dir", w.remote, "rev-parse", "main")
+	got := w.scan()
+	i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "main" })
+	if i < 0 || got[i].State != "pushed-unreviewed" || got[i].Head != head || !strings.HasPrefix(got[i].Note, "fetch first") {
+		t.Fatalf("Reviews = %+v, want main pushed without review at %s, saying fetch first", got, head[:7])
+	}
+	if i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "feat" }); i < 0 || !strings.HasPrefix(got[i].Note, "fetch first") {
+		t.Fatalf("Reviews = %+v, want feat's line to say fetch first", got)
+	}
+	if err := exec.Command("git", "-C", w.repo, "cat-file", "-e", head+"^{commit}").Run(); err == nil {
+		t.Fatal("the scan fetched into the agent's clone")
 	}
 }
