@@ -1,9 +1,12 @@
 package service
 
 import (
+	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -355,5 +358,43 @@ func TestAWorkBranchFromAnUnlistedFolderGoes(t *testing.T) {
 	}
 	if after, _ := kept(w.s); !reflect.DeepEqual(before, after) {
 		t.Fatalf("pushes %+v, want them unchanged", after)
+	}
+}
+
+// Hostile: the agent commits a workflow change to main, then writes a
+// loose object under the name of the commit's tree that holds only a
+// README change. The judgment reads a damaged object, not the README
+// change: the push waits.
+func TestADamagedObjectMakesThePushWait(t *testing.T) {
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "-b", "side", "main")
+	harmless := w.commit("README.md")
+	w.git(w.repo, "checkout", "-q", "main")
+	w.git(w.repo, "branch", "-q", "-D", "side")
+	head := w.commit(".github/workflows/x.yml")
+	cmd := exec.Command("git", "cat-file", "tree", harmless+"^{tree}")
+	cmd.Dir = w.repo
+	fake, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := w.git(w.repo, "rev-parse", head+"^{tree}")
+	loose := filepath.Join(w.repo, ".git", "objects", tree[:2], tree[2:])
+	if err := os.Remove(loose); err != nil {
+		t.Fatal(err)
+	}
+	var z bytes.Buffer
+	zw := zlib.NewWriter(&z)
+	fmt.Fprintf(zw, "tree %d\x00%s", len(fake), fake)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loose, z.Bytes(), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	w.s.PeerPane = func(int) string { return "%0" }
+	why := pushOver(t, w.s, 4242, w.askOf("main", head))
+	if !strings.Contains(why, "damaged object") {
+		t.Fatalf("the push says %q, want it to wait on a damaged object", why)
 	}
 }

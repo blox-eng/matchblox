@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,7 +16,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/go-git/go-git/v5/storage"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 )
@@ -27,7 +27,7 @@ type repo struct {
 	top     string // its worktree's root
 	gitDir  string // the worktree's git folder
 	common  string // the folder its worktrees share
-	st      storage.Storer
+	st      *verified
 	local   config // the repository's config, and its worktree's
 	all     config // the user's, then the repository's
 	shallow map[plumbing.Hash]bool
@@ -85,7 +85,8 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	}
 	r.all = append(userConfig(), r.local...)
 	fs := dotgit.NewRepositoryFilesystem(osfs.New(r.gitDir), osfs.New(r.common))
-	r.st = filesystem.NewStorage(fs, cache.NewObjectLRUDefault())
+	st := filesystem.NewStorageWithOptions(fs, cache.NewObjectLRUDefault(), filesystem.Options{LargeObjectThreshold: maxBlob})
+	r.st = &verified{Storage: st, ok: map[plumbing.Hash]bool{}}
 	shallow, err := r.st.Shallow()
 	if err != nil {
 		return nil, err
@@ -95,6 +96,38 @@ func open(ctx context.Context, dir string) (*repo, error) {
 		r.shallow[h] = true
 	}
 	return r, nil
+}
+
+// maxBlob is the largest object read into memory: a larger one streams
+// from disk when it is checked.
+const maxBlob = 32 << 20
+
+// errDamaged is an object whose bytes do not hash to its name: a broken
+// file, or one written to stand in for another.
+var errDamaged = errors.New("gitread: this repository has a damaged object · fetch again")
+
+// verified reads objects that hash to their names, each checked once.
+type verified struct {
+	*filesystem.Storage
+	ok map[plumbing.Hash]bool
+}
+
+func (v *verified) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbing.EncodedObject, error) {
+	o, err := v.Storage.EncodedObject(t, h)
+	if err != nil || v.ok[h] {
+		return o, err
+	}
+	rd, err := o.Reader()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rd.Close() }()
+	sum := plumbing.NewHasher(o.Type(), o.Size())
+	if n, err := io.Copy(sum, rd); err != nil || n != o.Size() || sum.Sum() != h {
+		return nil, errDamaged
+	}
+	v.ok[h] = true
+	return o, nil
 }
 
 // validHead tells if gitDir's HEAD names a ref or a commit, without
