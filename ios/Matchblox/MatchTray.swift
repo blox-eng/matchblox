@@ -154,7 +154,7 @@ private struct GoingOut: View {
 
     var body: some View {
         GeometryReader { geo in
-            let g = MatchGeometry(size: geo.size, th: thickness, front: front, minimal: false)
+            let g = MatchGeometry(size: geo.size, th: thickness, front: front)
             // The mockup's puffs: three, at twice the island's full strength, on the dark floor.
             SmokeView(x: g.front, y: g.y - g.th * 0.4, th: g.th, puffs: 3, gain: 2 / 0.6)
                 .opacity(gone ? 0 : 1)

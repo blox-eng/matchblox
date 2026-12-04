@@ -12,7 +12,7 @@ enum IslandPreview {
         IslandModel(
             state: state,
             face: face(for: state, show: .auto, followed: state.host, now: now),
-            names: IslandNames(sessions: [3: "api"], accounts: [1: "Max", 2: "Plus"]),
+            names: IslandNames(sessions: [3: "api", 4: "docs", 5: "migrate", 6: "question"], accounts: [1: "Max", 2: "Plus"]),
             label: "ws-1",
             now: now)
     }
@@ -36,35 +36,46 @@ enum IslandPreview {
 
     static let fixture: IslandState = try! IslandJSON.decoder.decode(IslandState.self, from: Data(fixtureJSON.utf8))
 
-    static func sessions(_ state: String, pct: Int = 62, wait: Int = 0) -> IslandState {
+    /// A Sessions face: the stoker off, so Auto shows it.
+    static func sessions(_ dots: String, wait: Int = 0, burn: Int = 0, top: IslandState.Top?) -> IslandState {
         var s = fixture
         s.stoker = false
+        s.dots = dots
         s.wait = wait
         s.waitAt = wait > 0 ? s.waitAt : nil
-        s.burn = 2
-        s.top = .init(n: 3, state: state, pct: pct, out: s.top?.out)
+        s.burn = burn
+        s.top = top
         return s
     }
 
-    static var burns: IslandState { sessions("burns") }
-    static var waits: IslandState { sessions("waits", pct: 45, wait: 1) }
-    static var done: IslandState { sessions("done", pct: 100) }
-    static var out: IslandState { sessions("out", pct: 40) }
-    static var idle: IslandState { sessions("idle", pct: 30) }
-    static func needing(_ kinds: [String], of need: Int) -> IslandState {
-        var s = sessions("waits", pct: 45, wait: 1)
-        s.need = need
-        s.needs = kinds.enumerated().map { .init(n: 3 + $0.offset, kind: $0.element) }
+    /// Three wait, the first on build-box: its tag, its question and Answer.
+    static var threeWait: IslandState {
+        var s = sessions("wwwbbid", wait: 3, burn: 2, top: .init(n: 6, state: "waits", pct: 0, host: "build-box", asks: true))
+        s.need = 3
+        s.needs = [.init(n: 6, kind: "question", host: "build-box"), .init(n: 3, kind: "command"), .init(n: 4, kind: "question")]
         return s
     }
 
-    static var needsOne: IslandState { needing(["question"], of: 1) }
-    static var needsFour: IslandState { needing(["question", "command", "done"], of: 4) }
+    static var allWorking: IslandState { sessions("bbbb", burn: 4, top: .init(n: 3, state: "burns", pct: 62)) }
 
-    static var quiet: IslandState {
-        var s = sessions("quiet")
-        s.top = nil
-        s.burn = 0
+    static var quiet: IslandState { sessions("iid", top: .init(n: 3, state: "idle", pct: 0)) }
+
+    /// The week's limit stopped every agent: blue dots, a blue head on the grey wood of the 5 h
+    /// left, and when they come back.
+    static var limitHit: IslandState {
+        var s = sessions("oooi", top: .init(n: 3, state: "out", pct: 40, out: fixture.top?.out))
+        s.back = fixture.top?.out
+        for i in s.accounts.indices { s.accounts[i].idle = true }
+        s.accounts[0].windows[1].pct = 100
+        s.accounts[1].windows[0].pct = 40
+        return s
+    }
+
+    /// Fourteen sessions: ten dots and `+4` on the compact, all of them elsewhere.
+    static var fourteen: IslandState {
+        var s = sessions("wwdbbbbbiiiiio", wait: 2, burn: 5, top: .init(n: 3, state: "waits", pct: 0, asks: true))
+        s.need = 3
+        s.needs = [.init(n: 3, kind: "command"), .init(n: 4, kind: "question", host: "build-box"), .init(n: 5, kind: "done")]
         return s
     }
 
@@ -104,14 +115,11 @@ enum IslandPreview {
 #Preview("Lock screen", as: .content, using: IslandAttributes(host: "f10f7812")) {
     MatchbloxIslandActivity()
 } contentStates: {
-    IslandPreview.burns
-    IslandPreview.waits
-    IslandPreview.done
-    IslandPreview.out
-    IslandPreview.idle
+    IslandPreview.threeWait
+    IslandPreview.allWorking
     IslandPreview.quiet
-    IslandPreview.needsOne
-    IslandPreview.needsFour
+    IslandPreview.limitHit
+    IslandPreview.fourteen
     IslandPreview.usage
     IslandPreview.usageBurns
     IslandPreview.breakThrough
@@ -120,31 +128,32 @@ enum IslandPreview {
 #Preview("Compact", as: .dynamicIsland(.compact), using: IslandAttributes(host: "f10f7812")) {
     MatchbloxIslandActivity()
 } contentStates: {
-    IslandPreview.burns
-    IslandPreview.waits
-    IslandPreview.out
-    IslandPreview.idle
+    IslandPreview.threeWait
+    IslandPreview.allWorking
     IslandPreview.quiet
+    IslandPreview.limitHit
+    IslandPreview.fourteen
     IslandPreview.usage
-    IslandPreview.usageBurns
     IslandPreview.usageNothingOn
 }
 
 #Preview("Expanded", as: .dynamicIsland(.expanded), using: IslandAttributes(host: "f10f7812")) {
     MatchbloxIslandActivity()
 } contentStates: {
-    IslandPreview.burns
-    IslandPreview.waits
+    IslandPreview.threeWait
+    IslandPreview.allWorking
+    IslandPreview.quiet
+    IslandPreview.limitHit
+    IslandPreview.fourteen
     IslandPreview.usage
-    IslandPreview.breakThrough
 }
 
 #Preview("Minimal", as: .dynamicIsland(.minimal), using: IslandAttributes(host: "f10f7812")) {
     MatchbloxIslandActivity()
 } contentStates: {
-    IslandPreview.burns
-    IslandPreview.waits
+    IslandPreview.threeWait
+    IslandPreview.allWorking
     IslandPreview.quiet
+    IslandPreview.limitHit
     IslandPreview.usage
-    IslandPreview.usageBurns
 }

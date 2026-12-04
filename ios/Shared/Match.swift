@@ -1,18 +1,15 @@
 import MatchbloxKit
 import SwiftUI
 
-/// One horizontal match, after the 0006 mockup: the burnt head on the left, the charred
-/// wood up to the front, the ember there, and the unburnt wood after it. The flame is lit
-/// while a session lives: full while it works, low while it waits (smoke rises over it), is
-/// done or is idle. Out is cold. A Live Activity runs no timers, so this is the still frame of
-/// each state; the system cross-fades between two content states.
+/// One horizontal match of the app's tray, after the 0006 mockup: the burnt head on the left,
+/// the charred wood up to the front, the ember there, and the unburnt wood after it. The flame
+/// is full while it burns and low while it waits (smoke rises over it). Out is cold.
 struct MatchView: View {
     let match: IslandLook.Match
     let thickness: CGFloat
-    var minimal = false
     /// The strike: the flame 1.6x its size in a brighter glow. The island never sets it.
     var flare = false
-    /// The island clips its match to its frame; the tray lets the flame rise over its floor.
+    /// A match clipped to its frame; the tray lets the flame rise over its floor.
     var clips = true
 
     var body: some View {
@@ -25,21 +22,16 @@ struct MatchView: View {
 
     private var drawing: some View {
         GeometryReader { geo in
-            let size = geo.size
-            if match.state == .quiet {
-                ClosedBox(size: size)
-            } else {
-                let g = MatchGeometry(size: size, th: thickness, front: match.front, minimal: minimal)
-                ZStack(alignment: .topLeading) {
-                    wood(g)
-                    // Lit while a session lives: full for work, low for the rest; a wait smokes over it.
-                    if IslandLook.lit(match.state) {
-                        let full = match.state == .burns
-                        ember(g, glow: full ? 1 : 0.6)
-                        FlameView(x: g.front, y: g.y, size: g.th * (full ? 3.1 : 2.2) * (flare ? 1.6 : 1), glow: flare ? 0.5 : (full ? 0.28 : 0.18))
-                    }
-                    if match.state == .waits { SmokeView(x: g.front, y: g.y - g.th * 1.2, th: g.th, puffs: 4) }
+            let g = MatchGeometry(size: geo.size, th: thickness, front: match.front)
+            ZStack(alignment: .topLeading) {
+                wood(g)
+                // Full while it burns, low for the rest; a wait smokes over it.
+                if IslandLook.lit(match.state) {
+                    let full = match.state == .burns
+                    ember(g, glow: full ? 1 : 0.6)
+                    FlameView(x: g.front, y: g.y, size: g.th * (full ? 3.1 : 2.2) * (flare ? 1.6 : 1), glow: flare ? 0.5 : (full ? 0.28 : 0.18))
                 }
+                if match.state == .waits { SmokeView(x: g.front, y: g.y - g.th * 1.2, th: g.th, puffs: 4) }
             }
         }
     }
@@ -77,14 +69,14 @@ struct MatchView: View {
     }
 }
 
-/// A match not struck yet, as the closed box holds it: the full stick and the red head. The
-/// tray draws a layout that is not in use so; the geometry is the island's match.
+/// A match not struck yet: the full stick and the red head. The tray draws a layout that is
+/// not in use so.
 struct ReadyMatchView: View {
     let thickness: CGFloat
 
     var body: some View {
         GeometryReader { geo in
-            let g = MatchGeometry(size: geo.size, th: thickness, front: 0, minimal: false)
+            let g = MatchGeometry(size: geo.size, th: thickness, front: 0)
             ZStack(alignment: .topLeading) {
                 g.stick(from: g.wood0).fill(Tokens.markStick)
                 g.head.fill(Tokens.matchHead)
@@ -99,14 +91,10 @@ struct MatchGeometry {
     let x: CGFloat, y: CGFloat, len: CGFloat
     let headW: CGFloat, wood0: CGFloat, front: CGFloat
 
-    init(size: CGSize, th: CGFloat, front p: Double, minimal: Bool) {
+    init(size: CGSize, th: CGFloat, front p: Double) {
         self.size = size
         self.th = th
-        if minimal {
-            x = 3; y = size.height * 0.74; len = size.width - 6
-        } else {
-            x = th * 0.6; y = size.height * 0.7; len = size.width - th * 1.2
-        }
+        x = th * 0.6; y = size.height * 0.7; len = size.width - th * 1.2
         headW = th * 2.1
         wood0 = x + headW * 0.6
         front = wood0 + CGFloat(max(0.03, p)) * (len - headW * 0.6)
@@ -176,33 +164,6 @@ struct SmokeView: View {
                     .fill(RadialGradient(colors: [Tokens.muted.opacity(a), Tokens.muted.opacity(0)], center: .center, startRadius: 0, endRadius: r))
                     .frame(width: r * 2, height: r * 2)
                     .offset(x: x + s.dx * th - r, y: y - s.dy * th - r)
-            }
-        }
-    }
-}
-
-/// The closed box with the heads ready: nothing burns, nothing waits.
-struct ClosedBox: View {
-    let size: CGSize
-
-    var body: some View {
-        let bw = min(150, size.width * 0.5), bh = size.height * 0.46
-        let x = (size.width - bw) / 2, y = size.height * 0.38, d = bh * 0.35
-        ZStack(alignment: .topLeading) {
-            Path { p in
-                p.move(to: CGPoint(x: x, y: y)); p.addLine(to: CGPoint(x: x + d, y: y - d * 0.6))
-                p.addLine(to: CGPoint(x: x + bw + d, y: y - d * 0.6)); p.addLine(to: CGPoint(x: x + bw, y: y)); p.closeSubpath()
-            }.fill(Tokens.markTop)
-            Path { p in
-                p.move(to: CGPoint(x: x + bw, y: y)); p.addLine(to: CGPoint(x: x + bw + d, y: y - d * 0.6))
-                p.addLine(to: CGPoint(x: x + bw + d, y: y + bh - d * 0.6)); p.addLine(to: CGPoint(x: x + bw, y: y + bh)); p.closeSubpath()
-            }.fill(Tokens.markRight)
-            Path(CGRect(x: x, y: y, width: bw, height: bh)).fill(Tokens.markLeft)
-            Path(CGRect(x: x, y: y + bh * 0.62, width: bw, height: bh * 0.22)).fill(Tokens.markStriker)
-            ForEach(0..<5, id: \.self) { i in
-                let rx = bh * 0.2, ry = bh * 0.14
-                let cx = x + d * 0.5 + bw * 0.1 + CGFloat(i) * bw * 0.84 / 5
-                Path(ellipseIn: CGRect(x: cx - rx, y: y - d * 0.3 - ry, width: rx * 2, height: ry * 2)).fill(Tokens.matchHead)
             }
         }
     }
