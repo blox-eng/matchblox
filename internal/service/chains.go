@@ -252,7 +252,7 @@ func (s *Service) takeOutLocked(st *chains.Store, out string, a proto.Act) (prot
 
 // noRenameChain refuses a rename from an agent's pane: the chain's name
 // is the owner's.
-const noRenameChain = "only the person names a chain: run matchblox chain rename in a shell or at the console, not in an agent's pane"
+const noRenameChain = "only the person names a chain: run matchblox chain rename in a shell, not in an agent's pane"
 
 // renameLocked gives the chain old the name new, from names "old=new". The
 // person does it, at the console or in a shell; each member hears the new

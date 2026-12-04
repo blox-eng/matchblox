@@ -154,9 +154,8 @@ when the match that started it leaves. A clash among the chains of a host
 adds `-2`, `-3`. A chain of one ends. The stoker joins no chain.
 
 Only the person renames a chain: `matchblox chain rename hearth home`, in a
-shell or at the console. An agent's pane is refused. A name another chain
-has is refused, and so is a name that is not letters, digits, dashes and
-underscores.
+shell. An agent's pane is refused. A name another chain has is refused,
+and so is a name that is not letters, digits, dashes and underscores.
 Each match of the chain hears `[matchblox] the owner renamed your chain
 hearth to home. To leave it, run: matchblox unchain home`. The console, the
 phone and the stoker show the new name.

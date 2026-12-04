@@ -10,9 +10,8 @@ All notable changes to matchblox are in this file. The format follows
 
 - **You name your chains.** A chain took the name of the match that
   started it, so a chain kept the name of one match forever.
-  `matchblox chain rename hearth web`, run in a shell or at the console,
-  names it `web`. Each match of the chain hears the new name and
-  how to leave it. An agent's pane cannot rename a chain.
+  `matchblox chain rename hearth web`, run in a shell, names it `web`.
+  Each match of the chain hears the new name and how to leave it. An agent's pane cannot rename a chain.
 
 ### Fixed
 
