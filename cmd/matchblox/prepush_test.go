@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -620,7 +621,7 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 	head := strings.Repeat("a", 40)
 	refs := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
-	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", review.Push{}, "upstream", "/nowhere/remote.git")
+	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", review.Push{}, "upstream", "/nowhere/remote.git", io.Discard)
 	if want := "push waits: the review cannot see what upstream has: fetch it"; why != want {
 		t.Fatalf("got %q, want %q", why, want)
 	}
@@ -1042,5 +1043,32 @@ func TestHoldRecordsTheProcessLineAndTheCheckout(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(w.reviews, "pushes%.json"))
 	if err != nil || strings.Contains(string(raw), "%7") || strings.Contains(string(raw), "tmux-test") {
 		t.Fatalf("the record keeps what the environment said (%v):\n%s", err, raw)
+	}
+}
+
+// A sandbox that keeps the hook from writing its note does not stop the
+// push for that: the hook says so in one line, with the fix. A push from
+// no working tree (a bare clone) notes nothing.
+func TestHoldSaysWhenItCannotNoteThePush(t *testing.T) {
+	w := newHookWorld(t)
+	head := w.commit(w.repo, "notes.md")
+	if err := os.MkdirAll(filepath.Join(w.reviews, ".pushes.lock"), 0o700); err != nil { // no lock file can be made there
+		t.Fatal(err)
+	}
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	if err != nil || w.remoteHas("feat") != head {
+		t.Fatalf("the push waits: %v\n%s", err, out)
+	}
+	if n := strings.Count(out, "matchblox: this push is not noted"); n != 1 || !strings.Contains(out, "let the agent write "+w.reviews) {
+		t.Fatalf("the hook said:\n%s", out)
+	}
+	if err := os.Remove(filepath.Join(w.reviews, ".pushes.lock")); err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(t.TempDir(), "bare.git")
+	w.git(w.env, w.repo, "clone", "-q", "--bare", w.repo, bare)
+	_, _ = w.try(w.match(), bare, "push", w.remote, "feat:bare-feat")
+	if ps, err := review.Pushes(w.reviews); err != nil || len(ps) != 0 {
+		t.Fatalf("pushes %+v, %v from a bare clone, want none", ps, err)
 	}
 }

@@ -52,7 +52,7 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 	if len(args) >= 2 {
 		remoteName, remoteURL = args[0], args[1]
 	}
-	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), review.Pusher(), remoteName, remoteURL); why != "" {
+	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), review.Pusher(), remoteName, remoteURL, stderr); why != "" {
 		_, _ = fmt.Fprintln(stderr, why)
 		return 1
 	}
@@ -133,8 +133,9 @@ func withoutOwnHooksParam(env []string) []string {
 // "" when it goes. refs is git's pre-push stdin: one line per ref, local
 // ref and sha, remote ref and sha. What the remote has comes from the
 // remote itself, never from refs the agent can move in this clone. cfgPath
-// is the service's config file, "" for the default.
-func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfgPath string, pusher review.Push, name, url string) string {
+// is the service's config file, "" for the default. A push that cannot be
+// noted says so on stderr, and is decided as any other.
+func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfgPath string, pusher review.Push, name, url string, stderr io.Writer) string {
 	if !filepath.IsAbs(reviews) {
 		return "push waits: MATCHBLOX_REVIEWS names no reviews folder"
 	}
@@ -178,10 +179,12 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfg
 			branch = tagStore(ctx, run, dir, remote.DefaultBranch)
 		}
 		p, why := h.ref(ctx, branch, local, remoteRef, remoteSHA)
-		if isBranch { // the pusher owns the review of this checkout and branch, whatever the verdict; a record not kept leaves it no one's
+		if isBranch && filepath.IsAbs(dir) { // the pusher owns the review of this checkout and branch, whatever the verdict
 			p := pusher
 			p.Dir, p.Branch, p.Head, p.At = dir, branch, local, time.Now().UTC()
-			_ = review.RecordPush(reviews, p)
+			if err := review.RecordPush(reviews, p); err != nil {
+				_, _ = fmt.Fprintf(stderr, "matchblox: this push is not noted (%v): its review goes to a session started in %s · let the agent write %s to keep it with this session\n", err, dir, reviews)
+			}
 		}
 		if why != "" {
 			return why

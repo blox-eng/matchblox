@@ -176,6 +176,10 @@ started in that checkout or a folder below it: the one whose pane pushed
 there last, else the first. It shows on that session's row and on the
 phone, and `D` opens it.
 
+A hook that cannot write its note says so in one line,
+`matchblox: this push is not noted (…)`, and names the folder to let the
+agent write. The push is decided as any other.
+
 Only when no live session is in that checkout does matchblox show the
 review under a `no session · <folder>` row in `NEEDS YOU`, with the line
 `start a session in <folder> to review it`. That row sends no phone card
