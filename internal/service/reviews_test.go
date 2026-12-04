@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,13 +70,28 @@ const (
 	testServer = "100"
 )
 
+// testPanePID is the pid of the shell of the tests' pane id.
+func testPanePID(pane string) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(pane))
+	return 1000 + int(h.Sum32()%50000)
+}
+
+// pushBy is a push whose hook ran under pane's shell: no pane for "".
+func pushBy(pane string) review.Push {
+	if pane == "" {
+		return review.Push{Procs: []int{70001, 70000}}
+	}
+	return review.Push{Procs: []int{70001, 70000, testPanePID(pane), 2}}
+}
+
 // onTestServer puts each session's pane on the tests' tmux server.
 func onTestServer(s *Service) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cur.Panes = nil
 	for _, x := range s.cur.Sessions {
-		s.cur.Panes = append(s.cur.Panes, sample.Pane{ID: x.Pane, Socket: testSocket, Server: testServer})
+		s.cur.Panes = append(s.cur.Panes, sample.Pane{ID: x.Pane, PID: testPanePID(x.Pane), Socket: testSocket, Server: testServer})
 	}
 }
 
@@ -191,7 +207,7 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 		dir := fmt.Sprintf("/work/m%d", i)
 		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
 		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
-		if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: fmt.Sprintf("%%%d", i), Socket: testSocket, Server: testServer, Dir: dir, Branch: "feature"}); err != nil {
+		if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy(fmt.Sprintf("%%%d", i)), dir, "feature")); err != nil {
 			tb.Fatal(err)
 		}
 	}
@@ -652,7 +668,7 @@ func (w *scanWorld) singleBranch() {
 	w.s.mu.Lock()
 	w.s.cur.Sessions[0].Cwd = clone
 	w.s.mu.Unlock()
-	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Socket: testSocket, Server: testServer, Dir: clone, Branch: "feat"}); err != nil {
+	if err := review.RecordPush(w.s.reviewsRoot(), withDir(pushBy("%0"), clone, "feat")); err != nil {
 		w.t.Fatal(err) // the match works in the clone now
 	}
 }
@@ -879,10 +895,16 @@ func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 	}
 }
 
+// withDir is p from dir, of branch, now.
+func withDir(p review.Push, dir, branch string) review.Push {
+	p.Dir, p.Branch, p.At = dir, branch, time.Now()
+	return p
+}
+
 // pushFrom records that pane pushed branch feature from dir.
 func pushFrom(t *testing.T, s *Service, pane, dir string) {
 	t.Helper()
-	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: pane, Socket: testSocket, Server: testServer, Dir: dir, Branch: "feature", At: time.Now()}); err != nil {
+	if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy(pane), dir, "feature")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -993,7 +1015,7 @@ func TestTheReviewOpensWhereThePushWas(t *testing.T) {
 	w, _ := reviewActWorld(t)
 	wt := filepath.Join(filepath.Dir(w.repo), "wt")
 	w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
-	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Socket: testSocket, Server: testServer, Dir: wt, Branch: "wt-work"}); err != nil {
+	if err := review.RecordPush(w.s.reviewsRoot(), withDir(pushBy("%0"), wt, "wt-work")); err != nil {
 		t.Fatal(err)
 	}
 	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
@@ -1003,21 +1025,49 @@ func TestTheReviewOpensWhereThePushWas(t *testing.T) {
 	}
 }
 
-// tmux restarted: a new server gives its first panes the ids an old one
-// gave. A push from the old server's %1 is no one's now.
-func TestAReviewDoesNotFollowAReusedPane(t *testing.T) {
+// The machine restarted: a new tmux server's pane shell has the pid a
+// process of an old push had. A push from before the server started is
+// no pane's of it.
+func TestAReviewDoesNotFollowAReusedPid(t *testing.T) {
 	s, _ := worktrees(t)
-	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: "%1", Socket: testSocket, Server: "99", Dir: "/work/a", Branch: "feature"}); err != nil {
+	s.mu.Lock()
+	for i := range s.cur.Panes {
+		s.cur.Panes[i].ServerStart = fmt.Sprint(time.Now().Unix())
+	}
+	s.mu.Unlock()
+	p := withDir(pushBy("%1"), "/work/a", "feature")
+	p.At = time.Now().Add(-time.Hour)
+	if err := review.RecordPush(s.reviewsRoot(), p); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
 	for _, r := range s.State().Reviews {
-		if r.Session != "" || r.Pane != "" {
-			t.Fatalf("review %+v follows a pane of a server that is gone", r)
+		if r.Pane == "%1" && r.Head == "3f9a2c1" {
+			t.Fatalf("review %+v follows a pid of a server that started after the push", r)
 		}
 	}
-	if cards := proto.PhoneReviews(s.State().Doc); len(cards) != 0 {
-		t.Fatalf("phone cards %+v, want none", cards)
+}
+
+// Hostile: the agent in %2 says it is in %1 ($TMUX_PANE=%1), or the
+// hook ran in a sandbox whose pids are its own. The push is the pane's
+// whose shell is in the hook's process line, in the service's pid
+// namespace: %2's, or none.
+func TestAPushIsThePanesItsHookRanUnder(t *testing.T) {
+	s, _ := worktrees(t)
+	p := withDir(pushBy("%2"), "/work/a", "feature")
+	t.Setenv("TMUX_PANE", "%1")
+	if err := review.RecordPush(s.reviewsRoot(), p); err != nil {
+		t.Fatal(err)
+	}
+	sandboxed := withDir(pushBy("%1"), "/work/b", "feature")
+	sandboxed.NS = "pid:[1]"
+	if err := review.RecordPush(s.reviewsRoot(), sandboxed); err != nil {
+		t.Fatal(err)
+	}
+	s.reviewNS = "pid:[2]"
+	s.scanReviews(t.Context())
+	if got := headsBy(s.State().Reviews); got["ui-fix%2"] != "3f9a2c1" || got["api-fix%1"] == "4e5f6a7" {
+		t.Fatalf("reviews by owner %v, want /work/a's on ui-fix in %%2, and /work/b's not on %%1", got)
 	}
 }
 
@@ -1033,11 +1083,11 @@ func TestAStokerPushOwnsItsStokerPane(t *testing.T) {
 		{Name: "owner-shell", Pane: "%3", PID: 4, Cwd: "/work/main"},
 	}
 	s.cur.Panes = []sample.Pane{
-		{ID: "%3@stoker", Socket: stokerSocket, Server: "300"},
-		{ID: "%3", Socket: testSocket, Server: testServer},
+		{ID: "%3@stoker", PID: testPanePID("%3@stoker"), Socket: stokerSocket, Server: "300"},
+		{ID: "%3", PID: testPanePID("%3"), Socket: testSocket, Server: testServer},
 	}
 	s.mu.Unlock()
-	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: "%3", Socket: stokerSocket, Server: "300", Dir: "/work/a", Branch: "feature"}); err != nil {
+	if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy("%3@stoker"), "/work/a", "feature")); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())

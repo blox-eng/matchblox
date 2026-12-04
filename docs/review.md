@@ -153,12 +153,13 @@ a fix, or `y` to approve the head. The card then leaves.
 
 A review belongs to the session that pushed it, in the checkout it pushed
 from. Each push the hold judges, whether it waits or goes, notes the
-agent's tmux pane, its checkout (a git worktree counts as its own), the
-branch and the head. The card for that checkout and branch goes to the
-session in the pane that pushed last, and `D` opens that checkout. A
-pane owns only the review of the checkout it pushed from last, and only
-while the tmux server it pushed on still runs: a restarted tmux gives
-new panes the old ids.
+hook's own process line (its process, its parent, and so on up), its
+checkout (a git worktree counts as its own), the branch and the head.
+matchblox gives the card for that checkout and branch to the session
+whose tmux pane runs that process line, and `D` opens that checkout. It
+never takes the pane from the agent's environment, which the agent can
+set. A pane owns only the review of the checkout it pushed from last, and
+never a push from before its tmux server started.
 
 Two agents started in one folder that each push from a worktree of their
 own each get only their own card.

@@ -1003,8 +1003,8 @@ func TestHoldReadsTheServiceConfig(t *testing.T) {
 	}
 }
 
-// withPane is env in pane of a tmux server at /tmp/tmux-test/default,
-// pid 4242, or in no tmux when pane is "".
+// withPane is env that says it is in pane of a tmux server at
+// /tmp/tmux-test/default, pid 4242, or in no tmux when pane is "".
 func withPane(env []string, pane string) []string {
 	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		return strings.HasPrefix(kv, "TMUX_PANE=") || strings.HasPrefix(kv, "TMUX=")
@@ -1015,9 +1015,10 @@ func withPane(env []string, pane string) []string {
 	return env
 }
 
-// The hold records each push it judges, waiting or not: the pane it runs
-// in and the checkout it pushes from. A plain shell records no pane.
-func TestHoldRecordsThePaneAndTheCheckout(t *testing.T) {
+// The hold records each push it judges, waiting or not: its own process
+// line and the checkout it pushes from. What the environment says of a
+// pane is not recorded: an agent can set it.
+func TestHoldRecordsTheProcessLineAndTheCheckout(t *testing.T) {
 	w := newHookWorld(t)
 	head := w.commit(w.repo, ".github/workflows/x.yml")
 	if out, err := w.try(withPane(w.match(), "%7"), filepath.Join(w.repo, ".github"), "push", "origin", "feat"); err == nil {
@@ -1031,11 +1032,15 @@ func TestHoldRecordsThePaneAndTheCheckout(t *testing.T) {
 	if err != nil || len(ps) != 1 {
 		t.Fatalf("pushes %+v, %v: want one", ps, err)
 	}
-	if p := ps[0]; p.Pane != "%7" || p.Socket != "/tmp/tmux-test/default" || p.Server != "4242" || p.Dir != top || p.Branch != "feat" || p.Head != head || p.At.IsZero() {
-		t.Fatalf("push %+v, want %%7 from %s on feat at %s", p, top, head[:7])
+	p := ps[0]
+	if p.Dir != top || p.Branch != "feat" || p.Head != head || p.At.IsZero() {
+		t.Fatalf("push %+v, want one from %s on feat at %s", p, top, head[:7])
 	}
-	_, _ = w.try(withPane(w.match(), ""), w.repo, "push", "origin", "feat")
-	if ps, _ := review.Pushes(w.reviews); len(ps) != 1 || ps[0].Pane != "" || ps[0].Socket != "" {
-		t.Fatalf("pushes %+v from a plain shell, want one with no pane", ps)
+	if !slices.Contains(p.Procs, os.Getpid()) {
+		t.Fatalf("push %+v: its process line has not this test (%d), which ran git", p, os.Getpid())
+	}
+	raw, err := os.ReadFile(filepath.Join(w.reviews, "pushes%.json"))
+	if err != nil || strings.Contains(string(raw), "%7") || strings.Contains(string(raw), "tmux-test") {
+		t.Fatalf("the record keeps what the environment said (%v):\n%s", err, raw)
 	}
 }

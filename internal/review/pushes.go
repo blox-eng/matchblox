@@ -8,37 +8,27 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/filelock"
 )
 
 // Push is one push the pre-push hold judged, whether it waited or went:
-// the pane it ran in ("" outside tmux) and that pane's tmux server, the
-// checkout it pushed from, and the branch and head it sent. The review of
-// that checkout and branch belongs to the pane that pushed last.
+// the hook's own process line, the checkout it pushed from, and the branch
+// and head it sent. The service gives the review to the sampled pane whose
+// process is in that line: never to what the agent's environment says.
 type Push struct {
-	Pane   string    `json:"pane,omitempty"`   // $TMUX_PANE: the id its own server knows it by
-	Socket string    `json:"socket,omitempty"` // the pane's tmux server: its socket
-	Server string    `json:"server,omitempty"` // and its pid. A new server reuses pane ids.
+	Procs  []int     `json:"procs,omitempty"` // the hook's pid, its parent's, and so on up to init
+	NS     string    `json:"ns,omitempty"`    // the pid namespace Procs are in: "" where none is known
 	Dir    string    `json:"dir"`
 	Branch string    `json:"branch"`
 	Head   string    `json:"head,omitempty"`
 	At     time.Time `json:"at"`
 }
 
-// PusherOf is the pane a push runs in, as its environment says: no pane
-// outside tmux.
-func PusherOf(getenv func(string) string) Push {
-	pane := getenv("TMUX_PANE")
-	if pane == "" {
-		return Push{}
-	}
-	socket, rest, _ := strings.Cut(getenv("TMUX"), ",") // "<socket>,<server pid>,<session>"
-	server, _, _ := strings.Cut(rest, ",")
-	return Push{Pane: pane, Socket: socket, Server: server}
-}
+// Pusher is this process as a push's pusher: its process line, in its pid
+// namespace.
+func Pusher() Push { return Push{Procs: Ancestry(), NS: PidNamespace()} }
 
 // pushesFile holds this host's pushes, at the reviews root: "%" is escaped
 // in every repository's folder name, so none is called this.

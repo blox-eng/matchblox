@@ -52,7 +52,7 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 	if len(args) >= 2 {
 		remoteName, remoteURL = args[0], args[1]
 	}
-	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), review.PusherOf(getenv), remoteName, remoteURL); why != "" {
+	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), review.Pusher(), remoteName, remoteURL); why != "" {
 		_, _ = fmt.Fprintln(stderr, why)
 		return 1
 	}

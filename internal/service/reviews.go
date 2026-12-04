@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -202,18 +204,18 @@ func (s *Service) scanReviews(ctx context.Context) {
 // that pushed last from its checkout and branch. A session's start folder
 // is no one's: the folder an agent started in need not be where it works.
 // A pane owns a review only through its newest push, so the review it
-// opens is the one it owns, and only while the tmux server it pushed on
-// still runs: a new server gives its panes the ids an old one gave.
+// opens is the one it owns.
 type reviewOwners struct {
 	pushes []review.Push             // oldest first
 	live   map[string]sample.Session // by pane id, as the sample names it
-	panes  map[string]sample.Pane    // by pane id: the tmux server it is on
+	panes  map[string]sample.Pane    // by pane id: its shell's pid and its tmux server
+	ns     string                    // the service's pid namespace
 }
 
 // reviewOwners are the pushes kept and the live sessions they may name.
 func (s *Service) reviewOwners() (reviewOwners, error) {
 	pushes, err := review.Pushes(s.reviewsRoot())
-	o := reviewOwners{pushes: pushes, live: map[string]sample.Session{}, panes: map[string]sample.Pane{}}
+	o := reviewOwners{pushes: pushes, live: map[string]sample.Session{}, panes: map[string]sample.Pane{}, ns: cmp.Or(s.reviewNS, review.PidNamespace())}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, x := range s.cur.Sessions {
@@ -227,20 +229,28 @@ func (s *Service) reviewOwners() (reviewOwners, error) {
 	return o, err
 }
 
-// pusher is the live session in the pane p was pushed from, on the same
-// tmux server: the stoker's server names its panes "%3@stoker", while
-// $TMUX_PANE there says "%3".
+// pusher is the live session whose pane's shell is nearest the hook in
+// p's process line, on any tmux server the sampler reads. A line from
+// another pid namespace names none of them, nor does a pane whose server
+// started after the push: its shell only took a pid of the old line.
 func (o reviewOwners) pusher(p review.Push) (sample.Session, bool) {
-	if p.Pane == "" || p.Socket == "" {
+	if p.NS != "" && o.ns != "" && p.NS != o.ns {
 		return sample.Session{}, false
 	}
-	for id, x := range o.live {
-		_, bare := sample.SplitPane(id)
-		if pane := o.panes[id]; bare == p.Pane && pane.Socket == p.Socket && pane.Server == p.Server {
-			return x, true
+	for _, pid := range p.Procs {
+		for id, x := range o.live {
+			if pane := o.panes[id]; pid > 1 && pane.PID == pid && !serverAfter(pane, p.At) {
+				return x, true
+			}
 		}
 	}
 	return sample.Session{}, false
+}
+
+// serverAfter: pane's tmux server started after at.
+func serverAfter(pane sample.Pane, at time.Time) bool {
+	start, err := strconv.ParseInt(pane.ServerStart, 10, 64)
+	return err == nil && at.Before(time.Unix(start, 0))
 }
 
 // newest is the last push of x's pane.

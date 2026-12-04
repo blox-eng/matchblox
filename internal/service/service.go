@@ -141,6 +141,7 @@ type Service struct {
 	learnLog   io.Writer             // where a failed learn is logged. Nil: stderr
 	reviewLog  io.Writer             // where a review card that appears or clears is logged. Nil: stderr
 	reviewGone func(dir string) bool // whether no checkout is at dir. Nil: the folder is not on disk
+	reviewNS   string                // the pid namespace pushes are read in. "": this process's
 	learner    learner               // when each repository last asked the model
 	learning   sync.WaitGroup        // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its

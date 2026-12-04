@@ -27,7 +27,7 @@ All notable changes to matchblox are in this file. The format follows
   and a push with nothing to read and no rewrite does not wait.
 - **Reviews go to the session that pushed.** Two agents started in one
   folder and each pushing from its own worktree both showed the start
-  folder's change. Now each push notes its pane and checkout, and each
+  folder's change. Now each push notes the process that ran it and its checkout, and each
   session gets only the card of what it pushed. A folder no push came from
   shows its review once, under a `no session` row, and never on the phone.
   After you upgrade, a review that already waits shows as `no session`
