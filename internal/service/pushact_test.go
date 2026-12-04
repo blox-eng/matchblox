@@ -318,3 +318,42 @@ func TestCallerInTheCheckout(t *testing.T) {
 		t.Error("a caller the kernel did not name speaks for the checkout")
 	}
 }
+
+// A checkout no session lists (a clone in another folder, a repository
+// nested in the match's, one beside a start folder that is no repository):
+// its work branch goes, unjudged and unrecorded; its default branch waits.
+func TestAWorkBranchFromAnUnlistedFolderGoes(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.s.PeerPane = func(int) string { return "" }
+	start := t.TempDir() // no repository
+	clone := filepath.Join(t.TempDir(), "clone")
+	w.git(filepath.Dir(clone), "clone", "-q", w.remote, clone)
+	nested := filepath.Join(w.repo, "vendor", "lib")
+	w.git(w.repo, "init", "-q", nested)
+	beside := filepath.Join(start, "tool")
+	w.git(start, "clone", "-q", w.remote, beside)
+	w.s.mu.Lock()
+	w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m1", Pane: "%1", Cwd: start})
+	w.s.mu.Unlock()
+	head := w.git(clone, "rev-parse", "HEAD")
+	before, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{clone, nested, beside} {
+		w.s.procCwd = func(int) (string, bool) { return dir, true }
+		line := func(b string) proto.PushAsk {
+			return proto.PushAsk{Dir: dir, Remote: "origin", URL: w.remote,
+				Refs: "refs/heads/" + b + " " + head + " refs/heads/" + b + " " + strings.Repeat("0", 40) + "\n"}
+		}
+		if why := pushOver(t, w.s, 4242, line("feat")); why != "" {
+			t.Errorf("a work branch from %s waits: %s", dir, why)
+		}
+		if why := pushOver(t, w.s, 4242, line("main")); !strings.Contains(why, "no match") {
+			t.Errorf("the default branch from %s: %q, want it to wait", dir, why)
+		}
+	}
+	if after, _ := kept(w.s); !reflect.DeepEqual(before, after) {
+		t.Fatalf("pushes %+v, want them unchanged", after)
+	}
+}

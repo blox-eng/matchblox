@@ -80,7 +80,8 @@ func TestTheServicesGitRunsNoSignatureProgram(t *testing.T) {
 }
 
 // Hostile: a process asks the service about a push from a folder no match
-// works in. The service reads nothing there and refuses.
+// works in. The service reads nothing there and records nothing; the
+// default branch waits.
 func TestAPushFromAFolderOfNoMatchIsRefused(t *testing.T) {
 	w := newScanWorld(t, "main")
 	w.s.PeerPane = func(int) string { return "" }
@@ -88,7 +89,7 @@ func TestAPushFromAFolderOfNoMatchIsRefused(t *testing.T) {
 	w.git(filepath.Dir(planted), "clone", "-q", w.remote, planted)
 	head := w.git(planted, "rev-parse", "HEAD")
 	ask := proto.PushAsk{Dir: planted, Remote: "origin", URL: w.remote,
-		Refs: "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"}
+		Refs: "refs/heads/main " + head + " refs/heads/main " + strings.Repeat("0", 40) + "\n"}
 	inRepo := w.s.procCwd
 	w.s.procCwd = func(int) (string, bool) { return planted, true }
 	if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "no match") {

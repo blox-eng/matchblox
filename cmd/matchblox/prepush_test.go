@@ -1063,7 +1063,8 @@ func TestHoldReadsTheServiceConfig(t *testing.T) {
 
 // The service records each branch of a push it judges, from the top of
 // the checkout, also when git ran in a subfolder. A push from a bare
-// clone no match works in is refused and records nothing.
+// clone no match works in records nothing: to main it waits, a work
+// branch goes.
 func TestTheServiceRecordsTheCheckoutOfAPush(t *testing.T) {
 	w := newHookWorld(t)
 	w.svc.PeerPane = func(int) string { return "" }
@@ -1083,8 +1084,11 @@ func TestTheServiceRecordsTheCheckoutOfAPush(t *testing.T) {
 	}
 	bare := filepath.Join(t.TempDir(), "bare.git")
 	w.git(w.env, w.repo, "clone", "-q", "--bare", w.repo, bare)
-	if out, err := w.try(w.match(), bare, "push", w.remote, "feat:bare-feat"); err == nil || !strings.Contains(out, "no match") {
-		t.Fatalf("a push from a bare clone of no match: %v\n%s, want a refusal", err, out)
+	if out, err := w.try(w.match(), bare, "push", w.remote, "feat:main"); err == nil || !strings.Contains(out, "no match") {
+		t.Fatalf("a push to main from a bare clone of no match: %v\n%s, want a refusal", err, out)
+	}
+	if out, err := w.try(w.match(), bare, "push", w.remote, "feat:bare-feat"); err != nil {
+		t.Fatalf("a work branch from a bare clone of no match waits: %v\n%s", err, out)
 	}
 	if ps, err := w.records().Pushes(); err != nil || len(ps) != 2 {
 		t.Fatalf("pushes %+v, %v after a bare clone's push, want the one", ps, err)

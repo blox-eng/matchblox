@@ -44,6 +44,7 @@ const remoteAskTimeout = 10 * time.Second
 // hook's process pid: why it waits, "" when it goes. Only a line to the
 // remote's default branch is judged; every other line goes, also when the
 // service cannot ask the remote, read its config or open its records.
+// A push from a folder no match works in is not judged: plainPush.
 // See guarded for which lines are the default branch's. Each branch
 // of a push from a checkout is recorded with its owner and whether it
 // waits, and the pass of each line that goes is kept: in the service's
@@ -67,7 +68,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	defer s.pushAsks.give(owner)
 	run := s.reviewGit()
 	if !s.matchCheckout(ctx, run, ask.Dir) {
-		return proto.PushReply{Why: "push waits: matchblox finds no match working in " + ask.Dir}
+		return s.plainPush(ask, "push waits: matchblox finds no match working in "+ask.Dir)
 	}
 	// the repository pushed to, not the one origin names
 	repo := repoOf(ask.URL, review.RepoKey(ctx, run, ask.Dir))
