@@ -18,9 +18,8 @@ console stays one tap away.
   commits, files and why. A push that changes no file but rewrites
   history also counts the commits it drops: the review's `drops` field,
   which an older Pocket ignores. A branch the agent pushed and you did not
-  approve yet comes as a review card with `state` `ready`: it blocks
-  nothing and does not buzz. A Pocket that knows no `ready` should show
-  it apart from a push that waits, or leave it out. A session that runs
+  approve yet is no card and no buzz: it waits for you on the desk as
+  `ready for review`, and blocks nothing. A session that runs
   outside tmux has its card by its name. A review of a checkout no live
   session is in sends no card: it waits on the desk until a session
   starts there.

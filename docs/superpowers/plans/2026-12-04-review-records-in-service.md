@@ -196,3 +196,7 @@ Read cold against the spec: each done-when line maps below; each round-4 item ha
 - Coordinator's security finding, `TestACloneCannotNameAnotherDefault`: the guarded branches are the remote's default, else the service's record, else main and master; the clone's remote-tracking refs only add one.
 - Minor, `TestALaterAskOfTheSameHeadMovesNoCard`: a head's card goes to the first live session that pushed it.
 - Not fixed (Minor, noted): a squash-merged branch whose tracking ref was not pruned keeps its ready card until the owner approves it or the ref is pruned.
+
+## Owner ruling for the desk (2026-12-04, relayed by the coordinator)
+
+A work-branch card is "ready for review": not in NEEDS YOU, not counted. A session with several shows one quiet line, `N branches ready for review`; `D` lists its branches. NEEDS YOU keeps a change that reached the default branch without review and a held default-branch push. The phone gets only the NEEDS YOU kinds (ready cards no longer go to it; the wire keeps its fields). Tests: `TestThreeReadyBranchesAreOneQuietLine`, `TestAnUnreviewedDefaultBranchIsOneNeedsYouRow`, `TestDListsTheBranchesReadyForReview`, `TestThePhoneGetsNoReadyCard` (replaces `TestPhoneGetsAReadyCard`).

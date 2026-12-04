@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -94,8 +95,50 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 	if r := m.reviewing; r != nil && r.host == host && r.pane == s.Pane {
 		return m, m.reviewFocus() // already open: the keys go back to it
 	}
+	r, carded := m.reviewOf(s)
+	if ready := m.readyOf(s); carded && r.State == "ready" && len(ready) > 1 {
+		return m.listReady(s, ready), nil
+	}
+	return m, m.openReview(s, host, r, carded)
+}
+
+// readyOf are s's branches ready for review, one card each.
+func (m Model) readyOf(s sample.Session) []review.Summary {
+	sums := m.homeReviews
+	if s.Host != "" && s.Host != m.opt.Host {
+		sums = m.stateOf(s.Host).Reviews
+	}
+	var out []review.Summary
+	for _, r := range sums {
+		if r.State == "ready" && r.Of(s.Pane, s.Name) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// listReady opens the list of s's branches ready for review under its
+// row: ⏎ opens the chosen branch's review.
+func (m Model) listReady(s sample.Session, ready []review.Summary) Model {
+	host := cmp.Or(s.Host, m.opt.Host)
+	items := make([]menuItem, len(ready))
+	for i, r := range ready {
+		items[i] = menuItem{label: reviewVisible(r.Branch) + " · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file"),
+			run: func(m *Model) tea.Cmd { return m.openReview(s, host, r, true) }}
+	}
+	m = m.openMenuOnChosen()
+	if m.menu != nil {
+		m.menu.items = items
+	}
+	return m
+}
+
+// openReview puts the review of s in the agent seat: of card r when
+// carded, else of s's folder as it is.
+func (m *Model) openReview(s sample.Session, host string, r review.Summary, carded bool) tea.Cmd {
+	run := m.tmuxRun()
 	spec := reviewSpec{name: m.cardName(s), pane: s.Pane, dir: s.Cwd, base: m.startBranch(s)}
-	if r, ok := m.reviewOf(s); ok && r.Dir != "" {
+	if carded && r.Dir != "" {
 		spec.dir, spec.branch, spec.head = r.Dir, r.Branch, r.Head // the card, where the service acts too
 	}
 	if host != m.opt.Host {
@@ -103,7 +146,7 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 	}
 	m.reviewing = &reviewOn{host: host, pane: s.Pane, name: spec.name}
 	argv, agent, console := reviewArgv(m.opt.Self, spec), m.beside, m.opt.Pane
-	return m, func() tea.Msg {
+	return func() tea.Msg {
 		if _, err := run(append([]string{"respawn-pane", "-k", "-t", agent, "--"}, argv...)...); err != nil {
 			return reviewMsg{err}
 		}

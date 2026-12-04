@@ -65,10 +65,15 @@ says:
 ux-pass  ready for review · 3 commits · 4 files +212 −38
 ```
 
+A session with several such branches has one line for them all:
+`3 branches ready for review`. Each push updates its branch's entry; it
+never adds a row.
+
 The card reads the whole branch against the point where it left the
-default branch, as its pull request does. It blocks nothing: the session
-stays in its group, the card counts in no `need you` number and buzzes no
-phone. `D` opens it, and `y` approves its head. The card then leaves,
+default branch, as its pull request does. It blocks nothing: it is not in
+`NEEDS YOU`, counts in no `need you` number and goes to no phone. `D`
+opens it; with several, `D` lists the branches and `⏎` opens the chosen
+one. `y` approves its head. The card then leaves,
 and stays away while later pushes change only the files you approved. A
 push that changes another file brings it back.
 

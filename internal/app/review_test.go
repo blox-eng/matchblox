@@ -1948,3 +1948,24 @@ func TestTheDeskReadsTheCardAtItsHead(t *testing.T) {
 		t.Fatalf("files %q, dirty %d: want a.go and b.go of the card alone", names, got.diff.dirty)
 	}
 }
+
+// D on a session with several branches ready for review lists them; ⏎
+// opens the chosen branch's review.
+func TestDListsTheBranchesReadyForReview(t *testing.T) {
+	repo := reviewRepo(t)
+	d := newReviewDesk(t, repo, "main")
+	for _, b := range []string{"ux-pass", "fix-1"} {
+		d.m.homeReviews = append(d.m.homeReviews, review.Summary{Session: "ux-pass", Pane: "%7", Branch: b, Head: "3f9a2c1e5b", Commits: 1, Files: 1, State: "ready", Dir: repo})
+	}
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	if d.m.menu == nil || len(d.m.menu.items) != 2 || !strings.Contains(d.m.menu.items[1].label, "fix-1") {
+		t.Fatalf("D opened %+v, want a list of ux-pass and fix-1", d.m.menu)
+	}
+	d.press(t, "down")
+	d.press(t, "enter")
+	rs := d.tm.respawns()
+	if len(rs) != 1 || !slices.Contains(rs[0], "fix-1") {
+		t.Fatalf("respawns %q, want the review of fix-1", rs)
+	}
+}

@@ -225,3 +225,44 @@ func TestAReadyCardIsNotNeedsYou(t *testing.T) {
 		t.Fatalf("the row reads %q", got)
 	}
 }
+
+// readyOf is a branch of ux-pass ready for review.
+func readyOf(branch string) review.Summary {
+	return review.Summary{Session: "ux-pass", Repo: "acme/app", Branch: branch, Head: "3f9a2c1e5b", Commits: 1, Files: 1, Added: 4, State: "ready"}
+}
+
+// The owner's ruling, 2026-12-04: branches ready for review are no
+// NEEDS YOU rows. Three branches of one session are one quiet line on its
+// row, and nothing counts in need you.
+func TestThreeReadyBranchesAreOneQuietLine(t *testing.T) {
+	m, s := reviewModel(t, readyOf("a"), func(st *proto.State, _ sample.Session) {
+		st.Reviews = append(st.Reviews, readyOf("b"), readyOf("c"))
+	})
+	if h := m.sideStateOf(s); h == sideNeed || m.needCount() != 0 {
+		t.Fatalf("ready branches are in NEEDS YOU: %v, need %d", h.head(), m.needCount())
+	}
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "3 branches ready for review") {
+		t.Fatalf("the row reads %q", got)
+	}
+	if text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n"); strings.Contains(text, "NEEDS YOU") {
+		t.Fatalf("the list has a NEEDS YOU group:\n%s", text)
+	}
+}
+
+// A change that reached the default branch without review is one NEEDS YOU
+// row, counted.
+func TestAnUnreviewedDefaultBranchIsOneNeedsYouRow(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.Branch, sum.State = "main", "pushed-unreviewed"
+	m, s := reviewModel(t, sum, func(st *proto.State, _ sample.Session) {
+		st.Reviews = append(st.Reviews, readyOf("a"), readyOf("b"))
+	})
+	if h := m.sideStateOf(s); h != sideNeed || m.needCount() != 1 {
+		t.Fatalf("%v, need %d: want one NEEDS YOU row", h.head(), m.needCount())
+	}
+	text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
+	if strings.Count(text, "pushed without review") != 1 {
+		t.Fatalf("the list:\n%s", text)
+	}
+}

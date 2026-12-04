@@ -57,6 +57,9 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if r, ok := m.reviewOf(s); ok && !m.asksNow(s) && !m.goWaitsOn(s) {
 		says, why = m.reviewLines(r)
 		full, tight, ready = says, m.reviewTight(r), r.State == "ready"
+		if n := len(m.readyOf(s)); ready && n > 1 { // one quiet line, D lists them
+			says, full, tight = strconv.Itoa(n)+" branches ready for review", "", ""
+		}
 	}
 	pending, isPending := m.pendingOf(s)
 	switch {
