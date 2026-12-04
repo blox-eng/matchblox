@@ -20,8 +20,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/transport"
 )
 
-const zeroSHA = "0000000000000000000000000000000000000000"
-
 // prepush is what each forwarder of a match's hooks folder runs: the
 // repository's own hook of that name first, with git's args and stdin,
 // then, for a pre-push of a match, the gate. It answers with the exit code.
