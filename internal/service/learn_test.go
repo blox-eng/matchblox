@@ -222,10 +222,6 @@ func TestLearnOffInConfigFlag(t *testing.T) {
 	if n := len(model.taken()); n != 0 {
 		t.Fatalf("learn off in --config: %d calls", n)
 	}
-	w.s.Exe = "/opt/mb/matchblox"
-	if env, _ := w.s.holdEnv(t.TempDir()); !slices.Contains(env, "MATCHBLOX_CONFIG="+flagged) {
-		t.Fatalf("the hold's env %q does not name the config", env)
-	}
 }
 
 // Every bad answer gives no card and a logged reason; nothing shows on

@@ -52,6 +52,7 @@ type reviewScan struct {
 	seen     map[string]reviewSeen    // by checkout folder
 	props    map[string]repoProposals // by repository
 	pushErr  string                   // why the pushes did not read, as last logged
+	bad      int                      // the records that do not verify, as last logged
 }
 
 // reviewSeen is one match as the last scan found it. The scan runs git
@@ -218,6 +219,11 @@ func (s *Service) scanReviews(ctx context.Context) {
 		order = append(order, from)
 	}
 	sc.seen = seen
+	if records, err := s.reviewRecords(); err == nil && records.Bad() != sc.bad {
+		if sc.bad = records.Bad(); sc.bad > 0 {
+			fmt.Fprintf(s.reviewLogger(), "matchblox: review: records in %s that fail their check are not read: %d\n", records.Dir(), sc.bad)
+		}
+	}
 	props := s.proposalsOf(order, seen)
 	note := ""
 	if slices.Sort(quiet); len(quiet) > 0 {
@@ -470,12 +476,16 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 	if err := s.reviewScan.cfgErr; err != nil {
 		return cannot(fmt.Errorf("config.toml does not parse: %w", err))
 	}
-	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + s.reviewScan.cfgStamp
+	records, err := s.reviewRecords()
+	if err != nil {
+		return cannot(fmt.Errorf("the review cannot open its records: %w", err))
+	}
+	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + s.reviewScan.cfgStamp
 	if next.stamp == last.stamp {
 		next.sums = last.sums
 		return next
 	}
-	sums, quiet, err := s.judgeMatch(ctx, run, dir, next)
+	sums, quiet, err := s.judgeMatch(ctx, run, dir, next, records)
 	if err != nil {
 		return cannot(err)
 	}
@@ -530,7 +540,7 @@ type reviewRef struct {
 // 2026-12-01): a remote ref whose review has no record at all was pushed
 // before the review, and its head is kept as a pass, not judged. quiet
 // names those refs. From then on every ref is judged.
-func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string, m reviewSeen) (sums []review.Summary, quiet []string, err error) {
+func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string, m reviewSeen, records *review.Records) (sums []review.Summary, quiet []string, err error) {
 	headFile, err := os.ReadFile(filepath.Join(m.gitDir, "HEAD"))
 	if err != nil {
 		return nil, nil, err
@@ -556,7 +566,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		if rd, ok := recorded[v.URL]; ok {
 			heads := maps.Clone(v.Heads)
 			heads[rd.Branch] = rd.SHA
-			if _, fetched := s.trackingLog(ctx, run, dir, m.repo, v.URL, r, rd.Branch, func(sha string) bool { return sha == rd.SHA }); fetched != "" {
+			if _, fetched := s.trackingLog(ctx, run, dir, m.repo, v.URL, r, rd.Branch, records, func(sha string) bool { return sha == rd.SHA }); fetched != "" {
 				heads[rd.Branch] = fetched
 			}
 			v = review.RemoteView{Name: v.Name, URL: v.URL, DefaultBranch: rd.Branch, Heads: heads}
@@ -601,7 +611,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		if err != nil {
 			return cannot(err)
 		}
-		in.Store = store
+		in.Store, in.Passes = store, records.Passes(in.Remote.URL, in.Ref)
 		j, err := review.Judge(ctx, run, dir, in)
 		switch {
 		case ctx.Err() != nil:
@@ -622,7 +632,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	var seen []string // remote heads of the branch checked out that are listed
 	for _, w := range watch {
 		if !started {
-			kept, err := s.startQuiet(m.repo, views[w.remote].URL, w)
+			kept, err := s.startQuiet(m.repo, views[w.remote].URL, w, records)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -632,7 +642,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			}
 		}
 		in := review.JudgeInput{SHA: w.sha, Branch: w.branch, Ref: w.ref, RemoteSHA: w.sha, Remote: views[w.remote]}
-		held, fetched := s.trackingLog(ctx, run, dir, m.repo, views[w.remote].URL, w.remote, w.branch, func(string) bool { return false })
+		held, fetched := s.trackingLog(ctx, run, dir, m.repo, views[w.remote].URL, w.remote, w.branch, records, func(string) bool { return false })
 		in.Held = held
 		if fetched != "" {
 			in.Seen = []string{fetched}
@@ -679,7 +689,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 // trusted. It reads the whole reflog: a push older than any window still
 // holds the base. fetched is "" when the reflog cannot be read: the ref is
 // measured as before.
-func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo, url, remote, branch string, trusted func(string) bool) (held []string, fetched string) {
+func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo, url, remote, branch string, records *review.Records, trusted func(string) bool) (held []string, fetched string) {
 	out, err := run(ctx, dir, "reflog", "show", "--format=%H %gs", "--end-of-options", "refs/remotes/"+remote+"/"+branch)
 	if err != nil {
 		return nil, ""
@@ -691,7 +701,7 @@ func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo
 	}
 	ref := "refs/heads/" + branch
 	settled := func(sha string) bool {
-		return trusted(sha) || store != nil && (store.Passed(url, ref, sha) || store.Approved(sha))
+		return trusted(sha) || records.Passed(url, ref, sha) || store != nil && store.Approved(sha)
 	}
 	pending := false
 	for i := len(lines) - 1; i >= 0; i-- { // oldest first
@@ -712,15 +722,15 @@ func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo
 
 // startQuiet keeps w's head as a pass when its review has no record at
 // all: a branch pushed before the review.
-func (s *Service) startQuiet(repo, url string, w reviewRef) (bool, error) {
+func (s *Service) startQuiet(repo, url string, w reviewRef, records *review.Records) (bool, error) {
 	store, err := review.Open(s.reviewsRoot(), repo, w.branch)
 	if err != nil {
 		return false, err
 	}
-	if empty, err := store.Empty(); err != nil || !empty {
+	if empty, err := store.Empty(); err != nil || !empty || records.LastPass(url, w.ref) != "" {
 		return false, err
 	}
-	if err := store.Pass(url, w.ref, w.sha); err != nil {
+	if err := records.AddPass(review.Pass{URL: url, Ref: w.ref, Head: w.sha}); err != nil {
 		return false, err
 	}
 	fmt.Fprintf(os.Stderr, "matchblox: review: %s %s starts quiet at %s, pushed before the review\n", repo, w.ref, w.sha[:min(7, len(w.sha))])
@@ -1313,7 +1323,11 @@ func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, er
 	if to.Over != "" || tracks(git, remote, ref) {
 		return to, nil // a fetch tracks the branch: the remote had none at the last one
 	}
-	to.Over = store.LastPass(url, ref)
+	records, err := s.reviewRecords()
+	if err != nil {
+		return proto.ReviewFor{}, err
+	}
+	to.Over = records.LastPass(url, ref)
 	if to.Over == "" {
 		up, _ := git("config", "--get", "branch."+branch+".merge")
 		upRemote, _ := git("config", "--get", "branch."+branch+".remote")

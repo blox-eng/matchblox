@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -289,4 +290,65 @@ func (r *Records) ForgetPushes(forget func(PushRecord) bool) error {
 		return err
 	}
 	return r.write(pushesRecord, slices.DeleteFunc(all, forget))
+}
+
+// Dir is the folder of the records.
+func (r *Records) Dir() string { return r.dir }
+
+// migratedMark is the file whose presence says the passes of the review
+// stores under a reviews root moved here.
+const migratedMark = "migrated"
+
+// MigratePasses moves the passes a hook of v0.74 or before kept in the
+// review stores under root into these records, once: a store the agent
+// could write is read at the upgrade only.
+func (r *Records) MigratePasses(root string) error {
+	mark := filepath.Join(r.dir, migratedMark)
+	if _, err := os.Stat(mark); err == nil {
+		return nil
+	}
+	files, err := filepath.Glob(filepath.Join(root, "*", "*.json"))
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f) //nolint:gosec // a store under the service's reviews root
+		if err != nil {
+			continue
+		}
+		var old struct {
+			Passes map[string][]struct {
+				Head string    `json:"head"`
+				At   time.Time `json:"at"`
+			} `json:"passes"`
+		}
+		if json.Unmarshal(b, &old) != nil {
+			continue
+		}
+		for key, passes := range old.Passes {
+			i := strings.LastIndexByte(key, ' ')
+			if i < 0 {
+				continue
+			}
+			for _, p := range passes {
+				if err := r.AddPass(Pass{URL: key[:i], Ref: key[i+1:], Head: p.Head, At: p.At}); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return os.WriteFile(mark, nil, 0o600)
+}
+
+// Stamp changes when a record is written.
+func (r *Records) Stamp() string {
+	stamp := ""
+	for _, name := range []string{passesRecord, pushesRecord} {
+		if fi, err := os.Stat(filepath.Join(r.dir, name)); err == nil {
+			stamp += fmt.Sprintf("%d:%d;", fi.ModTime().UnixNano(), fi.Size())
+		} else {
+			stamp += "-;"
+		}
+	}
+	return stamp
 }

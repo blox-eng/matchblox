@@ -53,6 +53,11 @@ const (
 	// holds a NewsReply. A hook that printed the news sends one more, with
 	// no body, to say it heard it.
 	KindNews Kind = "news"
+	// KindPush is the message of a match's pre-push hook, after the
+	// service hello: one PushAsk. The service judges the push as the
+	// hook's process, which the kernel names, and answers with one
+	// KindPush that holds a PushReply.
+	KindPush Kind = "push"
 	// KindCopy is a copy made in the service's tmux (a new paste buffer),
 	// sent to each console: one Copy. A console that does not know the kind
 	// skips it.
@@ -571,6 +576,21 @@ type News struct {
 // NewsReply is the text the hook prints. Empty: nothing new.
 type NewsReply struct {
 	Text string `json:"text,omitempty"`
+}
+
+// PushAsk is a push a match's pre-push hook asks about: the checkout it
+// runs in, the remote's name and url, and git's pre-push lines (local ref
+// and commit, remote ref and commit).
+type PushAsk struct {
+	Dir    string `json:"dir"`
+	Remote string `json:"remote"`
+	URL    string `json:"url"`
+	Refs   string `json:"refs"`
+}
+
+// PushReply is why the push waits, "" when it goes.
+type PushReply struct {
+	Why string `json:"why,omitempty"`
 }
 
 type Error struct {

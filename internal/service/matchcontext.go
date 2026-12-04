@@ -345,8 +345,6 @@ func (s *Service) holdEnv(bundle string) (env []string, unheld string) {
 	return []string{
 		"GIT_CONFIG_PARAMETERS=" + review.HooksParams(os.Getenv("GIT_CONFIG_PARAMETERS"), s.hooksRoot()),
 		"MATCHBLOX_MATCH=" + bundle,
-		"MATCHBLOX_REVIEWS=" + s.reviewsRoot(),
-		"MATCHBLOX_CONFIG=" + s.configPath(),
 	}, ""
 }
 
@@ -381,6 +379,12 @@ func (s *Service) hooksRoot() string {
 
 func (s *Service) reviewsRoot() string {
 	return filepath.Join(filepath.Dir(s.matchContextRoot()), "reviews")
+}
+
+// recordsRoot holds the service's signed review records: beside the
+// reviews root, never under it.
+func (s *Service) recordsRoot() string {
+	return filepath.Join(filepath.Dir(s.matchContextRoot()), "review-records")
 }
 
 func (s *Service) matchContextRoot() string {

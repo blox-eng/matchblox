@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -131,5 +132,42 @@ func writeJSON(t *testing.T, path string, v any) {
 	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The passes a v0.74 hook kept in the review stores move into the signed
+// records once, at the first open after the upgrade. A pass written into a
+// store after that is not read.
+func TestOldPassesMoveOnce(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "acme%2Fapp", "main.json")
+	old := `{"approvals":{"bbb":{"from":"desk","for":{"url":"u","ref":"refs/heads/main"}}},"passes":{"u refs/heads/main":[{"head":"aaa","at":"2026-12-01T00:00:00Z"}]}}`
+	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "records")
+	r := openRecords(t, dir)
+	if err := r.MigratePasses(root); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Passed("u", "refs/heads/main", "aaa") {
+		t.Fatal("the old pass did not move")
+	}
+	later := strings.Replace(old, `"head":"aaa"`, `"head":"ccc"`, 1)
+	if err := os.WriteFile(store, []byte(later), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := openRecords(t, dir).MigratePasses(root); err != nil {
+		t.Fatal(err)
+	}
+	if r := openRecords(t, dir); r.Passed("u", "refs/heads/main", "ccc") || !r.Passed("u", "refs/heads/main", "aaa") {
+		t.Fatalf("passes after a second start: %v, want only aaa", r.Passes("u", "refs/heads/main"))
+	}
+	s, err := Open(root, "acme/app", "main")
+	if err != nil || !s.Approved("bbb") {
+		t.Fatalf("the store lost its approval: %v", err)
 	}
 }

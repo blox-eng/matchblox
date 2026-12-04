@@ -142,6 +142,7 @@ type Service struct {
 	reviewLog  io.Writer             // where a review card that appears or clears is logged. Nil: stderr
 	reviewGone func(dir string) bool // whether no checkout is at dir. Nil: the folder is not on disk
 	reviewNS   string                // the pid namespace pushes are read in. "": this process's
+	reviewRecs recordsOpen           // the signed records of passes and pushes
 	learner    learner               // when each repository last asked the model
 	learning   sync.WaitGroup        // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its
@@ -1260,6 +1261,14 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			}
 		}
 		return nil
+	}
+	if env.Kind == proto.KindPush {
+		reply := proto.PushReply{Why: "push waits: matchblox cannot read the push"}
+		var ask proto.PushAsk
+		if json.Unmarshal(env.Body, &ask) == nil {
+			reply = s.pushAct(ctx, pid, ask)
+		}
+		return c.Send(proto.KindPush, "", reply)
 	}
 	if env.Kind == proto.KindNews {
 		var n proto.News

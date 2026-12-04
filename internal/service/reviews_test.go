@@ -563,7 +563,7 @@ func TestYSettlesTheHoldsPush(t *testing.T) {
 	w, _ := reviewActWorld(t)
 	a := w.commit("docs/a.md")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", a); err != nil {
+	if err := w.pass("refs/heads/feat", a); err != nil {
 		t.Fatal(err)
 	}
 	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
@@ -701,7 +701,7 @@ func (w *scanWorld) holdPush(branch string) bool {
 		return true
 	}
 	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", branch)
-	if err := w.store(branch).Pass(w.remote, ref, head); err != nil {
+	if err := w.pass(ref, head); err != nil {
 		w.t.Fatal(err)
 	}
 	return false

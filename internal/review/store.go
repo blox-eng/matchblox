@@ -54,18 +54,8 @@ type Store struct {
 type kept struct {
 	Base      string              `json:"base,omitempty"`
 	Approvals map[string]approval `json:"approvals,omitempty"`
-	Passes    map[string][]pass   `json:"passes,omitempty"` // by passKey, oldest first
 	Comments  []Comment           `json:"comments,omitempty"`
 }
-
-// pass is a head the hold let go to a remote.
-type pass struct {
-	Head string    `json:"head"`
-	At   time.Time `json:"at"`
-}
-
-// maxPasses is how many passes a store keeps per remote.
-const maxPasses = 100
 
 type approval struct {
 	From string    `json:"from"`
@@ -262,47 +252,10 @@ func (s *Store) Approved(head string) bool {
 	return ok
 }
 
-// Empty: the store has no pass, no approval and no comment.
+// Empty: the store has no approval and no comment.
 func (s *Store) Empty() (bool, error) {
 	k, err := s.locked()
-	return len(k.Passes) == 0 && len(k.Approvals) == 0 && len(k.Comments) == 0, err
-}
-
-// Pass keeps that the hold let head go to ref on the remote at url. A pass
-// is no approval: it is where the next push to that ref is measured from.
-func (s *Store) Pass(url, ref, head string) error {
-	if url == "" || ref == "" || head == "" {
-		return errors.New("review: a pass needs its remote, ref and head")
-	}
-	key := passKey(url, ref)
-	return s.update(func(k *kept) (bool, *Entry, error) {
-		if k.Passes == nil {
-			k.Passes = map[string][]pass{}
-		}
-		passes := slices.DeleteFunc(k.Passes[key], func(p pass) bool { return p.Head == head })
-		passes = append(passes, pass{Head: head, At: time.Now().UTC()})
-		k.Passes[key] = passes[max(0, len(passes)-maxPasses):]
-		return true, nil, nil
-	})
-}
-
-func passKey(url, ref string) string { return url + " " + ref }
-
-// Passed: the hold let head go to ref on the remote at url.
-func (s *Store) Passed(url, ref, head string) bool {
-	k, _ := s.locked()
-	return slices.ContainsFunc(k.Passes[passKey(url, ref)], func(p pass) bool { return p.Head == head })
-}
-
-// LastPass is the head the hold last let go to ref on the remote at url,
-// "" none.
-func (s *Store) LastPass(url, ref string) string {
-	k, _ := s.locked()
-	passes := k.Passes[passKey(url, ref)]
-	if len(passes) == 0 {
-		return ""
-	}
-	return passes[len(passes)-1].Head
+	return len(k.Approvals) == 0 && len(k.Comments) == 0, err
 }
 
 // Discard drops the unsent comments, at every head. typed is what the

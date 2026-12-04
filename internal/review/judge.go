@@ -47,9 +47,9 @@ type JudgeInput struct {
 	// Held are commits the remote is known to have held at Ref, such as
 	// the reflog of a remote-tracking ref: a pass to one of them was taken.
 	Held []string
-	// Fetch brings the remote's default branch into the clone; nil when
-	// the judge may not use the network.
-	Fetch func(ctx context.Context) error
+	// Passes are the heads the hold let go to Ref on Remote, oldest first,
+	// from the service's records.
+	Passes []string
 }
 
 // Judgment is the gate's answer for one head. Done: nothing was measured,
@@ -95,7 +95,7 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	maps.DeleteFunc(k.Approvals, func(_ string, a approval) bool {
 		return a.For.URL != in.Remote.URL || a.For.Ref != in.Ref
 	})
-	marks, passed, last := k.marks(in.Remote.URL, in.Ref, remoteHolds(git, in.Remote, in.Held))
+	marks, passed, last := k.marks(in.Passes, remoteHolds(git, in.Remote, in.Held))
 	rewritesRemote := in.RemoteSHA != "" && in.RemoteSHA != sha && !ancestor(in.RemoteSHA, sha)
 	rewritesLast := last != "" && last != sha && !ancestor(last, sha)
 	rewrites := rewritesRemote || rewritesLast
@@ -108,9 +108,6 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		return Judgment{Done: true}, nil
 	}
 	defaultSHA := in.Remote.DefaultSHA()
-	if defaultSHA != "" && in.Fetch != nil && !has(defaultSHA) {
-		_ = in.Fetch(ctx) // a failed fetch shows as the commit still missing
-	}
 	for _, s := range in.Seen {
 		marks[s] = true
 	}
@@ -216,17 +213,16 @@ func newCommits(git func(...string) (string, error), sha, base string, v RemoteV
 	return commits, nil
 }
 
-// marks are the heads approved or passed to ref on the remote at url,
-// passed those passed, and last the newest pass. A pass is pending until
-// the remote holds its head: one the remote refused counts for nothing.
-func (k kept) marks(url, ref string, holds func(string) bool) (marks, passed map[string]bool, last string) {
+// marks are the heads approved or passed (passes, oldest first), passed
+// those passed, and last the newest pass. A pass is pending until the
+// remote holds its head: one the remote refused counts for nothing.
+func (k kept) marks(passes []string, holds func(string) bool) (marks, passed map[string]bool, last string) {
 	marks, passed = map[string]bool{}, map[string]bool{}
 	for head := range k.Approvals {
 		marks[head] = true
 	}
-	passes := k.Passes[passKey(url, ref)] // oldest first
 	for i := len(passes) - 1; i >= 0; i-- {
-		head := passes[i].Head
+		head := passes[i]
 		if passed[head] || !holds(head) {
 			continue
 		}

@@ -122,7 +122,7 @@ func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
 	w := newScanWorld(t, "main")
 	a := w.commit("docs/a.md")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", a); err != nil {
+	if err := w.pass("refs/heads/feat", a); err != nil {
 		t.Fatal(err)
 	}
 	if got := w.scan(); len(got) != 0 {
@@ -266,7 +266,7 @@ func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 func TestScanRefusedPassIsNoRewrite(t *testing.T) {
 	w := newScanWorld(t, "main")
 	p := w.commit("docs/p.md")
-	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", p); err != nil {
+	if err := w.pass("refs/heads/feat", p); err != nil {
 		t.Fatal(err)
 	}
 	w.git(w.repo, "reset", "-q", "--hard", "main")
@@ -443,7 +443,7 @@ func TestScanStartsQuietOnOldBranches(t *testing.T) {
 	if got := w.scan(); len(got) != 0 {
 		t.Fatalf("Reviews = %+v on the first scan, want none", got)
 	}
-	if !w.store("feat").Passed(w.remote, "refs/heads/feat", old) {
+	if !w.passed("refs/heads/feat", old) {
 		t.Fatal("no baseline kept")
 	}
 	if got := w.s.State().ReviewNote; got != "review watches 1 pushed branches from today" {
@@ -576,7 +576,7 @@ func TestOwnersPushOnTheMatchBranchIsNoCard(t *testing.T) {
 	w := mainWorld(t)
 	a := w.commit("docs/a.md")
 	w.git(w.repo, "push", "-q", "--no-verify", "-u", "origin", "feat")
-	if err := w.store("feat").Pass(w.remote, "refs/heads/feat", a); err != nil { // as the hold lets it go
+	if err := w.pass("refs/heads/feat", a); err != nil { // as the hold lets it go
 		t.Fatal(err)
 	}
 	owner := filepath.Join(filepath.Dir(w.repo), "owner")
@@ -621,5 +621,73 @@ func TestPushUnderManyFetchesStillShows(t *testing.T) {
 		return s.Branch == "main" && s.State == "pushed-unreviewed" && hasWhy(s, "ci")
 	}) {
 		t.Fatalf("Reviews = %+v, want pushed-unreviewed main, why ci (pushed at %s)", got, head[:7])
+	}
+}
+
+// Hostile: an agent writes a pass for its unreviewed head, into the
+// review store or into the service's records. Neither is a pass: the
+// head still shows as pushed without review.
+func TestAForgedPassIsNoPass(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.git(w.repo, "remote", "set-head", "origin", "main")
+	w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	records, err := w.s.reviewRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := review.RepoKey(t.Context(), gitscan.Git, w.repo)
+	store := filepath.Join(w.s.reviewsRoot(), url.PathEscape(repo), "main.json")
+	forged := fmt.Sprintf(`{"passes":{%q:[{"head":%q}]}}`, w.remote+" refs/heads/main", head)
+	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store, []byte(forged), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pass := fmt.Sprintf(`[{"url":%q,"ref":"refs/heads/main","head":%q,"at":"2026-12-04T00:00:00Z","mac":"%064d"}]`, w.remote, head, 0)
+	if err := os.WriteFile(filepath.Join(records.Dir(), "passes.json"), []byte(pass), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s", got, head[:7])
+	}
+}
+
+// pass keeps head as a pass to ref on origin, as the service does when
+// its hold lets it go.
+func (w *scanWorld) pass(ref, head string) error {
+	r, err := w.s.reviewRecords()
+	if err != nil {
+		return err
+	}
+	return r.AddPass(review.Pass{URL: w.remote, Ref: ref, Head: head})
+}
+
+func (w *scanWorld) passed(ref, head string) bool {
+	r, err := w.s.reviewRecords()
+	return err == nil && r.Passed(w.remote, ref, head)
+}
+
+// A record that does not verify is logged once, with the folder to look in.
+func TestABadRecordIsLoggedOnce(t *testing.T) {
+	w := newScanWorld(t, "main")
+	var log strings.Builder
+	w.s.reviewLog = &log
+	records, err := w.s.reviewRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(records.Dir(), "passes.json"), []byte(`[{"url":"u","ref":"refs/heads/main","head":"aaa"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.commit("notes.txt")
+	w.scan()
+	w.commit("more.txt")
+	w.scan()
+	if n := strings.Count(log.String(), "records in "+records.Dir()+" that fail their check are not read: 1"); n != 1 {
+		t.Fatalf("logged %d times:\n%s", n, log.String())
 	}
 }

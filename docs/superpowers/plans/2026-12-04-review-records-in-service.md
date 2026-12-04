@@ -173,3 +173,11 @@ Read cold against the spec: each done-when line maps below; each round-4 item ha
 | Namespace vs the pane | Task 4 (the kernel's pid; the namespace field goes) |
 | Empty-change early return | Task 2 |
 | Review round 5 clean | Task 9 |
+
+## Changes during build
+
+- Task 2: the branch's own tests `TestGateNothingToReadWaitsOnlyForHistory` and `TestNothingToReadDoesNotWait` pinned the old early return; they now hold it off the default branch only.
+- Task 3: the hook stops writing `pushes%.json` here, not in Task 4: its record needed `MATCHBLOX_REVIEWS`, which this task drops. Until Task 4 the scan gives cards by start folder only. The hook tests of that record (`TestHoldRecordsTheProcessLineAndTheCheckout`, `TestHoldSaysWhenItCannotNoteThePush`) go with it; Task 4 tests the service's record.
+- Task 3: the service never fetches into a checkout and runs `ls-remote` outside it (a sandboxed agent's `.git/config` must not run commands as the service). The hook, as the agent, brings the remote's default branch into the clone before it asks. `JudgeInput.Fetch` goes.
+- Task 3: hook tests that pinned gated work-branch pushes now push to `main`. Dropped: `TestHoldGatesTagPush`, `TestHoldNewRefIsMeasuredFromTheRemote`, `TestHoldOtherRefsWait` (tags, new work branches and other refs go: `TestAWorkBranchPushNeverWaits`), `TestHoldOkOverNothingIsNoRewriteOk` (needs a deleted default branch; the "over nothing" case of `TestHoldApprovedRewriteOverWhatItReplaces` keeps the rule), `TestHoldSeesAPushThatSkippedIt` (a `--no-verify` push to the default branch is what the remote has; the scan's card shows it: `TestScanSeesAPushToTheDefaultBranch`).
+- Task 3: added `TestABadRecordIsLoggedOnce` for the once-only log of records that fail their check.

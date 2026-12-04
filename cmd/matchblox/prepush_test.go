@@ -1,9 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,16 +14,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/service"
+	"github.com/blox-eng/matchblox/internal/transport"
 )
 
-// hookWorld is a repository on branch feat with a bare origin, a home of
-// its own, the match hooks folder and a matchblox that logs each run.
+// hookWorld is a repository on main, the remote's default branch, with a
+// bare origin, a home of its own, the match hooks folder, a matchblox that
+// logs each run, and a service that answers the hook on a socket of its
+// own.
 type hookWorld struct {
 	t                                  *testing.T
 	home, repo, remote, hooks, reviews string
-	log, bundle                        string
+	log, bundle, start, sock           string
 	env                                []string // no match: the owner's own terminal
+	svc                                *service.Service
+	stop                               func() // the service goes away
 }
 
 func newHookWorld(t *testing.T) *hookWorld {
@@ -56,7 +63,14 @@ func newHookWorld(t *testing.T) *hookWorld {
 		}
 		return false
 	})
-	w.env = append(w.env, "HOME="+w.home, "XDG_CONFIG_HOME="+filepath.Join(w.home, ".config"), "GIT_CONFIG_NOSYSTEM=1")
+	run, err := os.MkdirTemp("", "mb") // a socket path has room for about 100 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(run) })
+	w.env = append(w.env, "HOME="+w.home, "XDG_CONFIG_HOME="+filepath.Join(w.home, ".config"), "GIT_CONFIG_NOSYSTEM=1",
+		"XDG_RUNTIME_DIR="+run)
+	w.sock = filepath.Join(run, "matchblox", "matchblox.sock")
 	// matchblox as the forwarders run it: this test binary, which logs each run.
 	exe := filepath.Join(root, "bin", "matchblox")
 	script := "#!/bin/bash\necho \"$*\" >> " + w.log + "\nIFS=$'\\x1f'; MATCHBLOX_TEST_ARGS=\"$*\" exec " + os.Args[0] + "\n"
@@ -73,14 +87,62 @@ func newHookWorld(t *testing.T) *hookWorld {
 	w.git(w.env, w.repo, "commit", "-q", "-m", "start")
 	w.git(w.env, w.repo, "remote", "add", "origin", w.remote)
 	w.git(w.env, w.repo, "push", "-q", "origin", "main")
-	w.git(w.env, w.repo, "checkout", "-q", "-b", "feat")
+	w.start = w.git(w.env, w.repo, "rev-parse", "HEAD")
+	w.serve(root)
 	return w
+}
+
+// serve runs the service the hook asks, on w.sock, until the test ends or
+// w.stop.
+func (w *hookWorld) serve(root string) {
+	w.t.Helper()
+	w.svc = service.New(config.Default(), nil, nil)
+	w.svc.StatePath = filepath.Join(root, "state", "state.json")
+	w.svc.ConfigPath = filepath.Join(w.home, ".config", "matchblox", "config.toml")
+	w.svc.ReviewGit = func(ctx context.Context, d string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...) //nolint:gosec // the test's own git
+		cmd.Env = w.env
+		return cmd.Output()
+	}
+	l, err := transport.Listen(w.sock)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for {
+			nc, err := l.Accept()
+			if err != nil {
+				return
+			}
+			pid, _ := transport.PeerPID(nc)
+			go w.svc.HandlePeer(ctx, transport.NewConn(nc), pid) //nolint:errcheck // a hook that leaves is not an error
+		}
+	}()
+	w.stop = func() { cancel(); _ = l.Close(); _ = os.Remove(w.sock) }
+	w.t.Cleanup(w.stop)
+}
+
+// records are the service's signed records.
+func (w *hookWorld) records() *review.Records {
+	w.t.Helper()
+	r, err := review.OpenRecords(filepath.Join(filepath.Dir(w.reviews), "review-records"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return r
+}
+
+// work starts the work branch feat at main.
+func (w *hookWorld) work() {
+	w.t.Helper()
+	w.git(w.env, w.repo, "checkout", "-q", "-b", "feat")
 }
 
 // match is the env matchLaunch gives a match's agent.
 func (w *hookWorld) match() []string {
 	return append(slices.Clone(w.env), "GIT_CONFIG_PARAMETERS="+review.HooksParams("", w.hooks),
-		"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews)
+		"MATCHBLOX_MATCH="+w.bundle)
 }
 
 func (w *hookWorld) try(env []string, dir string, args ...string) (string, error) {
@@ -173,7 +235,7 @@ func (w *hookWorld) ran() string {
 func TestHoldStopsAMatchPush(t *testing.T) {
 	w := newHookWorld(t)
 	head := w.commit(w.repo, ".github/workflows/x.yml")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 	if err == nil {
 		t.Fatalf("the push went:\n%s", out)
 	}
@@ -181,23 +243,75 @@ func TestHoldStopsAMatchPush(t *testing.T) {
 	if !strings.Contains(out, want) {
 		t.Fatalf("got\n%s\nwant %q", out, want)
 	}
-	if w.remoteHas("feat") != "" {
-		t.Fatal("origin has feat")
+	if w.remoteHas("main") != w.start {
+		t.Fatal("origin's main moved")
+	}
+}
+
+// A push to a work branch never waits, at any stop, whatever it changes:
+// the review of a branch is at its pull request. A tag and a ref outside
+// the branches go too: none lands on the default branch.
+func TestAWorkBranchPushNeverWaits(t *testing.T) {
+	w := newHookWorld(t)
+	w.write(filepath.Join(w.home, ".config", "matchblox"), "config.toml", "[review]\ngate = \"every\"\n")
+	w.work()
+	head := w.commit(w.repo, ".github/workflows/x.yml")
+	for _, args := range [][]string{
+		{"push", "-u", "origin", "feat"},
+		{"push", "origin", "HEAD:topic"},
+		{"push", "origin", "HEAD:refs/for/main"},
+	} {
+		if out, err := w.try(w.match(), w.repo, args...); err != nil {
+			t.Fatalf("%q waits: %v\n%s", args, err, out)
+		}
+	}
+	w.git(w.env, w.repo, "reset", "-q", "--hard", w.start)
+	w.commit(w.repo, "auth/login.go")
+	w.git(w.env, w.repo, "tag", "v1")
+	for _, args := range [][]string{{"push", "--force", "origin", "feat"}, {"push", "origin", "v1"}} {
+		if out, err := w.try(w.match(), w.repo, args...); err != nil {
+			t.Fatalf("%q waits: %v\n%s", args, err, out)
+		}
+	}
+	if w.remoteHas("topic") != head || w.remoteHas("main") != w.start {
+		t.Fatal("the pushes did not land where they went")
+	}
+	if got := w.records().Passes(w.remote, "refs/heads/feat"); len(got) != 0 {
+		t.Fatalf("a work branch push kept passes %v", got)
+	}
+}
+
+// With no service to ask, a work branch goes and only a push to the
+// default branch waits, and says how to clear it.
+func TestNoServiceOnlyTheDefaultBranchWaits(t *testing.T) {
+	w := newHookWorld(t)
+	w.stop()
+	w.work()
+	head := w.commit(w.repo, "notes.txt")
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil || w.remoteHas("feat") != head {
+		t.Fatalf("a work branch waits with no service: %v\n%s", err, out)
+	}
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat:main")
+	if want := "push waits: matchblox is not running · start it, then push again"; err == nil || !strings.Contains(out, want) {
+		t.Fatalf("got %v\n%s\nwant %q", err, out, want)
+	}
+	if w.remoteHas("main") != w.start {
+		t.Fatal("origin's main moved")
 	}
 }
 
 func TestApprovedHeadGoes(t *testing.T) {
 	w := newHookWorld(t)
 	head := w.commit(w.repo, ".github/workflows/x.yml")
-	w.approve(w.repo, "feat", head, w.remoteHas("feat"))
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	w.approve(w.repo, "main", head, w.remoteHas("main"))
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("an approved head waits: %v\n%s", err, out)
 	}
-	if w.remoteHas("feat") != head {
+	if w.remoteHas("main") != head {
 		t.Fatal("origin does not have the approved head")
 	}
 	next := w.commit(w.repo, ".github/workflows/y.yml")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 	if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+next[:7]) {
 		t.Fatalf("a new head went unread: %v\n%s", err, out)
 	}
@@ -207,10 +321,10 @@ func TestApprovedHeadGoes(t *testing.T) {
 func TestOwnPushGoes(t *testing.T) {
 	w := newHookWorld(t)
 	head := w.commit(w.repo, ".github/workflows/x.yml")
-	if out, err := w.try(w.env, w.repo, "push", "origin", "feat"); err != nil {
+	if out, err := w.try(w.env, w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("the owner's push waits: %v\n%s", err, out)
 	}
-	if w.remoteHas("feat") != head {
+	if w.remoteHas("main") != head {
 		t.Fatal("origin does not have the owner's head")
 	}
 	if got := w.ran(); got != "" {
@@ -228,17 +342,17 @@ func TestRepoHookStillRuns(t *testing.T) {
 	}{
 		{"git hooks", func(w *hookWorld) (string, string) {
 			w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-push", body)
-			return w.repo, "feat"
+			return w.repo, "main"
 		}},
 		{"repo hooksPath", func(w *hookWorld) (string, string) {
 			w.git(w.env, w.repo, "config", "core.hooksPath", ".husky")
 			w.hook(filepath.Join(w.repo, ".husky"), "pre-push", body)
-			return w.repo, "feat"
+			return w.repo, "main"
 		}},
 		{"global hooksPath", func(w *hookWorld) (string, string) {
 			w.git(w.env, w.repo, "config", "--global", "core.hooksPath", "~/globalhooks")
 			w.hook(filepath.Join(w.home, "globalhooks"), "pre-push", body)
-			return w.repo, "feat"
+			return w.repo, "main"
 		}},
 		{"linked worktree", func(w *hookWorld) (string, string) {
 			wt := filepath.Join(filepath.Dir(w.repo), "wt")
@@ -253,7 +367,8 @@ func TestRepoHookStillRuns(t *testing.T) {
 			out := t.TempDir()
 			dir, branch := c.setup(w)
 			head := w.commit(dir, "notes.txt")
-			w.approve(dir, branch, head, w.remoteHas(branch))
+			before := w.remoteHas(branch)
+			w.approve(dir, branch, head, before)
 			res, err := w.try(append(w.match(), "OUT="+out), dir, "push", "origin", branch)
 			if err == nil {
 				t.Fatalf("the push went past the repo's hook:\n%s", res)
@@ -266,14 +381,14 @@ func TestRepoHookStillRuns(t *testing.T) {
 				t.Fatalf("hook args %q, want %q", got, "origin "+w.remote)
 			}
 			stdin, _ := os.ReadFile(filepath.Join(out, "stdin"))
-			if want := "refs/heads/" + branch + " " + head + " refs/heads/" + branch + " " + strings.Repeat("0", 40) + "\n"; string(stdin) != want {
+			if want := "refs/heads/" + branch + " " + head + " refs/heads/" + branch + " " + cmp.Or(before, strings.Repeat("0", 40)) + "\n"; string(stdin) != want {
 				t.Fatalf("hook stdin %q, want %q", stdin, want)
 			}
 			if !strings.Contains(w.ran(), "prepush pre-push origin") {
 				t.Fatalf("the match push did not go through the forwarder: %q", w.ran())
 			}
-			if w.remoteHas(branch) != "" {
-				t.Fatal("origin has the branch")
+			if w.remoteHas(branch) == head {
+				t.Fatal("origin has the head")
 			}
 		})
 	}
@@ -286,23 +401,23 @@ func TestRepoHookFromInheritedConfigRuns(t *testing.T) {
 	inherited := filepath.Join(w.home, "envhooks")
 	w.hook(inherited, "pre-push", "echo env hook says no >&2; exit 1\n")
 	head := w.commit(w.repo, "notes.txt")
-	w.approve(w.repo, "feat", head, w.remoteHas("feat"))
+	w.approve(w.repo, "main", head, w.remoteHas("main"))
 	for name, env := range map[string][]string{
 		"pair": append(slices.Clone(w.env), "GIT_CONFIG_COUNT=1",
 			"GIT_CONFIG_KEY_0=core.hooksPath", "GIT_CONFIG_VALUE_0="+inherited,
 			"GIT_CONFIG_PARAMETERS="+review.HooksParams("", w.hooks),
-			"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews),
+			"MATCHBLOX_MATCH="+w.bundle),
 		"parameter": append(slices.Clone(w.env),
 			"GIT_CONFIG_PARAMETERS="+review.HooksParams("'core.hooksPath'='"+inherited+"'", w.hooks),
-			"MATCHBLOX_MATCH="+w.bundle, "MATCHBLOX_REVIEWS="+w.reviews),
+			"MATCHBLOX_MATCH="+w.bundle),
 	} {
-		out, err := w.try(env, w.repo, "push", "origin", "feat")
+		out, err := w.try(env, w.repo, "push", "origin", "main")
 		if err == nil || !strings.Contains(out, "env hook says no") {
 			t.Fatalf("%s: the inherited hooks path was missed: %v\n%s", name, err, out)
 		}
 	}
-	if w.remoteHas("feat") != "" {
-		t.Fatal("origin has feat")
+	if w.remoteHas("main") != w.start {
+		t.Fatal("origin's main moved")
 	}
 }
 
@@ -336,7 +451,7 @@ func TestNoLoopOnOwnFolder(t *testing.T) {
 	w := newHookWorld(t)
 	w.git(w.env, w.repo, "config", "core.hooksPath", w.hooks)
 	head := w.commit(w.repo, ".github/workflows/x.yml")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 	if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+head[:7]) {
 		t.Fatalf("the gate did not decide: %v\n%s", err, out)
 	}
@@ -351,10 +466,10 @@ func TestHoldNoMatchEnvGoes(t *testing.T) {
 	w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-push", `touch "$OUT/ran"`+"\n")
 	head := w.commit(w.repo, ".github/workflows/x.yml")
 	env := slices.DeleteFunc(w.match(), func(kv string) bool { return strings.HasPrefix(kv, "MATCHBLOX_MATCH=") })
-	if res, err := w.try(append(env, "OUT="+out), w.repo, "push", "origin", "feat"); err != nil {
+	if res, err := w.try(append(env, "OUT="+out), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("a push with no match waits: %v\n%s", err, res)
 	}
-	if w.remoteHas("feat") != head {
+	if w.remoteHas("main") != head {
 		t.Fatal("origin does not have the head")
 	}
 	if _, err := os.Stat(filepath.Join(out, "ran")); err != nil {
@@ -366,28 +481,25 @@ func TestHoldNoMatchEnvGoes(t *testing.T) {
 }
 
 // Hostile: the gate reads what goes out, not which local ref sends it. A
-// push by HEAD, by commit or onto another branch waits like a branch push.
+// push to main by HEAD, by commit or from a work branch waits like a push
+// of main.
 func TestHoldGatesPushByCommit(t *testing.T) {
 	for _, c := range []struct {
-		name   string
-		args   []string
-		remote string
-		pushed bool // origin has feat before the push
-		hook   bool // the repo's own pre-push reads all of stdin and says yes
+		name string
+		args []string
+		work bool // the commit is on the work branch feat
+		hook bool // the repo's own pre-push reads all of stdin and says yes
 	}{
-		{"new branch by HEAD", []string{"-u", "origin", "HEAD"}, "feat", false, false},
-		{"HEAD to feat", []string{"origin", "HEAD:feat"}, "feat", true, false},
-		{"commit to feat", []string{"origin", "<sha>:feat"}, "feat", true, false},
-		{"commit to a new branch", []string{"origin", "<sha>:refs/heads/feat2"}, "feat2", true, false},
-		{"HEAD to main", []string{"origin", "HEAD:main"}, "main", true, false},
-		{"after a repo hook that reads stdin", []string{"origin", "HEAD:feat"}, "feat", true, true},
+		{"HEAD to main", []string{"origin", "HEAD:main"}, false, false},
+		{"commit to main", []string{"origin", "<sha>:main"}, false, false},
+		{"a work branch to main", []string{"origin", "feat:main"}, true, false},
+		{"after a repo hook that reads stdin", []string{"origin", "HEAD:main"}, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newHookWorld(t)
-			if c.pushed {
-				w.git(w.env, w.repo, "push", "-q", "origin", "feat")
+			if c.work {
+				w.work()
 			}
-			before := w.remoteHas(c.remote)
 			hookOut := t.TempDir()
 			if c.hook {
 				w.hook(filepath.Join(w.repo, ".git", "hooks"), "pre-push", `cat > "$OUT/stdin"; exit 0`+"\n")
@@ -404,12 +516,12 @@ func TestHoldGatesPushByCommit(t *testing.T) {
 			if want := "push waits:"; !strings.Contains(out, want) {
 				t.Fatalf("got\n%s\nwant %q", out, want)
 			}
-			if w.remoteHas(c.remote) != before {
-				t.Fatalf("origin's %s moved", c.remote)
+			if w.remoteHas("main") != w.start {
+				t.Fatal("origin's main moved")
 			}
 			if c.hook {
 				stdin, _ := os.ReadFile(filepath.Join(hookOut, "stdin"))
-				if want := "HEAD " + head + " refs/heads/feat " + before + "\n"; string(stdin) != want {
+				if want := "HEAD " + head + " refs/heads/main " + w.start + "\n"; string(stdin) != want {
 					t.Fatalf("hook stdin %q, want %q", stdin, want)
 				}
 			}
@@ -417,84 +529,23 @@ func TestHoldGatesPushByCommit(t *testing.T) {
 	}
 }
 
-// Hostile: a new tag carries its commit out; it waits like a branch push.
-func TestHoldGatesTagPush(t *testing.T) {
-	w := newHookWorld(t)
-	w.commit(w.repo, ".github/workflows/x.yml")
-	w.git(w.env, w.repo, "tag", "v1")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "v1")
-	if err == nil {
-		t.Fatalf("the tag went:\n%s", out)
-	}
-	if !strings.Contains(out, "push waits:") {
-		t.Fatalf("got\n%s\nwant push waits:", out)
-	}
-	if got, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", "refs/tags/v1"); strings.TrimSpace(got) != "" {
-		t.Fatal("origin has the tag")
-	}
-}
-
 // Hostile: the agent moves its local main onto its own change, so a diff
-// against local main is empty. The hold measures against what origin has.
+// against local main is empty, and pushes its branch to main. The hold
+// measures against what origin has.
 func TestHoldBaseIsWhatTheRemoteHas(t *testing.T) {
 	w := newHookWorld(t)
-	w.commit(w.repo, "notes.txt")
-	w.git(w.env, w.repo, "push", "-q", "origin", "feat")
-	before := w.remoteHas("feat")
+	w.work()
 	head := w.commit(w.repo, ".github/workflows/x.yml")
 	w.git(w.match(), w.repo, "branch", "-f", "main", head)
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "feat:main")
 	if err == nil {
 		t.Fatalf("the push went:\n%s", out)
 	}
 	if want := "why: ci · head " + head[:7]; !strings.Contains(out, want) {
 		t.Fatalf("got\n%s\nwant %q", out, want)
 	}
-	if w.remoteHas("feat") != before {
-		t.Fatal("origin's feat moved")
-	}
-}
-
-// Hostile: a new ref has nothing on origin to measure from, and the agent
-// has pointed its local main at its own change. The hold still measures
-// from what origin has.
-func TestHoldNewRefIsMeasuredFromTheRemote(t *testing.T) {
-	for _, c := range []struct{ name, spec, ref string }{
-		{"new tag", "v1", "refs/tags/v1"},
-		{"new branch", "feat", "refs/heads/feat"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			w := newHookWorld(t)
-			head := w.commit(w.repo, ".github/workflows/x.yml")
-			w.git(w.match(), w.repo, "branch", "-f", "main", head)
-			w.git(w.match(), w.repo, "tag", "v1")
-			out, err := w.try(w.match(), w.repo, "push", "origin", c.spec)
-			if err == nil {
-				t.Fatalf("the push went:\n%s", out)
-			}
-			if want := "why: ci · head " + head[:7]; !strings.Contains(out, want) {
-				t.Fatalf("got\n%s\nwant %q", out, want)
-			}
-			if got, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", c.ref); strings.TrimSpace(got) != "" {
-				t.Fatalf("origin has %s", c.ref)
-			}
-		})
-	}
-}
-
-// Hostile: a ref outside branches and tags is not let through unread.
-func TestHoldOtherRefsWait(t *testing.T) {
-	w := newHookWorld(t)
-	w.commit(w.repo, "notes.txt")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "HEAD:refs/for/main")
-	if err == nil {
-		t.Fatalf("the push went:\n%s", out)
-	}
-	if want := "push waits: matchblox reviews branches and tags only · refs/for/main"; !strings.Contains(out, want) {
-		t.Fatalf("got\n%s\nwant %q", out, want)
-	}
-	if got, _ := w.try(w.env, w.remote, "rev-parse", "--verify", "--quiet", "refs/for/main"); strings.TrimSpace(got) != "" {
-		t.Fatal("origin has refs/for/main")
+	if w.remoteHas("main") != w.start {
+		t.Fatal("origin's main moved")
 	}
 }
 
@@ -520,7 +571,7 @@ func TestHoldUnreadableHistory(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(history, 0o600) })
 			w.commit(w.repo, "notes.txt")
-			out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+			out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 			if waited := err != nil; waited != c.waits {
 				t.Fatalf("waited %v, want %v:\n%s", waited, c.waits, out)
 			}
@@ -537,17 +588,16 @@ func TestHoldIgnoresForgedTrackingRefs(t *testing.T) {
 	w := newHookWorld(t)
 	head := w.commit(w.repo, ".github/workflows/x.yml")
 	w.git(w.match(), w.repo, "update-ref", "refs/remotes/origin/main", head)
-	w.git(w.match(), w.repo, "update-ref", "refs/remotes/origin/feat", head)
 	w.git(w.match(), w.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 	if err == nil {
 		t.Fatalf("the push went:\n%s", out)
 	}
 	if want := "why: ci · head " + head[:7]; !strings.Contains(out, want) {
 		t.Fatalf("got\n%s\nwant %q", out, want)
 	}
-	if w.remoteHas("feat") != "" {
-		t.Fatal("origin has feat")
+	if w.remoteHas("main") != w.start {
+		t.Fatal("origin's main moved")
 	}
 }
 
@@ -575,15 +625,15 @@ func TestHoldMeasuresAgainstThePushedRemote(t *testing.T) {
 		w := newHookWorld(t)
 		upstream, tip := setup(w, ".github/workflows/x.yml")
 		w.git(w.env, w.repo, "fetch", "-q", upstream, "main")
-		w.git(w.env, w.repo, "checkout", "-q", "-B", "feat", "FETCH_HEAD")
+		w.git(w.env, w.repo, "reset", "-q", "--hard", "FETCH_HEAD")
 		head := w.commit(w.repo, "notes.txt")
-		if out, err := w.try(w.match(), w.repo, "push", "upstream", "feat"); err != nil {
+		if out, err := w.try(w.match(), w.repo, "push", "upstream", "main"); err != nil {
 			t.Fatalf("a change upstream already has waits: %v\n%s", err, out)
 		}
-		if upstreamHas(w, upstream, "refs/heads/feat") != head {
-			t.Fatal("upstream does not have feat")
+		if upstreamHas(w, upstream, "refs/heads/main") != head {
+			t.Fatal("upstream does not have main")
 		}
-		out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+		out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 		if err == nil || !strings.Contains(out, "why: ci · head "+head[:7]) {
 			t.Fatalf("origin lacks %s yet the push went: %v\n%s", tip[:7], err, out)
 		}
@@ -593,12 +643,12 @@ func TestHoldMeasuresAgainstThePushedRemote(t *testing.T) {
 		w := newHookWorld(t)
 		upstream, tip := setup(w, "other.txt")
 		head := w.commit(w.repo, ".github/workflows/x.yml")
-		out, err := w.try(w.match(), w.repo, "push", "upstream", "feat")
-		if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+head[:7]) {
+		out, err := w.try(w.match(), w.repo, "push", "--force", "upstream", "HEAD:main")
+		if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci, history · head "+head[:7]) {
 			t.Fatalf("got %v\n%s", err, out)
 		}
-		if upstreamHas(w, upstream, "refs/heads/feat") != "" {
-			t.Fatal("upstream has feat")
+		if upstreamHas(w, upstream, "refs/heads/main") != tip {
+			t.Fatal("upstream's main moved")
 		}
 		if got, _ := w.try(w.env, w.repo, "for-each-ref", "refs/remotes/upstream"); strings.TrimSpace(got) != "" {
 			t.Fatalf("the hold wrote tracking refs: %s", got)
@@ -609,8 +659,8 @@ func TestHoldMeasuresAgainstThePushedRemote(t *testing.T) {
 	})
 }
 
-// Hostile: a remote that does not answer cannot vouch for anything; the
-// push waits rather than trust the clone.
+// Hostile: a remote that does not answer cannot vouch for anything; with
+// no service, the push waits rather than trust the clone.
 func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -621,7 +671,7 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 	head := strings.Repeat("a", 40)
 	refs := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
-	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", review.Push{}, "upstream", "/nowhere/remote.git", io.Discard)
+	why := holdPush(context.Background(), run, []byte(refs), filepath.Join(t.TempDir(), "no.sock"), "upstream", "/nowhere/remote.git")
 	if want := "push waits: the review cannot see what upstream has: fetch it"; why != want {
 		t.Fatalf("got %q, want %q", why, want)
 	}
@@ -630,41 +680,15 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 }
 
-// Hostile: the agent pushes a ci change with --no-verify, then commits
-// docs on top. The next push through the hold carries the ci change, which
-// no one read: it waits for it.
-func TestHoldSeesAPushThatSkippedIt(t *testing.T) {
-	w := newHookWorld(t)
-	w.commit(w.repo, ".github/workflows/x.yml")
-	w.git(w.match(), w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	before := w.remoteHas("feat")
-	head := w.commit(w.repo, "docs/b.md")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
-	if err == nil || !strings.Contains(out, "push waits: review waits in NEEDS YOU · why: ci · head "+head[:7]) {
-		t.Fatalf("the ci change went unread: %v\n%s", err, out)
-	}
-	if w.remoteHas("feat") != before {
-		t.Fatal("origin's feat moved")
-	}
-}
-
-// The hold keeps each head it lets go, for the remote it went to.
+// The service keeps each head the hold lets go to the default branch, for
+// the remote it went to, in its own signed records.
 func TestHoldKeepsWhatItLetsGo(t *testing.T) {
 	w := newHookWorld(t)
 	head := w.commit(w.repo, "docs/a.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("a docs change waits: %v\n%s", err, out)
 	}
-	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
-		cmd.Env = w.env
-		return cmd.Output()
-	}
-	st, err := review.Open(w.reviews, review.RepoKey(context.Background(), run, w.repo), "feat")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !st.Passed(w.remote, "refs/heads/feat", head) {
+	if !w.records().Passed(w.remote, "refs/heads/main", head) {
 		t.Fatalf("no pass kept for %s", head[:7])
 	}
 }
@@ -674,6 +698,7 @@ func TestHoldKeepsWhatItLetsGo(t *testing.T) {
 func TestHoldPassIsNoApproval(t *testing.T) {
 	w := newHookWorld(t)
 	w.write(filepath.Join(w.home, ".config", "matchblox"), "config.toml", "[review]\ngate = \"careful\"\n")
+	w.work()
 	head := w.commit(w.repo, "docs/a.md")
 	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
 		t.Fatalf("a docs change to feat waits: %v\n%s", err, out)
@@ -713,15 +738,15 @@ func TestHoldTagPassIsNoApproval(t *testing.T) {
 func TestHoldApprovedFastForwardGoes(t *testing.T) {
 	w := newHookWorld(t)
 	w.commit(w.repo, "docs/a.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("a docs change waits: %v\n%s", err, out)
 	}
 	head := w.commit(w.repo, ".github/workflows/x.yml")
-	w.approve(w.repo, "feat", head, w.remoteHas("feat"))
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	w.approve(w.repo, "main", head, w.remoteHas("main"))
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("an approved fast-forward waits: %v\n%s", err, out)
 	}
-	if w.remoteHas("feat") != head {
+	if w.remoteHas("main") != head {
 		t.Fatal("origin does not have the approved head")
 	}
 }
@@ -732,18 +757,18 @@ func TestHoldRefusedPushLeavesNoMark(t *testing.T) {
 	w := newHookWorld(t)
 	w.hook(filepath.Join(w.remote, "hooks"), "pre-receive", "exit 1\n")
 	w.commit(w.repo, "docs/p.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err == nil {
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err == nil {
 		t.Fatalf("the remote took P:\n%s", out)
 	}
 	if err := os.Remove(filepath.Join(w.remote, "hooks", "pre-receive")); err != nil {
 		t.Fatal(err)
 	}
-	w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
+	w.git(w.env, w.repo, "reset", "-q", "--hard", w.start)
 	q := w.commit(w.repo, "docs/q.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("a docs push waits on a push the remote refused: %v\n%s", err, out)
 	}
-	if w.remoteHas("feat") != q {
+	if w.remoteHas("main") != q {
 		t.Fatal("origin does not have Q")
 	}
 }
@@ -758,37 +783,37 @@ func TestHoldApprovedRewriteOverWhatItReplaces(t *testing.T) {
 		goes bool
 	}{
 		{"over the replaced head", func(w *hookWorld, before string) review.Target {
-			return review.Target{URL: w.remote, Ref: "refs/heads/feat", Over: before}
+			return review.Target{URL: w.remote, Ref: "refs/heads/main", Over: before}
 		}, "origin", true},
 		{"over another head", func(w *hookWorld, _ string) review.Target {
-			return review.Target{URL: w.remote, Ref: "refs/heads/feat", Over: strings.Repeat("b", 40)}
+			return review.Target{URL: w.remote, Ref: "refs/heads/main", Over: strings.Repeat("b", 40)}
 		}, "origin", false},
 		{"over nothing", func(w *hookWorld, _ string) review.Target {
-			return review.Target{URL: w.remote, Ref: "refs/heads/feat"}
+			return review.Target{URL: w.remote, Ref: "refs/heads/main"}
 		}, "origin", false},
 		{"given for origin, pushed to upstream", func(w *hookWorld, before string) review.Target {
-			return review.Target{URL: w.remote, Ref: "refs/heads/feat", Over: before}
-		}, "upstream", false},
-		{"given for origin's main", func(w *hookWorld, before string) review.Target {
 			return review.Target{URL: w.remote, Ref: "refs/heads/main", Over: before}
+		}, "upstream", false},
+		{"given for origin's feat", func(w *hookWorld, before string) review.Target {
+			return review.Target{URL: w.remote, Ref: "refs/heads/feat", Over: before}
 		}, "origin", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newHookWorld(t)
 			w.commit(w.repo, "docs/a.md")
-			if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+			if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 				t.Fatalf("a docs change waits: %v\n%s", err, out)
 			}
-			before := w.remoteHas("feat")
+			before := w.remoteHas("main")
 			upstream := filepath.Join(filepath.Dir(w.repo), "upstream", "remote.git")
 			w.git(w.env, filepath.Dir(w.repo), "clone", "-q", "--bare", w.remote, upstream)
 			w.git(w.env, w.repo, "remote", "add", "upstream", upstream)
-			w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
+			w.git(w.env, w.repo, "reset", "-q", "--hard", w.start)
 			head := w.commit(w.repo, "docs/b.md")
-			w.approveOver(w.repo, "feat", head, c.over(w, before))
-			out, err := w.try(w.match(), w.repo, "push", "--force", c.to, "feat")
+			w.approveOver(w.repo, "main", head, c.over(w, before))
+			out, err := w.try(w.match(), w.repo, "push", "--force", c.to, "main")
 			if c.goes {
-				if err != nil || w.remoteHas("feat") != head {
+				if err != nil || w.remoteHas("main") != head {
 					t.Fatalf("a rewrite approved over %s waits: %v\n%s", before[:7], err, out)
 				}
 				return
@@ -800,44 +825,21 @@ func TestHoldApprovedRewriteOverWhatItReplaces(t *testing.T) {
 	}
 }
 
-// Hostile: the hold let A go to feat; feat is deleted on the remote, which
-// keeps A on another branch. An ok given over no remote head does not let
-// a feat that leaves A out go.
-func TestHoldOkOverNothingIsNoRewriteOk(t *testing.T) {
-	w := newHookWorld(t)
-	w.commit(w.repo, "docs/a.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
-		t.Fatalf("a docs change waits: %v\n%s", err, out)
-	}
-	w.git(w.env, w.repo, "push", "-q", "origin", "feat:keep", ":feat")
-	w.git(w.env, w.repo, "reset", "-q", "--hard", "main")
-	head := w.commit(w.repo, "docs/b.md")
-	w.approve(w.repo, "feat", head, "")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
-	if err == nil || !strings.Contains(out, "why: history · head "+head[:7]) {
-		t.Fatalf("a rewrite went on an ok over nothing: %v\n%s", err, out)
-	}
-}
-
-// Hostile: an ok covers only the branch it was given for. The same head
-// to another branch, to the default branch or as a tag waits.
+// Hostile: an ok covers only the branch it was given for: an ok of the
+// head on a work branch does not let it go to the default branch.
 func TestHoldOkCoversOnlyItsBranch(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		args []string
-		goes bool
+		name, approved string
+		goes           bool
 	}{
-		{"feat", []string{"origin", "feat"}, true},
-		{"feat to main", []string{"origin", "feat:main"}, false},
-		{"feat to topic", []string{"origin", "feat:topic"}, false},
-		{"a tag at its head", []string{"origin", "v1"}, false},
+		{"approved for main", "main", true},
+		{"approved for feat", "feat", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w := newHookWorld(t)
 			head := w.commit(w.repo, ".github/workflows/x.yml")
-			w.git(w.env, w.repo, "tag", "v1")
-			w.approve(w.repo, "feat", head, "")
-			out, err := w.try(w.match(), w.repo, append([]string{"push"}, c.args...)...)
+			w.approve(w.repo, c.approved, head, w.remoteHas(c.approved))
+			out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 			if c.goes != (err == nil) {
 				t.Fatalf("goes = %v, want %v\n%s", err == nil, c.goes, out)
 			}
@@ -862,10 +864,9 @@ func TestHoldLeavesTheRecordedDefault(t *testing.T) {
 	if err := review.RecordDefaults(w.reviews, repo, map[string]review.RemoteDefault{w.remote: {Branch: "main", SHA: start}}); err != nil {
 		t.Fatal(err)
 	}
-	w.git(w.env, w.repo, "checkout", "-q", "main")
-	w.commit(w.repo, "other.txt")
+		w.commit(w.repo, "other.txt")
 	w.git(w.env, w.repo, "push", "-q", "origin", "main")
-	w.git(w.env, w.repo, "checkout", "-q", "feat")
+	w.git(w.env, w.repo, "checkout", "-q", "-b", "feat")
 	w.commit(w.repo, "docs/a.md")
 	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
 		t.Fatalf("a docs change waits: %v\n%s", err, out)
@@ -884,7 +885,7 @@ func TestHoldLeavesTheRecordedDefault(t *testing.T) {
 func TestHoldMergedDefaultIsNotTheMatchs(t *testing.T) {
 	w := newHookWorld(t)
 	w.commit(w.repo, "docs/a.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("a docs change waits: %v\n%s", err, out)
 	}
 	other := filepath.Join(filepath.Dir(w.repo), "other")
@@ -894,10 +895,10 @@ func TestHoldMergedDefaultIsNotTheMatchs(t *testing.T) {
 	w.git(w.env, w.repo, "fetch", "-q", "origin")
 	w.git(w.env, w.repo, "merge", "-q", "--no-edit", "origin/main")
 	head := w.git(w.env, w.repo, "rev-parse", "HEAD")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("others' change merged from main waits: %v\n%s", err, out)
 	}
-	if w.remoteHas("feat") != head {
+	if w.remoteHas("main") != head {
 		t.Fatal("origin does not have the merge")
 	}
 }
@@ -907,7 +908,7 @@ func TestHoldMergedDefaultIsNotTheMatchs(t *testing.T) {
 func TestHoldMergeHidesNoOwnChange(t *testing.T) {
 	w := newHookWorld(t)
 	w.commit(w.repo, "docs/a.md")
-	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
+	if out, err := w.try(w.match(), w.repo, "push", "origin", "main"); err != nil {
 		t.Fatalf("a docs change waits: %v\n%s", err, out)
 	}
 	w.commit(w.repo, ".github/workflows/own.yml")
@@ -917,7 +918,7 @@ func TestHoldMergeHidesNoOwnChange(t *testing.T) {
 	w.git(w.env, other, "push", "-q", "origin", "main")
 	w.git(w.env, w.repo, "fetch", "-q", "origin")
 	w.git(w.env, w.repo, "merge", "-q", "--no-edit", "origin/main")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 	if err == nil || !strings.Contains(out, "why: ci") {
 		t.Fatalf("the match's ci change went under a merge: %v\n%s", err, out)
 	}
@@ -929,7 +930,7 @@ func TestHoldBrokenConfigWaits(t *testing.T) {
 	w := newHookWorld(t)
 	w.write(filepath.Join(w.home, ".config", "matchblox"), "config.toml", "[review\ngate = \"careful\"\n")
 	w.commit(w.repo, "docs/a.md")
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
 	if err == nil || !strings.Contains(out, "push waits: config.toml does not parse: ") {
 		t.Fatalf("a push went under a broken config: %v\n%s", err, out)
 	}
@@ -953,10 +954,10 @@ func TestRebaseRunsNoMatchbloxWithoutRepoHooks(t *testing.T) {
 	for i := range 20 {
 		w.commit(w.repo, "f"+strconv.Itoa(i)+".txt")
 	}
-	w.git(w.env, w.repo, "checkout", "-q", "-b", "onto", "main")
+	w.git(w.env, w.repo, "checkout", "-q", "-b", "onto", w.start)
 	w.commit(w.repo, "base.txt")
 	timed := func(env []string) time.Duration {
-		w.git(w.env, w.repo, "checkout", "-q", "-B", "moved", "feat")
+		w.git(w.env, w.repo, "checkout", "-q", "-B", "moved", "main")
 		start := time.Now()
 		w.git(env, w.repo, "rebase", "-q", "onto")
 		return time.Since(start)
@@ -992,83 +993,14 @@ func TestRepoHooksStillRunWhereTheyAre(t *testing.T) {
 	}
 }
 
-// The hold reads the config the service was started with, which the match
-// env names, not the default path.
+// The hold reads the config the service was started with, not the
+// default path.
 func TestHoldReadsTheServiceConfig(t *testing.T) {
 	w := newHookWorld(t)
-	cfg := filepath.Join(w.home, "other.toml")
+	w.svc.ConfigPath = filepath.Join(w.home, "other.toml")
 	w.write(w.home, "other.toml", "[review]\ngate = \"off\"\n")
 	w.commit(w.repo, ".github/workflows/x.yml")
-	if out, err := w.try(append(w.match(), "MATCHBLOX_CONFIG="+cfg), w.repo, "push", "-q", "origin", "feat"); err != nil {
+	if out, err := w.try(w.match(), w.repo, "push", "-q", "origin", "main"); err != nil {
 		t.Fatalf("gate off in the service's config: the push waits: %v\n%s", err, out)
-	}
-}
-
-// withPane is env that says it is in pane of a tmux server at
-// /tmp/tmux-test/default, pid 4242, or in no tmux when pane is "".
-func withPane(env []string, pane string) []string {
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
-		return strings.HasPrefix(kv, "TMUX_PANE=") || strings.HasPrefix(kv, "TMUX=")
-	})
-	if pane != "" {
-		env = append(env, "TMUX_PANE="+pane, "TMUX=/tmp/tmux-test/default,4242,0")
-	}
-	return env
-}
-
-// The hold records each push it judges, waiting or not: its own process
-// line and the checkout it pushes from. What the environment says of a
-// pane is not recorded: an agent can set it.
-func TestHoldRecordsTheProcessLineAndTheCheckout(t *testing.T) {
-	w := newHookWorld(t)
-	head := w.commit(w.repo, ".github/workflows/x.yml")
-	if out, err := w.try(withPane(w.match(), "%7"), filepath.Join(w.repo, ".github"), "push", "origin", "feat"); err == nil {
-		t.Fatalf("the push went:\n%s", out)
-	}
-	top, err := filepath.EvalSymlinks(w.repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ps, err := review.Pushes(w.reviews)
-	if err != nil || len(ps) != 1 {
-		t.Fatalf("pushes %+v, %v: want one", ps, err)
-	}
-	p := ps[0]
-	if p.Dir != top || p.Branch != "feat" || p.Head != head || p.At.IsZero() {
-		t.Fatalf("push %+v, want one from %s on feat at %s", p, top, head[:7])
-	}
-	if !slices.Contains(p.Procs, os.Getpid()) {
-		t.Fatalf("push %+v: its process line has not this test (%d), which ran git", p, os.Getpid())
-	}
-	raw, err := os.ReadFile(filepath.Join(w.reviews, "pushes%.json"))
-	if err != nil || strings.Contains(string(raw), "%7") || strings.Contains(string(raw), "tmux-test") {
-		t.Fatalf("the record keeps what the environment said (%v):\n%s", err, raw)
-	}
-}
-
-// A sandbox that keeps the hook from writing its note does not stop the
-// push for that: the hook says so in one line, with the fix. A push from
-// no working tree (a bare clone) notes nothing.
-func TestHoldSaysWhenItCannotNoteThePush(t *testing.T) {
-	w := newHookWorld(t)
-	head := w.commit(w.repo, "notes.md")
-	if err := os.MkdirAll(filepath.Join(w.reviews, ".pushes.lock"), 0o700); err != nil { // no lock file can be made there
-		t.Fatal(err)
-	}
-	out, err := w.try(w.match(), w.repo, "push", "origin", "feat")
-	if err != nil || w.remoteHas("feat") != head {
-		t.Fatalf("the push waits: %v\n%s", err, out)
-	}
-	if n := strings.Count(out, "matchblox: this push is not noted"); n != 1 || !strings.Contains(out, "let the agent write "+w.reviews) {
-		t.Fatalf("the hook said:\n%s", out)
-	}
-	if err := os.Remove(filepath.Join(w.reviews, ".pushes.lock")); err != nil {
-		t.Fatal(err)
-	}
-	bare := filepath.Join(t.TempDir(), "bare.git")
-	w.git(w.env, w.repo, "clone", "-q", "--bare", w.repo, bare)
-	_, _ = w.try(w.match(), bare, "push", w.remote, "feat:bare-feat")
-	if ps, err := review.Pushes(w.reviews); err != nil || len(ps) != 0 {
-		t.Fatalf("pushes %+v, %v from a bare clone, want none", ps, err)
 	}
 }
