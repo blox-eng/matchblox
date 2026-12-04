@@ -27,8 +27,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/blox-eng/matchblox/internal/gitsafe"
 )
 
 // Run answers git args in dir, as a gitscan.Runner does by running git.
@@ -109,35 +107,14 @@ func init() {
 
 func unsupported(what string) error { return fmt.Errorf("gitread: unsupported: %s", what) }
 
-// restated are the -c settings callers pass that only say what the reader
-// always does: it runs no program, asks no remote and quotes no path.
-var restated = func() map[string]bool {
-	m := map[string]bool{}
-	for i, a := range gitsafe.Args {
-		if a == "-c" && i+1 < len(gitsafe.Args) {
-			m[strings.ToLower(gitsafe.Args[i+1])] = true
-		}
-	}
-	for _, kv := range []string{"core.sshCommand=false", "protocol.allow=never", "credential.helper=", "core.askPass=false", "core.quotePath=false", "core.quotepath=off"} {
-		m[strings.ToLower(kv)] = true
-	}
-	return m
-}()
-
-// dropGlobals drops git's global options that restate the reader.
+// dropGlobals drops the one global option a caller passes, which only
+// says what the reader always does: it quotes no path.
 func dropGlobals(args []string) ([]string, error) {
 	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		switch a := args[0]; a {
-		case "--no-pager", "--no-replace-objects", "--no-optional-locks":
-			args = args[1:]
-		case "-c":
-			if len(args) < 2 || !restated[strings.ToLower(args[1])] {
-				return nil, unsupported("a -c setting")
-			}
-			args = args[2:]
-		default:
-			return nil, unsupported(a)
+		if len(args) < 2 || args[0] != "-c" || !strings.EqualFold(args[1], "core.quotePath=false") {
+			return nil, unsupported(args[0])
 		}
+		args = args[2:]
 	}
 	return args, nil
 }

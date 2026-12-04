@@ -13,7 +13,6 @@ import (
 	"github.com/bluekeyes/go-gitdiff/gitdiff"
 
 	"github.com/blox-eng/matchblox/internal/gitread"
-	"github.com/blox-eng/matchblox/internal/gitsafe"
 	"github.com/blox-eng/matchblox/internal/review"
 )
 
@@ -106,8 +105,9 @@ func buildDesk(t *testing.T, f *fixture) desk {
 	return d
 }
 
-// safe are the flags a caller adds to the real git for a read.
-var safe = append(slices.Clone(gitsafe.Args), "--no-optional-locks", "-c", "core.quotePath=false")
+// safe are the flags that keep the real git's answer plain: no pager, no
+// lock, no quoted path.
+var safe = []string{"--no-pager", "--no-optional-locks", "-c", "core.quotePath=false"}
 
 func TestSameBytesAsGit(t *testing.T) {
 	f := newFixture(t)
