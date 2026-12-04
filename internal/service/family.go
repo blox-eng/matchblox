@@ -212,9 +212,12 @@ func (s *Service) loadFamily() error {
 	return errors.Join(errs...)
 }
 
-// chainName is the name of the chain's first member that has one, else the
-// chain's id.
+// chainName is the chain's own name; for a chain an older build saved with
+// none, its first member's that has one, else its id.
 func chainName(c chains.Chain, sessions []sample.Session) string {
+	if c.Name != "" {
+		return c.Name
+	}
 	for _, m := range c.Members {
 		for _, x := range sessions {
 			if x.Name != "" && memberOf(x).Same(m) {

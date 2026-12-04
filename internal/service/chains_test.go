@@ -872,3 +872,53 @@ func TestASwitchedInAgentGetsItsChainIntroOnce(t *testing.T) {
 		t.Fatalf("told twice: %q", d.text)
 	}
 }
+
+func TestThePersonRenamesAChain(t *testing.T) {
+	s := teamTest(t)
+	mustChain(t, s, "%1", proto.ChainPrefix+"%2")
+	chainInbox(s, fourSessions[1])
+	for _, a := range []proto.Act{
+		{RecID: proto.ChainPrefix + "rename:one=hearth", FromPlaced: true}, // the shell
+		{RecID: proto.ChainPrefix + "rename:hearth=home", Console: true},   // the console
+	} {
+		if res := s.act(context.Background(), a); res.Err != "" {
+			t.Fatalf("%+v: %+v", a, res)
+		}
+	}
+	s.mu.Lock()
+	_, old := s.Chains.Team("one")
+	c, ok := s.Chains.Team("home")
+	s.mu.Unlock()
+	if old || !ok || len(c.Members) != 2 {
+		t.Fatalf("home = %+v %v, one still there: %v", c, ok, old)
+	}
+	want := []string{
+		"[matchblox] the owner renamed your chain one to hearth. To leave it, run: matchblox unchain hearth",
+		"[matchblox] the owner renamed your chain hearth to home. To leave it, run: matchblox unchain home",
+	}
+	if got := chainInbox(s, fourSessions[1]); !slices.Equal(got, want) {
+		t.Fatalf("two heard %q", got)
+	}
+}
+
+func TestOnlyThePersonRenamesAChainToAProperName(t *testing.T) {
+	s := teamTest(t)
+	mustChain(t, s, "%1", proto.ChainPrefix+"%2")
+	for a, want := range map[proto.Act]string{
+		{RecID: proto.ChainPrefix + "rename:one=mine", From: "%1"}:                noRenameChain,
+		{RecID: proto.ChainPrefix + "rename:one=mine", From: "%3", Console: true}: noRenameChain,
+		{RecID: proto.ChainPrefix + "rename:one=mine"}:                            noRenameChain, // unplaced
+		{RecID: proto.ChainPrefix + "rename:one=two words", FromPlaced: true}:     "a name is letters, digits, - and _, and starts with a letter or a digit",
+		{RecID: proto.ChainPrefix + "rename:none=x", FromPlaced: true}:            "no chain is named none",
+	} {
+		if res := s.act(context.Background(), a); res.Err != want {
+			t.Errorf("%+v = %+v, want %q", a, res, want)
+		}
+	}
+	s.mu.Lock()
+	_, ok := s.Chains.Team("one")
+	s.mu.Unlock()
+	if !ok {
+		t.Fatal("a refused rename renamed the chain")
+	}
+}

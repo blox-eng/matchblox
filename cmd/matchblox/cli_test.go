@@ -990,6 +990,18 @@ func TestChainNameJoinsTheTeamBeforeTheMatch(t *testing.T) {
 	}
 }
 
+func TestChainRenameNamesAChainFromAnyPane(t *testing.T) {
+	a, err := chainAct(chainDoc(), []string{"rename", "api", "hearth"}, false, false, "")
+	if err != nil || a.RecID != "chain:rename:api=hearth" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	for _, words := range [][]string{{"rename", "api"}, {"rename", "api", "two words"}, {"rename", "api", "a=b"}} {
+		if _, err := chainAct(chainDoc(), words, false, false, ""); err == nil {
+			t.Errorf("%q: no error", words)
+		}
+	}
+}
+
 func TestChainWhoBecomesPane(t *testing.T) {
 	a, err := chainAct(chainDoc(), []string{"docs"}, false, false, "%3")
 	if err != nil || a.RecID != "chain:%9" {

@@ -56,7 +56,8 @@ func (m Member) key() string {
 
 // Chain is a team: matches on one host that all hear each other, in any
 // repo. Name is the name of the match that started it, kept when that match
-// leaves; "" in a store an older build saved, until the service names it.
+// leaves, until the owner renames the chain; "" in a store an older build
+// saved, until the service names it.
 // Repo is the repo of the match that formed it, "" for none, and does not
 // follow later moves. Spark is when the chain last got news worth showing.
 type Chain struct {
@@ -158,6 +159,22 @@ func (s *Store) FreeName(name string) string {
 		free = name + "-" + strconv.Itoa(n)
 	}
 	return free
+}
+
+// Rename gives the team named team the name name. A name another team
+// has is refused: the owner picks the name, so no -2 is added.
+func (s *Store) Rename(team, name string) error {
+	i := s.teamIndex(team)
+	switch {
+	case i < 0:
+		return fmt.Errorf("no chain is named %s", team)
+	case team == name:
+		return nil
+	case s.teamIndex(name) >= 0:
+		return fmt.Errorf("a chain is named %s already", name)
+	}
+	s.Chains[i].Name = name
+	return nil
 }
 
 // Join adds m to the team named team. ErrIn comes with the team.
