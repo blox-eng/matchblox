@@ -32,7 +32,7 @@ One block gives at most one retry: a block of a call with the same tool name and
 When it goes wrong:
 
 - The footer never shows `accept edits on` within the time limit. matchblox replies with no retry and switches the pane back to auto mode. The agent sees the block as it does today.
-- The footer never shows `auto mode on`, after a retry or after a failed switch. A Needs-you item for that session, with its own state (a `permission` item of the session comes before it; it comes before a `finished` item), says: "Auto mode did not come back after a retry. Press Shift+Tab in this pane until the footer reads auto mode on." Its one action jumps to the pane. matchblox reads that pane's footer at each later hook event of the pane and at each pass of the screen sampler (`internal/sample`), and drops the item when it reads `auto mode on`.
+- The footer never shows `auto mode on`, after a retry or after a failed switch. A Needs-you item for that session, with its own state (a `permission` item of the session comes before it; it comes before a `finished` item), says: "Auto mode did not come back after a retry. Press Shift+Tab in this pane until the footer reads auto mode on." Its one action jumps to the pane. matchblox reads that pane's footer at each later hook event of the pane and every 10 s while the item lasts (the plan, 2026-12-05), and drops the item when it reads `auto mode on`.
 - The session runs outside tmux, or the builder types in that pane or has it in copy mode (the typed-text check `TypedAt` and the copy-mode check from `internal/service/peersend.go`; not its busy check, because the pane is always busy here). matchblox sends no keys and replies with no retry. The agent sees the block as it does today.
 
 ## Non-goals
