@@ -216,6 +216,59 @@ final class SessionTests: XCTestCase {
         expect(terminal, holds: "live-again")
     }
 
+    /// A tap on a build-box row that asks nothing opens its session through desk, as a desk
+    /// row does: the pane is build-box's, it types, it scrolls back into its history, and ◂
+    /// goes home.
+    @MainActor
+    func testRemoteSessionOpensAndGoesBack() {
+        let app = launched()
+        row(app, "api-fix", on: "build-box").tap()
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "api-fix · billing · build-box")
+
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("over-desk")
+        expect(terminal, holds: "over-desk")
+        app.buttons["Hide keyboard"].firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
+
+        var shown = settled(terminal).compactMap(lineNumber)
+        for _ in 0..<15 where (shown.min() ?? Int.max) > 280 {
+            terminal.swipeDown()
+            shown = settled(terminal).compactMap(lineNumber)
+        }
+        XCTAssertLessThanOrEqual(shown.min() ?? Int.max, 280, "the session did not scroll back: \(terminal.value ?? "nil")")
+
+        app.buttons["back-needs-you"].tap()
+        expectNeedsYou(app)
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["row-build-box-api-fix"].exists, app.debugDescription)
+    }
+
+    /// The demo desk loses build-box 3 s after its session opens, for 5 s: the last screen
+    /// stays, dimmed, under "build-box dropped — reconnecting" with no Try again, and once desk
+    /// reaches build-box again it is live with no tap.
+    @MainActor
+    func testDroppedLinkSaysReconnecting() {
+        let app = launched(extra: ["-demoDropPane"])
+        let terminal = openSession(app, "api-fix", on: "build-box")
+        let line = app.staticTexts["build-box dropped — reconnecting"]
+        XCTAssertTrue(line.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.buttons["Try again"].exists, "Try again redials desk, which is not what dropped")
+        XCTAssertTrue((terminal.value as? String ?? "").contains("api-fix · "),
+                      "the dimmed screen lost its lines: \(terminal.value ?? "nil")")
+
+        XCTAssertTrue(line.waitForNonExistence(timeout: 15), "the line stayed: \(app.debugDescription)")
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("back-again")
+        expect(terminal, holds: "back-again")
+    }
+
     /// A session that ends while open goes back to Needs you, which says so. Task 30 built this;
     /// it stays as the guard of the screen's ended phase.
     @MainActor
@@ -491,23 +544,23 @@ final class SessionTests: XCTestCase {
         return app
     }
 
-    /// A row of desk by its name, scrolled into view.
+    /// A row by its machine and name, scrolled into view.
     @MainActor
-    private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        let row = app.descendants(matching: .any)["row-desk-\(name)"]
+    private func row(_ app: XCUIApplication, _ name: String, on machine: String = "desk") -> XCUIElement {
+        let row = app.descendants(matching: .any)["row-\(machine)-\(name)"]
         for _ in 0..<10 {
             if row.waitForExistence(timeout: 2), row.isHittable { return row }
             app.swipeUp(velocity: .slow)
         }
-        XCTFail("no row \(name) on desk: \(app.debugDescription)")
+        XCTFail("no row \(name) on \(machine): \(app.debugDescription)")
         return row
     }
 
     /// Opens the session with a long press on its row, which opens a row that asks too, and
     /// waits for its pane's first line.
     @MainActor
-    private func openSession(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        row(app, name).press(forDuration: 1.0)
+    private func openSession(_ app: XCUIApplication, _ name: String, on machine: String = "desk") -> XCUIElement {
+        row(app, name, on: machine).press(forDuration: 1.0)
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "\(name) · ")

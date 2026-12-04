@@ -183,6 +183,46 @@ final class PaneScreenTests: XCTestCase {
         XCTAssertNil(ended.input([0x6c]))
     }
 
+    /// The desk never listed the session to this phone: its own words, never "ended".
+    func testNotListedSaysSo() {
+        var screen = PaneScreen(name: "api", host: "build-box")
+        XCTAssertNil(screen.apply(.opened(PaneOpened(stream: "", code: PaneCode.notListed))))
+        XCTAssertEqual(screen.phase, .refused("That session is not on this list"))
+        XCTAssertNil(screen.input([0x6c]))
+    }
+
+    /// The desk lost build-box while the session shows: the last screen stays, dimmed, under the
+    /// line, and takes no key; once the desk reaches build-box again it is live with no tap.
+    func testADroppedMachineSaysReconnecting() {
+        var screen = PaneScreen(name: "api", host: "build-box")
+        _ = screen.apply(.opened(PaneOpened(stream: "s-a", snapshot: snapshot())))
+        XCTAssertNil(screen.apply(.machineDropped))
+        XCTAssertEqual(screen.phase, .dimmed)
+        XCTAssertEqual(screen.reach, "build-box dropped — reconnecting")
+        XCTAssertTrue(screen.reconnecting)
+        XCTAssertNil(screen.input([0x6c]))
+
+        XCTAssertNil(screen.apply(.machineBack))
+        XCTAssertEqual(screen.phase, .live)
+        XCTAssertNil(screen.reach)
+        XCTAssertFalse(screen.reconnecting)
+        XCTAssertNotNil(screen.input([0x6c]))
+
+        var ended = PaneScreen(name: "api", host: "build-box")
+        _ = ended.apply(.ended(why: PaneCode.gone))
+        XCTAssertNil(ended.apply(.machineDropped))
+        XCTAssertEqual(ended.phase, .ended("api ended on build-box"))
+    }
+
+    /// A relayed stream the desk ends for its machine (removed, blocked or lost past the grace)
+    /// says the desk's words: the session itself did not end.
+    func testAMachineTheDeskLostSaysWhy() {
+        var screen = live("s-a")
+        _ = screen.apply(.ended(why: "build-box is not reachable: the link ended"))
+        XCTAssertEqual(screen.phase, .refused("build-box is not reachable: the link ended"))
+        XCTAssertNil(screen.input([0x6c]))
+    }
+
     func testEachCodeSaysItsLine() {
         let lines = [
             PaneCode.noTmux: "api runs outside tmux on desk. Run it inside tmux to open it here.",
