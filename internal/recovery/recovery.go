@@ -10,15 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"os"
-	"os/exec"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/blox-eng/matchblox/internal/gitsafe"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
@@ -226,15 +223,13 @@ func (s *Store) git(dir string) Checkout {
 // CheckoutOf is the checkout of dir, as Update reads it.
 func (s *Store) CheckoutOf(dir string) Checkout { return s.git(dir) }
 
-// ReadCheckout reads the checkout of dir with git, within gitWait: Unread
-// when git did not answer in time. It only reads.
+// ReadCheckout reads the checkout of dir in-process, within gitWait:
+// Unread when it took longer. It only reads.
 func ReadCheckout(dir string) Checkout {
 	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
 	defer cancel()
 	git := func(args ...string) (string, error) {
-		c := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...) //nolint:gosec // a folder of the builder's
-		c.WaitDelay, c.Env = time.Second, append(os.Environ(), gitsafe.Env...)
-		out, err := c.Output()
+		out, err := gitread.Run(ctx, dir, args...)
 		return strings.TrimSpace(string(out)), err
 	}
 	root, err := git("rev-parse", "--show-toplevel")

@@ -2,9 +2,13 @@ package gitread_test
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/gitread"
 )
@@ -62,5 +66,38 @@ func TestUnsupported(t *testing.T) {
 		if out, err := gitread.Run(context.Background(), dir, args...); err == nil || !strings.Contains(err.Error(), "gitread: unsupported") {
 			t.Errorf("gitread %s = %q, %v; want unsupported", strings.Join(args, " "), out, err)
 		}
+	}
+}
+
+// TestRunReturnsWhenTheContextEnds: a read that blocks, as on a dead
+// network mount, gives way when the context ends, as a killed git does.
+func TestRunReturnsWhenTheContextEnds(t *testing.T) {
+	f := newFixture(t)
+	dir := f.repo(map[string]string{"a.txt": "one\n"})
+	head := filepath.Join(dir, ".git", "HEAD")
+	if err := os.Remove(head); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(head, 0o600); err != nil {
+		t.Skip("no fifo here:", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := gitread.Run(ctx, dir, "rev-parse", "--show-toplevel")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Run = %v, want the context's end", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run still blocks after its context ended")
+	}
+	// the blocked read ends when the fifo is opened for writing
+	if w, err := os.OpenFile(head, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+		_ = w.Close()
 	}
 }

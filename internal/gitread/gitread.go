@@ -31,8 +31,28 @@ import (
 )
 
 // Run answers git args in dir, as a gitscan.Runner does by running git.
-// A command outside the closed set is an error, never a run of git.
+// A command outside the closed set is an error, never a run of git. It
+// returns when ctx ends, as a killed git would, even while a read of the
+// file system blocks: that read ends on its own.
 func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	type answer struct {
+		out []byte
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		out, err := run(ctx, dir, args...)
+		done <- answer{out, err}
+	}()
+	select {
+	case a := <-done:
+		return a.out, a.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	args, err := dropGlobals(args)
 	if err != nil {
 		return nil, err
