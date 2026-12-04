@@ -761,3 +761,46 @@ func TestAnOkCoversTheBranchUntilANewFile(t *testing.T) {
 		t.Fatalf("Reviews = %+v after a new file, want feat ready at %s", got, next[:7])
 	}
 }
+
+// restart is a new service on w's records folder, as after an upgrade:
+// the same sessions in the same panes.
+func (w *scanWorld) restart() {
+	w.t.Helper()
+	s := New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
+	s.StatePath = w.s.StatePath
+	s.cur.Sessions = slices.Clone(w.s.cur.Sessions)
+	onTestServer(s)
+	w.s = s
+}
+
+// A held push keeps its card when the service restarts on the same
+// records. With records from before (none of the push), the card is gone
+// until the hook asks again, and that ask holds it once more.
+func TestAHeldCardOutlivesARestart(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.held("main", head)
+	waits := func() bool {
+		return slices.ContainsFunc(w.scan(), func(r review.Summary) bool { return r.State == "waits" && r.Head == head })
+	}
+	if !waits() {
+		t.Fatal("no card for the held push")
+	}
+	w.restart()
+	if !waits() {
+		t.Fatalf("after a restart: %+v, want the card of %s", w.s.State().Reviews, head[:7])
+	}
+	records := mustRecords(t, w.s)
+	if err := records.ForgetPushes(func(p review.PushRecord) bool { return p.Head == head }); err != nil {
+		t.Fatal(err)
+	}
+	w.restart()
+	if waits() {
+		t.Fatal("a card with no record of its push")
+	}
+	w.held("main", head)
+	if !waits() {
+		t.Fatalf("the hook asked again: %+v, want the card of %s", w.s.State().Reviews, head[:7])
+	}
+}
