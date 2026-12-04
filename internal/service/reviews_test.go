@@ -222,7 +222,7 @@ func TestScanMarksAWaitingReview(t *testing.T) {
 	s, _ := reviewTest(t, 1)
 	s.scanReviews(t.Context())
 	want := []review.Summary{{
-		Session: "m0", Pane: "%0", Repo: "acme/app", Branch: "feature", Head: "3f9a2c1",
+		Session: "m0", Pane: "%0", Dir: "/work/m0", Repo: "acme/app", Branch: "feature", Head: "3f9a2c1",
 		Commits: 3, Files: 4, Added: 212, Removed: 38,
 		Why:   []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}},
 		State: "waits",
@@ -1138,5 +1138,52 @@ func TestOnePaneTwoCheckoutsOneCard(t *testing.T) {
 	x, _ := s.sessionAt("%1")
 	if dir := s.checkoutOf(x); dir != "/work/b" {
 		t.Fatalf("the review of %%1 opens %s, want /work/b", dir)
+	}
+}
+
+// The desk opens the card's folder and acts there, as the service does:
+// for an agent started in the repository that pushed from a worktree, and
+// for one started in a subfolder, whose push is from the top. y works.
+func TestTheDeskActsInTheFolderOfTheCard(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		where func(w *scanWorld, head string) (cwd, pushed, branch string)
+	}{
+		{"a worktree", func(w *scanWorld, _ string) (string, string, string) {
+			wt := filepath.Join(filepath.Dir(w.repo), "wt")
+			w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
+			return w.repo, wt, "wt-work"
+		}},
+		{"a subfolder", func(w *scanWorld, _ string) (string, string, string) {
+			return filepath.Join(w.repo, ".github"), w.repo, "feat"
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, _ := reviewActWorld(t)
+			head := w.commit(".github/workflows/x.yml")
+			cwd, pushed, branch := c.where(w, head)
+			w.s.mu.Lock()
+			w.s.cur.Sessions[0].Cwd = cwd
+			w.s.mu.Unlock()
+			if err := review.RecordPush(w.s.reviewsRoot(), withDir(pushBy("%0"), pushed, branch)); err != nil {
+				t.Fatal(err)
+			}
+			w.s.scanReviews(t.Context())
+			card, ok := review.CardOf(w.s.State().Reviews, "%0", "ux-pass")
+			if !ok || card.Dir != pushed {
+				t.Fatalf("card %+v of %+v, want one of %s", card, w.s.State().Reviews, pushed)
+			}
+			res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: card.Dir})
+			var body proto.ReviewComments
+			if res.Err != "" || json.Unmarshal(res.Body, &body) != nil || body.For == nil {
+				t.Fatalf("the desk's read in %s: %+v", card.Dir, res)
+			}
+			if res := w.reviewAct(proto.ReviewOKPrefix, proto.ReviewAct{Head: head, Dir: card.Dir, ReviewFor: *body.For}); res.Err != "" {
+				t.Fatalf("y in %s: %+v", card.Dir, res)
+			}
+			if !w.store(branch).Approved(head) {
+				t.Fatal("the head is not approved")
+			}
+		})
 	}
 }

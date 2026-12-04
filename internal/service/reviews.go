@@ -168,7 +168,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 		}
 		for _, r := range j.next.sums {
 			x, ok := owners.of(j.dir, r.Branch, j.pushed)
-			r.Session, r.Pane, r.Folder = x.Name, x.Pane, ""
+			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", j.dir
 			if !ok {
 				r.Folder = filepath.Base(j.dir)
 			}
@@ -291,9 +291,16 @@ func (o reviewOwners) of(dir, branch string, pushed bool) (sample.Session, bool)
 	return x, true
 }
 
-// checkoutOf is where x works: the checkout its pane pushed from last,
+// checkoutOf is where x works: the folder of its card (review.CardOf),
+// which the desk opens too, else the checkout its pane pushed from last,
 // else the folder it started in.
 func (s *Service) checkoutOf(x sample.Session) string {
+	s.mu.Lock()
+	r, ok := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
+	s.mu.Unlock()
+	if ok && r.Dir != "" {
+		return r.Dir
+	}
 	o, _ := s.reviewOwners()
 	if p, ok := o.newest(x); ok {
 		return p.Dir

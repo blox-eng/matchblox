@@ -86,8 +86,7 @@ func (m Model) unheldOf(s sample.Session) string {
 }
 
 // reviewOf is the review of s that needs the owner, as its host's scan
-// sent it: a head pushed without review first, then one that waits, then
-// one the scan cannot read.
+// sent it (review.CardOf).
 func (m Model) reviewOf(s sample.Session) (review.Summary, bool) {
 	if s.Name == "" {
 		return review.Summary{}, false
@@ -96,12 +95,7 @@ func (m Model) reviewOf(s sample.Session) (review.Summary, bool) {
 	if s.Host != "" && s.Host != m.opt.Host {
 		sums = m.stateOf(s.Host).Reviews
 	}
-	for _, state := range []string{"pushed-unreviewed", "waits", "cannot-read"} {
-		if i := slices.IndexFunc(sums, func(r review.Summary) bool { return r.Of(s.Pane, s.Name) && r.State == state }); i >= 0 {
-			return sums[i], true
-		}
-	}
-	return review.Summary{}, false
+	return review.CardOf(sums, s.Pane, s.Name)
 }
 
 // needSince is when a match in NEEDS YOU began to wait: the oldest of its

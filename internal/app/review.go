@@ -88,6 +88,9 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 		return m, m.reviewFocus() // already open: the keys go back to it
 	}
 	spec := reviewSpec{name: m.cardName(s), pane: s.Pane, dir: s.Cwd, base: m.startBranch(s)}
+	if r, ok := m.reviewOf(s); ok && r.Dir != "" {
+		spec.dir = r.Dir // where it pushed from, which the service acts in
+	}
 	if host != m.opt.Host {
 		spec.host = host
 	}

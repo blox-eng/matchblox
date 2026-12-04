@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +18,7 @@ type Summary struct {
 	Session string   `json:"session"`
 	Pane    string   `json:"pane,omitempty"`   // the session's pane: two sessions may share a name
 	Folder  string   `json:"folder,omitempty"` // of a review no session owns: its checkout's base name
+	Dir     string   `json:"dir,omitempty"`    // the checkout the review reads: where the desk and the service read and act
 	Repo    string   `json:"repo"`
 	Branch  string   `json:"branch"`
 	Head    string   `json:"head"`
@@ -63,6 +65,18 @@ func (s Summary) Of(pane, name string) bool {
 		return s.Pane == pane
 	}
 	return name != "" && s.Session == name
+}
+
+// CardOf is the card of the session in pane, named name, that needs the
+// owner first: a head pushed without review, then one that waits, then
+// one the scan cannot read. The desk opens it and the service acts on it.
+func CardOf(sums []Summary, pane, name string) (Summary, bool) {
+	for _, state := range []string{"pushed-unreviewed", "waits", "cannot-read"} {
+		if i := slices.IndexFunc(sums, func(r Summary) bool { return r.Of(pane, name) && r.State == state }); i >= 0 {
+			return sums[i], true
+		}
+	}
+	return Summary{}, false
 }
 
 // Card names the card: its session, pane, branch and head.
