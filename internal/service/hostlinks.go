@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -214,9 +215,12 @@ func (l *HostLinks) changed() {
 	}
 }
 
-// snapshot keeps st, the host's newest state.
+// snapshot keeps st, the host's newest state. A state the host sent
+// again unchanged is no change: two machines that link each other send
+// their states on every change, and would echo them back and forth.
 func (l *HostLinks) snapshot(k *hostLink, st proto.State) {
 	l.mu.Lock()
+	news := st.History != nil || st.Found != nil || st.Used != nil
 	if st.History != nil {
 		k.hist = st.History
 	}
@@ -225,6 +229,10 @@ func (l *HostLinks) snapshot(k *hostLink, st proto.State) {
 		k.foundGen++
 	}
 	st.History, st.Found, st.Used = nil, nil, nil
+	if !news && k.st != nil && reflect.DeepEqual(*k.st, st) {
+		l.mu.Unlock()
+		return
+	}
 	k.st, k.link.State = &st, &st
 	k.stGen++
 	l.ver++
