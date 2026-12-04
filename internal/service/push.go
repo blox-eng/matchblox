@@ -28,6 +28,10 @@ const pushJudgeTimeout = 50 * time.Second
 
 const zeroSHA = "0000000000000000000000000000000000000000"
 
+// pushAsksAtOnce is how many pushes the service judges at once. Past it, a
+// push to the default branch waits and every other push goes, unjudged.
+const pushAsksAtOnce = 4
+
 // pushAct judges the push a match's pre-push hook asks about, as the
 // hook's process pid: why it waits, "" when it goes. Only a line to the
 // remote's default branch is judged; every other line goes, also when the
@@ -41,6 +45,12 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	defer cancel()
 	if !filepath.IsAbs(ask.Dir) {
 		return proto.PushReply{Why: "push waits: matchblox cannot tell which checkout pushes"}
+	}
+	select {
+	case s.pushAsks <- struct{}{}:
+		defer func() { <-s.pushAsks }()
+	default:
+		return s.busyPush(ask)
 	}
 	run := s.reviewGit()
 	if !s.matchCheckout(ctx, run, ask.Dir) {
@@ -120,6 +130,24 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	for _, p := range passes {
 		if err := records.AddPass(p); err != nil {
 			return proto.PushReply{Why: "push waits: the review cannot keep that " + p.Head[:7] + " went: " + err.Error()}
+		}
+	}
+	return proto.PushReply{}
+}
+
+// busyPush answers a push while the service judges pushAsksAtOnce others:
+// a line to the default branch the records name, else to main or master,
+// waits; every other line goes.
+func (s *Service) busyPush(ask proto.PushAsk) proto.PushReply {
+	guard := []string{"main", "master"}
+	if records, err := s.reviewRecords(); err == nil {
+		if b := records.Defaults()[ask.URL].Branch; b != "" {
+			guard = []string{b}
+		}
+	}
+	for line := range strings.SplitSeq(ask.Refs, "\n") {
+		if f := strings.Fields(line); len(f) == 4 && slices.ContainsFunc(guard, func(b string) bool { return f[2] == "refs/heads/"+b }) {
+			return proto.PushReply{Why: "push waits: matchblox is judging other pushes · push again in a moment"}
 		}
 	}
 	return proto.PushReply{}

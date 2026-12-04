@@ -407,3 +407,19 @@ func TestTheServiceAsksOnlyACheckoutsRemotes(t *testing.T) {
 		t.Fatalf("the service asked %s, no remote of the checkout", elsewhere)
 	}
 }
+
+// Hostile: many asks at once. Past pushAsksAtOnce the service judges no
+// more: a work branch goes, the default branch waits.
+func TestPushAsksPastTheBoundFailClosedOnTheDefaultBranch(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	for range pushAsksAtOnce {
+		w.s.pushAsks <- struct{}{}
+	}
+	if why := pushOver(t, w.s, 4242, w.askOf("feat", w.git(w.repo, "rev-parse", "feat"))); why != "" {
+		t.Fatalf("a work branch waits: %q", why)
+	}
+	if why := pushOver(t, w.s, 4242, w.askOf("main", w.git(w.repo, "rev-parse", "main"))); !strings.Contains(why, "other pushes") {
+		t.Fatalf("got %q, want main to wait for the other pushes", why)
+	}
+}
