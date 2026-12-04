@@ -1006,9 +1006,14 @@ func (w *walker) clear() {
 // opens presses key until the console draws want. The key can come before
 // the state it needs, such as the stoker that the last Enter starts through
 // the service: then it only flashes a hint, and keys typed next run as list
-// keys (#344). A flash is cleared and the key pressed again.
+// keys (#344). A flash is cleared and the key pressed again. The clear's esc
+// also leaves the view the key was pressed on, so the walk opens it again.
 func (w *walker) opens(what, want, key string) {
 	w.t.Helper()
+	view := ""
+	if at := slices.IndexFunc(viewWords, func(v struct{ name, word string }) bool { return w.onView(v.name) }); at >= 0 {
+		view = viewWords[at].name
+	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		from := len(w.term.text())
@@ -1022,6 +1027,9 @@ func (w *walker) opens(what, want, key string) {
 			w.t.Fatalf("%s: %q never drew %q; the screen:\n%s", what, key, want, w.term.screen())
 		}
 		w.clear()
+		if view != "" {
+			w.toView(view)
+		}
 	}
 }
 
