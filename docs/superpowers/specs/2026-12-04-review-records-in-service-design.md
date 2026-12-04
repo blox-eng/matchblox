@@ -40,7 +40,7 @@ Review happens at the PR, not at each push.
    - Old unsigned passes are migrated once, at upgrade.
 3. **No service:**
    - A work-branch push goes, and the scan shows it later as ready for review.
-   - Only a push to the default branch waits, with "push waits: matchblox is not running · start it, then push again".
+   - Only a push to the default branch waits, with "push waits: matchblox is not running · start it, then push again" when the socket is not there, and "push waits: cannot reach matchblox (a sandbox may block its socket) · start it or allow its socket, then push again" when it is there and does not answer.
 4. **Ownership rules, in order:**
    1. The pane whose process pushed this head.
    2. The pane that pushed this branch from this checkout.

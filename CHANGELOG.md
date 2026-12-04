@@ -9,34 +9,38 @@ All notable changes to matchblox are in this file. The format follows
 ### Changed
 
 - **Work branches never wait for review.** An agent's push to any branch
-  could wait for your read, and the push hook judged it and kept its own
-  records, which an agent could forge. Now you review at the pull
-  request: a pushed branch is `ready for review` on its session's row,
-  out of NEEDS YOU and off the phone, and only a push to the default
-  branch, or a rewrite of it, waits at its stop. The service judges each push, finds the session
-  that pushed from the kernel's word, and keeps the records itself,
-  signed, outside every folder a match is given; the card goes to that
-  session, also outside tmux. With matchblox not running, only a push to
-  the default branch waits. Upgrading: the passes older versions kept
-  move into the new records once, at the first start, so a head they let
-  go shows no card; a push to a work branch that waited before now goes.
-  A commit never pushed shows no card. A ready branch clears once it is
-  merged, also by a squash, or deleted on the remote, and keeps its ok
-  through a rebase that adds no file. A work branch the review cannot
-  read stays on its quiet line. With matchblox not running, `main` and
-  `master` wait when the remote names no default branch, and a delete of
-  the default branch waits.
+  could wait for your read, and the push hook judged it from records an
+  agent could write. Now you review at the pull request: a pushed branch
+  is `ready for review` on its session's row, out of NEEDS YOU and off
+  the phone. Only a push to the default branch, a rewrite of it or a
+  delete of it waits at its stop. The service judges each push, finds the
+  session that pushed from the kernel's word, and keeps its records
+  itself, signed, outside every folder a match is given. It asks each
+  remote itself, at most once in 30 seconds, and trusts no ref of the
+  clone: a change on the default branch that no pass and no ok covers
+  shows as pushed without review, whoever pushed it, and a head the clone
+  lacks says `fetch first`. A card's diff, on the desk and on the phone,
+  runs from the base the service measured, and `y` binds that base. A
+  ready branch clears once the remote's default branch has its files, by
+  a merge, a squash or a rebase, or once the remote deletes it; a branch
+  on two remotes is one line. Every held push has a card, also one to a
+  remote other than `origin`, and `d` dismisses it. With matchblox not
+  running, only a push or a delete of the default branch waits.
+  Upgrading: the passes and oks older versions kept move into the new
+  records once, at the first start; a held push from before shows its
+  card again when its hook asks; a push to a work branch that waited
+  before now goes. A change on the default branch since the last head the
+  hold let go shows once as pushed without review: `y` settles it.
 
 ### Security
 
-- **The review reads only what is pushed.** The service's and the desk's git reads run no signature program, pager
-  or hook that a checkout's config names, and ignore replace refs and
-  grafts. A push meets the level of the repository it goes to. The
-  service answers pushes only from a match's checkout and asks only that
-  checkout's remotes. An ok, a remote's recorded default branch and the
-  start of a review count only when the service signed them; older
-  approvals are signed once at the upgrade. One session's asks never
-  drop another session's records.
+- **Reviews run no program of an agent's.** The service reads agent
+  repositories without running their programs, and asks a remote only
+  over https or ssh. A push meets the level of the repository it goes to.
+  The service answers pushes only from a match's checkout and asks only
+  that checkout's remotes. An ok, a dismissal, a remote's recorded
+  default branch and the start of a review count only when the service
+  signed them. One session's asks never drop another session's records.
 
 ### Fixed
 
