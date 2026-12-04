@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -187,8 +186,10 @@ var diffFlags = []string{"--no-color", "--no-ext-diff", "--no-textconv"}
 // trackedFlags diff the tracked files: a renamed file is one file.
 var trackedFlags = append(slices.Clone(diffFlags), "-M")
 
-// loadReview reads the diff of the session: its sentence when there is
-// none to review, and the whole diff unless it is too large.
+// loadReview reads the diff of the session: of its card's head when it
+// has one, else of its checkout with the files git does not track yet.
+// Its sentence when there is none to review, and the whole diff unless it
+// is too large.
 func loadReview(spec reviewSpec) reviewLoaded {
 	git := func(args ...string) (string, error) { return reviewGit(spec.host, spec.dir, args...) }
 	noGit := reviewLoaded{why: "No changes to review: " + spec.name + " has no git folder."}
@@ -198,9 +199,9 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	if out, err := git("rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(out) != "true" {
 		return noGit
 	}
-	on, _ := git("symbolic-ref", "--short", "-q", "HEAD")
-	if why := review.OffBranch(spec.branch, filepath.Base(spec.dir), strings.TrimSpace(on)); why != "" {
-		return reviewLoaded{why: why}
+	head := spec.head
+	if head == "" {
+		head = "HEAD"
 	}
 	against, sha, gone := review.Base(git, spec.base)
 	if sha == "" {
@@ -210,31 +211,34 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	if gone {
 		d.note = "The diff shows against " + against + ". " + spec.base + " is gone on " + reviewHostLabel(spec.host) + "."
 	}
-	if out, err := git("merge-base", sha, "HEAD"); err == nil && strings.TrimSpace(out) != "" {
+	if out, err := git("merge-base", "--end-of-options", sha, head); err == nil && strings.TrimSpace(out) != "" {
 		d.mergeBase = strings.TrimSpace(out)
 	}
-	if out, err := git("rev-parse", "HEAD"); err == nil {
+	if out, err := git("rev-parse", "--verify", "--end-of-options", head+"^{commit}"); err == nil {
 		d.head = strings.TrimSpace(out)
 	}
-	if out, err := git("log", "--reverse", "--format=%h%x00%s", "--end-of-options", d.mergeBase+"..HEAD"); err == nil {
+	if out, err := git("log", "--reverse", "--format=%h%x00%s", "--end-of-options", d.mergeBase+".."+head); err == nil {
 		for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 			if hash, subject, ok := strings.Cut(line, "\x00"); ok {
 				d.commits = append(d.commits, review.Commit{Hash: hash, Subject: subject})
 			}
 		}
 	}
-	if out, err := git("status", "--porcelain=v1", "-z", "--no-renames"); err == nil {
-		d.dirty = strings.Count(out, "\x00")
+	var fresh []reviewFile
+	if spec.head == "" { // the checkout: its changes not committed count too
+		if out, err := git("status", "--porcelain=v1", "-z", "--no-renames"); err == nil {
+			d.dirty = strings.Count(out, "\x00")
+		}
+		var freshNote string
+		if fresh, freshNote = reviewUntracked(spec); freshNote != "" {
+			d.note = strings.TrimSpace(d.note + " " + freshNote)
+		}
 	}
-	out, err := git(append([]string{"diff", "--numstat", "-z"}, append(slices.Clone(trackedFlags), "--end-of-options", d.mergeBase)...)...)
+	out, err := git(append([]string{"diff", "--numstat", "-z"}, append(slices.Clone(trackedFlags), spec.span(d.mergeBase)...)...)...)
 	if err != nil {
 		return reviewLoaded{why: "review did not open: git did not answer."}
 	}
 	d.files = parseNumstat(out)
-	fresh, freshNote := reviewUntracked(spec)
-	if freshNote != "" {
-		d.note = strings.TrimSpace(d.note + " " + freshNote)
-	}
 	if len(d.files) == 0 && len(fresh) == 0 {
 		return reviewLoaded{why: spec.name + " has no changes against " + against + "."}
 	}
@@ -250,7 +254,7 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	if d.big {
 		return done()
 	}
-	full, err := git(append([]string{"diff", "-U3"}, append(slices.Clone(trackedFlags), "--end-of-options", d.mergeBase)...)...)
+	full, err := git(append([]string{"diff", "-U3"}, append(slices.Clone(trackedFlags), spec.span(d.mergeBase)...)...)...)
 	if err != nil {
 		d.big = true // too large, or unreadable as a whole: each file opens on its own
 		return done()
@@ -333,13 +337,22 @@ func reviewUntracked(spec reviewSpec) (files []reviewFile, note string) {
 	return files, note
 }
 
+// span is what a diff of spec reads from base: to the card's head, else
+// to the checkout's files.
+func (spec reviewSpec) span(base string) []string {
+	if spec.head == "" {
+		return []string{"--end-of-options", base}
+	}
+	return []string{"--end-of-options", base, spec.head}
+}
+
 // loadReviewFile reads one file of a large diff.
 func loadReviewFile(spec reviewSpec, mergeBase string, at int, f reviewFile) reviewFileLoaded {
 	paths := []string{":(literal)" + f.path}
 	if f.old != "" && f.old != f.path {
 		paths = append(paths, ":(literal)"+f.old)
 	}
-	out, err := reviewGit(spec.host, spec.dir, append([]string{"diff", "-U3"}, append(slices.Clone(trackedFlags), append([]string{"--end-of-options", mergeBase, "--"}, paths...)...)...)...)
+	out, err := reviewGit(spec.host, spec.dir, append([]string{"diff", "-U3"}, append(slices.Clone(trackedFlags), append(spec.span(mergeBase), append([]string{"--"}, paths...)...)...)...)...)
 	switch {
 	case errors.Is(err, errReviewBig):
 		f.lines, f.loaded, f.cut = []reviewLine{{kind: 'm', text: "this file's diff is too large to show"}}, true, true

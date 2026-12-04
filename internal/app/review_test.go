@@ -1925,19 +1925,26 @@ func TestLargeDiffReturnsToFileList(t *testing.T) {
 	}
 }
 
-// D on a card of a branch the checkout is not on does not show that
-// checkout's branch: it says which branch to check out, and where.
-func TestAReviewOfAnotherBranchSaysToCheckItOut(t *testing.T) {
-	repo := reviewRepo(t)
-	got := loadReview(reviewSpec{name: "ux-pass", dir: repo, base: "main", branch: "fix-1"})
-	if want := "the review is of fix-1, and " + filepath.Base(repo) + " is on ux-pass · check out fix-1 there to review it"; got.why != want || got.diff != nil {
-		t.Fatalf("the review read %q, want %q", got.why, want)
+// The review of a card reads the card's head, which need not be checked
+// out: the diff of base..head, never the checkout's HEAD or its files.
+func TestTheDeskReadsTheCardAtItsHead(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	reviewGitIn(t, dir, "checkout", "-q", "main")
+	reviewWrite(t, dir, "loose.txt", "not the card's\n")
+	spec := reviewSpec{name: "ux-pass", dir: dir, base: "main", branch: "ux-pass", head: head}
+	if argv := reviewArgv("/bin/matchblox", spec); !slices.Contains(argv, "--head") || !slices.Contains(argv, head) {
+		t.Fatalf("the review pane's argv %q names no head", argv)
 	}
-	if got := loadReview(reviewSpec{name: "ux-pass", dir: repo, base: "main", branch: "ux-pass"}); got.why != "" || got.diff == nil {
-		t.Fatalf("the review of the branch it is on: %q", got.why)
+	got := loadReview(spec)
+	if got.why != "" || got.diff == nil || got.diff.head != head {
+		t.Fatalf("the review %+v, want ux-pass at %s", got, head[:7])
 	}
-	f, err := reviewFrameFromArgv(New(Options{}), []string{"--kind=review", "--session", "ux-pass", "--pane", "%7", "--dir", repo, "--branch", "fix-1"})
-	if err != nil || f.rev.spec.branch != "fix-1" {
-		t.Fatalf("the frame's spec %+v, %v", f.rev.spec, err)
+	var names []string
+	for _, f := range got.diff.files {
+		names = append(names, f.path)
+	}
+	if !slices.Equal(names, []string{"a.go", "b.go"}) || got.diff.dirty != 0 {
+		t.Fatalf("files %q, dirty %d: want a.go and b.go of the card alone", names, got.diff.dirty)
 	}
 }

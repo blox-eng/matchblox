@@ -1,7 +1,6 @@
 package review
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -82,16 +81,6 @@ func CardOf(sums []Summary, pane, name string) (Summary, bool) {
 		}
 	}
 	return Summary{}, false
-}
-
-// OffBranch is why the review of branch does not open in folder, which
-// is on another branch (on, "" for none): its diff would be that branch's.
-// "" when folder is on branch, or the card names none.
-func OffBranch(branch, folder, on string) string {
-	if branch == "" || branch == on {
-		return ""
-	}
-	return "the review is of " + branch + ", and " + folder + " is on " + cmp.Or(on, "no branch") + " · check out " + branch + " there to review it"
 }
 
 // Card names the card: its session, pane, branch and head, as one line

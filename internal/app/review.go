@@ -25,6 +25,7 @@ import (
 // card. host is "" for this machine.
 type reviewSpec struct {
 	name, host, pane, dir, base, branch string
+	head                                string // the card's head: read it, not the checkout. "": the checkout as it is
 }
 
 // reviewOn is the review the list opened in the agent seat. host and pane
@@ -56,6 +57,9 @@ func reviewArgv(self string, spec reviewSpec) []string {
 	}
 	if spec.branch != "" {
 		argv = append(argv, "--branch", spec.branch)
+	}
+	if spec.head != "" {
+		argv = append(argv, "--head", spec.head)
 	}
 	return argv
 }
@@ -92,7 +96,7 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 	}
 	spec := reviewSpec{name: m.cardName(s), pane: s.Pane, dir: s.Cwd, base: m.startBranch(s)}
 	if r, ok := m.reviewOf(s); ok && r.Dir != "" {
-		spec.dir, spec.branch = r.Dir, r.Branch // where it pushed from, which the service acts in
+		spec.dir, spec.branch, spec.head = r.Dir, r.Branch, r.Head // the card, where the service acts too
 	}
 	if host != m.opt.Host {
 		spec.host = host

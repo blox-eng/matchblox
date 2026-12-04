@@ -1104,15 +1104,21 @@ func TestADeletedCheckoutIsForgotten(t *testing.T) {
 	}
 }
 
-// The review a session opens is of the checkout it pushed from, not of
-// the folder it started in.
+// The review a session opens is of its card, in the checkout it pushed
+// from, not of the folder it started in.
 func TestTheReviewOpensWhereThePushWas(t *testing.T) {
 	w, _ := reviewActWorld(t)
 	wt := filepath.Join(filepath.Dir(w.repo), "wt")
 	w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
-	if err := recordPushTo(w.s, withDir(pushBy("%0"), wt, "wt-work")); err != nil {
+	if err := os.WriteFile(filepath.Join(wt, "wt.md"), []byte("wt\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	w.git(wt, "add", "-A")
+	w.git(wt, "commit", "-q", "-m", "wt")
+	w.git(wt, "push", "-q", "--no-verify", "origin", "wt-work")
+	recordPush(t, w.s, withDir(pushBy("%0"), wt, "wt-work"))
+	onTestServer(w.s)
+	w.s.scanReviews(t.Context())
 	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
 	var read proto.ReviewRead
 	if res.Err != "" || json.Unmarshal([]byte(res.Body), &read) != nil || read.Dir != wt {
@@ -1250,20 +1256,6 @@ func TestASharedCheckoutsCardIsThePanesThatPushedItsHead(t *testing.T) {
 	s.scanReviews(t.Context())
 	if got := headsBy(s.State().Reviews); got["api-fix%1"] != "5a5a5a5" || len(got) != 1 {
 		t.Fatalf("reviews by owner %v, want 5a5a5a5 on api-fix in %%1", got)
-	}
-}
-
-// A card of a branch the checkout is not on does not open another
-// branch's diff: the read says which branch to check out, and where.
-func TestACardOfAnotherBranchSaysToCheckItOut(t *testing.T) {
-	w, _ := reviewActWorld(t)
-	w.commit("a.go")
-	w.s.mu.Lock()
-	w.s.cur.Reviews = []review.Summary{{Session: "ux-pass", Pane: "%0", Branch: "fix-1", Head: "3f9a2c1", State: "pushed-unreviewed", Dir: w.repo}}
-	w.s.mu.Unlock()
-	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
-	if want := "the review is of fix-1, and " + filepath.Base(w.repo) + " is on feat · check out fix-1 there to review it"; res.Err != want {
-		t.Fatalf("the read: %+v, want %q", res, want)
 	}
 }
 
@@ -1481,5 +1473,80 @@ func TestAnOkOfAPushedHeadSaysNoPush(t *testing.T) {
 	}
 	if loads := fake.Loads(); len(loads) != 1 || loads[0].Text != "review ok · "+head[:7] {
 		t.Fatalf("pastes %+v, want one review ok · %s", loads, head[:7])
+	}
+}
+
+// An agent on a work branch pushes it to main, and the gate holds it. The
+// checkout stays on its branch, yet the held head has its card, on the
+// pusher, and its review reads that head: never the checkout's HEAD,
+// which has moved on.
+func TestAHeldPushOfABranchNotCheckedOutHasACard(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.git(w.repo, "remote", "set-head", "origin", "main")
+	w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+	w.s.PeerPane = func(int) string { return "%0" }
+	onTestServer(w.s)
+	head := w.commit(".github/workflows/x.yml")
+	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.Contains(why, "why: ci") {
+		t.Fatalf("the push to main went: %q", why)
+	}
+	later := w.commit("docs/later.md")
+	w.s.scanReviews(t.Context())
+	card, ok := review.CardOf(w.s.State().Reviews, "%0", "ux-pass")
+	if !ok || card.State != "waits" || card.Branch != "main" || card.Head != head {
+		t.Fatalf("card %+v of %+v, want main held at %s", card, w.s.State().Reviews, head[:7])
+	}
+	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
+	var read proto.ReviewRead
+	if res.Err != "" || json.Unmarshal(res.Body, &read) != nil || read.Review.Head != head || read.Review.Branch != "main" {
+		t.Fatalf("the read %+v (%s), want main at %s, not %s", read.Review, res.Err, head[:7], later[:7])
+	}
+	if res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: w.repo}); res.Err != "" {
+		t.Fatalf("a read of the card's comments at its head: %+v", res)
+	}
+	if res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: later, Dir: w.repo}); res.Err == "" {
+		t.Fatal("an act at the checkout's HEAD went for the card of another head")
+	}
+}
+
+// A session with no card is acted on in the folder it started in, the
+// one the desk sends, though its newest push was from another checkout.
+func TestADeskActOnASessionWithNoCard(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	wt := filepath.Join(filepath.Dir(w.repo), "wt")
+	w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
+	recordPush(t, w.s, withDir(pushBy("%0"), wt, "wt-work"))
+	onTestServer(w.s)
+	head := w.commit("a.go")
+	w.s.scanReviews(t.Context())
+	if _, ok := review.CardOf(w.s.State().Reviews, "%0", "ux-pass"); ok {
+		t.Fatalf("a card: %+v", w.s.State().Reviews)
+	}
+	if res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: w.repo}); res.Err != "" {
+		t.Fatalf("the desk's act in the start folder: %+v", res)
+	}
+}
+
+// What a phone is told when an act fails names no folder: a folder's name
+// never leaves the host.
+func TestAPhoneErrorNamesNoFolder(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("a.go")
+	w.s.mu.Lock()
+	w.s.cur.Reviews = []review.Summary{{Session: "ux-pass", Pane: "%0", Branch: "fix-1", Head: strings.Repeat("e", 40), State: "pushed-unreviewed", Dir: w.repo}}
+	w.s.mu.Unlock()
+	folder := filepath.Base(w.repo)
+	for _, a := range []struct {
+		prefix string
+		in     proto.ReviewAct
+	}{
+		{proto.ReviewPrefix, proto.ReviewAct{}},
+		{proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: "elsewhere"}},
+		{proto.ReviewOKPrefix, proto.ReviewAct{Head: head, Dir: w.s.phoneToken(w.repo)}},
+	} {
+		res := reviewActAs(t, w, pocketHello, a.prefix, a.in)
+		if res.Err == "" || strings.Contains(res.Err, folder) {
+			t.Errorf("%s: the phone is told %q", a.prefix, res.Err)
+		}
 	}
 }

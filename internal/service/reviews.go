@@ -419,19 +419,15 @@ func (o reviewOwners) owner(c *checkout, branch, head string) (x sample.Session,
 	return x, time.Time{}, len(in) > 0
 }
 
-// checkoutOf is where x works: the folder of its card (review.CardOf),
-// which the desk opens too, else the checkout it pushed from last, else
-// the folder it started in.
+// checkoutOf is where x's review is read and acted on: the folder of its
+// card (review.CardOf), else the folder it started in. The desk opens
+// the same one.
 func (s *Service) checkoutOf(x sample.Session) string {
 	s.mu.Lock()
 	r, ok := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
 	s.mu.Unlock()
 	if ok && r.Dir != "" {
 		return r.Dir
-	}
-	o, _ := s.reviewOwners()
-	if p, ok := o.newest(x); ok {
-		return p.Dir
 	}
 	return x.Cwd
 }
@@ -769,6 +765,28 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			}
 		}
 	}
+	// A push the gate held of a branch the checkout is not on has its card
+	// at the head it held, the newest per branch.
+	pushes, err := records.Pushes()
+	if err != nil {
+		return nil, nil, err
+	}
+	shown := map[string]bool{}
+	for i := len(pushes) - 1; i >= 0; i-- {
+		p := pushes[i]
+		if !p.Held || p.Dir != dir || onBranch && p.Branch == branch || shown[p.Branch] {
+			continue
+		}
+		shown[p.Branch] = true
+		remoteSHA := tracking[ownRemote].Heads[p.Branch]
+		if remoteSHA == p.Head {
+			continue
+		}
+		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: views[ownRemote]}
+		if _, err := judge(in, "waits"); err != nil {
+			return nil, nil, err
+		}
+	}
 	if !started {
 		if err := review.MarkStarted(s.reviewsRoot(), m.repo); err != nil {
 			return nil, nil, err
@@ -1054,6 +1072,9 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
 	}
+	s.mu.Lock()
+	card, carded := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
+	s.mu.Unlock()
 	x.Cwd = s.checkoutOf(x)
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
 	defer cancel()
@@ -1062,15 +1083,18 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		out, err := run(ctx, x.Cwd, args...)
 		return strings.TrimSpace(string(out)), err
 	}
-	if prefix == proto.ReviewPrefix {
-		s.mu.Lock()
-		card, _ := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
-		s.mu.Unlock()
-		on, _ := git("symbolic-ref", "--short", "-q", "HEAD")
-		if why := review.OffBranch(card.Branch, filepath.Base(x.Cwd), on); why != "" {
-			return proto.Result{Err: why}
+	// The review is of the card's head and branch, which need not be
+	// checked out; a session with no card is reviewed at its HEAD.
+	head, branch := card.Head, card.Branch
+	if !carded {
+		var err error
+		if head, err = git("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"); err != nil {
+			return proto.Result{Err: "git cannot read the head of " + x.Name}
 		}
-		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd))
+		branch, _ = git("symbolic-ref", "--short", "-q", "HEAD")
+	}
+	if prefix == proto.ReviewPrefix {
+		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd), head, branch)
 	}
 	var in proto.ReviewAct
 	if json.Unmarshal([]byte(a.Text), &in) != nil || in.Head == "" || in.Dir == "" {
@@ -1079,15 +1103,10 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if phone && in.Dir != dirOf(x.Cwd) || !phone && filepath.Clean(in.Dir) != dirOf(x.Cwd) {
 		return proto.Result{Err: x.Name + " is not in the folder this review read · open the review again"}
 	}
-	head, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}")
-	if err != nil {
-		return proto.Result{Err: "git cannot read the head of " + x.Name}
-	}
 	if head != in.Head {
 		return proto.Result{Err: x.Name + " has a newer commit · review it first"}
 	}
-	branch, err := git("symbolic-ref", "--short", "-q", "HEAD")
-	if err != nil || branch == "" {
+	if branch == "" {
 		return proto.Result{Err: x.Name + " is on no branch: a review is kept per branch"}
 	}
 	changed := proto.Result{Err: x.Name + " changed branch · review it again"}
@@ -1250,18 +1269,18 @@ func (s *Service) reviewBase(git func(...string) (string, error), x sample.Sessi
 	return against, sha, note
 }
 
-// reviewRead answers a review: read: the change a push of x's branch
-// sends, as Pocket draws it.
-func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(...string) (string, error), x sample.Session, dir string) proto.Result {
+// reviewRead answers a review: read: the change of branch at head, as
+// Pocket draws it.
+func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(...string) (string, error), x sample.Session, dir, head, branch string) proto.Result {
 	against, sha, note := s.reviewBase(git, x)
 	if sha == "" {
 		return proto.Result{Err: "No changes to review: " + x.Name + " has no base branch to compare with (main, master or origin/HEAD)."}
 	}
-	r, err := review.Load(ctx, run, x.Cwd, sha)
+	r, err := review.LoadAt(ctx, run, x.Cwd, sha, head)
 	if err != nil {
 		return proto.Result{Err: "No changes to review: git cannot read " + x.Name + "."}
 	}
-	r.Session, r.Note = x.Name, note
+	r.Session, r.Branch, r.Note = x.Name, branch, note
 	raw, err := fitReviewRead(proto.ReviewRead{Dir: dir, Against: against, Review: r}, reviewReadMaxBody)
 	if err != nil {
 		return proto.Result{Err: err.Error()}

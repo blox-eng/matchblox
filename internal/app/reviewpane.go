@@ -99,6 +99,7 @@ func reviewFrameFromArgv(m Model, args []string) (frameModel, error) {
 	fs.StringVar(&spec.dir, "dir", "", "")
 	fs.StringVar(&spec.base, "base", "", "")
 	fs.StringVar(&spec.branch, "branch", "", "")
+	fs.StringVar(&spec.head, "head", "", "")
 	if err := fs.Parse(args); err != nil {
 		return frameModel{}, err
 	}
