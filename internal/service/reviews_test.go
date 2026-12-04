@@ -1318,3 +1318,30 @@ func TestTheScanDoesNotWaitOnThePushesLock(t *testing.T) {
 	}
 }
 
+// A push whose pane is gone is forgotten after 14 days; a live pane's
+// push, and a newer one, are kept.
+func TestAPushOfAClosedPaneAgesOut(t *testing.T) {
+	s, _ := worktrees(t)
+	for _, p := range []struct {
+		pane, dir, branch string
+		age               time.Duration
+	}{{"%9", "/work/a", "feature", 15 * 24 * time.Hour}, {"%9", "/work/a", "other", 24 * time.Hour}, {"%1", "/work/b", "feature", 15 * 24 * time.Hour}} {
+		push := withDir(pushBy(p.pane), p.dir, p.branch)
+		push.At = time.Now().Add(-p.age)
+		if err := review.RecordPush(context.Background(), s.reviewsRoot(), push); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.scanReviews(t.Context())
+	ps, err := review.Pushes(s.reviewsRoot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, p := range ps {
+		kept = append(kept, p.Dir+" "+p.Branch)
+	}
+	if !slices.Equal(kept, []string{"/work/a other", "/work/b feature"}) {
+		t.Fatalf("pushes kept %q, want a's newer one and b's of a live pane", kept)
+	}
+}

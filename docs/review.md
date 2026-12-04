@@ -184,7 +184,8 @@ Only when no live session is in that checkout does matchblox show the
 review under a `no session · <folder>` row in `NEEDS YOU`, with the line
 `start a session in <folder> to review it`. That row sends no phone card
 and counts in no `need you` number: nothing can act on it until a session
-starts there. A checkout that was deleted is forgotten.
+starts there. The note of a checkout that was deleted is forgotten, and
+so is a note 14 days old whose pane has closed.
 
 ## The review cannot read
 

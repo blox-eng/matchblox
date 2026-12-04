@@ -37,6 +37,9 @@ const reviewsEvery = 5 * time.Second
 // reviewPool is how many matches the scan reads at once.
 const reviewPool = 4
 
+// pushKept is how long a push whose pane closed is kept.
+const pushKept = 14 * 24 * time.Hour
+
 // reviewMatchTimeout bounds the git of one match: a slow one gives its own
 // "cannot-read" and leaves the others be.
 var reviewMatchTimeout = 10 * time.Second
@@ -172,8 +175,12 @@ func (s *Service) scanReviews(ctx context.Context) {
 			}
 		}
 	}
-	if len(gone) > 0 {
-		s.forgetPushes(ctx, func(p review.Push) bool { return slices.Contains(gone, p.Dir) })
+	forget := func(p review.Push) bool {
+		_, live := owners.pusher(p)
+		return slices.Contains(gone, p.Dir) || !live && s.now().Sub(p.At) > pushKept
+	}
+	if slices.ContainsFunc(owners.pushes, forget) {
+		s.forgetPushes(ctx, forget)
 	}
 	// The worktrees of one repository share its refs, so each reads the same
 	// remote head: its card shows once, in the checkout that pushed it.
@@ -372,7 +379,7 @@ func (s *Service) forgetPushes(ctx context.Context, forget func(review.Push) boo
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer cancel()
 	if err := review.ForgetPushes(ctx, s.reviewsRoot(), forget); err != nil && ctx.Err() == nil {
-		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts:", err)
+		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts and closed panes:", err)
 	}
 }
 
