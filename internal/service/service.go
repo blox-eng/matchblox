@@ -600,7 +600,10 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 				cancel(err)
 				return
 			}
-			pid, _ := transport.PeerPID(nc)
+			pid, ok := transport.PeerPID(nc)
+			if !ok || pid <= 0 {
+				pid = unknownPeer
+			}
 			go s.HandlePeer(ctx, transport.NewConn(nc), pid) //nolint:errcheck // a console that leaves is not an error
 		}
 	}()
@@ -1246,8 +1249,12 @@ func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 	return s.HandlePeer(ctx, c, 0)
 }
 
-// HandlePeer serves one console or command whose process is pid (0: not
-// known). With pid known, the pane of each act is the one pid runs in,
+// unknownPeer is the pid of a caller on the socket whose process the
+// kernel did not name: never the person.
+const unknownPeer = -1
+
+// HandlePeer serves one console or command whose process is pid: 0 for a
+// console in this process, unknownPeer for one the kernel did not name. With pid known, the pane of each act is the one pid runs in,
 // whatever the act says. A request that panics closes only its own
 // connection; the log names no part of it.
 func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (err error) {
@@ -1398,9 +1405,10 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: "bad act"})
 			continue
 		}
+		placed := pid == 0 // a console in this process: no other caller reaches it
 		if pid > 0 {
 			a.From, a.FromPlaced = s.callerPane(pid)
-			a.FromKnown = true
+			a.FromKnown, placed = true, a.FromPlaced
 		}
 		if phone {
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
@@ -1434,6 +1442,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			// A console in a pane the stoker drove, or in the stoker's own,
 			// is an agent that says it is one.
 			a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
+			if a.Console && ownersAct(a.RecID) && !placed {
+				a.Console = false // a review or a rule: only a caller with a pane or a terminal of no agent's
+			}
 			a.Phone = s.phoneOf(h, pid, a)
 			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""
 			res := s.act(actCtx, a)

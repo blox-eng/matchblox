@@ -63,8 +63,8 @@ func (s *Service) paneOfTTY(pid int) (string, bool) {
 // stoker's, whose terminal (dev of its #{pane_tty}) is pid's controlling
 // terminal (tty), or else the pane of the agent that runs on that terminal:
 // "" for none, as when tmux runs no server. ok is false
-// when pid has no terminal, or tmux fails another way: then nothing
-// tells whose the terminal is.
+// when pid has no terminal, when it is the terminal of an agent outside
+// tmux, or tmux fails another way: then nothing tells whose it is.
 func (s *Service) paneOfTerminal(pid int, tty func(int) (ttyDevice, bool), dev func(string) (ttyDevice, bool)) (pane string, ok bool) {
 	want, ok := tty(pid)
 	if !ok {
@@ -91,8 +91,9 @@ func (s *Service) paneOfTerminal(pid int, tty func(int) (ttyDevice, bool), dev f
 	sessions := slices.Clone(s.cur.Sessions)
 	s.mu.Unlock()
 	for _, x := range sessions {
-		if d, ok := tty(x.PID); ok && d == want && x.Pane != "" {
-			return x.Pane, true
+		if d, ok := tty(x.PID); ok && d == want {
+			// an agent outside tmux has no pane: its terminal is not the person's
+			return x.Pane, x.Pane != ""
 		}
 	}
 	return "", true
