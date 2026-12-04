@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,8 +41,8 @@ const pushesFile = "pushes%.json"
 
 // RecordPush keeps p as the last push of its head from its checkout and
 // branch, with the newest few other heads of that checkout and branch.
-func RecordPush(root string, p Push) error {
-	return editPushes(root, func(ps []Push) []Push {
+func RecordPush(ctx context.Context, root string, p Push) error {
+	return editPushes(ctx, root, func(ps []Push) []Push {
 		ps = append(slices.DeleteFunc(ps, func(o Push) bool { return o.Dir == p.Dir && o.Branch == p.Branch && o.Head == p.Head }), p)
 		n := 0
 		for i := len(ps) - 1; i >= 0; i-- {
@@ -55,14 +56,9 @@ func RecordPush(root string, p Push) error {
 	})
 }
 
-// ForgetPushes drops the pushes from the checkouts in dirs.
-func ForgetPushes(root string, dirs []string) error {
-	if len(dirs) == 0 {
-		return nil
-	}
-	return editPushes(root, func(ps []Push) []Push {
-		return slices.DeleteFunc(ps, func(p Push) bool { return slices.Contains(dirs, p.Dir) })
-	})
+// ForgetPushes drops the pushes forget names.
+func ForgetPushes(ctx context.Context, root string, forget func(Push) bool) error {
+	return editPushes(ctx, root, func(ps []Push) []Push { return slices.DeleteFunc(ps, forget) })
 }
 
 // Pushes are the pushes kept under root, oldest first.
@@ -91,11 +87,26 @@ func (e *badPushes) Error() string {
 
 func (e *badPushes) Unwrap() error { return e.err }
 
-func editPushes(root string, edit func([]Push) []Push) error {
+// lockPushes takes the pushes lock, trying again until ctx is done.
+func lockPushes(ctx context.Context, root string) (*os.File, error) {
+	for {
+		f, err := filelock.TryLock(filepath.Join(root, ".pushes.lock"))
+		if !errors.Is(err, filelock.ErrLocked) {
+			return f, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("review: the pushes are locked: %w", ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+func editPushes(ctx context.Context, root string, edit func([]Push) []Push) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
-	f, err := filelock.Lock(filepath.Join(root, ".pushes.lock"))
+	f, err := lockPushes(ctx, root)
 	if err != nil {
 		return err
 	}

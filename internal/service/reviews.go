@@ -172,8 +172,8 @@ func (s *Service) scanReviews(ctx context.Context) {
 			}
 		}
 	}
-	if err := review.ForgetPushes(s.reviewsRoot(), gone); err != nil {
-		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts:", err)
+	if len(gone) > 0 {
+		s.forgetPushes(ctx, func(p review.Push) bool { return slices.Contains(gone, p.Dir) })
 	}
 	// The worktrees of one repository share its refs, so each reads the same
 	// remote head: its card shows once, in the checkout that pushed it.
@@ -364,6 +364,16 @@ func (s *Service) checkoutOf(x sample.Session) string {
 		return p.Dir
 	}
 	return x.Cwd
+}
+
+// forgetPushes drops the pushes forget names, unless a hook holds the
+// pushes for more than a moment: the next scan tries again.
+func (s *Service) forgetPushes(ctx context.Context, forget func(review.Push) bool) {
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := review.ForgetPushes(ctx, s.reviewsRoot(), forget); err != nil && ctx.Err() == nil {
+		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts:", err)
+	}
 }
 
 // checkoutGone: no folder is at dir, a checkout a push was recorded from.

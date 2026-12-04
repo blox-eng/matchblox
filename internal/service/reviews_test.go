@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/filelock"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
@@ -209,7 +210,7 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 		dir := fmt.Sprintf("/work/m%d", i)
 		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
 		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
-		if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy(fmt.Sprintf("%%%d", i)), dir, "feature")); err != nil {
+		if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy(fmt.Sprintf("%%%d", i)), dir, "feature")); err != nil {
 			tb.Fatal(err)
 		}
 	}
@@ -670,7 +671,7 @@ func (w *scanWorld) singleBranch() {
 	w.s.mu.Lock()
 	w.s.cur.Sessions[0].Cwd = clone
 	w.s.mu.Unlock()
-	if err := review.RecordPush(w.s.reviewsRoot(), withDir(pushBy("%0"), clone, "feat")); err != nil {
+	if err := review.RecordPush(context.Background(), w.s.reviewsRoot(), withDir(pushBy("%0"), clone, "feat")); err != nil {
 		w.t.Fatal(err) // the match works in the clone now
 	}
 }
@@ -906,7 +907,7 @@ func withDir(p review.Push, dir, branch string) review.Push {
 // pushFrom records that pane pushed branch feature from dir.
 func pushFrom(t *testing.T, s *Service, pane, dir string) {
 	t.Helper()
-	if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy(pane), dir, "feature")); err != nil {
+	if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy(pane), dir, "feature")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -985,7 +986,7 @@ func TestAnUnpushedFolderGoesToASessionInIt(t *testing.T) {
 // gets its review, though that push was of another branch.
 func TestAnUnownedCardGoesToTheSessionThatPushedThere(t *testing.T) {
 	s, _ := worktrees(t)
-	if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy("%2"), "/work/main", "other")); err != nil {
+	if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy("%2"), "/work/main", "other")); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -1054,7 +1055,7 @@ func TestTheReviewOpensWhereThePushWas(t *testing.T) {
 	w, _ := reviewActWorld(t)
 	wt := filepath.Join(filepath.Dir(w.repo), "wt")
 	w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
-	if err := review.RecordPush(w.s.reviewsRoot(), withDir(pushBy("%0"), wt, "wt-work")); err != nil {
+	if err := review.RecordPush(context.Background(), w.s.reviewsRoot(), withDir(pushBy("%0"), wt, "wt-work")); err != nil {
 		t.Fatal(err)
 	}
 	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
@@ -1076,7 +1077,7 @@ func TestAReviewDoesNotFollowAReusedPid(t *testing.T) {
 	s.mu.Unlock()
 	p := withDir(pushBy("%1"), "/work/a", "feature")
 	p.At = time.Now().Add(-time.Hour)
-	if err := review.RecordPush(s.reviewsRoot(), p); err != nil {
+	if err := review.RecordPush(context.Background(), s.reviewsRoot(), p); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -1095,12 +1096,12 @@ func TestAPushIsThePanesItsHookRanUnder(t *testing.T) {
 	s, _ := worktrees(t)
 	p := withDir(pushBy("%2"), "/work/a", "feature")
 	t.Setenv("TMUX_PANE", "%1")
-	if err := review.RecordPush(s.reviewsRoot(), p); err != nil {
+	if err := review.RecordPush(context.Background(), s.reviewsRoot(), p); err != nil {
 		t.Fatal(err)
 	}
 	sandboxed := withDir(pushBy("%1"), "/work/b", "feature")
 	sandboxed.NS = "pid:[1]"
-	if err := review.RecordPush(s.reviewsRoot(), sandboxed); err != nil {
+	if err := review.RecordPush(context.Background(), s.reviewsRoot(), sandboxed); err != nil {
 		t.Fatal(err)
 	}
 	s.reviewNS = "pid:[2]"
@@ -1126,7 +1127,7 @@ func TestAStokerPushOwnsItsStokerPane(t *testing.T) {
 		{ID: "%3", PID: testPanePID("%3"), Socket: testSocket, Server: testServer},
 	}
 	s.mu.Unlock()
-	if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy("%3@stoker"), "/work/a", "feature")); err != nil {
+	if err := review.RecordPush(context.Background(), s.reviewsRoot(), withDir(pushBy("%3@stoker"), "/work/a", "feature")); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -1204,7 +1205,7 @@ func TestTheDeskActsInTheFolderOfTheCard(t *testing.T) {
 			w.s.mu.Lock()
 			w.s.cur.Sessions[0].Cwd = cwd
 			w.s.mu.Unlock()
-			if err := review.RecordPush(w.s.reviewsRoot(), withDir(pushBy("%0"), pushed, branch)); err != nil {
+			if err := review.RecordPush(context.Background(), w.s.reviewsRoot(), withDir(pushBy("%0"), pushed, branch)); err != nil {
 				t.Fatal(err)
 			}
 			w.s.scanReviews(t.Context())
@@ -1234,7 +1235,7 @@ func TestASharedCheckoutsCardIsThePanesThatPushedItsHead(t *testing.T) {
 	for _, p := range []struct{ pane, head string }{{"%1", "5a5a5a5"}, {"%2", "9b9b9b9"}} {
 		push := withDir(pushBy(p.pane), "/work/main", "feature")
 		push.Head = p.head
-		if err := review.RecordPush(s.reviewsRoot(), push); err != nil {
+		if err := review.RecordPush(context.Background(), s.reviewsRoot(), push); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1270,7 +1271,7 @@ func TestAPushedBranchShowsOnceAcrossWorktrees(t *testing.T) {
 	for _, p := range []struct{ pane, dir, head string }{{"%1", "/work/a", "3f9a2c1"}, {"%2", "/work/b", "4e5f6a7"}} {
 		push := withDir(pushBy(p.pane), p.dir, "feature")
 		push.Head = p.head
-		if err := review.RecordPush(s.reviewsRoot(), push); err != nil {
+		if err := review.RecordPush(context.Background(), s.reviewsRoot(), push); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1289,3 +1290,31 @@ func TestAPushedBranchShowsOnceAcrossWorktrees(t *testing.T) {
 		t.Fatalf("3f9a2c1 pushed without review shows as %q in %+v, want once, on %%1 in /work/a", copies, s.State().Reviews)
 	}
 }
+
+// A hook that holds the pushes lock does not stall the scan: it leaves
+// the forget for a later scan.
+func TestTheScanDoesNotWaitOnThePushesLock(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%1", "/work/gone")
+	lock, err := filelock.Lock(filepath.Join(s.reviewsRoot(), ".pushes.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { s.scanReviews(t.Context()); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		_ = lock.Close()
+		t.Fatal("the scan waits on the pushes lock")
+	}
+	if ps, _ := review.Pushes(s.reviewsRoot()); len(ps) != 1 {
+		t.Fatalf("pushes %+v, want the gone checkout's kept while the lock is held", ps)
+	}
+	_ = lock.Close()
+	s.scanReviews(t.Context())
+	if ps, _ := review.Pushes(s.reviewsRoot()); len(ps) != 0 {
+		t.Fatalf("pushes %+v, want none once the lock is free", ps)
+	}
+}
+

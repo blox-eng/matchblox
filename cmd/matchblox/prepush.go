@@ -182,7 +182,7 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfg
 		if isBranch && filepath.IsAbs(dir) { // the pusher owns the review of this checkout and branch, whatever the verdict
 			p := pusher
 			p.Dir, p.Branch, p.Head, p.At = dir, branch, local, time.Now().UTC()
-			if err := review.RecordPush(reviews, p); err != nil {
+			if err := recordPush(ctx, reviews, p); err != nil {
 				_, _ = fmt.Fprintf(stderr, "matchblox: this push is not noted (%v): its review goes to a session started in %s · let the agent write %s to keep it with this session\n", err, dir, reviews)
 			}
 		}
@@ -197,6 +197,13 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfg
 		}
 	}
 	return ""
+}
+
+// recordPush keeps p, waiting a few seconds at most for the pushes lock.
+func recordPush(ctx context.Context, reviews string, p review.Push) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return review.RecordPush(ctx, reviews, p)
 }
 
 // passed is one line of a push the hold lets go.
