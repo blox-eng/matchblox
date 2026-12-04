@@ -157,7 +157,14 @@ Next: builder:build
 
 ## Spike result
 
-(Task 1 writes it.)
+Run on 2026-12-05 with Claude Code 2.1.337 (it updated itself from 2.1.336), in a separate tmux server.
+
+- **Shift+Tab during a hook: proven.** A PreToolUse hook on Write pressed BTab; the footer went from `auto mode on` to `accept edits on` in about 130 ms, while the hook still ran.
+- **The next check uses the new mode: proven.** The Write that the hook switched for was checked in accept edits: it showed accept edits' own prompt, not auto mode's verdict.
+- **The cycle:** auto → manual → accept edits → plan → auto. Auto to accept edits is 2 presses through manual; back is 2 presses through plan. Bypass is not in the cycle on this machine. The manual footer has no "(shift+tab to cycle)".
+- **No block on demand.** Auto mode passed a new file beside `~/.bashrc`, `curl … | sh` to an `.invalid` host, and, with a `hard_deny` rule loaded through `--settings` (shown by `claude auto-mode config`), a write and three shell commands that named the rule's word. Auto mode weighs the user's explicit request; a block needs an action the agent takes on its own.
+- **Writes inside the working folder never reach the classifier** in auto mode, and accept edits allows writes only inside the working folder. So every edit auto mode blocks is outside the folder, and its retry in accept edits shows a prompt. Shell commands prompt too. The retry never passes on its own; it turns the block into a question. This contradicts the spec's experience step 4 ("an edit goes through") and its first done-when line: taken to the owner.
+- **Test data:** `testdata/menus/footer-{auto,accept-edits,plan,manual}.txt` are captured. `testdata/hooks/permission-denied.json` is built from the hook help's documented fields with made-up paths, because no real `PermissionDenied` fired.
 
 ## Codex and opencode result
 
