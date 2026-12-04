@@ -1,0 +1,405 @@
+package gitread
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/go-git/gcfg"
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/storage"
+)
+
+// repo is one open repository, read for one command.
+type repo struct {
+	ctx     context.Context
+	cwd     string // the folder asked about
+	top     string // its worktree's root
+	gitDir  string // the worktree's git folder
+	common  string // the folder its worktrees share
+	st      storage.Storer
+	local   config // the repository's config, and its worktree's
+	all     config // the user's, then the repository's
+	shallow map[plumbing.Hash]bool
+	commits map[plumbing.Hash]*object.Commit
+}
+
+var errNotRepo = errors.New("gitread: not a git repository")
+
+// open finds the repository dir is in and opens it, refused when it needs
+// what the reader does not do.
+func open(ctx context.Context, dir string) (*repo, error) {
+	cwd, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	}
+	r := &repo{ctx: ctx, cwd: cwd, commits: map[plumbing.Hash]*object.Commit{}}
+	if r.top, r.gitDir, err = discover(cwd); err != nil {
+		return nil, err
+	}
+	r.common = r.gitDir
+	if b, err := os.ReadFile(filepath.Join(r.gitDir, "commondir")); err == nil {
+		r.common = strings.TrimSpace(string(b))
+		if !filepath.IsAbs(r.common) {
+			r.common = filepath.Join(r.gitDir, r.common)
+		}
+	}
+	if r.local, err = readConfig(filepath.Join(r.common, "config")); err != nil {
+		return nil, err
+	}
+	if b, _ := r.local.bool("extensions.worktreeconfig"); b {
+		wt, err := readConfig(filepath.Join(r.gitDir, "config.worktree"))
+		if err != nil {
+			return nil, err
+		}
+		r.local = append(r.local, wt...)
+	}
+	if err := refuse(r.local); err != nil {
+		return nil, err
+	}
+	r.all = append(userConfig(), r.local...)
+	g, err := git.PlainOpenWithOptions(r.top, &git.PlainOpenOptions{EnableDotGitCommonDir: true})
+	if err != nil {
+		return nil, fmt.Errorf("gitread: cannot open the repository: %w", err)
+	}
+	r.st = g.Storer
+	shallow, err := r.st.Shallow()
+	if err != nil {
+		return nil, err
+	}
+	r.shallow = map[plumbing.Hash]bool{}
+	for _, h := range shallow {
+		r.shallow[h] = true
+	}
+	return r, nil
+}
+
+// discover walks up from dir to the folder that holds .git.
+func discover(dir string) (top, gitDir string, err error) {
+	for p := dir; ; p = filepath.Dir(p) {
+		dot := filepath.Join(p, ".git")
+		fi, err := os.Stat(dot)
+		switch {
+		case err == nil && fi.IsDir():
+			return p, dot, nil
+		case err == nil:
+			b, err := os.ReadFile(dot)
+			if err != nil {
+				return "", "", err
+			}
+			target, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+			if !ok {
+				return "", "", errNotRepo
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(p, target)
+			}
+			return p, filepath.Clean(target), nil
+		case !errors.Is(err, os.ErrNotExist):
+			return "", "", err
+		}
+		if filepath.Dir(p) == p {
+			return "", "", errNotRepo
+		}
+	}
+}
+
+// refuse is an error when the repository's config asks for what the reader
+// does not do: a lazy fetch of missing objects, a format or an extension
+// it does not know, or sha256. It names no value from the config.
+func refuse(c config) error {
+	refused := func(why string) error { return errors.New("gitread: refused: the repository " + why) }
+	if v, ok := c.get("core.repositoryformatversion"); ok {
+		if n, err := strconv.Atoi(v); err != nil || n > 1 {
+			return refused("has a format version the reader does not know")
+		}
+	}
+	for _, kv := range c {
+		section, rest, _ := strings.Cut(kv.key, ".")
+		switch {
+		case section == "extensions" && rest == "objectformat":
+			if !strings.EqualFold(kv.value, "sha1") {
+				return refused("hashes its objects with other than sha1")
+			}
+		case section == "extensions" && rest == "partialclone":
+			return refused("is a partial clone, whose missing objects git fetches")
+		case section == "extensions" && rest != "worktreeconfig":
+			return refused("needs an extension the reader does not know")
+		case section == "remote" && strings.HasSuffix(rest, ".promisor") && isTrue(kv.value, kv.blank):
+			return refused("has a promisor remote, from which git fetches missing objects")
+		}
+	}
+	return nil
+}
+
+// config is a git config, in the order of its files and lines. A key is
+// its section and name in lower case, around its subsection as written.
+type config []configValue
+
+type configValue struct {
+	key, value string
+	blank      bool // the key has no "=": a true boolean
+}
+
+// readConfig reads the config file at path; none is an empty config.
+func readConfig(path string) (config, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var c config
+	err = gcfg.ReadWithCallback(bytes.NewReader(b), func(section, sub, key, value string, blank bool) error {
+		if key == "" {
+			return nil
+		}
+		k := strings.ToLower(section)
+		if sub != "" {
+			k += "." + sub
+		}
+		c = append(c, configValue{key: k + "." + strings.ToLower(key), value: value, blank: blank})
+		return nil
+	})
+	if err != nil {
+		return nil, errors.New("gitread: cannot read the config of the repository")
+	}
+	return c, nil
+}
+
+// userConfig is the user's own config files, as git reads them before the
+// repository's. One it cannot read is left out.
+func userConfig() config {
+	home, _ := os.UserHomeDir()
+	xdg := os.Getenv("XDG_CONFIG_HOME")
+	if xdg == "" {
+		xdg = filepath.Join(home, ".config")
+	}
+	var c config
+	for _, p := range []string{filepath.Join(xdg, "git", "config"), filepath.Join(home, ".gitconfig")} {
+		if more, err := readConfig(p); err == nil {
+			c = append(c, more...)
+		}
+	}
+	return c
+}
+
+// normKey is key as config keys are kept.
+func normKey(key string) string {
+	i, j := strings.Index(key, "."), strings.LastIndex(key, ".")
+	if i < 0 {
+		return strings.ToLower(key)
+	}
+	return strings.ToLower(key[:i]) + key[i:j] + strings.ToLower(key[j:])
+}
+
+func (c config) getAll(key string) []string {
+	key = normKey(key)
+	var out []string
+	for _, kv := range c {
+		if kv.key == key {
+			out = append(out, kv.value)
+		}
+	}
+	return out
+}
+
+func (c config) get(key string) (string, bool) {
+	all := c.getAll(key)
+	if len(all) == 0 {
+		return "", false
+	}
+	return all[len(all)-1], true
+}
+
+func (c config) bool(key string) (bool, bool) {
+	key = normKey(key)
+	for i := len(c) - 1; i >= 0; i-- {
+		if c[i].key == key {
+			return isTrue(c[i].value, c[i].blank), true
+		}
+	}
+	return false, false
+}
+
+func isTrue(v string, blank bool) bool {
+	switch strings.ToLower(v) {
+	case "true", "yes", "on", "1":
+		return true
+	}
+	return blank
+}
+
+// ruleFormats are git's rules for the full name of a short ref name.
+var ruleFormats = []string{"%s", "refs/%s", "refs/tags/%s", "refs/heads/%s", "refs/remotes/%s", "refs/remotes/%s/HEAD"}
+
+// ref is the commit-or-other object name resolves to as a ref, by git's
+// rules for a short name.
+func (r *repo) ref(name string) (plumbing.Hash, bool) {
+	if !validRefName(name, true) && name != "HEAD" {
+		return plumbing.ZeroHash, false
+	}
+	for _, f := range ruleFormats {
+		if ref, err := r.resolveRef(plumbing.ReferenceName(fmt.Sprintf(f, name))); err == nil {
+			return ref.Hash(), true
+		}
+	}
+	return plumbing.ZeroHash, false
+}
+
+// resolveRef follows a symbolic ref to the ref it names.
+func (r *repo) resolveRef(name plumbing.ReferenceName) (*plumbing.Reference, error) {
+	for range 10 {
+		ref, err := r.st.Reference(name)
+		if err != nil {
+			return nil, err
+		}
+		if ref.Type() != plumbing.SymbolicReference {
+			return ref, nil
+		}
+		name = ref.Target()
+	}
+	return nil, errors.New("gitread: a symbolic ref loops")
+}
+
+// errUnknown is a revision that names nothing.
+var errUnknown = errors.New("gitread: unknown revision")
+
+// rev is the object spec names: a full hash, or a ref, with ^{commit} to
+// peel it to its commit.
+func (r *repo) rev(spec string) (plumbing.Hash, error) {
+	name, peel := strings.CutSuffix(spec, "^{commit}")
+	if name == "@" {
+		name = "HEAD"
+	}
+	var h plumbing.Hash
+	if len(name) == 40 && isHex(name) {
+		h = plumbing.NewHash(name)
+		if r.st.HasEncodedObject(h) != nil {
+			return h, errUnknown
+		}
+	} else if found, ok := r.ref(name); ok {
+		h = found
+	} else {
+		return h, errUnknown
+	}
+	if peel {
+		return r.peel(h)
+	}
+	return h, nil
+}
+
+func isHex(s string) bool {
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// peel is the commit h is or a tag of it points to.
+func (r *repo) peel(h plumbing.Hash) (plumbing.Hash, error) {
+	for range 10 {
+		o, err := r.st.EncodedObject(plumbing.AnyObject, h)
+		if err != nil {
+			return h, errUnknown
+		}
+		switch o.Type() {
+		case plumbing.CommitObject:
+			return h, nil
+		case plumbing.TagObject:
+			t, err := object.DecodeTag(r.st, o)
+			if err != nil {
+				return h, err
+			}
+			h = t.Target
+		default:
+			return h, errors.New("gitread: not a commit")
+		}
+	}
+	return h, errors.New("gitread: a tag chain too long")
+}
+
+// short is ref's shortest name that names no other ref: strict checks
+// every rule, as git does when ambiguous refs warn, else only the rules
+// before the one that matched.
+func (r *repo) short(ref string, strict bool) string {
+	for i := len(ruleFormats) - 1; i > 0; i-- {
+		pre, suf, _ := strings.Cut(ruleFormats[i], "%s")
+		s, ok := strings.CutPrefix(ref, pre)
+		if !ok {
+			continue
+		}
+		if s, ok = strings.CutSuffix(s, suf); !ok || s == "" {
+			continue
+		}
+		ambiguous := false
+		for j := range ruleFormats {
+			if j == i || !strict && j > i {
+				continue
+			}
+			if _, err := r.st.Reference(plumbing.ReferenceName(fmt.Sprintf(ruleFormats[j], s))); err == nil {
+				ambiguous = true
+				break
+			}
+		}
+		if !ambiguous {
+			return s
+		}
+	}
+	return ref
+}
+
+// commit is the commit h, read once.
+func (r *repo) commit(h plumbing.Hash) (*object.Commit, error) {
+	if c, ok := r.commits[h]; ok {
+		return c, nil
+	}
+	if err := r.ctx.Err(); err != nil {
+		return nil, err
+	}
+	c, err := object.GetCommit(r.st, h)
+	if err != nil {
+		return nil, fmt.Errorf("gitread: cannot read commit %s: %w", h, err)
+	}
+	r.commits[h] = c
+	return c, nil
+}
+
+// parents are c's parents, none past the edge of a shallow clone. No
+// graft or replace ref changes them.
+func (r *repo) parents(c *object.Commit) []plumbing.Hash {
+	if r.shallow[c.Hash] {
+		return nil
+	}
+	return c.ParentHashes
+}
+
+// head is the ref HEAD names, "" when it is detached.
+func (r *repo) head() (target string, hash plumbing.Hash, err error) {
+	ref, err := r.st.Reference(plumbing.HEAD)
+	if err != nil {
+		return "", hash, err
+	}
+	if ref.Type() != plumbing.SymbolicReference {
+		return "", ref.Hash(), nil
+	}
+	if to, err := r.resolveRef(ref.Target()); err == nil {
+		hash = to.Hash()
+	}
+	return ref.Target().String(), hash, nil
+}
+
+func abbrev(h plumbing.Hash) string { return h.String()[:7] }
