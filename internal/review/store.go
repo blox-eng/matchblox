@@ -267,6 +267,13 @@ func (s *Store) ApprovedBy(head string) string {
 	return k.Approvals[head].From
 }
 
+// ApprovedFor: the owner approved head for target.
+func (s *Store) ApprovedFor(head string, target Target) bool {
+	k, _ := s.locked()
+	a, ok := k.Approvals[head]
+	return ok && a.For == target
+}
+
 func (s *Store) Approved(head string) bool {
 	k, _ := s.locked()
 	_, ok := k.Approvals[head]

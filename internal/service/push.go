@@ -113,8 +113,13 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		switch {
 		case !isBranch:
 			continue // a tag never lands on the default branch
-		case local == zeroSHA && slices.Contains(guard, branch) && why == "":
+		case local == zeroSHA && slices.Contains(guard, branch) && why == "" && !h.deleteApproved(branch, remoteRef, remoteSHA):
 			why = "push waits: deleting " + branch + " on " + ask.Remote + " waits for you, as a rewrite does"
+			if checkout {
+				if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, URL: ask.URL, Branch: branch, Head: zeroSHA, Held: true, Over: remoteSHA}); err != nil {
+					_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
+				}
+			}
 			continue
 		case local == zeroSHA:
 			continue // a work branch's delete
@@ -302,6 +307,16 @@ type hold struct {
 	surfaces                 map[string][]string
 	remote                   review.RemoteView
 	held                     []string // the heads of the default branch the service saw the remote hold
+}
+
+// deleteApproved: the owner approved deleting branch, which the remote has
+// at remoteSHA, at remoteRef of this remote.
+func (h hold) deleteApproved(branch, remoteRef, remoteSHA string) bool {
+	if h.records == nil { // no seal: no ok counts
+		return false
+	}
+	store, err := review.Open(h.reviews, h.repo, branch)
+	return err == nil && store.SealedBy(h.records).ApprovedFor(zeroSHA, review.Target{URL: h.remote.URL, Ref: remoteRef, Over: remoteSHA})
 }
 
 // ref decides one line of a push: local goes to remoteRef, which the

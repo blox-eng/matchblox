@@ -199,3 +199,66 @@ func TestACommitTheCloneLacksSaysFetchFirst(t *testing.T) {
 		t.Fatal("the scan fetched into the agent's clone")
 	}
 }
+
+// Every push the hold held has its card, measured against the remote it
+// went to, and the owner's ok on it lets the same push go: one to a
+// remote other than origin, and a delete of main.
+func TestEveryHeldPushHasACard(t *testing.T) {
+	t.Run("to another remote", func(t *testing.T) {
+		w, _ := reviewActWorld(t)
+		w.s.PeerPane = func(int) string { return "%0" }
+		fork := filepath.Join(filepath.Dir(w.remote), "fork.git")
+		w.git(w.repo, "clone", "-q", "--bare", w.remote, fork)
+		w.git(w.repo, "remote", "add", "fork", fork)
+		w.git(w.repo, "checkout", "-q", "main")
+		head := w.commit(".github/workflows/x.yml")
+		ask := w.askOf("main", head)
+		ask.Remote, ask.URL = "fork", fork
+		if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "why: ci") {
+			t.Fatalf("got %q, want the ci change to wait", why)
+		}
+		got := w.scan()
+		if len(got) != 1 || got[0].State != "waits" || got[0].Head != head || got[0].URL != fork {
+			t.Fatalf("Reviews = %+v, want main waiting at %s for fork", got, head[:7])
+		}
+		if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(head)); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+		if why := pushOver(t, w.s, 4242, ask); why != "" {
+			t.Fatalf("after the ok the push waits: %q", why)
+		}
+	})
+	t.Run("a rewrite of a main the clone's tracking ref missed", func(t *testing.T) {
+		w, _ := reviewActWorld(t)
+		w.s.PeerPane = func(int) string { return "%0" }
+		w.othersPush("docs/b.md")
+		w.git(w.repo, "fetch", "-q", "origin", "main:refs/others/main") // its objects, not its tracking ref
+		w.git(w.repo, "checkout", "-q", "main")
+		head := w.commit("docs/a.md")
+		if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.Contains(why, "why: history") {
+			t.Fatalf("got %q, want the rewrite to wait", why)
+		}
+		if got := w.scan(); len(got) != 1 || got[0].State != "waits" || got[0].Head != head {
+			t.Fatalf("Reviews = %+v, want main's rewrite waiting at %s", got, head[:7])
+		}
+	})
+	t.Run("a delete of main", func(t *testing.T) {
+		w, _ := reviewActWorld(t)
+		w.s.PeerPane = func(int) string { return "%0" }
+		ask := w.askOf("main", strings.Repeat("0", 40))
+		if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "deleting main") {
+			t.Fatalf("got %q, want the delete to wait", why)
+		}
+		got := w.scan()
+		if len(got) != 1 || got[0].State != "waits" || got[0].Branch != "main" || got[0].Note != "deletes main" {
+			t.Fatalf("Reviews = %+v, want main's delete waiting", got)
+		}
+		at := proto.ReviewAct{Head: got[0].Head, Dir: w.repo, ReviewFor: *w.read(got[0].Head).For}
+		if res := w.reviewAct(proto.ReviewOKPrefix, at); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+		if why := pushOver(t, w.s, 4242, ask); why != "" {
+			t.Fatalf("after the ok the delete waits: %q", why)
+		}
+	})
+}

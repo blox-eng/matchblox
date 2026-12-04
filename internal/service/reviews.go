@@ -781,33 +781,59 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		}
 	}
 	// Review is at the push (the owner's ruling): a commit never pushed is
-	// no card. A push the gate held has its card at the head it held,
-	// while it is the branch's newest push and the remote has what it had
-	// then: a newer push, or the remote moving on, drops it.
+	// no card. A push the gate held has its card at the head it held, read
+	// against the remote it went to, while it is the newest push of its
+	// branch there and that remote has what it had then: a newer push, or
+	// the remote moving on, drops it.
 	ownRemote := "origin"
 	if _, ok := m.remotes[ownRemote]; !ok && len(m.remotes) > 0 {
 		ownRemote = sortedKeys(m.remotes)[0]
 	}
-	shown := map[string]bool{}
+	nameOf := func(url string) string {
+		for _, name := range sortedKeys(m.remotes) {
+			if m.remotes[name] == url {
+				return name
+			}
+		}
+		return "the remote"
+	}
+	shown := map[string]bool{} // by branch and url
 	for i := len(pushes) - 1; i >= 0; i-- {
 		p := pushes[i]
-		if p.Dir != dir || p.Head == "" || shown[p.Branch] {
+		url := cmp.Or(p.URL, m.remotes[ownRemote]) // v0.75 and before kept no url
+		if p.Dir != dir || p.Head == "" || shown[p.Branch+" "+url] {
 			continue
 		}
-		shown[p.Branch] = true
-		v, answered := views[ownRemote]
+		shown[p.Branch+" "+url] = true
+		if !p.Held {
+			continue
+		}
+		v, answered := views[nameOf(url)]
+		if !answered || v.URL != url {
+			v, answered = s.remoteView(ctx, dir, nameOf(url), url)
+		}
 		remoteSHA := v.Heads[p.Branch]
 		if !answered { // the remote cannot be asked: measured from what it had first, the card stays as it was
-			d, ok := defaults[m.remotes[ownRemote]]
+			d, ok := defaults[url]
 			if !ok {
 				continue
 			}
-			v, remoteSHA = review.RemoteView{Name: ownRemote, URL: m.remotes[ownRemote], DefaultBranch: d.Branch, Heads: map[string]string{d.Branch: d.SHA}}, p.Over
+			v, remoteSHA = review.RemoteView{Name: nameOf(url), URL: url, DefaultBranch: d.Branch, Heads: map[string]string{d.Branch: d.SHA}}, p.Over
 		}
-		if !p.Held || remoteSHA == p.Head || remoteSHA != p.Over {
+		if remoteSHA == p.Head || remoteSHA != p.Over {
 			continue
 		}
 		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: v, Held: s.remotes.held(v.URL)}
+		if p.Head == zeroSHA { // a delete the gate held: nothing to read, only the owner's ok
+			repo := repoOf(url, m.repo)
+			store, err := review.Open(s.reviewsRoot(), repo, p.Branch)
+			if err == nil && store.SealedBy(records).ApprovedFor(p.Head, review.Target{URL: url, Ref: in.Ref, Over: remoteSHA}) {
+				continue
+			}
+			sums = append(sums, review.Summary{Repo: repo, Branch: p.Branch, Head: p.Head, State: "waits", Note: "deletes " + p.Branch,
+				Why: []review.Reason{{Label: "history"}}, URL: url, Over: remoteSHA})
+			continue
+		}
 		if err := judge(in, "waits"); err != nil {
 			return nil, nil, err
 		}
@@ -1504,8 +1530,11 @@ func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.
 	defer s.typingActs.done()
 	short := head[:min(7, len(head))]
 	text := "review ok · push " + short
-	if to.Over == head { // the remote has it: a branch ready for review
+	switch {
+	case to.Over == head: // the remote has it: a branch ready for review
 		text = "review ok · " + short
+	case head == zeroSHA:
+		text = "review ok · delete " + to.Branch
 	}
 	res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text})
 	if res.Err != "" {
