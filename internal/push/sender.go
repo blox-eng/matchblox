@@ -750,7 +750,7 @@ func (s *Sender) needStart(tok string, now time.Time) bool {
 }
 
 // due says whether cs goes to the channel now, and at which priority: a
-// change of the top session or its state, of a count, or the stoker at once
+// change of the top session or its state, of a count, a dot, or the stoker at once
 // (a session that only began to burn low, as it asks nothing of the person);
 // progress each 3 minutes; usage each 5 minutes, low.
 func (s *Sender) due(cs ContentState, now time.Time) (int, bool) {
@@ -774,17 +774,20 @@ func (s *Sender) due(cs ContentState, now time.Time) (int, bool) {
 }
 
 // changed says cs goes at once after l: the top session or its state, a wait
-// or burn more or less, a wait that begins anew, or the stoker.
+// or burn more or less, a wait that begins anew, a dot, or the stoker.
 func changed(l *ContentState, cs ContentState) bool {
 	return (l.Top == nil) != (cs.Top == nil) || cs.Top != nil && (l.Top.N != cs.Top.N || l.Top.State != cs.Top.State) ||
 		cs.Wait != l.Wait || cs.Burn != l.Burn || cs.WaitAt.After(l.WaitAt) || cs.Stoker != l.Stoker ||
-		cs.Need != l.Need || !slices.Equal(cs.Needs, l.Needs)
+		cs.Need != l.Need || !slices.Equal(cs.Needs, l.Needs) || cs.Dots != l.Dots || cs.More != l.More || !cs.Back.Equal(l.Back)
 }
 
 // began says the only change from l to cs is more sessions that burn.
 func began(l *ContentState, cs ContentState) bool {
 	was := *l
 	was.Burn = cs.Burn
+	if cs.Burn > l.Burn {
+		was.Dots = cs.Dots // a dot that began to burn
+	}
 	return cs.Burn > l.Burn && !changed(&was, cs)
 }
 

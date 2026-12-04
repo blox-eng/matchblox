@@ -146,9 +146,15 @@ public struct IslandState: Codable, Hashable, Sendable {
     /// The sessions that need the person, at most 3, and how many there are in all.
     public var needs: [Need] = []
     public var need = 0
+    /// Every session of the desk's list in its order, one letter each (`IslandLook.Dot`), at
+    /// most 24 with every wait among them; `more` counts the rest. An older desk sends none.
+    public var dots = ""
+    public var more = 0
+    /// When the first session a limit stopped comes back.
+    public var back: Date?
 
     enum CodingKeys: String, CodingKey {
-        case host, burn, wait, top, accounts, stoker, needs, need
+        case host, burn, wait, top, accounts, stoker, needs, need, dots, more, back
         case waitAt = "wait_at"
     }
 
@@ -168,6 +174,9 @@ public struct IslandState: Codable, Hashable, Sendable {
         stoker = try c.decode(Bool.self, forKey: .stoker)
         needs = try c.decodeIfPresent([Need].self, forKey: .needs) ?? []
         need = try c.decodeIfPresent(Int.self, forKey: .need) ?? 0
+        dots = try c.decodeIfPresent(String.self, forKey: .dots) ?? ""
+        more = try c.decodeIfPresent(Int.self, forKey: .more) ?? 0
+        back = try RFC3339.decode(c, .back)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -181,6 +190,9 @@ public struct IslandState: Codable, Hashable, Sendable {
         try c.encode(stoker, forKey: .stoker)
         if !needs.isEmpty { try c.encode(needs, forKey: .needs) }
         if need > 0 { try c.encode(need, forKey: .need) }
+        if !dots.isEmpty { try c.encode(dots, forKey: .dots) }
+        if more > 0 { try c.encode(more, forKey: .more) }
+        try RFC3339.encode(back, &c, .back)
     }
 }
 

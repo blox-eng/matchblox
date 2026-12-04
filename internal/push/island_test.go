@@ -2,12 +2,15 @@ package push
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/desklist"
+	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -122,5 +125,117 @@ func TestIslandWaitIsAQueueWaitOrAnAsk(t *testing.T) {
 	if got.Top == nil || got.Top.N != n.Session("wait") || got.Top.State != "waits" || got.Top.Asks ||
 		got.Wait != 1 || !got.WaitAt.Equal(t0) || got.Burn != 1 || got.Need != 1 {
 		t.Fatalf("got %+v top %+v", got, got.Top)
+	}
+}
+
+// TestIslandDotsFollowTheList: one dot per row of every machine, in the
+// desk's order, each by its own state.
+func TestIslandDotsFollowTheList(t *testing.T) {
+	in := twoHosts(t)
+	n := openNumbers(t, t.TempDir())
+	got := Island(in.Hosts[0].State.Doc, []desklist.HostState{in.Hosts[1]}, fp, n, t0)
+	rows, _ := desklist.Build(desklist.Input{Hosts: []desklist.HostState{{State: in.Hosts[0].State}, in.Hosts[1]}})
+	if len(got.Dots) != len(rows) || got.More != 0 {
+		t.Fatalf("dots %q more %d, want one per row of the %d", got.Dots, got.More, len(rows))
+	}
+	// api-fix and stoker-s1 ask; chain-a works and chain-b is cold under
+	// WAITS FOR YOU with their chain; migrate finished its turn; then
+	// build-box's question, …, and the parked one is idle.
+	if got.Dots != "wwbidwdbibibbiiii" {
+		t.Fatalf("dots = %q", got.Dots)
+	}
+	if !got.Back.IsZero() {
+		t.Fatalf("back = %v, want none: no limit stopped a session", got.Back)
+	}
+	got = Island(in.Hosts[0].State.Doc, nil, fp, n, t0)
+	if len(got.Dots) >= len(rows) {
+		t.Fatalf("dots %q: build-box was not handed in", got.Dots)
+	}
+}
+
+// TestIslandDotsKeepEveryWaitPastTheCap: past MaxDots the dots keep their
+// order, every wait among them, and More counts the rest.
+func TestIslandDotsKeepEveryWaitPastTheCap(t *testing.T) {
+	dots, more := capDots([]byte(strings.Repeat("b", 26) + "iwdw"))
+	if len(dots) != MaxDots || more != 6 || strings.Count(dots, "w") != 2 || !strings.HasSuffix(dots, "ww") {
+		t.Fatalf("dots %q more %d", dots, more)
+	}
+	if d, m := capDots([]byte("wbi")); d != "wbi" || m != 0 {
+		t.Fatalf("dots %q more %d", d, m)
+	}
+	n := openNumbers(t, t.TempDir())
+	var ss []sample.Session
+	for i := range 30 {
+		ss = append(ss, sess(fmt.Sprintf("s%02d", i), true, t0.Add(time.Duration(i)*time.Minute)))
+	}
+	got := Island(doc(ss, nil), nil, fp, n, t0)
+	if got.Dots != strings.Repeat("b", MaxDots) || got.More != 6 || got.Burn != 30 {
+		t.Fatalf("dots %q more %d burn %d", got.Dots, got.More, got.Burn)
+	}
+}
+
+// TestIslandBackIsTheFirstSessionALimitFrees: the stopped sessions' dots
+// are out, and Back is the earliest of their returns.
+func TestIslandBackIsTheFirstSessionALimitFrees(t *testing.T) {
+	n := openNumbers(t, t.TempDir())
+	a, b := sess("a", false, t0), sess("b", false, t0)
+	a.Out, b.Out = t0.Add(2*time.Hour), t0.Add(time.Hour)
+	got := Island(doc([]sample.Session{a, b}, nil), nil, fp, n, t0)
+	if got.Dots != "oo" || !got.Back.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("dots %q back %v", got.Dots, got.Back)
+	}
+}
+
+// TestTheIslandsLiveActivityStaysWellUnder4KB: the largest island a desk
+// sends, as the push-to-start body APNs takes, leaves room under 4 KB.
+func TestTheIslandsLiveActivityStaysWellUnder4KB(t *testing.T) {
+	n := openNumbers(t, t.TempDir())
+	var as []limits.Account
+	for i := range 6 {
+		a := acct(fmt.Sprintf("acct-%d", i), 99, 99, t0, &limits.Outlook{Out: t0.Add(time.Hour)})
+		a.Windows = append(a.Windows, limits.Window{UsedPct: 88, Minutes: 30 * 24 * 60, ResetsAt: t0.Add(20 * 24 * time.Hour)})
+		as = append(as, a)
+	}
+	var ss []sample.Session
+	var q []queue.Item
+	for i := range 40 {
+		s := sess(fmt.Sprintf("session-%02d", i), false, t0)
+		s.Progress = &sample.Progress{Pct: 95}
+		ss = append(ss, s)
+		q = append(q, queue.Item{SessionID: s.SessionID, Pane: s.Pane, State: queue.StatePermission, Since: t0.Add(time.Duration(i) * time.Second)})
+	}
+	desk := doc(ss, q, as...)
+	host := strings.Repeat("h", 63) // a long machine name
+	box := desklist.HostState{Name: host, State: proto.State{Doc: doc(ss, q)}}
+	cs := Island(desk, []desklist.HostState{box}, fp, n, t0)
+	for i := range cs.Needs {
+		cs.Needs[i].Host = host
+	}
+	cs.Top.Host, cs.Top.Out, cs.Back = host, t0, t0
+	if len(cs.Dots) != MaxDots || cs.More == 0 || len(cs.Needs) != MaxNeeds || len(cs.Accounts) != MaxAccounts {
+		t.Fatalf("not the largest: dots %d more %d needs %d accounts %d", len(cs.Dots), cs.More, len(cs.Needs), len(cs.Accounts))
+	}
+	b, _ := json.Marshal(liveBody{APS: liveAPS{Timestamp: t0.Unix(), Event: "start", State: cs,
+		AttributesType: "IslandAttributes", Attributes: &islandAttributes{Host: cs.Host},
+		Channel: strings.Repeat("c", 64), Alert: &startAlert{Title: "matchblox", Body: "matchblox"}, StaleDate: t0.Unix()}})
+	if len(b) > 3072 {
+		t.Fatalf("%d bytes: too near the 4 KB of a Live Activity", len(b))
+	}
+}
+
+// TestADotThatChangesUpdatesTheIslandAtOnce: a session that stops for a
+// limit, finishes or goes idle moves a dot but no count.
+func TestADotThatChangesUpdatesTheIslandAtOnce(t *testing.T) {
+	l := ContentState{Dots: "wbi"}
+	for _, cs := range []ContentState{{Dots: "wbo"}, {Dots: "wbi", More: 1}, {Dots: "wbi", Back: t0}} {
+		if !changed(&l, cs) {
+			t.Errorf("%+v did not change from %+v", cs, l)
+		}
+	}
+	if changed(&l, ContentState{Dots: "wbi"}) {
+		t.Error("the same dots changed")
+	}
+	if !began(&l, ContentState{Dots: "wbb", Burn: 1}) {
+		t.Error("a dot that began to burn is not low")
 	}
 }

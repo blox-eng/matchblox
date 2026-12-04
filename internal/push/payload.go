@@ -30,7 +30,19 @@ type ContentState struct {
 	// Chain is the chain that needs the owner most, by number; nil when
 	// the neediest session is in no chain, and the island shows it alone.
 	Chain *TopChain `json:"chain,omitempty"`
+	// Dots are the sessions of the desk's list in its order, one letter
+	// each: w waits, b works, i idle, d done, o out (a limit stopped it).
+	// At most MaxDots, every wait among them; More counts the rest.
+	Dots string `json:"dots,omitempty"`
+	More int    `json:"more,omitempty"`
+	// Back is when the first session a limit stopped comes back; zero
+	// when none is stopped.
+	Back time.Time `json:"back,omitzero"`
 }
+
+// MaxDots is how many sessions the island's dots carry, which keeps the
+// content state well under the 4 KB of a Live Activity.
+const MaxDots = 24
 
 // MaxNeeds is how many sessions that need the person the lock screen names.
 const MaxNeeds = 3

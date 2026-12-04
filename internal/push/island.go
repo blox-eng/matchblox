@@ -24,6 +24,9 @@ import (
 // none, the first that works; then the first quiet or held one. A row
 // counts by its own need, not its chain's, and leads only with a session
 // id, which its number needs.
+//
+// Dots are every row's state in the list's order, one letter each, for the
+// island's dots; Back is when the first session a limit stopped comes back.
 func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numbers, now time.Time) ContentState {
 	cs := Build(doc, hostFP, n, now)
 	// The desk is named "": no machine it reaches is, so no name is shared.
@@ -56,9 +59,11 @@ func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numb
 
 	var lead *desklist.Row
 	leadState, leadRank := "", len(desklist.GroupNames)
+	var dots []byte
 	for i, r := range rows {
 		s, d := r.Session, docs[r.Host]
 		if r.Host == "" && s.Name != "" && reviewed[s.Name] {
+			dots = append(dots, dotOf["waits"])
 			continue // counted as a review
 		}
 		it, queued := waitOf(d.Queue, s)
@@ -91,10 +96,15 @@ func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numb
 		default:
 			st = "parked"
 		}
+		dots = append(dots, dotOf[st])
+		if st == "out" && (cs.Back.IsZero() || s.Out.Before(cs.Back)) {
+			cs.Back = s.Out.UTC()
+		}
 		if s.SessionID != "" && own < leadRank {
 			lead, leadState, leadRank = &rows[i], st, own
 		}
 	}
+	cs.Dots, cs.More = capDots(dots)
 	if cs.Top != nil || lead == nil {
 		return cs // a review leads, or no row can
 	}
@@ -113,6 +123,35 @@ func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numb
 		cs.Chain = topChain(doc, s.SessionID, leadState, n)
 	}
 	return cs
+}
+
+// dotOf is a row's dot by its state: waits, burns (works), idle, done, or
+// out (a limit stopped it). A held row is idle: alive, and nothing to do.
+var dotOf = map[string]byte{"waits": 'w', "burns": 'b', "idle": 'i', "parked": 'i', "done": 'd', "out": 'o'}
+
+// capDots keeps MaxDots of dots in their order, every wait among them
+// first, and says how many it left out.
+func capDots(dots []byte) (string, int) {
+	if len(dots) <= MaxDots {
+		return string(dots), 0
+	}
+	keep := make([]bool, len(dots))
+	n := 0
+	for _, waits := range []bool{true, false} {
+		for i, d := range dots {
+			if n < MaxDots && !keep[i] && (d == 'w') == waits {
+				keep[i] = true
+				n++
+			}
+		}
+	}
+	out := make([]byte, 0, MaxDots)
+	for i, d := range dots {
+		if keep[i] {
+			out = append(out, d)
+		}
+	}
+	return string(out), len(dots) - MaxDots
 }
 
 // waitOf is the queue row of s in q, the queue of s's own machine.
