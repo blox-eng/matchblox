@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 )
@@ -356,5 +357,24 @@ func TestDeletingTheDefaultBranchWaits(t *testing.T) {
 	}
 	if why := pushOver(t, w.s, 4242, del("feat", main)); why != "" {
 		t.Fatalf("deleting a work branch waits: %q", why)
+	}
+}
+
+// The records that cannot open once, as a full disk can make them, open
+// at the next use: the error is not kept.
+func TestRecordsThatFailToOpenAreTriedAgain(t *testing.T) {
+	s := New(config.Default(), nil, nil)
+	s.StatePath = filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(s.recordsRoot(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.reviewRecords(); err == nil {
+		t.Fatal("records under a file opened")
+	}
+	if err := os.Remove(s.recordsRoot()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.reviewRecords(); err != nil {
+		t.Fatalf("the records do not open after the cause is gone: %v", err)
 	}
 }

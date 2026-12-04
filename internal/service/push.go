@@ -227,19 +227,24 @@ func (s *Service) remoteGit() gitscan.Runner {
 }
 
 // reviewRecords are the service's signed records of passes and pushes,
-// opened once. The passes older review stores kept move in at that open;
-// a move that fails is logged and tried again at the next start.
+// opened at the first use that succeeds: an open that fails is tried
+// again at the next use. What older review stores kept moves in at that
+// open; a move that fails is logged and tried again at the next start.
 func (s *Service) reviewRecords() (*review.Records, error) {
-	s.reviewRecs.once.Do(func() {
-		s.reviewRecs.r, s.reviewRecs.err = review.OpenRecords(s.recordsRoot())
-		if s.reviewRecs.err != nil {
-			return
-		}
-		if err := s.reviewRecs.r.Migrate(s.reviewsRoot()); err != nil {
-			_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: the records of the review stores did not move:", err)
-		}
-	})
-	return s.reviewRecs.r, s.reviewRecs.err
+	s.reviewRecs.mu.Lock()
+	defer s.reviewRecs.mu.Unlock()
+	if s.reviewRecs.r != nil {
+		return s.reviewRecs.r, nil
+	}
+	r, err := review.OpenRecords(s.recordsRoot())
+	if err != nil {
+		return nil, err
+	}
+	if err := r.Migrate(s.reviewsRoot()); err != nil {
+		_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: the records of the review stores did not move:", err)
+	}
+	s.reviewRecs.r = r
+	return r, nil
 }
 
 // remoteSeen is the branches of each remote, by url, as the service last
@@ -292,11 +297,10 @@ func (r *remoteSeen) gone(url, branch string) bool {
 	return asked && !has[branch]
 }
 
-// recordsOpen is the service's records, opened on first use.
+// recordsOpen is the service's records, once they open.
 type recordsOpen struct {
-	once sync.Once
-	r    *review.Records
-	err  error
+	mu sync.Mutex
+	r  *review.Records
 }
 
 // pushOwner is the session whose process pid is, as the kernel named it
