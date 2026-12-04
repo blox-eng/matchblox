@@ -929,7 +929,7 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 	}
 	res.Skipped = append(res.Skipped, notes...)
 	s.recordStartBranch(ctx, name, dir, startBranch)
-	s.recordRemoteDefaults(ctx, dir, defaults)
+	s.recordRemoteDefaults(defaults)
 	var pane string
 	var listErr error
 	if s.agentsPane(a) || (acct != nil && acct.fresh) {

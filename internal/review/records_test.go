@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -144,40 +145,59 @@ func writeJSON(t *testing.T, path string, v any) {
 	}
 }
 
-// The passes a v0.74 hook kept in the review stores move into the signed
-// records once, at the first open after the upgrade. A pass written into a
-// store after that is not read.
-func TestOldPassesMoveOnce(t *testing.T) {
+// The passes, approvals, remotes' defaults and start marks a v0.74
+// service and hook kept in the review stores move into the signed records
+// once, at the first open after the upgrade. One written into a store
+// after that is not read.
+func TestOldStoresMoveOnce(t *testing.T) {
 	root := t.TempDir()
-	store := filepath.Join(root, "acme%2Fapp", "main.json")
+	repo := filepath.Join(root, "acme%2Fapp")
+	store := filepath.Join(repo, "main.json")
 	old := `{"approvals":{"bbb":{"from":"desk","for":{"url":"u","ref":"refs/heads/main"}}},"passes":{"u refs/heads/main":[{"head":"aaa","at":"2026-12-01T00:00:00Z"}]}}`
-	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {
+	if err := os.MkdirAll(repo, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(store, []byte(old), 0o600); err != nil {
-		t.Fatal(err)
+	for name, text := range map[string]string{"main.json": old, "remotes%.json": `{"u":{"branch":"main","sha":"aaa"}}`, "started%.json": `{}`} {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	dir := filepath.Join(t.TempDir(), "records")
 	r := openRecords(t, dir)
-	if err := r.MigratePasses(root); err != nil {
+	if err := r.Migrate(root); err != nil {
 		t.Fatal(err)
 	}
-	if !r.Passed("u", "refs/heads/main", "aaa") {
-		t.Fatal("the old pass did not move")
+	sealed, err := Open(root, "acme/app", "main")
+	if err != nil || !sealed.SealedBy(r).Approved("bbb") {
+		t.Fatalf("the store lost its approval: %v", err)
 	}
-	later := strings.Replace(old, `"head":"aaa"`, `"head":"ccc"`, 1)
+	if !r.Passed("u", "refs/heads/main", "aaa") || r.Defaults()["u"].SHA != "aaa" || !r.Started("acme/app") {
+		t.Fatalf("passed %v, defaults %+v, started %v: the old records did not move", r.Passes("u", "refs/heads/main"), r.Defaults(), r.Started("acme/app"))
+	}
+	later := strings.Replace(strings.Replace(old, `"head":"aaa"`, `"head":"ccc"`, 1), `"bbb"`, `"ddd"`, 1)
 	if err := os.WriteFile(store, []byte(later), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := openRecords(t, dir).MigratePasses(root); err != nil {
+	other := filepath.Join(root, "acme%2Fother")
+	if err := os.MkdirAll(other, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if r := openRecords(t, dir); r.Passed("u", "refs/heads/main", "ccc") || !r.Passed("u", "refs/heads/main", "aaa") {
-		t.Fatalf("passes after a second start: %v, want only aaa", r.Passes("u", "refs/heads/main"))
+	if err := os.WriteFile(filepath.Join(other, "started%.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r = openRecords(t, dir)
+	if err := r.Migrate(root); err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed("u", "refs/heads/main", "ccc") || !r.Passed("u", "refs/heads/main", "aaa") || r.Started("acme/other") {
+		t.Fatalf("after a second start: passes %v, acme/other started %v, want only aaa and no start", r.Passes("u", "refs/heads/main"), r.Started("acme/other"))
 	}
 	s, err := Open(root, "acme/app", "main")
-	if err != nil || !s.Approved("bbb") {
-		t.Fatalf("the store lost its approval: %v", err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.SealedBy(r); s.Approved("ddd") {
+		t.Fatal("an approval written after the move counts")
 	}
 }
 
@@ -205,5 +225,101 @@ func TestOneOwnerNeverEvictsAnother(t *testing.T) {
 	}
 	if n := len(slices.DeleteFunc(ps, func(p PushRecord) bool { return p.Owner != b })); n > pushesPerOwner {
 		t.Fatalf("b keeps %d pushes, want at most %d", n, pushesPerOwner)
+	}
+}
+
+// Hostile: an approval written into a review store by any other hand
+// than the service's is no approval to a store the records seal.
+func TestAForgedApprovalIsNone(t *testing.T) {
+	root := t.TempDir()
+	r := openRecords(t, t.TempDir())
+	to := Target{URL: "u", Ref: "refs/heads/main"}
+	forged, err := Open(root, "o/r", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := forged.Approve("h1", "desk", to); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := Open(root, "o/r", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed.SealedBy(r)
+	if sealed.Approved("h1") {
+		t.Fatal("an approval the records did not sign counts")
+	}
+	if empty, err := sealed.Empty(); err != nil || !empty {
+		t.Fatalf("Empty = %v, %v: a forged approval fills the store", empty, err)
+	}
+	if err := sealed.Approve("h2", "desk", to); err != nil {
+		t.Fatal(err)
+	}
+	if !sealed.Approved("h2") {
+		t.Fatal("the service's own approval does not count")
+	}
+	other, err := Open(root, "o/r2", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyStore(t, sealed, other)
+	if other.SealedBy(r).Approved("h2") {
+		t.Fatal("an approval copied to another repository's store counts")
+	}
+}
+
+func copyStore(t *testing.T, from, to *Store) {
+	t.Helper()
+	b, err := os.ReadFile(from.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to.file, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Hostile: a record of a remote's default is kept once; a later launch,
+// from a checkout the agent may have moved, does not overwrite it.
+func TestRecordedDefaultIsNeverOverwritten(t *testing.T) {
+	r := openRecords(t, t.TempDir())
+	if err := r.RecordDefaults(map[string]RemoteDefault{"u": {Branch: "main", SHA: "aaa"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RecordDefaults(map[string]RemoteDefault{"u": {Branch: "trunk", SHA: "bbb"}, "v": {Branch: "main", SHA: "ccc"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := r.Defaults()
+	if got["u"].Branch != "main" || got["u"].SHA != "aaa" || got["v"].SHA != "ccc" {
+		t.Fatalf("Defaults = %+v, want u kept at main aaa and v added", got)
+	}
+}
+
+// Hostile: a remote's default and the start of a repository's review
+// written by hand into the records are not read.
+func TestForgedDefaultsAndStartsAreNotRead(t *testing.T) {
+	dir := t.TempDir()
+	r := openRecords(t, dir)
+	if err := r.RecordDefaults(map[string]RemoteDefault{"u": {Branch: "main", SHA: "aaa"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.MarkStarted("o/r"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Started("o/r") || r.Started("o/other") || r.Defaults()["u"].SHA != "aaa" {
+		t.Fatalf("Started %v, Defaults %+v: the service's own records do not read", r.Started("o/r"), r.Defaults())
+	}
+	for _, name := range []string{defaultsRecord, startsRecord} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = bytes.ReplaceAll(bytes.ReplaceAll(b, []byte(`"aaa"`), []byte(`"bbb"`)), []byte(`"o/r"`), []byte(`"o/x"`))
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r.Started("o/x") || r.Defaults()["u"].SHA != "" {
+		t.Fatalf("Started %v, Defaults %+v: an edited record is read", r.Started("o/x"), r.Defaults())
 	}
 }

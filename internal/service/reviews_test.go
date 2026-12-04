@@ -115,6 +115,15 @@ func recordPush(t *testing.T, s *Service, p review.PushRecord) {
 }
 
 // kept is the pushes s keeps.
+func mustRecords(tb testing.TB, s *Service) *review.Records {
+	tb.Helper()
+	records, err := s.reviewRecords()
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return records
+}
+
 func kept(s *Service) ([]review.PushRecord, error) {
 	records, err := s.reviewRecords()
 	if err != nil {
@@ -266,7 +275,7 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 	onTestServer(s)
 	// as a match's launch does, before the agent runs: origin's default
 	// branch is the matches' own, at 0b1c2d3
-	if err := review.RecordDefaults(s.reviewsRoot(), "acme/app", map[string]review.RemoteDefault{"git@example.com:acme/app.git": {Branch: "feature", SHA: "0b1c2d3"}}); err != nil {
+	if err := mustRecords(tb, s).RecordDefaults(map[string]review.RemoteDefault{"git@example.com:acme/app.git": {Branch: "feature", SHA: "0b1c2d3"}}); err != nil {
 		tb.Fatal(err)
 	}
 	return s, g
@@ -324,7 +333,7 @@ func TestApprovedIsNotListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
+	if err := st.SealedBy(mustRecords(t, s)).Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -914,7 +923,7 @@ func TestScanLogsACardOnChangeOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
+	if err := st.SealedBy(mustRecords(t, s)).Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -1486,7 +1495,7 @@ func TestAnOkOfAPushedHeadSaysNoPush(t *testing.T) {
 func TestAHeldPushOfABranchNotCheckedOutHasACard(t *testing.T) {
 	w, _ := reviewActWorld(t)
 	w.git(w.repo, "remote", "set-head", "origin", "main")
-	w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+	w.s.recordRemoteDefaults(w.s.remoteDefaultsOf(t.Context(), w.repo))
 	w.s.PeerPane = func(int) string { return "%0" }
 	onTestServer(w.s)
 	head := w.commit(".github/workflows/x.yml")

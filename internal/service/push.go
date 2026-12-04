@@ -55,7 +55,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if err != nil && fault == "" {
 		fault = review.RemoteUnseen(remote)
 	}
-	guard := s.guarded(ctx, run, ask.Dir, repo, ask.Remote, &remote)
+	guard := s.guarded(ctx, run, ask.Dir, records, ask.Remote, &remote)
 	cfg, err := config.Load(s.configPath())
 	if err != nil && fault == "" { // it may hold a stricter gate
 		fault = "push waits: config.toml does not parse: " + err.Error()
@@ -172,6 +172,7 @@ func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA strin
 	if err != nil {
 		return review.Pass{}, cannot(err)
 	}
+	store.SealedBy(h.records)
 	if remoteSHA == zeroSHA {
 		remoteSHA = ""
 	}
@@ -227,8 +228,8 @@ func (s *Service) reviewRecords() (*review.Records, error) {
 		if s.reviewRecs.err != nil {
 			return
 		}
-		if err := s.reviewRecs.r.MigratePasses(s.reviewsRoot()); err != nil {
-			_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: the passes of the review stores did not move:", err)
+		if err := s.reviewRecs.r.Migrate(s.reviewsRoot()); err != nil {
+			_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: the records of the review stores did not move:", err)
 		}
 	})
 	return s.reviewRecs.r, s.reviewRecs.err
@@ -296,11 +297,9 @@ func (s *Service) startOf(pid int) (uint64, bool) {
 // record made before the agent ran; with neither, main and master are
 // guarded. The clone's remote-tracking refs, which the agent can write,
 // only ever add a branch: never take one away.
-func (s *Service) guarded(ctx context.Context, run gitscan.Runner, dir, repo, name string, v *review.RemoteView) []string {
-	if v.DefaultBranch == "" {
-		if recorded, err := review.Defaults(s.reviewsRoot(), repo); err == nil {
-			v.DefaultBranch = recorded[v.URL].Branch
-		}
+func (s *Service) guarded(ctx context.Context, run gitscan.Runner, dir string, records *review.Records, name string, v *review.RemoteView) []string {
+	if v.DefaultBranch == "" && records != nil {
+		v.DefaultBranch = records.Defaults()[v.URL].Branch
 	}
 	guard := []string{v.DefaultBranch}
 	if v.DefaultBranch == "" {

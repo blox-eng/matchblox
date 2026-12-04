@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,6 +160,11 @@ func TestTheLevelIsOfTheURLPushedTo(t *testing.T) {
 	if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "push waits: review waits") {
 		t.Fatalf("got %q, want the strict repository's level: every change waits", why)
 	}
+	w.git(w.repo, "remote", "add", "strict", w.remote)
+	w.git(w.repo, "push", "-q", "--no-verify", "strict", "main")
+	if got := w.scan(); len(got) != 1 || got[0].Repo != "remote" || got[0].State != "pushed-unreviewed" {
+		t.Fatalf("Reviews = %+v, want main pushed-unreviewed at the strict repository's level", got)
+	}
 }
 
 // Hostile: a process asks the service about pushes of heads the checkout
@@ -180,5 +186,30 @@ func TestAnAskOfACommitNoBranchHasRecordsNothing(t *testing.T) {
 	}
 	if slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Head != "" }) {
 		t.Fatalf("pushes %+v: a head on no branch is recorded", ps)
+	}
+}
+
+// Hostile: the agent writes an ok of its own push into the review store,
+// and deletes the mark that the review of its repository started. Neither
+// the scan nor the push act takes the ok, and nothing starts quiet again.
+func TestAForgedApprovalFileGrantsNothing(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	forged, err := review.Open(w.s.reviewsRoot(), review.RepoKey(t.Context(), scanGit, w.repo), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := forged.Approve(head, "desk", review.Target{URL: w.remote, Ref: "refs/heads/main"}); err != nil {
+		t.Fatal(err)
+	}
+	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.Contains(why, "why: ci") {
+		t.Fatalf("got %q, want the push of the forged ok's head to wait", why)
+	}
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	_ = os.Remove(filepath.Join(w.s.reviewsRoot(), url.PathEscape(review.RepoKey(t.Context(), scanGit, w.repo)), "started%.json"))
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s: a forged ok is none", got, head[:7])
 	}
 }

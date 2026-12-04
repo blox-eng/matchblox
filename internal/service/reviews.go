@@ -617,10 +617,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	if err != nil {
 		return nil, nil, err
 	}
-	recorded, err := review.Defaults(s.reviewsRoot(), m.repo)
-	if err != nil {
-		return nil, nil, err
-	}
+	recorded := records.Defaults()
 	views := map[string]review.RemoteView{} // what Judge measures from
 	var trusted []string
 	for r, v := range tracking {
@@ -673,6 +670,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		if err != nil {
 			return cannot(err)
 		}
+		store.SealedBy(records)
 		in.Store, in.Passes = store, records.Passes(in.Remote.URL, in.Ref)
 		j, err := review.Judge(ctx, run, dir, in)
 		switch {
@@ -696,7 +694,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		}
 		store, err := review.Open(s.reviewsRoot(), in.Repo, in.Branch)
 		if err == nil {
-			in.Store, in.Passes = store, records.Passes(in.Remote.URL, in.Ref)
+			in.Store, in.Passes = store.SealedBy(records), records.Passes(in.Remote.URL, in.Ref)
 		}
 		var j review.Judgment
 		if err == nil {
@@ -716,14 +714,20 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	if _, ok := views[ownRemote]; !ok {
 		ownRemote = sortedKeys(views)[0]
 	}
-	started := review.Started(s.reviewsRoot(), m.repo)
+	// A review starts once per checkout and per repository a remote is: a
+	// remote the agent adds or points elsewhere starts nothing quiet again.
+	checkoutStarted := records.Started(m.commonDir)
+	started := map[string]bool{}
+	for _, v := range views {
+		started[v.URL] = checkoutStarted || records.Started(repoOf(v.URL, m.repo))
+	}
 	var seen []string // remote heads of the branch checked out that are listed
 	for _, w := range watch {
 		if slices.Contains(trusted, w.sha) {
 			continue // what the remote had before the agent ran: nothing of the match's
 		}
-		if !started {
-			kept, err := s.startQuiet(m.repo, views[w.remote].URL, w, records)
+		if !started[views[w.remote].URL] {
+			kept, err := s.startQuiet(repoOf(views[w.remote].URL, m.repo), views[w.remote].URL, w, records)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -792,10 +796,13 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			return nil, nil, err
 		}
 	}
-	if !started {
-		if err := review.MarkStarted(s.reviewsRoot(), m.repo); err != nil {
+	for _, v := range views {
+		if err := records.MarkStarted(repoOf(v.URL, m.repo)); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := records.MarkStarted(m.commonDir); err != nil {
+		return nil, nil, err
 	}
 	return sums, quiet, nil
 }
@@ -826,6 +833,8 @@ func (s *Service) trackingLog(ctx context.Context, run gitscan.Runner, dir, repo
 	store, err := review.Open(s.reviewsRoot(), repo, branch)
 	if err != nil {
 		store = nil
+	} else {
+		store.SealedBy(records)
 	}
 	ref := "refs/heads/" + branch
 	settled := func(sha string) bool {
@@ -855,6 +864,7 @@ func (s *Service) startQuiet(repo, url string, w reviewRef, records *review.Reco
 	if err != nil {
 		return false, err
 	}
+	store.SealedBy(records)
 	if empty, err := store.Empty(); err != nil || !empty || records.LastPass(url, w.ref) != "" {
 		return false, err
 	}
@@ -958,12 +968,15 @@ func (s *Service) remoteDefaultsOf(ctx context.Context, dir string) map[string]r
 
 // recordRemoteDefaults keeps d, read before the agent ran, as what the
 // scan measures each remote's default branch from.
-func (s *Service) recordRemoteDefaults(ctx context.Context, dir string, d map[string]review.RemoteDefault) {
+func (s *Service) recordRemoteDefaults(d map[string]review.RemoteDefault) {
 	if len(d) == 0 {
 		return
 	}
-	repo := review.RepoKey(ctx, s.reviewGit(), dir)
-	if err := review.RecordDefaults(s.reviewsRoot(), repo, d); err != nil {
+	records, err := s.reviewRecords()
+	if err == nil {
+		err = records.RecordDefaults(d)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: review: cannot keep the remotes' default branches:", err)
 	}
 }
@@ -1132,6 +1145,11 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
+	records, err := s.reviewRecords()
+	if err != nil {
+		return proto.Result{Err: "the review cannot open its records: " + err.Error()}
+	}
+	store.SealedBy(records) // an ok is the service's own, signed
 	switch prefix {
 	case proto.ReviewCommentPrefix:
 		c := in.Comment

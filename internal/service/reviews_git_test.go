@@ -63,8 +63,10 @@ func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
 		t.Fatal(err)
 	}
 	// a service that watched this repository before: no branch starts quiet
-	if err := review.MarkStarted(w.s.reviewsRoot(), review.RepoKey(context.Background(), gitscan.Git, w.repo)); err != nil {
-		t.Fatal(err)
+	for _, key := range []string{review.RepoKey(context.Background(), gitscan.Git, w.repo), w.git(w.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")} {
+		if err := mustRecords(t, w.s).MarkStarted(key); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return w
 }
@@ -103,7 +105,7 @@ func (w *scanWorld) store(branch string) *review.Store {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return st
+	return st.SealedBy(mustRecords(w.t, w.s))
 }
 
 func (w *scanWorld) scan() []review.Summary {
@@ -385,7 +387,7 @@ func TestScanSeesAPushToTheDefaultBranch(t *testing.T) {
 		t.Run(fmt.Sprint("origin/HEAD repointed: ", repoint), func(t *testing.T) {
 			w := newScanWorld(t, "main")
 			w.git(w.repo, "remote", "set-head", "origin", "main")
-			w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+			w.s.recordRemoteDefaults(w.s.remoteDefaultsOf(t.Context(), w.repo))
 			w.git(w.repo, "checkout", "-q", "main")
 			head := w.commit(".github/workflows/x.yml")
 			w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
@@ -444,8 +446,7 @@ func TestScanReadsAgainWhenTheDefaultMoves(t *testing.T) {
 // judged.
 func TestScanStartsQuietOnOldBranches(t *testing.T) {
 	w := newScanWorld(t, "main")
-	repo := review.RepoKey(context.Background(), gitscan.Git, w.repo)
-	if err := os.Remove(filepath.Join(w.s.reviewsRoot(), url.PathEscape(repo), "started%.json")); err != nil {
+	if err := os.Remove(filepath.Join(mustRecords(t, w.s).Dir(), "starts.json")); err != nil {
 		t.Fatal(err) // as before the upgrade
 	}
 	old := w.commit(".github/workflows/x.yml")
@@ -487,7 +488,7 @@ func TestScanNewBranchAfterStartIsJudged(t *testing.T) {
 func mainWorld(t *testing.T) *scanWorld {
 	w := newScanWorld(t, "main")
 	w.git(w.repo, "remote", "set-head", "origin", "main")
-	w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+	w.s.recordRemoteDefaults(w.s.remoteDefaultsOf(t.Context(), w.repo))
 	return w
 }
 
@@ -640,7 +641,7 @@ func TestPushUnderManyFetchesStillShows(t *testing.T) {
 func TestAForgedPassIsNoPass(t *testing.T) {
 	w := newScanWorld(t, "main")
 	w.git(w.repo, "remote", "set-head", "origin", "main")
-	w.s.recordRemoteDefaults(t.Context(), w.repo, w.s.remoteDefaultsOf(t.Context(), w.repo))
+	w.s.recordRemoteDefaults(w.s.remoteDefaultsOf(t.Context(), w.repo))
 	w.git(w.repo, "checkout", "-q", "main")
 	head := w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")

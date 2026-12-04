@@ -2,10 +2,12 @@ package review
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -49,6 +51,7 @@ type Entry struct {
 type Store struct {
 	repo, branch string
 	dir, file    string
+	seal         *Records // nil: every approval is read
 }
 
 type kept struct {
@@ -61,6 +64,17 @@ type approval struct {
 	From string    `json:"from"`
 	For  Target    `json:"for"`
 	At   time.Time `json:"at"`
+	MAC  string    `json:"mac,omitempty"` // the seal's, of the approval in its store
+}
+
+// sealOf is a's MAC under s's seal: of the repository, the branch and the
+// head it is kept at too, so no copy of it counts anywhere else.
+func (s *Store) sealOf(head string, a approval) string {
+	a.MAC = ""
+	return s.seal.mac(struct {
+		Repo, Branch, Head string
+		Approval           approval
+	}{s.repo, s.branch, head, a})
 }
 
 // Open opens the store of repo and branch under root, the service's
@@ -235,7 +249,11 @@ func (s *Store) Approve(head, from string, target Target) error {
 		if k.Approvals == nil {
 			k.Approvals = map[string]approval{}
 		}
-		k.Approvals[head] = approval{From: from, For: target, At: time.Now().UTC()}
+		a := approval{From: from, For: target, At: time.Now().UTC()}
+		if s.seal != nil {
+			a.MAC = s.sealOf(head, a)
+		}
+		k.Approvals[head] = a
 		return true, &Entry{Head: head, Kind: "ok"}, nil
 	})
 }
@@ -339,6 +357,11 @@ func (s *Store) read() (kept, error) {
 	if err := json.Unmarshal(b, &k); err != nil {
 		return kept{}, fmt.Errorf("review: %s does not parse: %w", s.file, err)
 	}
+	if s.seal != nil {
+		maps.DeleteFunc(k.Approvals, func(head string, a approval) bool {
+			return !hmac.Equal([]byte(a.MAC), []byte(s.sealOf(head, a)))
+		})
+	}
 	return k, nil
 }
 
@@ -401,4 +424,24 @@ func (s *Store) appendHistory(e Entry) error {
 	}
 	_, err = f.Write(append(b, '\n'))
 	return errors.Join(err, f.Close())
+}
+
+// SealedBy makes r the seal of s: s reads only the approvals r signed,
+// and signs each one it keeps.
+func (s *Store) SealedBy(r *Records) *Store {
+	s.seal = r
+	return s
+}
+
+// sealAll signs each approval s keeps with r, as they are: what a service
+// of v0.74 or before approved counts after the upgrade.
+func (s *Store) sealAll(r *Records) error {
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		s.seal = r
+		for head, a := range k.Approvals {
+			a.MAC = s.sealOf(head, a)
+			k.Approvals[head] = a
+		}
+		return len(k.Approvals) > 0, nil, nil
+	})
 }

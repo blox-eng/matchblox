@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -61,9 +63,11 @@ type PushRecord struct {
 }
 
 const (
-	keyFile      = "key"
-	passesRecord = "passes.json"
-	pushesRecord = "pushes.json"
+	keyFile        = "key"
+	passesRecord   = "passes.json"
+	pushesRecord   = "pushes.json"
+	defaultsRecord = "defaults.json"
+	startsRecord   = "starts.json"
 	// passesPerRef is how many passes are kept per remote and ref.
 	passesPerRef = 100
 	// pushesPerBranch is how many heads are kept per checkout and branch.
@@ -314,23 +318,60 @@ func (r *Records) ForgetPushes(forget func(PushRecord) bool) error {
 // Dir is the folder of the records.
 func (r *Records) Dir() string { return r.dir }
 
-// migratedMark is the file whose presence says the passes of the review
+// migratedMark is the file whose presence says the records of the review
 // stores under a reviews root moved here.
 const migratedMark = "migrated"
 
-// MigratePasses moves the passes a hook of v0.74 or before kept in the
-// review stores under root into these records, once: a store the agent
-// could write is read at the upgrade only.
-func (r *Records) MigratePasses(root string) error {
+// Migrate moves what a service and a hook of v0.74 or before kept in the
+// review stores under root into these records, once: the passes, the
+// remotes' defaults and the marks of a review's start, and it signs the
+// approvals kept there. A store the agent could write is read at the
+// upgrade only.
+func (r *Records) Migrate(root string) error {
 	mark := filepath.Join(r.dir, migratedMark)
 	if _, err := os.Stat(mark); err == nil {
 		return nil
 	}
-	files, err := filepath.Glob(filepath.Join(root, "*", "*.json"))
+	repos, err := filepath.Glob(filepath.Join(root, "*"))
+	if err != nil {
+		return err
+	}
+	for _, dir := range repos {
+		repo, err := url.PathUnescape(filepath.Base(dir))
+		if err != nil {
+			continue
+		}
+		if err := r.migrateRepo(dir, repo); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(mark, nil, 0o600)
+}
+
+// migrateRepo moves the records of repo's stores in dir.
+func (r *Records) migrateRepo(dir, repo string) error {
+	if _, err := os.Stat(filepath.Join(dir, "started%.json")); err == nil {
+		if err := r.MarkStarted(repo); err != nil {
+			return err
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "remotes%.json")); err == nil { //nolint:gosec // a store under the service's reviews root
+		var d map[string]RemoteDefault
+		if json.Unmarshal(b, &d) == nil {
+			if err := r.RecordDefaults(d); err != nil {
+				return err
+			}
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
 		return err
 	}
 	for _, f := range files {
+		branch, err := url.PathUnescape(strings.TrimSuffix(filepath.Base(f), ".json"))
+		if err != nil || strings.HasSuffix(f, "%.json") {
+			continue
+		}
 		b, err := os.ReadFile(f) //nolint:gosec // a store under the service's reviews root
 		if err != nil {
 			continue
@@ -355,14 +396,19 @@ func (r *Records) MigratePasses(root string) error {
 				}
 			}
 		}
+		if s, err := Open(filepath.Dir(dir), repo, branch); err == nil {
+			if err := s.sealAll(r); err != nil {
+				return err
+			}
+		}
 	}
-	return os.WriteFile(mark, nil, 0o600)
+	return nil
 }
 
 // Stamp changes when a record is written.
 func (r *Records) Stamp() string {
 	stamp := ""
-	for _, name := range []string{passesRecord, pushesRecord} {
+	for _, name := range []string{passesRecord, pushesRecord, defaultsRecord} {
 		if fi, err := os.Stat(filepath.Join(r.dir, name)); err == nil {
 			stamp += fmt.Sprintf("%d:%d;", fi.ModTime().UnixNano(), fi.Size())
 		} else {
@@ -370,4 +416,99 @@ func (r *Records) Stamp() string {
 		}
 	}
 	return stamp
+}
+
+// defaultRecord is a remote's default, by its url, signed.
+type defaultRecord struct {
+	URL string `json:"url"`
+	RemoteDefault
+	MAC string `json:"mac"`
+}
+
+// startRecord marks a repository the review has watched: its branches
+// with no record were kept as they were then, and from then on are
+// judged.
+type startRecord struct {
+	Repo string    `json:"repo"`
+	At   time.Time `json:"at"`
+	MAC  string    `json:"mac"`
+}
+
+func (r *Records) defaults() ([]defaultRecord, error) {
+	return readSigned(r, defaultsRecord, func(d defaultRecord) string { return d.MAC }, func(d defaultRecord) defaultRecord {
+		d.MAC = ""
+		d.MAC = r.mac(d)
+		return d
+	})
+}
+
+func (r *Records) starts() ([]startRecord, error) {
+	return readSigned(r, startsRecord, func(x startRecord) string { return x.MAC }, func(x startRecord) startRecord {
+		x.MAC = ""
+		x.MAC = r.mac(x)
+		return x
+	})
+}
+
+// RecordDefaults keeps each remote's default, by url, for a remote that
+// has no record yet: a record is never overwritten, as a later launch
+// reads a checkout the agent may have moved.
+func (r *Records) RecordDefaults(d map[string]RemoteDefault) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.defaults()
+	if err != nil {
+		all = nil
+	}
+	n := len(all)
+	for _, url := range slices.Sorted(maps.Keys(d)) {
+		rd := d[url]
+		if url == "" || rd.Branch == "" || rd.SHA == "" || slices.ContainsFunc(all, func(o defaultRecord) bool { return o.URL == url }) {
+			continue
+		}
+		rd.At = time.Now().UTC()
+		rec := defaultRecord{URL: url, RemoteDefault: rd}
+		rec.MAC = r.mac(rec)
+		all = append(all, rec)
+	}
+	if len(all) == n {
+		return nil
+	}
+	return r.write(defaultsRecord, all)
+}
+
+// Defaults are the remotes' defaults RecordDefaults kept, by url.
+func (r *Records) Defaults() map[string]RemoteDefault {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, _ := r.defaults()
+	d := make(map[string]RemoteDefault, len(all))
+	for _, x := range all {
+		d[x.URL] = x.RemoteDefault
+	}
+	return d
+}
+
+// MarkStarted keeps that the review watches repo from now.
+func (r *Records) MarkStarted(repo string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.starts()
+	if err != nil {
+		all = nil
+	}
+	if slices.ContainsFunc(all, func(x startRecord) bool { return x.Repo == repo }) {
+		return nil
+	}
+	x := startRecord{Repo: repo, At: time.Now().UTC()}
+	x.MAC = r.mac(x)
+	return r.write(startsRecord, append(all, x))
+}
+
+// Started: the review has watched repo before.
+func (r *Records) Started(repo string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, _ := r.starts()
+	return slices.ContainsFunc(all, func(x startRecord) bool { return x.Repo == repo })
 }

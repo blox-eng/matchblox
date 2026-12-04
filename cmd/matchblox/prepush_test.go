@@ -220,7 +220,7 @@ func (w *hookWorld) approveOver(dir, branch, head string, over review.Target) {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	if err := s.Approve(head, "desk", over); err != nil {
+	if err := s.SealedBy(w.records()).Approve(head, "desk", over); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -858,14 +858,8 @@ func TestHoldOkCoversOnlyItsBranch(t *testing.T) {
 // scan trusts: a push through it leaves the record as it was.
 func TestHoldLeavesTheRecordedDefault(t *testing.T) {
 	w := newHookWorld(t)
-	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
-		cmd.Env = w.env
-		return cmd.Output()
-	}
-	repo := review.RepoKey(context.Background(), run, w.repo)
 	start := w.remoteHas("main")
-	if err := review.RecordDefaults(w.reviews, repo, map[string]review.RemoteDefault{w.remote: {Branch: "main", SHA: start}}); err != nil {
+	if err := w.records().RecordDefaults(map[string]review.RemoteDefault{w.remote: {Branch: "main", SHA: start}}); err != nil {
 		t.Fatal(err)
 	}
 	w.commit(w.repo, "other.txt")
@@ -875,11 +869,7 @@ func TestHoldLeavesTheRecordedDefault(t *testing.T) {
 	if out, err := w.try(w.match(), w.repo, "push", "origin", "feat"); err != nil {
 		t.Fatalf("a docs change waits: %v\n%s", err, out)
 	}
-	got, err := review.Defaults(w.reviews, repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got[w.remote].SHA != start {
+	if got := w.records().Defaults(); got[w.remote].SHA != start {
 		t.Fatalf("the hold moved the recorded default to %s, want %s", got[w.remote].SHA[:7], start[:7])
 	}
 }
