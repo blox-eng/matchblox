@@ -28,6 +28,13 @@ struct AnswerSheet: View {
     /// A question the sheet can show; else an approval or a menu, answered in the session.
     private var asksQuestion: Bool { row.session.ask?.questions.first != nil }
 
+    /// What the sheet says of an approval or a menu, and the word beside its name.
+    private var inSession: (line: String, word: String) {
+        row.session.permits
+            ? ("Approvals are answered in the session, where the full command shows.", "Allow?")
+            : ("Menus are picked in the session, where every option shows.", "Pick?")
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -35,7 +42,7 @@ struct AnswerSheet: View {
                 if asksQuestion {
                     question
                 } else {
-                    Text("Approvals are answered in the session, where the full command shows.")
+                    Text(inSession.line)
                         .foregroundStyle(Theme.fg)
                     output
                 }
@@ -82,7 +89,7 @@ struct AnswerSheet: View {
                     .foregroundStyle(Theme.fg)
                     .accessibilityIdentifier("sheet-name")
                 Spacer(minLength: 8)
-                Text(asksQuestion ? "Asks" : "Allow?")
+                Text(asksQuestion ? "Asks" : inSession.word)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.muted)
             }
