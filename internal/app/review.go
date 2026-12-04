@@ -27,6 +27,7 @@ import (
 type reviewSpec struct {
 	name, host, pane, dir, base, branch string
 	head                                string // the card's head: read it, not the checkout. "": the checkout as it is
+	from                                string // the card's base, as the remote had it: read head from it. "": from base
 }
 
 // reviewOn is the review the list opened in the agent seat. host and pane
@@ -61,6 +62,9 @@ func reviewArgv(self string, spec reviewSpec) []string {
 	}
 	if spec.head != "" {
 		argv = append(argv, "--head", spec.head)
+	}
+	if spec.from != "" {
+		argv = append(argv, "--from", spec.from)
 	}
 	return argv
 }
@@ -148,7 +152,7 @@ func (m *Model) openReview(s sample.Session, host string, r review.Summary, card
 	run := m.tmuxRun()
 	spec := reviewSpec{name: m.cardName(s), pane: s.Pane, dir: s.Cwd, base: m.startBranch(s)}
 	if carded && r.Dir != "" {
-		spec.dir, spec.branch, spec.head = r.Dir, r.Branch, r.Head // the card, where the service acts too
+		spec.dir, spec.branch, spec.head, spec.from = r.Dir, r.Branch, r.Head, r.Base // the card, where the service acts too
 	}
 	if host != m.opt.Host {
 		spec.host = host

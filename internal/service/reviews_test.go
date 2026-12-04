@@ -309,6 +309,7 @@ func TestScanMarksAWaitingReview(t *testing.T) {
 	s.scanReviews(t.Context())
 	want := []review.Summary{{
 		Session: "m0", Pane: "%0", Dir: "/work/m0", Repo: "acme/app", Branch: "feature", Head: "3f9a2c1",
+		Base: "0b1c2d3", URL: "git@example.com:acme/app.git", Over: "0b1c2d3",
 		Commits: 3, Files: 4, Added: 212, Removed: 38,
 		Why:   []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}},
 		State: "waits",

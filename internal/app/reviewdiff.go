@@ -177,16 +177,24 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	if head == "" {
 		head = "HEAD"
 	}
-	against, sha, gone := review.Base(git, spec.base)
-	if sha == "" {
-		return reviewLoaded{why: "No changes to review: " + spec.name + " has no base branch to compare with (main, master or origin/HEAD)."}
-	}
-	d := &reviewDiff{against: against, mergeBase: sha}
-	if gone {
-		d.note = "The diff shows against " + against + ". " + spec.base + " is gone on " + reviewHostLabel(spec.host) + "."
-	}
-	if out, err := git("merge-base", "--end-of-options", sha, head); err == nil && strings.TrimSpace(out) != "" {
-		d.mergeBase = strings.TrimSpace(out)
+	var d *reviewDiff
+	if spec.from != "" { // the card's base: exactly from..head, as the service measured it
+		if _, err := git("cat-file", "-e", "--end-of-options", spec.from+"^{commit}"); err != nil {
+			return reviewLoaded{why: "fetch first: " + spec.name + "'s clone lacks " + spec.from[:min(7, len(spec.from))] + ", the remote's base of this review."}
+		}
+		d = &reviewDiff{against: spec.from[:min(7, len(spec.from))], mergeBase: spec.from}
+	} else {
+		against, sha, gone := review.Base(git, spec.base)
+		if sha == "" {
+			return reviewLoaded{why: "No changes to review: " + spec.name + " has no base branch to compare with (main, master or origin/HEAD)."}
+		}
+		d = &reviewDiff{against: against, mergeBase: sha}
+		if gone {
+			d.note = "The diff shows against " + against + ". " + spec.base + " is gone on " + reviewHostLabel(spec.host) + "."
+		}
+		if out, err := git("merge-base", "--end-of-options", sha, head); err == nil && strings.TrimSpace(out) != "" {
+			d.mergeBase = strings.TrimSpace(out)
+		}
 	}
 	if out, err := git("rev-parse", "--verify", "--end-of-options", head+"^{commit}"); err == nil {
 		d.head = strings.TrimSpace(out)
@@ -214,7 +222,7 @@ func loadReview(spec reviewSpec) reviewLoaded {
 	}
 	d.files = parseNumstat(out)
 	if len(d.files) == 0 && len(fresh) == 0 {
-		return reviewLoaded{why: spec.name + " has no changes against " + against + "."}
+		return reviewLoaded{why: spec.name + " has no changes against " + d.against + "."}
 	}
 	for _, f := range d.files {
 		d.big = d.big || f.add+f.del > reviewMaxLines

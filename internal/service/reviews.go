@@ -678,7 +678,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		case j.Done || !j.Verdict.Waits:
 			return nil
 		}
-		sums = append(sums, review.SummaryOf("", "", j.Review, j.Verdict, state))
+		sum := review.SummaryOf("", "", j.Review, j.Verdict, state)
+		sum.URL, sum.Over = in.Remote.URL, in.RemoteSHA
+		sums = append(sums, sum)
 		return nil
 	}
 	// ready lists a work branch's head when no ok or pass covers it: the
@@ -705,7 +707,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			// NEEDS YOU, only its quiet line (the owner's ruling)
 			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "ready", Note: err.Error()})
 		case !j.Done:
-			sums = append(sums, review.SummaryOf("", "", j.Review, review.Verdict{}, "ready"))
+			sum := review.SummaryOf("", "", j.Review, review.Verdict{}, "ready")
+			sum.URL, sum.Over = in.Remote.URL, in.RemoteSHA
+			sums = append(sums, sum)
 		}
 		return nil
 	}
@@ -1072,8 +1076,11 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		}
 		branch, _ = git("symbolic-ref", "--short", "-q", "HEAD")
 	}
+	if !carded {
+		card = review.Summary{}
+	}
 	if prefix == proto.ReviewPrefix {
-		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd), head, branch)
+		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd), head, branch, card.Base)
 	}
 	if !parsed || in.Head == "" || in.Dir == "" {
 		return proto.Result{Err: "the review act does not read"}
@@ -1117,7 +1124,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		return errResult(store.Comment(*c))
 	case proto.ReviewCommentsPrefix:
 		body := proto.ReviewComments{Unsent: store.Unsent(head), Older: store.Older(head)}
-		if to, err := s.reviewFor(ctx, git, x, store, branch); err == nil {
+		if to, err := s.reviewFor(ctx, git, x, card, branch); err == nil {
 			if phone {
 				to = s.phoneFor(to)
 			}
@@ -1136,7 +1143,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	case proto.ReviewDiscardPrefix:
 		return errResult(store.Discard(in.Typed))
 	case proto.ReviewSendPrefix:
-		res := s.reviewSend(ctx, git, x, store, head)
+		res := s.reviewSend(ctx, git, x, store, head, card.Base)
 		if res.Err == "" {
 			s.learnAfterSend(repo)
 		}
@@ -1150,7 +1157,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		s.learnAfterSend(repo)
 		return proto.Result{}
 	}
-	to, err := s.reviewFor(ctx, git, x, store, branch)
+	to, err := s.reviewFor(ctx, git, x, card, branch)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
@@ -1256,9 +1263,16 @@ func (s *Service) reviewBase(git func(...string) (string, error), x sample.Sessi
 }
 
 // reviewRead answers a review: read: the change of branch at head, as
-// Pocket draws it.
-func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(...string) (string, error), x sample.Session, dir, head, branch string) proto.Result {
+// Pocket draws it: from base, a card's, else from the branch x started
+// from.
+func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(...string) (string, error), x sample.Session, dir, head, branch, base string) proto.Result {
 	against, sha, note := s.reviewBase(git, x)
+	if base != "" {
+		if _, err := git("cat-file", "-e", "--end-of-options", base+"^{commit}"); err != nil {
+			return proto.Result{Err: fetchFirst + ": " + x.Name + "'s clone lacks " + base[:min(7, len(base))]}
+		}
+		against, sha, note = base[:min(7, len(base))], base, ""
+	}
 	if sha == "" {
 		return proto.Result{Err: "No changes to review: " + x.Name + " has no base branch to compare with (main, master or origin/HEAD)."}
 	}
@@ -1357,12 +1371,16 @@ func fitReviewRead(read proto.ReviewRead, max int) ([]byte, error) {
 
 // reviewSend pastes the comments kept unsent at head to x's agent, as the
 // desk's review does, and moves them to the history once the paste went.
-func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head string) proto.Result {
+// base is the card's, "" none.
+func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head, base string) proto.Result {
 	cs := store.Unsent(head)
 	if len(cs) == 0 {
 		return proto.Result{Err: "no comments to send"}
 	}
 	against, _, _ := s.reviewBase(git, x)
+	if base != "" {
+		against = base[:min(7, len(base))]
+	}
 	text := reviewText(x.Name, against, cs)
 	if len(text) > proto.MaxPaste {
 		return proto.Result{Err: fmt.Sprintf("the review is %d bytes: the most is %d", len(text), proto.MaxPaste)}
@@ -1402,14 +1420,18 @@ func clipRunes(s string, n int) string {
 // fetchFirst refuses an ok the clone cannot say what it goes over.
 const fetchFirst = "fetch first, then review"
 
-// reviewFor is the push an ok on branch is for now: to its push remote,
-// over the remote head the clone knows, which is what the hold's Judge
-// looks for. A clone with no remote-tracking ref of the branch, single
-// branch or shallow, goes over the head the hold last let go there; with
-// none, and an upstream that says the remote has the branch, it fetches
-// first.
-func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, branch string) (proto.ReviewFor, error) {
+// reviewFor is the push an ok on branch is for now. Of a card: the remote
+// the scan asked, what it had and the base it measured from. Else to its
+// push remote, over the remote head the clone knows, which is what the
+// hold's Judge looks for, from the base the read shows. A clone with no
+// remote-tracking ref of the branch, single branch or shallow, goes over
+// the head the hold last let go there; with none, and an upstream that
+// says the remote has the branch, it fetches first.
+func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, error), x sample.Session, card review.Summary, branch string) (proto.ReviewFor, error) {
 	remote := pushRemote(git, branch)
+	if card.URL != "" {
+		return proto.ReviewFor{Branch: branch, Remote: remote, URL: card.URL, Over: card.Over, Base: card.Base}, nil
+	}
 	urls, err := pushURLs(ctx, s.reviewGit(), x.Cwd)
 	if err != nil {
 		return proto.ReviewFor{}, err
@@ -1420,6 +1442,7 @@ func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, er
 	}
 	ref := "refs/heads/" + branch
 	to := proto.ReviewFor{Branch: branch, Remote: remote, URL: url}
+	_, to.Base, _ = s.reviewBase(git, x)
 	to.Over, _ = git("rev-parse", "--verify", "--quiet", "--end-of-options", "refs/remotes/"+remote+"/"+branch+"^{commit}")
 	if to.Over != "" || tracks(git, remote, ref) {
 		return to, nil // a fetch tracks the branch: the remote had none at the last one
@@ -1459,7 +1482,7 @@ func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.
 		}
 		return proto.Result{Err: fmt.Sprintf("%d %s %s not sent · discard them first", n, plural(n, "comment"), are)}
 	}
-	if err := store.Approve(head, from, review.Target{URL: to.URL, Ref: "refs/heads/" + to.Branch, Over: to.Over}); err != nil {
+	if err := store.Approve(head, from, review.Target{URL: to.URL, Ref: "refs/heads/" + to.Branch, Over: to.Over, Base: to.Base}); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.typingActs.add()

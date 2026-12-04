@@ -96,7 +96,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		fault = "push waits: config.toml does not parse: " + err.Error()
 	}
 	h := hold{run: run, dir: ask.Dir, reviews: s.reviewsRoot(), records: records, remote: remote,
-		repo: repo, surfaces: cfg.Review.SurfacesOrDefault()}
+		repo: repo, surfaces: cfg.Review.SurfacesOrDefault(), held: s.remotes.held(remote.URL)}
 	h.stop = cfg.Review.StopFor(h.repo)
 	top, _ := run(ctx, ask.Dir, "rev-parse", "--show-toplevel")
 	checkout := records != nil && strings.TrimSpace(string(top)) == ask.Dir // a bare clone has none
@@ -119,13 +119,15 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		case local == zeroSHA:
 			continue // a work branch's delete
 		}
-		held := false
+		held, base := false, ""
 		switch {
 		case !slices.Contains(guard, branch) || why != "":
 		case fault != "":
 			why, held = fault, true
 		default:
-			p, w := h.ref(ctx, branch, local, remoteRef, remoteSHA)
+			var p review.Pass
+			var w string
+			p, base, w = h.ref(ctx, branch, local, remoteRef, remoteSHA)
 			if held = w != ""; held {
 				why = w
 			} else {
@@ -133,7 +135,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 			}
 		}
 		if checkout && onBranch(ctx, run, ask.Dir, local) {
-			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, Branch: branch, Head: local, Held: held, Over: remoteSHA}); err != nil {
+			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, URL: ask.URL, Branch: branch, Head: local, Held: held, Over: remoteSHA, Base: base}); err != nil {
 				_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
 			}
 		}
@@ -299,42 +301,44 @@ type hold struct {
 	records                  *review.Records
 	surfaces                 map[string][]string
 	remote                   review.RemoteView
+	held                     []string // the heads of the default branch the service saw the remote hold
 }
 
 // ref decides one line of a push: local goes to remoteRef, which the
-// remote has at remoteSHA, read in the review of branch. A line that goes
-// comes back as the pass to keep once the whole push goes.
-func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA string) (review.Pass, string) {
+// remote has at remoteSHA, read in the review of branch, measured from
+// base. A line that goes comes back as the pass to keep once the whole
+// push goes.
+func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA string) (pass review.Pass, base, why string) {
 	cannot := func(err error) string {
 		return fmt.Sprintf("push waits: the review cannot read %s for %s: %v · head %s", branch, remoteRef, err, local[:min(7, len(local))])
 	}
 	store, err := review.Open(h.reviews, h.repo, branch)
 	if err != nil {
-		return review.Pass{}, cannot(err)
+		return review.Pass{}, "", cannot(err)
 	}
 	store.SealedBy(h.records)
 	j, err := review.Judge(ctx, h.run, h.dir, review.JudgeInput{
 		SHA: local, Branch: branch, Ref: remoteRef, RemoteSHA: remoteSHA,
 		Remote: h.remote, Repo: h.repo, Store: store, Stop: h.stop, Surfaces: h.surfaces,
-		Passes: h.records.Passes(h.remote.URL, remoteRef),
+		Passes: h.records.Passes(h.remote.URL, remoteRef), Held: h.held,
 	})
 	switch {
 	case errors.Is(err, review.ErrUnseen):
-		return review.Pass{}, review.RemoteUnseen(h.remote)
+		return review.Pass{}, "", review.RemoteUnseen(h.remote)
 	case err != nil:
-		return review.Pass{}, cannot(err)
+		return review.Pass{}, "", cannot(err)
 	case j.Verdict.Waits:
 		labels := make([]string, len(j.Verdict.Why))
 		for i, w := range j.Verdict.Why {
 			labels[i] = w.Label
 		}
-		return review.Pass{}, "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:min(7, len(local))]
+		return review.Pass{}, j.Review.Base, "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:min(7, len(local))]
 	}
 	head := j.Review.Head
 	if j.Done {
 		head = local
 	}
-	return review.Pass{URL: h.remote.URL, Ref: remoteRef, Head: head}, ""
+	return review.Pass{URL: h.remote.URL, Ref: remoteRef, Head: head}, j.Review.Base, ""
 }
 
 // remoteGit asks a remote what it has: ReviewGit, else git run in the

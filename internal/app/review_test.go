@@ -2039,3 +2039,24 @@ func TestTheDeskShowsTheCommitNotItsReplacement(t *testing.T) {
 		t.Fatalf("files %q: want a.go and b.go of the card's own commit", names)
 	}
 }
+
+// Hostile: the agent moves its clone's main onto the card's head, so a read
+// from main shows nothing. The desk reads from the card's base, the
+// remote's, and passes it to the review pane.
+func TestTheDeskReadsFromTheCardsBase(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	base := reviewGitIn(t, dir, "rev-parse", "main")
+	reviewGitIn(t, dir, "update-ref", "refs/heads/main", head)
+	got := loadReview(reviewSpec{name: "ux-pass", dir: dir, base: "main", branch: "ux-pass", head: head, from: base})
+	if got.diff == nil || got.diff.mergeBase != base || len(got.diff.files) != 2 {
+		t.Fatalf("the review %+v, want ux-pass's two files from %s", got, base[:7])
+	}
+	if argv := reviewArgv("matchblox", reviewSpec{name: "ux-pass", pane: "%7", dir: dir, head: head, from: base}); !slices.Contains(argv, "--from") || !slices.Contains(argv, base) {
+		t.Fatalf("argv %q, want --from %s", argv, base[:7])
+	}
+	missing := strings.Repeat("e", 40)
+	if got := loadReview(reviewSpec{name: "ux-pass", dir: dir, branch: "ux-pass", head: head, from: missing}); got.diff != nil || !strings.Contains(got.why, "fetch first") {
+		t.Fatalf("the review %+v, want fetch first for a base the clone lacks", got)
+	}
+}

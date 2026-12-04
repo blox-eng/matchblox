@@ -26,6 +26,9 @@ type Summary struct {
 	Repo    string   `json:"repo"`
 	Branch  string   `json:"branch"`
 	Head    string   `json:"head"`
+	Base    string   `json:"base,omitempty"` // the commit the change is read from: base..head, as the judgment measured it
+	URL     string   `json:"-"`              // the remote the judgment asked: an ok binds it
+	Over    string   `json:"-"`              // what that remote had of the branch then
 	Commits int      `json:"commits"`
 	Files   int      `json:"files"`
 	Added   int      `json:"added"`
@@ -44,7 +47,7 @@ func NeedsOwner(state string) bool {
 
 // SummaryOf sums up r, which waits for the reasons of v.
 func SummaryOf(session, pane string, r Review, v Verdict, state string) Summary {
-	sum := Summary{Session: session, Pane: pane, Repo: r.Repo, Branch: r.Branch, Head: r.Head,
+	sum := Summary{Session: session, Pane: pane, Repo: r.Repo, Branch: r.Branch, Head: r.Head, Base: r.Base,
 		Commits: len(r.Commits), Files: len(r.Files), Why: v.Why, State: state, Drops: v.Drops}
 	if sum.Commits == 0 && sum.Files == 0 && v.Waits { // only a rewrite: say what it drops
 		sum.Note = "rewrites history"

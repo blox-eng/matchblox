@@ -1,6 +1,8 @@
 package review
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -155,5 +157,47 @@ func TestReadyCoversTheBranchAgainstItsBase(t *testing.T) {
 	}
 	if j, err := Ready(t.Context(), run, dir, in(added)); err != nil || j.Done {
 		t.Fatalf("an ok of another branch covers feat: %+v, %v", j, err)
+	}
+}
+
+// Hostile: the owner's ok of a head over one base does not settle the same
+// head measured over another: the agent cannot pick the base it is read
+// from. An ok of an older service, with no base, still counts.
+func TestAnOkBindsTheBaseItWasGivenOver(t *testing.T) {
+	dir := repo(t)
+	origin := gitIn(t, dir, "remote", "get-url", "origin")
+	base := gitIn(t, dir, "rev-parse", "main")
+	if err := os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, ".github/workflows/x.yml", "on: push\n")
+	gitIn(t, dir, "add", ".")
+	gitIn(t, dir, "commit", "-q", "-m", "ci")
+	head := gitIn(t, dir, "rev-parse", "HEAD")
+	store, err := Open(t.TempDir(), "acme/app", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := JudgeInput{SHA: head, Branch: "main", Ref: "refs/heads/main", RemoteSHA: base, Repo: "acme/app", Store: store, Stop: "sensitive",
+		Remote: RemoteView{Name: "origin", URL: origin, DefaultBranch: "main", Heads: map[string]string{"main": base}}}
+	for _, c := range []struct {
+		over string
+		done bool
+	}{{head, false}, {base, true}, {"", true}} {
+		if err := store.Approve(head, "desk", Target{URL: origin, Ref: in.Ref, Over: base, Base: c.over}); err != nil {
+			t.Fatal(err)
+		}
+		j, err := Judge(t.Context(), run, dir, in)
+		if err != nil || j.Done != c.done {
+			t.Fatalf("an ok over base %.7q: done %v, %v, want done %v", c.over, j.Done, err, c.done)
+		}
+		ready := in
+		ready.Ref, ready.Branch, ready.RemoteSHA = "refs/heads/feat", "feat", head
+		if err := store.Approve(head, "desk", Target{URL: origin, Ref: ready.Ref, Over: head, Base: c.over}); err != nil {
+			t.Fatal(err)
+		}
+		if j, err := Ready(t.Context(), run, dir, ready); err != nil || j.Done != c.done {
+			t.Fatalf("a ready line's ok over base %.7q: done %v, %v, want done %v", c.over, j.Done, err, c.done)
+		}
 	}
 }

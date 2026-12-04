@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/proto"
 )
 
 // Hostile: the agent pushes a ci change to main past the hold, then
@@ -118,5 +121,57 @@ func TestTheRemoteIsAskedOnceIn30Seconds(t *testing.T) {
 	fresh.git(fresh.repo, "push", "-q", "--no-verify", "origin", "main")
 	if got := fresh.scan(); len(got) != 0 {
 		t.Fatalf("Reviews = %+v, want none: the remote never answered", got)
+	}
+}
+
+// Hostile: the agent moves its clone's main and origin/main onto its own
+// branch, so a read from them shows nothing. The card's base is what the
+// remote had, the read shows base..head, and the ok binds that base.
+func TestTheBaseIsTheRemotesNotTheClones(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.s.recordRemoteDefaults(w.s.remoteDefaultsOf(t.Context(), w.repo))
+	base := w.git(w.repo, "rev-parse", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.git(w.repo, "update-ref", "refs/heads/main", head)
+	w.git(w.repo, "update-ref", "-m", "fetch: fast-forward", "refs/remotes/origin/main", head)
+	got := w.scan()
+	if !readyAt(got, "feat", head) || got[0].Base != base {
+		t.Fatalf("Reviews = %+v, want feat ready at %s over base %s", got, head[:7], base[:7])
+	}
+	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{Head: head, Dir: w.repo})
+	var read proto.ReviewRead
+	if res.Err != "" || json.Unmarshal(res.Body, &read) != nil || read.Review.Base != base || len(read.Review.Files) != 1 {
+		t.Fatalf("read %+v %s, want base %s and its one file", res, read.Review.Base, base[:7])
+	}
+	ok := w.okAt(head)
+	if ok.Base != base {
+		t.Fatalf("the ok is for %+v, want base %s", ok.ReviewFor, base[:7])
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, ok); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if got := w.scan(); readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want the ok to settle feat", got)
+	}
+}
+
+// A held push's signed record keeps the URL it went to and the base its
+// judgment measured from; its card reads from that base.
+func TestAHeldPushKeepsItsURLAndBase(t *testing.T) {
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "main")
+	base := w.git(w.repo, "rev-parse", "HEAD")
+	head := w.commit(".github/workflows/x.yml")
+	w.held("main", head)
+	ps, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := ps[len(ps)-1]; p.Head != head || p.URL != w.remote || p.Base != base {
+		t.Fatalf("record %+v, want url %s and base %s", p, w.remote, base[:7])
+	}
+	if got := w.scan(); len(got) != 1 || got[0].State != "waits" || got[0].Base != base {
+		t.Fatalf("Reviews = %+v, want main waiting over base %s", got, base[:7])
 	}
 }

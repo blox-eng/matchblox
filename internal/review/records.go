@@ -51,14 +51,16 @@ type Owner struct {
 }
 
 // PushRecord is one branch of one push the service judged: who pushed it,
-// from which checkout, and whether it waits.
+// from which checkout, to which remote, and whether it waits.
 type PushRecord struct {
 	Owner  Owner     `json:"owner"`
 	Dir    string    `json:"dir"`
+	URL    string    `json:"url,omitempty"` // the remote it went to, "" from v0.75 or before
 	Branch string    `json:"branch"`
 	Head   string    `json:"head"`
 	Held   bool      `json:"held,omitempty"`
 	Over   string    `json:"over,omitempty"` // what the remote had of the branch then, "" none
+	Base   string    `json:"base,omitempty"` // the commit its judgment measured from, "" none
 	At     time.Time `json:"at"`
 	MAC    string    `json:"mac"`
 }

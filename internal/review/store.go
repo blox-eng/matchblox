@@ -225,12 +225,15 @@ func (s *Store) Sent(head string) error {
 }
 
 // Target is the remote ref an ok is given for: the remote's url, the ref
-// and the head the ref had then, Over, "" none. An ok counts for that
-// remote and ref only.
+// and the head the ref had then, Over, "" none, and the commit the change
+// was read from, Base. An ok counts for that remote and ref only, and for
+// the head measured from Base only; one with no Base, from v0.75 or
+// before, from any.
 type Target struct {
 	URL  string `json:"url"`
 	Ref  string `json:"ref"`
 	Over string `json:"over,omitempty"`
+	Base string `json:"base,omitempty"`
 }
 
 // Approve says head is ok to push to target. from is "desk" or "pocket".

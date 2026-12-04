@@ -70,6 +70,7 @@ type PhoneReview struct {
 	Name    string   `json:"name"`
 	Branch  string   `json:"branch,omitempty"`
 	Head    string   `json:"head,omitempty"`
+	Base    string   `json:"base,omitempty"` // the commit the change is read from: base..head
 	State   string   `json:"state"`
 	Commits int      `json:"commits"`
 	Files   int      `json:"files"`
@@ -92,7 +93,7 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 			continue
 		}
 		s := doc.Sessions[i]
-		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head,
+		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head, Base: r.Base,
 			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed, Drops: r.Drops}
 		for _, w := range r.Why {
 			pr.Why = append(pr.Why, w.Label)

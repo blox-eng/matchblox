@@ -17,12 +17,12 @@ func TestPhoneReviewsNameNoPath(t *testing.T) {
 	var doc state.Doc
 	doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", Number: 2, PID: 9, Start: 4, Cwd: "/srv/work/ux"}}
 	doc.Reviews = []review.Summary{
-		{Session: "ux-pass", Pane: "%3", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Commits: 3, Files: 4, Added: 212, Removed: 38,
+		{Session: "ux-pass", Pane: "%3", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3", Commits: 3, Files: 4, Added: 212, Removed: 38,
 			Why: []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}}, State: "waits", Note: "/srv/work/ux secret"},
 		{Session: "gone", State: "waits"},
 	}
 	got := PhoneReviews(doc)
-	want := PhoneReview{ID: sample.PhoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1",
+	want := PhoneReview{ID: sample.PhoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3",
 		State: "waits", Commits: 3, Files: 4, Added: 212, Removed: 38, Why: []string{"ci"}}
 	if len(got) != 1 || !equalReview(got[0], want) {
 		t.Fatalf("reviews %+v\nwant %+v", got, want)

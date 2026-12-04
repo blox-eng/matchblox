@@ -100,8 +100,12 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	// work on top of it.
 	a, approved := k.Approvals[sha]
 	settles := a.For.Over != "" && a.For.Over == in.RemoteSHA && (!rewritesLast || last == in.RemoteSHA || ancestor(last, in.RemoteSHA))
-	if approved && (!rewrites || settles) || in.RemoteSHA == sha && passed[sha] {
+	approved = approved && (!rewrites || settles)
+	if approved && a.For.Base == "" || in.RemoteSHA == sha && passed[sha] {
 		return Judgment{Done: true}, nil
+	}
+	if !passed[sha] {
+		delete(marks, sha) // its own ok is no base of it: the ok is of its change
 	}
 	defaultSHA := in.Remote.DefaultSHA()
 	base := ""
@@ -139,6 +143,9 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		if base, err = git("merge-base", "--end-of-options", sha, defaultSHA); err != nil {
 			return Judgment{}, fmt.Errorf("it shares no history with %s's %s", in.Remote.Name, in.Remote.DefaultBranch)
 		}
+	}
+	if approved && a.For.Base == base {
+		return Judgment{Done: true}, nil
 	}
 	r, err := LoadAt(ctx, run, dir, base, sha)
 	if err != nil {
@@ -317,8 +324,12 @@ func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	}
 	marks := slices.Clone(in.Passes)
 	for head, a := range k.Approvals {
-		if a.For.URL == in.Remote.URL && a.For.Ref == in.Ref {
+		switch {
+		case a.For.URL != in.Remote.URL || a.For.Ref != in.Ref:
+		case head != sha:
 			marks = append(marks, head)
+		case a.For.Base == "" || a.For.Base == base: // an ok of this head over another base is of another change
+			return Judgment{Done: true}, nil
 		}
 	}
 	for _, m := range marks {
