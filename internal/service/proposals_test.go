@@ -297,3 +297,34 @@ func TestYesTakesALongBrief(t *testing.T) {
 		t.Fatal("a console's first message past 500 characters is not refused")
 	}
 }
+
+// y starts the rule's match in the checkout the proposal came from, the
+// one its session pushed from, not the folder that session started in.
+func TestYesStartsInTheProposalsCheckout(t *testing.T) {
+	w, _ := proposalWorld(t)
+	sub := filepath.Join(w.repo, "internal")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.s.mu.Lock()
+	w.s.cur.Sessions[0].Cwd = sub
+	w.s.mu.Unlock()
+	w.scan()
+	ps := w.s.State().Proposals
+	if len(ps) != 1 {
+		t.Fatalf("proposals %+v, want one", ps)
+	}
+	w.s.Mux = &muxtest.Fake{}
+	var dirs []string
+	w.s.WorktreeStep = func(_ context.Context, dir, branch string) ([]string, string, error) {
+		dirs = append(dirs, dir)
+		return []string{"git", "-C", dir, "worktree", "add", branch}, dir, nil
+	}
+	w.s.Actions.Run = func([]string) error { return nil }
+	if res := w.proposalAct(proto.ProposalYesPrefix, ps[0].ID, "1"); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if !slices.Equal(dirs, []string{w.repo}) {
+		t.Fatalf("the rule's match started in %q, want %s", dirs, w.repo)
+	}
+}

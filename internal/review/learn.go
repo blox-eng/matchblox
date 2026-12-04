@@ -33,6 +33,7 @@ type Proposal struct {
 	Comments []Comment `json:"comments"`
 	Session  string    `json:"session,omitempty"`
 	Pane     string    `json:"pane,omitempty"` // Session's pane: two sessions may share a name
+	Dir      string    `json:"-"`              // the checkout it came from, where its rule's match starts: never sent
 }
 
 // Kept is one sent comment as a Proposer reads it: the id it is cited

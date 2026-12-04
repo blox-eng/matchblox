@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -18,8 +19,8 @@ type repoProposals struct {
 	ps    []review.Proposal
 }
 
-// proposalFrom is a match a proposal may start from: its scan key, its
-// name and its pane.
+// proposalFrom is a match a proposal may start from: its scan key (its
+// checkout's folder), its name and its pane.
 type proposalFrom struct{ key, name, pane string }
 
 // proposalsOf are the open rule proposals of the repositories the matches
@@ -47,7 +48,7 @@ func (s *Service) proposalsOf(matches []proposalFrom, seen map[string]reviewSeen
 		}
 		cache[repo] = rp
 		for _, p := range rp.ps {
-			p.Session, p.Pane = m.name, m.pane
+			p.Session, p.Pane, p.Dir = m.name, m.pane, m.key
 			out = append(out, p)
 		}
 	}
@@ -108,7 +109,7 @@ func (s *Service) proposalAct(ctx context.Context, a proto.Act, id string, yes b
 	if !slices.Contains(Startable, agent) {
 		agent = "claude"
 	}
-	text, err := json.Marshal(proto.NewSession{Where: x.Cwd, Branch: "rule/" + p.Slug, Agent: agent, First: rulePrompt(p, place)})
+	text, err := json.Marshal(proto.NewSession{Where: cmp.Or(p.Dir, x.Cwd), Branch: "rule/" + p.Slug, Agent: agent, First: rulePrompt(p, place)})
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
