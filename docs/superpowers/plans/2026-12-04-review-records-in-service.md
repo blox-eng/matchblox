@@ -1,0 +1,175 @@
+Spec: docs/superpowers/specs/2026-12-04-review-records-in-service-design.md
+Spec approved: 2026-12-04
+Test command: go vet ./... && go test -race ./...
+Plan approved: yes (owner approved spec + build, 2026-12-04)
+Next: builder:build
+
+# Review records belong to the service (#604, part 2)
+
+The hook stops deciding and writing. It asks the service, which reads who
+pushed from the kernel, judges the push, and keeps the pass and the push in
+signed records of its own. Work branches never wait; a pushed work branch
+gets one "ready for review" card. Only a change that lands on the default
+branch waits, at the stop level.
+
+## File map
+
+- `internal/review/records.go` (create) — the service's signed records: passes and pushes, HMAC per record, the key, bounds, the v0.74 pass migration.
+- `internal/review/records_test.go` (create) — its tests, forged records included.
+- `internal/review/store.go` (change) — passes leave the store; `Empty` speaks of approvals and comments only.
+- `internal/review/judge.go` (change) — `JudgeInput.Passes` replaces the store's passes; `Ready` judges a work branch against its base.
+- `internal/review/gate.go` (change) — a default-branch change with nothing to read still meets its level.
+- `internal/review/pushes.go`, `ancestry_*.go` (delete) — the hook no longer records anything.
+- `internal/review/summary.go` (change) — state `ready`; `CardOf` puts it last; `NeedsOwner` leaves it out.
+- `internal/review/remote.go` (create) — `AskRemote`, moved out of the hook so the hook and the service share it.
+- `internal/proto/proto.go` (change) — `KindPush`, `PushAsk`, `PushReply`.
+- `internal/service/push.go` (create) — the push act: owner from the peer pid, the judgment, the records.
+- `internal/service/push_test.go` (create) — its tests.
+- `internal/service/parent.go`, `parent_ios.go` (change) — `startOf(pid)`: a process's start, for pid reuse.
+- `internal/service/reviews.go` (change) — the scan reads the signed records; ownership rules 1-4; ready cards; held cards of a branch not checked out; reads use the card's head.
+- `internal/service/proposals.go` (change) — a proposal starts only from a checkout with a live owner.
+- `internal/service/matchcontext.go` (change) — the match env loses `MATCHBLOX_REVIEWS`.
+- `internal/service/service.go` (change) — `HandlePeer` answers `KindPush`; the records open at start, with the migration.
+- `cmd/matchblox/prepush.go` (change) — the hook asks the service; with no service only a default-branch push waits.
+- `cmd/matchblox/prepush_test.go` (change) — end to end through a real service on a test socket.
+- `internal/app/review.go`, `reviewdiff.go`, `reviewpane.go` (change) — the desk reads the card's head; no card: the session's folder.
+- `internal/app/siderow.go`, `sideunowned.go`, `sidelist.go` (change) — the ready line; no-session rows: full path, no key hint, no "· 0" count.
+- `internal/proto/phone.go` (change) — ready cards go to the phone; ownerless ones never; sessions outside tmux by name.
+- `docs/review.md`, `docs/phone.md`, `CHANGELOG.md` (change) — the new model and the upgrade note.
+
+## Tasks
+
+### Task 1: the service keeps signed records
+
+- **Files:** `internal/review/records.go`, `internal/review/records_test.go`.
+- **Test first:** `TestARecordWithAWrongMACIsIgnored` writes a pass and a push through `Records`, then edits the file by hand: a changed head, a record with no MAC, a record copied from another key. `Passes`/`Pushes` return only the first, untouched records, and `Bad()` counts the rest. `TestTheKeyIsMadeOnceAndPrivate`: the key file is 0600, and a second `OpenRecords` reads the same key. `TestPushesAreBounded`: 600 pushes from 600 folders keep the newest 500; 6 heads of one folder and branch keep 4.
+- **Run:** `go test ./internal/review -run 'Record|Key|Bounded'` fails (no `OpenRecords`), then passes.
+- **Do:** `OpenRecords(dir)` makes dir 0700 and `key` (32 random bytes, 0600) once. `Pass{URL, Ref, Head, At, MAC}` and `PushRecord{Owner, Dir, Branch, Head, Held, At, MAC}`, `Owner{Pane, Session, PID, Start}`. Each record's MAC is HMAC-SHA256 of its JSON with an empty MAC. `AddPass`, `Passes(url, ref)` (heads, oldest first, 100 per ref), `Passed`, `LastPass`, `HasPass(url, ref)`, `RecordPush`, `Pushes`, `ForgetPushes`. One mutex per `Records`; writes go through a temp file and a rename.
+- **Done when:** the three tests pass.
+- **Commit:** `feat(review): the service keeps passes and pushes in signed records`
+
+### Task 2: a default-branch change with nothing to read meets its level
+
+- **Files:** `internal/review/gate.go`, `internal/review/gate_test.go`.
+- **Test first:** `TestNothingToReadOnTheDefaultBranchStillMeetsItsLevel`: `Decide` with no files, no commits and `ToDefault` waits with `default-branch` at careful and every, and goes at sensitive.
+- **Run:** fails (the early return lets it go), then passes.
+- **Do:** the early return applies only to a push that is not to the default branch; otherwise `Decide` goes on to its levels with no files.
+- **Done when:** the test and `TestNothingToReadDoesNotWait` pass.
+- **Commit:** `fix(review): a default-branch push with nothing to read still meets its level`
+
+### Task 3: the service judges each push; only the default branch waits
+
+- **Files:** `internal/proto/proto.go`, `internal/review/remote.go`, `judge.go`, `store.go`, `records.go`, `internal/service/push.go`, `push_test.go`, `service.go`, `reviews.go`, `matchcontext.go`, `cmd/matchblox/prepush.go`, `prepush_test.go`.
+- **Test first:** in `prepush_test.go`, `hookWorld` serves a real `service.Service` on a socket under its own `XDG_RUNTIME_DIR`. `TestAWorkBranchPushNeverWaits` pushes a CI change to `feat` at `every`: it goes. `TestHoldStopsAMatchPush` pushes the CI change to `main` and waits with `push waits: review waits in NEEDS YOU · why: ci · head …`. `TestNoServiceOnlyTheDefaultBranchWaits`: with no socket, `feat` goes and `main` waits with `push waits: matchblox is not running · start it, then push again`. `TestAForgedPassIsNoPass` (service): a pass the agent writes into the store file or the records file leaves the remote head `pushed-unreviewed`. `TestOldPassesMoveOnce`: a v0.74 store with passes migrates into signed records once; a pass added to the store after that is ignored. The other hold tests move their gated pushes to `main`.
+- **Run:** `go test ./cmd/matchblox -run Hold` and `go test ./internal/service -run 'Push|Pass'` fail, then pass.
+- **Do:** `proto.KindPush` with `PushAsk{Dir, Remote, URL, Refs}` and `PushReply{Why}`. The hook sends it (60 s) and prints `Why`; on no answer it asks the remote itself and waits only for a line to the remote's default branch (unknown: waits, "fetch it" as today). `Service.pushAct(ctx, pid, ask)` takes the hold's code from the hook: a line to `refs/heads/<default>` is judged as before with `JudgeInput.Passes` from the records; every other line goes. Passes of the lines that went are signed into the records. `Store` loses `Passes`, `Pass`, `Passed`, `LastPass`; the scan (`startQuiet`, `trackingLog`, `reviewFor`) reads and writes the records. `MigratePasses(reviewsRoot, records)` runs once at the first scan, marked by `migrated` in the records folder. The match env loses `MATCHBLOX_REVIEWS`.
+- **Done when:** the named tests and the moved hold tests pass.
+- **Commit:** `feat(review): the service judges each push, and only the default branch waits`
+
+### Task 4: the service records who pushed; ownership rules 1-4
+
+- **Files:** `internal/review/records.go`, `pushes.go` (delete), `ancestry_*.go` (delete), `internal/service/push.go`, `parent.go`, `parent_ios.go`, `reviews.go`, `service.go`, `reviews_test.go`, `cmd/matchblox/prepush.go`, `prepush_test.go`.
+- **Test first (service, end to end through `HandlePeer` with a pid):** `TestAForgedPushRecordMovesNoCard` (a push record written by hand, or with a wrong MAC, owns nothing); `TestTwoSessionsInOneCheckoutEachOwnTheirPush`; `TestWorktreesEachOwnTheirPush`; `TestASessionStartedInASubfolderOwnsTheCheckout`; `TestALiveSessionInACheckoutIsNeverNoSession` (its newest push elsewhere); `TestATieGoesToTheOneThatPushedThereLast`; `TestAReusedPidOwnsNothing` (same pane and pid, another start); `TestAClosedPaneLeavesTheStartedSession`; `TestATmuxRestartOwnsNothing`; `TestASandboxPidIsTheHostPid` (the peer pid the kernel gives walks to the pane); `TestASessionOutsideTmuxKeepsItsCardByName`; `TestADuplicateCardGoesToTheOwnedWorktree`.
+- **Run:** `go test ./internal/service -run 'Forged|Owns|Owner|Tie|Reused|Closed|Restart|Sandbox|OutsideTmux|Worktree'` fails, then passes.
+- **Do:** `pushAct` resolves the owner from the peer pid: `PeerPane(pid)` and the sampled pane's shell pid with `startOf`, else a session outside tmux whose pid is in the peer's ancestry, by name. It records each branch line (`Held` when it waits). The scan reads the signed pushes; a record is live only while its pane (or named session) has the same pid with the same start. `of` follows the spec's order: the pusher of the head; of the branch from this checkout; a live session started in this checkout or below it, or whose newest push is here, the latest pusher first; else no session. A head seen in several worktrees goes to the one whose owner is live first, then the one that pushed it. Records of gone checkouts, and those 14 days old with no live owner, are forgotten. The hook's `recordPush`, `Pusher`, `Ancestry`, `PidNamespace`, `reviewNS` and the `ServerStart`/socket matching go.
+- **Done when:** the named tests and the existing ownership tests (rewritten to the records) pass.
+- **Commit:** `feat(review): the service records who pushed, from the kernel's word`
+
+### Task 5: a pushed work branch has one ready-for-review card
+
+- **Files:** `internal/review/judge.go`, `judge_test.go`, `summary.go`, `internal/service/reviews.go`, `reviews_test.go`, `internal/app/siderow.go`, `sidestate.go`, `internal/proto/phone.go`, `internal/push/*` (tests only).
+- **Test first:** `TestReadyCoversTheBranchAgainstItsBase` (review, real git): feat two commits on main reads 2 commits and its files; an approval of the head covers it; a later push that changes only those files stays covered; one that adds a file is not; a pass (quiet start, migration) covers as an approval does. Service: `TestAPushedWorkBranchShowsReady`; `TestAWorkBranchHeadNeverWaits` (local head, no card); `TestReadyIsNotNeedsYou` (desk group, phone card with state `ready`, no buzz).
+- **Run:** fails, then passes.
+- **Do:** `review.Ready(ctx, run, dir, in)` measures in.SHA from its merge base with the default branch, and is `Done` when an approved or passed ancestor covers it with no new file. The scan judges the remote heads of work branches with `Ready` (state `ready`) and the default branch with `Judge`; the local head is judged only on the default branch. `NeedsOwner` leaves `ready` out; `CardOf` returns it last. The desk row shows `ready for review · 2 commits · 3 files +40 −2`; `D` opens it; `y` approves it. The phone gets it with `state: "ready"`; no buzz.
+- **Done when:** the tests pass.
+- **Commit:** `feat(review): a pushed work branch has one ready-for-review card`
+
+### Task 6: every read and act uses the card; a held branch not checked out has a card
+
+- **Files:** `internal/service/reviews.go`, `reviews_test.go`, `internal/review/summary.go`, `internal/app/review.go`, `reviewdiff.go`, `reviewpane.go`, `review_test.go`.
+- **Test first:** `TestAHeldPushOfABranchNotCheckedOutHasACard` (recorded held head of `main` from a checkout on `feat`); `TestTheCardIsReadAtItsHead` (service read and the desk's `loadReview` diff base..card head, not the checkout's HEAD); `TestADeskActOnASessionWithNoCard` (newest push elsewhere: the act in its start folder goes); `TestAPhoneErrorNamesNoFolder`.
+- **Run:** fails, then passes.
+- **Do:** the scan judges each held record of a branch the checkout is not on, at its head (`waits`). `reviewRead` and the acts take the head from the card (else the folder's HEAD); the act's freshness check compares with that head. `checkoutOf` is the card's folder, else the start folder, the same folder the desk sends. The desk passes `--head` when the card has one: `loadReview` diffs base..head with no working-tree files. A phone's errors say "the session", never a folder.
+- **Done when:** the tests pass.
+- **Commit:** `fix(review): reads and acts follow the card, also for a branch not checked out`
+
+### Task 7: ownerless checkouts stay quiet; proposals need a live owner
+
+- **Files:** `internal/service/reviews.go`, `proposals.go`, `reviews_test.go`, `proposals_test.go`, `internal/app/sideunowned.go`, `sidelist.go`, `sidereview_test.go`.
+- **Test first:** `TestTheOwnersOwnPushInAnOwnerlessCheckoutShowsNothing`; `TestANoSessionRowHasTheFullPath` (desk row and status; the phone gets none); `TestANoSessionRowHasNoKeyHint`; `TestNoSessionRowsShowNoZeroCount`; `TestAProposalStartsOnlyWhereAnOwnerLives`.
+- **Run:** fails, then passes.
+- **Do:** an ownerless checkout keeps only the cards a record names (its dir, branch and head). `Folder` holds the full path. The row says `pushed without review · head 3f9a2c1` with no key, and the group header has no number when it holds only no-session rows. `proposalsOf` skips a checkout with no live owner.
+- **Done when:** the tests pass.
+- **Commit:** `fix(review): a checkout with no session shows only agents' pushes, by full path`
+
+### Task 8: docs and changelog
+
+- **Files:** `docs/review.md`, `docs/phone.md`, `CHANGELOG.md`.
+- **Test first:** none: the docs. `TestDocsAndChangelog`-style guards that exist run in the suite.
+- **Do:** review.md: work branches never wait; the ready card; only the default branch waits at a level; the service decides and records; no service. phone.md: the `ready` state. CHANGELOG [Unreleased]: one entry, headline of 7 words or fewer, with the upgrade note (old passes move once; work branches no longer wait). Replace the branch's earlier review entries that this rework supersedes.
+- **Done when:** `go test ./...` passes and the deny-list grep is clean.
+- **Commit:** `docs: work branches never wait, and the service keeps the review records`
+
+### Task 9: review
+
+- Run `builder:review` on the branch against `origin/main`, with this spec and `go vet ./... && go test -race ./...`.
+- **Done when:** no Critical or Important finding is open.
+
+## Lens findings
+
+- Scope: the hook's judging code moves to the service rather than being rewritten (`hold.ref`, `askRemote`): reuse. `PeerPane`/`paneOfPID`/`parentOf` already walk a pid's ancestry to a pane: reused, so the service never trusts a pid line from the agent.
+- Scope: 2 new parts (records, push act). The file count is high because old code is deleted (pushes, ancestry), which the spec asks.
+- Architecture: one owner per fact. The service owns passes and pushes (records); the store keeps the owner's own acts (approvals, comments). No change to approvals, because the spec limits signing to passes and pushes; noted under Calls.
+- Failure in production: the hook cannot reach the socket (sandbox). Task 3: work branch goes, default branch waits with the start-it line. Tested.
+- Failure: the records file holds a forged or torn record. Task 1: ignored, counted, logged once (Task 3 wires the log). Tested.
+- Failure: the key file is deleted. A new key is made; every record reads as bad and is ignored once; the default branch is measured from its remote again. No change, because it needs a deliberate delete.
+- Failure: a pid is reused by another process after a pane closes. Task 4 (start time). Tested.
+- Regression: the 30 hold tests keep the gate's behaviour on the default branch (Task 3 moves them). The scan's existing tests keep pushed-unreviewed and cannot-read on the default branch.
+- Performance: the push act runs the same git as the hook did, once per push. The scan adds one `Ready` read per pushed work branch, cached by the same stamp as today.
+- Design: every state of the card the person meets: ready (row line, phone), waits (default branch), pushed without review (default branch), cannot read, no session (full path, no key). Rated 8: the ready line names its counts; a 10 would show it without choosing the row, which the row's line does.
+- Design: the no-service message says what to do: "start it, then push again".
+- Architecture lens (a tool for an agent: the push act): it acts only on the caller's own pid; nothing in the request names a pane. A forged request can only obtain a pass the gate itself grants.
+
+## Cold read
+
+Read cold against the spec: each done-when line maps below; each round-4 item has a task. Not cold-read by a second reader: an unattended run.
+
+## Calls
+
+- The hook's request is a message kind (`KindPush`), like the hook's news ask, not an act of a console: it needs no hello and no pane field.
+- A ready card covers any pushed work branch at every stop level but `off`; it is not in NEEDS YOU and does not buzz. A pass (quiet start, migrated) covers a head as an approval does, so the upgrade is quiet.
+- Reads use the card's head commit, which is what `refs/heads/<branch>` held when it was pushed; never the checkout's HEAD.
+- With no card, the desk and the service both act in the session's start folder.
+- Approvals stay in the store, unsigned (spec scope).
+- Tags never wait (they do not land on the default branch).
+
+## Spec map
+
+| Spec line | Task |
+|---|---|
+| A forged pass file gives no pass | Task 3: TestAForgedPassIsNoPass |
+| A forged push record gives no card | Task 4: TestAForgedPushRecordMovesNoCard |
+| Two sessions in one checkout | Task 4 |
+| Worktrees | Task 4 |
+| A subfolder start | Task 4 |
+| A branch not checked out | Task 6 |
+| A sandbox in its own pid namespace | Task 4: TestASandboxPidIsTheHostPid |
+| A reused pid | Task 4 |
+| A closed pane | Task 4 |
+| A tmux restart | Task 4 |
+| The service down | Task 3 |
+| An upgrade from v0.74 | Task 3: TestOldPassesMoveOnce |
+| Work branches never wait; ready card | Tasks 3, 5 |
+| Levels gate only the default branch | Tasks 2, 3 |
+| Desk act on a session with no card | Task 6 |
+| Proposals from a live owner | Task 7 |
+| Ties to an owned checkout | Task 4 |
+| No dead D hint, no NEEDS YOU · 0 | Task 7 |
+| Owner's own commits don't nag | Task 7 |
+| Full path, desk only | Task 7 |
+| Outside tmux by name | Task 4 |
+| No folder in phone Err | Task 6 |
+| Bounded pushes | Task 1 |
+| Namespace vs the pane | Task 4 (the kernel's pid; the namespace field goes) |
+| Empty-change early return | Task 2 |
+| Review round 5 clean | Task 9 |
