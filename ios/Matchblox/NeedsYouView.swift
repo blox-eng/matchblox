@@ -162,7 +162,8 @@ struct NeedsYouView: View {
                     }
                 }
             }
-            if model.sections.isEmpty, model.reviews.isEmpty, model.reachLines.isEmpty, model.links.contains(where: { $0.state != nil }) {
+            if model.sections.isEmpty, model.reviews.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty,
+               model.links.contains(where: { $0.state != nil }) {
                 Text("No sessions")
                     .foregroundStyle(Theme.muted)
                     .plainRow()

@@ -134,6 +134,7 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["host key changed: check it on desk"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(line.exists, app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["row-desk-api-fix"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["empty"].exists, "an unreachable machine says it has no sessions")
     }
 
     /// An older desk sends no list: home says to update it, above the sessions it still sends.
@@ -215,7 +216,7 @@ final class NeedsYouTests: XCTestCase {
         keep(app, "7 session back")
         back.tap()
         XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(row(app, "desk", "api-fix").exists, "the rows did not come back: \(app.debugDescription)")
+        XCTAssertTrue(row(app, "desk", "pocket").exists, "the rows did not come back: \(app.debugDescription)")
         let connecting = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
         XCTAssertFalse(connecting.exists, "home connected again")
     }

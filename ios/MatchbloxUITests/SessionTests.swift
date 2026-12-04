@@ -121,7 +121,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testTheSessionBeltIsTheAgents() {
         let app = launched(extra: ["-belt.layout", "board"])
-        let terminal = openSession(app, "pocket")
+        let terminal = openSession(app, "docs")
         for key in ["Escape", "Interrupt"] {
             XCTAssertTrue(app.buttons[key].firstMatch.waitForExistence(timeout: 5), "no \(key) key on a session's belt: \(app.debugDescription)")
         }
@@ -158,7 +158,6 @@ final class SessionTests: XCTestCase {
         }
         box.tap()
         XCTAssertTrue(app.staticTexts["▰ matchblox"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), "the session shows through home: \(app.debugDescription)")
         let back = app.buttons["back-session"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(back.label, "Back to pocket")

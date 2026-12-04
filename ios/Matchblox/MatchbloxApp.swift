@@ -132,9 +132,9 @@ struct MatchbloxApp: App {
                     .navigationDestination(for: SessionPath.self) { path in
                         sessionScreen(path)
                             .toolbar(.hidden, for: .navigationBar)
-                            .accessibilityHidden(router.layer != nil)
                     }
             }
+            .accessibilityHidden(router.session != nil && router.layer != nil)
             // BOX from a session: home over it, and `‹` back to it as it was.
             .overlay {
                 if router.session != nil, let shown = router.layer {
