@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -158,11 +159,11 @@ func TestTheLevelIsOfTheURLPushedTo(t *testing.T) {
 	w.git(w.repo, "checkout", "-q", "main")
 	ask := w.askOf("main", w.commit("docs/a.md"))
 	w.git(w.repo, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "lax.git"))
-	ask.Remote = w.remote
+	w.git(w.repo, "remote", "add", "strict", w.remote)
+	ask.Remote = "strict"
 	if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "push waits: review waits") {
 		t.Fatalf("got %q, want the strict repository's level: every change waits", why)
 	}
-	w.git(w.repo, "remote", "add", "strict", w.remote)
 	w.git(w.repo, "push", "-q", "--no-verify", "strict", "main")
 	if got := w.scan(); len(got) != 1 || got[0].Repo != "remote" || got[0].State != "pushed-unreviewed" {
 		t.Fatalf("Reviews = %+v, want main pushed-unreviewed at the strict repository's level", got)
@@ -376,5 +377,33 @@ func TestRecordsThatFailToOpenAreTriedAgain(t *testing.T) {
 	}
 	if _, err := s.reviewRecords(); err != nil {
 		t.Fatalf("the records do not open after the cause is gone: %v", err)
+	}
+}
+
+// Hostile: a process asks about a push to a URL that is no remote of the
+// checkout. The service asks no such URL; a work branch still goes, and
+// the default branch waits.
+func TestTheServiceAsksOnlyACheckoutsRemotes(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	var asked []string
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "ls-remote" {
+			asked = append(asked, args[len(args)-3])
+		}
+		return scanGit(ctx, dir, args...)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere.git")
+	w.git(w.repo, "init", "-q", "--bare", elsewhere)
+	for _, branch := range []string{"feat", "main"} {
+		ask := w.askOf(branch, w.git(w.repo, "rev-parse", branch))
+		ask.URL = elsewhere
+		why := pushOver(t, w.s, 4242, ask)
+		if branch == "feat" && why != "" || branch == "main" && !strings.Contains(why, "push waits") {
+			t.Fatalf("%s: got %q", branch, why)
+		}
+	}
+	if slices.Contains(asked, elsewhere) {
+		t.Fatalf("the service asked %s, no remote of the checkout", elsewhere)
 	}
 }

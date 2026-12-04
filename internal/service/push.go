@@ -52,8 +52,14 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if err != nil {
 		fault = "push waits: the review cannot open its records: " + err.Error()
 	}
-	remote, err := review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL)
-	if err != nil && fault == "" {
+	remote := review.RemoteView{Name: ask.Remote, URL: ask.URL, Heads: map[string]string{}}
+	urls, _ := pushURLs(ctx, run, ask.Dir)
+	if !slices.Contains(slices.Collect(maps.Values(urls)), ask.URL) { // the service asks no other URL
+		err = errors.New("no remote of the checkout")
+		if fault == "" {
+			fault = "push waits: matchblox asks only a remote of the checkout · add " + ask.URL + " as one, then push again"
+		}
+	} else if remote, err = review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL); err != nil && fault == "" {
 		fault = review.RemoteUnseen(remote)
 	}
 	if err == nil {
