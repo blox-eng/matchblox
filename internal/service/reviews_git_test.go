@@ -177,16 +177,16 @@ func TestScanFindsMasterWithoutOriginHead(t *testing.T) {
 	}
 }
 
-// Hostile: nothing tells the scan what to measure from. It says so; the
-// match is never left out.
+// Hostile: nothing tells the scan what to measure from. It says so on
+// the work branch's quiet line; the match is never left out.
 func TestScanThatCannotReadSaysSo(t *testing.T) {
 	w := newScanWorld(t, "trunk")
 	w.git(w.repo, "update-ref", "-d", "refs/remotes/origin/trunk")
 	w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
 	got := w.scan()
-	if len(got) != 1 || got[0].State != "cannot-read" || got[0].Note == "" || got[0].Session != "m0" {
-		t.Fatalf("Reviews = %+v, want one cannot-read with a reason", got)
+	if len(got) != 1 || got[0].State != "ready" || got[0].Note == "" || got[0].Session != "m0" {
+		t.Fatalf("Reviews = %+v, want one ready line that says why it cannot be read", got)
 	}
 }
 

@@ -652,9 +652,6 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
 			return nil
 		}
-		if in.Branch == "" {
-			return cannot(fmt.Errorf("%s has no default branch to read %s in", in.Remote.Name, in.Ref))
-		}
 		store, err := review.Open(s.reviewsRoot(), in.Repo, in.Branch)
 		if err != nil {
 			return cannot(err)
@@ -732,7 +729,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		if fetched != "" {
 			in.Seen = []string{fetched}
 		}
-		if def := views[w.remote].DefaultBranch; def != "" && w.branch != def {
+		if def := views[w.remote].DefaultBranch; w.branch != def { // with no default known, never judged as one
 			if s.remoteSeen.gone(views[w.remote].URL, w.branch) {
 				continue // merged and deleted, say: nothing to review there
 			}

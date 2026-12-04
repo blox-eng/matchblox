@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -440,5 +441,29 @@ func TestAnUnpushedCommitOnMainIsNoCard(t *testing.T) {
 	}
 	if got := w.scan(); len(got) != 1 || got[0].Head != head || got[0].State != "waits" {
 		t.Fatalf("Reviews = %+v, want main waiting at %s", got, head[:7])
+	}
+}
+
+// A repository whose default branch is trunk, with no origin/HEAD in the
+// clone: the service measures from its recorded default, and with none it
+// never judges a work branch as the default branch.
+func TestAWorkBranchIsNeverJudgedAsTheDefault(t *testing.T) {
+	for _, recorded := range []bool{true, false} {
+		t.Run(fmt.Sprint("recorded: ", recorded), func(t *testing.T) {
+			w := newScanWorld(t, "trunk")
+			if recorded {
+				w.s.recordRemoteDefaults(map[string]review.RemoteDefault{w.remote: {Branch: "trunk", SHA: w.git(w.repo, "rev-parse", "trunk")}})
+			}
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+			got := w.scan()
+			if slices.ContainsFunc(got, func(r review.Summary) bool { return review.NeedsOwner(r.State) }) {
+				t.Fatalf("Reviews = %+v: a work branch needs the owner", got)
+			}
+			i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "feat" })
+			if i < 0 || got[i].Head != head || got[i].State != "ready" || recorded != (got[i].Note == "") {
+				t.Fatalf("Reviews = %+v, want feat ready at %s", got, head[:7])
+			}
+		})
 	}
 }
