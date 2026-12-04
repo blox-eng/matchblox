@@ -100,6 +100,7 @@ When it goes wrong:
 - 2026-12-03 — The Live Activity follows the desk's list of every machine. Its first row is the list's first WAITS FOR YOU row, and a tap jumps there. — because the owner wants the island and the lock screen to "jump into the next that needs me", as sleek as home. — the owner.
 - 2026-12-03 — The phone drops its own snooze, clear and "opened" marks. Pocket opens on `All`. — the owner.
 - 2026-12-03: spec approved. Decided by: the owner.
+- 2026-12-04 — One hop: the phone sees the paired machine and the machines in its hosts file, nothing deeper — because two machines can list each other, and each session must show once. — the owner.
 - 2026-12-02 — The raw console is a home setting only, never a fallback. — the owner (earlier ruling, kept).
 
 ## Left to the builder
