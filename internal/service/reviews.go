@@ -541,7 +541,7 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 	if err != nil {
 		return cannot(fmt.Errorf("the review cannot open its records: %w", err))
 	}
-	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + s.reviewScan.cfgStamp
+	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + s.remoteSeen.stamp() + s.reviewScan.cfgStamp
 	if next.stamp == last.stamp {
 		next.sums = last.sums
 		return next
@@ -743,6 +743,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			in.Seen = []string{fetched}
 		}
 		if def := views[w.remote].DefaultBranch; def != "" && w.branch != def {
+			if s.remoteSeen.gone(views[w.remote].URL, w.branch) {
+				continue // merged and deleted, say: nothing to review there
+			}
 			if err := ready(in); err != nil {
 				return nil, nil, err
 			}

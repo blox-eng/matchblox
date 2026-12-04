@@ -143,6 +143,7 @@ type Service struct {
 	reviewGone func(dir string) bool        // whether no checkout is at dir. Nil: the folder is not on disk
 	procStart  func(pid int) (uint64, bool) // when pid started. Nil: startOf
 	reviewRecs recordsOpen                  // the signed records of passes and pushes
+	remoteSeen remoteSeen                   // the branches each remote had when the service last asked it
 	learner    learner                      // when each repository last asked the model
 	learning   sync.WaitGroup               // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its

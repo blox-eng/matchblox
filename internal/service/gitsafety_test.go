@@ -252,3 +252,46 @@ func TestAnActOnAReadyBranchActsOnThatBranch(t *testing.T) {
 		t.Fatalf("b3 keeps %d comments, want the one", len(got))
 	}
 }
+
+// A branch ready for review that lands on main by a squash merge is no
+// card any more once the clone sees main with its change.
+func TestASquashMergedBranchIsNoCard(t *testing.T) {
+	w := mainWorld(t)
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if got := w.scan(); !readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want feat ready", got)
+	}
+	other := filepath.Join(filepath.Dir(w.repo), "other")
+	w.git(filepath.Dir(w.repo), "clone", "-q", w.remote, other)
+	w.git(other, "merge", "-q", "--squash", "origin/feat")
+	w.git(other, "commit", "-q", "-m", "squashed feat")
+	w.git(other, "push", "-q", "origin", "main")
+	w.git(w.repo, "fetch", "-q", "origin")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none: feat's change is on main", got)
+	}
+}
+
+// A branch ready for review whose remote branch is deleted, as a merged
+// pull request's is, is no card once the service asks that remote.
+func TestADeletedRemoteBranchIsNoCard(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if got := w.scan(); !readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want feat ready", got)
+	}
+	other := filepath.Join(filepath.Dir(w.repo), "other")
+	w.git(filepath.Dir(w.repo), "clone", "-q", w.remote, other)
+	w.git(other, "push", "-q", "origin", "--delete", "feat")
+	w.git(w.repo, "checkout", "-q", "-b", "next", "main")
+	next := w.commit("docs/b.md")
+	if why := pushOver(t, w.s, 4242, w.askOf("next", next)); why != "" {
+		t.Fatalf("a work branch waits: %q", why)
+	}
+	if got := w.scan(); readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want feat gone: the remote has no feat", got)
+	}
+}

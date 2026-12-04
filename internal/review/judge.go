@@ -262,6 +262,25 @@ func remoteHolds(git func(...string) (string, error), v RemoteView, held []strin
 
 func short(sha string) string { return sha[:min(7, len(sha))] }
 
+// landed: the default branch at defaultSHA has each file of files as sha
+// has it: the branch landed there, by a squash or a rebase, if not by a
+// merge.
+func landed(git func(...string) (string, error), defaultSHA, sha string, files []File) bool {
+	if len(files) == 0 {
+		return false
+	}
+	args := []string{"diff", "--quiet", "--no-ext-diff", "--no-textconv", "--end-of-options", defaultSHA, sha, "--"}
+	for _, f := range files {
+		for _, p := range []string{f.Old, f.New} {
+			if p != "" {
+				args = append(args, ":(literal)"+p)
+			}
+		}
+	}
+	_, err := git(args...)
+	return err == nil
+}
+
 // Ready reads a work branch as its pull request does: in.SHA against its
 // merge base with the remote's default branch, every commit since. Done:
 // nothing to read, or a head of in.Ref that the owner approved, that was
@@ -295,7 +314,7 @@ func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 		return Judgment{}, err
 	}
 	r.Repo, r.Branch = in.Repo, in.Branch
-	if len(r.Files) == 0 && len(r.Commits) == 0 {
+	if len(r.Files) == 0 && len(r.Commits) == 0 || landed(git, defaultSHA, sha, r.Files) {
 		return Judgment{Done: true}, nil
 	}
 	k, err := in.Store.locked()

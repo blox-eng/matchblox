@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,7 +47,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		return proto.PushReply{Why: "push waits: matchblox finds no match working in " + ask.Dir}
 	}
 	repo := repoOf(ask.URL, review.RepoKey(ctx, run, ask.Dir)) // the repository pushed to, not the one origin names
-	var fault string // why a line to the default branch waits unjudged
+	var fault string                                           // why a line to the default branch waits unjudged
 	records, err := s.reviewRecords()
 	if err != nil {
 		fault = "push waits: the review cannot open its records: " + err.Error()
@@ -54,6 +55,9 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	remote, err := review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL)
 	if err != nil && fault == "" {
 		fault = review.RemoteUnseen(remote)
+	}
+	if err == nil {
+		s.remoteSeen.saw(remote.URL, remote.Heads, ask.Refs)
 	}
 	guard := s.guarded(ctx, run, ask.Dir, records, ask.Remote, &remote)
 	cfg, err := config.Load(s.configPath())
@@ -233,6 +237,56 @@ func (s *Service) reviewRecords() (*review.Records, error) {
 		}
 	})
 	return s.reviewRecs.r, s.reviewRecs.err
+}
+
+// remoteSeen is the branches of each remote, by url, as the service last
+// asked it, with the branches of the push it asked for: those are there
+// once the push goes.
+type remoteSeen struct {
+	mu       sync.Mutex
+	branches map[string]map[string]bool
+	gen      int // changes with branches
+}
+
+// saw keeps the branches of the remote at url: heads, and the branch of
+// each line of refs, a push's lines, that is no delete.
+func (r *remoteSeen) saw(url string, heads map[string]string, refs string) {
+	has := map[string]bool{}
+	for b := range heads {
+		has[b] = true
+	}
+	for line := range strings.SplitSeq(refs, "\n") {
+		if f := strings.Fields(line); len(f) == 4 {
+			if b, ok := strings.CutPrefix(f[2], "refs/heads/"); ok {
+				has[b] = f[1] != zeroSHA
+			}
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.branches == nil {
+		r.branches = map[string]map[string]bool{}
+	}
+	if !maps.Equal(r.branches[url], has) {
+		r.branches[url] = has
+		r.gen++
+	}
+}
+
+// stamp changes when what a remote has does.
+func (r *remoteSeen) stamp() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return fmt.Sprintf("remotes %d;", r.gen)
+}
+
+// gone: the remote at url had no branch when the service last asked it.
+// A remote never asked has every branch.
+func (r *remoteSeen) gone(url, branch string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	has, asked := r.branches[url]
+	return asked && !has[branch]
 }
 
 // recordsOpen is the service's records, opened on first use.
