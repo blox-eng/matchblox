@@ -27,6 +27,11 @@ public struct ReviewSnapshot: Decodable, Equatable, Sendable {
         try JSONDecoder().decode(ReviewSnapshot.self, from: data)
     }
 
+    /// The reviews home lists: those that wait for the owner.
+    public var waiting: [ReviewCard] {
+        reviews.filter { $0.state == "waits" || $0.state == "pushed-unreviewed" }
+    }
+
     /// The review that waits for the owner on the session with this phone id: a push that waits,
     /// or a head pushed with no review. A checkout that cannot be read has nothing to show.
     public func waiting(session id: String) -> ReviewCard? {

@@ -218,9 +218,7 @@ final class NeedsYouModel {
     var reviews: [Review] {
         links.flatMap { link -> [Review] in
             if case .machine(let source) = chip, source != .own(link.id) { return [] }
-            return link.reviews.reviews
-                .filter { $0.state == "waits" || $0.state == "pushed-unreviewed" }
-                .map { Review(link: link.id, card: $0) }
+            return link.reviews.waiting.map { Review(link: link.id, card: $0) }
         }
     }
 
