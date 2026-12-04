@@ -877,6 +877,7 @@ func (s *Service) readSpool() {
 // Hook takes one event from an agent hook and updates the queue at once,
 // without waiting for the next sample.
 func (s *Service) Hook(ev hooks.Event) {
+	s.retryEvent(ev)
 	s.useGrants(ev)
 	s.askGo(ev)
 	s.mu.Lock()

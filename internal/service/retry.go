@@ -27,6 +27,9 @@ var (
 	retryDeadline = 2500 * time.Millisecond
 	// modePoll is how often a switch reads the footer after a press.
 	modePoll = 50 * time.Millisecond
+	// autoOffRecheck is how often the footers of panes stuck out of auto
+	// mode are read again, while there is one.
+	autoOffRecheck = 10 * time.Second
 )
 
 // maxModePresses is the most Shift+Tab presses one switch sends. Claude
@@ -45,6 +48,8 @@ type retryState struct {
 	mu      sync.Mutex
 	open    map[string]openRetry       // pane -> its open retry
 	retried map[string]map[string]bool // session -> the hashes retried in its turn
+	stuck   map[string]string          // pane -> session: out of auto mode, with an auto-off item
+	ticking bool                       // a recheck of the stuck panes is due
 }
 
 // PermissionDenied takes a call that auto mode blocked: it switches the
@@ -79,16 +84,27 @@ func (s *Service) PermissionDenied(ctx context.Context, ev hooks.Event) bool {
 	return true
 }
 
-// retryEvent takes every hook event: a Stop starts a new turn, in which a
-// call blocked before may be retried again.
+// retryEvent takes every hook event. The end of the retried call, or of
+// the turn, closes the pane's retry; a Stop starts a new turn, in which a
+// call blocked before may be retried again; any event of a stuck pane
+// reads its footer again. The keys go in the background: Hook must not
+// wait for them.
 func (s *Service) retryEvent(ev hooks.Event) {
-	if ev.Name != "Stop" {
-		return
-	}
 	r := &s.retry
 	r.mu.Lock()
-	delete(r.retried, ev.SessionID)
+	if ev.Name == "Stop" {
+		delete(r.retried, ev.SessionID)
+	}
+	open, ok := r.open[ev.Pane]
+	ends := ok && (ev.Name == "Stop" || (ev.Name == "PostToolUse" || ev.Name == "PostToolUseFailure") && ev.InputHash == open.hash)
+	_, isStuck := r.stuck[ev.Pane]
 	r.mu.Unlock()
+	if ends {
+		go s.closeRetry(context.Background(), ev.Pane)
+	}
+	if isStuck {
+		go s.recheckAutoOff()
+	}
 }
 
 // closeRetry closes the pane's open retry and brings the pane back to
@@ -112,6 +128,63 @@ func (s *Service) restoreAuto(ctx context.Context, session, pane string) {
 	}
 	s.mu.Lock()
 	s.queue.SetAutoOff(session, pane, autoOffLine, s.now())
+	s.mergeQueue()
+	s.mu.Unlock()
+	s.broadcast()
+	r := &s.retry
+	r.mu.Lock()
+	if r.stuck == nil {
+		r.stuck = map[string]string{}
+	}
+	r.stuck[pane] = session
+	r.mu.Unlock()
+	s.armAutoOff()
+}
+
+// armAutoOff starts the next recheck of the stuck panes, unless one is due.
+func (s *Service) armAutoOff() {
+	r := &s.retry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ticking || len(r.stuck) == 0 {
+		return
+	}
+	r.ticking = true
+	time.AfterFunc(autoOffRecheck, func() {
+		r.mu.Lock()
+		r.ticking = false
+		r.mu.Unlock()
+		s.recheckAutoOff()
+		s.armAutoOff()
+	})
+}
+
+// recheckAutoOff reads the footer of each stuck pane, and drops the
+// auto-off item of each that reads auto mode again.
+func (s *Service) recheckAutoOff() {
+	r := &s.retry
+	r.mu.Lock()
+	stuck := make(map[string]string, len(r.stuck))
+	for pane, session := range r.stuck {
+		stuck[pane] = session
+	}
+	r.mu.Unlock()
+	var back []string
+	for pane, session := range stuck {
+		if s.paneMode(pane) == said.ModeAuto {
+			back = append(back, session)
+			r.mu.Lock()
+			delete(r.stuck, pane)
+			r.mu.Unlock()
+		}
+	}
+	if len(back) == 0 {
+		return
+	}
+	s.mu.Lock()
+	for _, session := range back {
+		s.queue.ClearAutoOff(session)
+	}
 	s.mergeQueue()
 	s.mu.Unlock()
 	s.broadcast()

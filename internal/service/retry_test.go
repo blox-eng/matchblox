@@ -72,8 +72,8 @@ func blocked(hash string) hooks.Event {
 
 func TestBlockOnAnotherServerSendsNoKeys(t *testing.T) {
 	for name, ev := range map[string]hooks.Event{
-		"another socket":       func() hooks.Event { e := blocked("h1"); e.Socket = "/tmp/tmux-1/spike"; return e }(),
-		"a server's pane":      func() hooks.Event { e := blocked("h1"); e.Pane = "stoker:%5"; return e }(),
+		"another socket":        func() hooks.Event { e := blocked("h1"); e.Socket = "/tmp/tmux-1/spike"; return e }(),
+		"a server's pane":       func() hooks.Event { e := blocked("h1"); e.Pane = "stoker:%5"; return e }(),
 		"no pane, outside tmux": func() hooks.Event { e := blocked("h1"); e.Pane = ""; return e }(),
 	} {
 		s := newTest(t, time.Hour)
@@ -211,4 +211,110 @@ func TestStuckRestoreWaitsForYou(t *testing.T) {
 	if len(items) != 1 || items[0].State != queue.StateAutoOff || items[0].LastLine != autoOffLine {
 		t.Fatalf("items %+v", items)
 	}
+}
+
+// eventually waits up to 3 s for ok.
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal(what)
+}
+
+func TestRetryClosesAndRestores(t *testing.T) {
+	for _, ev := range []hooks.Event{
+		{Name: "PostToolUse", InputHash: "h1"},
+		{Name: "PostToolUseFailure", InputHash: "h1"},
+		{Name: "Stop"},
+	} {
+		s := newTest(t, time.Hour)
+		p := newModePane(t, s, claudeCycle)
+		if !s.PermissionDenied(context.Background(), blocked("h1")) {
+			t.Fatal("no retry")
+		}
+		ev.SessionID, ev.Pane, ev.At = "s1", "%5", time.Now()
+		s.Hook(ev)
+		eventually(t, ev.Name+": the footer is not back to auto", func() bool { return p.mode() == "auto mode on" })
+		if _, ok := s.openRetry("%5"); ok {
+			t.Errorf("%s: the retry stays open", ev.Name)
+		}
+	}
+}
+
+func TestAnotherCallLeavesTheRetryOpen(t *testing.T) {
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	if !s.PermissionDenied(context.Background(), blocked("h1")) {
+		t.Fatal("no retry")
+	}
+	s.Hook(hooks.Event{Name: "PostToolUse", SessionID: "s1", Pane: "%5", InputHash: "h2", At: time.Now()})
+	time.Sleep(200 * time.Millisecond)
+	if _, ok := s.openRetry("%5"); !ok || p.mode() != "manual mode on" {
+		t.Fatalf("another call closed the retry: open %v, footer %q", ok, p.mode())
+	}
+}
+
+func autoOffItems(s *Service) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queue.Merge([]sample.Session{{SessionID: "s1", Pane: "%5", Name: "app", Status: "idle"}}, time.Now())
+	n := 0
+	for _, it := range s.queue.Items() {
+		if it.State == queue.StateAutoOff {
+			n++
+		}
+	}
+	return n
+}
+
+// stuckOutOfAuto leaves the pane's footer on manual for good, after a retry.
+func stuckOutOfAuto(t *testing.T, s *Service, p *modePane) {
+	t.Helper()
+	if !s.PermissionDenied(context.Background(), blocked("h1")) {
+		t.Fatal("no retry")
+	}
+	p.mu.Lock()
+	p.cycle, p.at = []string{"manual mode on"}, 0
+	p.mu.Unlock()
+	s.closeRetry(context.Background(), "%5")
+	if autoOffItems(s) != 1 {
+		t.Fatal("no auto-off item")
+	}
+}
+
+func (p *modePane) setMode(mode string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cycle, p.at = []string{mode}, 0
+	p.fake.SetScreen("%5", footer(mode))
+}
+
+func TestAutoOffGoesAtThePanesNextEvent(t *testing.T) {
+	old := autoOffRecheck
+	autoOffRecheck = time.Hour
+	t.Cleanup(func() { autoOffRecheck = old })
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	stuckOutOfAuto(t, s, p)
+	p.setMode("auto mode on")
+	s.Hook(hooks.Event{Name: "UserPromptSubmit", SessionID: "s1", Pane: "%5", At: time.Now()})
+	eventually(t, "the item stays after an event of a pane in auto mode", func() bool { return autoOffItems(s) == 0 })
+}
+
+func TestAutoOffGoesAtTheRecheck(t *testing.T) {
+	old := autoOffRecheck
+	autoOffRecheck = 50 * time.Millisecond
+	t.Cleanup(func() { autoOffRecheck = old })
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	stuckOutOfAuto(t, s, p)
+	time.Sleep(150 * time.Millisecond)
+	if autoOffItems(s) != 1 {
+		t.Fatal("the item went while the footer still reads manual")
+	}
+	p.setMode("auto mode on")
+	eventually(t, "the recheck keeps the item of a pane in auto mode", func() bool { return autoOffItems(s) == 0 })
 }
