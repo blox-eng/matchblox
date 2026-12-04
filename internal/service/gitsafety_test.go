@@ -467,3 +467,26 @@ func TestAWorkBranchIsNeverJudgedAsTheDefault(t *testing.T) {
 		})
 	}
 }
+
+// The owner's ruling: a rebase that brings no new file keeps the ok of
+// the branch; one that brings a new file is ready for review again.
+func TestARebaseWithNoNewFileKeepsTheOk(t *testing.T) {
+	w := mainWorld(t)
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if err := w.store("feat").Approve(head, "desk", review.Target{URL: w.remote, Ref: "refs/heads/feat"}); err != nil {
+		t.Fatal(err)
+	}
+	w.othersPush("docs/b.md")
+	w.git(w.repo, "fetch", "-q", "origin")
+	w.git(w.repo, "rebase", "-q", "origin/main")
+	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", "feat")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v after a rebase with no new file, want none", got)
+	}
+	next := w.commit("docs/new.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if got := w.scan(); !readyAt(got, "feat", next) {
+		t.Fatalf("Reviews = %+v after a new file, want feat ready at %s", got, next[:7])
+	}
+}

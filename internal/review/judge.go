@@ -283,9 +283,11 @@ func landed(git func(...string) (string, error), defaultSHA, sha string, files [
 
 // Ready reads a work branch as its pull request does: in.SHA against its
 // merge base with the remote's default branch, every commit since. Done:
-// nothing to read, or a head of in.Ref that the owner approved, that was
-// passed or that a fetch brought (in.Seen), which in.SHA descends from,
-// covers it, and the commits since change no file that head did not.
+// nothing to read, the branch landed on the default branch, or a head of
+// in.Ref that the owner approved, that was passed or that a fetch brought
+// (in.Seen) covers it: in.SHA descends from it and the commits since
+// change no file that head did not, or in.SHA is a rebase of it whose
+// change has no file that head's change did not.
 func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (Judgment, error) {
 	git := func(args ...string) (string, error) {
 		out, err := run(ctx, dir, args...)
@@ -332,6 +334,16 @@ func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 			return Judgment{Done: true}, nil
 		}
 		if _, err := git("merge-base", "--is-ancestor", "--end-of-options", m, sha); err != nil {
+			// a rebase or an amend: the mark covers it when the branch,
+			// as it is now, changes no file the mark's own change did not
+			// (the owner's ruling)
+			from, err := git("merge-base", "--end-of-options", m, defaultSHA)
+			if err != nil {
+				continue
+			}
+			if seen, err := LoadAt(ctx, run, dir, from, m); err == nil && covers(seen.Files, r.Files) {
+				return Judgment{Done: true}, nil
+			}
 			continue
 		}
 		seen, err := LoadAt(ctx, run, dir, base, m)
