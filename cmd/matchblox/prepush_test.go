@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/transport"
@@ -664,7 +665,8 @@ func TestHoldMeasuresAgainstThePushedRemote(t *testing.T) {
 }
 
 // Hostile: a remote that does not answer cannot vouch for anything; with
-// no service, the push waits rather than trust the clone.
+// no service, a push to main waits rather than trust the clone, and a work
+// branch goes (the owner's ruling).
 func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -675,8 +677,12 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 	head := strings.Repeat("a", 40)
 	refs := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
+	if why := holdPush(context.Background(), run, []byte(refs), filepath.Join(t.TempDir(), "no.sock"), "upstream", "/nowhere/remote.git"); why != "" {
+		t.Fatalf("a work branch waits: %q", why)
+	}
+	refs = strings.ReplaceAll(refs, "feat", "main")
 	why := holdPush(context.Background(), run, []byte(refs), filepath.Join(t.TempDir(), "no.sock"), "upstream", "/nowhere/remote.git")
-	if want := "push waits: the review cannot see what upstream has: fetch it"; why != want {
+	if want := "push waits: the review cannot see what upstream has: fetch it · only default-branch pushes wait"; why != want {
 		t.Fatalf("got %q, want %q", why, want)
 	}
 	if !slices.Contains(asked, "ls-remote --symref -- /nowhere/remote.git HEAD refs/heads/*") {
@@ -1087,5 +1093,39 @@ func TestACloneCannotNameAnotherDefault(t *testing.T) {
 	}
 	if w.remoteHas("main") != w.start {
 		t.Fatal("origin's main moved")
+	}
+}
+
+// With no service and a remote it cannot read, or one that names no
+// default branch, the hook guards main and master: a work branch goes,
+// and a push or a delete of main waits.
+func TestNoServiceGuardsMainAndMaster(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "none.sock")
+	sha := strings.Repeat("a", 40)
+	line := func(local, branch string) []byte {
+		return []byte("refs/heads/x " + local + " refs/heads/" + branch + " " + sha + "\n")
+	}
+	for _, c := range []struct {
+		name string
+		run  gitscan.Runner
+	}{
+		{"unreadable", func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("Permission denied") }},
+		{"no default", func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			if args[0] == "ls-remote" {
+				return []byte(sha + "\trefs/heads/feat\n"), nil
+			}
+			return nil, errors.New("not here")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if why := holdPush(t.Context(), c.run, line(sha, "feat"), sock, "origin", "ssh://example.invalid/r.git"); why != "" {
+				t.Fatalf("a work branch waits: %q", why)
+			}
+			for _, l := range [][]byte{line(sha, "main"), line(strings.Repeat("0", 40), "master")} {
+				if why := holdPush(t.Context(), c.run, l, sock, "origin", "ssh://example.invalid/r.git"); !strings.Contains(why, "push waits") {
+					t.Fatalf("%s goes with no service", l)
+				}
+			}
+		})
 	}
 }

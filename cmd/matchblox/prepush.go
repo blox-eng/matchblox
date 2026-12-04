@@ -144,7 +144,8 @@ const noService = "push waits: matchblox is not running · start it, then push a
 // process, which the kernel names to it. Before it asks, the hook brings
 // the remote's default branch into the clone when the clone lacks it: the
 // service reads the clone, and never fetches into it. With no service, a
-// work branch goes and only a push to the default branch waits.
+// work branch goes and only a push or a delete of the default branch
+// waits: main and master when the remote names none or cannot be read.
 func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, sock, name, url string) string {
 	dir, _ := os.Getwd()
 	if top, err := run(ctx, ".", "rev-parse", "--show-toplevel"); err == nil {
@@ -160,14 +161,20 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, sock, name, 
 	if err := transport.Ask(sock, pushAskWait, proto.KindPush, proto.PushAsk{Dir: dir, Remote: name, URL: url, Refs: string(refs)}, &reply); err == nil {
 		return reply.Why
 	}
-	if seen != nil {
-		return review.RemoteUnseen(remote)
+	guard := []string{remote.DefaultBranch}
+	if remote.DefaultBranch == "" {
+		guard = []string{"main", "master"}
 	}
 	sc := bufio.NewScanner(bytes.NewReader(refs))
 	for sc.Scan() {
-		if f := strings.Fields(sc.Text()); len(f) == 4 && f[1] != zeroSHA && f[2] == "refs/heads/"+remote.DefaultBranch {
-			return noService
+		f := strings.Fields(sc.Text())
+		if len(f) != 4 || !slices.ContainsFunc(guard, func(b string) bool { return f[2] == "refs/heads/"+b }) {
+			continue
 		}
+		if seen != nil {
+			return review.RemoteUnseen(remote) + " · only default-branch pushes wait"
+		}
+		return noService
 	}
 	return ""
 }
