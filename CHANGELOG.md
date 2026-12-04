@@ -11,9 +11,9 @@ All notable changes to matchblox are in this file. The format follows
 - **Work branches never wait for review.** An agent's push to any branch
   could wait for your read, and the push hook judged it and kept its own
   records, which an agent could forge. Now you review at the pull
-  request: a pushed branch shows one `ready for review` card that blocks
-  nothing, and only a push to the default branch, or a rewrite of it,
-  waits at its stop. The service judges each push, finds the session
+  request: a pushed branch is `ready for review` on its session's row,
+  out of NEEDS YOU and off the phone, and only a push to the default
+  branch, or a rewrite of it, waits at its stop. The service judges each push, finds the session
   that pushed from the kernel's word, and keeps the records itself,
   signed, outside every folder a match is given; the card goes to that
   session, also outside tmux. With matchblox not running, only a push to
