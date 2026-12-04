@@ -81,7 +81,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		}
 		if checkout {
 			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, Branch: branch, Head: local, Held: held}); err != nil {
-				fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
+				_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
 			}
 		}
 	}
@@ -168,7 +168,7 @@ func (s *Service) reviewRecords() (*review.Records, error) {
 			return
 		}
 		if err := s.reviewRecs.r.MigratePasses(s.reviewsRoot()); err != nil {
-			fmt.Fprintln(s.reviewLogger(), "matchblox: review: the passes of the review stores did not move:", err)
+			_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: the passes of the review stores did not move:", err)
 		}
 	})
 	return s.reviewRecs.r, s.reviewRecs.err

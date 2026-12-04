@@ -99,7 +99,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 	s.mu.Unlock()
 	owners, err := s.reviewOwners() // records that cannot be read own nothing: each review goes to a session in its checkout
 	if msg := fmt.Sprint(err); err != nil && msg != sc.pushErr {
-		fmt.Fprintln(s.reviewLogger(), "matchblox:", msg)
+		_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox:", msg)
 	}
 	sc.pushErr = ""
 	if err != nil {
@@ -175,13 +175,14 @@ func (s *Service) scanReviews(ctx context.Context) {
 			}
 		}
 	}
-	forget := func(p review.PushRecord) bool {
-		i := slices.IndexFunc(owners.pushes, func(q review.PushRecord) bool { return q == p })
-		_, live := owners.live[i]
-		return slices.Contains(gone, p.Dir) || !live && s.now().Sub(p.At) > pushKept
+	stale := map[string]bool{} // by MAC, which each record has its own
+	for i, p := range owners.pushes {
+		if _, live := owners.live[i]; slices.Contains(gone, p.Dir) || !live && s.now().Sub(p.At) > pushKept {
+			stale[p.MAC] = true
+		}
 	}
-	if slices.ContainsFunc(owners.pushes, forget) {
-		s.forgetPushes(forget)
+	if len(stale) > 0 {
+		s.forgetPushes(func(p review.PushRecord) bool { return stale[p.MAC] })
 	}
 	// The worktrees of one repository share its refs, so each reads the same
 	// remote head: its card shows once, in a checkout a live session owns
@@ -203,8 +204,11 @@ func (s *Service) scanReviews(ctx context.Context) {
 			}
 		}
 	}
-	var sums []review.Summary
-	pushedAt := map[int]time.Time{} // by index in sums: when the push that owns it was made
+	type card struct {
+		r  review.Summary
+		at time.Time // when the push that owns it was made: zero for an owner by folder
+	}
+	var cards []card
 	var quiet []string
 	var order []proposalFrom
 	for _, c := range cos {
@@ -221,8 +225,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 			if !ok {
 				r.Folder = c.dir // on the desk only: the phone gets no card no session owns
 			}
-			pushedAt[len(sums)] = at
-			sums = append(sums, r)
+			cards = append(cards, card{r, at})
 		}
 		quiet = append(quiet, c.quiet...)
 		if x, ok := owners.of(c, "", ""); ok { // a rule starts only where a session lives
@@ -231,20 +234,15 @@ func (s *Service) scanReviews(ctx context.Context) {
 	}
 	// A session's cards go newest push first, then those of its folder:
 	// CardOf, which the desk and the phone open, takes the first.
-	byPush := make([]int, len(sums))
-	for i := range byPush {
-		byPush[i] = i
+	slices.SortStableFunc(cards, func(a, b card) int { return b.at.Compare(a.at) })
+	sums := make([]review.Summary, len(cards))
+	for i, c := range cards {
+		sums[i] = c.r
 	}
-	slices.SortStableFunc(byPush, func(a, b int) int { return pushedAt[b].Compare(pushedAt[a]) })
-	sorted := make([]review.Summary, len(sums))
-	for i, j := range byPush {
-		sorted[i] = sums[j]
-	}
-	sums = sorted
 	sc.seen = seen
 	if records, err := s.reviewRecords(); err == nil && records.Bad() != sc.bad {
 		if sc.bad = records.Bad(); sc.bad > 0 {
-			fmt.Fprintf(s.reviewLogger(), "matchblox: review: records in %s that fail their check are not read: %d\n", records.Dir(), sc.bad)
+			_, _ = fmt.Fprintf(s.reviewLogger(), "matchblox: review: records in %s that fail their check are not read: %d\n", records.Dir(), sc.bad)
 		}
 	}
 	props := s.proposalsOf(order, seen)
@@ -445,7 +443,7 @@ func (s *Service) forgetPushes(forget func(review.PushRecord) bool) {
 		err = records.ForgetPushes(forget)
 	}
 	if err != nil {
-		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts and closed sessions:", err)
+		_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts and closed sessions:", err)
 	}
 }
 
@@ -480,12 +478,12 @@ func (s *Service) logReviews(was, now []review.Summary) {
 	before, after := lines(was), lines(now)
 	for i, l := range before {
 		if !slices.Contains(after, l) {
-			fmt.Fprintf(w, "matchblox: review: %s clears\n", was[i].Card())
+			_, _ = fmt.Fprintf(w, "matchblox: review: %s clears\n", was[i].Card())
 		}
 	}
 	for _, l := range after {
 		if !slices.Contains(before, l) {
-			fmt.Fprintf(w, "matchblox: review: %s\n", l)
+			_, _ = fmt.Fprintf(w, "matchblox: review: %s\n", l)
 		}
 	}
 }

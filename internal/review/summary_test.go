@@ -12,7 +12,7 @@ import (
 // print a card's line as one line of plain text.
 func TestACardsLineHasNoControlCharacters(t *testing.T) {
 	s := Summary{Session: "fix\x1b]0;owned\x07", Folder: "app\r\nmatchblox: review: forged", Branch: "feat\x9b31m", Head: "3f9a2c1e5b",
-		State: "cannot-read", Note: "git: \x1b[2Jbad‮", Why: []Reason{{Label: "ci"}}}
+		State: "cannot-read", Note: "git: \x1b[2Jbad\u202e", Why: []Reason{{Label: "ci"}}}
 	for _, line := range []string{s.Card(), s.Line(), Summary{Folder: s.Folder, Branch: s.Branch}.Card()} {
 		if i := strings.IndexFunc(line, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == utf8.RuneError }); i >= 0 {
 			t.Fatalf("the line %q holds %q", line, line[i:])

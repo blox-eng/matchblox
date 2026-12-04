@@ -864,7 +864,7 @@ func TestHoldLeavesTheRecordedDefault(t *testing.T) {
 	if err := review.RecordDefaults(w.reviews, repo, map[string]review.RemoteDefault{w.remote: {Branch: "main", SHA: start}}); err != nil {
 		t.Fatal(err)
 	}
-		w.commit(w.repo, "other.txt")
+	w.commit(w.repo, "other.txt")
 	w.git(w.env, w.repo, "push", "-q", "origin", "main")
 	w.git(w.env, w.repo, "checkout", "-q", "-b", "feat")
 	w.commit(w.repo, "docs/a.md")
