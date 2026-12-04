@@ -39,6 +39,21 @@ final class PhoneLinksTests: XCTestCase {
         XCTAssertEqual(DeskList(state: claimed, chip: .machine("Desk")).groups.flatMap(\.rows).map(\.name), ["api"])
     }
 
+    /// The desk is paired as build-box and also lists a machine named build-box: whose row is
+    /// whose comes from the desk's own name, not the paired one. The desk's own answer goes with
+    /// no host, the other machine's names it, and the two rows stay two.
+    func testAMachineNamedLikeThePairingStaysAnotherMachine() {
+        var links = PhoneLinks()
+        XCTAssertEqual(links.add(id: 1, label: "build-box"), "build-box")
+        var state = asking("desk", ask: "toolu_a")
+        state.sessions.append(PhoneSession(pane: "%1", name: "docs", host: "build-box", word: "idle"))
+        let claimed = links.claim(state, for: 1)
+        XCTAssertEqual(claimed.sessions.map(\.host), ["build-box", "build-box"])
+        XCTAssertEqual(claimed.sessions.map(\.own), [true, false])
+        XCTAssertEqual(claimed.sessions.map(\.answerHost), ["", "build-box"])
+        XCTAssertNotEqual(claimed.sessions[0].linkKey, claimed.sessions[1].linkKey)
+    }
+
     /// Two paired hosts with one label get two names, so neither takes the other's sessions.
     func testTwoPairedHostsWithOneLabelGetTwoNames() {
         var links = PhoneLinks()

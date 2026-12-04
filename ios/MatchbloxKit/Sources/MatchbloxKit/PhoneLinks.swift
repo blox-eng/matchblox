@@ -24,22 +24,25 @@ public struct PhoneLinks: Equatable, Sendable {
         names[id] = nil
     }
 
-    /// The state as this link's: the computer's own sessions and its own entry in `hosts` carry
-    /// the link's name. The rows of other machines the desk lists keep the names the desk gives
-    /// them: they come on this link all the same, and the app routes them by it.
+    /// The state as this link's: the computer's own sessions, marked `own`, and its own entry in
+    /// `hosts` carry the link's name. The rows of other machines the desk lists keep the names the
+    /// desk gives them: they come on this link all the same, and the app routes them by it.
     public func claim(_ state: PhoneState, for id: Int) -> PhoneState {
         guard let name = names[id] else { return state }
-        let own = state.host
+        let desk = state.host
         var claimed = state
         claimed.host = name
         claimed.sessions = state.sessions.map { session in
             var session = session
-            if session.host == own || session.host.isEmpty { session.host = name }
+            if session.host == desk || session.host.isEmpty {
+                session.host = name
+                session.own = true
+            }
             return session
         }
         claimed.hosts = state.hosts.map { host in
             var host = host
-            if host.name == own { host.name = name }
+            if host.name == desk { host.name = name }
             return host
         }
         return claimed

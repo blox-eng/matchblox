@@ -88,6 +88,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var headless: Bool
     /// When a snooze lifts by itself.
     public var heldUntil: Date?
+    /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
+    public var own = false
 
     public init(
         id: String = "", number: Int? = nil, pane: String, name: String, agent: String = "", host: String, repo: String = "",
@@ -120,6 +122,18 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     /// pane, and past 9 no number either.
     public var key: String {
         pane.isEmpty ? "#" + id : pane
+    }
+
+    /// The machine an answer names: none for the linked computer's own session, which it types
+    /// itself; else the machine the desk relays it to.
+    public var answerHost: String {
+        own ? "" : host
+    }
+
+    /// The session among every session one link brings: a machine the desk lists may share the
+    /// link's name.
+    public var linkKey: String {
+        (own ? "own " : "via ") + host + " " + key
     }
 
     enum CodingKeys: String, CodingKey {

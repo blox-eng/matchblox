@@ -47,7 +47,7 @@ final class NeedsYouModel {
         let link: Int
         let session: PhoneSession
 
-        var id: String { "\(link) \(session.host) \(session.key)" }
+        var id: String { "\(link) \(session.linkKey)" }
     }
 
     /// A group of the desk's list, with its rows in the desk's order.
@@ -303,7 +303,7 @@ final class NeedsYouModel {
 
     /// The row as the latest state of its computer has it.
     func session(of row: Row) -> PhoneSession? {
-        self.link(row.link)?.state?.sessions.first { $0.host == row.session.host && $0.key == row.session.key }
+        self.link(row.link)?.state?.sessions.first { $0.linkKey == row.session.linkKey }
     }
 
     /// Sends an answer, and only to a computer that is live: one it cannot reach refuses it here.
@@ -315,7 +315,7 @@ final class NeedsYouModel {
         let unreached = "Can't reach \(link.label) yet; the answer was not sent"
         guard link.phase == .live else { return .refused(unreached) }
         var act = act
-        act.host = row.session.host == link.label ? "" : row.session.host
+        act.host = row.session.answerHost
         let sent = act
         let id = UUID().uuidString
         let feed = link.feed
