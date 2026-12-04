@@ -27,11 +27,13 @@ All notable changes to matchblox are in this file. The format follows
   and a push with nothing to read and no rewrite does not wait.
 - **Reviews go to the session that pushed.** Two agents started in one
   folder and each pushing from its own worktree both showed the start
-  folder's change. Now each push notes the process that ran it and its
-  checkout, and each session gets only the card of what it pushed. A push
-  with no note goes to a session started in its checkout. Only a checkout
-  with no live session shows a `no session` row, which says how to clear
-  it.
+  folder's change, and an agent could claim another's card. Now each push
+  notes the process that ran it and its checkout, and each session gets
+  only the card of what it pushed, once across worktrees. `D`, `y` and
+  comments work on the desk when the push came from another folder. A
+  push with no note goes to a session started in its checkout, and the
+  hook says why it could not note it. Only a checkout with no live
+  session shows a `no session` row, which says how to clear it.
 
 ## [0.74.3] - 2026-12-03
 
