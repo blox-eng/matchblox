@@ -32,7 +32,8 @@ func memberOf(x sample.Session) chains.Member {
 // the team of that match, or forms one with it; chain:@<team> joins a team
 // by name; chain:- leaves the only team, chain:-@<team> that team and
 // chain:-* every team; chain:off and chain:on. From the console only:
-// chain:out:<pane>@<team> takes that match out of that team. A stoker's
+// chain:out:<pane>@<team> takes that match out of that team. From the
+// console or a shell: chain:rename:<team>=<name> renames that team. A stoker's
 // pane does none.
 func (s *Service) chainAct(ctx context.Context, a proto.Act) proto.Result {
 	if _, stokerPane := s.unitOf(a); stokerPane {
@@ -104,6 +105,8 @@ func (s *Service) changeChains(arg string, a proto.Act) (res proto.Result, chang
 	var did bool
 	if out, ok := strings.CutPrefix(arg, "out:"); ok {
 		res, did = s.takeOutLocked(st, out, a)
+	} else if names, ok := strings.CutPrefix(arg, "rename:"); ok {
+		res, did = s.renameLocked(st, names, a)
 	} else {
 		from, ok := s.sessionAtLocked(a.From)
 		if !ok {
@@ -245,6 +248,34 @@ func (s *Service) takeOutLocked(st *chains.Store, out string, a proto.Act) (prot
 	st.LeaveTeam(m, team)
 	st.Post(m, "[matchblox] the owner took you out of "+team, s.now())
 	return proto.Result{Note: "took " + name + " out of " + team}, true
+}
+
+// noRenameChain refuses a rename from an agent's pane: the chain's name
+// is the owner's.
+const noRenameChain = "only the person names a chain: run matchblox chain rename in a shell or at the console, not in an agent's pane"
+
+// renameLocked gives the chain old the name new, from names "old=new". The
+// person does it, at the console or in a shell; each member hears the new
+// name and how to leave. Callers hold mu.
+func (s *Service) renameLocked(st *chains.Store, names string, a proto.Act) (proto.Result, bool) {
+	if _, agent := s.sessionAtLocked(a.From); agent {
+		return refuseText(noRenameChain), false
+	}
+	old, name, _ := strings.Cut(names, "=")
+	if err := proto.CheckName(name); err != nil {
+		return refuseText(err.Error()), false
+	}
+	if err := st.Rename(old, name); err != nil {
+		return refuseText(err.Error()), false
+	}
+	if old == name {
+		return proto.Result{Note: "the chain is named " + name + " already"}, false
+	}
+	c, _ := st.Team(name)
+	for _, m := range c.Members {
+		st.Post(m, "[matchblox] the owner renamed your chain "+old+" to "+name+". To leave it, run: matchblox unchain "+name, s.now())
+	}
+	return proto.Result{Note: "renamed " + old + " to " + name}, true
 }
 
 // chainable is the repo of from, "" for none, or why from and to cannot

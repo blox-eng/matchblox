@@ -595,3 +595,29 @@ func TestPruneTellsAMoveThatNeverLanded(t *testing.T) {
 		t.Fatalf("moves = %+v", s.Moves)
 	}
 }
+
+func TestRenameGivesTheChainANewName(t *testing.T) {
+	var s Store
+	chainOf(t, &s, "h", "b")
+	chainOf(t, &s, "x", "y")
+	if err := s.Rename("h", "hearth"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Team("h"); ok {
+		t.Fatal("the old name still finds the chain")
+	}
+	if c, ok := s.Team("hearth"); !ok || len(c.Members) != 2 {
+		t.Fatalf("hearth = %+v %v", c, ok)
+	}
+	for name, c := range map[string]struct{ team, to, want string }{
+		"no chain":   {"gone", "z", "no chain is named gone"},
+		"name taken": {"hearth", "x", "a chain is named x already"},
+	} {
+		if err := s.Rename(c.team, c.to); err == nil || err.Error() != c.want {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	if err := s.Rename("hearth", "hearth"); err != nil {
+		t.Errorf("the same name: %v", err)
+	}
+}

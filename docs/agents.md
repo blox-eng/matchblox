@@ -153,6 +153,14 @@ hearth and web passes nothing from one to the other. A chain keeps its name
 when the match that started it leaves. A clash among the chains of a host
 adds `-2`, `-3`. A chain of one ends. The stoker joins no chain.
 
+Only the person renames a chain: `matchblox chain rename hearth home`, in a
+shell or at the console. An agent's pane is refused. A name another chain
+has is refused, and so is a name that is not letters, digits, dashes and
+underscores.
+Each match of the chain hears `[matchblox] the owner renamed your chain
+hearth to home. To leave it, run: matchblox unchain home`. The console, the
+phone and the stoker show the new name.
+
 Every match of a chain is on one host. A match stays in its chain when it
 moves to another repo. While its pane lives but shows no agent, it stays,
 `not seen` since its first miss. It leaves when its pane closes, when it
