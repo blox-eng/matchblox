@@ -188,3 +188,11 @@ Read cold against the spec: each done-when line maps below; each round-4 item ha
 - Task 5: added `TestAnOkOfAPushedHeadSaysNoPush`: `y` on a branch already pushed tells the agent `review ok · 3f9a2c1`, not `push`.
 - Task 6: reading the card's head makes the "check out <branch> there" refusal needless: `review.OffBranch` and its tests (`TestACardOfAnotherBranchSaysToCheckItOut`, `TestAReviewOfAnotherBranchSaysToCheckItOut`) go, which also takes the folder name out of the phone's errors. `TestTheReviewOpensWhereThePushWas` pinned the no-card fallback to the newest push's folder; it now opens a pushed card's folder, and a session with no card opens its start folder (`TestADeskActOnASessionWithNoCard`).
 - Task 7: an ownerless checkout keeps a card only when a recorded push named its branch and head; `TestADeadOrNoPaneLeavesTheReviewUnowned` now records the heads its agents pushed. Added `TestASessionOutsideTmuxGetsItsCardOnThePhone`: the phone filtered cards by pane, which dropped a session outside tmux; it now drops only a card no session owns.
+
+## Review round 5 fixes
+
+- Critical, `TestRemoteGitReadsNoPlantedRepo`: the service's `ls-remote` ran in the temp folder and read a planted repository's config; it runs in its records folder under `GIT_CEILING_DIRECTORIES`.
+- Important, `TestAWorkBranchGoesWhenTheServiceCannotAskTheRemote`, `TestTheFirstPushToAnEmptyRemoteGoes`: a failed ask, a remote with no HEAD, a broken config or records that do not open hold only a line to a guarded branch.
+- Coordinator's security finding, `TestACloneCannotNameAnotherDefault`: the guarded branches are the remote's default, else the service's record, else main and master; the clone's remote-tracking refs only add one.
+- Minor, `TestALaterAskOfTheSameHeadMovesNoCard`: a head's card goes to the first live session that pushed it.
+- Not fixed (Minor, noted): a squash-merged branch whose tracking ref was not pruned keeps its ready card until the owner approves it or the ref is pruned.

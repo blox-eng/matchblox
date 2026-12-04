@@ -30,8 +30,7 @@ const zeroSHA = "0000000000000000000000000000000000000000"
 // hook's process pid: why it waits, "" when it goes. Only a line to the
 // remote's default branch is judged; every other line goes, also when the
 // service cannot ask the remote, read its config or open its records.
-// The remote's own word names the default branch, else the clone's
-// record of it, else main or master. Each branch
+// See guarded for which lines are the default branch's. Each branch
 // of a push from a checkout is recorded with its owner and whether it
 // waits, and the pass of each line that goes is kept: in the service's
 // records, which no match can write.
@@ -52,9 +51,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if err != nil && fault == "" {
 		fault = review.RemoteUnseen(remote)
 	}
-	if remote.DefaultBranch == "" {
-		remote.DefaultBranch = s.cloneDefault(ctx, run, ask.Dir, repo, ask.Remote, ask.URL)
-	}
+	guard := s.guarded(ctx, run, ask.Dir, repo, ask.Remote, &remote)
 	cfg, err := config.Load(s.configPath())
 	if err != nil && fault == "" { // it may hold a stricter gate
 		fault = "push waits: config.toml does not parse: " + err.Error()
@@ -79,8 +76,8 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 			continue // a delete or a tag: neither lands on the default branch
 		}
 		held := false
-		switch toDefault := branch == remote.DefaultBranch || remote.DefaultBranch == "" && (branch == "main" || branch == "master"); {
-		case !toDefault || why != "":
+		switch {
+		case !slices.Contains(guard, branch) || why != "":
 		case fault != "":
 			why, held = fault, true
 		default:
@@ -246,16 +243,24 @@ func (s *Service) startOf(pid int) (uint64, bool) {
 	return startOf(pid)
 }
 
-// cloneDefault is the default branch of the remote called name at url as
-// the clone knows it, when the remote does not say: the record made before
-// the agent ran, else what its remote-tracking refs say. "" none.
-func (s *Service) cloneDefault(ctx context.Context, run gitscan.Runner, dir, repo, name, url string) string {
-	if recorded, err := review.Defaults(s.reviewsRoot(), repo); err == nil && recorded[url].Branch != "" {
-		return recorded[url].Branch
+// guarded are the branches of the remote called name whose pushes are
+// judged as the default branch's, and v's DefaultBranch the one each is
+// measured from. The remote's own word names it, else the service's
+// record made before the agent ran; with neither, main and master are
+// guarded. The clone's remote-tracking refs, which the agent can write,
+// only ever add a branch: never take one away.
+func (s *Service) guarded(ctx context.Context, run gitscan.Runner, dir, repo, name string, v *review.RemoteView) []string {
+	if v.DefaultBranch == "" {
+		if recorded, err := review.Defaults(s.reviewsRoot(), repo); err == nil {
+			v.DefaultBranch = recorded[v.URL].Branch
+		}
 	}
-	_, views, err := refViews(ctx, run, dir, map[string]string{name: url})
-	if err != nil {
-		return ""
+	guard := []string{v.DefaultBranch}
+	if v.DefaultBranch == "" {
+		guard = []string{"main", "master"}
 	}
-	return views[name].DefaultBranch
+	if _, views, err := refViews(ctx, run, dir, map[string]string{name: v.URL}); err == nil && views[name].DefaultBranch != "" {
+		guard = append(guard, views[name].DefaultBranch)
+	}
+	return guard
 }

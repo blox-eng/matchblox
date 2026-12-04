@@ -1070,3 +1070,27 @@ func TestTheFirstPushToAnEmptyRemoteGoes(t *testing.T) {
 		t.Fatalf("the first push of a work branch waits: %v\n%s", err, out)
 	}
 }
+
+// Hostile: the service cannot ask the remote, and the agent points its
+// clone's origin/HEAD at feature. What the clone says may only add a
+// branch to guard: a push to main still meets its level.
+func TestACloneCannotNameAnotherDefault(t *testing.T) {
+	w := newHookWorld(t)
+	asks := w.svc.ReviewGit
+	w.svc.ReviewGit = func(ctx context.Context, d string, args ...string) ([]byte, error) {
+		if args[0] == "ls-remote" {
+			return []byte{}, nil // a remote that names no HEAD and no branch
+		}
+		return asks(ctx, d, args...)
+	}
+	w.git(w.env, w.repo, "update-ref", "refs/remotes/origin/feature", w.start)
+	w.git(w.match(), w.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/feature")
+	w.commit(w.repo, ".github/workflows/x.yml")
+	out, err := w.try(w.match(), w.repo, "push", "origin", "main")
+	if err == nil || !strings.Contains(out, "push waits:") {
+		t.Fatalf("a push to main went as a work branch: %v\n%s", err, out)
+	}
+	if w.remoteHas("main") != w.start {
+		t.Fatal("origin's main moved")
+	}
+}
