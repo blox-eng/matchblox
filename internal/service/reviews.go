@@ -97,7 +97,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 	s.mu.Lock()
 	sessions := s.cur.Sessions
 	s.mu.Unlock()
-	owners, err := s.reviewOwners() // pushes that cannot be read own nothing: each review shows, by no session
+	owners, err := s.reviewOwners() // pushes that cannot be read own nothing: each review goes to a session in its checkout
 	if msg := fmt.Sprint(err); err != nil && msg != sc.pushErr {
 		fmt.Fprintln(s.reviewLogger(), "matchblox:", msg)
 	}
@@ -234,11 +234,8 @@ func (s *Service) scanReviews(ctx context.Context) {
 	}
 }
 
-// reviewOwners tells whose a review is: the live session in the pane
-// that pushed last from its checkout and branch. A session's start folder
-// is no one's: the folder an agent started in need not be where it works.
-// A pane owns a review only through its newest push, so the review it
-// opens is the one it owns.
+// reviewOwners tells whose a review is (of): the pushes kept, the live
+// sessions they may name and the panes those run in.
 type reviewOwners struct {
 	pushes []review.Push             // oldest first
 	live   map[string]sample.Session // by pane id, as the sample names it
