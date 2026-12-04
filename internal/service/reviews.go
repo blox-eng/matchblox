@@ -1148,6 +1148,9 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	repo := card.Repo // the repository the card's remote is
 	if !carded || repo == "" {
 		repo = review.RepoKey(ctx, run, x.Cwd)
+		if to, err := s.reviewFor(ctx, git, x, card, branch); err == nil {
+			repo = repoOf(to.URL, repo) // the repository the push goes to, as the scan reads it
+		}
 	}
 	store, err := review.Open(s.reviewsRoot(), repo, branch)
 	if err != nil {
@@ -1489,6 +1492,9 @@ func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, er
 		return proto.ReviewFor{}, err
 	}
 	url := urls[remote]
+	if configuredRemote(git, branch) == "" { // no remote of its own: the one its last push went to
+		url, remote = s.pushedTo(x.Cwd, branch, urls, url, remote)
+	}
 	if url == "" {
 		return proto.ReviewFor{}, errors.New(x.Name + " has no remote to push " + branch + " to")
 	}
@@ -1557,12 +1563,38 @@ func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.
 // pushRemote is the remote git pushes branch to: its pushRemote, the
 // pushDefault, its remote, else origin.
 func pushRemote(git func(...string) (string, error), branch string) string {
+	return cmp.Or(configuredRemote(git, branch), "origin")
+}
+
+// configuredRemote is the remote the config names for a push of branch:
+// its pushRemote, the pushDefault, its remote; "" none.
+func configuredRemote(git func(...string) (string, error), branch string) string {
 	for _, key := range []string{"branch." + branch + ".pushRemote", "remote.pushDefault", "branch." + branch + ".remote"} {
 		if out, err := git("config", "--get", key); err == nil && out != "" {
 			return out
 		}
 	}
-	return "origin"
+	return ""
+}
+
+// pushedTo is the url, and its remote's name in urls, that the newest
+// recorded push of branch from dir went to; else url and remote.
+func (s *Service) pushedTo(dir, branch string, urls map[string]string, url, remote string) (string, string) {
+	records, err := s.reviewRecords()
+	if err != nil {
+		return url, remote
+	}
+	ps, _ := records.Pushes()
+	for i := len(ps) - 1; i >= 0; i-- {
+		if p := ps[i]; p.Dir == dir && p.Branch == branch && p.URL != "" {
+			for _, name := range sortedKeys(urls) {
+				if urls[name] == p.URL {
+					return p.URL, name
+				}
+			}
+		}
+	}
+	return url, remote
 }
 
 func errResult(err error) proto.Result {

@@ -316,3 +316,32 @@ func TestABranchOnTwoRemotesIsOneLine(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want one line of feat at %s", got, head[:7])
 	}
 }
+
+// A branch pushed to a fork with no upstream set: the owner's ok is for
+// the remote it went to, so its ready line clears.
+func TestAnOkOfAForkBranchClearsIt(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.s.PeerPane = func(int) string { return "%0" }
+	fork := filepath.Join(filepath.Dir(w.remote), "fork.git")
+	w.git(w.repo, "clone", "-q", "--bare", w.remote, fork)
+	w.git(w.repo, "remote", "add", "fork", fork)
+	head := w.commit("docs/a.md")
+	ask := w.askOf("feat", head)
+	ask.Remote, ask.URL = "fork", fork
+	if why := pushOver(t, w.s, 4242, ask); why != "" {
+		t.Fatalf("a work branch waits: %q", why)
+	}
+	w.git(w.repo, "push", "-q", "--no-verify", "fork", "feat")
+	if got := w.scan(); !readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want feat ready", got)
+	}
+	w.s.mu.Lock()
+	w.s.cur.Reviews = nil // no card: the ok reads the push's own record
+	w.s.mu.Unlock()
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(head)); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if got := w.scan(); readyAt(got, "feat", head) {
+		t.Fatalf("Reviews = %+v, want the ok to clear feat", got)
+	}
+}
