@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -180,5 +181,66 @@ func TestRemoteGitAsksOnlyRealTransports(t *testing.T) {
 			t.Errorf("ls-remote of %s ran a program", url)
 			_ = os.Remove(marker)
 		}
+	}
+}
+
+// Hostile: a process asks with lines whose shas are no shas. Each push to
+// the default branch waits with a plain sentence that quotes none of the
+// line, and the service answers the next ask.
+func TestAMalformedLineWaitsAndCrashesNothing(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.s.PeerPane = func(int) string { return "" }
+	w.git(w.repo, "checkout", "-q", "main")
+	remote := w.git(w.repo, "rev-parse", "origin/main")
+	w.commit(".github/workflows/x.yml")
+	head := w.git(w.repo, "rev-parse", "HEAD")
+	for _, line := range []string{
+		"refs/heads/main @ refs/heads/main " + remote,
+		"refs/heads/main x refs/heads/main " + remote,
+		"refs/heads/main " + head + " refs/heads/main @<script>",
+		"refs/heads/main " + head[:12] + " refs/heads/main " + remote,
+	} {
+		ask := proto.PushAsk{Dir: w.repo, Remote: "origin", URL: w.remote, Refs: line + "\n"}
+		why := pushOver(t, w.s, 4242, ask)
+		if want := "push waits: a line of the push is malformed · push again with git"; why != want {
+			t.Fatalf("%q: got %q, want %q", line, why, want)
+		}
+	}
+	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.HasSuffix(why, "· head "+head[:7]) {
+		t.Fatalf("a good push after them: %q", why)
+	}
+}
+
+// A request that stops the service's code on an error closes only its own
+// connection: the log says so in one line that holds nothing it sent, and
+// the next connection is answered.
+func TestAPanickingRequestLeavesTheServiceAnswering(t *testing.T) {
+	s := New(config.Default(), nil, nil)
+	s.StatePath = filepath.Join(t.TempDir(), "state.json")
+	var log strings.Builder
+	s.reviewLog = &log
+	s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: t.TempDir()}}
+	s.ReviewGit = func(context.Context, string, ...string) ([]byte, error) { panic("secret-in-request") }
+	ask := proto.PushAsk{Dir: t.TempDir(), Remote: "origin", URL: "ssh://example.invalid/r.git",
+		Refs: "refs/heads/main " + strings.Repeat("a", 40) + " refs/heads/main " + strings.Repeat("0", 40) + "\n"}
+	x, y := net.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- s.HandlePeer(t.Context(), transport.NewConn(y), 4242) }()
+	c := transport.NewConn(x)
+	next(t, c, proto.KindHello)
+	go func() { _ = c.Send(proto.KindPush, "", ask) }()
+	if env, err := c.Recv(); err == nil {
+		t.Fatalf("got %s, want the connection closed", env.Kind)
+	}
+	c.Close()
+	if err := <-done; err == nil {
+		t.Fatal("HandlePeer returned no error")
+	}
+	if got := log.String(); strings.Count(got, "\n") != 1 || strings.Contains(got, "secret") || strings.Contains(got, ask.Dir) {
+		t.Fatalf("log %q, want one line with nothing of the request", got)
+	}
+	s.ReviewGit = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no git") }
+	if why := pushOver(t, s, 4242, ask); why == "" {
+		t.Fatal("the next ask went, want it answered with a wait")
 	}
 }

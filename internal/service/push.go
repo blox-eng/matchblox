@@ -45,6 +45,9 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if !filepath.IsAbs(ask.Dir) {
 		return proto.PushReply{Why: "push waits: matchblox cannot tell which checkout pushes"}
 	}
+	if !wellFormed(ask.Refs) {
+		return proto.PushReply{Why: "push waits: a line of the push is malformed · push again with git"}
+	}
 	select {
 	case s.pushAsks <- struct{}{}:
 		defer func() { <-s.pushAsks }()
@@ -91,7 +94,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	sc := bufio.NewScanner(strings.NewReader(ask.Refs))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) != 4 {
+		if len(f) == 0 {
 			continue
 		}
 		local, remoteRef, remoteSHA := f[1], f[2], strings.TrimPrefix(f[3], zeroSHA) // "": the remote has none
@@ -129,10 +132,22 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	}
 	for _, p := range passes {
 		if err := records.AddPass(p); err != nil {
-			return proto.PushReply{Why: "push waits: the review cannot keep that " + p.Head[:7] + " went: " + err.Error()}
+			return proto.PushReply{Why: "push waits: the review cannot keep that " + p.Head[:min(7, len(p.Head))] + " went: " + err.Error()}
 		}
 	}
 	return proto.PushReply{}
+}
+
+// wellFormed: each line of refs is git's "<local ref> <local sha>
+// <remote ref> <remote sha>", with whole shas.
+func wellFormed(refs string) bool {
+	for line := range strings.SplitSeq(refs, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 0 && (len(f) != 4 || !review.IsSHA(f[1]) || !review.IsSHA(f[3])) {
+			return false
+		}
+	}
+	return true
 }
 
 // busyPush answers a push while the service judges pushAsksAtOnce others:
@@ -232,7 +247,7 @@ func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA strin
 		for i, w := range j.Verdict.Why {
 			labels[i] = w.Label
 		}
-		return review.Pass{}, "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:7]
+		return review.Pass{}, "push waits: review waits in NEEDS YOU · why: " + strings.Join(labels, ", ") + " · head " + local[:min(7, len(local))]
 	}
 	head := j.Review.Head
 	if j.Done {

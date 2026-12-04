@@ -68,6 +68,8 @@ var ErrReplaced = errors.New("service: replaced by a newer binary")
 // that cannot find this service starts another, so this one stops.
 var ErrSocketGone = errors.New("service: the socket file is gone")
 
+var errRequestPanicked = errors.New("service: a request stopped on an error")
+
 type Service struct {
 	// Actions runs confirmed steps. New sets Check and Idle.
 	Actions actions.Runner
@@ -1242,9 +1244,20 @@ func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 
 // HandlePeer serves one console or command whose process is pid (0: not
 // known). With pid known, the pane of each act is the one pid runs in,
-// whatever the act says.
-func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) error {
+// whatever the act says. A request that panics closes only its own
+// connection; the log names no part of it.
+func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (err error) {
 	defer c.Close()
+	defer func() {
+		if p := recover(); p != nil {
+			why := "an error"
+			if re, ok := p.(runtime.Error); ok { // its words are matchblox's own
+				why = re.Error()
+			}
+			_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: a request stopped on", why, "· its connection is closed")
+			err = errRequestPanicked
+		}
+	}()
 	closeConn := c.Close // c becomes a phoneConn below
 	stop := context.AfterFunc(ctx, func() { _ = closeConn() })
 	defer stop()
