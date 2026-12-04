@@ -2,6 +2,7 @@ package review
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -87,5 +88,17 @@ func TestGateNothingToReadWaitsOnlyForHistory(t *testing.T) {
 	}
 	if v := Decide("off", Review{}, Facts{Rewrites: true, Drops: 4}, nil); v.Waits {
 		t.Errorf("at off a rewrite waits: %+v", v)
+	}
+}
+
+// Hostile: an old head that reads as an option ("--all", from a ref the
+// agent named) is a revision to rev-list, never an option.
+func TestDroppedReadsOldHeadsAsRevisions(t *testing.T) {
+	var got []string
+	git := func(args ...string) (string, error) { got = args; return "0", nil }
+	dropped(git, "3f9a2c1", "--all", "9e8d7c6")
+	end := slices.Index(got, "--end-of-options")
+	if end < 0 || slices.Index(got, "--all") < end || slices.Contains(got, "--not") || got[len(got)-1] != "^3f9a2c1" {
+		t.Fatalf("rev-list %q: want --end-of-options before every head, and ^3f9a2c1 for what sha has", got)
 	}
 }

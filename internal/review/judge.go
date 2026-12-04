@@ -180,13 +180,13 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 // dropped counts the commits of the old heads, the remote's and the last
 // pass, that sha lacks.
 func dropped(git func(...string) (string, error), sha string, old ...string) int {
-	args := []string{"rev-list", "--count", "--ignore-missing"}
+	args := []string{"rev-list", "--count", "--ignore-missing", "--end-of-options"}
 	for _, o := range old {
 		if o != "" && o != sha {
 			args = append(args, o)
 		}
 	}
-	out, err := git(append(args, "--not", sha)...)
+	out, err := git(append(args, "^"+sha)...)
 	if err != nil {
 		return 0
 	}
