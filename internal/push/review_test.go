@@ -273,3 +273,25 @@ func TestReviewFollowsThePane(t *testing.T) {
 		t.Fatalf("buzz events %+v, want one for b", ev)
 	}
 }
+
+// One session with two waiting reviews, on two branches: each head buzzes
+// once, however many docs come after, and they never take turns.
+func TestTwoReviewsOneSessionBuzzOnce(t *testing.T) {
+	r := &fakeRelay{}
+	p, _ := reviewPhone(t, "a")
+	c := &clock{t: t0}
+	s := newSender(t, r, c, p)
+	d := reviewDoc("aaa", "waits")
+	second := d.Reviews[0]
+	second.Branch, second.Head = "other", "bbb"
+	d.Reviews = append(d.Reviews, second)
+	buzzes := 0
+	for range 6 {
+		c.add(31 * time.Second)
+		s.handle(d)
+		buzzes += len(ofKind(r.take(), "device"))
+	}
+	if buzzes != 2 {
+		t.Fatalf("%d buzzes over 6 identical docs, want 2: one per head", buzzes)
+	}
+}

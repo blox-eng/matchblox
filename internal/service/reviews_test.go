@@ -55,6 +55,30 @@ func (g *scriptedGit) set(dir string, change func(*fakeMatch)) {
 }
 
 // fakeGitDir is a git folder whose HEAD names branch.
+// gone: no checkout of the scripted git is at dir.
+func (g *scriptedGit) gone(dir string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, ok := g.matches[dir]
+	return !ok
+}
+
+// The tmux server the tests' panes are on.
+const (
+	testSocket = "/tmp/tmux-test/default"
+	testServer = "100"
+)
+
+// onTestServer puts each session's pane on the tests' tmux server.
+func onTestServer(s *Service) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cur.Panes = nil
+	for _, x := range s.cur.Sessions {
+		s.cur.Panes = append(s.cur.Panes, sample.Pane{ID: x.Pane, Socket: testSocket, Server: testServer})
+	}
+}
+
 func fakeGitDir(tb testing.TB, branch string) string {
 	tb.Helper()
 	dir := tb.TempDir()
@@ -161,19 +185,20 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 	s := New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
 	s.StatePath = filepath.Join(tb.TempDir(), "state.json")
 	g := newScriptedGit()
-	s.ReviewGit = g.run
+	s.ReviewGit, s.reviewGone = g.run, g.gone
 	var sessions []sample.Session
 	for i := range n {
 		dir := fmt.Sprintf("/work/m%d", i)
 		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
 		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
-		if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: fmt.Sprintf("%%%d", i), Dir: dir, Branch: "feature"}); err != nil {
+		if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: fmt.Sprintf("%%%d", i), Socket: testSocket, Server: testServer, Dir: dir, Branch: "feature"}); err != nil {
 			tb.Fatal(err)
 		}
 	}
 	s.mu.Lock()
 	s.cur.Sessions = sessions
 	s.mu.Unlock()
+	onTestServer(s)
 	return s, g
 }
 
@@ -627,7 +652,7 @@ func (w *scanWorld) singleBranch() {
 	w.s.mu.Lock()
 	w.s.cur.Sessions[0].Cwd = clone
 	w.s.mu.Unlock()
-	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Dir: clone, Branch: "feat"}); err != nil {
+	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Socket: testSocket, Server: testServer, Dir: clone, Branch: "feat"}); err != nil {
 		w.t.Fatal(err) // the match works in the clone now
 	}
 }
@@ -841,6 +866,7 @@ func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 		{Name: "api-fix", Pane: "%1", PID: 1, Cwd: "/work/api"},
 	}
 	s.mu.Unlock()
+	onTestServer(s)
 	pushFrom(t, s, "%1", "/work/api")
 	s.scanReviews(t.Context())
 	got := s.State().Reviews
@@ -856,7 +882,7 @@ func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 // pushFrom records that pane pushed branch feature from dir.
 func pushFrom(t *testing.T, s *Service, pane, dir string) {
 	t.Helper()
-	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: pane, Dir: dir, Branch: "feature", At: time.Now()}); err != nil {
+	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: pane, Socket: testSocket, Server: testServer, Dir: dir, Branch: "feature", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -876,6 +902,7 @@ func worktrees(t *testing.T) (*Service, *scriptedGit) {
 		{Name: "ui-fix", Pane: "%2", PID: 2, Cwd: "/work/main"},
 	}
 	s.mu.Unlock()
+	onTestServer(s)
 	return s, g
 }
 
@@ -966,12 +993,100 @@ func TestTheReviewOpensWhereThePushWas(t *testing.T) {
 	w, _ := reviewActWorld(t)
 	wt := filepath.Join(filepath.Dir(w.repo), "wt")
 	w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
-	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Dir: wt, Branch: "wt-work"}); err != nil {
+	if err := review.RecordPush(w.s.reviewsRoot(), review.Push{Pane: "%0", Socket: testSocket, Server: testServer, Dir: wt, Branch: "wt-work"}); err != nil {
 		t.Fatal(err)
 	}
 	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
 	var read proto.ReviewRead
 	if res.Err != "" || json.Unmarshal([]byte(res.Body), &read) != nil || read.Dir != wt {
 		t.Fatalf("the review read %q (%s), want %s", read.Dir, res.Err, wt)
+	}
+}
+
+// tmux restarted: a new server gives its first panes the ids an old one
+// gave. A push from the old server's %1 is no one's now.
+func TestAReviewDoesNotFollowAReusedPane(t *testing.T) {
+	s, _ := worktrees(t)
+	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: "%1", Socket: testSocket, Server: "99", Dir: "/work/a", Branch: "feature"}); err != nil {
+		t.Fatal(err)
+	}
+	s.scanReviews(t.Context())
+	for _, r := range s.State().Reviews {
+		if r.Session != "" || r.Pane != "" {
+			t.Fatalf("review %+v follows a pane of a server that is gone", r)
+		}
+	}
+	if cards := proto.PhoneReviews(s.State().Doc); len(cards) != 0 {
+		t.Fatalf("phone cards %+v, want none", cards)
+	}
+}
+
+// The stoker's agents run on a tmux server of their own, whose pane ids
+// the builder's server has too: a push from the stoker's %3 is the
+// session in %3@stoker, never the builder's %3.
+func TestAStokerPushOwnsItsStokerPane(t *testing.T) {
+	s, _ := worktrees(t)
+	const stokerSocket = "/tmp/tmux-test/stoker"
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{
+		{Name: "driven", Pane: "%3@stoker", PID: 3, Cwd: "/work/a"},
+		{Name: "owner-shell", Pane: "%3", PID: 4, Cwd: "/work/main"},
+	}
+	s.cur.Panes = []sample.Pane{
+		{ID: "%3@stoker", Socket: stokerSocket, Server: "300"},
+		{ID: "%3", Socket: testSocket, Server: testServer},
+	}
+	s.mu.Unlock()
+	if err := review.RecordPush(s.reviewsRoot(), review.Push{Pane: "%3", Socket: stokerSocket, Server: "300", Dir: "/work/a", Branch: "feature"}); err != nil {
+		t.Fatal(err)
+	}
+	s.scanReviews(t.Context())
+	if got := headsBy(s.State().Reviews); got["driven%3@stoker"] != "3f9a2c1" || got["owner-shell%3"] != "" {
+		t.Fatalf("reviews by owner %v, want /work/a's on driven in %%3@stoker", got)
+	}
+}
+
+// A worktree inside the repository that was removed: the git folder above
+// it is no checkout of it. Its record goes, and no card is left.
+func TestADeletedInRepoWorktreeIsForgotten(t *testing.T) {
+	s, _ := worktrees(t)
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.reviewGone = nil // the folder on disk decides
+	pushFrom(t, s, "%1", filepath.Join(repo, ".worktrees", "fix-1"))
+	for range 2 {
+		s.scanReviews(t.Context())
+	}
+	if ps, err := review.Pushes(s.reviewsRoot()); err != nil || len(ps) != 0 {
+		t.Fatalf("pushes %+v, %v: want none", ps, err)
+	}
+	for _, r := range s.State().Reviews {
+		if r.Pane != "" || r.State == "cannot-read" {
+			t.Fatalf("review %+v of a removed worktree", r)
+		}
+	}
+}
+
+// One pane pushed from /work/a, then from /work/b: it owns only b's
+// review, which is what its review opens. a's waits by no session.
+func TestOnePaneTwoCheckoutsOneCard(t *testing.T) {
+	s, _ := worktrees(t)
+	pushFrom(t, s, "%1", "/work/a")
+	pushFrom(t, s, "%1", "/work/b")
+	s.scanReviews(t.Context())
+	var mine []string
+	for _, r := range s.State().Reviews {
+		if r.Pane == "%1" {
+			mine = append(mine, r.Head)
+		}
+	}
+	if !slices.Equal(mine, []string{"4e5f6a7"}) || len(s.State().Reviews) != 3 {
+		t.Fatalf("%%1 owns heads %v of %+v, want b's alone", mine, s.State().Reviews)
+	}
+	x, _ := s.sessionAt("%1")
+	if dir := s.checkoutOf(x); dir != "/work/b" {
+		t.Fatalf("the review of %%1 opens %s, want /work/b", dir)
 	}
 }

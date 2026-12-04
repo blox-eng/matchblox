@@ -46,6 +46,7 @@ type reviewScan struct {
 	cfgErr   error                    // the config does not parse: no match is judged
 	seen     map[string]reviewSeen    // by checkout folder
 	props    map[string]repoProposals // by repository
+	pushErr  string                   // why the pushes did not read, as last logged
 }
 
 // reviewSeen is one match as the last scan found it. The scan runs git
@@ -91,12 +92,13 @@ func (s *Service) scanReviews(ctx context.Context) {
 	s.mu.Lock()
 	sessions := s.cur.Sessions
 	s.mu.Unlock()
-	pushes, _ := review.Pushes(s.reviewsRoot()) // one that cannot be read owns nothing: each review shows, by no session
-	owners := reviewOwners{pushes: pushes, live: map[string]sample.Session{}}
-	for _, x := range sessions {
-		if x.Pane != "" && x.Name != "" {
-			owners.live[x.Pane] = x
-		}
+	owners, err := s.reviewOwners() // pushes that cannot be read own nothing: each review shows, by no session
+	if msg := fmt.Sprint(err); err != nil && msg != sc.pushErr {
+		fmt.Fprintln(s.reviewLogger(), "matchblox:", msg)
+	}
+	sc.pushErr = ""
+	if err != nil {
+		sc.pushErr = fmt.Sprint(err)
 	}
 	type job struct {
 		dir    string
@@ -105,6 +107,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 		next   reviewSeen
 	}
 	var jobs []*job
+	var gone []string
 	byDir := map[string]*job{}
 	add := func(dir string, pushed bool) {
 		if byDir[dir] == nil {
@@ -112,8 +115,14 @@ func (s *Service) scanReviews(ctx context.Context) {
 			jobs = append(jobs, byDir[dir])
 		}
 	}
-	for _, p := range pushes {
-		add(p.Dir, true)
+	for _, p := range owners.pushes {
+		switch {
+		case slices.Contains(gone, p.Dir):
+		case s.checkoutGone(p.Dir): // before git, which may read a checkout above it
+			gone = append(gone, p.Dir)
+		default:
+			add(p.Dir, true)
+		}
 	}
 	for _, x := range sessions {
 		if x.Name != "" && x.Cwd != "" {
@@ -136,7 +145,6 @@ func (s *Service) scanReviews(ctx context.Context) {
 	}
 	seen := make(map[string]reviewSeen, len(jobs))
 	pushedGit := map[string]bool{}
-	var gone []string
 	for _, j := range jobs {
 		seen[j.dir] = j.next
 		switch {
@@ -193,9 +201,56 @@ func (s *Service) scanReviews(ctx context.Context) {
 // reviewOwners tells whose a review is: the live session in the pane
 // that pushed last from its checkout and branch. A session's start folder
 // is no one's: the folder an agent started in need not be where it works.
+// A pane owns a review only through its newest push, so the review it
+// opens is the one it owns, and only while the tmux server it pushed on
+// still runs: a new server gives its panes the ids an old one gave.
 type reviewOwners struct {
 	pushes []review.Push             // oldest first
-	live   map[string]sample.Session // by pane
+	live   map[string]sample.Session // by pane id, as the sample names it
+	panes  map[string]sample.Pane    // by pane id: the tmux server it is on
+}
+
+// reviewOwners are the pushes kept and the live sessions they may name.
+func (s *Service) reviewOwners() (reviewOwners, error) {
+	pushes, err := review.Pushes(s.reviewsRoot())
+	o := reviewOwners{pushes: pushes, live: map[string]sample.Session{}, panes: map[string]sample.Pane{}}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, x := range s.cur.Sessions {
+		if x.Pane != "" && x.Name != "" {
+			o.live[x.Pane] = x
+		}
+	}
+	for _, p := range s.cur.Panes {
+		o.panes[p.ID] = p
+	}
+	return o, err
+}
+
+// pusher is the live session in the pane p was pushed from, on the same
+// tmux server: the stoker's server names its panes "%3@stoker", while
+// $TMUX_PANE there says "%3".
+func (o reviewOwners) pusher(p review.Push) (sample.Session, bool) {
+	if p.Pane == "" || p.Socket == "" {
+		return sample.Session{}, false
+	}
+	for id, x := range o.live {
+		_, bare := sample.SplitPane(id)
+		if pane := o.panes[id]; bare == p.Pane && pane.Socket == p.Socket && pane.Server == p.Server {
+			return x, true
+		}
+	}
+	return sample.Session{}, false
+}
+
+// newest is the last push of x's pane.
+func (o reviewOwners) newest(x sample.Session) (review.Push, bool) {
+	for i := len(o.pushes) - 1; i >= 0; i-- {
+		if y, ok := o.pusher(o.pushes[i]); ok && y.Pane == x.Pane {
+			return o.pushes[i], true
+		}
+	}
+	return review.Push{}, false
 }
 
 // of is the owner of the review of branch in dir: the pane that pushed it
@@ -216,23 +271,33 @@ func (o reviewOwners) of(dir, branch string, pushed bool) (sample.Session, bool)
 	if !ok {
 		p, ok = last(func(p review.Push) bool { return p.Dir == dir })
 	}
-	if !ok || p.Pane == "" {
+	if !ok {
 		return sample.Session{}, false
 	}
-	x, ok := o.live[p.Pane]
-	return x, ok
+	x, ok := o.pusher(p)
+	if newest, _ := o.newest(x); !ok || newest.Dir != dir {
+		return sample.Session{}, false // its pane pushed from another checkout since
+	}
+	return x, true
 }
 
 // checkoutOf is where x works: the checkout its pane pushed from last,
 // else the folder it started in.
 func (s *Service) checkoutOf(x sample.Session) string {
-	pushes, _ := review.Pushes(s.reviewsRoot())
-	for i := len(pushes) - 1; i >= 0; i-- {
-		if p := pushes[i]; x.Pane != "" && p.Pane == x.Pane {
-			return p.Dir
-		}
+	o, _ := s.reviewOwners()
+	if p, ok := o.newest(x); ok {
+		return p.Dir
 	}
 	return x.Cwd
+}
+
+// checkoutGone: no folder is at dir, a checkout a push was recorded from.
+func (s *Service) checkoutGone(dir string) bool {
+	if s.reviewGone != nil {
+		return s.reviewGone(dir)
+	}
+	_, err := os.Stat(dir)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // reviewLogger is where the scan logs: reviewLog, else stderr.

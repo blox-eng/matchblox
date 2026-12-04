@@ -30,6 +30,8 @@ All notable changes to matchblox are in this file. The format follows
   folder's change. Now each push notes its pane and checkout, and each
   session gets only the card of what it pushed. A folder no push came from
   shows its review once, under a `no session` row, and never on the phone.
+  After you upgrade, a review that already waits shows as `no session`
+  until its agent pushes again.
 
 ## [0.74.3] - 2026-12-03
 

@@ -52,7 +52,7 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 	if len(args) >= 2 {
 		remoteName, remoteURL = args[0], args[1]
 	}
-	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), getenv("TMUX_PANE"), remoteName, remoteURL); why != "" {
+	if why := holdPush(ctx, gitscan.Git, in, getenv("MATCHBLOX_REVIEWS"), getenv("MATCHBLOX_CONFIG"), review.PusherOf(getenv), remoteName, remoteURL); why != "" {
 		_, _ = fmt.Fprintln(stderr, why)
 		return 1
 	}
@@ -134,7 +134,7 @@ func withoutOwnHooksParam(env []string) []string {
 // ref and sha, remote ref and sha. What the remote has comes from the
 // remote itself, never from refs the agent can move in this clone. cfgPath
 // is the service's config file, "" for the default.
-func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfgPath, pane, name, url string) string {
+func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfgPath string, pusher review.Push, name, url string) string {
 	if !filepath.IsAbs(reviews) {
 		return "push waits: MATCHBLOX_REVIEWS names no reviews folder"
 	}
@@ -179,7 +179,9 @@ func holdPush(ctx context.Context, run gitscan.Runner, refs []byte, reviews, cfg
 		}
 		p, why := h.ref(ctx, branch, local, remoteRef, remoteSHA)
 		if isBranch { // the pusher owns the review of this checkout and branch, whatever the verdict; a record not kept leaves it no one's
-			_ = review.RecordPush(reviews, review.Push{Pane: pane, Dir: dir, Branch: branch, Head: local, At: time.Now().UTC()})
+			p := pusher
+			p.Dir, p.Branch, p.Head, p.At = dir, branch, local, time.Now().UTC()
+			_ = review.RecordPush(reviews, p)
 		}
 		if why != "" {
 			return why

@@ -155,7 +155,10 @@ A review belongs to the session that pushed it, in the checkout it pushed
 from. Each push the hold judges, whether it waits or goes, notes the
 agent's tmux pane, its checkout (a git worktree counts as its own), the
 branch and the head. The card for that checkout and branch goes to the
-session in the pane that pushed last, and `D` opens that checkout.
+session in the pane that pushed last, and `D` opens that checkout. A
+pane owns only the review of the checkout it pushed from last, and only
+while the tmux server it pushed on still runs: a restarted tmux gives
+new panes the old ids.
 
 Two agents started in one folder that each push from a worktree of their
 own each get only their own card.
@@ -163,7 +166,9 @@ own each get only their own card.
 A folder an agent started in that no push was noted from, a pane that has
 closed, or a push from a plain shell with no pane: matchblox shows that
 review once, under a `no session · <folder>` row in `NEEDS YOU`, and sends
-no phone card for it. A checkout that was deleted is forgotten.
+no phone card for it. A checkout that was deleted is forgotten. After an
+upgrade, a review that already waits is under `no session` until its
+agent pushes again.
 
 ## The review cannot read
 

@@ -620,7 +620,7 @@ func TestHoldRemoteUnreachableWaits(t *testing.T) {
 	}
 	head := strings.Repeat("a", 40)
 	refs := "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
-	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", "", "upstream", "/nowhere/remote.git")
+	why := holdPush(context.Background(), run, []byte(refs), t.TempDir(), "", review.Push{}, "upstream", "/nowhere/remote.git")
 	if want := "push waits: the review cannot see what upstream has: fetch it"; why != want {
 		t.Fatalf("got %q, want %q", why, want)
 	}
@@ -1003,11 +1003,14 @@ func TestHoldReadsTheServiceConfig(t *testing.T) {
 	}
 }
 
-// withPane is env with TMUX_PANE set to pane, or unset when pane is "".
+// withPane is env in pane of a tmux server at /tmp/tmux-test/default,
+// pid 4242, or in no tmux when pane is "".
 func withPane(env []string, pane string) []string {
-	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "TMUX_PANE=") })
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		return strings.HasPrefix(kv, "TMUX_PANE=") || strings.HasPrefix(kv, "TMUX=")
+	})
 	if pane != "" {
-		env = append(env, "TMUX_PANE="+pane)
+		env = append(env, "TMUX_PANE="+pane, "TMUX=/tmp/tmux-test/default,4242,0")
 	}
 	return env
 }
@@ -1028,11 +1031,11 @@ func TestHoldRecordsThePaneAndTheCheckout(t *testing.T) {
 	if err != nil || len(ps) != 1 {
 		t.Fatalf("pushes %+v, %v: want one", ps, err)
 	}
-	if p := ps[0]; p.Pane != "%7" || p.Dir != top || p.Branch != "feat" || p.Head != head || p.At.IsZero() {
+	if p := ps[0]; p.Pane != "%7" || p.Socket != "/tmp/tmux-test/default" || p.Server != "4242" || p.Dir != top || p.Branch != "feat" || p.Head != head || p.At.IsZero() {
 		t.Fatalf("push %+v, want %%7 from %s on feat at %s", p, top, head[:7])
 	}
 	_, _ = w.try(withPane(w.match(), ""), w.repo, "push", "origin", "feat")
-	if ps, _ := review.Pushes(w.reviews); len(ps) != 1 || ps[0].Pane != "" {
+	if ps, _ := review.Pushes(w.reviews); len(ps) != 1 || ps[0].Pane != "" || ps[0].Socket != "" {
 		t.Fatalf("pushes %+v from a plain shell, want one with no pane", ps)
 	}
 }
