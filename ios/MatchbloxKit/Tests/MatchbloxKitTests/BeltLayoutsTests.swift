@@ -288,17 +288,39 @@ final class BeltLayoutsTests: XCTestCase {
         for key in ["◂", "Esc", "Tab", "^C"] { XCTAssertTrue(steer.contains(key), key) }
     }
 
-    /// The home row fills a phone's screen at rest, so Steer's Esc and ^C wait past ⏎: one page
-    /// of the belt brings both on.
-    func testSteersEscAndInterruptAreOnePageFromHome() throws {
-        let keys = try catalog().keys(BeltLayout.board.forSession, agent: nil, mine: [])
-        var belt = BeltMotion(keys: keys, geometry: BeltGeometry(width: 402))
-        func shown() -> [String] { belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id } }
-        XCTAssertTrue(shown().contains("◂"), "\(shown())")
-        XCTAssertFalse(shown().contains("Esc") || shown().contains("^C"), "\(shown())")
-        _ = belt.page(forward: true)
-        for _ in 0..<2000 where !belt.atRest { _ = belt.step(dt: 1.0 / 60) }
-        XCTAssertTrue(belt.atRest)
-        XCTAssertTrue(shown().contains("Esc") && shown().contains("^C"), "\(shown())")
+    /// A session's Steer rests `◂ ↑ ↓ ⏎ Esc ^C` on the screen, so interrupting an agent is one
+    /// tap, and one page brings Tab on (the owner, 2026-12-04). Every key stays at least 44 pt
+    /// wide and tall, from the smallest supported phone up.
+    func testASessionsSteerRestsEscAndInterruptBesideTheHomeRow() throws {
+        let c = try catalog()
+        let layout = BeltLayout.board.forSession
+        let keys = c.keys(layout, agent: nil, mine: [], inSession: true)
+        XCTAssertEqual(keys.map(\.id), c.keys(.steer, agent: nil, mine: []).map(\.id))
+        for width: CGFloat in [375, 402] {
+            let geometry = BeltGeometry(width: width, layout: layout, inSession: true)
+            var belt = BeltMotion(keys: keys, geometry: geometry)
+            func shown() -> [String] { belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id } }
+            XCTAssertEqual(shown(), homeRow + ["Esc", "^C"], "at \(width) pt")
+            for key in keys { XCTAssertGreaterThanOrEqual(geometry.width(of: key), 44, "\(key.id) at \(width) pt") }
+            XCTAssertGreaterThanOrEqual(BeltGeometry.keyHeight, 44)
+            _ = belt.page(forward: true)
+            for _ in 0..<2000 where !belt.atRest { _ = belt.step(dt: 1.0 / 60) }
+            XCTAssertTrue(belt.atRest)
+            XCTAssertEqual(shown().first, "Tab", "at \(width) pt: \(shown())")
+        }
+    }
+
+    /// The console's Steer keeps the home row filling the screen: its Esc and ^C wait past ⏎.
+    func testTheConsolesSteerRestsOnTheHomeRow() throws {
+        let keys = try catalog().keys(.steer, agent: nil, mine: [])
+        let belt = BeltMotion(keys: keys, geometry: BeltGeometry(width: 402, layout: .steer, inSession: false))
+        XCTAssertEqual(belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id }, homeRow)
+    }
+
+    /// Only a session's Steer changes: its Commands and Mine keep the home row's cells.
+    func testASessionsOtherLayoutsKeepTheHomeRow() throws {
+        let c = try catalog()
+        XCTAssertEqual(c.keys(.commands, agent: "claude", mine: [], inSession: true), c.keys(.commands, agent: "claude", mine: []))
+        XCTAssertEqual(BeltGeometry(width: 402, layout: .commands, inSession: true).cell, BeltGeometry(width: 402).cell)
     }
 }

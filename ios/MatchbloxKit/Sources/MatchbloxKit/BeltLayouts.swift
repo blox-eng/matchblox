@@ -33,6 +33,9 @@ public struct KeyCatalog: Sendable {
     static let scroll = [BeltKey(id: KeyBar.wheel, cells: 1)]
     static let homeRow = row("◂", "↑", "↓", "⏎")
     static let steer = homeRow + row("Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟")
+    /// A session's Steer: the same keys one cell each, so `◂ ↑ ↓ ⏎ Esc ^C` rest on the screen.
+    static let sessionSteer = steer.map { BeltKey(id: $0.id, cells: 1) }
+    static let sessionSteerHome = 6
     static let edit = row("Tab", "⇧Tab", "←", "→", "⌫")
     static let digits = row("1", "2", "3", "4", "5", "6", "7", "8", "9")
     static let ctrl = row(KeyBar.ctrl, "^A", "^B", "^D", "^L", "^R")
@@ -62,9 +65,11 @@ public struct KeyCatalog: Sendable {
     /// Commands follows `agent`, the agent of the session the console shows. With no agent,
     /// or one with no commands, it is the home row only. Mine keeps the keys of the catalog.
     /// Board holds the keys the console's board says.
-    public func keys(_ layout: BeltLayout, agent: String?, mine: [BeltKey], board: BoardBelt = .plain) -> [BeltKey] {
+    /// A session's Steer has its own keys (`sessionSteer`).
+    public func keys(_ layout: BeltLayout, agent: String?, mine: [BeltKey], board: BoardBelt = .plain,
+                     inSession: Bool = false) -> [BeltKey] {
         switch layout {
-        case .steer: Self.steer
+        case .steer: inSession ? Self.sessionSteer : Self.steer
         case .tmux: Self.tmux
         case .commands: Self.homeRow + commands.filter { $0.agent == agent }.map(Self.key)
         case .mine: mine.compactMap { known[$0.id] }
@@ -167,5 +172,12 @@ public struct Mine: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(keys.map { Stored(id: $0.id, cells: $0.cells) }, forKey: .keys)
+    }
+}
+
+public extension BeltGeometry {
+    /// A session's Steer rests its six one-cell keys on the screen; every other belt the home row.
+    init(width: CGFloat, layout: BeltLayout, inSession: Bool) {
+        self.init(width: width, cells: inSession && layout == .steer ? KeyCatalog.sessionSteerHome : Self.homeCells)
     }
 }

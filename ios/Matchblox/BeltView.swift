@@ -447,10 +447,11 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         touch = nil
         presses = [:]
         builtWidth = width
-        let keys = Self.catalog.keys(layout, agent: agent, mine: Mine.load(from: .standard).keys, board: board)
+        let keys = Self.catalog.keys(layout, agent: agent, mine: Mine.load(from: .standard).keys, board: board,
+                                     inSession: inSession)
         builtKeys = keys
         guard !keys.isEmpty else { return }
-        let geometry = BeltGeometry(width: width)
+        let geometry = BeltGeometry(width: width, layout: layout, inSession: inSession)
         let motion = BeltMotion(keys: keys, geometry: geometry)
         let scale = max(traitCollection.displayScale, 2)
 
@@ -1071,14 +1072,18 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     }
 
     /// On a session the belt offers Steer, Commands and Mine only: a console's layout (Board,
-    /// tmux) shows as Steer, and the person's pick for the console stays saved.
+    /// tmux) shows as Steer, and the person's pick for the console stays saved. A session's
+    /// Steer has its own keys, so a belt already on Steer rebuilds.
     var inSession = false {
         didSet {
             trayModel.offered = inSession ? BeltLayout.inSession : BeltLayout.picked
+            guard inSession != oldValue else { return }
+            let before = layout
             if inSession {
                 turn(to: layout.forSession)
                 trayModel.freshBox(inUse: layout)
             }
+            if layout == before { rebuild() }
         }
     }
 
