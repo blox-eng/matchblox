@@ -162,7 +162,9 @@ set. A pane owns only the review of the checkout it pushed from last, and
 never a push from before its tmux server started.
 
 Two agents started in one folder that each push from a worktree of their
-own each get only their own card. Two agents that share one checkout each
+own each get only their own card, and a head pushed without review,
+which every worktree of the repository sees, shows once: in the
+checkout it was pushed from. Two agents that share one checkout each
 get the card of the head they pushed. A card of a branch its checkout is
 no longer on does not open another branch's diff: it says
 `the review is of <branch>, and <folder> is on <other> · check out <branch> there to review it`.

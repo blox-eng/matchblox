@@ -162,7 +162,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 		}
 		c := byGit[key]
 		if c == nil {
-			c = &checkout{dir: j.dir, sums: j.next.sums, quiet: j.next.quiet}
+			c = &checkout{dir: j.dir, commonDir: j.next.commonDir, sums: j.next.sums, quiet: j.next.quiet}
 			byGit[key] = c
 			cos = append(cos, c)
 		}
@@ -175,12 +175,27 @@ func (s *Service) scanReviews(ctx context.Context) {
 	if err := review.ForgetPushes(s.reviewsRoot(), gone); err != nil {
 		fmt.Fprintln(s.reviewLogger(), "matchblox: review: cannot forget the pushes of deleted checkouts:", err)
 	}
+	// The worktrees of one repository share its refs, so each reads the same
+	// remote head: its card shows once, in the checkout that pushed it.
+	type cardKey struct{ commonDir, branch, head string }
+	holder := map[cardKey]*checkout{}
+	for _, c := range cos {
+		for _, r := range c.sums {
+			k := cardKey{c.commonDir, r.Branch, r.Head}
+			if h, ok := holder[k]; c.commonDir != "" && (!ok || owners.pushedFrom(c.dir, r) > owners.pushedFrom(h.dir, r)) {
+				holder[k] = c
+			}
+		}
+	}
 	var sums []review.Summary
 	var quiet []string
 	var order []proposalFrom
 	for _, c := range cos {
 		slices.SortStableFunc(c.started, func(a, b sample.Session) int { return cmp.Compare(a.Pane, b.Pane) })
 		for _, r := range c.sums {
+			if h, ok := holder[cardKey{c.commonDir, r.Branch, r.Head}]; ok && h != c {
+				continue
+			}
 			x, ok := owners.of(c, r.Branch, r.Head)
 			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", c.dir
 			if !ok {
@@ -279,10 +294,27 @@ func (o reviewOwners) newest(x sample.Session) (review.Push, bool) {
 // from, else the first start folder in it, and the live sessions that
 // started in it.
 type checkout struct {
-	dir     string
-	sums    []review.Summary
-	quiet   []string
-	started []sample.Session // by pane
+	dir       string
+	commonDir string // the repository's git folder, which its worktrees share
+	sums      []review.Summary
+	quiet     []string
+	started   []sample.Session // by pane
+}
+
+// pushedFrom is how near a push from dir comes to r: 2 for its head, 1
+// for its branch, 0 for none.
+func (o reviewOwners) pushedFrom(dir string, r review.Summary) int {
+	n := 0
+	for _, p := range o.pushes {
+		switch {
+		case p.Dir != dir:
+		case p.Head == r.Head:
+			return 2
+		case p.Branch == r.Branch:
+			n = 1
+		}
+	}
+	return n
 }
 
 // of is the owner of the review of branch and head in c ("": any): the

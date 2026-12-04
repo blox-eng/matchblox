@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +29,7 @@ import (
 type fakeMatch struct {
 	head, branch, remote, mergeBase string // remote "": origin has no such branch
 	gitDir                          string // a real folder: the scan stats its files
+	commonDir                       string // "": gitDir. Worktrees of one repository share it
 }
 
 // scriptedGit answers the scan's git calls for checkouts by folder and counts
@@ -131,7 +133,7 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 	case "rev-parse":
 		switch last {
 		case "--git-common-dir":
-			return []byte(m.gitDir + "\n" + m.gitDir + "\n"), nil
+			return []byte(m.gitDir + "\n" + cmp.Or(m.commonDir, m.gitDir) + "\n"), nil
 		case "HEAD^{commit}", m.head + "^{commit}":
 			return []byte(m.head + "\n"), nil
 		case "refs/remotes/origin/" + m.branch + "^{commit}":
@@ -1253,5 +1255,37 @@ func TestACardOfAnotherBranchSaysToCheckItOut(t *testing.T) {
 	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
 	if want := "the review is of fix-1, and " + filepath.Base(w.repo) + " is on feat · check out fix-1 there to review it"; res.Err != want {
 		t.Fatalf("the read: %+v, want %q", res, want)
+	}
+}
+
+// Two worktrees of one repository both see the head one of them pushed
+// without review: its card shows once, on the session that pushed it,
+// never as a copy on the other worktree's session.
+func TestAPushedBranchShowsOnceAcrossWorktrees(t *testing.T) {
+	s, g := worktrees(t)
+	common := t.TempDir()
+	for _, dir := range []string{"/work/a", "/work/b"} {
+		g.matches[dir].commonDir = common
+	}
+	for _, p := range []struct{ pane, dir, head string }{{"%1", "/work/a", "3f9a2c1"}, {"%2", "/work/b", "4e5f6a7"}} {
+		push := withDir(pushBy(p.pane), p.dir, "feature")
+		push.Head = p.head
+		if err := review.RecordPush(s.reviewsRoot(), push); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.scanReviews(t.Context())
+	for _, dir := range []string{"/work/a", "/work/b"} { // a pushes with --no-verify: origin/feature is a ref of both
+		g.set(dir, func(m *fakeMatch) { m.remote = "3f9a2c1" })
+	}
+	s.scanReviews(t.Context())
+	var copies []string
+	for _, r := range s.State().Reviews {
+		if r.Head == "3f9a2c1" {
+			copies = append(copies, r.Pane+" "+r.Dir+" "+r.State)
+		}
+	}
+	if !slices.Equal(copies, []string{"%1 /work/a pushed-unreviewed"}) {
+		t.Fatalf("3f9a2c1 pushed without review shows as %q in %+v, want once, on %%1 in /work/a", copies, s.State().Reviews)
 	}
 }
