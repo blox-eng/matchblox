@@ -70,19 +70,20 @@ func TestNothingToReadDoesNotWait(t *testing.T) {
 			t.Fatalf("at %s a head with nothing to read waits: %+v", stop, j.Verdict)
 		}
 	}
-	in.Ref, in.Branch, in.Stop = "refs/heads/main", "main", "careful" // the default branch, too
-	if j, err := Judge(t.Context(), run, dir, in); err != nil || j.Verdict.Waits {
-		t.Fatalf("a push of nothing to the default branch: %+v, %v", j.Verdict, err)
+	in.Ref, in.Branch, in.Stop = "refs/heads/main", "main", "careful" // the default branch meets its level
+	want := Verdict{Waits: true, Why: []Reason{{"default-branch", ""}}}
+	if j, err := Judge(t.Context(), run, dir, in); err != nil || !reflect.DeepEqual(j.Verdict, want) {
+		t.Fatalf("a push of nothing to the default branch: %+v, %v, want %+v", j.Verdict, err, want)
 	}
 }
 
 func TestGateNothingToReadWaitsOnlyForHistory(t *testing.T) {
 	for _, stop := range []string{"sensitive", "careful", "every"} {
-		if v := Decide(stop, Review{}, Facts{ToDefault: true, NoHistory: true}, nil); v.Waits {
+		if v := Decide(stop, Review{}, Facts{NoHistory: true}, nil); v.Waits {
 			t.Errorf("at %s nothing to read waits: %+v", stop, v)
 		}
 		want := Verdict{Waits: true, Why: []Reason{{"history", ""}}, Drops: 4}
-		if v := Decide(stop, Review{}, Facts{Rewrites: true, Drops: 4, ToDefault: true, NoHistory: true}, nil); !reflect.DeepEqual(v, want) {
+		if v := Decide(stop, Review{}, Facts{Rewrites: true, Drops: 4, NoHistory: true}, nil); !reflect.DeepEqual(v, want) {
 			t.Errorf("at %s a rewrite of nothing: %+v, want %+v", stop, v, want)
 		}
 	}

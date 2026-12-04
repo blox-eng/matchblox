@@ -42,11 +42,12 @@ type Reason struct {
 // Decide is the gate's verdict at stop ("off", "sensitive", "careful" or
 // "every") for a change r. surfaces are path globs by label.
 //
-// A change with no file and no commit has nothing to read: it waits only
-// for a history rewrite, which takes commits off the remote.
+// A change with no file and no commit has nothing to read: off the
+// default branch it waits only for a history rewrite, which takes commits
+// off the remote.
 func Decide(stop string, r Review, f Facts, surfaces map[string][]string) Verdict {
 	level := map[string]int{"sensitive": 1, "careful": 2, "every": 3}[stop]
-	if len(r.Files) == 0 && len(r.Commits) == 0 {
+	if len(r.Files) == 0 && len(r.Commits) == 0 && !f.ToDefault {
 		if level >= 1 && f.Rewrites {
 			return Verdict{Waits: true, Why: []Reason{{"history", ""}}, Drops: f.Drops}
 		}
