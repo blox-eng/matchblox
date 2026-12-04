@@ -301,3 +301,18 @@ func TestTheOwnerDismissesAHeldCard(t *testing.T) {
 		t.Fatalf("got %q, want the push to wait still", why)
 	}
 }
+
+// One branch pushed at one head to two remotes is one ready line.
+func TestABranchOnTwoRemotesIsOneLine(t *testing.T) {
+	w := mainWorld(t)
+	fork := filepath.Join(filepath.Dir(w.remote), "fork.git")
+	w.git(w.repo, "clone", "-q", "--bare", w.remote, fork)
+	w.git(w.repo, "remote", "add", "fork", fork)
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.git(w.repo, "push", "-q", "--no-verify", "fork", "feat")
+	got := w.scan()
+	if n := len(slices.DeleteFunc(slices.Clone(got), func(r review.Summary) bool { return r.Branch != "feat" || r.Head != head })); n != 1 {
+		t.Fatalf("Reviews = %+v, want one line of feat at %s", got, head[:7])
+	}
+}

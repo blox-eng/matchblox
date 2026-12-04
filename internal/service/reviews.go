@@ -744,15 +744,20 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	// A review starts once per checkout and per repository a remote is: a
 	// remote the agent adds or points elsewhere starts nothing quiet again.
 	checkoutStarted := records.Started(m.commonDir)
-	for _, name := range sortedKeys(views) {
+	names := sortedKeys(views)
+	if i := slices.Index(names, "origin"); i > 0 { // origin's line first: a branch on two remotes is one line
+		names = append([]string{"origin"}, slices.Delete(names, i, i+1)...)
+	}
+	readied := map[string]bool{} // by branch and head
+	for _, name := range names {
 		v := views[name]
 		started := checkoutStarted || records.Started(repoOf(v.URL, m.repo))
 		for _, b := range sortedKeys(v.Heads) {
 			w := reviewRef{branch: b, ref: "refs/heads/" + b, sha: v.Heads[b]}
 			isDefault := b == v.DefaultBranch
 			switch {
-			case !isDefault && local[b] == "" && !mine[w.sha] && !pushedHere(b):
-				continue // no branch of the match's work
+			case !isDefault && (local[b] == "" && !mine[w.sha] && !pushedHere(b) || readied[b+" "+w.sha]):
+				continue // no branch of the match's work, or one read on another remote
 			case isDefault && (w.sha == defaults[v.URL].SHA || records.Passed(v.URL, w.ref, w.sha)):
 				continue // what the remote had before the agent ran, or what the hold let go
 			}
@@ -768,6 +773,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			}
 			in := review.JudgeInput{SHA: w.sha, Branch: b, Ref: w.ref, RemoteSHA: w.sha, Remote: v, Held: s.remotes.held(v.URL)}
 			if !isDefault {
+				readied[b+" "+w.sha] = true
 				if err := ready(in); err != nil {
 					return nil, nil, err
 				}
