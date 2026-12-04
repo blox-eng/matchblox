@@ -17,8 +17,13 @@ console stays one tap away.
 - A session whose push waits for your review is a card too, with its
   commits, files and why. A push that changes no file but rewrites
   history also counts the commits it drops: the review's `drops` field,
-  which an older Pocket ignores. A review of a checkout no live session
-  is in sends no card: it waits on the desk until a session starts there.
+  which an older Pocket ignores. A branch the agent pushed and you did not
+  approve yet comes as a review card with `state` `ready`: it blocks
+  nothing and does not buzz. A Pocket that knows no `ready` should show
+  it apart from a push that waits, or leave it out. A session that runs
+  outside tmux has its card by its name. A review of a checkout no live
+  session is in sends no card: it waits on the desk until a session
+  starts there.
 - One Face ID prompt opens every paired computer. If you cancel it, the
   screen says `Face ID did not unlock, so your agents stay hidden.` Tap
   `Try again` to ask once more for all of them.

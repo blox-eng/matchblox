@@ -1,11 +1,13 @@
 # Review before the push
 
-An agent's push that touches CI, sign-in, secrets or another sensitive
-path waits for your read before it leaves your machine; the
-[gate](#the-gate) can stop more. You read it file by file, as on a pull
-request. You leave a comment on a line,
-and the comments go to that agent. Or you say the change is ok, and the
-agent pushes.
+You review an agent's work where a team does: at the pull request. A
+branch the agent pushes gets one card, `ready for review`, and waits for
+nothing. Only a change that lands on the default branch can wait for
+your read before it leaves your machine: a push to it, or a rewrite of
+it, that touches CI, sign-in, secrets or another sensitive path; the
+[gate](#the-gate) can stop more. You read the change file by file. You
+leave a comment on a line, and the comments go to that agent. Or you say
+the change is ok.
 
 ## The review
 
@@ -48,14 +50,33 @@ comments you sent show under `sent at 3f9a2c1`.
 ### Ok to push
 
 `y` with no comment approves this head. The agent's pane gets one line:
-`review ok · push 3f9a2c1`. The agent then pushes that head. A new
-commit asks for a review again.
+`review ok · push 3f9a2c1`, or `review ok · 3f9a2c1` when the branch is
+pushed already. A push that waited for the ok then goes.
 
 `y` with comments asks `discard 2 comments and push? type yes` first.
 
+## Ready for review
+
+A work branch is any branch but the remote's default one. A push to it
+never waits, at any gate. Once the agent pushed it, its session's row
+says:
+
+```
+ux-pass  ready for review · 3 commits · 4 files +212 −38
+```
+
+The card reads the whole branch against the point where it left the
+default branch, as its pull request does. It blocks nothing: the session
+stays in its group, the card counts in no `need you` number and buzzes no
+phone. `D` opens it, and `y` approves its head. The card then leaves,
+and stays away while later pushes change only the files you approved. A
+push that changes another file brings it back.
+
 ## When a push waits
 
-matchblox holds the `git push` of an agent that runs in a match. When
+matchblox holds the `git push` of an agent that runs in a match, when it
+goes to the remote's default branch: a push of `main`, of another branch
+onto `main`, or a force push that rewrites it. A tag never waits. When
 the gate says the change needs your read, the push fails with:
 
 ```
@@ -81,10 +102,26 @@ When matchblox cannot set up the hold for a match, the match's row says
 why, such as `push not held · hooks not written: …`, and its pushes go
 out unread.
 
+The service judges the push. The agent's hook only asks it, over the
+service's socket, and prints the answer. The service reads who pushed
+from the kernel, never from what the agent says, and keeps what it lets
+go in a signed record of its own (see
+[what the gate is for](#what-the-gate-is-for)).
+
+### When matchblox is not running
+
+With no service to ask, a push to a work branch goes, and its card shows
+once the service runs again. A push to the default branch waits:
+
+```
+push waits: matchblox is not running · start it, then push again
+```
+
 ## The gate
 
 Set the gate in `config.toml`, under `[review]`. The default is
-`sensitive`.
+`sensitive`. The gate acts on what lands on the default branch only:
+work branches never wait, at any stop.
 
 ```toml
 [review]
@@ -97,7 +134,7 @@ gate = "careful"              # this repository's own gate
 A repository is `owner/name`, from its `origin` remote. Each stop holds
 what the stop before it holds, and more:
 
-| A push waits when it… | `why` | `off` | `sensitive` | `careful` | `every` |
+| A push to the default branch waits when it… | `why` | `off` | `sensitive` | `careful` | `every` |
 |---|---|---|---|---|---|
 | changes a path in `[review.surfaces]` | the surface's label | | ● | ● | ● |
 | deletes a test file | `tests` | | ● | ● | ● |
@@ -107,8 +144,9 @@ what the stop before it holds, and more:
 | goes to the default branch | `default-branch` | | | ● | ● |
 | does anything | `every` | | | | ● |
 
-A push with no new commit and no changed file has nothing to read. It
-waits only when it rewrites pushed history, and then its card says what it
+A push to the default branch with no new commit and no changed file
+still meets its stop: at `careful` and `every` it waits for
+`default-branch`. When it rewrites pushed history, its card says what it
 drops: `review waits · rewrites history · drops 2 commits`.
 
 A test file is `*_test.*`, `*.test.*`, `*.spec.*`, or a file under
@@ -138,54 +176,58 @@ defaults.
 ## Pushed without review
 
 A push can go around the hold: `git push --no-verify`, or a push from
-outside matchblox. The scan looks at each match's remote branch every few
-seconds. When it finds a head that the gate would hold and that nobody
-approved, `NEEDS YOU` shows:
+outside matchblox. The scan looks at each match's remote every few
+seconds. When the default branch has a head that the gate would hold and
+that nobody approved, `NEEDS YOU` shows:
 
 ```
 ux-pass  pushed without review · D review it now · head 3f9a2c1
 ```
 
 The change is already out. `D` opens it: read it, and send comments for
-a fix, or `y` to approve the head. The card then leaves.
+a fix, or `y` to approve the head. The card then leaves. A work branch
+pushed that way shows its `ready for review` card, as any other.
 
 ## Which session gets the card
 
-A review belongs to the session that pushed it, in the checkout it pushed
-from. Each push the hold judges, whether it waits or goes, notes the
-hook's own process line (its process, its parent, and so on up), its
-checkout (a git worktree counts as its own), the branch and the head.
-matchblox gives the card for that checkout and branch to the session
-whose tmux pane runs that process line, and `D` opens that checkout. It
-never takes the pane from the agent's environment, which the agent can
-set. A pane owns only the review of the checkout it pushed from last, and
-never a push from before its tmux server started.
+The service records each push it judges: the checkout, the branch, the
+head, and the session that pushed. It finds that session itself, from
+the process the kernel says is at the other end of its socket: it walks
+that process's parents to a tmux pane, or to an agent that runs outside
+tmux, by its name. It never takes a pane from the agent's environment,
+which the agent can set. A sandbox that numbers its processes apart
+changes nothing: the kernel gives the service the pid as the machine
+sees it. The record keeps when that process started, so a pid that
+another process takes later, after a tmux restart or a reboot, owns
+nothing.
 
-Two agents started in one folder that each push from a worktree of their
-own each get only their own card, and a head pushed without review,
-which every worktree of the repository sees, shows once: in the
-checkout it was pushed from. Two agents that share one checkout each
-get the card of the head they pushed. A card of a branch its checkout is
-no longer on does not open another branch's diff: it says
-`the review is of <branch>, and <folder> is on <other> · check out <branch> there to review it`.
+A card goes, in this order, to:
 
-When no noted push names a live session (the pane closed, the push came
-from a plain shell, a sandbox kept the hook from writing its note, or the
-agent pushed with `--no-verify`), the card goes to a live session that
-started in that checkout or a folder below it: the one whose pane pushed
-there last, else the first. It shows on that session's row and on the
-phone, and `D` opens it.
+1. the session that pushed its head from that checkout;
+2. the session that pushed its branch from that checkout, the latest
+   first;
+3. a live session that started in that checkout or a folder below it, or
+   whose newest push is from it: the one that pushed there last first.
 
-A hook that cannot write its note says so in one line,
-`matchblox: this push is not noted (…)`, and names the folder to let the
-agent write. The push is decided as any other.
+A git worktree is a checkout of its own. Two agents started in one
+folder that each push from a worktree of their own each get only their
+own card. A head that every worktree of the repository sees shows once:
+in a checkout a live session owns, first in the one that pushed it. A
+session with cards in several checkouts opens the one it pushed last
+first. `D` reads the card at its own head and branch, which need not be
+checked out: an agent on a work branch that pushed it to `main` gets the
+card of that held head. With no card, `D` reads the folder the session
+started in.
 
 Only when no live session is in that checkout does matchblox show the
-review under a `no session · <folder>` row in `NEEDS YOU`, with the line
-`start a session in <folder> to review it`. That row sends no phone card
-and counts in no `need you` number: nothing can act on it until a session
-starts there. The note of a checkout that was deleted is forgotten, and
-so is a note 14 days old whose pane has closed.
+review under a `no session · <folder>` row in `NEEDS YOU`, with the full
+path and the line `start a session in <folder> to review it`. That row
+names no key, sends no phone card and counts in no `need you` number:
+nothing can act on it until a session starts there. It shows only what
+an agent pushed: your own commits in a checkout where no agent works are
+no card. The record of a checkout that was deleted is forgotten, and so
+is a record 14 days old whose session has closed. The service keeps 500
+records at most.
 
 ## The review cannot read
 
@@ -236,14 +278,23 @@ With `off`, matchblox sends your comments nowhere.
 ## What the gate is for
 
 The gate guards against honest mistakes. It stops a careless push, and it
-makes every skip visible. It is not a lock against an agent that sets out
-to get around it. An agent runs as you, with a shell and your
-credentials, and can always push past a check on your own machine. Each
-review aims to make the next agent's work on the repository better.
+makes every skip visible. Only the service writes the passes it lets go
+and the records of who pushed: in a folder of its own state, outside the
+reviews folder, each with a check that only its key makes. The key is
+made at the first start, readable by you alone. A record any other hand
+wrote is not read, and the service's log says so once:
+`matchblox: review: records in <folder> that fail their check are not
+read: 2`.
+
+It is not a lock against an agent that sets out to get around it. An
+agent that runs as you, outside a sandbox, with a shell and your
+credentials, can read that key, or push past a check on your own machine.
+A sandbox that keeps the agent out of matchblox's state folder keeps it
+from writing a record that counts. Each review aims to make the next
+agent's work on the repository better.
 
 ## Limits
 
-- A tag pushed with `--no-verify` is not seen by the scan. The scan reads
-  branches only. The hold still asks about a tag pushed the normal way.
+- A tag never waits, and the scan reads branches only.
 - `D` and `y` reach this machine's matches only. A match on another host
   is reviewed from a console on that host.

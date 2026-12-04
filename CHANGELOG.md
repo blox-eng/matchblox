@@ -6,6 +6,21 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Work branches never wait for review.** An agent's push to any branch
+  could wait for your read, and the push hook judged it and kept its own
+  records, which an agent could forge. Now you review at the pull
+  request: a pushed branch shows one `ready for review` card that blocks
+  nothing, and only a push to the default branch, or a rewrite of it,
+  waits at its stop. The service judges each push, finds the session
+  that pushed from the kernel's word, and keeps the records itself,
+  signed, outside every folder a match is given; the card goes to that
+  session, also outside tmux. With matchblox not running, only a push to
+  the default branch waits. Upgrading: the passes older versions kept
+  move into the new records once, at the first start, so a head they let
+  go shows no card; a push to a work branch that waited before now goes.
+
 ### Fixed
 
 - **A pane's snapshot names its mouse modes.** A full-screen agent such
@@ -23,17 +38,7 @@ All notable changes to matchblox are in this file. The format follows
   waits.
 - **A history rewrite says what it drops.** A push that changed no file
   could show a review card with 0 commits and 0 files and no reason you
-  could see. Now such a card says `rewrites history · drops 2 commits`,
-  and a push with nothing to read and no rewrite does not wait.
-- **Reviews go to the session that pushed.** Two agents started in one
-  folder and each pushing from its own worktree both showed the start
-  folder's change, and an agent could claim another's card. Now each push
-  notes the process that ran it and its checkout, and each session gets
-  only the card of what it pushed, once across worktrees. `D`, `y` and
-  comments work on the desk when the push came from another folder. A
-  push with no note goes to a session started in its checkout, and the
-  hook says why it could not note it. Only a checkout with no live
-  session shows a `no session` row, which says how to clear it.
+  could see. Now such a card says `rewrites history · drops 2 commits`.
 
 ## [0.74.3] - 2026-12-03
 
