@@ -103,3 +103,57 @@ func TestDroppedReadsOldHeadsAsRevisions(t *testing.T) {
 		t.Fatalf("rev-list %q: want --end-of-options before every head, and ^3f9a2c1 for what sha has", got)
 	}
 }
+
+// A work branch reads as its pull request: every commit since main. An ok
+// of its head covers it, and still covers a later push that changes only
+// files the ok saw; a push that adds a file is read again. A pass covers
+// as an ok does.
+func TestReadyCoversTheBranchAgainstItsBase(t *testing.T) {
+	dir := repo(t)
+	origin := gitIn(t, dir, "remote", "get-url", "origin")
+	main := gitIn(t, dir, "rev-parse", "main")
+	commit := func(name, text string) string {
+		write(t, dir, name, text)
+		gitIn(t, dir, "add", ".")
+		gitIn(t, dir, "commit", "-q", "-m", name)
+		return gitIn(t, dir, "rev-parse", "HEAD")
+	}
+	commit("b.go", "package a\n\nvar B = 1\n")
+	first := commit("c.go", "package a\n\nvar C = 1\n")
+	store, err := Open(t.TempDir(), "acme/app", "feat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(sha string) JudgeInput {
+		return JudgeInput{SHA: sha, Branch: "feat", Ref: "refs/heads/feat", Repo: "acme/app", Store: store,
+			Remote: RemoteView{Name: "origin", URL: origin, DefaultBranch: "main", Heads: map[string]string{"main": main}}}
+	}
+	j, err := Ready(t.Context(), run, dir, in(first))
+	if err != nil || j.Done || len(j.Review.Commits) != 2 || len(j.Review.Files) != 2 {
+		t.Fatalf("the branch reads %+v, %v: want 2 commits and 2 files, not done", j, err)
+	}
+	if err := store.Approve(first, "desk", Target{URL: origin, Ref: "refs/heads/feat"}); err != nil {
+		t.Fatal(err)
+	}
+	same := commit("c.go", "package a\n\nvar C = 2\n")
+	for _, sha := range []string{first, same} {
+		if j, err := Ready(t.Context(), run, dir, in(sha)); err != nil || !j.Done {
+			t.Fatalf("%s after the ok: %+v, %v, want done", sha[:7], j, err)
+		}
+	}
+	added := commit("d.go", "package a\n")
+	if j, err := Ready(t.Context(), run, dir, in(added)); err != nil || j.Done || len(j.Review.Files) != 3 {
+		t.Fatalf("a new file after the ok: %+v, %v, want 3 files to read", j, err)
+	}
+	passed := in(added)
+	passed.Passes = []string{added}
+	if j, err := Ready(t.Context(), run, dir, passed); err != nil || !j.Done {
+		t.Fatalf("a passed head: %+v, %v, want done", j, err)
+	}
+	if err := store.Approve(added, "desk", Target{URL: origin, Ref: "refs/heads/other"}); err != nil {
+		t.Fatal(err)
+	}
+	if j, err := Ready(t.Context(), run, dir, in(added)); err != nil || j.Done {
+		t.Fatalf("an ok of another branch covers feat: %+v, %v", j, err)
+	}
+}

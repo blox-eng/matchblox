@@ -16,7 +16,8 @@ import (
 // Summary is what the service tells consoles of one match's change: its
 // size and why its push waits, never the diff's text. State is "waits",
 // "pushed-unreviewed" when origin has a head that the gate would hold and
-// that no one approved or let through, or "cannot-read" with Note saying why.
+// that no one approved or let through, "cannot-read" with Note saying why,
+// or "ready": a work branch pushed and not approved, which blocks nothing.
 type Summary struct {
 	Session string   `json:"session"`
 	Pane    string   `json:"pane,omitempty"`   // the session's pane: two sessions may share a name
@@ -72,9 +73,10 @@ func (s Summary) Of(pane, name string) bool {
 
 // CardOf is the card of the session in pane, named name, that needs the
 // owner first: a head pushed without review, then one that waits, then
-// one the scan cannot read. The desk opens it and the service acts on it.
+// one the scan cannot read, then a branch ready for review. The desk
+// opens it and the service acts on it.
 func CardOf(sums []Summary, pane, name string) (Summary, bool) {
-	for _, state := range []string{"pushed-unreviewed", "waits", "cannot-read"} {
+	for _, state := range []string{"pushed-unreviewed", "waits", "cannot-read", "ready"} {
 		if i := slices.IndexFunc(sums, func(r Summary) bool { return r.Of(pane, name) && r.State == state }); i >= 0 {
 			return sums[i], true
 		}

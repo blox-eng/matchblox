@@ -76,3 +76,14 @@ func TestPhoneReviewSaysWhatARewriteDrops(t *testing.T) {
 		t.Fatalf("the wire reads %s", b)
 	}
 }
+
+// A work branch ready for review reaches the phone as its own state, so a
+// phone tells it from a push that waits.
+func TestPhoneGetsAReadyCard(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", PID: 9}}
+	doc.Reviews = []review.Summary{{Session: "ux-pass", Pane: "%3", Branch: "feat", Head: "3f9a2c1", Commits: 2, Files: 3, State: "ready"}}
+	if got := PhoneReviews(doc); len(got) != 1 || got[0].State != "ready" || got[0].Commits != 2 {
+		t.Fatalf("cards %+v, want one ready", got)
+	}
+}

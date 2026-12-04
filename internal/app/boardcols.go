@@ -85,8 +85,8 @@ func (m Model) unheldOf(s sample.Session) string {
 	return m.homeUnheld[s.Name]
 }
 
-// reviewOf is the review of s that needs the owner, as its host's scan
-// sent it (review.CardOf).
+// reviewOf is the review of s that needs the owner first, else its branch
+// ready for review, as its host's scan sent it (review.CardOf).
 func (m Model) reviewOf(s sample.Session) (review.Summary, bool) {
 	if s.Name == "" {
 		return review.Summary{}, false

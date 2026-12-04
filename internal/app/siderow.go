@@ -53,9 +53,10 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 		says = word
 	}
 	var why, tight, full string
+	ready := false // a branch ready for review shows on any row
 	if r, ok := m.reviewOf(s); ok && !m.asksNow(s) && !m.goWaitsOn(s) {
 		says, why = m.reviewLines(r)
-		full, tight = says, m.reviewTight(r)
+		full, tight, ready = says, m.reviewTight(r), r.State == "ready"
 	}
 	pending, isPending := m.pendingOf(s)
 	switch {
@@ -67,7 +68,7 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	case pending.kind == actPark:
 		says = "letting go"
 	}
-	if h != sideNeed && h != sideDone && !chosen && !isPending {
+	if h != sideNeed && h != sideDone && !chosen && !isPending && !ready {
 		says = ""
 	}
 	if why := m.unheldOf(s); why != "" && (says == "" || chosen && h != sideNeed) {
@@ -135,6 +136,9 @@ func (m Model) reviewLines(r review.Summary) (says, why string) {
 		says = "pushed without review · " + m.keys.desk.Diff.Help().Key + " review it now · head " + reviewVisible(shortHead(r.Head))
 	case "cannot-read":
 		return "the review cannot read · " + reviewVisible(r.Note), ""
+	case "ready":
+		return "ready for review · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
+			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed), ""
 	default:
 		if r.Commits == 0 && r.Files == 0 && r.Note != "" { // a rewrite that says what it drops
 			says = "review waits · " + reviewVisible(r.Note)

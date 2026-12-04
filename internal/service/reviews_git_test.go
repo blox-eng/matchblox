@@ -119,10 +119,11 @@ func hasWhy(s review.Summary, label string) bool {
 // Hostile: the hold let A go; the agent amends it and force-pushes with
 // --no-verify. The remote head is not A's descendant: a rewrite.
 func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
-	w := newScanWorld(t, "main")
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "main")
 	a := w.commit("docs/a.md")
-	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	if err := w.pass("refs/heads/feat", a); err != nil {
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	if err := w.pass("refs/heads/main", a); err != nil {
 		t.Fatal(err)
 	}
 	if got := w.scan(); len(got) != 0 {
@@ -130,7 +131,7 @@ func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
 	}
 	w.git(w.repo, "commit", "-q", "--amend", "-m", "amended")
 	amended := w.git(w.repo, "rev-parse", "HEAD")
-	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", "feat")
+	w.git(w.repo, "push", "-q", "--force", "--no-verify", "origin", "main")
 	got := w.scan()
 	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != amended || !hasWhy(got[0], "history") {
 		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why history", got, amended[:7])
@@ -140,9 +141,10 @@ func TestScanForcePushWithoutHoldIsARewrite(t *testing.T) {
 // Hostile: an unreviewed push of a ci change, then a docs commit on top.
 // The newer local head does not hide what the remote already has.
 func TestScanUnreviewedPushUnderANewerCommit(t *testing.T) {
-	w := newScanWorld(t, "main")
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "main")
 	a := w.commit(".github/workflows/x.yml")
-	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
 	w.commit("docs/b.md")
 	got := w.scan()
 	want := review.Reason{Label: "ci", Path: ".github/workflows/x.yml"}
@@ -152,14 +154,14 @@ func TestScanUnreviewedPushUnderANewerCommit(t *testing.T) {
 }
 
 // Hostile: the default branch is master and the clone never recorded
-// origin/HEAD. The scan still finds what to measure from.
+// origin/HEAD. The scan still finds what to measure a branch from.
 func TestScanFindsMasterWithoutOriginHead(t *testing.T) {
 	w := newScanWorld(t, "master")
 	a := w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
 	got := w.scan()
-	if len(got) != 1 || got[0].State != "pushed-unreviewed" || got[0].Head != a || !hasWhy(got[0], "ci") {
-		t.Fatalf("Reviews = %+v, want one pushed-unreviewed at %s, why ci", got, a[:7])
+	if len(got) != 1 || got[0].State != "ready" || got[0].Head != a || got[0].Commits != 1 {
+		t.Fatalf("Reviews = %+v, want feat ready at %s, 1 commit over master", got, a[:7])
 	}
 }
 
@@ -195,6 +197,7 @@ func TestScanUnreadableHistoryWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(history, 0o600) })
+	w.git(w.repo, "checkout", "-q", "main")
 	w.commit("notes.txt")
 	got := w.scan()
 	if len(got) != 1 || got[0].State != "waits" || !hasWhy(got[0], "the review cannot read its history") {
@@ -210,9 +213,9 @@ func TestScanCountsCommitsAsTheHold(t *testing.T) {
 	w.commit("one.txt")
 	w.commit("two.txt")
 	w.git(w.repo, "push", "-q", "origin", "other")
-	w.git(w.repo, "checkout", "-q", "-B", "feat", "other")
+	w.git(w.repo, "checkout", "-q", "-B", "main", "other")
 	w.commit(".github/workflows/x.yml")
-	got := w.scan()
+	got := slices.DeleteFunc(w.scan(), func(r review.Summary) bool { return r.Branch == "other" }) // other is ready for review on its own
 	if len(got) != 1 || got[0].State != "waits" || got[0].Commits != 1 {
 		t.Fatalf("Reviews = %+v, want one that waits with 1 commit", got)
 	}
@@ -243,13 +246,14 @@ func TestScanSlowMatchLeavesTheOthers(t *testing.T) {
 	}
 }
 
-// Hostile: origin's head cannot be judged (it shares no history with the
-// default branch). It is listed as cannot-read, and the local head that
-// waits is still listed on its own.
+// Hostile: origin's head of a branch cannot be read (it shares no history
+// with the default branch). It is listed as cannot-read, and the local
+// head of main that waits is still listed on its own.
 func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 	w := newScanWorld(t, "main")
 	orphan := w.git(w.repo, "commit-tree", w.git(w.repo, "rev-parse", "HEAD^{tree}"), "-m", "orphan")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", orphan+":refs/heads/feat")
+	w.git(w.repo, "checkout", "-q", "main")
 	head := w.commit(".github/workflows/x.yml")
 	got := w.scan()
 	var states []string
@@ -264,17 +268,23 @@ func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 // Hostile: the hold kept a pass for P, which the remote refused. The
 // remote's Q, which leaves P out, is no rewrite.
 func TestScanRefusedPassIsNoRewrite(t *testing.T) {
-	w := newScanWorld(t, "main")
+	w := mainWorld(t)
+	w.git(w.repo, "checkout", "-q", "main")
 	p := w.commit("docs/p.md")
-	if err := w.pass("refs/heads/feat", p); err != nil {
+	if err := w.pass("refs/heads/main", p); err != nil {
 		t.Fatal(err)
 	}
-	w.git(w.repo, "reset", "-q", "--hard", "main")
+	w.git(w.repo, "reset", "-q", "--hard", "origin/main")
 	w.commit("docs/q.md")
-	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
 	if got := w.scan(); len(got) != 0 {
 		t.Fatalf("Reviews = %+v, want none", got)
 	}
+}
+
+// readyAt: got lists branch ready for review at head.
+func readyAt(got []review.Summary, branch, head string) bool {
+	return slices.ContainsFunc(got, func(s review.Summary) bool { return s.State == "ready" && s.Branch == branch && s.Head == head })
 }
 
 // pushedUnreviewed is the summary that lists head, pushed to branch
@@ -285,8 +295,8 @@ func pushedUnreviewed(got []review.Summary, branch, head string) bool {
 	})
 }
 
-// Hostile: every way an agent can push a ci change past the hold, other
-// than to origin's branch of the same name, still shows.
+// Every way an agent pushes a branch, other than to origin's branch of the
+// same name, still shows its card, ready for review.
 func TestScanSeesEveryRefAMatchPushed(t *testing.T) {
 	for _, c := range []struct {
 		name, branch string
@@ -326,8 +336,8 @@ func TestScanSeesEveryRefAMatchPushed(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			w := newScanWorld(t, "main")
 			head := c.push(w)
-			if got := w.scan(); !pushedUnreviewed(got, c.branch, head) {
-				t.Fatalf("Reviews = %+v, want pushed-unreviewed %s at %s, why ci", got, c.branch, head[:7])
+			if got := w.scan(); !readyAt(got, c.branch, head) {
+				t.Fatalf("Reviews = %+v, want ready %s at %s, why ci", got, c.branch, head[:7])
 			}
 		})
 	}
@@ -415,7 +425,7 @@ func TestScanReadsAgainWhenTheDefaultMoves(t *testing.T) {
 	w.git(w.repo, "remote", "set-head", "origin", "main")
 	head := w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	if got := w.scan(); !pushedUnreviewed(got, "feat", head) {
+	if got := w.scan(); !readyAt(got, "feat", head) {
 		t.Fatalf("Reviews = %+v, want feat listed", got)
 	}
 	other := filepath.Join(filepath.Dir(w.repo), "other")
@@ -455,20 +465,20 @@ func TestScanStartsQuietOnOldBranches(t *testing.T) {
 	}
 	next := w.commit(".github/workflows/y.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
-	if got := w.scan(); !pushedUnreviewed(got, "feat", next) {
+	if got := w.scan(); !readyAt(got, "feat", next) {
 		t.Fatalf("Reviews = %+v, want pushed-unreviewed feat at %s", got, next[:7])
 	}
 }
 
-// Hostile: once the review watches a repository, a new branch pushed past
-// the hold is no baseline, though its store is empty.
+// Once the review watches a repository, a new branch pushed past the hold
+// is no baseline, though its store is empty: it is ready for review.
 func TestScanNewBranchAfterStartIsJudged(t *testing.T) {
 	w := newScanWorld(t, "main")
 	w.scan()
 	w.git(w.repo, "checkout", "-q", "-b", "fresh")
 	head := w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "fresh")
-	if got := w.scan(); !pushedUnreviewed(got, "fresh", head) {
+	if got := w.scan(); !readyAt(got, "fresh", head) {
 		t.Fatalf("Reviews = %+v, want pushed-unreviewed fresh at %s", got, head[:7])
 	}
 }
@@ -683,11 +693,55 @@ func TestABadRecordIsLoggedOnce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(records.Dir(), "passes.json"), []byte(`[{"url":"u","ref":"refs/heads/main","head":"aaa"}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	w.git(w.repo, "checkout", "-q", "main")
 	w.commit("notes.txt")
 	w.scan()
 	w.commit("more.txt")
 	w.scan()
 	if n := strings.Count(log.String(), "records in "+records.Dir()+" that fail their check are not read: 1"); n != 1 {
 		t.Fatalf("logged %d times:\n%s", n, log.String())
+	}
+}
+
+// A work branch the agent pushed shows one card, ready for review: the
+// whole branch against main, with no reason to wait. A commit not pushed
+// yet shows nothing: a work branch never waits.
+func TestAPushedWorkBranchShowsReady(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.commit(".github/workflows/x.yml")
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	got := w.scan()
+	if len(got) != 1 || got[0].State != "ready" || got[0].Head != head || got[0].Commits != 2 || got[0].Files != 2 || len(got[0].Why) != 0 || got[0].Pane != "%0" {
+		t.Fatalf("Reviews = %+v, want one ready card of feat at %s on %%0", got, head[:7])
+	}
+	w.commit("docs/b.md")
+	if got := w.scan(); len(got) != 1 || got[0].Head != head || got[0].State != "ready" {
+		t.Fatalf("Reviews = %+v after a local commit, want the pushed head's ready card alone", got)
+	}
+}
+
+// The owner's ok of the branch's head clears its card, and keeps it clear
+// while later pushes change only files the ok saw. A push that adds a
+// file brings the card back.
+func TestAnOkCoversTheBranchUntilANewFile(t *testing.T) {
+	w := newScanWorld(t, "main")
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "origin", "feat")
+	if err := w.store("feat").Approve(head, "desk", review.Target{URL: w.remote, Ref: "refs/heads/feat"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v after the ok, want none", got)
+	}
+	w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "origin", "feat")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v after a push of the same file, want none", got)
+	}
+	next := w.commit("docs/new.md")
+	w.git(w.repo, "push", "-q", "origin", "feat")
+	if got := w.scan(); len(got) != 1 || got[0].State != "ready" || got[0].Head != next {
+		t.Fatalf("Reviews = %+v after a new file, want feat ready at %s", got, next[:7])
 	}
 }

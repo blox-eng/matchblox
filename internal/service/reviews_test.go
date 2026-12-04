@@ -30,6 +30,16 @@ type fakeMatch struct {
 	head, branch, remote, mergeBase string // remote "": origin has no such branch
 	gitDir                          string // a real folder: the scan stats its files
 	commonDir                       string // "": gitDir. Worktrees of one repository share it
+	work                            bool   // branch is a work branch: origin's default is main
+}
+
+// def is the branch origin's HEAD names: the match's own, where its push
+// waits, unless the match works on a branch of its own.
+func (m *fakeMatch) def() string {
+	if m.work {
+		return "main"
+	}
+	return m.branch
 }
 
 // scriptedGit answers the scan's git calls for checkouts by folder and counts
@@ -172,7 +182,7 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 		return nil, errors.New("unknown revision")
 	case "symbolic-ref":
 		if last == "refs/remotes/origin/HEAD" {
-			return []byte("origin/main\n"), nil
+			return []byte("origin/" + m.def() + "\n"), nil
 		}
 		return []byte(m.branch + "\n"), nil
 	case "remote":
@@ -183,6 +193,11 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 	case "reflog", "ls-remote":
 		return nil, nil
 	case "merge-base":
+		if slices.Contains(args, "--is-ancestor") { // the base is an ancestor of all, and each commit of itself
+			if a := args[len(args)-2]; a != m.mergeBase && a != last {
+				return nil, errors.New("not an ancestor")
+			}
+		}
 		return []byte(m.mergeBase + "\n"), nil
 	case "rev-list":
 		if slices.Contains(args, "--branches") { // the commits the match made
@@ -192,8 +207,12 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 	case "cat-file":
 		return nil, nil
 	case "for-each-ref":
-		refs := m.head + " refs/heads/" + m.branch + " \n0b1c2d3 refs/remotes/origin/HEAD refs/remotes/origin/main\n0b1c2d3 refs/remotes/origin/main \n"
-		if m.remote != "" {
+		def := "0b1c2d3"
+		if m.remote != "" && !m.work {
+			def = m.remote
+		}
+		refs := m.head + " refs/heads/" + m.branch + " \n0b1c2d3 refs/remotes/origin/HEAD refs/remotes/origin/" + m.def() + "\n" + def + " refs/remotes/origin/" + m.def() + " \n"
+		if m.remote != "" && m.work {
 			refs += m.remote + " refs/remotes/origin/" + m.branch + " \n"
 		}
 		return []byte(refs), nil
@@ -245,6 +264,11 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 	s.cur.Sessions = sessions
 	s.mu.Unlock()
 	onTestServer(s)
+	// as a match's launch does, before the agent runs: origin's default
+	// branch is the matches' own, at 0b1c2d3
+	if err := review.RecordDefaults(s.reviewsRoot(), "acme/app", map[string]review.RemoteDefault{"git@example.com:acme/app.git": {Branch: "feature", SHA: "0b1c2d3"}}); err != nil {
+		tb.Fatal(err)
+	}
 	return s, g
 }
 
@@ -1174,9 +1198,11 @@ func TestTheDeskActsInTheFolderOfTheCard(t *testing.T) {
 		{"a worktree", func(w *scanWorld, _ string) (string, string, string) {
 			wt := filepath.Join(filepath.Dir(w.repo), "wt")
 			w.git(w.repo, "worktree", "add", "-q", "-b", "wt-work", wt)
+			w.git(wt, "push", "-q", "--no-verify", "origin", "wt-work") // a branch ready for review
 			return w.repo, wt, "wt-work"
 		}},
 		{"a subfolder", func(w *scanWorld, _ string) (string, string, string) {
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat") // a branch ready for review
 			return filepath.Join(w.repo, ".github"), w.repo, "feat"
 		}},
 	} {
@@ -1441,5 +1467,19 @@ func TestADuplicateCardGoesToTheOwnedWorktree(t *testing.T) {
 	}
 	if !slices.Equal(copies, []string{"%2 /work/b"}) {
 		t.Fatalf("3f9a2c1 shows as %q in %+v, want once, on %%2 in /work/b", copies, s.State().Reviews)
+	}
+}
+
+// y on a branch the agent already pushed tells it the review is ok, and
+// not to push: the remote has that head.
+func TestAnOkOfAPushedHeadSaysNoPush(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	if res := w.reviewAct(proto.ReviewOKPrefix, w.okAt(head)); res.Err != "" || res.Note != "" {
+		t.Fatalf("%+v", res)
+	}
+	if loads := fake.Loads(); len(loads) != 1 || loads[0].Text != "review ok · "+head[:7] {
+		t.Fatalf("pastes %+v, want one review ok · %s", loads, head[:7])
 	}
 }

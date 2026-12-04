@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -31,7 +32,7 @@ func (h sideState) head() string {
 // that waits, went out unreviewed or cannot be read needs the owner before
 // all of it: HELD is a park, and a finished match is idle.
 func (m Model) sideStateOf(s sample.Session) sideState {
-	if _, ok := m.reviewOf(s); ok {
+	if r, ok := m.reviewOf(s); ok && review.NeedsOwner(r.State) {
 		return sideNeed
 	}
 	h, held := m.holdOf(s)

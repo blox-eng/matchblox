@@ -261,3 +261,87 @@ func remoteHolds(git func(...string) (string, error), v RemoteView, held []strin
 }
 
 func short(sha string) string { return sha[:min(7, len(sha))] }
+
+// Ready reads a work branch as its pull request does: in.SHA against its
+// merge base with the remote's default branch, every commit since. Done:
+// nothing to read, or a head of in.Ref that the owner approved, that was
+// passed or that a fetch brought (in.Seen), which in.SHA descends from,
+// covers it, and the commits since change no file that head did not.
+func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (Judgment, error) {
+	git := func(args ...string) (string, error) {
+		out, err := run(ctx, dir, args...)
+		return strings.TrimSpace(string(out)), err
+	}
+	sha, err := git("rev-parse", "--verify", "--quiet", "--end-of-options", in.SHA+"^{commit}")
+	if err != nil {
+		return Judgment{}, errors.New("it sends no commit")
+	}
+	defaultSHA := in.Remote.DefaultSHA()
+	if defaultSHA == "" {
+		return Judgment{}, fmt.Errorf("%s has no default branch to measure it from", in.Remote.Name)
+	}
+	if _, err := git("cat-file", "-e", "--end-of-options", defaultSHA+"^{commit}"); err != nil {
+		return Judgment{}, ErrUnseen
+	}
+	base, err := git("merge-base", "--end-of-options", sha, defaultSHA)
+	if err != nil {
+		return Judgment{}, fmt.Errorf("it shares no history with %s's %s", in.Remote.Name, in.Remote.DefaultBranch)
+	}
+	r, err := LoadAt(ctx, run, dir, base, sha)
+	if err != nil {
+		return Judgment{}, err
+	}
+	if r.Commits, err = newCommits(git, sha, base, RemoteView{}, in.Ref); err != nil {
+		return Judgment{}, err
+	}
+	r.Repo, r.Branch = in.Repo, in.Branch
+	if len(r.Files) == 0 && len(r.Commits) == 0 {
+		return Judgment{Done: true}, nil
+	}
+	k, err := in.Store.locked()
+	if err != nil {
+		return Judgment{}, err
+	}
+	marks := append(slices.Clone(in.Passes), in.Seen...)
+	for head, a := range k.Approvals {
+		if a.For.URL == in.Remote.URL && a.For.Ref == in.Ref {
+			marks = append(marks, head)
+		}
+	}
+	for _, m := range marks {
+		if m == sha {
+			return Judgment{Done: true}, nil
+		}
+		if _, err := git("merge-base", "--is-ancestor", "--end-of-options", m, sha); err != nil {
+			continue
+		}
+		seen, err := LoadAt(ctx, run, dir, base, m)
+		if err != nil {
+			continue
+		}
+		since, err := LoadAt(ctx, run, dir, m, sha)
+		if err != nil {
+			continue
+		}
+		if covers(seen.Files, since.Files) {
+			return Judgment{Done: true}, nil
+		}
+	}
+	return Judgment{Review: r}, nil
+}
+
+// covers: every path of since is a path of seen.
+func covers(seen, since []File) bool {
+	var paths []string
+	for _, f := range seen {
+		paths = append(paths, pathsOf(f)...)
+	}
+	for _, f := range since {
+		for _, p := range pathsOf(f) {
+			if !slices.Contains(paths, p) {
+				return false
+			}
+		}
+	}
+	return true
+}

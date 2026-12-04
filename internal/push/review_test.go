@@ -129,10 +129,11 @@ func TestLiveActivityCountsReviews(t *testing.T) {
 			t.Errorf("%s: top %+v", st, got.Top)
 		}
 	}
-	n := openNumbers(t, t.TempDir())
-	d := reviewDoc("aaa", "ok")
-	if got := Build(d, fp, n, t0); got.Need != 0 {
-		t.Errorf("a review in another state counts: %+v", got.Needs)
+	for _, st := range []string{"ok", "ready"} { // a branch ready for review blocks nothing
+		n := openNumbers(t, t.TempDir())
+		if got := Build(reviewDoc("aaa", st), fp, n, t0); got.Need != 0 {
+			t.Errorf("a review that is %s counts: %+v", st, got.Needs)
+		}
 	}
 }
 

@@ -685,6 +685,32 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		sums = append(sums, review.SummaryOf("", "", j.Review, j.Verdict, state))
 		return true, nil
 	}
+	// ready lists a work branch's head when no ok or pass covers it: the
+	// branch against its base, as its pull request reads, waiting for
+	// nothing. At gate off nothing is read.
+	ready := func(in review.JudgeInput) error {
+		if cfg.StopFor(m.repo) == "off" {
+			return nil
+		}
+		in.Repo = m.repo
+		store, err := review.Open(s.reviewsRoot(), m.repo, in.Branch)
+		if err == nil {
+			in.Store, in.Passes = store, records.Passes(in.Remote.URL, in.Ref)
+		}
+		var j review.Judgment
+		if err == nil {
+			j, err = review.Ready(ctx, run, dir, in)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			sums = append(sums, review.Summary{Repo: m.repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
+		case !j.Done:
+			sums = append(sums, review.SummaryOf("", "", j.Review, review.Verdict{}, "ready"))
+		}
+		return nil
+	}
 	ownRemote := "origin"
 	if _, ok := views[ownRemote]; !ok {
 		ownRemote = sortedKeys(views)[0]
@@ -692,6 +718,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	started := review.Started(s.reviewsRoot(), m.repo)
 	var seen []string // remote heads of the branch checked out that are listed
 	for _, w := range watch {
+		if slices.Contains(trusted, w.sha) {
+			continue // what the remote had before the agent ran: nothing of the match's
+		}
 		if !started {
 			kept, err := s.startQuiet(m.repo, views[w.remote].URL, w, records)
 			if err != nil {
@@ -708,6 +737,12 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		if fetched != "" {
 			in.Seen = []string{fetched}
 		}
+		if def := views[w.remote].DefaultBranch; def != "" && w.branch != def {
+			if err := ready(in); err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
 		listed, err := judge(in, "pushed-unreviewed")
 		if err != nil {
 			return nil, nil, err
@@ -716,7 +751,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			seen = append(seen, w.sha)
 		}
 	}
-	if onBranch && head != "" {
+	if def := views[ownRemote].DefaultBranch; onBranch && head != "" && (def == "" || branch == def) { // a work branch never waits
 		v := views[ownRemote]
 		remoteSHA := tracking[ownRemote].Heads[branch]
 		behind := false // only behind its remote: nothing of the match's to judge
@@ -1425,7 +1460,11 @@ func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.
 	s.typingActs.add()
 	defer s.typingActs.done()
 	short := head[:min(7, len(head))]
-	res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: "review ok · push " + short})
+	text := "review ok · push " + short
+	if to.Over == head { // the remote has it: a branch ready for review
+		text = "review ok · " + short
+	}
+	res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text})
 	if res.Err != "" {
 		return proto.Result{Note: "ok to push " + short + " is kept · " + x.Name + " was not told: " + res.Err}
 	}

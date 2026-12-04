@@ -198,3 +198,21 @@ func TestUnownedReviewIsANoSessionRow(t *testing.T) {
 		}
 	}
 }
+
+// A work branch ready for review blocks nothing: its session stays where
+// it works, counts in no NEEDS YOU, and its row says it is ready.
+func TestAReadyCardIsNotNeedsYou(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.State, sum.Why = "ready", nil
+	m, s := reviewModel(t, sum, nil)
+	if h := m.sideStateOf(s); h == sideNeed {
+		t.Fatal("a branch ready for review is in NEEDS YOU")
+	}
+	if n := m.needCount(); n != 0 {
+		t.Errorf("needCount = %d, want 0", n)
+	}
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "ready for review · 3 commits · 4 files +212 −38") {
+		t.Fatalf("the row reads %q", got)
+	}
+}
