@@ -71,6 +71,7 @@ var ErrSocketGone = errors.New("service: the socket file is gone")
 type Service struct {
 	// Actions runs confirmed steps. New sets Check and Idle.
 	Actions actions.Runner
+	retry   retryState // the retries of blocked calls (#609)
 	// StatePath gets the state file for `status` without a socket. Empty: none.
 	StatePath string
 	// HistoryLog gets one row every history.Every. Empty: none.

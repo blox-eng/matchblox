@@ -191,6 +191,8 @@ Run on 2026-12-05 with Claude Code 2.1.337 (it updated itself from 2.1.336), in 
 ## Changes during build
 
 - 2026-12-05: the retry mode is manual, not accept edits (the owner, after the spike). Cut Task 4 and the per-call ask of Tasks 8 and 9; Tasks 6, 7, 12 and 13 target manual mode. From auto, manual is 1 press; back is 3 presses (manual → accept edits → plan → auto). The restore passes through accept edits for well under a second (estimated); the spec accepts it, because the retried call has ended by then.
+- 2026-12-05: `PermissionDenied` returns `bool` in Task 6; Task 8 wraps it in `proto.RetryReply`, so the wire type lands with the wire. Task 6 also holds `closeRetry` and `restoreAuto` (its give-up and its second-block paths need them) and `TestStuckRestoreWaitsForYou`; Task 7 keeps the close events, the wiring into `Hook` and the recheck.
+- 2026-12-05: Task 6's stuck-restore test found that Task 5's auto-off item showed only for a hooked session. Fixed in its own commit, with `TestAutoOffShowsForASessionWithNoHooks`.
 - 2026-12-05: Task 1 committed the test data under Claude Code 2.1.337, which updated itself from 2.1.336.
 
 ## Calls

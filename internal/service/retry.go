@@ -1,0 +1,191 @@
+package service
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/hooks"
+	"github.com/blox-eng/matchblox/internal/said"
+	"github.com/blox-eng/matchblox/internal/sample"
+)
+
+// A step that auto mode blocks gets one retry in manual mode, where the
+// builder answers it as a normal prompt; then the pane goes back to auto
+// mode (#609). Keys go only to a pane of the builder's own tmux server,
+// never while a person types in it, and never through bypass permissions.
+
+// autoOffLine is what the Needs-you item of a pane stuck out of auto mode
+// says.
+const autoOffLine = "Auto mode did not come back after a retry. Press Shift+Tab in this pane until the footer reads auto mode on."
+
+var (
+	// retryDeadline bounds one switch: its presses and its reads. The hook
+	// waits retryTimeout, a little longer, so a reply and its give-up both
+	// reach it.
+	retryDeadline = 2500 * time.Millisecond
+	// modePoll is how often a switch reads the footer after a press.
+	modePoll = 50 * time.Millisecond
+)
+
+// maxModePresses is the most Shift+Tab presses one switch sends. Claude
+// Code's cycle has 4 modes; a fifth one can join it.
+const maxModePresses = 6
+
+// openRetry is the one retry a pane has open.
+type openRetry struct {
+	session, hash string
+	at            time.Time
+}
+
+// retryState is what the retries of the builder's panes hold. Its own
+// lock: a switch takes up to retryDeadline and must not hold s.mu.
+type retryState struct {
+	mu      sync.Mutex
+	open    map[string]openRetry       // pane -> its open retry
+	retried map[string]map[string]bool // session -> the hashes retried in its turn
+}
+
+// PermissionDenied takes a call that auto mode blocked: it switches the
+// pane to manual mode and says if the agent may retry the call. A block
+// while the pane has a retry open closes that retry and gets none.
+func (s *Service) PermissionDenied(ctx context.Context, ev hooks.Event) bool {
+	if !s.builderPane(ev) {
+		return false
+	}
+	if _, open := s.openRetry(ev.Pane); open {
+		s.closeRetry(ctx, ev.Pane)
+		return false
+	}
+	if s.wasRetried(ev.SessionID, ev.InputHash) || !s.keysWelcome(ev.Pane) || s.paneMode(ev.Pane) != said.ModeAuto {
+		return false
+	}
+	if !s.switchMode(ctx, ev.Pane, said.ModeManual) {
+		s.restoreAuto(ctx, ev.SessionID, ev.Pane)
+		return false
+	}
+	r := &s.retry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.open == nil {
+		r.open, r.retried = map[string]openRetry{}, map[string]map[string]bool{}
+	}
+	r.open[ev.Pane] = openRetry{session: ev.SessionID, hash: ev.InputHash, at: s.now()}
+	if r.retried[ev.SessionID] == nil {
+		r.retried[ev.SessionID] = map[string]bool{}
+	}
+	r.retried[ev.SessionID][ev.InputHash] = true
+	return true
+}
+
+// retryEvent takes every hook event: a Stop starts a new turn, in which a
+// call blocked before may be retried again.
+func (s *Service) retryEvent(ev hooks.Event) {
+	if ev.Name != "Stop" {
+		return
+	}
+	r := &s.retry
+	r.mu.Lock()
+	delete(r.retried, ev.SessionID)
+	r.mu.Unlock()
+}
+
+// closeRetry closes the pane's open retry and brings the pane back to
+// auto mode.
+func (s *Service) closeRetry(ctx context.Context, pane string) {
+	r := &s.retry
+	r.mu.Lock()
+	open, ok := r.open[pane]
+	delete(r.open, pane)
+	r.mu.Unlock()
+	if ok {
+		s.restoreAuto(ctx, open.session, pane)
+	}
+}
+
+// restoreAuto brings the pane back to auto mode, or puts the session's
+// auto-off item in the queue.
+func (s *Service) restoreAuto(ctx context.Context, session, pane string) {
+	if s.switchMode(ctx, pane, said.ModeAuto) {
+		return
+	}
+	s.mu.Lock()
+	s.queue.SetAutoOff(session, pane, autoOffLine, s.now())
+	s.mergeQueue()
+	s.mu.Unlock()
+	s.broadcast()
+}
+
+func (s *Service) openRetry(pane string) (openRetry, bool) {
+	r := &s.retry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.open[pane]
+	return o, ok
+}
+
+func (s *Service) wasRetried(session, hash string) bool {
+	r := &s.retry
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.retried[session][hash]
+}
+
+// builderPane tells if the event's pane is a tmux pane of the builder's
+// own server: pane ids repeat across servers, and keys go by id.
+func (s *Service) builderPane(ev hooks.Event) bool {
+	if ev.Pane == "" || ev.Socket != sample.SocketPath("default") {
+		return false
+	}
+	server, _ := sample.SplitPane(ev.Pane)
+	return server == ""
+}
+
+// keysWelcome tells if keys may reach the pane now: it is not in copy mode
+// and no person typed in it lately (peerWait's checks, not its busy one:
+// a pane at a block is always busy).
+func (s *Service) keysWelcome(pane string) bool {
+	if mode, err := s.mux().InMode(pane); err != nil || mode {
+		return false
+	}
+	at := s.mux().TypedAt(pane)
+	return at.IsZero() || s.now().Sub(at) >= personTypes
+}
+
+func (s *Service) paneMode(pane string) string {
+	screen, ok := s.mux().Screens([]string{pane})[pane]
+	if !ok {
+		return ""
+	}
+	return said.Mode(screen)
+}
+
+// switchMode presses Shift+Tab in the pane until its footer reads want,
+// within maxModePresses and retryDeadline. A footer that reads bypass
+// permissions on the way stops a switch to any mode but auto.
+func (s *Service) switchMode(ctx context.Context, pane, want string) bool {
+	deadline := time.Now().Add(retryDeadline)
+	mode := s.paneMode(pane)
+	for range maxModePresses {
+		if mode == want {
+			return true
+		}
+		if mode == said.ModeBypass && want != said.ModeAuto {
+			return false
+		}
+		res := s.Actions.Do(context.WithoutCancel(ctx), advice.Action{Label: "auto mode retry", Steps: [][]string{s.mux().Keys(pane, "BTab")}}, "")
+		if res.Err != "" || len(res.Ran) == 0 {
+			return false
+		}
+		was := mode
+		for mode == was && time.Now().Before(deadline) {
+			time.Sleep(modePoll)
+			mode = s.paneMode(pane)
+		}
+		if mode == was {
+			return false
+		}
+	}
+	return mode == want
+}
