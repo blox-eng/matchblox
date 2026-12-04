@@ -203,6 +203,34 @@ func TestARemoteClaimingAnotherKeyIsNotTrusted(t *testing.T) {
 	})
 }
 
+// TestAnOlderRemoteCarriesTheKeysSSHKnows: an older matchblox names no
+// host keys in its hello. The link carries the keys ssh accepted for the
+// host, so a phone paired with that machine too sees it once, through
+// the desk; and an alias of this machine is still refused.
+func TestAnOlderRemoteCarriesTheKeysSSHKnows(t *testing.T) {
+	laptop, desk := fp("laptop ed25519"), fp("desk ed25519")
+	older := proto.Hello{Version: proto.Version, Binary: "matchblox", Host: "laptop", OS: "linux", Arch: "amd64", Phone: true, Panes: true}
+	d := &dialer{dial: func(string, int) (transport.Conn, error) { return fakeHostSaying(older), nil }}
+	known := func(context.Context, string) []string { return []string{fp("laptop rsa"), laptop, laptop} }
+	l := &HostLinks{Self: "desk", Keys: []string{desk}, Known: known, Dial: d.Dial, Hosts: func() []string { return []string{"laptop"} }}
+	startLinks(t, l)
+	eventually(t, "laptop live with a state", func() bool {
+		h, ok := linkOf(l, "laptop")
+		return ok && h.Status == linkLive && h.State != nil
+	})
+	if lt := phoneList(proto.PhoneHost{Name: "desk"}, state.Doc{}, l.State().Hosts).Hosts[1]; !slices.Equal(lt.HostKeys, []string{fp("laptop rsa"), laptop}) || lt.Host8 != "" {
+		t.Fatalf("an older laptop: %+v", lt)
+	}
+
+	self := &HostLinks{Self: "desk", Keys: []string{desk}, Known: func(context.Context, string) []string { return []string{desk} },
+		Dial: d.Dial, Hosts: func() []string { return []string{"desk-alias"} }}
+	startLinks(t, self)
+	eventually(t, "the alias refused as this machine", func() bool {
+		h, ok := linkOf(self, "desk-alias")
+		return ok && h.Status == linkBlocked
+	})
+}
+
 // TestAStaleLinkSendsNoKeys: a link that is not live names no host keys
 // and no push id, though its last hello did.
 func TestAStaleLinkSendsNoKeys(t *testing.T) {

@@ -384,7 +384,9 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			if l.isSelf(h) {
 				return errSelf
 			}
-			l.trust(ctx, k.link.Name, &h)
+			if l.trust(ctx, k.link.Name, &h); l.isSelf(h) {
+				return errSelf
+			}
 			if h.Version != proto.Version {
 				// Its service ends a link of another version: a row says so.
 				l.update(k, func(link *proto.HostLink) { link.Hello = &h })
@@ -429,14 +431,20 @@ func (l *HostLinks) isSelf(h proto.Hello) bool {
 
 // trust keeps of h's host keys the ones ssh accepts for host, and its
 // Host8 only when it is one of theirs: a remote names whatever it likes.
+// An older matchblox names no keys: it gets every key ssh accepts for
+// host, as ssh reached it with one of them.
 func (l *HostLinks) trust(ctx context.Context, host string, h *proto.Hello) {
 	var known []string
-	if l.Known != nil && (len(h.HostKeys) > 0 || h.Host8 != "") {
+	if l.Known != nil {
 		known = l.Known(ctx, host)
+	}
+	claimed := h.HostKeys
+	if len(claimed) == 0 && h.Host8 == "" {
+		claimed = known
 	}
 	var keys []string
 	host8 := ""
-	for _, k := range h.HostKeys {
+	for _, k := range claimed {
 		if !slices.Contains(known, k) || slices.Contains(keys, k) {
 			continue
 		}
