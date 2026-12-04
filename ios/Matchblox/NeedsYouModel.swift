@@ -61,22 +61,7 @@ final class NeedsYouModel {
         var rows: [Row]
     }
 
-    /// A machine chip: one machine of a desk's list, or a paired computer that sends none. It is
-    /// keyed by its link and host, never by its name, which two machines may share.
-    struct Machine: Identifiable, Equatable {
-        let source: OnePairing.Source
-        let name: String
-        let reachable: Bool
-        /// Why the desk does not reach it now.
-        let why: String
-        /// The paired computer that reaches it.
-        let via: String
-        /// The chip's words: the name, and the computer that reaches it when another machine
-        /// shares the name.
-        var label: String
-
-        var id: OnePairing.Source { source }
-    }
+    typealias Machine = MachineChip
 
     /// What home shows: every machine, or one.
     enum Pick: Hashable {
@@ -191,24 +176,9 @@ final class NeedsYouModel {
     /// One chip per machine: each desk's list of machines, or a paired computer that sends none.
     /// A machine another link shows has no chip here.
     var machines: [Machine] {
-        var out: [Machine] = []
-        for link in links {
-            let hosts = link.state?.hosts ?? []
-            let live = link.phase == .live
-            if link.list, !hosts.isEmpty {
-                for host in hosts {
-                    let source = OnePairing.Source.of(host, link: link.id)
-                    guard !pairing.hidden.contains(source) else { continue }
-                    out.append(Machine(source: source, name: host.name, reachable: host.reachable && live, why: host.why, via: link.label, label: host.name))
-                }
-            } else if !covered(link) {
-                out.append(Machine(source: .own(link.id), name: link.label, reachable: live, why: "", via: link.label, label: link.label))
-            }
-        }
-        for i in out.indices where out.filter({ $0.name == out[i].name }).count > 1 && out[i].source.host != nil {
-            out[i].label = "\(out[i].name) via \(out[i].via)"
-        }
-        return out
+        MachineChips.chips(links.map {
+            MachineChips.Link(id: $0.id, label: $0.label, live: $0.phase == .live, list: $0.list, hosts: $0.state?.hosts ?? [])
+        }, pairing: pairing)
     }
 
     /// The limits line: the chosen machine's, or under `All` the first paired computer's that
@@ -224,11 +194,9 @@ final class NeedsYouModel {
 
     /// The machines the chip shows that a live desk cannot reach now.
     var unreachable: [Machine] {
-        machines.filter { machine in
-            guard !machine.reachable, links.contains(where: { $0.id == machine.source.link && $0.phase == .live }) else { return false }
-            if case .machine(let source) = chip { return source == machine.source }
-            return true
-        }
+        var pick: OnePairing.Source?
+        if case .machine(let source) = chip { pick = source }
+        return MachineChips.unreachable(machines, live: Set(links.filter { $0.phase == .live }.map(\.id)), pick: pick, pairing: pairing)
     }
 
     /// The computers whose matchblox sends its own sessions and no list of every machine.

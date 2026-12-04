@@ -39,6 +39,15 @@ final class DeskListTests: XCTestCase {
         XCTAssertEqual(split.groups.map { $0.rows.map(\.name) }, [["b"], ["a"], ["c"]])
     }
 
+    /// A machine the desk names like itself but does not list has no limits of its own: never the
+    /// desk's.
+    func testAMachineNamedLikeTheDeskGetsNoDeskLimits() {
+        let own = [PhoneMeter(account: "Max", window: "5h", percent: 42)]
+        let state = PhoneState(host: "build-box", sessions: [row("question", "build-box", "WAITS FOR YOU")], meters: own,
+                               hosts: [PhoneHost(name: "desk", reachable: true, meters: own)])
+        XCTAssertEqual(DeskList(state: state, chip: .machine("build-box")).meters, [])
+    }
+
     func testAChipShowsOneMachine() throws {
         let state = try desk()
         let list = DeskList(state: state, chip: .machine("build-box"))

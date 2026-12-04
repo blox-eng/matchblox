@@ -42,7 +42,7 @@ public struct DeskList: Equatable, Sendable {
         case .machine(let name):
             rows = state.sessions.filter { !$0.own && $0.host == name }
             hosts = state.hosts.filter { !$0.own && $0.name == name }
-            meters = hosts.first?.meters ?? (name == state.host ? state.meters : [])
+            meters = hosts.first?.meters ?? []
         }
         var groups: [Group] = []
         for row in rows {

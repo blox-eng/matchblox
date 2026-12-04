@@ -77,10 +77,36 @@ final class OnePairingTests: XCTestCase {
         XCTAssertFalse(p.hidden.contains(.own(2)))
     }
 
-    /// A paired computer never hides itself, even when its own entry names its own key.
+    /// A lone computer paired directly never hides itself, though its own entry names its own key.
     func testAComputerDoesNotHideItself() {
-        let p = plan([.init(link: 1, fingerprint: deskKey, state: desk(box: [boxKey]), live: true)])
+        let alone = box()
+        XCTAssertEqual(alone.hosts.first?.hostKeys, [boxKey])
+        XCTAssertEqual(alone.hosts.first?.own, true)
+        let p = plan([.init(link: 2, fingerprint: boxKey, state: alone, live: true)])
         XCTAssertTrue(p.hidden.isEmpty)
+        XCTAssertTrue(p.through.isEmpty)
+    }
+
+    /// laptop, paired first, lists build-box by its RSA key alone; desk lists it by its ed25519
+    /// and RSA keys; build-box is paired directly by its ed25519 key. The keys meet: one machine,
+    /// shown once.
+    func testAMachineShowsOnceWhenTwoDesksSharePartOfItsKeys() {
+        let rsaKey = "SHA256:YnVpbGQtYm94IHJzYSBob3N0IGtleSBmYWtl"
+        var links = PhoneLinks()
+        _ = links.add(id: 3, label: "laptop")
+        let laptop = links.claim(PhoneState(host: "laptop", hosts: [
+            PhoneHost(name: "laptop", reachable: true),
+            PhoneHost(name: "build-box", hostKeys: [rsaKey], reachable: true),
+        ]), for: 3)
+        let p = plan([
+            .init(link: 3, fingerprint: otherKey, state: laptop, live: true),
+            .init(link: 1, fingerprint: deskKey, state: desk(box: [boxKey, rsaKey]), live: true),
+            .init(link: 2, fingerprint: boxKey, state: box(), live: true),
+        ])
+        let shown = [OnePairing.Source.own(2), .init(link: 1, host: "build-box"), .init(link: 3, host: "build-box")]
+            .filter { !p.hidden.contains($0) }
+        XCTAssertEqual(shown, [OnePairing.Source(link: 3, host: "build-box")])
+        XCTAssertEqual(p.through, [OnePairing.Through(link: 2, via: 3, machine: "build-box")])
     }
 
     // MARK: One pairing

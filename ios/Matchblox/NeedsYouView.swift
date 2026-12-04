@@ -338,7 +338,7 @@ struct NeedsYouView: View {
             }
             .plainRow()
         }
-        ForEach(model.links) { link in
+        ForEach(model.links.filter { !model.pairing.hidden.contains(.own($0.id)) }) { link in
             if case .outdated(let outdated) = link.phase {
                 let line = Text(Opening.fallbackLine(host: link.label, update: outdated))
                     .foregroundStyle(Theme.warn)

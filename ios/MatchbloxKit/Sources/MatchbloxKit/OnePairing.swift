@@ -70,6 +70,11 @@ public struct OnePairing: Equatable, Sendable {
 
     public init() {}
 
+    /// Whether a desk ever named the keys of the machine it lists as `source`, since it listed it.
+    public func knowsKeys(of source: Source) -> Bool {
+        !(kept[source] ?? []).isEmpty
+    }
+
     public mutating func update(_ feeds: [Feed]) {
         // The keys a live desk vouches for now: only for a machine it reaches.
         var vouched: [(source: Source, keys: Set<String>, order: Int)] = []
@@ -92,38 +97,47 @@ public struct OnePairing: Equatable, Sendable {
         let names = Set(listed.map(\.source))
         kept = kept.filter { names.contains($0.key) }
 
-        var hidden: Set<Source> = []
-        var through: [Through] = []
-        // A paired computer that relays no machine of its own goes when a desk reaches it.
-        for feed in feeds where !listsOthers.contains(feed.link) && !feed.fingerprint.isEmpty {
-            if let via = vouched.first(where: { $0.source.link != feed.link && $0.keys.contains(feed.fingerprint) }) {
-                hidden.insert(.own(feed.link))
-                through.append(Through(link: feed.link, via: via.source.link, machine: via.source.host ?? ""))
-            }
-        }
-        // A paired computer that shows by itself: a desk's listing of it goes.
-        let shown = feeds.filter { $0.state != nil && !$0.fingerprint.isEmpty && !hidden.contains(.own($0.link)) }
-        for entry in listed {
-            let keys = kept[entry.source] ?? []
-            if shown.contains(where: { $0.link != entry.source.link && keys.contains($0.fingerprint) }) {
-                hidden.insert(entry.source)
-            }
-        }
-        // Two desks that list one machine: the one that reaches it now, else the first.
-        let ranked = listed.filter { !hidden.contains($0.source) }
-            .sorted { ($0.reachable ? 0 : 1, $0.order) < ($1.reachable ? 0 : 1, $1.order) }
-        var winners: [Set<String>] = []
+        // Listings whose keys meet are one machine, whatever their names: the one that reaches
+        // it now shows it, else the first; the machine's keys are all of its listings'.
+        let ranked = listed.sorted { ($0.reachable ? 0 : 1, $0.order) < ($1.reachable ? 0 : 1, $1.order) }
+        var machines: [(shows: Source, reachable: Bool, keys: Set<String>, listings: [Source])] = []
         for entry in ranked {
             let keys = kept[entry.source] ?? []
-            if !keys.isEmpty, winners.contains(where: { !$0.isDisjoint(with: keys) }) {
-                hidden.insert(entry.source)
+            if !keys.isEmpty, let i = machines.firstIndex(where: { !$0.keys.isDisjoint(with: keys) }) {
+                machines[i].keys.formUnion(keys)
+                machines[i].listings.append(entry.source)
             } else {
-                winners.append(keys)
+                machines.append((entry.source, entry.reachable, keys, [entry.source]))
             }
+        }
+        var hidden = Set(machines.flatMap { $0.listings.dropFirst() })
+        var through: [Through] = []
+        // A paired computer that relays no machine of its own goes when a desk reaches it and
+        // vouches for its key now; its rows come through the listing that shows the machine.
+        for feed in feeds where !listsOthers.contains(feed.link) && !feed.fingerprint.isEmpty {
+            let reached = machines.first { m in
+                m.reachable && vouched.contains { m.listings.contains($0.source) && $0.keys.contains(feed.fingerprint) }
+            }
+            if let via = reached?.shows {
+                hidden.insert(.own(feed.link))
+                through.append(Through(link: feed.link, via: via.link, machine: via.host ?? ""))
+            }
+        }
+        // A paired computer that shows by itself: every desk's listing of that machine goes.
+        func hideListings(of feed: Feed) {
+            for m in machines where m.keys.contains(feed.fingerprint) {
+                hidden.formUnion(m.listings.filter { $0.link != feed.link })
+            }
+        }
+        for feed in feeds where feed.state != nil && !feed.fingerprint.isEmpty && !hidden.contains(.own(feed.link)) {
+            hideListings(of: feed)
         }
         // A desk whose listing went cannot carry the computer: it shows by itself.
         for item in through where hidden.contains(Source(link: item.via, host: item.machine)) {
             hidden.remove(.own(item.link))
+            if let feed = feeds.first(where: { $0.link == item.link && $0.state != nil }) {
+                hideListings(of: feed)
+            }
         }
         self.through = through.filter { !hidden.contains(Source(link: $0.via, host: $0.machine)) }
         self.hidden = hidden
