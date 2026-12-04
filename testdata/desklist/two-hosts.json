@@ -109,7 +109,7 @@
           {"pid": 203, "pane": "%3", "target": "work:question", "name": "question", "agent": "claude", "cwd": "/work/billing",
            "status": "idle", "idle_ns": 60000000000, "status_at": "2026-12-03T09:30:00Z",
            "said": "The invoice PDF needs a font.\nAllow the edit?",
-           "ask": {"id": "t1", "questions": [{"question": "Allow the edit?", "options": []}]}},
+           "ask": {"id": "t1", "questions": [{"question": "Allow the edit?", "options": [{"label": "Yes"}, {"label": "No"}]}]}},
           {"pid": 204, "pane": "%4", "target": "work:api-fix", "name": "api-fix", "agent": "codex", "cwd": "/work/billing",
            "status": "busy", "busy": true, "status_at": "2026-12-03T10:15:00Z",
            "said": "Reading the invoice totals."},

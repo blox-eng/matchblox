@@ -6,6 +6,8 @@ struct HostsView: View {
     let store: HostStore
     /// Console behind home, if any (`‹ host`).
     var backHost: Host? = nil
+    /// The session behind home, if any (`‹ name`): BOX opened home over it.
+    var backSession: String? = nil
     let onOpen: (Host) -> Void
     let onBack: () -> Void
     /// The `Raw console` setting changed: on or off.
@@ -44,6 +46,14 @@ struct HostsView: View {
                     }
                     .foregroundStyle(Theme.accent)
                     .accessibilityLabel(HomeCopy.voiceOverBack(label: backHost.label))
+                } else if let backSession {
+                    Button(action: onBack) {
+                        Text("‹ \(backSession.isEmpty ? "session" : backSession)")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityLabel(HomeCopy.voiceOverBack(label: backSession.isEmpty ? "the session" : backSession))
+                    .accessibilityIdentifier("back-session")
                 }
                 if let onNeedsYou {
                     Button(action: onNeedsYou) {

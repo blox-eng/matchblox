@@ -14,9 +14,7 @@ final class SessionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-openDemoHost", "-rawConsole", "-uiTestTerminalText"]
         app.launch()
-        let desk = app.buttons["computer-desk"]
-        XCTAssertTrue(desk.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
-        desk.tap()
+        toTheConsole(app)
 
         let title = "matchblox · demo"
         let terminal = app.descendants(matching: .any)["demo-terminal"]
@@ -48,9 +46,7 @@ final class SessionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-openDemoHost", "-rawConsole", "-uiTestTerminalText"]
         app.launch()
-        let desk = app.buttons["computer-desk"]
-        XCTAssertTrue(desk.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
-        desk.tap()
+        toTheConsole(app)
         let terminal = app.descendants(matching: .any)["demo-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 30), app.debugDescription)
 
@@ -85,7 +81,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testTheAppSwitcherSeesNoPane() {
         let app = launched(extra: ["-uiTestCoverLog"])
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         sendToTheBackground(app)
         app.activate()
         let log = app.descendants(matching: .any)["ui-test-log"]
@@ -95,22 +91,21 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
     }
 
-    /// A card's Open session opens the session screen on that agent's pane: no console.
+    /// A tap on a working row opens the session screen on that agent's pane: no console.
     @MainActor
     func testATapOpensTheSessionScreen() {
         let app = launched()
-        openSheet(app, "ios-native-list")
-        app.buttons["Open session"].tap()
+        row(app, "pocket").tap()
         let terminal = app.descendants(matching: .any)["session-terminal"]
-        XCTAssertTrue(terminal.waitForExistence(timeout: 3), app.debugDescription)
-        expect(terminal, holds: "ios-native-list · matchblox · desk")
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "pocket · matchblox · desk")
         XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
     }
 
     @MainActor
     func testBackReturnsToNeedsYou() {
         let app = launched()
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         let back = app.buttons["back-needs-you"]
         XCTAssertEqual(back.label, "Back to Needs you")
         XCTAssertGreaterThanOrEqual(back.frame.height, 44)
@@ -126,7 +121,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testTheSessionBeltIsTheAgents() {
         let app = launched(extra: ["-belt.layout", "board"])
-        let terminal = openSession(app, "pocket-belt")
+        let terminal = openSession(app, "pocket")
         for key in ["Escape", "Interrupt"] {
             XCTAssertTrue(app.buttons[key].firstMatch.waitForExistence(timeout: 5), "no \(key) key on a session's belt: \(app.debugDescription)")
         }
@@ -139,17 +134,17 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testSwipeBackReturnsToNeedsYou() {
         let app = launched()
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         swipeInFromTheLeftEdge(app)
         expectNeedsYou(app)
         XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
-    /// BOX on the belt opens home in the session's place.
+    /// BOX on the belt opens home over the session, and `‹` goes back to the session as it was.
     @MainActor
-    func testBoxOpensHome() {
+    func testBoxFromASessionGoesBackToIt() {
         let app = launched()
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "pocket")
         let box = app.buttons["Home, the box"]
         let layouts = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Layouts")).firstMatch
         XCTAssertTrue(layouts.waitForExistence(timeout: 10), app.debugDescription)
@@ -163,7 +158,15 @@ final class SessionTests: XCTestCase {
         }
         box.tap()
         XCTAssertTrue(app.staticTexts["▰ matchblox"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), "the session stayed open: \(app.debugDescription)")
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), "the session shows through home: \(app.debugDescription)")
+        let back = app.buttons["back-session"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(back.label, "Back to pocket")
+        back.tap()
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), "‹ did not go back to the session: \(app.debugDescription)")
+        expect(terminal, holds: "pocket · ")
+        XCTAssertTrue(app.buttons["back-needs-you"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["▰ matchblox"].exists, "home stayed over the session")
     }
 
     /// A computer whose matchblox is too old stays on Needs you, its row says so, and no
@@ -173,21 +176,18 @@ final class SessionTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-openDemoHost", "-demoOldHost"]
         app.launch()
-        let desk = app.staticTexts["computer-desk"]
-        XCTAssertTrue(desk.waitForExistence(timeout: 30), app.debugDescription)
-        let says = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "needs an update"), object: desk)
-        XCTAssertEqual(XCTWaiter().wait(for: [says], timeout: 10), .completed, desk.label)
+        let line = app.staticTexts["Update matchblox on desk for the native list"]
+        XCTAssertTrue(line.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 3), "the console opened")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Needs you")).firstMatch.exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["chip-all"].exists, app.debugDescription)
     }
 
     /// A session that ended before the tap goes back to Needs you, which says so.
     @MainActor
     func testAGoneSessionGoesBackWithItsLine() {
         let app = launched(extra: ["-demoGone"])
-        openSheet(app, "rate-limits")
-        app.buttons["Open session"].tap()
-        XCTAssertTrue(app.staticTexts["rate-limits ended on desk"].waitForExistence(timeout: 10), app.debugDescription)
+        row(app, "migrate").tap()
+        XCTAssertTrue(app.staticTexts["migrate ended on desk"].waitForExistence(timeout: 10), app.debugDescription)
         expectNeedsYou(app)
         XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
     }
@@ -197,11 +197,11 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testADropDimsAndComesBack() {
         let app = launched(extra: ["-demoLinkDrop"])
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         let line = app.staticTexts["Can't reach desk · trying again"]
         XCTAssertTrue(line.waitForExistence(timeout: 20), app.debugDescription)
         XCTAssertTrue(app.buttons["Try again"].exists, app.debugDescription)
-        XCTAssertTrue((terminal.value as? String ?? "").contains("ios-native-list · "),
+        XCTAssertTrue((terminal.value as? String ?? "").contains("api-fix · "),
                       "the dimmed screen lost its lines: \(terminal.value ?? "nil")")
 
         XCTAssertTrue(line.waitForNonExistence(timeout: 7), "the line stayed: \(app.debugDescription)")
@@ -218,8 +218,8 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testAnEndedSessionGoesBackWithItsLine() {
         let app = launched(extra: ["-demoEnd"])
-        _ = openSession(app, "pocket-belt")
-        XCTAssertTrue(app.staticTexts["pocket-belt ended on desk"].waitForExistence(timeout: 5), app.debugDescription)
+        _ = openSession(app, "pocket")
+        XCTAssertTrue(app.staticTexts["pocket ended on desk"].waitForExistence(timeout: 5), app.debugDescription)
         expectNeedsYou(app)
         XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
     }
@@ -229,7 +229,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testReturnShowsTheSameSessionCurrent() {
         let app = launched(extra: ["-uiTestFrameLog"])
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         let seen = newestTick(in: terminal, after: 0, timeout: 20)
         XCTAssertGreaterThan(seen, 0, "the pane never ticked: \(terminal.value ?? "nil")")
         let log = app.descendants(matching: .any)["ui-test-log"]
@@ -241,7 +241,7 @@ final class SessionTests: XCTestCase {
         app.activate()
 
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
-        expect(terminal, holds: "ios-native-list · ")
+        expect(terminal, holds: "api-fix · ")
         let now = newestTick(in: terminal, after: seen, timeout: 30)
         XCTAssertGreaterThan(now, seen, "the screen is not current: \(terminal.value ?? "nil")")
         let between = (log.value as? String ?? "").split(separator: " ").dropFirst(before)
@@ -254,8 +254,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testAnOldComputerSaysUpdate() {
         let app = launched(extra: ["-demoNoPanes"])
-        openSheet(app, "ios-native-list")
-        app.buttons["Open session"].tap()
+        row(app, "api-fix").press(forDuration: 1.0)
         let line = app.staticTexts["Update matchblox on desk to open sessions in Pocket"]
         XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["back-needs-you"].isHittable, app.debugDescription)
@@ -268,7 +267,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testNoPaneTextOnDisk() {
         let app = launched(extra: ["-uiTestScanContainer"])
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         expect(terminal, holds: "PANE-MARKER-7f3a")
         app.buttons["back-needs-you"].tap()
         expectNeedsYou(app)
@@ -285,7 +284,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testSwipeBackFromTheLeftEdgeIsNotASelection() {
         let app = launched(extra: ["-uiTestCoverLog"])
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         swipeInFromTheLeftEdge(app)
         expectNeedsYou(app)
         XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
@@ -298,23 +297,22 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testOpeningSaysItsNameAfterAMoment() {
         let app = launched(extra: ["-demoSlowOpen"])
-        openSheet(app, "ios-native-list")
-        app.buttons["Open session"].tap()
-        let line = app.staticTexts["Opening ios-native-list on desk…"]
+        row(app, "migrate").tap()
+        let line = app.staticTexts["Opening migrate on desk…"]
         XCTAssertTrue(line.waitForExistence(timeout: 2), app.debugDescription)
         let terminal = app.descendants(matching: .any)["session-terminal"]
-        expect(terminal, holds: "ios-native-list · matchblox · desk")
+        expect(terminal, holds: "migrate · billing · desk")
         XCTAssertTrue(line.waitForNonExistence(timeout: 5), "the line stayed over the pane")
     }
 
     /// A snapshot past the cap, as a broken host might send, keeps 2000 lines of history over
-    /// the screen and no more. rate-limits sends 2620 lines: `line 1` … `line 2600` and its
+    /// the screen and no more. migrate sends 2620 lines: `line 1` … `line 2600` and its
     /// 20-line screen. The demo's pane takes the phone's rows, so a terminal of N rows keeps the
     /// last 2000 + N of them, and the count is checked against the phone's rows.
     @MainActor
     func testScrollbackStopsAtTheCap() {
         let app = launched()
-        let terminal = openSession(app, "rate-limits")
+        let terminal = openSession(app, "migrate")
         var shown = settled(terminal)
         var still = 0
         for _ in 0..<80 where still < 2 {
@@ -338,7 +336,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testScrollBack500LinesAndCopy() {
         let app = launched(extra: ["-uiTestPasteboard"])
-        let terminal = openSession(app, "ios-native-list")
+        let terminal = openSession(app, "api-fix")
         let target = "line 1000"
         var shown = settled(terminal)
         for _ in 0..<40 where !shown.contains(where: { $0.trimmingCharacters(in: .whitespaces) == target }) {
@@ -392,7 +390,7 @@ final class SessionTests: XCTestCase {
     @MainActor
     func testTypedTextShowsAboveTheKeyboard() {
         let app = launched()
-        _ = openSession(app, "pocket-belt")
+        _ = openSession(app, "pocket")
         app.buttons["Show keyboard"].firstMatch.tap()
         app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
@@ -480,38 +478,48 @@ final class SessionTests: XCTestCase {
         return nil
     }
 
-    /// The demo on Needs you, its terminal's lines readable.
+    /// The demo on home once its list came, its terminal's lines readable.
     @MainActor
     private func launched(extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-openDemoHost", "-uiTestTerminalText"] + extra
         app.launch()
-        XCTAssertTrue(app.buttons["pile-ios-native-list"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["row-desk-api-fix"].waitForExistence(timeout: 30), app.debugDescription)
         return app
     }
 
+    /// A row of desk by its name, scrolled into view.
     @MainActor
-    private func openSheet(_ app: XCUIApplication, _ name: String) {
-        let card = app.buttons["card-\(name)"]
-        if !card.exists {
-            let pile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "pile-", name)).firstMatch
-            XCTAssertTrue(pile.exists, "no card or pile holds \(name): \(app.debugDescription)")
-            pile.tap()
+    private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        let row = app.descendants(matching: .any)["row-desk-\(name)"]
+        for _ in 0..<10 {
+            if row.waitForExistence(timeout: 2), row.isHittable { return row }
+            app.swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-        card.tap()
-        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTFail("no row \(name) on desk: \(app.debugDescription)")
+        return row
     }
 
-    /// Opens the session from its card's sheet and waits for its pane's first line.
+    /// Opens the session with a long press on its row, which opens a row that asks too, and
+    /// waits for its pane's first line.
     @MainActor
     private func openSession(_ app: XCUIApplication, _ name: String) -> XCUIElement {
-        openSheet(app, name)
-        app.buttons["Open session"].tap()
+        row(app, name).press(forDuration: 1.0)
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "\(name) · ")
         return terminal
+    }
+
+    /// Raw console on: home's ⚙, then the demo computer, opens its console.
+    @MainActor
+    private func toTheConsole(_ app: XCUIApplication) {
+        let settings = app.buttons["settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "home did not show: " + app.debugDescription)
+        settings.tap()
+        let demo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), app.debugDescription)
+        demo.tap()
     }
 
     @MainActor
@@ -523,8 +531,7 @@ final class SessionTests: XCTestCase {
 
     @MainActor
     private func expectNeedsYou(_ app: XCUIApplication) {
-        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Needs you · ")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     @MainActor

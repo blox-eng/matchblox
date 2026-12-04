@@ -1,6 +1,7 @@
-/// The computers that feed Needs you, each under a name of its own taken from its pairing. A
-/// host's stream never names itself: every session it sends is claimed under its link's name,
-/// so a host that says it is another computer cannot take that computer's cards or answers.
+/// The computers that feed home, each under a name of its own taken from its pairing. A host's
+/// stream never names itself: its own sessions are claimed under its link's name, and the app
+/// routes every row by the link it came on, so a host that says it is another computer cannot
+/// take that computer's rows or answers.
 public struct PhoneLinks: Equatable, Sendable {
     /// Each link's name, by link id.
     public private(set) var names: [Int: String] = [:]
@@ -23,21 +24,24 @@ public struct PhoneLinks: Equatable, Sendable {
         names[id] = nil
     }
 
-    /// The state as this link's: the state and every session carry the link's name.
+    /// The state as this link's: the computer's own sessions and its own entry in `hosts` carry
+    /// the link's name. The rows of other machines the desk lists keep the names the desk gives
+    /// them: they come on this link all the same, and the app routes them by it.
     public func claim(_ state: PhoneState, for id: Int) -> PhoneState {
         guard let name = names[id] else { return state }
+        let own = state.host
         var claimed = state
         claimed.host = name
         claimed.sessions = state.sessions.map { session in
             var session = session
-            session.host = name
+            if session.host == own || session.host.isEmpty { session.host = name }
             return session
         }
+        claimed.hosts = state.hosts.map { host in
+            var host = host
+            if host.name == own { host.name = name }
+            return host
+        }
         return claimed
-    }
-
-    /// The link a claimed session came on.
-    public func link(of session: PhoneSession) -> Int? {
-        names.first(where: { $0.value == session.host })?.key
     }
 }

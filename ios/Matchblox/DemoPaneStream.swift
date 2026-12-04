@@ -22,10 +22,10 @@ actor DemoPaneStream: LinkTransport {
               let panes = try? DemoPanes(fixture: data, host: host)
         else { return nil }
         #if DEBUG
-        // The UI test's session that ended before the tap: rate-limits on desk is gone.
+        // The UI test's session that ended before the tap: migrate on desk is gone.
         if ProcessInfo.processInfo.arguments.contains("-demoGone"), host == "desk" {
             var gone = panes
-            gone.panes["7f8905ec3101"] = nil
+            gone.panes["cb3d218f65b7"] = nil
             return DemoPaneStream(panes: gone)
         }
         #endif

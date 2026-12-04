@@ -19,21 +19,40 @@ public struct PhoneChoice: Codable, Equatable, Sendable {
     }
 }
 
-/// An act the phone sends (`proto.Act`). The service runs only `pick:` acts from a phone.
+/// An act the phone sends (`proto.Act`). `host` names the machine of a row the desk relays;
+/// empty for the desk itself, and then left out of the wire.
 public struct PhoneAct: Codable, Equatable, Sendable {
     public var recID: String
     public var text: String
     public var confirm: String
+    public var host: String
 
-    public init(recID: String, text: String, confirm: String) {
+    public init(recID: String, text: String, confirm: String, host: String = "") {
         self.recID = recID
         self.text = text
         self.confirm = confirm
+        self.host = host
     }
 
     enum CodingKeys: String, CodingKey {
         case recID = "rec_id"
-        case text, confirm
+        case text, confirm, host
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        recID = try c.decode(String.self, forKey: .recID)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        confirm = try c.decodeIfPresent(String.self, forKey: .confirm) ?? ""
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(recID, forKey: .recID)
+        try c.encode(text, forKey: .text)
+        try c.encode(confirm, forKey: .confirm)
+        if !host.isEmpty { try c.encode(host, forKey: .host) }
     }
 }
 

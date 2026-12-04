@@ -1,332 +1,262 @@
 import XCTest
 
-/// Pocket's first screen on the demo: the bundled phone state of two computers, desk and
-/// build-box. Five sessions need the owner; four work, rest or wait under Other sessions.
+/// Pocket's home on the demo: the bundled list of the desk, which reaches build-box. One list in
+/// the desk's groups and order, a chip per machine and `All`, and the chosen machine's limits.
 final class NeedsYouTests: XCTestCase {
-    /// Every session of the demo's vector.
-    private let sessions = [
-        "ios-native-list", "rate-limits", "pocket-belt", "billing-fix", "desk-frame", "old-spike",
-        "docs-site", "invoice-pdf", "landing-copy",
-    ]
-
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
-    /// The demo opens on the cards piled by chain: ios-native-list and pocket-belt share a chain,
-    /// so they are one pile with a 2 badge, the second card tucked under the first.
+    /// Home opens on `All`: both machines' rows, and the paired machine's limits.
     @MainActor
-    func testOpensOnPilesByChain() {
+    func testOpensOnAll() {
         let app = launched()
-        let pile = app.buttons["pile-ios-native-list"]
-        XCTAssertTrue(pile.exists, app.debugDescription)
-        XCTAssertTrue(pile.label.contains("ios-native-list"), pile.label)
-        XCTAssertTrue(pile.label.contains("pocket-belt"), pile.label)
-        XCTAssertEqual(app.staticTexts["badge-ios-native-list"].label, "2")
-        XCTAssertFalse(app.buttons["card-pocket-belt"].exists, "the tucked card stands on its own")
-        for group in ["rate-limits", "invoice-pdf", "No chain"] {
-            XCTAssertTrue(app.staticTexts["group-\(group)"].exists, "no group \(group): \(app.debugDescription)")
+        XCTAssertTrue(app.buttons["chip-all"].isSelected, app.debugDescription)
+        XCTAssertFalse(app.buttons["chip-desk"].isSelected)
+        XCTAssertFalse(app.buttons["chip-build-box"].isSelected)
+        XCTAssertEqual(app.buttons["chip-desk"].value as? String, "reachable")
+        XCTAssertEqual(app.buttons["chip-build-box"].value as? String, "reachable")
+        XCTAssertTrue(row(app, "desk", "api-fix").exists)
+        XCTAssertTrue(row(app, "build-box", "question").exists)
+        XCTAssertTrue(app.staticTexts["limits"].label.contains("42%"), app.staticTexts["limits"].label)
+        keep(app, "1 home on All")
+    }
+
+    /// One list: no sidebar, no grouping switcher, no step ball. The groups come in the desk's
+    /// order, each once, and the rows in the desk's order inside a group.
+    @MainActor
+    func testHomeIsOneList() {
+        let app = launched()
+        XCTAssertFalse(app.buttons["Sidebar"].exists, "a sidebar button shows")
+        for word in ["Chain", "Repo", "Computer"] {
+            XCTAssertFalse(app.buttons[word].exists, "a grouping switcher shows \(word)")
         }
-        XCTAssertGreaterThanOrEqual(pile.frame.height, 44)
-        keep(app, "1 needs you")
-    }
+        XCTAssertFalse(app.descendants(matching: .any)["match-head"].exists, "the step ball shows")
+        XCTAssertTrue(app.buttons["settings"].exists, app.debugDescription)
 
-    @MainActor
-    func testPileOpensAndFolds() {
-        let app = launched()
-        app.buttons["pile-ios-native-list"].tap()
-        XCTAssertTrue(app.buttons["card-ios-native-list"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["card-pocket-belt"].exists, app.debugDescription)
-        keep(app, "2 open pile")
+        let first = row(app, "desk", "api-fix")
+        let later = row(app, "build-box", "question")
+        XCTAssertLessThan(first.frame.minY, later.frame.minY, "the rows left the desk's order")
+        XCTAssertEqual(group(app, "WAITS FOR YOU").label, "WAITS FOR YOU, 7")
 
-        app.buttons["Show less"].tap()
-        XCTAssertTrue(app.buttons["pile-ios-native-list"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["card-pocket-belt"].exists, "Show less left the cards apart")
-    }
-
-    @MainActor
-    func testSwitchRegroups() {
-        let app = launched()
-        app.buttons["Repo"].tap()
-        XCTAssertTrue(app.staticTexts["group-billing"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.staticTexts["group-No chain"].exists)
-
-        app.buttons["Computer"].tap()
-        XCTAssertTrue(app.staticTexts["group-build-box"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["group-desk"].exists)
-
-        app.buttons["Chain"].tap()
-        XCTAssertTrue(app.staticTexts["group-No chain"].waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    /// The anti-goal: the screen drops no session. Each one is a card, in a pile, or a line of
-    /// Other sessions.
-    @MainActor
-    func testEverySessionShows() {
-        let app = launched()
-        XCTAssertTrue(app.staticTexts["Other sessions"].exists, app.debugDescription)
-        let piles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "pile-")).allElementsBoundByIndex.map(\.label)
-        for name in sessions {
-            let shown = app.buttons["card-\(name)"].exists
-                || app.buttons["other-\(name)"].exists
-                || piles.contains(where: { $0.contains(name) })
-            XCTAssertTrue(shown, "\(name) is not on the screen: \(app.debugDescription)")
+        let names = ["WAITS FOR YOU", "WORKING", "QUIET", "HELD"]
+        var seen: [String] = []
+        for _ in 0..<12 {
+            let shown = names.filter { group(app, $0).exists }.sorted { group(app, $0).frame.minY < group(app, $1).frame.minY }
+            for name in shown where !seen.contains(name) {
+                seen.append(name)
+            }
+            if seen.count == names.count { break }
+            app.swipeUp(velocity: .slow)
         }
-        for name in ["billing-fix", "desk-frame", "old-spike", "landing-copy"] {
-            XCTAssertTrue(app.buttons["other-\(name)"].exists, "\(name) is not under Other sessions")
-        }
+        XCTAssertEqual(seen, names, "the groups left the desk's order")
+        XCTAssertEqual(group(app, "HELD").label, "HELD, 1")
+        keep(app, "2 the end of the list")
     }
 
-    /// The first tap on an option marks it and says so; nothing is sent, and the card stays.
+    /// A machine chip shows that machine's rows and limits; `All` shows both again.
+    @MainActor
+    func testChipsSwitchMachines() {
+        let app = launched()
+        app.buttons["chip-build-box"].tap()
+        XCTAssertTrue(row(app, "build-box", "question").exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["chip-build-box"].isSelected)
+        XCTAssertFalse(app.descendants(matching: .any)["row-desk-api-fix"].exists, "desk's rows stay under build-box")
+        expect(app.staticTexts["limits"], says: "63%")
+        keep(app, "3 build-box")
+
+        app.buttons["chip-all"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["row-desk-api-fix"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["row-build-box-question"].exists, app.debugDescription)
+        expect(app.staticTexts["limits"], says: "42%")
+    }
+
+    /// A row that asks opens its answer; a row in WAITS FOR YOU whose turn ended, and a working
+    /// row, open the session.
+    @MainActor
+    func testTapOpensSheetOnlyWhenItAsks() {
+        let app = launched(extra: ["-uiTestTerminalText"])
+        row(app, "build-box", "question").tap()
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["sheet-name"].label, "question")
+        keep(app, "4 the answer sheet")
+        closeSheet(app)
+
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        row(app, "desk", "migrate").tap()
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "migrate · ")
+        XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a turn that ended opened a sheet")
+        app.buttons["back-needs-you"].tap()
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 10), app.debugDescription)
+
+        row(app, "desk", "pocket").tap()
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "pocket · ")
+        XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a working row opened a sheet")
+    }
+
+    /// A long press opens the session, also on a row that asks.
+    @MainActor
+    func testLongPressOpensTheSession() {
+        let app = launched(extra: ["-uiTestTerminalText"])
+        row(app, "desk", "api-fix").press(forDuration: 1.0)
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "api-fix · billing · desk")
+        XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a long press opened the sheet")
+    }
+
+    /// A chain head with no pane opens nothing, and says so.
+    @MainActor
+    func testHeadlessHeadSaysSo() {
+        let app = launched()
+        row(app, "build-box", "stoker").tap()
+        XCTAssertTrue(app.staticTexts["This chain runs without a pane"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, "a headless head opened a session")
+        XCTAssertFalse(app.staticTexts["sheet-name"].exists)
+    }
+
+    /// desk cannot reach build-box: its chip is grey, its rows go, and one line says so. Its
+    /// chip shows the line and desk's reason.
+    @MainActor
+    func testUnreachableMachineSaysSo() {
+        let app = launched(extra: ["-demoBuildBoxDown"])
+        let chip = app.buttons["chip-build-box"]
+        XCTAssertEqual(chip.value as? String, "not reachable", app.debugDescription)
+        let line = app.staticTexts["build-box: not reachable — desk tries again"]
+        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["row-build-box-question"].exists, "build-box's rows stay")
+        XCTAssertTrue(app.descendants(matching: .any)["row-desk-api-fix"].exists)
+        keep(app, "5 build-box down")
+
+        chip.tap()
+        XCTAssertTrue(app.staticTexts["host key changed: check it on desk"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(line.exists, app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["row-desk-api-fix"].exists)
+    }
+
+    /// An older desk sends no list: home says to update it, above the sessions it still sends.
+    @MainActor
+    func testOldDeskSaysUpdate() {
+        let app = launched(extra: ["-demoOldDesk"])
+        let line = app.staticTexts["Update matchblox on desk to see every machine"]
+        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+        let api = row(app, "desk", "api-fix")
+        XCTAssertLessThan(line.frame.minY, api.frame.minY, "the line is not above the sessions")
+        XCTAssertFalse(app.buttons["chip-build-box"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["row-build-box-question"].exists)
+        keep(app, "6 old desk")
+    }
+
+    /// One tap on an option marks it and sends nothing.
     @MainActor
     func testOneTapMarksAndSendsNothing() {
-        let app = launched()
-        openSheet(app, "ios-native-list")
+        let app = launched(extra: ["-demoActLog"])
+        openSheet(app, "build-box", "question")
         let first = app.buttons["option-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
         first.tap()
         XCTAssertTrue(app.staticTexts["tap again to send"].waitForExistence(timeout: 5), app.debugDescription)
-        keep(app, "3 marked")
         closeSheet(app)
-        XCTAssertTrue(app.buttons["card-ios-native-list"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["other-ios-native-list"].exists, "one tap answered")
-        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
+        XCTAssertEqual(app.staticTexts["demo-acts"].label, "0 acts sent")
+        XCTAssertTrue(row(app, "build-box", "question").label.contains("Allow the edit?"), app.debugDescription)
     }
 
-    /// The second tap on the same option sends it: the session takes the answer and works.
+    /// The second tap sends the pick to build-box through desk: the session works, and desk
+    /// moves it to WORKING.
     @MainActor
     func testSecondTapSends() {
-        let app = launched()
-        openSheet(app, "ios-native-list")
+        let app = launched(extra: ["-demoActLog"])
+        openSheet(app, "build-box", "question")
         let first = app.buttons["option-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
         first.tap()
         XCTAssertTrue(app.staticTexts["tap again to send"].waitForExistence(timeout: 5), app.debugDescription)
         first.tap()
-        XCTAssertTrue(app.buttons["other-ios-native-list"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["other-ios-native-list"].label.contains("Working"), app.buttons["other-ios-native-list"].label)
-        XCTAssertFalse(app.buttons["card-ios-native-list"].exists)
-        XCTAssertTrue(app.staticTexts["Needs you · 4"].exists, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForNonExistence(timeout: 10), "the sheet stayed: \(app.debugDescription)")
+        let acts = app.staticTexts["demo-acts"]
+        XCTAssertEqual(acts.label, "1 acts sent")
+        XCTAssertEqual(acts.value as? String, "pick:%3 build-box", "the pick does not name build-box")
+        let question = row(app, "build-box", "question")
+        expect(question, says: "Took the answer: Yes.")
+        XCTAssertGreaterThan(question.frame.minY, group(app, "WORKING").frame.minY, "the answered row is not in WORKING")
     }
 
+    /// An approval has no answer buttons: it is answered in the session.
     @MainActor
     func testApprovalSheetHasNoAnswerButtons() {
         let app = launched()
-        openSheet(app, "rate-limits")
+        openSheet(app, "desk", "api-fix")
         let words = app.staticTexts["Approvals are answered in the session, where the full command shows."]
         XCTAssertTrue(words.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["Open session"].exists, app.debugDescription)
         XCTAssertFalse(app.buttons["option-1"].exists, "an approval has answer buttons")
-        keep(app, "4 approval")
     }
 
     @MainActor
     func testSwipeDownCloses() {
         let app = launched()
-        openSheet(app, "invoice-pdf")
+        openSheet(app, "build-box", "question")
         closeSheet(app)
-        XCTAssertTrue(app.buttons["card-invoice-pdf"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
+        XCTAssertTrue(row(app, "build-box", "question").exists, app.debugDescription)
     }
 
+    /// `‹` in a session comes back home, still connected.
     @MainActor
-    func testSwipeLeftShowsSnoozeAnswerClear() {
+    func testBackFromASessionReturnsHome() {
         let app = launched()
-        swipe(app.buttons["card-invoice-pdf"], by: -120)
-        for action in ["Snooze", "Answer", "Clear"] {
-            XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 5), "no \(action): \(app.debugDescription)")
-        }
-        keep(app, "5 swiped")
-        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
-        app.buttons["Answer"].tap()
-        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(app.staticTexts["sheet-name"].label, "invoice-pdf")
-    }
-
-    @MainActor
-    func testSnoozeMovesToOther() {
-        let app = launched()
-        swipe(app.buttons["card-invoice-pdf"], by: -120)
-        let snooze = app.buttons["Snooze"]
-        XCTAssertTrue(snooze.waitForExistence(timeout: 5), app.debugDescription)
-        snooze.tap()
-        let line = app.buttons["other-invoice-pdf"]
-        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(line.label.contains("Snoozed until"), line.label)
-        XCTAssertFalse(app.buttons["card-invoice-pdf"].exists)
-        XCTAssertTrue(app.staticTexts["Needs you · 4"].exists, app.debugDescription)
-    }
-
-    /// No swipe means yes or no: a swipe right shows nothing and the card stays where it was.
-    @MainActor
-    func testSwipeRightDoesNothing() {
-        let app = launched()
-        let card = app.buttons["card-invoice-pdf"]
-        XCTAssertTrue(card.exists, app.debugDescription)
-        let before = card.frame
-        swipe(card, by: 160)
-        Thread.sleep(forTimeInterval: 1)
-        XCTAssertEqual(card.frame, before)
-        for action in ["Snooze", "Answer", "Clear", "Open"] {
-            XCTAssertFalse(app.buttons[action].exists, "a swipe right showed \(action)")
-        }
-        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
-    }
-
-    @MainActor
-    func testClearAllTakesTwoTaps() {
-        let app = launched()
-        app.buttons["clear-all"].tap()
-        let clearAll = app.buttons["Clear all"]
-        XCTAssertTrue(clearAll.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists, "the first tap cleared")
-        clearAll.tap()
-        XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Cleared 5. Nothing was answered."].exists, app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Needs you · 0"].exists)
-        XCTAssertTrue(app.buttons["other-ios-native-list"].label.contains("Cleared"), app.debugDescription)
-        keep(app, "6 cleared")
-    }
-
-    /// Snooze, Clear, a group's Clear and Clear all answer nothing: the demo's feeds get no act.
-    @MainActor
-    func testClearSendsNoKey() {
-        let app = launched(extra: ["-demoActLog"])
-        let log = app.staticTexts["demo-acts"]
-        XCTAssertTrue(log.exists, app.debugDescription)
-        XCTAssertEqual(log.label, "0 acts sent")
-
-        swipe(app.buttons["card-invoice-pdf"], by: -120)
-        app.buttons["Snooze"].tap()
-        XCTAssertTrue(app.buttons["other-invoice-pdf"].waitForExistence(timeout: 5), app.debugDescription)
-
-        swipe(app.buttons["card-rate-limits"], by: -120)
-        app.buttons["Clear"].tap()
-        XCTAssertTrue(app.buttons["other-rate-limits"].waitForExistence(timeout: 5), app.debugDescription)
-
-        app.buttons["clear-group-No chain"].tap()
-        app.buttons["Clear"].tap()
-        XCTAssertTrue(app.buttons["other-docs-site"].waitForExistence(timeout: 5), app.debugDescription)
-
-        app.buttons["clear-all"].tap()
-        app.buttons["Clear all"].tap()
-        XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(log.label, "0 acts sent")
-    }
-
-    /// The head's stops by chain: the ios-native-list pile, rate-limits, invoice-pdf, docs-site,
-    /// then Other sessions. Two pushes down reach invoice-pdf, and a tap raises its sheet.
-    @MainActor
-    func testHeadStepsAndTapOpensTheSheet() {
-        let app = launched()
-        let head = app.descendants(matching: .any)["match-head"]
-        XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["push · tap · hold"].exists)
-        let start = head.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 60)))
-        XCTAssertEqual(head.value as? String, "invoice-pdf", app.debugDescription)
-        head.tap()
-        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(app.staticTexts["sheet-name"].label, "invoice-pdf")
-    }
-
-    /// A hold on the head opens the highlighted session's pane: the pile's top card, here.
-    @MainActor
-    func testHeadHoldOpensTheSession() {
-        let app = launched()
-        let head = app.descendants(matching: .any)["match-head"]
-        XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(head.value as? String, "ios-native-list")
-        head.press(forDuration: 1.0)
-        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 30), app.debugDescription)
-    }
-
-    /// `‹` in a session opened from a card's sheet comes back to Needs you, still connected.
-    @MainActor
-    func testBackFromASessionReturnsToNeedsYou() {
-        let app = launched()
-        openSheet(app, "rate-limits")
-        app.buttons["Open session"].tap()
+        row(app, "desk", "pocket").tap()
         XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 30), app.debugDescription)
         let back = app.buttons["back-needs-you"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(back.label, "Back to Needs you")
         XCTAssertGreaterThanOrEqual(back.frame.height, 44)
         XCTAssertGreaterThanOrEqual(back.frame.width, 44)
-        keep(app, "8 session back")
+        keep(app, "7 session back")
         back.tap()
-        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Needs you · ")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["pile-ios-native-list"].exists, "the cards did not come back: \(app.debugDescription)")
+        XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(row(app, "desk", "api-fix").exists, "the rows did not come back: \(app.debugDescription)")
         let connecting = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
-        XCTAssertFalse(connecting.exists, "Needs you connected again")
+        XCTAssertFalse(connecting.exists, "home connected again")
     }
 
-    /// A buzz for billing-fix tapped while rate-limits' sheet is up: the sheet goes first, then
-    /// billing-fix's pane opens. `-demoBuzzOverSheet` hands the link's session to the app's link
-    /// handling a moment after a sheet comes up.
+    /// A buzz for docs tapped while question's sheet is up: the sheet goes first, then docs'
+    /// pane opens. `-demoBuzzOverSheet` hands the link's session to the app's link handling a
+    /// moment after a sheet comes up.
     @MainActor
     func testABuzzWhileTheSheetIsUpOpensTheSession() {
-        let app = launched(extra: ["-uiTestTerminalText", "-demoBuzzOverSheet", "8aaf2a20f33d"])
-        openSheet(app, "rate-limits")
+        let app = launched(extra: ["-uiTestTerminalText", "-demoBuzzOverSheet", "a2fc3e2f1409"])
+        openSheet(app, "build-box", "question")
         XCTAssertTrue(app.staticTexts["sheet-name"].waitForNonExistence(timeout: 10), "the sheet stayed: \(app.debugDescription)")
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
-        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "billing-fix · billing · desk"), object: terminal)
-        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed,
-                       "the terminal does not show billing-fix: \(terminal.value ?? "nil")")
+        expect(terminal, holds: "docs · site · desk")
         XCTAssertTrue(app.buttons["back-needs-you"].exists, app.debugDescription)
     }
 
     @MainActor
     func testNewAskDropsInAsABanner() {
-        let app = launched(extra: ["-demoNewAsk"], title: nil)
+        let app = launched(extra: ["-demoNewAsk"])
         let banner = app.descendants(matching: .any)["banner"]
         XCTAssertTrue(banner.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(banner.label.contains("api-tests"), banner.label)
-        keep(app, "7 banner")
+        keep(app, "8 banner")
         XCTAssertTrue(banner.waitForNonExistence(timeout: 10), "the banner stayed")
-        XCTAssertTrue(app.staticTexts["Needs you · 6"].exists, app.debugDescription)
-        let pile = app.buttons["pile-rate-limits"]
-        XCTAssertTrue(pile.exists, app.debugDescription)
-        XCTAssertTrue(pile.label.hasPrefix("api-tests"), pile.label)
+        XCTAssertTrue(row(app, "desk", "api-tests").exists, app.debugDescription)
+        XCTAssertEqual(group(app, "WAITS FOR YOU").label, "WAITS FOR YOU, 8")
     }
 
+    /// desk's stream dropped and its tries ran past 20 s: home says since when, its rows dim,
+    /// and a send is refused before it leaves the phone.
     @MainActor
-    func testSidebarShowsComputersSpacesChainsUsage() {
-        let app = launched()
-        app.buttons["Sidebar"].tap()
-        for heading in ["Computers", "Spaces", "Chains", "Usage", "Pocket"] {
-            XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5), "no \(heading): \(app.debugDescription)")
-        }
-        XCTAssertTrue(app.staticTexts["sidebar-computer-desk"].label.contains("live"), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["sidebar-computer-build-box"].exists)
-        XCTAssertTrue(app.buttons["space-matchblox"].label.contains("4"), app.buttons["space-matchblox"].label)
-        XCTAssertTrue(app.buttons["space-billing"].label.contains("3"), app.buttons["space-billing"].label)
-        XCTAssertTrue(app.buttons["space-site"].label.contains("2"))
-        XCTAssertTrue(app.staticTexts["chain-ios-native-list"].label.contains("3"), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["meter-Max-5h"].label.contains("42%"), app.debugDescription)
-        keep(app, "8 sidebar")
-
-        app.buttons["space-billing"].tap()
-        XCTAssertTrue(app.staticTexts["Needs you · 2"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["card-docs-site"].exists)
-    }
-
-    /// desk's stream dropped and its tries ran past 20 s: its dot is grey, its cards stay dimmed
-    /// and say since when, and a send is refused before it leaves the phone.
-    @MainActor
-    func testAnUnreachableHostDimsAndRefuses() {
+    func testAnUnreachableDeskRefusesTheAnswer() {
         let app = launched(extra: ["-demoAsleep", "-demoActLog"])
-        let desk = app.staticTexts["computer-desk"]
-        XCTAssertTrue(desk.label.contains("can't reach yet"), desk.label)
-        XCTAssertTrue(app.staticTexts["computer-build-box"].label.contains("live"), app.debugDescription)
-        let card = app.buttons["card-rate-limits"]
-        XCTAssertTrue(card.label.contains("Can't reach desk yet · seen"), card.label)
-        XCTAssertFalse(app.buttons["card-invoice-pdf"].label.contains("reach"), "a live computer's card looks unreachable")
+        let away = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Can't reach desk yet · seen")).firstMatch
+        XCTAssertTrue(away.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(app.buttons["chip-desk"].value as? String, "not reachable")
         keep(app, "9 can't reach")
 
-        openSheet(app, "ios-native-list")
+        openSheet(app, "build-box", "question")
         let first = app.buttons["option-1"]
         XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
         first.tap()
@@ -337,43 +267,39 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(message.label, "Can't reach desk yet; the answer was not sent")
         closeSheet(app)
         XCTAssertEqual(app.staticTexts["demo-acts"].label, "0 acts sent")
-        XCTAssertTrue(app.staticTexts["Needs you · 5"].exists)
     }
 
-    /// desk never answered and build-box has nothing left: the screen does not say `Nothing needs
-    /// you` alone, it says desk cannot be reached yet.
+    /// desk never answered: home does not stand empty and quiet, it says desk cannot be reached.
     @MainActor
-    func testAnUnreachedComputerIsNotNothingNeedsYou() {
-        let app = launched(extra: ["-demoSilent"], title: "Needs you · 2")
-        XCTAssertTrue(app.staticTexts["computer-desk"].label.contains("can't reach yet"), app.debugDescription)
-        app.buttons["clear-all"].tap()
-        let clearAll = app.buttons["Clear all"]
-        XCTAssertTrue(clearAll.waitForExistence(timeout: 5), app.debugDescription)
-        clearAll.tap()
-        XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Can't reach desk yet · trying again"].exists, app.debugDescription)
+    func testAnUnreachedDeskIsNotAnEmptyList() {
+        let app = launched(extra: ["-demoSilent"], rows: false)
+        XCTAssertTrue(app.staticTexts["Can't reach desk yet · trying again"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["empty"].exists, "home says there are no sessions")
         keep(app, "10 unreached")
     }
 
-    /// A slow drag from the element's right side, by `dx` points.
+    // MARK: Helpers
+
+    /// A row by its machine and name, scrolled into view.
     @MainActor
-    private func swipe(_ element: XCUIElement, by dx: CGFloat) {
-        XCTAssertTrue(element.waitForExistence(timeout: 5), "nothing to swipe")
-        let start = element.coordinate(withNormalizedOffset: CGVector(dx: dx < 0 ? 0.8 : 0.2, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: dx, dy: 0)))
+    private func row(_ app: XCUIApplication, _ host: String, _ name: String) -> XCUIElement {
+        let row = app.descendants(matching: .any)["row-\(host)-\(name)"]
+        for _ in 0..<10 {
+            if row.waitForExistence(timeout: 2), row.isHittable { return row }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTFail("no row \(name) on \(host): \(app.debugDescription)")
+        return row
     }
 
-    /// A card in a folded pile is under the pile: the pile opens first.
     @MainActor
-    private func openSheet(_ app: XCUIApplication, _ name: String) {
-        let card = app.buttons["card-\(name)"]
-        if !card.exists {
-            let pile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "pile-", name)).firstMatch
-            XCTAssertTrue(pile.exists, "no card or pile holds \(name): \(app.debugDescription)")
-            pile.tap()
-        }
-        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-        card.tap()
+    private func group(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        app.descendants(matching: .any)["group-\(name)"]
+    }
+
+    @MainActor
+    private func openSheet(_ app: XCUIApplication, _ host: String, _ name: String) {
+        row(app, host, name).tap()
         XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(app.staticTexts["sheet-name"].label, name)
     }
@@ -388,14 +314,28 @@ final class NeedsYouTests: XCTestCase {
     }
 
     @MainActor
-    /// The demo on Needs you once its cards came: five, or for a test whose count moves at
-    /// launch (`title` nil), the pile that is always there.
-    private func launched(extra: [String] = [], title: String? = "Needs you · 5") -> XCUIApplication {
+    private func expect(_ element: XCUIElement, says text: String) {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed, "\(element.identifier) does not say \(text): \(element.label)")
+    }
+
+    @MainActor
+    private func expect(_ terminal: XCUIElement, holds text: String) {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: terminal)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed,
+                       "the terminal does not show \(text): \(terminal.value ?? "nil")")
+    }
+
+    /// The demo on home once its list came; with `rows` false, once its chips show.
+    @MainActor
+    private func launched(extra: [String] = [], rows: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-openDemoHost"] + extra
         app.launch()
-        let shown = title.map { app.staticTexts[$0] } ?? app.buttons["pile-ios-native-list"]
-        XCTAssertTrue(shown.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 30), app.debugDescription)
+        if rows {
+            XCTAssertTrue(app.descendants(matching: .any)["row-desk-api-fix"].waitForExistence(timeout: 30), app.debugDescription)
+        }
         return app
     }
 

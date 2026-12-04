@@ -12,6 +12,20 @@ final class PickMarkTests: XCTestCase {
         )
     }
 
+    /// An act for a row on another machine names it, and the desk relays it there; an act for
+    /// the desk's own row names no host at all, as an older desk expects.
+    func testAnActForAnotherMachineNamesIt() throws {
+        let relayed = PhoneAct(recID: "pick:%3", text: "{}", confirm: "y", host: "build-box")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(relayed)) as? [String: Any])
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        XCTAssertEqual(try JSONDecoder().decode(PhoneAct.self, from: JSONEncoder().encode(relayed)), relayed)
+
+        let own = PhoneAct(recID: "pick:%3", text: "{}", confirm: "y")
+        let ownBody = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(own)) as? [String: Any])
+        XCTAssertNil(ownBody["host"])
+        XCTAssertEqual(Set(ownBody.keys), ["rec_id", "text", "confirm"])
+    }
+
     func testOneTapSendsNothing() {
         let s = asking("toolu_1")
         var mark = PickMark(session: s)

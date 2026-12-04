@@ -103,7 +103,14 @@
           "questions": [
             {
               "question": "Allow the edit?",
-              "options": []
+              "options": [
+                {
+                  "label": "Yes"
+                },
+                {
+                  "label": "No"
+                }
+              ]
             }
           ]
         },

@@ -2,9 +2,9 @@ import Foundation
 import MatchbloxKit
 import Observation
 
-/// One computer of the demo: its state from the bundled `testdata/phone/demo.json`, with the
-/// times moved so the newest change is now. An answer marks the session working, as an agent
-/// that takes it does.
+/// One computer of the demo: its state from the bundled `testdata/phone/demo.json`, the desk's
+/// list of desk and build-box, with the times moved so the newest change is now. An answer marks
+/// the session working and moves it to WORKING, as the desk does.
 actor DemoPhoneStream: PhoneFeed {
     nonisolated let label: String
     private var state: PhoneState
@@ -57,6 +57,29 @@ actor DemoPhoneStream: PhoneFeed {
             return
         }
         #endif
+        #if DEBUG
+        // The UI test's desk that cannot reach build-box: its rows go, and its chip says why.
+        if ProcessInfo.processInfo.arguments.contains("-demoBuildBoxDown"),
+           let i = state.hosts.firstIndex(where: { $0.name == "build-box" }) {
+            state.hosts[i].reachable = false
+            state.hosts[i].why = "host key changed: check it on desk"
+            state.sessions.removeAll { $0.host == "build-box" }
+        }
+        // The UI test's desk on an older matchblox: no list, only its own sessions, ungrouped.
+        if ProcessInfo.processInfo.arguments.contains("-demoOldDesk") {
+            let own = state.host
+            state.hosts = []
+            state.sessions = state.sessions.filter { $0.host == own }.map { session in
+                var session = session
+                session.group = ""
+                session.asks = false
+                return session
+            }
+            out.yield(.live(host: state.host, panes: true, list: false))
+            out.yield(.state(state))
+            return
+        }
+        #endif
         out.yield(.live(host: state.host, panes: true, list: true))
         out.yield(.state(state))
         #if DEBUG
@@ -67,8 +90,8 @@ actor DemoPhoneStream: PhoneFeed {
             self.out = nil
             return
         }
-        // The UI test's new ask: a second card for the rate-limits chain, 5 s after the start, so
-        // the test is on the screen before the 1.5 s banner comes and goes.
+        // The UI test's new ask: a row that asks on desk, 5 s after the start, so the test is on
+        // the screen before the 1.5 s banner comes and goes.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoNewAsk") {
             Task {
                 try? await Task.sleep(for: .seconds(5))
@@ -79,15 +102,15 @@ actor DemoPhoneStream: PhoneFeed {
     }
 
     private func ask(_ session: PhoneSession) {
-        state.sessions.append(session)
+        state.sessions.insert(session, at: 0)
         state.at = session.statusAt
         out?.yield(.state(state))
     }
 
     private static func newAsk(now: Date) -> PhoneSession {
         PhoneSession(
-            number: 7, pane: "%7", name: "api-tests", agent: "claude", host: "desk", repo: "billing",
-            chain: "rate-limits", word: "idle",
+            id: "7a7e57000001", number: 11, pane: "%11", name: "api-tests", agent: "claude", host: "desk", repo: "billing",
+            word: "idle",
             ask: PhoneAsk(id: "toolu_7", questions: [
                 PhoneQuestion(question: "Run the API tests against staging?", options: [
                     PhoneOption(label: "Yes, staging"),
@@ -95,16 +118,18 @@ actor DemoPhoneStream: PhoneFeed {
                 ]),
             ]),
             said: ["The API tests are ready.", "Run the API tests against staging?"],
-            statusAt: now, turnEnd: now
+            statusAt: now, turnEnd: now, group: "WAITS FOR YOU", asks: true
         )
     }
 
-    /// A pick for the question the session still asks: the session takes it and works.
+    /// A pick for the question the session still asks, on the machine the act names: the
+    /// session takes it, works, and moves to the top of WORKING.
     private func apply(_ act: PhoneAct) -> PhoneStream.ActOutcome {
         let pane = String(act.recID.dropFirst("pick:".count))
+        let host = act.host.isEmpty ? state.host : act.host
         guard act.recID.hasPrefix("pick:"),
               let answer = try? JSONDecoder().decode(PhoneAnswer.self, from: Data(act.text.utf8)),
-              let i = state.sessions.firstIndex(where: { $0.pane == pane })
+              let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host })
         else { return .failed("\(state.host) refused the answer: no such session") }
         guard let ask = state.sessions[i].ask, ask.id == answer.id else {
             return .gone("the session in \(pane) asks another question")
@@ -119,7 +144,10 @@ actor DemoPhoneStream: PhoneFeed {
         s.said = ["Took the answer: \(label)."]
         s.statusAt = Date()
         s.turnEnd = nil
-        state.sessions[i] = s
+        s.asks = false
+        s.group = "WORKING"
+        state.sessions.remove(at: i)
+        state.sessions.insert(s, at: state.sessions.firstIndex { $0.group == "WORKING" } ?? state.sessions.endIndex)
         state.at = Date()
         return .sent
     }

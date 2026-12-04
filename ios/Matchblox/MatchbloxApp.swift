@@ -132,7 +132,14 @@ struct MatchbloxApp: App {
                     .navigationDestination(for: SessionPath.self) { path in
                         sessionScreen(path)
                             .toolbar(.hidden, for: .navigationBar)
+                            .accessibilityHidden(router.layer != nil)
                     }
+            }
+            // BOX from a session: home over it, and `‹` back to it as it was.
+            .overlay {
+                if router.session != nil, let shown = router.layer {
+                    sessionLayer(shown)
+                }
             }
             .foregroundStyle(Theme.fg)
             .fontDesign(.monospaced)
@@ -231,8 +238,7 @@ struct MatchbloxApp: App {
                     model: needsYou,
                     onConsole: RawConsole().on ? { go(.console($0)) } : nil,
                     onSession: openSession,
-                    onSettings: { go(.hosts) },
-                    onPair: { go(.scan) }
+                    onSettings: { go(.hosts) }
                 )
                 .onAppear { needsYou.connect(hosts: store.all()) }
             case .hosts:
@@ -337,11 +343,26 @@ struct MatchbloxApp: App {
         .contentShape(Rectangle())
     }
 
-    /// Home over the console `live`, or on its own when `live` is nil.
-    private func home(behind live: Host?) -> some View {
+    /// Home or Live Activity over the open session, which stays open under it.
+    @ViewBuilder
+    private func sessionLayer(_ shown: Router.Layer) -> some View {
+        Group {
+            switch shown {
+            case .home: home(behind: nil, session: router.session?.target.name)
+            case .island: IslandView(store: store, onBack: { router.back() })
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg.ignoresSafeArea())
+        .contentShape(Rectangle())
+    }
+
+    /// Home over the console `live` or over the open `session`, or on its own when both are nil.
+    private func home(behind live: Host?, session: String? = nil) -> some View {
         HostsView(
             store: store,
             backHost: live,
+            backSession: session,
             onOpen: { host in
                 if host.fingerprint == live?.fingerprint {
                     router.back()
