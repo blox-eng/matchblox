@@ -551,7 +551,7 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 		return cannot(err)
 	}
 	next.sums, next.quiet = sums, quiet
-	if slices.ContainsFunc(next.sums, func(r review.Summary) bool { return r.State == "cannot-read" }) {
+	if slices.ContainsFunc(next.sums, func(r review.Summary) bool { return r.State == "cannot-read" || r.State == "ready" && r.Note != "" }) {
 		next.stamp = "" // read it again next scan
 	}
 	return next
@@ -693,7 +693,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case err != nil:
-			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
+			// a work branch blocks nothing: what cannot be read of it is no
+			// NEEDS YOU, only its quiet line (the owner's ruling)
+			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "ready", Note: err.Error()})
 		case !j.Done:
 			sums = append(sums, review.SummaryOf("", "", j.Review, review.Verdict{}, "ready"))
 		}

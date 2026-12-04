@@ -258,9 +258,10 @@ func TestScanSlowMatchLeavesTheOthers(t *testing.T) {
 	}
 }
 
-// Hostile: origin's head of a branch cannot be read (it shares no history
-// with the default branch). It is listed as cannot-read, and the held
-// push of main that waits is still listed on its own.
+// Hostile: origin's head of a work branch cannot be read (it shares no
+// history with the default branch). It is on the session's quiet line,
+// ready for review with why it cannot be read, never in NEEDS YOU (the
+// owner's ruling); the held push of main that waits is listed on its own.
 func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 	w := newScanWorld(t, "main")
 	orphan := w.git(w.repo, "commit-tree", w.git(w.repo, "rev-parse", "HEAD^{tree}"), "-m", "orphan")
@@ -274,7 +275,7 @@ func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 		states = append(states, r.State+":"+r.Head)
 	}
 	slices.Sort(states)
-	if want := []string{"cannot-read:" + orphan, "waits:" + head}; !slices.Equal(states, want) || !slices.ContainsFunc(got, func(r review.Summary) bool { return r.State == "cannot-read" && r.Note != "" }) {
+	if want := []string{"ready:" + orphan, "waits:" + head}; !slices.Equal(states, want) || !slices.ContainsFunc(got, func(r review.Summary) bool { return r.State == "ready" && r.Note != "" }) {
 		t.Fatalf("Reviews = %+v, want %q with a reason", got, want)
 	}
 }

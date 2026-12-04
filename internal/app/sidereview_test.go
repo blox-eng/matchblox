@@ -226,6 +226,21 @@ func TestAReadyCardIsNotNeedsYou(t *testing.T) {
 	}
 }
 
+// A work branch the scan cannot read is on the session's quiet line, with
+// why, never in NEEDS YOU (the owner's ruling).
+func TestAnUnreadableReadyBranchIsAQuietLine(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.State, sum.Why, sum.Commits, sum.Files, sum.Note = "ready", nil, 0, 0, "it shares no history with origin's main"
+	m, s := reviewModel(t, sum, nil)
+	if h := m.sideStateOf(s); h == sideNeed {
+		t.Fatal("a work branch the review cannot read is in NEEDS YOU")
+	}
+	got := plainLines(m.sideRow(s, 100, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "ready for review · the review cannot read · it shares no history") {
+		t.Fatalf("the row reads %q", got)
+	}
+}
+
 // readyOf is a branch of ux-pass ready for review.
 func readyOf(branch string) review.Summary {
 	return review.Summary{Session: "ux-pass", Repo: "acme/app", Branch: branch, Head: "3f9a2c1e5b", Commits: 1, Files: 1, Added: 4, State: "ready"}

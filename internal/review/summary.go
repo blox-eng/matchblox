@@ -16,7 +16,8 @@ import (
 // size and why its push waits, never the diff's text. State is "waits",
 // "pushed-unreviewed" when origin has a head that the gate would hold and
 // that no one approved or let through, "cannot-read" with Note saying why,
-// or "ready": a work branch pushed and not approved, which blocks nothing.
+// or "ready": a work branch pushed and not approved, which blocks nothing,
+// with Note saying why when it cannot be read.
 type Summary struct {
 	Session string   `json:"session"`
 	Pane    string   `json:"pane,omitempty"`   // the session's pane: two sessions may share a name
