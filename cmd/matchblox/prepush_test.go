@@ -89,6 +89,10 @@ func newHookWorld(t *testing.T) *hookWorld {
 	w.git(w.env, w.repo, "push", "-q", "origin", "main")
 	w.start = w.git(w.env, w.repo, "rev-parse", "HEAD")
 	w.serve(root)
+	// a match works in the checkout: the service answers its pushes
+	if err := w.records().RecordPush(review.PushRecord{Dir: w.repo, Branch: "main"}); err != nil {
+		t.Fatal(err)
+	}
 	return w
 }
 
@@ -1006,8 +1010,8 @@ func TestHoldReadsTheServiceConfig(t *testing.T) {
 }
 
 // The service records each branch of a push it judges, from the top of
-// the checkout, also when git ran in a subfolder. A push from no working
-// tree (a bare clone) is judged and records nothing.
+// the checkout, also when git ran in a subfolder. A push from a bare
+// clone no match works in is refused and records nothing.
 func TestTheServiceRecordsTheCheckoutOfAPush(t *testing.T) {
 	w := newHookWorld(t)
 	w.svc.PeerPane = func(int) string { return "" }
@@ -1021,15 +1025,16 @@ func TestTheServiceRecordsTheCheckoutOfAPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	ps, err := w.records().Pushes()
+	ps = slices.DeleteFunc(ps, func(p review.PushRecord) bool { return p.Head == "" }) // the world's own record
 	if err != nil || len(ps) != 1 || ps[0].Dir != top || ps[0].Branch != "feat" || ps[0].Head != head || ps[0].Held {
 		t.Fatalf("pushes %+v, %v: want one from %s on feat at %s", ps, err, top, head[:7])
 	}
 	bare := filepath.Join(t.TempDir(), "bare.git")
 	w.git(w.env, w.repo, "clone", "-q", "--bare", w.repo, bare)
-	if out, err := w.try(w.match(), bare, "push", w.remote, "feat:bare-feat"); err != nil {
-		t.Fatalf("a push from a bare clone waits: %v\n%s", err, out)
+	if out, err := w.try(w.match(), bare, "push", w.remote, "feat:bare-feat"); err == nil || !strings.Contains(out, "no match") {
+		t.Fatalf("a push from a bare clone of no match: %v\n%s, want a refusal", err, out)
 	}
-	if ps, err := w.records().Pushes(); err != nil || len(ps) != 1 {
+	if ps, err := w.records().Pushes(); err != nil || len(ps) != 2 {
 		t.Fatalf("pushes %+v, %v after a bare clone's push, want the one", ps, err)
 	}
 }

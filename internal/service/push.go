@@ -42,6 +42,9 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		return proto.PushReply{Why: "push waits: matchblox cannot tell which checkout pushes"}
 	}
 	run := s.reviewGit()
+	if !s.matchCheckout(ctx, run, ask.Dir) {
+		return proto.PushReply{Why: "push waits: matchblox finds no match working in " + ask.Dir}
+	}
 	repo := review.RepoKey(ctx, run, ask.Dir)
 	var fault string // why a line to the default branch waits unjudged
 	records, err := s.reviewRecords()
@@ -104,6 +107,39 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		}
 	}
 	return proto.PushReply{}
+}
+
+// matchCheckout: dir is the top of a checkout a live match works in, a
+// worktree of the repository a session's folder is in, as git in that
+// folder lists them, or a checkout a push was recorded from. No git runs
+// in dir itself before this says yes.
+func (s *Service) matchCheckout(ctx context.Context, run gitscan.Runner, dir string) bool {
+	dir = filepath.Clean(dir)
+	if records, err := s.reviewRecords(); err == nil {
+		if ps, err := records.Pushes(); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == dir }) {
+			return true
+		}
+	}
+	s.mu.Lock()
+	sessions := slices.Clone(s.cur.Sessions)
+	s.mu.Unlock()
+	var asked []string
+	for _, x := range sessions {
+		if x.Cwd == "" || slices.Contains(asked, x.Cwd) {
+			continue
+		}
+		asked = append(asked, x.Cwd)
+		out, err := run(ctx, x.Cwd, "worktree", "list", "--porcelain")
+		if err != nil {
+			continue
+		}
+		for line := range strings.SplitSeq(string(out), "\n") {
+			if p, ok := strings.CutPrefix(line, "worktree "); ok && filepath.Clean(p) == dir {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hold is what every line of one push is decided with.

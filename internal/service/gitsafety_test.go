@@ -4,9 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 )
 
@@ -66,5 +68,30 @@ func TestTheServicesGitRunsNoSignatureProgram(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the service's git ran the checkout's signature program")
+	}
+}
+
+// Hostile: a process asks the service about a push from a folder no match
+// works in. The service reads nothing there and refuses.
+func TestAPushFromAFolderOfNoMatchIsRefused(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.s.PeerPane = func(int) string { return "" }
+	planted := filepath.Join(t.TempDir(), "planted")
+	w.git(filepath.Dir(planted), "clone", "-q", w.remote, planted)
+	head := w.git(planted, "rev-parse", "HEAD")
+	ask := proto.PushAsk{Dir: planted, Remote: "origin", URL: w.remote,
+		Refs: "refs/heads/feat " + head + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"}
+	if why := pushOver(t, w.s, 4242, ask); !strings.Contains(why, "no match") {
+		t.Fatalf("got %q, want a refusal: no match works in %s", why, planted)
+	}
+	ps, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == planted }) {
+		t.Fatalf("pushes %+v: a folder of no match is recorded", ps)
+	}
+	if why := pushOver(t, w.s, 4242, w.askOf("feat", w.commit("notes.txt"))); why != "" {
+		t.Fatalf("a push from the match's checkout waits: %q", why)
 	}
 }
