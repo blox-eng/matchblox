@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -335,9 +336,10 @@ func gitRecs(snap sample.Snapshot, git *gitscan.Report) []Rec {
 					Title:    fmt.Sprintf("Update %s in %s", repo.Main, filepath.Base(repo.Path)),
 					Evidence: fmt.Sprintf("%s is %d commits behind its remote and %d sessions work on it", repo.Main, repo.Behind, wt.Sessions),
 					// It changes a checkout agents work in. The runner never lets
-					// git ask for credentials and stops it after two minutes.
+					// git ask for credentials and stops it after two minutes. The
+					// checkout's hooks and file monitor are the agent's: off.
 					Second: &Action{Label: "fast-forward", Destructive: true, Steps: one(
-						"git", "-C", wt.Path, "pull", "--ff-only")},
+						"git", "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false", "-C", wt.Path, "pull", "--ff-only")},
 				})
 			}
 		}
