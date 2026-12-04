@@ -82,8 +82,16 @@ final class NeedsYouTests: XCTestCase {
         keep(app, "4 the answer sheet")
         closeSheet(app)
 
+        let migrate = row(app, "desk", "migrate")
+        XCTAssertGreaterThan(migrate.frame.minY, group(app, "WAITS FOR YOU").frame.minY, "migrate is not in WAITS FOR YOU")
+        let working = group(app, "WORKING")
+        for _ in 0..<5 where !working.exists {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertLessThan(migrate.frame.minY, working.frame.minY, "migrate is not in WAITS FOR YOU")
+
         let terminal = app.descendants(matching: .any)["session-terminal"]
-        row(app, "desk", "migrate").tap()
+        migrate.tap()
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "migrate · ")
         XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a turn that ended opened a sheet")
@@ -128,10 +136,12 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["row-build-box-question"].exists, "build-box's rows stay")
         XCTAssertTrue(app.descendants(matching: .any)["row-desk-api-fix"].exists)
+        let why = app.staticTexts["host key changed: check it on desk"]
+        XCTAssertFalse(why.exists, "All shows build-box's reason")
         keep(app, "5 build-box down")
 
         chip.tap()
-        XCTAssertTrue(app.staticTexts["host key changed: check it on desk"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(why.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(line.exists, app.debugDescription)
         XCTAssertFalse(app.descendants(matching: .any)["row-desk-api-fix"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["empty"].exists, "an unreachable machine says it has no sessions")

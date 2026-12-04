@@ -105,9 +105,6 @@ final class NeedsYouModel {
     @ObservationIgnored private var names = PhoneLinks()
     /// One link per paired computer, which the sessions it opens share.
     @ObservationIgnored private let hostLinks = Links()
-    /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
-    /// the app opens its console with the line.
-    @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
     @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var reviewTasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextID = 0
@@ -421,9 +418,6 @@ final class NeedsYouModel {
             links[id].problem = why
         case .outdated(let outdated):
             links[id].phase = .outdated(outdated)
-            if links.allSatisfy({ $0.state == nil }) {
-                onFallback(links[id].host, Opening.fallbackLine(host: links[id].label, update: outdated))
-            }
         case .reaching(let since, let says):
             links[id].phase = .reaching(since: since, says: says)
             finishAll(link: link, "Can't reach \(links[id].label) yet; the answer was not sent")

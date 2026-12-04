@@ -153,7 +153,7 @@ actor DemoPhoneStream: PhoneFeed {
     }
 }
 
-/// The acts the demo's feeds received: clears and snoozes add none.
+/// The acts the demo's feeds received.
 @MainActor
 @Observable
 final class DemoActs {

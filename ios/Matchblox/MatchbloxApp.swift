@@ -388,8 +388,8 @@ struct MatchbloxApp: App {
         )
     }
 
-    /// The `BOX` stamp: home, over the raw console, which stays connected; from a session, home
-    /// in its place. The keyboard goes down so it does not sit over home.
+    /// The `BOX` stamp: home, drawn over the raw console or the session, which stays connected.
+    /// The keyboard goes down so it does not sit over home.
     private func openHome() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         router.box()
@@ -402,8 +402,8 @@ struct MatchbloxApp: App {
         router.go(next)
     }
 
-    /// A card, a buzz, the island or a link opens its session over Needs you. A push under a
-    /// sheet still on screen leaves the session screen blank, so a card's sheet closes first and
+    /// A row, a buzz, the island or a link opens its session over home. A push under a sheet
+    /// still on screen leaves the session screen blank, so the answer sheet closes first and
     /// opens it from its `onDismiss`; the belt editor or a link's sheet closes first too.
     private func openSession(_ target: SessionTarget) {
         if needsYou.sheet != nil {
