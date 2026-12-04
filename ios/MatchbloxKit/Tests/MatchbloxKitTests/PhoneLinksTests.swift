@@ -36,7 +36,7 @@ final class PhoneLinksTests: XCTestCase {
         let claimed = links.claim(state, for: 1)
         XCTAssertEqual(claimed.sessions.map(\.host), ["Desk", "build-box"])
         XCTAssertEqual(claimed.hosts.map(\.name), ["Desk", "build-box"])
-        XCTAssertEqual(DeskList(state: claimed, chip: .machine("Desk")).groups.flatMap(\.rows).map(\.name), ["api"])
+        XCTAssertEqual(DeskList(state: claimed, chip: .own).groups.flatMap(\.rows).map(\.name), ["api"])
     }
 
     /// The desk is paired as build-box and also lists a machine named build-box: whose row is

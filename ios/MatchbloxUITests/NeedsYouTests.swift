@@ -147,6 +147,42 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["empty"].exists, "an unreachable machine says it has no sessions")
     }
 
+    /// build-box is paired directly too, and desk reaches it with the same host key: its rows
+    /// and its chip show once, through desk. ⚙ says so and removes the direct pairing, after it
+    /// asks.
+    @MainActor
+    func testDirectPairingShowsOnce() {
+        let app = launched(extra: ["-demoDirectBuildBox"])
+        let question = app.descendants(matching: .any).matching(identifier: "row-build-box-question")
+        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(question.count, 1, "build-box's row shows twice")
+        XCTAssertEqual(app.buttons.matching(identifier: "chip-build-box").count, 1, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["build-box: not reachable — desk tries again"].exists)
+        XCTAssertTrue(app.staticTexts["limits"].label.contains("42%"), "All shows desk's limits: \(app.staticTexts["limits"].label)")
+        keep(app, "7 one pairing")
+
+        app.buttons["settings"].tap()
+        let notice = app.staticTexts["build-box now comes through desk"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), app.debugDescription)
+        let remove = app.buttons["Remove the direct pairing"]
+        XCTAssertTrue(remove.exists, app.debugDescription)
+        remove.tap()
+        let keepIt = app.buttons["direct-remove-keep"]
+        XCTAssertTrue(keepIt.waitForExistence(timeout: 5), "the remove did not ask")
+        keepIt.tap()
+        XCTAssertTrue(notice.exists, "keep removed the pairing")
+        keep(app, "8 the notice")
+
+        remove.tap()
+        app.buttons["direct-remove-confirm"].tap()
+        XCTAssertTrue(app.staticTexts["The direct pairing of build-box is removed."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(notice.exists, "the notice stays after the remove")
+
+        app.buttons["Needs you"].tap()
+        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 10), "build-box's rows went with the direct pairing")
+        XCTAssertEqual(question.count, 1)
+    }
+
     /// An older desk sends no list: home says to update it, above the sessions it still sends.
     @MainActor
     func testOldDeskSaysUpdate() {
