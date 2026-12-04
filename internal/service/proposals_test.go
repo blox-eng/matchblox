@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/config"
-	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -62,7 +62,7 @@ func proposalWorldOf(t *testing.T, comments []string) (*scanWorld, review.Propos
 	w.s.LookPath = func(cmd string) (string, error) { return "/usr/bin/" + cmd, nil }
 	w.s.LearnRun = (&fakeModel{out: envelope(threeIDs)}).run
 	w.s.learnLog = &syncBuffer{}
-	w.learnNow(review.RepoKey(t.Context(), gitscan.Git, w.repo))
+	w.learnNow(review.RepoKey(t.Context(), gitread.Run, w.repo))
 	w.scan()
 	ps := w.s.State().Proposals
 	if len(ps) != 1 {

@@ -1,7 +1,8 @@
 // Package gitscan reports on the checkouts agents work in: dirty paths, how
 // far the default branch is behind its remote, and which worktrees are safe
-// to remove. Every git call is read-only and skips optional locks, so it
-// never contends with the agents' own git use.
+// to remove. Its reads go through a Runner, gitread.Run in the service:
+// in-process, writing nothing, so they never contend with the agents' own
+// git use.
 package gitscan
 
 import (
@@ -20,8 +21,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/blox-eng/matchblox/internal/gitsafe"
 )
 
 type Report struct {
@@ -117,14 +116,8 @@ type Input struct {
 	Remote      string
 }
 
-// Runner runs git with the given arguments in dir.
+// Runner answers git with the given arguments in dir.
 type Runner func(ctx context.Context, dir string, args ...string) ([]byte, error)
-
-func Git(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...) //nolint:gosec // argv, never a shell string
-	cmd.Env = append(os.Environ(), append(gitsafe.Env, "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")...)
-	return cmd.Output()
-}
 
 // ErrTooLarge: git said more than the reader takes.
 var ErrTooLarge = errors.New("git said more than matchblox reads")

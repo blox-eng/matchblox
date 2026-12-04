@@ -51,11 +51,19 @@ func prepush(args []string, stdin io.Reader, stdout, stderr io.Writer, getenv fu
 	if len(args) >= 2 {
 		remoteName, remoteURL = args[0], args[1]
 	}
-	if why := holdPush(ctx, gitscan.Git, in, transport.SocketPath(), remoteName, remoteURL); why != "" {
+	if why := holdPush(ctx, agentGit, in, transport.SocketPath(), remoteName, remoteURL); why != "" {
 		_, _ = fmt.Fprintln(stderr, why)
 		return 1
 	}
 	return 0
+}
+
+// agentGit runs git as the agent whose push this is, in its own clone:
+// the hook asks the remote and fetches, which the reader does not.
+func agentGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // argv, never a shell string
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	return cmd.Output()
 }
 
 // runRepoHook runs the repository's own hook called name, if it has one

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/host"
 	"github.com/blox-eng/matchblox/internal/procfs"
@@ -24,7 +25,7 @@ func CheckGuard(g advice.Guard) error {
 	if g.Worktree != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		return gitscan.VerifyRemovable(ctx, gitscan.Git, g.Worktree, ProcessCwds())
+		return gitscan.VerifyRemovable(ctx, gitread.Run, g.Worktree, ProcessCwds())
 	}
 	return nil
 }

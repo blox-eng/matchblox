@@ -49,6 +49,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/demo"
 	"github.com/blox-eng/matchblox/internal/doors"
 	"github.com/blox-eng/matchblox/internal/filestamp"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/guard"
 	"github.com/blox-eng/matchblox/internal/history"
@@ -1331,7 +1332,7 @@ func serviceCmd() (*exec.Cmd, func(), error) {
 const staleAfter = 15 * time.Second
 
 func gitSource(cfg config.Config) service.GitSource {
-	scanner := &gitscan.Scanner{Git: gitscan.Git, Merged: gitscan.GHMerged, Open: gitscan.GHOpen, RecheckIdle: 2 * time.Hour}
+	scanner := &gitscan.Scanner{Git: gitread.Run, Merged: gitscan.GHMerged, Open: gitscan.GHOpen, RecheckIdle: 2 * time.Hour}
 	return func(sessionCwds []string) gitscan.Report {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -1346,7 +1347,7 @@ func gitSource(cfg config.Config) service.GitSource {
 	}
 }
 func shipsSource(cfg config.Config, dir string) service.ShipsSource {
-	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitscan.Git, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy}
+	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitread.Run, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy}
 	return func(ctx context.Context, sessions []sample.Session, git *gitscan.Report) ships.Report {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()

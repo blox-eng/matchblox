@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -63,7 +64,7 @@ func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
 		t.Fatal(err)
 	}
 	// a service that watched this repository before: no branch starts quiet
-	for _, key := range []string{review.RepoKey(context.Background(), gitscan.Git, w.repo), w.git(w.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")} {
+	for _, key := range []string{review.RepoKey(context.Background(), gitread.Run, w.repo), w.git(w.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")} {
 		if err := mustRecords(t, w.s).MarkStarted(key); err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +102,7 @@ func (w *scanWorld) commit(name string) string {
 
 func (w *scanWorld) store(branch string) *review.Store {
 	w.t.Helper()
-	st, err := review.Open(w.s.reviewsRoot(), review.RepoKey(context.Background(), gitscan.Git, w.repo), branch)
+	st, err := review.Open(w.s.reviewsRoot(), review.RepoKey(context.Background(), gitread.Run, w.repo), branch)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestScanUnreadableHistoryWaits(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte("[review]\ngate = \"careful\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	history := filepath.Join(w.s.reviewsRoot(), url.PathEscape(review.RepoKey(context.Background(), gitscan.Git, w.repo)), "history.jsonl")
+	history := filepath.Join(w.s.reviewsRoot(), url.PathEscape(review.RepoKey(context.Background(), gitread.Run, w.repo)), "history.jsonl")
 	if err := os.MkdirAll(filepath.Dir(history), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -662,7 +663,7 @@ func TestAForgedPassIsNoPass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := review.RepoKey(t.Context(), gitscan.Git, w.repo)
+	repo := review.RepoKey(t.Context(), gitread.Run, w.repo)
 	store := filepath.Join(w.s.reviewsRoot(), url.PathEscape(repo), "main.json")
 	forged := fmt.Sprintf(`{"passes":{%q:[{"head":%q}]}}`, w.remote+" refs/heads/main", head)
 	if err := os.MkdirAll(filepath.Dir(store), 0o700); err != nil {

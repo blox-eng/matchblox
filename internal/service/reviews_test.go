@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
@@ -637,7 +638,7 @@ func TestYSettlesTheHoldsPush(t *testing.T) {
 	amended := w.git(w.repo, "rev-parse", "HEAD")
 	judge := func() review.Judgment {
 		t.Helper()
-		j, err := review.Judge(t.Context(), gitscan.Git, w.repo, review.JudgeInput{
+		j, err := review.Judge(t.Context(), gitread.Run, w.repo, review.JudgeInput{
 			SHA: amended, Branch: "feat", Ref: "refs/heads/feat", RemoteSHA: a,
 			Remote: review.RemoteView{Name: "origin", URL: w.remote, DefaultBranch: "main", Heads: map[string]string{
 				"main": w.git(w.repo, "rev-parse", "main"), "feat": a,
@@ -756,7 +757,7 @@ func (w *scanWorld) holdPush(branch string) bool {
 		}
 	}
 	ref := "refs/heads/" + branch
-	j, err := review.Judge(w.t.Context(), gitscan.Git, w.repo, review.JudgeInput{
+	j, err := review.Judge(w.t.Context(), gitread.Run, w.repo, review.JudgeInput{
 		SHA: head, Branch: branch, Ref: ref, RemoteSHA: heads[branch],
 		Remote: review.RemoteView{Name: "origin", URL: w.remote, DefaultBranch: "main", Heads: heads},
 		Repo:   "r", Store: w.store(branch), Stop: "every",

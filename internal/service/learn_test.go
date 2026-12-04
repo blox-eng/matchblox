@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
-	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 )
@@ -86,7 +86,7 @@ func learnWorld(t *testing.T, cfg string) (*scanWorld, *fakeModel, *syncBuffer, 
 	w.s.LookPath = func(cmd string) (string, error) { return "/usr/bin/" + cmd, nil }
 	w.s.LearnRun = model.run
 	w.s.learnLog = log
-	return w, model, log, review.RepoKey(context.Background(), gitscan.Git, w.repo)
+	return w, model, log, review.RepoKey(context.Background(), gitread.Run, w.repo)
 }
 
 // learnNow is a send's learning, waited for.
