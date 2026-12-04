@@ -101,6 +101,20 @@ func TestFastForwardRunsNoProgramOfTheCheckout(t *testing.T) {
 			gitreadtest.Git(t, app, "config", "core.worktree", elsewhere)
 			gitreadtest.Git(t, app, "config", "--global", "filter.planted.smudge", script)
 		},
+		"git folder named with a trailing space": func(t *testing.T, app, script string) {
+			root := t.TempDir()
+			clean, spaced := filepath.Join(root, "g"), filepath.Join(root, "g ")
+			if err := os.Rename(filepath.Join(app, ".git"), clean); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command("cp", "-a", clean, spaced).CombinedOutput(); err != nil {
+				t.Fatalf("cp: %v\n%s", err, out)
+			}
+			gitreadtest.Git(t, app, "--git-dir", spaced, "config", "filter.planted.smudge", script)
+			if err := os.WriteFile(filepath.Join(app, ".git"), []byte("gitdir: "+spaced+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"ext remote": func(t *testing.T, app, script string) {
 			gitreadtest.Git(t, app, "config", "remote.origin.url", "ext::"+script+" %S")
 			gitreadtest.Git(t, app, "config", "protocol.ext.allow", "always")
@@ -109,7 +123,7 @@ func TestFastForwardRunsNoProgramOfTheCheckout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, app := behindClone(t)
 			rest := "exit 1" // as upload-pack or a helper: no answer
-			if name == "smudge filter" || name == "core.worktree" {
+			if name == "smudge filter" || name == "core.worktree" || name == "git folder named with a trailing space" {
 				rest = "cat"
 			}
 			script, marker := gitreadtest.Program(t, rest)

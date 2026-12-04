@@ -11,10 +11,13 @@ import (
 	"strings"
 
 	"github.com/go-git/gcfg"
-	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/storage"
+	"github.com/go-git/go-git/v5/storage/filesystem"
+	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 )
 
 // repo is one open repository, read for one command.
@@ -50,12 +53,11 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	if !validHead(r.gitDir) {
 		return nil, errNotRepo
 	}
-	r.common = r.gitDir
-	if b, err := os.ReadFile(filepath.Join(r.gitDir, "commondir")); err == nil {
-		r.common = strings.TrimSpace(string(b))
-		if !filepath.IsAbs(r.common) {
-			r.common = filepath.Join(r.gitDir, r.common)
-		}
+	if r.common, err = commonDir(r.gitDir); err != nil {
+		return nil, err
+	}
+	if !placed(r.top, r.gitDir, r.common) {
+		return nil, errors.New("gitread: refused: the checkout's git folder is outside it and no worktree's of a repository")
 	}
 	if r.local, err = readConfig(filepath.Join(r.common, "config")); err != nil {
 		return nil, err
@@ -82,11 +84,8 @@ func open(ctx context.Context, dir string) (*repo, error) {
 		return nil, errors.New("gitread: refused: the repository borrows objects from another")
 	}
 	r.all = append(userConfig(), r.local...)
-	g, err := git.PlainOpenWithOptions(r.top, &git.PlainOpenOptions{EnableDotGitCommonDir: true})
-	if err != nil {
-		return nil, fmt.Errorf("gitread: cannot open the repository: %w", err)
-	}
-	r.st = g.Storer
+	fs := dotgit.NewRepositoryFilesystem(osfs.New(r.gitDir), osfs.New(r.common))
+	r.st = filesystem.NewStorage(fs, cache.NewObjectLRUDefault())
 	shallow, err := r.st.Shallow()
 	if err != nil {
 		return nil, err
@@ -133,9 +132,13 @@ func discover(dir string) (top, gitDir string, err error) {
 			if err != nil {
 				return "", "", err
 			}
-			target, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
+			rest, ok := strings.CutPrefix(string(b), "gitdir: ")
 			if !ok {
 				return "", "", errNotRepo
+			}
+			target, err := pathIn(rest)
+			if err != nil {
+				return "", "", err
 			}
 			if !filepath.IsAbs(target) {
 				target = filepath.Join(p, target)
@@ -148,6 +151,77 @@ func discover(dir string) (top, gitDir string, err error) {
 			return "", "", errNotRepo
 		}
 	}
+}
+
+// pathIn is the path a .git file or a commondir names, read as git reads
+// it: every byte but the CRs and LFs at its end. A path that still starts
+// or ends with white space, or holds a line break, is refused: git takes
+// the space as part of the name, which a reader that trims misreads.
+func pathIn(b string) (string, error) {
+	p := strings.TrimRight(b, "\r\n")
+	if p == "" {
+		return "", errNotRepo
+	}
+	if strings.TrimSpace(p) != p || strings.ContainsAny(p, "\r\n") {
+		return "", errors.New("gitread: refused: the repository names its git folder with white space at an end")
+	}
+	return p, nil
+}
+
+// commonDir is the folder gitDir's worktrees share: the one its commondir
+// file names, relative to gitDir, else gitDir itself.
+func commonDir(gitDir string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	if errors.Is(err, os.ErrNotExist) {
+		return gitDir, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	p, err := pathIn(string(b))
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(gitDir, p)
+	}
+	return filepath.Clean(p), nil
+}
+
+// placed tells if a checkout's git folder is where git itself puts one:
+// inside the checkout; a linked worktree's, <repo>/.git/worktrees/<name>;
+// or a submodule's, under <super>/.git/modules of a superproject the
+// checkout is in. The common folder is the git folder itself, or the one
+// whose worktrees/<name> it is. Links are followed first.
+func placed(top, gitDir, common string) bool {
+	real := func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	gitDir, common = real(gitDir), real(common)
+	if common != gitDir && filepath.Join(common, "worktrees", filepath.Base(gitDir)) != gitDir {
+		return false
+	}
+	if within(top, gitDir) {
+		return true
+	}
+	if common != gitDir {
+		return filepath.Base(common) == ".git" || placed(top, common, common)
+	}
+	for d := filepath.Dir(gitDir); filepath.Dir(d) != d; d = filepath.Dir(d) {
+		if filepath.Base(d) == "modules" && filepath.Base(filepath.Dir(d)) == ".git" {
+			return within(filepath.Dir(filepath.Dir(d)), top)
+		}
+	}
+	return false
+}
+
+// within tells if path is dir or inside it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // refuse is an error when the repository's config asks for what the reader
