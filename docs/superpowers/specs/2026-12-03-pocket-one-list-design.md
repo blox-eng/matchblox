@@ -101,6 +101,9 @@ When it goes wrong:
 - 2026-12-03 — The phone drops its own snooze, clear and "opened" marks. Pocket opens on `All`. — the owner.
 - 2026-12-03: spec approved. Decided by: the owner.
 - 2026-12-04 — One hop: the phone sees the paired machine and the machines in its hosts file, nothing deeper — because two machines can list each other, and each session must show once. — the owner.
+- 2026-12-04 — The left swipe keeps three buttons: 15 min (the full swipe), Snooze (15 min, 1 h, until it asks again) and Kill (never a full swipe, always asks) — because one iOS swipe button cannot both act on a full swipe and open a menu on a tap. — the owner.
+- 2026-12-04 — A session's key row shows Esc and ^C at rest, beside ◂ ↑ ↓ ⏎, so interrupting an agent is one tap — because they sat one swipe away and the owner wants them at hand. — the owner.
+- 2026-12-04 — A direct pairing gives way to a desk only when the desk's rows for that machine match what the machine itself lists, not on the host key alone — because a desk taken over could otherwise hide a machine's real rows behind made-up ones. Two ways were shown: accept as a known limit, or cross-check. — the owner.
 - 2026-12-02 — The raw console is a home setting only, never a fallback. — the owner (earlier ruling, kept).
 
 ## Left to the builder
