@@ -322,6 +322,24 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["row-build-box-api-fix"].waitForNonExistence(timeout: 5), "the killed row stays")
     }
 
+    /// Another agent starts in the pane while the kill dialog is up: Kill names the agent the
+    /// dialog asked about, which the desk refuses as ended, and the new agent's row stays.
+    @MainActor
+    func testKillActsOnTheAgentItNamed() {
+        let app = launched(extra: ["-demoActLog", "-demoSwapAgent"])
+        swipe(row(app, "build-box", "api-fix"), left: true, full: false)
+        tapSwipe(app, "Kill")
+        XCTAssertTrue(app.staticTexts["Kill api-fix on build-box?"].waitForExistence(timeout: 5), app.debugDescription)
+        // The demo starts another agent in the pane 1 s after the dialog opens.
+        Thread.sleep(forTimeInterval: 3)
+        dialogButton(app, "Kill").tap()
+        expect(app.staticTexts["demo-acts"], says: "1 acts sent")
+        XCTAssertEqual(last(app), "kill:%4 host=build-box text=anyway confirm=y id=36a41287087d", "the kill named another agent")
+        let ended = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "That session ended")).firstMatch
+        XCTAssertTrue(ended.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(row(app, "build-box", "api-fix").exists, "the new agent's row went")
+    }
+
     /// A full right swipe holds the row on its machine: it moves to HELD, and `Held · Undo`
     /// lets it go again, back to its group.
     @MainActor
@@ -339,7 +357,11 @@ final class NeedsYouTests: XCTestCase {
 
         swipe(row(app, "build-box", "question"), left: false, full: true)
         expect(app.staticTexts["demo-acts"], says: "3 acts sent")
-        XCTAssertTrue(app.staticTexts["undo-line"].waitForNonExistence(timeout: 8), "Held · Undo stays past 5 s")
+        let undo = app.staticTexts["undo-line"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 2), app.debugDescription)
+        Thread.sleep(forTimeInterval: 3)
+        XCTAssertTrue(undo.exists, "Held · Undo went before 5 s")
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5), "Held · Undo stays past 5 s")
         let held = row(app, "build-box", "question")
         XCTAssertGreaterThan(held.frame.minY, group(app, "HELD").frame.minY, "the held row is not in HELD")
         XCTAssertEqual(group(app, "HELD").label, "HELD, 2")
@@ -419,7 +441,8 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     private func dialogButton(_ app: XCUIApplication, _ label: String) -> XCUIElement {
         let sheet = app.sheets.firstMatch
-        return sheet.exists ? sheet.buttons[label] : app.buttons[label].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "no dialog: \(app.debugDescription)")
+        return sheet.buttons[label]
     }
 
     /// Every field of the last act the demo received.
