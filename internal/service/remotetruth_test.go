@@ -345,3 +345,23 @@ func TestAnOkOfAForkBranchClearsIt(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want the ok to clear feat", got)
 	}
 }
+
+// A remote with two push URLs: a push to either is judged as the
+// remote's, and goes when the change waits for no one.
+func TestEachPushURLOfARemoteIsItsOwn(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "%0" }
+	mirror := filepath.Join(filepath.Dir(w.remote), "mirror.git")
+	w.git(w.repo, "clone", "-q", "--bare", w.remote, mirror)
+	w.git(w.repo, "remote", "set-url", "--add", "--push", "origin", w.remote)
+	w.git(w.repo, "remote", "set-url", "--add", "--push", "origin", mirror)
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit("docs/a.md")
+	for _, url := range []string{w.remote, mirror} {
+		ask := w.askOf("main", head)
+		ask.URL = url
+		if why := pushOver(t, w.s, 4242, ask); why != "" {
+			t.Fatalf("the push to %s waits: %q", filepath.Base(url), why)
+		}
+	}
+}

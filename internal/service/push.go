@@ -79,7 +79,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	}
 	remote := review.RemoteView{Name: ask.Remote, URL: ask.URL, Heads: map[string]string{}}
 	urls, _ := pushURLs(ctx, run, ask.Dir)
-	if !slices.Contains(slices.Collect(maps.Values(urls)), ask.URL) { // the service asks no other URL
+	if remoteOfURL(urls, ask.URL) == "" { // the service asks no other URL
 		err = errors.New("no remote of the checkout")
 		if fault == "" {
 			fault = "push waits: matchblox asks only a remote of the checkout · add " + ask.URL + " as one, then push again"

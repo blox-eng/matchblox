@@ -61,8 +61,8 @@ type reviewSeen struct {
 	dir, gitDir, commonDir string
 	gitStamp, stamp        string // stamp "": decide again next scan
 	repo                   string
-	remotes                map[string]string            // push url by remote name
-	views                  map[string]review.RemoteView // what each remote answered, by name
+	remotes                map[string][]string          // push urls by remote name
+	views                  map[string]review.RemoteView // what each push url answered
 	sums                   []review.Summary
 	quiet                  []string // remote refs this read kept as they were
 }
@@ -543,8 +543,10 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 	}
 	next.views = map[string]review.RemoteView{}
 	for _, name := range sortedKeys(next.remotes) {
-		if v, ok := s.remoteView(ctx, dir, name, next.remotes[name]); ok {
-			next.views[name] = v
+		for _, url := range next.remotes[name] {
+			if v, ok := s.remoteView(ctx, dir, name, url); ok {
+				next.views[url] = v
+			}
 		}
 	}
 	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + viewsStamp(next.views) + s.reviewScan.cfgStamp
@@ -590,20 +592,32 @@ func hasGitAbove(dir string) bool {
 	}
 }
 
-// pushURLs is the push url of each remote of the checkout in dir.
-func pushURLs(ctx context.Context, run gitscan.Runner, dir string) (map[string]string, error) {
+// pushURLs is the push urls of each remote of the checkout in dir: a
+// remote may push to several.
+func pushURLs(ctx context.Context, run gitscan.Runner, dir string) (map[string][]string, error) {
 	out, err := run(ctx, dir, "remote", "-v")
 	if err != nil {
 		return nil, fmt.Errorf("git cannot list the remotes: %w", err)
 	}
-	urls := map[string]string{}
+	urls := map[string][]string{}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		name, rest, ok := strings.Cut(line, "\t")
-		if u, isPush := strings.CutSuffix(rest, " (push)"); ok && isPush && name != "" {
-			urls[name] = u
+		if u, isPush := strings.CutSuffix(rest, " (push)"); ok && isPush && name != "" && !slices.Contains(urls[name], u) {
+			urls[name] = append(urls[name], u)
 		}
 	}
 	return urls, nil
+}
+
+// remoteOfURL is the name of the remote in urls that pushes to url, ""
+// none.
+func remoteOfURL(urls map[string][]string, url string) string {
+	for _, name := range sortedKeys(urls) {
+		if slices.Contains(urls[name], url) {
+			return name
+		}
+	}
+	return ""
 }
 
 // reviewRef is one ref of one remote the scan judges.
@@ -635,8 +649,8 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		return nil, nil, err
 	}
 	defaults := records.Defaults()
-	views := map[string]review.RemoteView{} // by remote name: what it answered
-	for name, v := range m.views {
+	views := map[string]review.RemoteView{} // by push url: what it answered
+	for url, v := range m.views {
 		if v.DefaultBranch == "" {
 			v.DefaultBranch = defaults[v.URL].Branch
 		}
@@ -652,7 +666,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			}
 			defaults[v.URL] = first[v.URL]
 		}
-		views[name] = v
+		views[url] = v
 	}
 	cfg := s.reviewScan.cfg
 	// lacks is why the clone cannot read sha, which the service never
@@ -744,13 +758,21 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	// A review starts once per checkout and per repository a remote is: a
 	// remote the agent adds or points elsewhere starts nothing quiet again.
 	checkoutStarted := records.Started(m.commonDir)
-	names := sortedKeys(views)
-	if i := slices.Index(names, "origin"); i > 0 { // origin's line first: a branch on two remotes is one line
-		names = append([]string{"origin"}, slices.Delete(names, i, i+1)...)
+	var urls []string // origin's first: a branch on two remotes is one line
+	for _, name := range sortedKeys(m.remotes) {
+		for _, url := range m.remotes[name] {
+			if _, ok := views[url]; ok && !slices.Contains(urls, url) {
+				if name == "origin" {
+					urls = append([]string{url}, urls...)
+				} else {
+					urls = append(urls, url)
+				}
+			}
+		}
 	}
 	readied := map[string]bool{} // by branch and head
-	for _, name := range names {
-		v := views[name]
+	for _, url := range urls {
+		v := views[url]
 		started := checkoutStarted || records.Started(repoOf(v.URL, m.repo))
 		for _, b := range sortedKeys(v.Heads) {
 			w := reviewRef{branch: b, ref: "refs/heads/" + b, sha: v.Heads[b]}
@@ -795,18 +817,17 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	if _, ok := m.remotes[ownRemote]; !ok && len(m.remotes) > 0 {
 		ownRemote = sortedKeys(m.remotes)[0]
 	}
+	ownURL := ""
+	if us := m.remotes[ownRemote]; len(us) > 0 {
+		ownURL = us[0]
+	}
 	nameOf := func(url string) string {
-		for _, name := range sortedKeys(m.remotes) {
-			if m.remotes[name] == url {
-				return name
-			}
-		}
-		return "the remote"
+		return cmp.Or(remoteOfURL(m.remotes, url), "the remote")
 	}
 	shown := map[string]bool{} // by branch and url
 	for i := len(pushes) - 1; i >= 0; i-- {
 		p := pushes[i]
-		url := cmp.Or(p.URL, m.remotes[ownRemote]) // v0.75 and before kept no url
+		url := cmp.Or(p.URL, ownURL) // v0.75 and before kept no url
 		if p.Dir != dir || p.Head == "" || shown[p.Branch+" "+url] {
 			continue
 		}
@@ -814,8 +835,8 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		if !p.Held {
 			continue
 		}
-		v, answered := views[nameOf(url)]
-		if !answered || v.URL != url {
+		v, answered := views[url]
+		if !answered {
 			v, answered = s.remoteView(ctx, dir, nameOf(url), url)
 		}
 		remoteSHA := v.Heads[p.Branch]
@@ -960,14 +981,20 @@ func (s *Service) remoteDefaultsOf(ctx context.Context, dir string) map[string]r
 	if err != nil {
 		return nil
 	}
-	_, views, err := refViews(ctx, run, dir, urls)
+	first := map[string]string{}
+	for name, us := range urls {
+		first[name] = us[0]
+	}
+	_, views, err := refViews(ctx, run, dir, first)
 	if err != nil {
 		return nil
 	}
 	d := map[string]review.RemoteDefault{}
-	for _, v := range views {
+	for name, v := range views {
 		if sha := v.DefaultSHA(); sha != "" {
-			d[v.URL] = review.RemoteDefault{Branch: v.DefaultBranch, SHA: sha}
+			for _, url := range urls[name] {
+				d[url] = review.RemoteDefault{Branch: v.DefaultBranch, SHA: sha}
+			}
 		}
 	}
 	return d
@@ -1491,7 +1518,10 @@ func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, er
 	if err != nil {
 		return proto.ReviewFor{}, err
 	}
-	url := urls[remote]
+	url := ""
+	if us := urls[remote]; len(us) > 0 {
+		url = us[0]
+	}
 	if configuredRemote(git, branch) == "" { // no remote of its own: the one its last push went to
 		url, remote = s.pushedTo(x.Cwd, branch, urls, url, remote)
 	}
@@ -1579,7 +1609,7 @@ func configuredRemote(git func(...string) (string, error), branch string) string
 
 // pushedTo is the url, and its remote's name in urls, that the newest
 // recorded push of branch from dir went to; else url and remote.
-func (s *Service) pushedTo(dir, branch string, urls map[string]string, url, remote string) (string, string) {
+func (s *Service) pushedTo(dir, branch string, urls map[string][]string, url, remote string) (string, string) {
 	records, err := s.reviewRecords()
 	if err != nil {
 		return url, remote
@@ -1587,10 +1617,8 @@ func (s *Service) pushedTo(dir, branch string, urls map[string]string, url, remo
 	ps, _ := records.Pushes()
 	for i := len(ps) - 1; i >= 0; i-- {
 		if p := ps[i]; p.Dir == dir && p.Branch == branch && p.URL != "" {
-			for _, name := range sortedKeys(urls) {
-				if urls[name] == p.URL {
-					return p.URL, name
-				}
+			if name := remoteOfURL(urls, p.URL); name != "" {
+				return p.URL, name
 			}
 		}
 	}
