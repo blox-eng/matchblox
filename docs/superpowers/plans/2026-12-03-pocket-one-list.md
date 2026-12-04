@@ -161,7 +161,7 @@ Docs
 
 ### Task 10: one home screen
 
-- **Files:** `NeedsYouModel.swift`, `NeedsYouView.swift`, `MatchbloxApp.swift`, `NeedsYouTests.swift`; delete `SidebarView.swift`, `PileView.swift`, `HeadControl.swift`.
+- **Files:** `NeedsYouModel.swift`, `NeedsYouView.swift`, `MatchbloxApp.swift`, `NeedsYouTests.swift`; delete `SidebarView.swift`, `PileView.swift`, `HeadControl.swift`; and, moved from Task 9, `Cards.swift`, `HeadStops.swift`, `PileLayout.swift`, their tests (`CardsTests`, `HeadStopsTests`), the `Cards`/`Marks` uses in `PhoneLinksTests.swift`, and `testdata/phone/cards.json`; move the UI tests (`NeedsYouTests`, `SessionTests`, `DemoConsoleTests`) and the `-demoGone` id in `DemoPaneStream.swift` to the new demo names and ids.
 - **Test first (UI, demo):**
   - `testHomeIsOneList`: no `Sidebar` button, no grouping switcher, no `head` element; the groups show in desk order.
   - `testChipsSwitchMachines`: tap `build-box` → only its rows and its limits line; tap `All` → both.
@@ -173,7 +173,7 @@ Docs
   - `testOpensOnAll`.
 - **Run:** `make -C ios uitest` (CI `ios-demo`). Before: fails. After: passes.
 - **Do:** the model holds the links, the desk's `PhoneState`, `chip` (default `All`), `sheet`, `banner` and `toast`. It drops `marks`, `grouping`, `open`, `head` and `space`. The view: a chips row, the limits line, groups of rows, ⚙ → `HostsView`. The demo stream gains `build-box` rows and the `-demoBuildBoxDown`/`-demoOldDesk` flags.
-- **Done when:** the UI tests pass.
+- **Done when:** the UI tests pass (`make -C ios uitest`, in the `ios-demo` run on the PR), and `grep -rnE "struct Cards|enum Grouping|struct Marks\b|struct HeadStops" ios/MatchbloxKit/Sources` is empty.
 - **Commit:** `feat(pocket): one home list with a chip per machine`
 
 ### Task 11: swipe to hold, snooze or kill
