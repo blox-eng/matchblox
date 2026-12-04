@@ -37,7 +37,7 @@ const reviewsEvery = 5 * time.Second
 // reviewPool is how many matches the scan reads at once.
 const reviewPool = 4
 
-// pushKept is how long a push whose pane closed is kept.
+// pushKept is how long a push is kept.
 const pushKept = 14 * 24 * time.Hour
 
 // reviewMatchTimeout bounds the git of one match: a slow one gives its own
@@ -177,8 +177,8 @@ func (s *Service) scanReviews(ctx context.Context) {
 		}
 	}
 	stale := map[string]bool{} // by MAC, which each record has its own
-	for i, p := range owners.pushes {
-		if _, live := owners.live[i]; slices.Contains(gone, p.Dir) || !live && s.now().Sub(p.At) > pushKept {
+	for _, p := range owners.pushes {
+		if slices.Contains(gone, p.Dir) || s.now().Sub(p.At) > pushKept {
 			stale[p.MAC] = true
 		}
 	}
@@ -778,7 +778,9 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		}
 	}
 	// A push the gate held of a branch the checkout is not on has its card
-	// at the head it held, the newest per branch.
+	// at the head it held, while it is the branch's newest push and the
+	// remote has what it had then: a newer push, or the remote moving on,
+	// drops it.
 	pushes, err := records.Pushes()
 	if err != nil {
 		return nil, nil, err
@@ -786,12 +788,12 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	shown := map[string]bool{}
 	for i := len(pushes) - 1; i >= 0; i-- {
 		p := pushes[i]
-		if !p.Held || p.Dir != dir || onBranch && p.Branch == branch || shown[p.Branch] {
+		if p.Dir != dir || onBranch && p.Branch == branch || shown[p.Branch] {
 			continue
 		}
 		shown[p.Branch] = true
 		remoteSHA := tracking[ownRemote].Heads[p.Branch]
-		if remoteSHA == p.Head {
+		if !p.Held || remoteSHA == p.Head || remoteSHA != p.Over {
 			continue
 		}
 		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: views[ownRemote]}

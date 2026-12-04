@@ -295,3 +295,48 @@ func TestADeletedRemoteBranchIsNoCard(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want feat gone: the remote has no feat", got)
 	}
 }
+
+// heldMain is a world whose session's push of a ci change to main was
+// held, with the session back on feat: main's card waits at the head.
+func heldMain(t *testing.T) (*scanWorld, string) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "%0" }
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.Contains(why, "why: ci") {
+		t.Fatalf("got %q, want the ci change to wait", why)
+	}
+	w.git(w.repo, "checkout", "-q", "feat")
+	if got := w.scan(); len(got) != 1 || got[0].Branch != "main" || got[0].Head != head || got[0].State != "waits" {
+		t.Fatalf("Reviews = %+v, want main waiting at %s", got, head[:7])
+	}
+	return w, head
+}
+
+// The agent drops a held head of main and pushes another one that goes:
+// the held head's card clears.
+func TestAHeldHeadTheAgentDropsClears(t *testing.T) {
+	w, _ := heldMain(t)
+	w.git(w.repo, "checkout", "-q", "main")
+	w.git(w.repo, "reset", "-q", "--hard", "origin/main")
+	next := w.commit("docs/a.md")
+	if why := pushOver(t, w.s, 4242, w.askOf("main", next)); why != "" {
+		t.Fatalf("a docs change waits: %q", why)
+	}
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	w.git(w.repo, "checkout", "-q", "feat")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none: the held head was dropped", got)
+	}
+}
+
+// main moves on the remote past a held head, by a merged pull request:
+// the held head's card clears.
+func TestAHeldHeadTheRemoteMovesPastClears(t *testing.T) {
+	w, _ := heldMain(t)
+	w.othersPush("docs/b.md")
+	w.git(w.repo, "fetch", "-q", "origin")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none: main moved past the held head", got)
+	}
+}

@@ -78,7 +78,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		if len(f) != 4 {
 			continue
 		}
-		local, remoteRef, remoteSHA := f[1], f[2], f[3]
+		local, remoteRef, remoteSHA := f[1], f[2], strings.TrimPrefix(f[3], zeroSHA) // "": the remote has none
 		branch, isBranch := strings.CutPrefix(remoteRef, "refs/heads/")
 		if local == zeroSHA || !isBranch {
 			continue // a delete or a tag: neither lands on the default branch
@@ -97,7 +97,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 			}
 		}
 		if checkout && onBranch(ctx, run, ask.Dir, local) {
-			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, Branch: branch, Head: local, Held: held}); err != nil {
+			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, Branch: branch, Head: local, Held: held, Over: remoteSHA}); err != nil {
 				_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
 			}
 		}
@@ -177,9 +177,6 @@ func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA strin
 		return review.Pass{}, cannot(err)
 	}
 	store.SealedBy(h.records)
-	if remoteSHA == zeroSHA {
-		remoteSHA = ""
-	}
 	j, err := review.Judge(ctx, h.run, h.dir, review.JudgeInput{
 		SHA: local, Branch: branch, Ref: remoteRef, RemoteSHA: remoteSHA,
 		Remote: h.remote, Repo: h.repo, Store: store, Stop: h.stop, Surfaces: h.surfaces,

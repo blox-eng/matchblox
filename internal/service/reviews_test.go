@@ -1303,9 +1303,9 @@ func TestAPushedBranchShowsOnceAcrossWorktrees(t *testing.T) {
 	}
 }
 
-// A push whose pane is gone is forgotten after 14 days; a live pane's
-// push, and a newer one, are kept.
-func TestAPushOfAClosedPaneAgesOut(t *testing.T) {
+// A push is forgotten after 14 days, also a live pane's; a newer one is
+// kept.
+func TestAPushAgesOut(t *testing.T) {
 	s, _ := worktrees(t)
 	for _, p := range []struct {
 		pane, dir, branch string
@@ -1326,8 +1326,8 @@ func TestAPushOfAClosedPaneAgesOut(t *testing.T) {
 	for _, p := range ps {
 		kept = append(kept, p.Dir+" "+p.Branch)
 	}
-	if !slices.Equal(kept, []string{"/work/a other", "/work/b feature"}) {
-		t.Fatalf("pushes kept %q, want a's newer one and b's of a live pane", kept)
+	if !slices.Equal(kept, []string{"/work/a other"}) {
+		t.Fatalf("pushes kept %q, want a's newer one alone", kept)
 	}
 }
 

@@ -58,6 +58,7 @@ type PushRecord struct {
 	Branch string    `json:"branch"`
 	Head   string    `json:"head"`
 	Held   bool      `json:"held,omitempty"`
+	Over   string    `json:"over,omitempty"` // what the remote had of the branch then, "" none
 	At     time.Time `json:"at"`
 	MAC    string    `json:"mac"`
 }
