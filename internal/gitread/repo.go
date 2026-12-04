@@ -47,6 +47,9 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	if r.top, r.gitDir, err = discover(cwd); err != nil {
 		return nil, err
 	}
+	if !validHead(r.gitDir) {
+		return nil, errNotRepo
+	}
 	r.common = r.gitDir
 	if b, err := os.ReadFile(filepath.Join(r.gitDir, "commondir")); err == nil {
 		r.common = strings.TrimSpace(string(b))
@@ -82,6 +85,28 @@ func open(ctx context.Context, dir string) (*repo, error) {
 		r.shallow[h] = true
 	}
 	return r, nil
+}
+
+// validHead tells if gitDir's HEAD names a ref or a commit, without
+// which git takes the folder for no repository.
+func validHead(gitDir string) bool {
+	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	head := strings.TrimSpace(string(b))
+	if ref, ok := strings.CutPrefix(head, "ref:"); ok {
+		return err == nil && strings.HasPrefix(strings.TrimSpace(ref), "refs/")
+	}
+	return err == nil && len(head) == 40 && isHex(head)
+}
+
+// inGitDir tells if the folder asked about is in a git folder, where
+// there is no working tree.
+func (r *repo) inGitDir() bool {
+	for _, d := range []string{r.gitDir, r.common} {
+		if r.cwd == d || strings.HasPrefix(r.cwd, d+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // discover walks up from dir to the folder that holds .git.

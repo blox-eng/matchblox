@@ -2,7 +2,6 @@ package service
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,7 +18,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
-	"github.com/blox-eng/matchblox/internal/gitsafe"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
@@ -1024,41 +1022,26 @@ func harnessText(s string) bool {
 	return slices.ContainsFunc(harnessWrappers, func(w string) bool { return strings.HasPrefix(s, w) })
 }
 
-// matchOutput drains a subprocess while bounding stored output.
-type matchOutput struct{ bytes.Buffer }
-
-func (b *matchOutput) Write(p []byte) (int, error) {
-	n := len(p)
-	if b.Len() < 16000 {
-		_, _ = b.Buffer.Write(p[:min(n, 16000-b.Len())])
-	}
-	return n, nil
-}
+// matchOutputMax is the most of git's answer the context keeps.
+const matchOutputMax = 16000
 
 func matchGit(ctx context.Context, dir string, args ...string) (string, error) {
-	return readOnlyGit(ctx, dir, false, args...)
+	return readOnlyGit(ctx, dir, args...)
 }
 
-// readOnlyGit runs a read-only git command in dir, within 2 seconds, its
-// output cleaned for showing. apart keeps stderr out of the answer: then
-// it only says why git failed.
-func readOnlyGit(ctx context.Context, dir string, apart bool, args ...string) (string, error) {
+// readOnlyGit answers a read-only git command in dir in-process, within 2
+// seconds, its output cut and cleaned for showing.
+func readOnlyGit(ctx context.Context, dir string, args ...string) (string, error) {
 	if dir == "" {
 		return "", errors.New("workspace is unknown")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"--no-optional-locks", "-C", dir}, args)...) //nolint:gosec // fixed read-only git commands, separate argv
-	cmd.Env = append(os.Environ(), gitsafe.Env...)
-	var out, stderr matchOutput
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if apart {
-		cmd.Stderr = &stderr
+	out, err := gitread.Run(ctx, dir, args...)
+	if err != nil {
+		return "", err
 	}
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: %s", err, said.Clean(out.String()+stderr.String()))
-	}
-	return said.Clean(out.String()), nil
+	return said.Clean(string(out[:min(len(out), matchOutputMax)])), nil
 }
 
 // accountFolder chooses the same configuration home the launched process uses.

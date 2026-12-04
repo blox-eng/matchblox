@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -21,7 +20,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
-	"github.com/blox-eng/matchblox/internal/gitsafe"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -972,19 +971,14 @@ func (s *Service) reviewGit() gitscan.Runner {
 	return scanGit
 }
 
-// scanGit runs a read-only git in a match's checkout, whose config the
-// agent writes: no command that config names runs, and no remote is
-// asked.
+// scanGit reads a match's checkout, whose config the agent writes,
+// in-process: no program it names runs and no remote is asked.
 func scanGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	pre := []string{
-		"--no-optional-locks", "-c", "core.sshCommand=false", "-c", "protocol.allow=never",
-		"-c", "credential.helper=", "-c", "core.askPass=false", "-C", dir,
+	out, err := gitread.Run(ctx, dir, args...)
+	if len(out) > review.MaxDiff {
+		return nil, gitscan.ErrTooLarge
 	}
-	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, pre, args)...) //nolint:gosec // fixed read-only git commands, separate argv
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		return strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GIT_CONFIG_NOSYSTEM=")
-	}), append(gitsafe.Env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")...)
-	return gitscan.OutputMax(cmd, review.MaxDiff)
+	return out, err
 }
 
 func sortedKeys[V any](m map[string]V) []string {

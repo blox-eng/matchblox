@@ -68,7 +68,7 @@ func TestTheServicesGitRunsNoSignatureProgram(t *testing.T) {
 	}
 	w.scan()
 	_ = pushOver(t, w.s, 4242, w.askOf("main", head))
-	if _, err := review.LoadAt(t.Context(), scanGit, w.repo, head+"^", head); err != nil {
+	if _, err := review.LoadAt(t.Context(), scanGit, w.repo, w.git(w.repo, "rev-parse", head+"^"), head); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -117,7 +117,7 @@ func TestAReplaceRefHidesNothingFromTheService(t *testing.T) {
 	if got := w.scan(); !pushedUnreviewed(got, "main", bad) || !hasWhy(got[0], "ci") {
 		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s, why ci", got, bad[:7])
 	}
-	r, err := review.LoadAt(t.Context(), scanGit, w.repo, bad+"^", bad)
+	r, err := review.LoadAt(t.Context(), scanGit, w.repo, w.git(w.repo, "rev-parse", bad+"^"), bad)
 	if err != nil || len(r.Files) != 1 || r.Files[0].New != ".github/workflows/x.yml" {
 		t.Fatalf("LoadAt %+v, %v: want the pushed commit's ci file", r.Files, err)
 	}

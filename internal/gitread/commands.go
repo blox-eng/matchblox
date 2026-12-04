@@ -78,9 +78,12 @@ func revParse(r *repo, out *bytes.Buffer, args []string) error {
 	for _, a := range f.pos {
 		switch a {
 		case "--show-toplevel":
+			if r.inGitDir() {
+				return errors.New("gitread: inside a git folder there is no working tree")
+			}
 			fmt.Fprintln(out, r.top)
 		case "--is-inside-work-tree":
-			fmt.Fprintln(out, !strings.HasPrefix(r.cwd+"/", r.gitDir+"/"))
+			fmt.Fprintln(out, !r.inGitDir())
 		case "--git-dir":
 			switch {
 			case absolute || r.cwd != r.top || r.gitDir != filepath.Join(r.top, ".git"):

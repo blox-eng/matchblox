@@ -6,14 +6,13 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/blox-eng/matchblox/internal/gitsafe"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
@@ -21,19 +20,12 @@ import (
 // gitRunner runs a read-only Git command in dir and answers with its output.
 type gitRunner func(ctx context.Context, dir string, args ...string) (string, error)
 
-// workGit answers with Git's stdout only, so a warning never reads as a path.
-// It drops the caller's GIT_* variables: GIT_DIR and its kin override -C.
+// workGit answers a read-only git command in dir in-process.
 func workGit(ctx context.Context, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"--no-optional-locks", "-C", dir}, args)...) //nolint:gosec // fixed read-only git commands, separate argv
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }), gitsafe.Env...)
-	var out, stderr matchOutput
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: %s", err, said.Clean(stderr.String()))
-	}
-	return out.String(), nil
+	out, err := gitread.Run(ctx, dir, args...)
+	return string(out), err
 }
 
 // workspaceLine finds the first line that starts with "Workspace: " at

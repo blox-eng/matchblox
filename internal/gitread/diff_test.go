@@ -248,6 +248,33 @@ func TestSameAnswerAsGit(t *testing.T) {
 	}
 }
 
+// TestNoTopLevelInsideTheGitFolder: inside a git folder there is no
+// working tree, so git names no top level, and nor does the reader.
+func TestNoTopLevelInsideTheGitFolder(t *testing.T) {
+	f := newFixture(t)
+	d := buildDesk(t, f)
+	for _, dir := range []string{filepath.Join(d.dir, ".git"), filepath.Join(d.dir, ".git", "refs"), filepath.Join(d.dir, ".git", "worktrees", filepath.Base(d.wt))} {
+		_, gitErr := f.try(dir, append(slices.Clone(safe), "rev-parse", "--show-toplevel")...)
+		out, err := gitread.Run(context.Background(), dir, "rev-parse", "--show-toplevel")
+		if gitErr == nil || err == nil {
+			t.Errorf("rev-parse --show-toplevel in %s: gitread %q, %v; git's error %v", dir, out, err, gitErr)
+		}
+	}
+}
+
+// TestBrokenHeadIsNoRepository: a HEAD that names neither a ref nor a
+// commit makes the folder no repository, to git and to the reader.
+func TestBrokenHeadIsNoRepository(t *testing.T) {
+	f := newFixture(t)
+	dir := f.repo(map[string]string{"a.txt": "one\n"})
+	write(t, filepath.Join(dir, ".git", "HEAD"), "garbage\n")
+	_, gitErr := f.try(dir, append(slices.Clone(safe), "rev-parse", "--git-dir")...)
+	out, err := gitread.Run(context.Background(), dir, "rev-parse", "--git-dir")
+	if gitErr == nil || err == nil {
+		t.Errorf("rev-parse --git-dir: gitread %q, %v; git's error %v", out, err, gitErr)
+	}
+}
+
 // TestSamePatchAsGit: a patch may split its hunks otherwise than git's
 // histogram does, but parses to the same files and counts, and applies to
 // the old side to give the new.
