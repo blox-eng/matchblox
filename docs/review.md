@@ -164,12 +164,18 @@ never a push from before its tmux server started.
 Two agents started in one folder that each push from a worktree of their
 own each get only their own card.
 
-A folder an agent started in that no push was noted from, a pane that has
-closed, or a push from a plain shell with no pane: matchblox shows that
-review once, under a `no session · <folder>` row in `NEEDS YOU`, and sends
-no phone card for it. A checkout that was deleted is forgotten. After an
-upgrade, a review that already waits is under `no session` until its
-agent pushes again.
+When no noted push names a live session (the pane closed, the push came
+from a plain shell, a sandbox kept the hook from writing its note, or the
+agent pushed with `--no-verify`), the card goes to a live session that
+started in that checkout or a folder below it: the one whose pane pushed
+there last, else the first. It shows on that session's row and on the
+phone, and `D` opens it.
+
+Only when no live session is in that checkout does matchblox show the
+review under a `no session · <folder>` row in `NEEDS YOU`, with the line
+`start a session in <folder> to review it`. That row sends no phone card
+and counts in no `need you` number: nothing can act on it until a session
+starts there. A checkout that was deleted is forgotten.
 
 ## The review cannot read
 

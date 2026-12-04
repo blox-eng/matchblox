@@ -963,34 +963,71 @@ func TestAReviewFollowsThePush(t *testing.T) {
 	}
 }
 
-// A shared folder with local commits and no push recorded: one review, by
-// no session, and no phone card.
-func TestAnUnpushedFolderIsUnowned(t *testing.T) {
+// A shared folder with local commits and no push recorded (a hook that
+// could not write its record, a push with --no-verify, an agent started
+// outside matchblox): its review goes to a live session started in that
+// checkout, the first by pane, and so reaches the phone.
+func TestAnUnpushedFolderGoesToASessionInIt(t *testing.T) {
 	s, _ := worktrees(t)
 	s.scanReviews(t.Context())
 	got := s.State().Reviews
-	if len(got) != 1 || got[0].Session != "" || got[0].Pane != "" || got[0].Head != "5a5a5a5" || got[0].Folder != "main" {
-		t.Fatalf("reviews %+v, want one unowned of main", got)
+	if len(got) != 1 || got[0].Pane != "%1" || got[0].Head != "5a5a5a5" || got[0].Dir != "/work/main" {
+		t.Fatalf("reviews %+v, want main's on api-fix in %%1", got)
 	}
-	if cards := proto.PhoneReviews(s.State().Doc); len(cards) != 0 {
-		t.Fatalf("phone cards %+v, want none", cards)
+	if cards := proto.PhoneReviews(s.State().Doc); len(cards) != 1 || cards[0].Pane != "%1" {
+		t.Fatalf("phone cards %+v, want main's on %%1", cards)
 	}
 }
 
-// The pane that pushed has died, or was no pane (a plain shell): the
-// review is no session's.
+// Of the sessions in a checkout, the one whose pane pushed there last
+// gets its review, though that push was of another branch.
+func TestAnUnownedCardGoesToTheSessionThatPushedThere(t *testing.T) {
+	s, _ := worktrees(t)
+	if err := review.RecordPush(s.reviewsRoot(), withDir(pushBy("%2"), "/work/main", "other")); err != nil {
+		t.Fatal(err)
+	}
+	s.scanReviews(t.Context())
+	if got := headsBy(s.State().Reviews); got["ui-fix%2"] != "5a5a5a5" || len(got) != 1 {
+		t.Fatalf("reviews by owner %v, want main's on ui-fix in %%2", got)
+	}
+}
+
+// An agent started in a subfolder of a checkout whose pusher has gone:
+// the review goes to it, and opens at the top, where the push was.
+func TestACardWhosePusherIsGoneGoesToASessionBelow(t *testing.T) {
+	s, g := worktrees(t)
+	g.matches["/work/a/web"] = g.matches["/work/a"]
+	s.mu.Lock()
+	s.cur.Sessions = append(s.cur.Sessions, sample.Session{Name: "web", Pane: "%3", PID: 3, Cwd: "/work/a/web"})
+	s.mu.Unlock()
+	onTestServer(s)
+	pushFrom(t, s, "%9", "/work/a")
+	s.scanReviews(t.Context())
+	card, ok := review.CardOf(s.State().Reviews, "%3", "web")
+	if !ok || card.Head != "3f9a2c1" || card.Dir != "/work/a" {
+		t.Fatalf("web's card %+v of %+v, want /work/a's", card, s.State().Reviews)
+	}
+	x, _ := s.sessionAt("%3")
+	if dir := s.checkoutOf(x); dir != "/work/a" {
+		t.Fatalf("web's review opens %s, want /work/a", dir)
+	}
+}
+
+// The pane that pushed has died, or was no pane (a plain shell), and no
+// session started in its checkout: the review is no session's.
 func TestADeadOrNoPaneLeavesTheReviewUnowned(t *testing.T) {
 	s, _ := worktrees(t)
 	pushFrom(t, s, "%9", "/work/a")
 	pushFrom(t, s, "", "/work/b")
 	s.scanReviews(t.Context())
-	for _, r := range s.State().Reviews {
-		if r.Session != "" || r.Pane != "" {
+	got := s.State().Reviews
+	for _, r := range got {
+		if r.Dir != "/work/main" && (r.Session != "" || r.Pane != "") {
 			t.Fatalf("review %+v is owned, want none", r)
 		}
 	}
-	if n := len(s.State().Reviews); n != 3 {
-		t.Fatalf("%d reviews, want 3", n)
+	if len(got) != 3 || headsBy(got)["api-fix%1"] != "5a5a5a5" {
+		t.Fatalf("reviews %+v, want a's and b's by no session, main's on %%1", got)
 	}
 }
 
@@ -1091,7 +1128,7 @@ func TestAStokerPushOwnsItsStokerPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
-	if got := headsBy(s.State().Reviews); got["driven%3@stoker"] != "3f9a2c1" || got["owner-shell%3"] != "" {
+	if got := headsBy(s.State().Reviews); got["driven%3@stoker"] != "3f9a2c1" || got["owner-shell%3"] == "3f9a2c1" {
 		t.Fatalf("reviews by owner %v, want /work/a's on driven in %%3@stoker", got)
 	}
 }
@@ -1113,7 +1150,7 @@ func TestADeletedInRepoWorktreeIsForgotten(t *testing.T) {
 		t.Fatalf("pushes %+v, %v: want none", ps, err)
 	}
 	for _, r := range s.State().Reviews {
-		if r.Pane != "" || r.State == "cannot-read" {
+		if r.Dir != "/work/main" || r.State == "cannot-read" {
 			t.Fatalf("review %+v of a removed worktree", r)
 		}
 	}

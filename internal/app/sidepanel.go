@@ -258,7 +258,7 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 		if m.sideFold[g.state] {
 			fold = "  +"
 		}
-		add(fit(" "+st.label.Render(g.state.head()+" · "+strconv.Itoa(m.sideCount(g, units)+rules+loose))+st.faint.Render(fold), w), sideHit{head: true, state: g.state}, false)
+		add(fit(" "+st.label.Render(g.state.head()+" · "+strconv.Itoa(m.sideCount(g, units)+rules))+st.faint.Render(fold), w), sideHit{head: true, state: g.state}, false)
 		if m.sideFold[g.state] {
 			continue
 		}

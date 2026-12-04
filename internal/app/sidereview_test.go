@@ -182,16 +182,19 @@ func TestReviewCardSaysWhatARewriteDrops(t *testing.T) {
 }
 
 // A review no session owns is a "no session" row in NEEDS YOU, named by
-// its folder, and counts there.
+// its folder, that says how to clear it. It counts nowhere: nothing can
+// act on it until a session starts in its folder.
 func TestUnownedReviewIsANoSessionRow(t *testing.T) {
 	sum := waitingReview("")
 	sum.Folder = "app"
 	m, _ := reviewModel(t, sum, nil)
-	if n := m.needCount(); n != 1 {
-		t.Fatalf("needCount = %d, want 1", n)
+	if n := m.needCount(); n != 0 {
+		t.Fatalf("needCount = %d, want 0", n)
 	}
 	text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
-	if !strings.Contains(text, "no session · app") || !strings.Contains(text, "review waits · 3 commits · 4 files +212 −38") {
-		t.Fatalf("the list reads\n%s", text)
+	for _, want := range []string{"no session · app", "review waits · 3 commits · 4 files +212 −38", "start a session in app to review it", "NEEDS YOU · 0"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the list has no %q:\n%s", want, text)
+		}
 	}
 }

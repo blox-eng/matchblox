@@ -7,8 +7,9 @@ import (
 )
 
 // unownedReviews are the reviews no session owns, of the hosts in view
-// that answer: a folder an agent started in, with work no session pushed.
-// They lead NEEDS YOU after the rule cards.
+// that answer: a checkout no live session pushed from or started in.
+// They lead NEEDS YOU after the rule cards, and count nowhere: nothing
+// can act on one until a session starts in its folder.
 func (m Model) unownedReviews() []review.Summary {
 	var out []review.Summary
 	add := func(host string, sums []review.Summary) {
@@ -29,7 +30,7 @@ func (m Model) unownedReviews() []review.Summary {
 }
 
 // unownedRow is the "no session" row of r in w: its folder, what the
-// review says and why.
+// review says and why, and how to clear it.
 func (m Model) unownedRow(r review.Summary, w int) []string {
 	st := m.st
 	room := max(w-5, 1)
@@ -41,5 +42,6 @@ func (m Model) unownedRow(r review.Summary, w int) []string {
 	if why != "" {
 		lines = append(lines, fit("     "+st.faint.Render(ansi.Truncate(why, room, "…")), w))
 	}
-	return lines
+	clear := "start a session in " + reviewVisible(r.Folder) + " to review it"
+	return append(lines, fit("     "+st.faint.Render(ansi.Truncate(clear, room, "…")), w))
 }

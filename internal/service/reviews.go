@@ -146,14 +146,30 @@ func (s *Service) scanReviews(ctx context.Context) {
 		return // cut short: what each match says is unknown, not cannot-read
 	}
 	seen := make(map[string]reviewSeen, len(jobs))
-	pushedGit := map[string]bool{}
-	for _, j := range jobs {
+	var cos []*checkout
+	byGit := map[string]*checkout{}
+	for _, j := range jobs { // the recorded checkouts first: a push names the top of its checkout
 		seen[j.dir] = j.next
+		key := j.next.gitDir
 		switch {
-		case j.pushed && j.next.gitDir == "" && len(j.next.sums) == 0:
+		case j.pushed && key == "" && len(j.next.sums) == 0:
 			gone = append(gone, j.dir) // no checkout there any more
-		case j.pushed:
-			pushedGit[j.next.gitDir] = true
+			continue
+		case key == "" && len(j.next.sums) == 0:
+			continue // no checkout: nothing to push
+		case key == "":
+			key = j.dir // git cannot read it: its card says so
+		}
+		c := byGit[key]
+		if c == nil {
+			c = &checkout{dir: j.dir, sums: j.next.sums, quiet: j.next.quiet}
+			byGit[key] = c
+			cos = append(cos, c)
+		}
+		for _, x := range sessions {
+			if x.Cwd == j.dir && x.Name != "" && x.Pane != "" {
+				c.started = append(c.started, x)
+			}
 		}
 	}
 	if err := review.ForgetPushes(s.reviewsRoot(), gone); err != nil {
@@ -162,24 +178,20 @@ func (s *Service) scanReviews(ctx context.Context) {
 	var sums []review.Summary
 	var quiet []string
 	var order []proposalFrom
-	for _, j := range jobs {
-		if !j.pushed && j.next.gitDir != "" && pushedGit[j.next.gitDir] {
-			continue // a start folder in a checkout a push was recorded from: read there
-		}
-		for _, r := range j.next.sums {
-			x, ok := owners.of(j.dir, r.Branch, j.pushed)
-			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", j.dir
+	for _, c := range cos {
+		slices.SortStableFunc(c.started, func(a, b sample.Session) int { return cmp.Compare(a.Pane, b.Pane) })
+		for _, r := range c.sums {
+			x, ok := owners.of(c, r.Branch)
+			r.Session, r.Pane, r.Folder, r.Dir = x.Name, x.Pane, "", c.dir
 			if !ok {
-				r.Folder = filepath.Base(j.dir)
+				r.Folder = filepath.Base(c.dir)
 			}
 			sums = append(sums, r)
 		}
-		quiet = append(quiet, j.next.quiet...)
-		from := proposalFrom{key: j.dir}
-		if x, ok := owners.of(j.dir, "", j.pushed); ok {
+		quiet = append(quiet, c.quiet...)
+		from := proposalFrom{key: c.dir}
+		if x, ok := owners.of(c, ""); ok {
 			from.name, from.pane = x.Name, x.Pane
-		} else if i := slices.IndexFunc(sessions, func(x sample.Session) bool { return x.Cwd == j.dir && x.Name != "" }); i >= 0 {
-			from.name, from.pane = sessions[i].Name, sessions[i].Pane
 		}
 		order = append(order, from)
 	}
@@ -263,32 +275,44 @@ func (o reviewOwners) newest(x sample.Session) (review.Push, bool) {
 	return review.Push{}, false
 }
 
-// of is the owner of the review of branch in dir: the pane that pushed it
-// last, else the pane that pushed from dir last. "": any branch.
-func (o reviewOwners) of(dir, branch string, pushed bool) (sample.Session, bool) {
-	if !pushed {
-		return sample.Session{}, false
+// checkout is one checkout the scan read: the folder a push was recorded
+// from, else the first start folder in it, and the live sessions that
+// started in it.
+type checkout struct {
+	dir     string
+	sums    []review.Summary
+	quiet   []string
+	started []sample.Session // by pane
+}
+
+// of is the owner of the review of branch in c ("": any branch): the
+// pane that pushed it from c last, else the pane that pushed from c last,
+// else a session started in c, the one whose pane pushed there last first.
+// A pane whose newest push is from another checkout owns none of c's:
+// the review it opens is that other one.
+func (o reviewOwners) of(c *checkout, branch string) (sample.Session, bool) {
+	worksIn := func(x sample.Session) bool {
+		p, ok := o.newest(x)
+		return !ok || p.Dir == c.dir
 	}
-	last := func(match func(review.Push) bool) (review.Push, bool) {
+	for _, match := range []func(review.Push) bool{
+		func(p review.Push) bool { return branch != "" && p.Branch == branch },
+		func(review.Push) bool { return true },
+	} {
 		for i := len(o.pushes) - 1; i >= 0; i-- {
-			if match(o.pushes[i]) {
-				return o.pushes[i], true
+			if p := o.pushes[i]; p.Dir == c.dir && match(p) {
+				if x, ok := o.pusher(p); ok && worksIn(x) {
+					return x, true
+				}
 			}
 		}
-		return review.Push{}, false
 	}
-	p, ok := last(func(p review.Push) bool { return p.Dir == dir && p.Branch == branch && branch != "" })
-	if !ok {
-		p, ok = last(func(p review.Push) bool { return p.Dir == dir })
+	for _, x := range c.started {
+		if worksIn(x) {
+			return x, true
+		}
 	}
-	if !ok {
-		return sample.Session{}, false
-	}
-	x, ok := o.pusher(p)
-	if newest, _ := o.newest(x); !ok || newest.Dir != dir {
-		return sample.Session{}, false // its pane pushed from another checkout since
-	}
-	return x, true
+	return sample.Session{}, false
 }
 
 // checkoutOf is where x works: the folder of its card (review.CardOf),
