@@ -92,7 +92,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 				passes = append(passes, p)
 			}
 		}
-		if checkout {
+		if checkout && onBranch(ctx, run, ask.Dir, local) {
 			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, Branch: branch, Head: local, Held: held}); err != nil {
 				_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
 			}
@@ -107,6 +107,16 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		}
 	}
 	return proto.PushReply{}
+}
+
+// onBranch: sha is a commit dir has on a local branch or tag. A push
+// recorded of any other head would be of a commit the checkout never made.
+func onBranch(ctx context.Context, run gitscan.Runner, dir, sha string) bool {
+	if !review.IsSHA(sha) {
+		return false
+	}
+	out, err := run(ctx, dir, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", sha, "refs/heads/", "refs/tags/")
+	return err == nil && strings.TrimSpace(string(out)) != ""
 }
 
 // matchCheckout: dir is the top of a checkout a live match works in, a

@@ -68,6 +68,8 @@ const (
 	passesPerRef = 100
 	// pushesPerBranch is how many heads are kept per checkout and branch.
 	pushesPerBranch = 4
+	// pushesPerOwner is how many pushes are kept per owner.
+	pushesPerOwner = 100
 	// maxPushes is how many pushes are kept in all.
 	maxPushes = 500
 )
@@ -251,8 +253,9 @@ func (r *Records) pushes() ([]PushRecord, error) {
 }
 
 // RecordPush keeps p as its owner's last push of its head from its
-// checkout and branch, beside other owners' records of that head, with
-// the newest few records of that checkout and branch.
+// checkout and branch, beside other owners' records. An owner keeps its
+// newest few records of a checkout and branch, and its newest records in
+// all: one owner's pushes never push out another's.
 func (r *Records) RecordPush(p PushRecord) error {
 	if p.At.IsZero() {
 		p.At = time.Now().UTC()
@@ -263,16 +266,31 @@ func (r *Records) RecordPush(p PushRecord) error {
 	if err != nil {
 		all = nil
 	}
-	same := func(o PushRecord) bool { return o.Dir == p.Dir && o.Branch == p.Branch }
-	all = append(slices.DeleteFunc(all, func(o PushRecord) bool { return same(o) && o.Head == p.Head && o.Owner == p.Owner }), r.signPush(p))
-	for n, i := 0, len(all)-1; i >= 0; i-- {
-		if same(all[i]) {
-			if n++; n > pushesPerBranch {
-				all = slices.Delete(all, i, i+1)
+	same := func(o PushRecord) bool { return o.Dir == p.Dir && o.Branch == p.Branch && o.Owner == p.Owner }
+	all = append(slices.DeleteFunc(all, func(o PushRecord) bool { return same(o) && o.Head == p.Head }), r.signPush(p))
+	keepNewest(&all, same, pushesPerBranch)
+	keepNewest(&all, func(o PushRecord) bool { return o.Owner == p.Owner }, pushesPerOwner)
+	for len(all) > maxPushes { // the oldest of the owner that keeps the most goes
+		count := map[Owner]int{}
+		for _, o := range all {
+			count[o.Owner]++
+		}
+		most := slices.MaxFunc(all, func(a, b PushRecord) int { return count[a.Owner] - count[b.Owner] }).Owner
+		i := slices.IndexFunc(all, func(o PushRecord) bool { return o.Owner == most })
+		all = slices.Delete(all, i, i+1)
+	}
+	return r.write(pushesRecord, all)
+}
+
+// keepNewest drops the oldest records of all that of names, past n.
+func keepNewest(all *[]PushRecord, of func(PushRecord) bool, n int) {
+	for kept, i := 0, len(*all)-1; i >= 0; i-- {
+		if of((*all)[i]) {
+			if kept++; kept > n {
+				*all = slices.Delete(*all, i, i+1)
 			}
 		}
 	}
-	return r.write(pushesRecord, all[max(0, len(all)-maxPushes):])
 }
 
 // Pushes are the pushes kept, oldest first.

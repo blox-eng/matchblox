@@ -160,3 +160,25 @@ func TestTheLevelIsOfTheURLPushedTo(t *testing.T) {
 		t.Fatalf("got %q, want the strict repository's level: every change waits", why)
 	}
 }
+
+// Hostile: a process asks the service about pushes of heads the checkout
+// has on no branch, or has not at all. None is recorded: a record is of
+// a commit the checkout has on a branch.
+func TestAnAskOfACommitNoBranchHasRecordsNothing(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.s.PeerPane = func(int) string { return "" }
+	tree := w.git(w.repo, "rev-parse", "HEAD^{tree}")
+	loose := w.git(w.repo, "commit-tree", "-m", "loose", tree)
+	for _, head := range []string{loose, strings.Repeat("ab", 20)} {
+		if why := pushOver(t, w.s, 4242, w.askOf("feat", head)); why != "" {
+			t.Fatalf("a work branch ask waits: %q", why)
+		}
+	}
+	ps, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Head != "" }) {
+		t.Fatalf("pushes %+v: a head on no branch is recorded", ps)
+	}
+}

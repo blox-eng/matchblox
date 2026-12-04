@@ -34,7 +34,7 @@ func AskRemote(ctx context.Context, run gitscan.Runner, dir, name, url string) (
 			}
 			continue
 		}
-		if !isSHA(left) {
+		if !IsSHA(left) {
 			return v, fmt.Errorf("ls-remote answered %q", line)
 		}
 		if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
@@ -49,7 +49,8 @@ func RemoteUnseen(v RemoteView) string {
 	return "push waits: the review cannot see what " + v.Name + " has: fetch it"
 }
 
-func isSHA(s string) bool {
+// IsSHA: s is a full commit name, sha-1 or sha-256.
+func IsSHA(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
 		return false
 	}

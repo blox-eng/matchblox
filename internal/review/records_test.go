@@ -92,7 +92,16 @@ func TestPushesAreBounded(t *testing.T) {
 		}
 	}
 	ps, _ := r.Pushes()
-	if len(ps) != maxPushes || ps[0].Dir != "/w/100" {
+	if len(ps) != pushesPerOwner || ps[0].Dir != fmt.Sprintf("/w/%d", maxPushes+100-pushesPerOwner) {
+		t.Fatalf("%d pushes from %s, want the owner's newest %d", len(ps), ps[0].Dir, pushesPerOwner)
+	}
+	r = openRecords(t, t.TempDir())
+	for i := range maxPushes + 100 {
+		if err := r.RecordPush(PushRecord{Owner: Owner{Pane: fmt.Sprint("%", i), PID: i + 1}, Dir: fmt.Sprintf("/w/%d", i), Branch: "main", Head: "h"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ps, _ = r.Pushes(); len(ps) != maxPushes || ps[0].Dir != "/w/100" {
 		t.Fatalf("%d pushes from %s, want the newest %d", len(ps), ps[0].Dir, maxPushes)
 	}
 	r = openRecords(t, t.TempDir())
@@ -169,5 +178,32 @@ func TestOldPassesMoveOnce(t *testing.T) {
 	s, err := Open(root, "acme/app", "main")
 	if err != nil || !s.Approved("bbb") {
 		t.Fatalf("the store lost its approval: %v", err)
+	}
+}
+
+// Hostile: one session asks about many pushes of the branch another
+// session pushed, and about many folders. The other session's record
+// stays: one owner's pushes never push out another's.
+func TestOneOwnerNeverEvictsAnother(t *testing.T) {
+	r := openRecords(t, t.TempDir())
+	a, b := Owner{Pane: "%1", PID: 1, Start: 1}, Owner{Pane: "%2", PID: 2, Start: 1}
+	if err := r.RecordPush(PushRecord{Owner: a, Dir: "/w/a", Branch: "feat", Head: "a1"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxPushes + 100 {
+		dir := "/w/a"
+		if i >= 10 {
+			dir = fmt.Sprintf("/w/%d", i)
+		}
+		if err := r.RecordPush(PushRecord{Owner: b, Dir: dir, Branch: "feat", Head: fmt.Sprint("b", i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ps, _ := r.Pushes()
+	if !slices.ContainsFunc(ps, func(p PushRecord) bool { return p.Owner == a && p.Head == "a1" }) {
+		t.Fatalf("%d pushes: a's push of feat is gone", len(ps))
+	}
+	if n := len(slices.DeleteFunc(ps, func(p PushRecord) bool { return p.Owner != b })); n > pushesPerOwner {
+		t.Fatalf("b keeps %d pushes, want at most %d", n, pushesPerOwner)
 	}
 }
