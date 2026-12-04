@@ -146,7 +146,8 @@ type Service struct {
 	procStart  func(pid int) (uint64, bool) // when pid started. Nil: startOf
 	reviewRecs recordsOpen                  // the signed records of passes and pushes
 	remoteSeen remoteSeen                   // the branches each remote had when the service last asked it
-	pushAsks   chan struct{}                // a slot per push the service judges at once
+	pushAsks   askSlots                     // a slot per push the service judges at once
+	remoteWait time.Duration                // how long a push's ask of its remote may take. 0: remoteAskTimeout
 	learner    learner                      // when each repository last asked the model
 	learning   sync.WaitGroup               // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its
@@ -511,7 +512,6 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		gitKick:   make(chan struct{}, 1),
 		shipKick:  make(chan struct{}, 1),
 		foundKick: make(chan struct{}, 1),
-		pushAsks:  make(chan struct{}, pushAsksAtOnce),
 		scanReqs:  make(chan scanReq, 64),
 		scanEnd:   make(chan struct{}),
 

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -10,7 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -414,14 +417,80 @@ func TestTheServiceAsksOnlyACheckoutsRemotes(t *testing.T) {
 func TestPushAsksPastTheBoundFailClosedOnTheDefaultBranch(t *testing.T) {
 	w := mainWorld(t)
 	w.s.PeerPane = func(int) string { return "" }
-	for range pushAsksAtOnce {
-		w.s.pushAsks <- struct{}{}
+	for i := range pushAsksAtOnce {
+		w.s.pushAsks.take(review.Owner{Pane: fmt.Sprintf("%%%d", 10+i)})
 	}
 	if why := pushOver(t, w.s, 4242, w.askOf("feat", w.git(w.repo, "rev-parse", "feat"))); why != "" {
 		t.Fatalf("a work branch waits: %q", why)
 	}
 	if why := pushOver(t, w.s, 4242, w.askOf("main", w.git(w.repo, "rev-parse", "main"))); !strings.Contains(why, "other pushes") {
 		t.Fatalf("got %q, want main to wait for the other pushes", why)
+	}
+}
+
+// Hostile: one agent's pushes hang on a remote that never answers. They
+// hold that agent's own asks only: another session's push to the default
+// branch is judged.
+func TestOneOwnerHoldingItsAsksBlocksNoOther(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(pid int) string {
+		if pid == 4343 {
+			return "%0"
+		}
+		return ""
+	}
+	tarpit := filepath.Join(t.TempDir(), "tarpit.git")
+	w.git(w.repo, "init", "-q", "--bare", tarpit)
+	w.git(w.repo, "remote", "add", "tarpit", tarpit)
+	release, done := make(chan struct{}), make(chan struct{}, 2*pushAsksAtOnce)
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "ls-remote" && slices.Contains(args, tarpit) {
+			done <- struct{}{}
+			<-release
+		}
+		return scanGit(ctx, dir, args...)
+	}
+	main := w.askOf("main", w.git(w.repo, "rev-parse", "main"))
+	hang := main
+	hang.Remote, hang.URL = "tarpit", tarpit
+	var asks sync.WaitGroup
+	defer asks.Wait()
+	defer close(release)
+	for range pushAsksAtOnce {
+		asks.Go(func() {
+			pushOver(t, w.s, 4242, hang)
+			done <- struct{}{}
+		})
+	}
+	for range pushAsksAtOnce {
+		<-done // each of the agent's asks hangs at the remote or is turned away
+	}
+	if why := pushOver(t, w.s, 4343, main); strings.Contains(why, "other pushes") {
+		t.Fatalf("got %q: another session's asks block this one", why)
+	}
+}
+
+// Hostile: a push to a remote that never answers is judged within the
+// service's wait for the remote, and waits.
+func TestARemoteThatNeverAnswersTimesOut(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	w.s.remoteWait = 50 * time.Millisecond
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "ls-remote" {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(5 * time.Second):
+				return nil, errors.New("the remote answered late")
+			}
+		}
+		return scanGit(ctx, dir, args...)
+	}
+	start := time.Now()
+	why := pushOver(t, w.s, 4242, w.askOf("main", w.git(w.repo, "rev-parse", "main")))
+	if took := time.Since(start); took > 2*time.Second || !strings.Contains(why, "cannot see what origin has") {
+		t.Fatalf("got %q after %s, want the remote unseen within its wait", why, took)
 	}
 }
 

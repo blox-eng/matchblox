@@ -128,9 +128,11 @@ go in a signed record of its own (see
 [what the gate is for](#what-the-gate-is-for)). It answers only a push
 from a checkout a session works in, and asks only a remote of that
 checkout: a push to another URL waits when it goes to the default
-branch, and goes otherwise. It judges four pushes at once; past that, a push to
-the default branch waits with `push waits: matchblox is judging other
-pushes · push again in a moment`, and any other push goes.
+branch, and goes otherwise. It waits at most 10 seconds for a remote's
+answer, and judges four pushes at once, at most two of one session's;
+past that, a push to the default branch waits with `push waits: matchblox
+is judging other pushes · push again in a moment`, and any other push
+goes.
 
 ### When matchblox is not running
 

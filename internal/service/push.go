@@ -27,9 +27,18 @@ const pushJudgeTimeout = 50 * time.Second
 
 const zeroSHA = "0000000000000000000000000000000000000000"
 
-// pushAsksAtOnce is how many pushes the service judges at once. Past it, a
-// push to the default branch waits and every other push goes, unjudged.
-const pushAsksAtOnce = 4
+// pushAsksAtOnce is how many pushes the service judges at once, and
+// pushAsksPerOwner how many of them one owner's: a push to a remote that
+// never answers holds only its owner's. Past either, a push to the default
+// branch waits and every other push goes, unjudged.
+const (
+	pushAsksAtOnce   = 4
+	pushAsksPerOwner = 2
+)
+
+// remoteAskTimeout bounds the service's ask of a remote within a push's
+// judgment.
+const remoteAskTimeout = 10 * time.Second
 
 // pushAct judges the push a match's pre-push hook asks about, as the
 // hook's process pid: why it waits, "" when it goes. Only a line to the
@@ -48,12 +57,11 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if !wellFormed(ask.Refs) {
 		return proto.PushReply{Why: "push waits: a line of the push is malformed · push again with git"}
 	}
-	select {
-	case s.pushAsks <- struct{}{}:
-		defer func() { <-s.pushAsks }()
-	default:
+	owner := s.pushOwner(pid)
+	if !s.pushAsks.take(owner) {
 		return s.busyPush(ask)
 	}
+	defer s.pushAsks.give(owner)
 	run := s.reviewGit()
 	if !s.matchCheckout(ctx, run, ask.Dir) {
 		return proto.PushReply{Why: "push waits: matchblox finds no match working in " + ask.Dir}
@@ -72,7 +80,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		if fault == "" {
 			fault = "push waits: matchblox asks only a remote of the checkout · add " + ask.URL + " as one, then push again"
 		}
-	} else if remote, err = review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL); err != nil && fault == "" {
+	} else if remote, err = s.askRemote(ctx, ask); err != nil && fault == "" {
 		fault = review.RemoteUnseen(remote)
 	}
 	if err == nil {
@@ -88,7 +96,6 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	h.stop = cfg.Review.StopFor(h.repo)
 	top, _ := run(ctx, ask.Dir, "rev-parse", "--show-toplevel")
 	checkout := records != nil && strings.TrimSpace(string(top)) == ask.Dir // a bare clone has none
-	owner := s.pushOwner(pid)
 	var passes []review.Pass
 	var why string
 	sc := bufio.NewScanner(strings.NewReader(ask.Refs))
@@ -148,6 +155,50 @@ func wellFormed(refs string) bool {
 		}
 	}
 	return true
+}
+
+// askSlots are the pushes the service judges, by owner; the zero owner,
+// one the service cannot name, is one owner.
+type askSlots struct {
+	mu  sync.Mutex
+	all int
+	by  map[review.Owner]int
+}
+
+// take is a slot for one of owner's pushes, if one is free.
+func (a *askSlots) take(owner review.Owner) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.all >= pushAsksAtOnce || a.by[owner] >= pushAsksPerOwner {
+		return false
+	}
+	if a.by == nil {
+		a.by = map[review.Owner]int{}
+	}
+	a.all++
+	a.by[owner]++
+	return true
+}
+
+// give frees a slot owner took.
+func (a *askSlots) give(owner review.Owner) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.all--
+	if a.by[owner]--; a.by[owner] == 0 {
+		delete(a.by, owner)
+	}
+}
+
+// askRemote asks the remote of ask what it has, within remoteWait.
+func (s *Service) askRemote(ctx context.Context, ask proto.PushAsk) (review.RemoteView, error) {
+	wait := s.remoteWait
+	if wait == 0 {
+		wait = remoteAskTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	return review.AskRemote(ctx, s.remoteGit(), ask.Dir, ask.Remote, ask.URL)
 }
 
 // busyPush answers a push while the service judges pushAsksAtOnce others:
