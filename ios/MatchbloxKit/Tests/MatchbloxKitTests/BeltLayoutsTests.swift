@@ -260,4 +260,18 @@ final class BeltLayoutsTests: XCTestCase {
         let steer = try catalog().keys(.steer, agent: nil, mine: []).map(\.id)
         for key in ["◂", "Esc", "Tab", "^C"] { XCTAssertTrue(steer.contains(key), key) }
     }
+
+    /// The home row fills a phone's screen at rest, so Steer's Esc and ^C wait past ⏎: one page
+    /// of the belt brings both on.
+    func testSteersEscAndInterruptAreOnePageFromHome() throws {
+        let keys = try catalog().keys(BeltLayout.board.forSession, agent: nil, mine: [])
+        var belt = BeltMotion(keys: keys, geometry: BeltGeometry(width: 402))
+        func shown() -> [String] { belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id } }
+        XCTAssertTrue(shown().contains("◂"), "\(shown())")
+        XCTAssertFalse(shown().contains("Esc") || shown().contains("^C"), "\(shown())")
+        _ = belt.page(forward: true)
+        for _ in 0..<2000 where !belt.atRest { _ = belt.step(dt: 1.0 / 60) }
+        XCTAssertTrue(belt.atRest)
+        XCTAssertTrue(shown().contains("Esc") && shown().contains("^C"), "\(shown())")
+    }
 }
