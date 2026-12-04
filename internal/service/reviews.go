@@ -677,6 +677,18 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		}
 		return ""
 	}
+	// add lists sum, a card of in. A head pushed without review that came
+	// through a merged pull request is none.
+	add := func(sum review.Summary, in review.JudgeInput, state string) {
+		if state == "pushed-unreviewed" {
+			merged, why := s.mergedPR(ctx, records, in.Remote.URL, in.Branch, in.SHA)
+			if merged {
+				return
+			}
+			sum.Note = strings.Join(slices.DeleteFunc([]string{sum.Note, why}, func(n string) bool { return n == "" }), " · ")
+		}
+		sums = append(sums, sum)
+	}
 	// judge lists in.SHA when it waits, or when it cannot be judged.
 	judge := func(in review.JudgeInput, state string) error {
 		in.Repo = repoOf(in.Remote.URL, m.repo)
@@ -686,7 +698,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			return nil
 		}
 		if why := lacks(in.SHA); why != "" {
-			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: state, Note: why, URL: in.Remote.URL, Over: in.RemoteSHA})
+			add(review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: state, Note: why, URL: in.Remote.URL, Over: in.RemoteSHA}, in, state)
 			return nil
 		}
 		store, err := review.Open(s.reviewsRoot(), in.Repo, in.Branch)
@@ -706,7 +718,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		}
 		sum := review.SummaryOf("", "", j.Review, j.Verdict, state)
 		sum.URL, sum.Over = in.Remote.URL, in.RemoteSHA
-		sums = append(sums, sum)
+		add(sum, in, state)
 		return nil
 	}
 	// ready lists a work branch's head when no ok or pass covers it: the

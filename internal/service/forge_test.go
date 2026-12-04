@@ -1,0 +1,190 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/blox-eng/matchblox/internal/config"
+)
+
+// githubWorld is a main world on main whose origin the service takes for
+// github.com/acme/app, and whose gh answers answer, counting its asks.
+func githubWorld(t *testing.T, answer func(args []string) ([]byte, error)) (*scanWorld, *atomic.Int32) {
+	t.Helper()
+	w := mainWorld(t)
+	var asks atomic.Int32
+	w.s.forgeRepo = func(url string) (string, error) {
+		if url != w.remote {
+			return "", fmt.Errorf("asked of %s", url)
+		}
+		return "acme/app", nil
+	}
+	w.s.forgeRun = func(_ context.Context, args ...string) ([]byte, error) {
+		asks.Add(1)
+		return answer(args)
+	}
+	w.git(w.repo, "checkout", "-q", "main")
+	return w, &asks
+}
+
+// pulls is gh's answer for commits/<sha>/pulls: one pull request into
+// base, merged or not, with that merge commit and head.
+func pulls(base, merged, mergeSHA, headSHA string) []byte {
+	at := "null"
+	if merged != "" {
+		at = fmt.Sprintf("%q", merged)
+	}
+	return fmt.Appendf(nil, `[{"number":7,"state":"closed","merged_at":%s,"merge_commit_sha":%q,"base":{"ref":%q},"head":{"sha":%q,"ref":"fix"}}]`, at, mergeSHA, base, headSHA)
+}
+
+// The owner's ruling: a head that reached the default branch through a
+// merged pull request was reviewed there. No card, and the next push is
+// measured from it, as from a pass. gh is asked once per head.
+func TestAMergedPullRequestIsNoCard(t *testing.T) {
+	var head string
+	w, asks := githubWorld(t, func(args []string) ([]byte, error) {
+		if !strings.HasSuffix(args[len(args)-1], "repos/acme/app/commits/"+head+"/pulls") {
+			return nil, fmt.Errorf("asked %q", args)
+		}
+		return pulls("main", "2026-12-04T10:00:00Z", head, strings.Repeat("b", 40)), nil
+	})
+	head = w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none for a merged pull request", got)
+	}
+	if !w.passed("refs/heads/main", head) {
+		t.Fatal("the merged head is no pass: later pushes are not measured from it")
+	}
+	w.restart()
+	w.s.forgeRepo = func(string) (string, error) { return "acme/app", nil }
+	w.s.forgeRun = func(context.Context, ...string) ([]byte, error) { asks.Add(1); return nil, errors.New("asked again") }
+	if got := w.scan(); len(got) != 0 || asks.Load() != 1 {
+		t.Fatalf("Reviews = %+v after %d asks, want none after one", got, asks.Load())
+	}
+}
+
+// A head pushed straight to main, with no pull request, is a card.
+func TestADirectPushIsACard(t *testing.T) {
+	w, _ := githubWorld(t, func([]string) ([]byte, error) { return []byte("[]\n"), nil })
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) || got[0].Note != "" {
+		t.Fatalf("Reviews = %+v, want main pushed without review at %s", got, head[:7])
+	}
+}
+
+// When gh cannot be asked the card shows, and says why: never a silent
+// pass.
+func TestAForgeThatCannotBeAskedSaysWhy(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		note string
+	}{
+		{"no gh", exec.ErrNotFound, "gh is not installed"},
+		{"signed out", errors.New("To get started with GitHub CLI, please run:  gh auth login"), "gh is not signed in"},
+		{"api error", errors.New("HTTP 502"), "gh could not ask GitHub"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w, _ := githubWorld(t, func([]string) ([]byte, error) { return nil, c.err })
+			head := w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+			if got := w.scan(); !pushedUnreviewed(got, "main", head) || !strings.Contains(got[0].Note, c.note) {
+				t.Fatalf("Reviews = %+v, want main's card, its note saying %q", got, c.note)
+			}
+		})
+	}
+}
+
+// Hostile: an answer that does not name the head exactly, or that does
+// not read, clears no card.
+func TestAForgedPullRequestAnswerClearsNothing(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		answer func(head string) []byte
+	}{
+		{"not merged", func(h string) []byte { return pulls("main", "", h, h) }},
+		{"into another branch", func(h string) []byte { return pulls("release", "2026-12-04T10:00:00Z", h, h) }},
+		{"a short sha", func(h string) []byte { return pulls("main", "2026-12-04T10:00:00Z", h[:7], h[:7]) }},
+		{"upper case", func(h string) []byte {
+			return pulls("main", "2026-12-04T10:00:00Z", strings.ToUpper(h), strings.ToUpper(h))
+		}},
+		{"another sha", func(string) []byte {
+			return pulls("main", "2026-12-04T10:00:00Z", strings.Repeat("c", 40), strings.Repeat("c", 40))
+		}},
+		{"an object", func(h string) []byte {
+			return fmt.Appendf(nil, `{"merged_at":"x","merge_commit_sha":%q,"base":{"ref":"main"}}`, h)
+		}},
+		{"not json", func(h string) []byte { return []byte("merged " + h) }},
+		{"two answers", func(h string) []byte { return append(pulls("main", "x", h, h), pulls("main", "x", h, h)...) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var head string
+			w, _ := githubWorld(t, func([]string) ([]byte, error) { return c.answer(head), nil })
+			head = w.commit(".github/workflows/x.yml")
+			w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+			if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+				t.Fatalf("Reviews = %+v, want main's card to stay", got)
+			}
+		})
+	}
+}
+
+// Only a github.com remote names a repository gh is asked about, and only
+// by owner and name.
+func TestGithubRepo(t *testing.T) {
+	for url, want := range map[string]string{
+		"https://github.com/acme/app.git":    "acme/app",
+		"git@github.com:acme/app.git":        "acme/app",
+		"ssh://git@github.com/acme/app":      "acme/app",
+		"https://github.com.evil.io/a/b.git": "",
+		"https://gitlab.com/acme/app.git":    "",
+		"git@github.com:acme/../x.git":       "",
+		"https://github.com/acme/app/extra":  "",
+		"file:///srv/github.com/acme/app":    "",
+		"/srv/acme/app.git":                  "",
+	} {
+		if got, err := githubRepo(url); got != want || (want == "") != (err != nil) {
+			t.Errorf("githubRepo(%q) = %q, %v, want %q", url, got, err, want)
+		}
+	}
+}
+
+// gh runs from the service's records folder with only the environment it
+// needs: a match's settings in the service's environment reach it not.
+func TestGhRunsFromTheRecordsWithAScrubbedEnv(t *testing.T) {
+	s := New(config.Default(), nil, nil)
+	s.StatePath = filepath.Join(t.TempDir(), "state.json")
+	if err := os.MkdirAll(s.recordsRoot(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n{ pwd; env; } > '"+seen+"'\necho '[]'\n"), 0o700); err != nil { //nolint:gosec // a test's own program
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GIT_DIR", "/planted")
+	t.Setenv("GH_REPO", "evil/repo")
+	if _, err := s.gh(t.Context(), "api", "x"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	if wd, _ := filepath.EvalSymlinks(s.recordsRoot()); !strings.HasPrefix(got, wd+"\n") && !strings.HasPrefix(got, s.recordsRoot()+"\n") {
+		t.Fatalf("gh ran in %q, want the records folder", strings.SplitN(got, "\n", 2)[0])
+	}
+	if strings.Contains(got, "GIT_DIR") || strings.Contains(got, "GH_REPO") {
+		t.Fatalf("gh got the service's other settings:\n%s", got)
+	}
+}

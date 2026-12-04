@@ -72,6 +72,9 @@ const (
 	defaultsRecord = "defaults.json"
 	startsRecord   = "starts.json"
 	dismissRecord  = "dismissed.json"
+	prsRecord      = "prs.json"
+	// prsKept is how many answers of the forge are kept.
+	prsKept = 2000
 	// dismissedKept is how many dismissed cards are kept.
 	dismissedKept = 500
 	// passesPerRef is how many passes are kept per remote and ref.
@@ -542,6 +545,57 @@ func (r *Records) Dismissed(url, ref, head, over string) bool {
 
 func (r *Records) isDismissed(all []Dismissal, url, ref, head, over string) bool {
 	return slices.ContainsFunc(all, func(d Dismissal) bool { return d.URL == url && d.Ref == ref && d.Head == head && d.Over == over })
+}
+
+// PRAnswer is the forge's word on a head of a remote's default branch:
+// whether it came there through a merged pull request into Branch.
+type PRAnswer struct {
+	URL    string    `json:"url"`
+	Branch string    `json:"branch"`
+	Head   string    `json:"head"`
+	Merged bool      `json:"merged,omitempty"`
+	At     time.Time `json:"at"`
+	MAC    string    `json:"mac"`
+}
+
+func (r *Records) prs() ([]PRAnswer, error) {
+	return readSigned(r, prsRecord, func(a PRAnswer) string { return a.MAC }, func(a PRAnswer) PRAnswer {
+		a.MAC = ""
+		a.MAC = r.mac(a)
+		return a
+	})
+}
+
+// RecordPR keeps a, signed, in the place of an older answer of its head.
+func (r *Records) RecordPR(a PRAnswer) error {
+	if a.URL == "" || a.Branch == "" || a.Head == "" {
+		return errors.New("review: a forge's answer needs its remote, branch and head")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.prs()
+	if err != nil {
+		all = nil
+	}
+	all = slices.DeleteFunc(all, func(o PRAnswer) bool { return o.URL == a.URL && o.Branch == a.Branch && o.Head == a.Head })
+	a.At = time.Now().UTC()
+	a.MAC = ""
+	a.MAC = r.mac(a)
+	all = append(all, a)
+	return r.write(prsRecord, all[max(0, len(all)-prsKept):])
+}
+
+// PR is the forge's kept answer on head of branch at url: merged, and
+// whether there is one.
+func (r *Records) PR(url, branch, head string) (merged, known bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, _ := r.prs()
+	i := slices.IndexFunc(all, func(a PRAnswer) bool { return a.URL == url && a.Branch == branch && a.Head == head })
+	if i < 0 {
+		return false, false
+	}
+	return all[i].Merged, true
 }
 
 // MarkStarted keeps that the review watches repo from now.

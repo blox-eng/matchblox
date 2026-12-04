@@ -237,10 +237,18 @@ The change is already out. `D` opens it: read it, and send comments for
 a fix, or `y` to approve the head. The card then leaves. A work branch
 pushed that way shows its `ready for review` card, as any other.
 
-The remote does not say who pushed. A change that someone else pushed to
-the default branch, or a pull request merged there, shows the same card
-when the gate would hold it. The diff is measured from the last head the
-hold let go or you approved, else from what the remote had when the
+A head that came through a merged pull request into the default branch
+was reviewed there, and shows no card. Before a card shows, the service
+asks GitHub with `gh api repos/<owner>/<name>/commits/<head>/pulls`, run
+as you, from its own records folder, for at most 10 seconds. It keeps
+the answer, signed, so each head is asked once, and measures later pushes
+from a merged head. When it cannot ask (gh is not installed or not
+signed in, the remote is not on GitHub, the API fails), the card shows
+and its note says why, such as `gh is not signed in: the pull request
+was not checked`. Otherwise the remote does not say who pushed: a change
+that someone else pushed straight to the default branch shows the same
+card when the gate would hold it. The diff is measured from the last head
+the hold let go or you approved, else from what the remote had when the
 service first knew it. A head the clone does not have shows `fetch
 first`: the service never fetches into an agent's clone. A remote that
 does not answer is read from its last answer; one that never answered

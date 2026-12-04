@@ -17,9 +17,10 @@ All notable changes to matchblox are in this file. The format follows
   session that pushed from the kernel's word, and keeps its records
   itself, signed, outside every folder a match is given. It asks each
   remote itself, at most once in 30 seconds, and trusts no ref of the
-  clone: a change on the default branch that no pass and no ok covers
-  shows as pushed without review, whoever pushed it, and a head the clone
-  lacks says `fetch first`. A card's diff, on the desk and on the phone,
+  clone: a change on the default branch that no pass, no ok and no
+  merged pull request covers shows as pushed without review, and a head
+  the clone lacks says `fetch first`. GitHub is asked with your `gh` once
+  per head; a card that could not ask says why. A card's diff, on the desk and on the phone,
   runs from the base the service measured, and `y` binds that base. A
   ready branch clears once the remote's default branch has its files, by
   a merge, a squash or a rebase, or once the remote deletes it; a branch
@@ -30,7 +31,8 @@ All notable changes to matchblox are in this file. The format follows
   records once, at the first start; a held push from before shows its
   card again when its hook asks; a push to a work branch that waited
   before now goes. A change on the default branch since the last head the
-  hold let go shows once as pushed without review: `y` settles it.
+  hold let go, not from a merged pull request, shows once as pushed
+  without review: `y` settles it.
 
 ### Security
 
