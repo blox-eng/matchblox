@@ -59,8 +59,10 @@ actor DemoPaneStream: LinkTransport {
             let answers = panes.answer(Data(line))
             let opened = panes.streams.subtracting(before)
             for stream in opened { afterOpen(stream) }
+            // The UI test's slow open: its opening line shows from 0.4 s on, and the test's wait
+            // looks about once a second, so the pane answers well after that.
             if !opened.isEmpty, arguments.contains("-demoSlowOpen") {
-                later(.seconds(1), .send(answers))
+                later(.seconds(4), .send(answers))
                 continue
             }
             #else

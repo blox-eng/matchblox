@@ -116,16 +116,20 @@ final class SessionTests: XCTestCase {
     }
 
     /// A session's belt is the agent's: with Board picked for the console, it shows Steer, whose
-    /// Escape and Interrupt the agent needs, and no console key. Its ◂ goes back to Needs you, and
-    /// types nothing into the agent.
+    /// Escape and Interrupt the agent needs, and no console key. The home row fills the screen at
+    /// rest, so a turn of the belt brings Escape and Interrupt on. Its ◂ goes back to Needs you,
+    /// and types nothing into the agent.
     @MainActor
     func testTheSessionBeltIsTheAgents() {
         let app = launched(extra: ["-belt.layout", "board"])
-        let terminal = openSession(app, "docs")
+        let terminal = openSession(app, "pocket")
+        XCTAssertTrue(app.buttons["Layouts, steer"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        turnTheBelt(app, forward: true)
         for key in ["Escape", "Interrupt"] {
             XCTAssertTrue(app.buttons[key].firstMatch.waitForExistence(timeout: 5), "no \(key) key on a session's belt: \(app.debugDescription)")
         }
         XCTAssertFalse(app.buttons["menu"].exists, "a console key shows on a session's belt")
+        turnTheBelt(app, forward: false)
         app.buttons["Back to matchblox"].firstMatch.tap()
         expectNeedsYou(app)
         XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
@@ -531,6 +535,21 @@ final class SessionTests: XCTestCase {
     @MainActor
     private func expectNeedsYou(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// Turns the session's belt two thirds of a screen on (`forward`: the keys run left) or back,
+    /// along its keys' row. The finger stops before it lifts, so the belt settles on the nearest
+    /// detent with no coast. Neither end is the screen's left edge, whose swipe leaves the session.
+    @MainActor
+    private func turnTheBelt(_ app: XCUIApplication, forward: Bool) {
+        let belt = app.otherElements["session-belt"].firstMatch
+        XCTAssertTrue(belt.waitForExistence(timeout: 5), app.debugDescription)
+        // The keys' row: under the 24 pt handle row, 8 pt down, 44 pt tall.
+        let row = (24 + 8 + 22) / belt.frame.height
+        let right = belt.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: row))
+        let left = belt.coordinate(withNormalizedOffset: CGVector(dx: 0.28, dy: row))
+        let (from, to) = forward ? (right, left) : (left, right)
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     @MainActor
