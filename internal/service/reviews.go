@@ -990,7 +990,7 @@ func scanGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, pre, args)...) //nolint:gosec // fixed read-only git commands, separate argv
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		return strings.HasPrefix(kv, "GIT_") && !strings.HasPrefix(kv, "GIT_CONFIG_NOSYSTEM=")
-	}), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	}), append(gitsafe.Env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")...)
 	return gitscan.OutputMax(cmd, review.MaxDiff)
 }
 

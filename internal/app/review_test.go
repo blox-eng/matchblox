@@ -1969,3 +1969,25 @@ func TestDListsTheBranchesReadyForReview(t *testing.T) {
 		t.Fatalf("respawns %q, want the review of fix-1", rs)
 	}
 }
+
+// Hostile: the agent replaces the card's commit, in its clone, with an
+// innocent one. The desk shows the commit itself.
+func TestTheDeskShowsTheCommitNotItsReplacement(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	reviewGitIn(t, dir, "checkout", "-q", "-b", "cover", "main")
+	reviewWrite(t, dir, "notes.txt", "one\ntwo\nfour\n")
+	reviewGitIn(t, dir, "commit", "-q", "-am", "cover")
+	reviewGitIn(t, dir, "replace", head, reviewGitIn(t, dir, "rev-parse", "HEAD"))
+	got := loadReview(reviewSpec{name: "ux-pass", dir: dir, base: "main", branch: "ux-pass", head: head})
+	if got.diff == nil {
+		t.Fatalf("the review %+v, want ux-pass at %s", got, head[:7])
+	}
+	var names []string
+	for _, f := range got.diff.files {
+		names = append(names, f.path)
+	}
+	if !slices.Equal(names, []string{"a.go", "b.go"}) {
+		t.Fatalf("files %q: want a.go and b.go of the card's own commit", names)
+	}
+}

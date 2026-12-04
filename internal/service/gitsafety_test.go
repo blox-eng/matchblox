@@ -95,3 +95,46 @@ func TestAPushFromAFolderOfNoMatchIsRefused(t *testing.T) {
 		t.Fatalf("a push from the match's checkout waits: %q", why)
 	}
 }
+
+// Hostile: the agent pushes a ci change and replaces that commit, in its
+// clone, with an innocent one. The service judges and shows the commit
+// that is pushed: its ci file.
+func TestAReplaceRefHidesNothingFromTheService(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "" }
+	w.git(w.repo, "checkout", "-q", "main")
+	bad := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	w.git(w.repo, "checkout", "-q", "-b", "cover", "HEAD^")
+	good := w.commit("docs/a.md")
+	w.git(w.repo, "checkout", "-q", "main")
+	w.git(w.repo, "replace", bad, good)
+	if got := w.scan(); !pushedUnreviewed(got, "main", bad) || !hasWhy(got[0], "ci") {
+		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s, why ci", got, bad[:7])
+	}
+	r, err := review.LoadAt(t.Context(), scanGit, w.repo, bad+"^", bad)
+	if err != nil || len(r.Files) != 1 || r.Files[0].New != ".github/workflows/x.yml" {
+		t.Fatalf("LoadAt %+v, %v: want the pushed commit's ci file", r.Files, err)
+	}
+}
+
+// Hostile: the agent's grafts file gives a pushed commit another parent,
+// so a commit of the push drops out of its history. The service reads
+// the history as it is pushed.
+func TestGraftsHideNoCommitFromTheService(t *testing.T) {
+	w := mainWorld(t)
+	base := w.git(w.repo, "rev-parse", "main")
+	w.commit(".github/workflows/x.yml")
+	head := w.commit("docs/a.md")
+	graft := filepath.Join(w.git(w.repo, "rev-parse", "--absolute-git-dir"), "info", "grafts")
+	if err := os.MkdirAll(filepath.Dir(graft), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(graft, []byte(head+" "+base+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := review.LoadAt(t.Context(), scanGit, w.repo, base, head)
+	if err != nil || len(r.Commits) != 2 {
+		t.Fatalf("LoadAt commits %+v, %v: want both commits of the branch", r.Commits, err)
+	}
+}

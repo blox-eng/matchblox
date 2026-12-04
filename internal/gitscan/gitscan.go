@@ -122,7 +122,7 @@ type Runner func(ctx context.Context, dir string, args ...string) ([]byte, error
 
 func Git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...) //nolint:gosec // argv, never a shell string
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd.Env = append(os.Environ(), append(gitsafe.Env, "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")...)
 	return cmd.Output()
 }
 

@@ -49,7 +49,7 @@ var reviewGit = func(host, dir string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // read-only git commands, separate argv
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }), append(gitsafe.Env, "GIT_TERMINAL_PROMPT=0")...)
 	out := &capBuf{max: reviewGitMax}
 	cmd.Stdout = out
 	if err := cmd.Run(); err != nil && (!noIndex || !exitOne(err)) {
@@ -70,7 +70,7 @@ func exitOne(err error) bool {
 // peerGitArgv is ssh that runs the git argv on host, as the builder's own
 // login, and prints its stdout.
 func peerGitArgv(host string, git []string) []string {
-	script := remote.Quote(append([]string{"/bin/sh", "-c", `PATH="` + remote.HostPath + `:$PATH"; export PATH; exec "$@"`, "sh"}, git...))
+	script := remote.Quote(append([]string{"/bin/sh", "-c", `PATH="` + remote.HostPath + `:$PATH"; export PATH; export ` + strings.Join(gitsafe.Env, " ") + `; exec "$@"`, "sh"}, git...))
 	argv := append([]string{"ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8"}, remote.NoForward()...)
 	return append(argv, "--", host, script)
 }

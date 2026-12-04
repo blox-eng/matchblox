@@ -1436,7 +1436,9 @@ func (s *Service) account(n proto.NewSession) (*onAccount, error) {
 // origin.
 func worktreeStep(ctx context.Context, dir, branch string) ([]string, string, error) {
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...).Output() //nolint:gosec // argv, never a shell string
+		cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...) //nolint:gosec // argv, never a shell string
+		cmd.Env = append(os.Environ(), gitsafe.Env...)
+		out, err := cmd.Output()
 		return strings.TrimSpace(string(out)), err
 	}
 	root, err := git("rev-parse", "--show-toplevel")

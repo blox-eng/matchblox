@@ -203,7 +203,7 @@ func (s *Service) remoteGit() gitscan.Runner {
 		cmd := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-c", "protocol.ext.allow=never"}, args)...) //nolint:gosec // ls-remote with its own argv
 		cmd.Dir = dir
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }),
-			"GIT_CEILING_DIRECTORIES="+filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+			append(gitsafe.Env, "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")...)
 		return gitscan.OutputMax(cmd, review.MaxDiff)
 	}
 }

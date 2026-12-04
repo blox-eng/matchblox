@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"os/exec"
 	"slices"
 	"sort"
@@ -232,7 +233,7 @@ func ReadCheckout(dir string) Checkout {
 	defer cancel()
 	git := func(args ...string) (string, error) {
 		c := exec.CommandContext(ctx, "git", slices.Concat(gitsafe.Args, []string{"-C", dir}, args)...) //nolint:gosec // a folder of the builder's
-		c.WaitDelay = time.Second
+		c.WaitDelay, c.Env = time.Second, append(os.Environ(), gitsafe.Env...)
 		out, err := c.Output()
 		return strings.TrimSpace(string(out)), err
 	}
