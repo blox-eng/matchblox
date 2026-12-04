@@ -613,6 +613,10 @@ var consoleRuns = func(session string) bool {
 // up, down or stuck.
 var hookTimeout = 30 * time.Millisecond // a var: a test scales it above a runner's jitter
 
+// retryTimeout bounds a PermissionDenied hook: the service switches the
+// pane's mode within its own, shorter deadline (#609).
+var retryTimeout = 3 * time.Second
+
 // hookDeny is Claude Code's PreToolUse answer that refuses the tool call,
 // with why: one of the stoker's Deny reasons.
 func hookDeny(reason string) map[string]any {
@@ -632,6 +636,11 @@ func hook(args []string, stdin io.Reader, out io.Writer, sock, spool string, pro
 	}
 	ev, err := hooks.Parse(stdin, name, os.Getenv)
 	if err != nil {
+		return nil
+	}
+	if ev.Name == "PermissionDenied" {
+		// Never spooled: a block the service does not hear gets no retry.
+		askRetry(out, sock, ev)
 		return nil
 	}
 	if ev.Name == "PreToolUse" && ev.Ask == nil {
@@ -660,6 +669,20 @@ func hook(args []string, stdin io.Reader, out io.Writer, sock, spool string, pro
 		printNews(out, sock, ev, hookTimeout-time.Since(start))
 	}
 	return nil
+}
+
+// askRetry asks the service for the retry of a blocked call, and prints
+// Claude Code's PermissionDenied answer when it gives one.
+func askRetry(out io.Writer, sock string, ev hooks.Event) {
+	var r proto.RetryReply
+	if transport.Ask(sock, retryTimeout, proto.KindRetry, ev, &r) != nil || !r.Retry {
+		return
+	}
+	type retry struct {
+		HookEventName string `json:"hookEventName"`
+		Retry         bool   `json:"retry"`
+	}
+	encode(out, map[string]retry{"hookSpecificOutput": {HookEventName: "PermissionDenied", Retry: true}})
 }
 
 // printNews asks the service for the news of ev's match and prints it the

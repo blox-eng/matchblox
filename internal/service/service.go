@@ -1260,6 +1260,18 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		}
 		return nil
 	}
+	if env.Kind == proto.KindRetry {
+		// Keys go to the pane only for its own agent: a pid the service
+		// cannot place gets no retry.
+		var ev hooks.Event
+		var r proto.RetryReply
+		if json.Unmarshal(env.Body, &ev) == nil {
+			if ev = s.onServer(ev, s.stokerSocket()); pid > 0 && s.hookFrom(pid, ev) {
+				r.Retry = s.PermissionDenied(ctx, ev)
+			}
+		}
+		return c.Send(proto.KindRetry, "", r)
+	}
 	if env.Kind == proto.KindNews {
 		var n proto.News
 		if json.Unmarshal(env.Body, &n) != nil {

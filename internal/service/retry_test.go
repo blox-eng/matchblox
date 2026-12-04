@@ -2,6 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/transport"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -384,5 +388,42 @@ func TestAutoOffNamesTheMode(t *testing.T) {
 	s.mu.Unlock()
 	if len(items) != 1 || !strings.Contains(items[0].LastLine, "accept edits on") {
 		t.Fatalf("items %+v, want a line that names accept edits", items)
+	}
+}
+
+// retryOver asks for the retry of ev as the process pid does.
+func retryOver(t *testing.T, s *Service, pid int, ev hooks.Event) proto.RetryReply {
+	t.Helper()
+	x, y := net.Pipe()
+	go func() { _ = s.HandlePeer(t.Context(), transport.NewConn(y), pid) }()
+	c := transport.NewConn(x)
+	defer c.Close()
+	next(t, c, proto.KindHello)
+	go func() { _ = c.Send(proto.KindRetry, "", ev) }()
+	env := next(t, c, proto.KindRetry)
+	var r proto.RetryReply
+	if err := json.Unmarshal(env.Body, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestRetryFromAnotherProcessIsRefused(t *testing.T) {
+	for name, pid := range map[string]int{"a process in another pane": 200, "a process the service cannot name": 0} {
+		s := newTest(t, time.Hour)
+		p := newModePane(t, s, claudeCycle)
+		s.PeerPane = func(pid int) string { return map[int]string{100: "%5", 200: "%9"}[pid] }
+		if r := retryOver(t, s, pid, blocked("h1")); r.Retry {
+			t.Errorf("%s: retry given", name)
+		}
+		if k := p.sent(); len(k) != 0 {
+			t.Errorf("%s: keys sent %q", name, k)
+		}
+	}
+	s := newTest(t, time.Hour)
+	newModePane(t, s, claudeCycle)
+	s.PeerPane = func(pid int) string { return map[int]string{100: "%5"}[pid] }
+	if r := retryOver(t, s, 100, blocked("h1")); !r.Retry {
+		t.Error("the pane's own agent got no retry")
 	}
 }
