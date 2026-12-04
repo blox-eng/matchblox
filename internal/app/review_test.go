@@ -1681,6 +1681,33 @@ func TestCommentsOutliveThePane(t *testing.T) {
 	}
 }
 
+// Two branches ready at one head: every act of the review of the one
+// chosen names its branch, so the service acts on that card.
+func TestReviewActsNameTheCardsBranch(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	for _, b := range []string{"shared-1", "shared-2"} {
+		d.m.homeReviews = append(d.m.homeReviews, review.Summary{Session: "ux-pass", Pane: "%7", Branch: b, Head: head, Commits: 1, Files: 2, State: "ready", Dir: dir})
+	}
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	d.press(t, "down")
+	d.press(t, "enter")
+	f := d.answerLast(t, d.frame(t), proto.ReviewCommentsPrefix, proto.Result{Body: []byte("{}")})
+	f = frameKey(t, f, "y")
+	_ = f
+	acts := append(d.actsOn(proto.ReviewCommentsPrefix), d.actsOn(proto.ReviewOKPrefix)...)
+	if len(acts) != 2 {
+		t.Fatalf("acts %+v, want the read and the ok", acts)
+	}
+	for _, a := range acts {
+		if in := reviewOf(t, a); in.Branch != "shared-2" || in.Head != head {
+			t.Errorf("%s names %q at %s, want shared-2 at %s", a.RecID, in.Branch, in.Head, head[:7])
+		}
+	}
+}
+
 func TestYWithNoCommentApproves(t *testing.T) {
 	dir := reviewRepo(t)
 	head := reviewGitIn(t, dir, "rev-parse", "HEAD")

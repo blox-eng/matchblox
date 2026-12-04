@@ -598,6 +598,30 @@ func TestAnOkLandsOnlyOnTheBranchTheOwnerSaw(t *testing.T) {
 	}
 }
 
+// Two cards of the session at one head, on feat and twin: an ok that
+// names twin lands on twin, though feat is the card the session shows.
+func TestAnOkLandsOnTheBranchItNames(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("a.go")
+	w.git(w.repo, "branch", "twin")
+	w.s.mu.Lock()
+	for _, b := range []string{"feat", "twin"} {
+		w.s.cur.Reviews = append(w.s.cur.Reviews, review.Summary{Session: "ux-pass", Pane: "%0", Branch: b, Head: head, State: "ready", Dir: w.repo})
+	}
+	w.s.mu.Unlock()
+	res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: w.repo, ReviewFor: proto.ReviewFor{Branch: "twin"}})
+	var body proto.ReviewComments
+	if res.Err != "" || json.Unmarshal(res.Body, &body) != nil || body.For == nil || body.For.Branch != "twin" {
+		t.Fatalf("the read of twin: %+v, for %+v", res, body.For)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, proto.ReviewAct{Head: head, Dir: w.repo, ReviewFor: *body.For}); res.Err != "" {
+		t.Fatalf("the ok of twin: %+v", res)
+	}
+	if !w.store("twin").Approved(head) || w.store("feat").Approved(head) {
+		t.Fatal("the ok did not land on twin alone")
+	}
+}
+
 // Hostile: the review read the folder of another session than the one in
 // the pane now: refused.
 func TestReviewActForAnotherFolderIsRefused(t *testing.T) {

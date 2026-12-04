@@ -236,7 +236,7 @@ func (m *frameModel) reviewKeep(key string, c reviewComment, was *review.Comment
 }
 
 // reviewSendAct sends a review act on the pane's own conn, at the head and
-// in the folder the review read; nil when the service keeps nothing of
+// in the folder the review read, on the card's branch; nil when the service keeps nothing of
 // this review.
 func (m *frameModel) reviewSendAct(prefix string, in proto.ReviewAct) tea.Cmd {
 	_, cmd := m.reviewSendID(prefix, in)
@@ -253,6 +253,7 @@ func (m *frameModel) reviewSendID(prefix string, in proto.ReviewAct) (string, te
 	if r.to != nil {
 		in.ReviewFor = *r.to
 	}
+	in.Branch = cmp.Or(r.spec.branch, in.Branch) // the card's: the service acts on it
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return "", nil
