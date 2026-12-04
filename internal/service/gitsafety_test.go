@@ -423,3 +423,22 @@ func TestPushAsksPastTheBoundFailClosedOnTheDefaultBranch(t *testing.T) {
 		t.Fatalf("got %q, want main to wait for the other pushes", why)
 	}
 }
+
+// The owner's ruling: review is at the push. A commit on main that was
+// never pushed is no card; a push of it the gate held is one, also while
+// main is checked out.
+func TestAnUnpushedCommitOnMainIsNoCard(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "%0" }
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v, want none for a commit never pushed", got)
+	}
+	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.Contains(why, "why: ci") {
+		t.Fatalf("got %q, want the ci change to wait", why)
+	}
+	if got := w.scan(); len(got) != 1 || got[0].Head != head || got[0].State != "waits" {
+		t.Fatalf("Reviews = %+v, want main waiting at %s", got, head[:7])
+	}
+}

@@ -602,17 +602,6 @@ type reviewRef struct {
 // before the review, and its head is kept as a pass, not judged. quiet
 // names those refs. From then on every ref is judged.
 func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string, m reviewSeen, records *review.Records) (sums []review.Summary, quiet []string, err error) {
-	headFile, err := os.ReadFile(filepath.Join(m.gitDir, "HEAD"))
-	if err != nil {
-		return nil, nil, err
-	}
-	branch, onBranch := strings.CutPrefix(strings.TrimSpace(string(headFile)), "ref: refs/heads/")
-	head := ""
-	if out, err := run(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"); err == nil {
-		head = strings.TrimSpace(string(out))
-	} else if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
-	}
 	local, tracking, err := refViews(ctx, run, dir, m.remotes)
 	if err != nil {
 		return nil, nil, err
@@ -656,12 +645,12 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	}
 	cfg := s.reviewScan.cfg
 	// judge lists in.SHA when it waits, or when it cannot be judged.
-	judge := func(in review.JudgeInput, state string) (bool, error) {
+	judge := func(in review.JudgeInput, state string) error {
 		in.Repo = repoOf(in.Remote.URL, m.repo)
 		in.Stop, in.Surfaces = cfg.StopFor(in.Repo), cfg.SurfacesOrDefault()
-		cannot := func(err error) (bool, error) {
+		cannot := func(err error) error {
 			sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "cannot-read", Note: err.Error()})
-			return true, nil
+			return nil
 		}
 		if in.Branch == "" {
 			return cannot(fmt.Errorf("%s has no default branch to read %s in", in.Remote.Name, in.Ref))
@@ -675,14 +664,14 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		j, err := review.Judge(ctx, run, dir, in)
 		switch {
 		case ctx.Err() != nil:
-			return false, ctx.Err()
+			return ctx.Err()
 		case err != nil:
 			return cannot(err)
 		case j.Done || !j.Verdict.Waits:
-			return false, nil
+			return nil
 		}
 		sums = append(sums, review.SummaryOf("", "", j.Review, j.Verdict, state))
-		return true, nil
+		return nil
 	}
 	// ready lists a work branch's head when no ok or pass covers it: the
 	// branch against its base, as its pull request reads, waiting for
@@ -721,7 +710,6 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	for _, v := range views {
 		started[v.URL] = checkoutStarted || records.Started(repoOf(v.URL, m.repo))
 	}
-	var seen []string // remote heads of the branch checked out that are listed
 	for _, w := range watch {
 		if slices.Contains(trusted, w.sha) {
 			continue // what the remote had before the agent ran: nothing of the match's
@@ -751,36 +739,14 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			}
 			continue
 		}
-		listed, err := judge(in, "pushed-unreviewed")
-		if err != nil {
+		if err := judge(in, "pushed-unreviewed"); err != nil {
 			return nil, nil, err
 		}
-		if listed && w.remote == ownRemote && w.ref == "refs/heads/"+branch {
-			seen = append(seen, w.sha)
-		}
 	}
-	if def := views[ownRemote].DefaultBranch; onBranch && head != "" && (def == "" || branch == def) { // a work branch never waits
-		v := views[ownRemote]
-		remoteSHA := tracking[ownRemote].Heads[branch]
-		behind := false // only behind its remote: nothing of the match's to judge
-		if remoteSHA != "" && head != remoteSHA {
-			_, err := run(ctx, dir, "merge-base", "--is-ancestor", "--end-of-options", head, remoteSHA)
-			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
-			}
-			behind = err == nil
-		}
-		if head != remoteSHA && !behind {
-			in := review.JudgeInput{SHA: head, Branch: branch, Ref: "refs/heads/" + branch, RemoteSHA: remoteSHA, Remote: v, Seen: seen}
-			if _, err := judge(in, "waits"); err != nil {
-				return nil, nil, err
-			}
-		}
-	}
-	// A push the gate held of a branch the checkout is not on has its card
-	// at the head it held, while it is the branch's newest push and the
-	// remote has what it had then: a newer push, or the remote moving on,
-	// drops it.
+	// Review is at the push (the owner's ruling): a commit never pushed is
+	// no card. A push the gate held has its card at the head it held,
+	// while it is the branch's newest push and the remote has what it had
+	// then: a newer push, or the remote moving on, drops it.
 	pushes, err := records.Pushes()
 	if err != nil {
 		return nil, nil, err
@@ -788,7 +754,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	shown := map[string]bool{}
 	for i := len(pushes) - 1; i >= 0; i-- {
 		p := pushes[i]
-		if p.Dir != dir || onBranch && p.Branch == branch || shown[p.Branch] {
+		if p.Dir != dir || p.Head == "" || shown[p.Branch] {
 			continue
 		}
 		shown[p.Branch] = true
@@ -797,7 +763,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			continue
 		}
 		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: views[ownRemote]}
-		if _, err := judge(in, "waits"); err != nil {
+		if err := judge(in, "waits"); err != nil {
 			return nil, nil, err
 		}
 	}

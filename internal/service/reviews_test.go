@@ -253,7 +253,8 @@ func fileDiff(path string, added, removed int) string {
 }
 
 // reviewTest is a service whose sessions are n matches, each on branch
-// feature in its own checkout, with a head origin does not have yet.
+// feature in its own checkout, with a head origin does not have yet, whose
+// push the gate held.
 func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 	tb.Helper()
 	s := New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
@@ -265,7 +266,9 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 		dir := fmt.Sprintf("/work/m%d", i)
 		g.matches[dir] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(tb, "feature")}
 		sessions = append(sessions, sample.Session{Name: fmt.Sprintf("m%d", i), Pane: fmt.Sprintf("%%%d", i), Cwd: dir})
-		if err := recordPushTo(s, withDir(pushBy(fmt.Sprintf("%%%d", i)), dir, "feature")); err != nil {
+		held := withDir(pushBy(fmt.Sprintf("%%%d", i)), dir, "feature") // a push of the head the gate held
+		held.Head, held.Held, held.Over = "3f9a2c1", true, "0b1c2d3"
+		if err := recordPushTo(s, held); err != nil {
 			tb.Fatal(err)
 		}
 	}
@@ -276,6 +279,10 @@ func reviewTest(tb testing.TB, n int) (*Service, *scriptedGit) {
 	// as a match's launch does, before the agent runs: origin's default
 	// branch is the matches' own, at 0b1c2d3
 	if err := mustRecords(tb, s).RecordDefaults(map[string]review.RemoteDefault{"git@example.com:acme/app.git": {Branch: "feature", SHA: "0b1c2d3"}}); err != nil {
+		tb.Fatal(err)
+	}
+	// a service that watched acme/app before: no branch starts quiet
+	if err := mustRecords(tb, s).MarkStarted("acme/app"); err != nil {
 		tb.Fatal(err)
 	}
 	return s, g
@@ -305,7 +312,7 @@ func TestScanDiffsOnlyOnNewHead(t *testing.T) {
 	if n := g.count("rev-parse"); n < 2 {
 		t.Fatalf("rev-parse ran %d times in two scans", n)
 	}
-	g.set("/work/m0", func(m *fakeMatch) { m.head = "4e5f6a7" })
+	g.set("/work/m0", func(m *fakeMatch) { m.head, m.remote = "4e5f6a7", "4e5f6a7" }) // a new head lands
 	s.scanReviews(t.Context())
 	if n := g.count("diff"); n != 2 {
 		t.Fatalf("git diff ran %d times after a new head, want 2", n)
@@ -934,9 +941,11 @@ func TestScanLogsACardOnChangeOnly(t *testing.T) {
 }
 
 // Two sessions share a name in different folders, and only one has a push
-// that waits: the card goes to its pane, and the other gets none.
+// that landed unreviewed: the card goes to its pane, and the other gets
+// none.
 func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 	s, g := reviewTest(t, 1)
+	g.matches["/work/m0"].remote = "3f9a2c1"
 	g.matches["/work/api"] = g.matches["/work/m0"]
 	delete(g.matches, "/work/m0")
 	s.mu.Lock()
@@ -949,8 +958,8 @@ func TestReviewFollowsThePaneNotTheName(t *testing.T) {
 	pushFrom(t, s, "%1", "/work/api")
 	s.scanReviews(t.Context())
 	got := s.State().Reviews
-	if len(got) != 1 || got[0].Pane != "%1" || got[0].State != "waits" {
-		t.Fatalf("Reviews = %+v, want one that waits in %%1", got)
+	if len(got) != 1 || got[0].Pane != "%1" || got[0].State != "pushed-unreviewed" {
+		t.Fatalf("Reviews = %+v, want one pushed unreviewed in %%1", got)
 	}
 	cards := proto.PhoneReviews(s.State().Doc)
 	if len(cards) != 1 || cards[0].Pane != "%1" || cards[0].ID != sample.PhoneID(s.State().Sessions[1]) {
@@ -973,12 +982,13 @@ func pushFrom(t *testing.T, s *Service, pane, dir string) {
 
 // worktrees is two sessions started in /work/main, each pushing from a
 // worktree of its own: api-fix in %1 from /work/a, ui-fix in %2 from
-// /work/b. The main checkout has local commits of its own.
+// /work/b. The main checkout has commits of its own. Each change landed
+// on origin's feature, the default branch, unreviewed.
 func worktrees(t *testing.T) (*Service, *scriptedGit) {
 	t.Helper()
 	s, g := reviewTest(t, 0)
 	for dir, head := range map[string]string{"/work/main": "5a5a5a5", "/work/a": "3f9a2c1", "/work/b": "4e5f6a7"} {
-		g.matches[dir] = &fakeMatch{head: head, branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(t, "feature")}
+		g.matches[dir] = &fakeMatch{head: head, branch: "feature", remote: head, mergeBase: "0b1c2d3", gitDir: fakeGitDir(t, "feature")}
 	}
 	s.mu.Lock()
 	s.cur.Sessions = []sample.Session{
@@ -1385,7 +1395,7 @@ func TestALiveSessionInACheckoutIsNeverNoSession(t *testing.T) {
 // owns that checkout's card.
 func TestASessionStartedInASubfolderOwnsTheCheckout(t *testing.T) {
 	s, g := reviewTest(t, 0)
-	g.matches["/work/a"] = &fakeMatch{head: "3f9a2c1", branch: "feature", mergeBase: "0b1c2d3", gitDir: fakeGitDir(t, "feature")}
+	g.matches["/work/a"] = &fakeMatch{head: "3f9a2c1", branch: "feature", remote: "3f9a2c1", mergeBase: "0b1c2d3", gitDir: fakeGitDir(t, "feature")}
 	g.matches["/work/a/web"] = g.matches["/work/a"]
 	s.mu.Lock()
 	s.cur.Sessions = []sample.Session{{Name: "web", Pane: "%3", PID: 3, Cwd: "/work/a/web"}}

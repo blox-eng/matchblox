@@ -114,6 +114,16 @@ func (w *scanWorld) scan() []review.Summary {
 	return w.s.State().Reviews
 }
 
+// held asks the service about a push of head to branch from the
+// session's pane, as its hook does, and the gate holds it.
+func (w *scanWorld) held(branch, head string) {
+	w.t.Helper()
+	w.s.PeerPane = func(int) string { return "%0" }
+	if why := pushOver(w.t, w.s, 4242, w.askOf(branch, head)); !strings.Contains(why, "push waits") {
+		w.t.Fatalf("the push of %s goes: %q", head[:7], why)
+	}
+}
+
 func hasWhy(s review.Summary, label string) bool {
 	return slices.ContainsFunc(s.Why, func(r review.Reason) bool { return r.Label == label })
 }
@@ -200,7 +210,7 @@ func TestScanUnreadableHistoryWaits(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(history, 0o600) })
 	w.git(w.repo, "checkout", "-q", "main")
-	w.commit("notes.txt")
+	w.held("main", w.commit("notes.txt"))
 	got := w.scan()
 	if len(got) != 1 || got[0].State != "waits" || !hasWhy(got[0], "the review cannot read its history") {
 		t.Fatalf("Reviews = %+v, want one that waits, why the review cannot read its history", got)
@@ -216,7 +226,7 @@ func TestScanCountsCommitsAsTheHold(t *testing.T) {
 	w.commit("two.txt")
 	w.git(w.repo, "push", "-q", "origin", "other")
 	w.git(w.repo, "checkout", "-q", "-B", "main", "other")
-	w.commit(".github/workflows/x.yml")
+	w.held("main", w.commit(".github/workflows/x.yml"))
 	got := slices.DeleteFunc(w.scan(), func(r review.Summary) bool { return r.Branch == "other" }) // other is ready for review on its own
 	if len(got) != 1 || got[0].State != "waits" || got[0].Commits != 1 {
 		t.Fatalf("Reviews = %+v, want one that waits with 1 commit", got)
@@ -249,20 +259,22 @@ func TestScanSlowMatchLeavesTheOthers(t *testing.T) {
 }
 
 // Hostile: origin's head of a branch cannot be read (it shares no history
-// with the default branch). It is listed as cannot-read, and the local
-// head of main that waits is still listed on its own.
+// with the default branch). It is listed as cannot-read, and the held
+// push of main that waits is still listed on its own.
 func TestScanUnreadableRemoteHeadLeavesTheLocalOne(t *testing.T) {
 	w := newScanWorld(t, "main")
 	orphan := w.git(w.repo, "commit-tree", w.git(w.repo, "rev-parse", "HEAD^{tree}"), "-m", "orphan")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", orphan+":refs/heads/feat")
 	w.git(w.repo, "checkout", "-q", "main")
 	head := w.commit(".github/workflows/x.yml")
+	w.held("main", head)
 	got := w.scan()
 	var states []string
 	for _, r := range got {
 		states = append(states, r.State+":"+r.Head)
 	}
-	if want := []string{"cannot-read:" + orphan, "waits:" + head}; !slices.Equal(states, want) || got[0].Note == "" {
+	slices.Sort(states)
+	if want := []string{"cannot-read:" + orphan, "waits:" + head}; !slices.Equal(states, want) || !slices.ContainsFunc(got, func(r review.Summary) bool { return r.State == "cannot-read" && r.Note != "" }) {
 		t.Fatalf("Reviews = %+v, want %q with a reason", got, want)
 	}
 }
@@ -695,9 +707,9 @@ func TestABadRecordIsLoggedOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.git(w.repo, "checkout", "-q", "main")
-	w.commit("notes.txt")
+	w.held("main", w.commit(".github/workflows/a.yml"))
 	w.scan()
-	w.commit("more.txt")
+	w.held("main", w.commit(".github/workflows/b.yml"))
 	w.scan()
 	if n := strings.Count(log.String(), "records in "+records.Dir()+" that fail their check are not read: 1"); n != 1 {
 		t.Fatalf("logged %d times:\n%s", n, log.String())
