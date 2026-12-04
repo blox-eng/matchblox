@@ -288,7 +288,7 @@ func (s *Service) remoteGit() gitscan.Runner {
 // reviewRecords are the service's signed records of passes and pushes,
 // opened at the first use that succeeds: an open that fails is tried
 // again at the next use. What older review stores kept moves in at that
-// open; a move that fails is logged and tried again at the next start.
+// open, once: what does not move is logged and never tried again.
 func (s *Service) reviewRecords() (*review.Records, error) {
 	s.reviewRecs.mu.Lock()
 	defer s.reviewRecs.mu.Unlock()

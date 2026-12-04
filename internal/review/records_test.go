@@ -201,6 +201,49 @@ func TestOldStoresMoveOnce(t *testing.T) {
 	}
 }
 
+// oldStore writes text as the v0.74 store of acme/app's main under root.
+func oldStore(t *testing.T, root, text string) {
+	t.Helper()
+	repo := filepath.Join(root, "acme%2Fapp")
+	if err := os.MkdirAll(repo, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "main.json"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A store entry the records cannot take is skipped; the good ones move.
+func TestABadOldEntryLeavesTheGoodOnesMoved(t *testing.T) {
+	root := t.TempDir()
+	oldStore(t, root, `{"passes":{"u refs/heads/main":[{"head":""},{"head":"aaa"}]}}`)
+	r := openRecords(t, t.TempDir())
+	if err := r.Migrate(root); err == nil {
+		t.Fatal("the bad entry is not reported")
+	}
+	if !r.Passed("u", "refs/heads/main", "aaa") {
+		t.Fatalf("passes %v, want aaa moved past the bad entry", r.Passes("u", "refs/heads/main"))
+	}
+}
+
+// Hostile: a move that failed partway is never run again, so a pass an
+// agent plants in the old store afterwards is never signed.
+func TestAFailedMoveNeverRunsAgain(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	oldStore(t, root, `{"passes":{"u refs/heads/main":[{"head":""}]}}`)
+	if err := openRecords(t, dir).Migrate(root); err == nil {
+		t.Fatal("the bad entry is not reported")
+	}
+	oldStore(t, root, `{"passes":{"u refs/heads/main":[{"head":"ccc"}]}}`)
+	r := openRecords(t, dir)
+	if err := r.Migrate(root); err != nil {
+		t.Fatal(err)
+	}
+	if r.Passed("u", "refs/heads/main", "ccc") {
+		t.Fatal("a pass planted after a failed move is signed")
+	}
+}
+
 // Hostile: one session asks about many pushes of the branch another
 // session pushed, and about many folders. The other session's record
 // stays: one owner's pushes never push out another's.

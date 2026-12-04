@@ -327,46 +327,46 @@ const migratedMark = "migrated"
 // review stores under root into these records, once: the passes, the
 // remotes' defaults and the marks of a review's start, and it signs the
 // approvals kept there. A store the agent could write is read at the
-// upgrade only.
+// upgrade only: the mark is written before any store is read, so a move
+// that fails partway is never run again. An entry the records cannot take
+// is skipped, and the error names it.
 func (r *Records) Migrate(root string) error {
 	mark := filepath.Join(r.dir, migratedMark)
 	if _, err := os.Stat(mark); err == nil {
 		return nil
 	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		return err
+	}
 	repos, err := filepath.Glob(filepath.Join(root, "*"))
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, dir := range repos {
-		repo, err := url.PathUnescape(filepath.Base(dir))
-		if err != nil {
-			continue
-		}
-		if err := r.migrateRepo(dir, repo); err != nil {
-			return err
+		if repo, err := url.PathUnescape(filepath.Base(dir)); err == nil {
+			errs = append(errs, r.migrateRepo(dir, repo)...)
 		}
 	}
-	return os.WriteFile(mark, nil, 0o600)
+	return errors.Join(errs...)
 }
 
-// migrateRepo moves the records of repo's stores in dir.
-func (r *Records) migrateRepo(dir, repo string) error {
+// migrateRepo moves the records of repo's stores in dir. An entry that
+// does not move is skipped; its error is returned.
+func (r *Records) migrateRepo(dir, repo string) []error {
+	var errs []error
 	if _, err := os.Stat(filepath.Join(dir, "started%.json")); err == nil {
-		if err := r.MarkStarted(repo); err != nil {
-			return err
-		}
+		errs = append(errs, r.MarkStarted(repo))
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "remotes%.json")); err == nil { //nolint:gosec // a store under the service's reviews root
 		var d map[string]RemoteDefault
 		if json.Unmarshal(b, &d) == nil {
-			if err := r.RecordDefaults(d); err != nil {
-				return err
-			}
+			errs = append(errs, r.RecordDefaults(d))
 		}
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
-		return err
+		return append(errs, err)
 	}
 	for _, f := range files {
 		branch, err := url.PathUnescape(strings.TrimSuffix(filepath.Base(f), ".json"))
@@ -392,18 +392,14 @@ func (r *Records) migrateRepo(dir, repo string) error {
 				continue
 			}
 			for _, p := range passes {
-				if err := r.AddPass(Pass{URL: key[:i], Ref: key[i+1:], Head: p.Head, At: p.At}); err != nil {
-					return err
-				}
+				errs = append(errs, r.AddPass(Pass{URL: key[:i], Ref: key[i+1:], Head: p.Head, At: p.At}))
 			}
 		}
 		if s, err := Open(filepath.Dir(dir), repo, branch); err == nil {
-			if err := s.sealAll(r); err != nil {
-				return err
-			}
+			errs = append(errs, s.sealAll(r))
 		}
 	}
-	return nil
+	return errs
 }
 
 // Stamp changes when a record is written.
