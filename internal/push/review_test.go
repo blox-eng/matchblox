@@ -295,3 +295,30 @@ func TestTwoReviewsOneSessionBuzzOnce(t *testing.T) {
 		t.Fatalf("%d buzzes over 6 identical docs, want 2: one per head", buzzes)
 	}
 }
+
+// A push that changes no file but rewrites history buzzes with the
+// commits it drops, not as a bare 0 commits and 0 files.
+func TestARewriteBuzzSaysWhatItDrops(t *testing.T) {
+	r := &fakeRelay{}
+	p, key := reviewPhone(t, "a")
+	s := newSender(t, r, &clock{t: t0}, p)
+	d := reviewDoc("3f9a2c1e", "waits")
+	d.Reviews[0].Commits, d.Reviews[0].Files, d.Reviews[0].Added, d.Reviews[0].Removed, d.Reviews[0].Drops = 0, 0, 0, 0, 2
+	d.Reviews[0].Why = []review.Reason{{Label: "history"}}
+	s.handle(d)
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 1 {
+		t.Fatalf("buzz events %+v, want one", ev)
+	}
+	var body buzzBody
+	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := openWith(t, key, body.Buzz.Sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"kind":"review","n":` + itoa(s.n.Session("ux")) + `,"commits":0,"files":0,"added":0,"removed":0,"why":["history"],"drops":2}`; string(plain) != want {
+		t.Fatalf("sealed %s\nwant   %s", plain, want)
+	}
+}
