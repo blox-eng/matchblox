@@ -74,15 +74,25 @@ default branch, as its pull request does. It blocks nothing: it is not in
 `NEEDS YOU`, counts in no `need you` number and goes to no phone. `D`
 opens it; with several, `D` lists the branches and `⏎` opens the chosen
 one. `y` approves its head. The card then leaves,
-and stays away while later pushes change only the files you approved. A
-push that changes another file brings it back.
+and stays away while later pushes change only the files you approved,
+also after a rebase or an amend. A push that changes another file brings
+it back. The card also leaves once the branch is merged: when the
+default branch the clone has fetched holds each of its files as the
+branch has them (a squash or a rebase merge too), or when the remote no
+longer has the branch the next time the service asks it about a push.
+
+When the review cannot read a work branch, such as one that shares no
+history with the default branch, the line says so and stays quiet:
+`ready for review · the review cannot read · <reason>`. It is no
+`NEEDS YOU` card and goes to no phone.
 
 ## When a push waits
 
 matchblox holds the `git push` of an agent that runs in a match, when it
 goes to the remote's default branch: a push of `main`, of another branch
-onto `main`, or a force push that rewrites it. A tag never waits. When
-the gate says the change needs your read, the push fails with:
+onto `main`, a force push that rewrites it, or a delete of it. A tag
+never waits. When the gate says the change needs your read, the push
+fails with:
 
 ```
 push waits: review waits in NEEDS YOU · why: ci, auth · head 3f9a2c1
@@ -101,7 +111,11 @@ match. A `git push` from your own terminal, in the same repository, goes
 out as before. The repository's own `pre-push` hook still runs first, and
 still fails the push when it fails.
 
-A push that trips nothing goes out, and nothing shows.
+A push that trips nothing goes out, and nothing shows. A commit you or
+the agent never pushed shows nothing either: the review is at the push.
+A held push keeps its card while it is its branch's newest push and the
+remote still has what it had then; a newer push that goes, or the remote
+moving on (a merged pull request), clears it.
 
 When matchblox cannot set up the hold for a match, the match's row says
 why, such as `push not held · hooks not written: …`, and its pushes go
@@ -111,12 +125,19 @@ The service judges the push. The agent's hook only asks it, over the
 service's socket, and prints the answer. The service reads who pushed
 from the kernel, never from what the agent says, and keeps what it lets
 go in a signed record of its own (see
-[what the gate is for](#what-the-gate-is-for)).
+[what the gate is for](#what-the-gate-is-for)). It answers only a push
+from a checkout a session works in, and asks only a remote of that
+checkout: a push to another URL waits when it goes to the default
+branch, and goes otherwise. It judges four pushes at once; past that, a push to
+the default branch waits with `push waits: matchblox is judging other
+pushes · push again in a moment`, and any other push goes.
 
 ### When matchblox is not running
 
 With no service to ask, a push to a work branch goes, and its card shows
-once the service runs again. A push to the default branch waits:
+once the service runs again. A push or a delete of the default branch
+waits; when the remote names no default branch, or cannot be read, that
+is `main` and `master`:
 
 ```
 push waits: matchblox is not running · start it, then push again
@@ -136,8 +157,9 @@ gate = "sensitive"            # off | sensitive | careful | every
 gate = "careful"              # this repository's own gate
 ```
 
-A repository is `owner/name`, from its `origin` remote. Each stop holds
-what the stop before it holds, and more:
+A repository is `owner/name`, from the URL the push goes to, not from
+`origin`, which the agent can point elsewhere. Each stop holds what the
+stop before it holds, and more:
 
 | A push to the default branch waits when it… | `why` | `off` | `sensitive` | `careful` | `every` |
 |---|---|---|---|---|---|
@@ -231,8 +253,10 @@ names no key, sends no phone card and counts in no `need you` number:
 nothing can act on it until a session starts there. It shows only what
 an agent pushed: your own commits in a checkout where no agent works are
 no card. The record of a checkout that was deleted is forgotten, and so
-is a record 14 days old whose session has closed. The service keeps 500
-records at most.
+is a record 14 days old. The service keeps 100 records per session and
+500 in all; past that, the session that keeps the most gives way, so one
+session's pushes never push out another's. A push is recorded only of a
+commit the checkout has on a branch or a tag.
 
 ## The review cannot read
 
@@ -243,9 +267,10 @@ reason:
 ux-pass  the review cannot read · config.toml does not parse: …
 ```
 
-Fix what the reason names: a `config.toml` that does not parse, a
-checkout git cannot read, a remote with no default branch. The next scan
-reads it again. Until then the card stays in `NEEDS YOU`.
+Fix what the reason names: a `config.toml` that does not parse, or a
+checkout git cannot read. The next scan reads it again. Until then the
+card stays in `NEEDS YOU`. A work branch the review cannot read is a
+quiet line, as [ready for review](#ready-for-review) says.
 
 ## Rules from your comments
 
@@ -283,9 +308,16 @@ With `off`, matchblox sends your comments nowhere.
 ## What the gate is for
 
 The gate guards against honest mistakes. It stops a careless push, and it
-makes every skip visible. Only the service writes the passes it lets go
-and the records of who pushed: in a folder of its own state, outside the
-reviews folder, each with a check that only its key makes. The key is
+makes every skip visible. Only the service writes the passes it lets go,
+the records of who pushed, the remotes' default branches it saw at a
+match's launch and the mark that a review started: in a folder of its
+own state, outside the reviews folder, each with a check that only its
+key makes. An ok counts only with that check too, made for its
+repository, branch and head. The git that the service and the desk run
+to read a pushed change runs no signature check, pager, hook or external
+diff that the checkout's config names, and reads the commits a push
+sends: a replace ref or a grafts file changes nothing it judges or
+shows. The key is
 made at the first start, readable by you alone. A record any other hand
 wrote is not read, and the service's log says so once:
 `matchblox: review: records in <folder> that fail their check are not

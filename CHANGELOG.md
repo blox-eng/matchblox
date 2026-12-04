@@ -20,6 +20,23 @@ All notable changes to matchblox are in this file. The format follows
   the default branch waits. Upgrading: the passes older versions kept
   move into the new records once, at the first start, so a head they let
   go shows no card; a push to a work branch that waited before now goes.
+  A commit never pushed shows no card. A ready branch clears once it is
+  merged, also by a squash, or deleted on the remote, and keeps its ok
+  through a rebase that adds no file. A work branch the review cannot
+  read stays on its quiet line. With matchblox not running, `main` and
+  `master` wait when the remote names no default branch, and a delete of
+  the default branch waits.
+
+### Security
+
+- **The review reads only what is pushed.** The service's and the desk's git reads run no signature program, pager
+  or hook that a checkout's config names, and ignore replace refs and
+  grafts. A push meets the level of the repository it goes to. The
+  service answers pushes only from a match's checkout and asks only that
+  checkout's remotes. An ok, a remote's recorded default branch and the
+  start of a review count only when the service signed them; older
+  approvals are signed once at the upgrade. One session's asks never
+  drop another session's records.
 
 ### Fixed
 
