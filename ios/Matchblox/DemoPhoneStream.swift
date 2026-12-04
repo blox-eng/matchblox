@@ -57,7 +57,7 @@ actor DemoPhoneStream: PhoneFeed {
             return
         }
         #endif
-        out.yield(.live(host: state.host, panes: true))
+        out.yield(.live(host: state.host, panes: true, list: true))
         out.yield(.state(state))
         #if DEBUG
         // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.
@@ -178,12 +178,21 @@ private extension PhoneState {
             var s = s
             s.statusAt = s.statusAt?.addingTimeInterval(shift)
             s.turnEnd = s.turnEnd?.addingTimeInterval(shift)
+            s.heldUntil = s.heldUntil?.addingTimeInterval(shift)
             return s
         }
-        moved.meters = meters.map { m in
-            var m = m
-            m.resets = m.resets?.addingTimeInterval(shift)
-            return m
+        let move = { (meters: [PhoneMeter]) in
+            meters.map { m in
+                var m = m
+                m.resets = m.resets?.addingTimeInterval(shift)
+                return m
+            }
+        }
+        moved.meters = move(meters)
+        moved.hosts = hosts.map { h in
+            var h = h
+            h.meters = move(h.meters)
+            return h
         }
         return moved
     }

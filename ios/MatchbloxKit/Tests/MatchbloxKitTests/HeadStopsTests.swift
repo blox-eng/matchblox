@@ -2,8 +2,9 @@ import XCTest
 import MatchbloxKit
 
 final class HeadStopsTests: XCTestCase {
+    /// The vector of the phone's own card rules, kept until Pocket's home reads `DeskList`.
     private func vector() throws -> Cards {
-        let states = try PhoneState.decodeList(testdata("phone/demo.json"))
+        let states = try PhoneState.decodeList(testdata("phone/cards.json"))
         let now = ISO8601DateFormatter().date(from: "2026-11-29T09:41:00Z")!
         return Cards(states: states, now: now, timeZone: TimeZone(identifier: "UTC")!)
     }

@@ -31,10 +31,11 @@ final class DemoPanesTests: XCTestCase {
 
     func testDemoPanesAnswersTheWire() throws {
         let fixture = try testdata("phone/demo-panes.json")
+        // The phone opens every listed row through desk, each by its own id; a headless head has no pane.
         for state in try PhoneState.decodeList(testdata("phone/demo.json")) {
             let panes = try DemoPanes(fixture: fixture, host: state.host)
-            for session in state.sessions {
-                XCTAssertNotNil(panes.panes[session.id], "\(session.name) on \(state.host)")
+            for session in state.sessions where !session.headless {
+                XCTAssertNotNil(panes.panes[session.id], "\(session.name) on \(session.host)")
             }
         }
 
@@ -44,13 +45,13 @@ final class DemoPanesTests: XCTestCase {
         XCTAssertEqual(says["phone"] as? Bool, true)
         XCTAssertEqual(says["panes"] as? Bool, true)
 
-        let list = try only(desk.answer(line("open", PaneOpen(id: "0826bd707857", cols: 60, rows: 20), id: "r1")), PaneOpened.self)
+        let list = try only(desk.answer(line("open", PaneOpen(id: "a3c65041dd67", cols: 60, rows: 20), id: "r1")), PaneOpened.self)
         XCTAssertEqual(list.kind, "opened")
         XCTAssertEqual(list.id, "r1")
         let listScreen = try XCTUnwrap(list.body.snapshot)
         XCTAssertGreaterThanOrEqual(history(listScreen), 1500)
 
-        let limits = try only(desk.answer(line("open", PaneOpen(id: "7f8905ec3101", cols: 60, rows: 20), id: "r2")), PaneOpened.self)
+        let limits = try only(desk.answer(line("open", PaneOpen(id: "cb3d218f65b7", cols: 60, rows: 20), id: "r2")), PaneOpened.self)
         let limitsScreen = try XCTUnwrap(limits.body.snapshot)
         XCTAssertEqual(history(limitsScreen), 2600)
 
@@ -71,7 +72,7 @@ final class DemoPanesTests: XCTestCase {
     /// the open, and again after a size message, with the keys typed so far still on it.
     func testTheDemoPaneFollowsThePhonesSize() throws {
         var desk = try DemoPanes(fixture: testdata("phone/demo-panes.json"), host: "desk")
-        let belt = try only(desk.answer(line("open", PaneOpen(id: "7acd9832c4cd", cols: 60, rows: 40), id: "r1")), PaneOpened.self)
+        let belt = try only(desk.answer(line("open", PaneOpen(id: "4e0b36a4abf1", cols: 60, rows: 40), id: "r1")), PaneOpened.self)
         let tall = try XCTUnwrap(belt.body.snapshot)
         XCTAssertEqual(tall.rows, 40)
         XCTAssertEqual(tall.cursorY, 39)

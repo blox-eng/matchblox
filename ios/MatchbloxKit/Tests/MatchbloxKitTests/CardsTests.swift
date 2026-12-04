@@ -8,8 +8,9 @@ final class CardsTests: XCTestCase {
         ISO8601DateFormatter().date(from: "2026-11-29T\(hm):00Z")!
     }
 
+    /// The vector of the phone's own card rules, kept until Pocket's home reads `DeskList`.
     private func hosts() throws -> [PhoneState] {
-        try PhoneState.decodeList(testdata("phone/demo.json"))
+        try PhoneState.decodeList(testdata("phone/cards.json"))
     }
 
     private func session(_ name: String, in hosts: [PhoneState]) -> PhoneSession {

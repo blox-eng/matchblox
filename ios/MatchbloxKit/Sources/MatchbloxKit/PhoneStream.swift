@@ -36,8 +36,9 @@ public actor PhoneStream {
 
     public enum Event: Equatable, Sendable {
         /// The service has the phone mark, and the phone said its hello. `panes`: it streams
-        /// an agent's pane; false: an older matchblox, which opens no session in Pocket.
-        case live(host: String, panes: Bool)
+        /// an agent's pane; false: an older matchblox, which opens no session in Pocket. `list`:
+        /// its state is the desk's own list of every machine (`DeskList`).
+        case live(host: String, panes: Bool, list: Bool = false)
         case state(PhoneState)
         case result(actID: String, ActOutcome)
         case error(String)
@@ -193,7 +194,7 @@ public actor PhoneStream {
             }
             await write(data)
             live = true
-            out.yield(.live(host: hello.host ?? "", panes: hello.panes ?? false))
+            out.yield(.live(host: hello.host ?? "", panes: hello.panes ?? false, list: hello.list ?? false))
             return true
         }
         switch head.kind {
@@ -299,6 +300,7 @@ private struct ServiceHello: Decodable {
     var host: String?
     var phone: Bool?
     var panes: Bool?
+    var list: Bool?
 
     init() {}
 }

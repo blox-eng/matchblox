@@ -326,7 +326,7 @@ public actor HostLinkCore {
     private func handle(_ event: PhoneStream.Event) async {
         await act(schedule.on(event == .pong ? .pong : .heard, at: now()))
         switch event {
-        case .live(_, let streams):
+        case .live(_, let streams, _):
             seen = Date()
             downSince = nil
             streamsPanes = streams

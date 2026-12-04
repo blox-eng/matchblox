@@ -2,68 +2,22 @@
   {
     "host": "desk",
     "panes": {
-      "0826bd707857": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "history": 1500,
-        "tick": true,
-        "text": "ios-native-list · matchblox · desk\n\n  The list can be fed three ways.\n  Each keeps the phone free of paths.\n  How should the native list be fed?\n\n  PANE-MARKER-7f3a\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      },
-      "7f8905ec3101": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "history": 2600,
-        "text": "rate-limits · billing · desk\n\n  Run the limits migration on the test database?\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      },
-      "7acd9832c4cd": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "text": "pocket-belt · matchblox · desk\n\n  The belt scrolls with felt detents.\n  Tests pass.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      },
-      "8aaf2a20f33d": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "text": "billing-fix · billing · desk\n\n  Reading the invoice totals.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      },
-      "ca2072e9a66c": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "text": "desk-frame · matchblox · desk\n\n  Drawing the frame around the list.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      },
-      "081be73d8119": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "text": "old-spike · matchblox · desk\n\n  Parked until the spike is needed.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      }
-    }
-  },
-  {
-    "host": "build-box",
-    "panes": {
-      "0826bd707857": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "text": "docs-site · site · build-box\n\n  The docs build is green.\n  Three pages moved under Guides.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      },
-      "7f8905ec3101": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "text": "invoice-pdf · billing · build-box\n\n  Which font should the invoice PDF use?\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      },
-      "7acd9832c4cd": {
-        "cols": 60,
-        "rows": 20,
-        "cursor": {"x": 2, "y": 19},
-        "text": "landing-copy · site · build-box\n\n  Rewriting the hero line.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "
-      }
+      "a3c65041dd67": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "history": 1500, "tick": true, "text": "api-fix · billing · desk\n\n  The migration adds two columns to invoices.\n  Run the migrations on the test database?\n\n  PANE-MARKER-7f3a\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "a06491672538": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "stoker-s1 · matchblox · desk\n\n  Start the next step of chain-a?\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "ec313dabd779": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "chain-a · matchblox · desk\n\n  Writing the list's tests.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "b9682f8fae9b": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "chain-b · matchblox · desk\n\n  Waiting for chain-a's tests.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "cb3d218f65b7": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "history": 2600, "text": "migrate · billing · desk\n\n  The schema change is ready for review.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "16f9d9591599": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "question · billing · build-box\n\n  The invoice PDF needs a font.\n  Allow the edit?\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "a2fc3e2f1409": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "docs · site · desk\n\n  Three pages moved under Guides.\n  The docs build is green.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "36a41287087d": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "api-fix · billing · build-box\n\n  Reading the invoice totals.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "fdc2fb4d0793": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "chain-y · matchblox · build-box\n\n  Running the build.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "3c025fc0722c": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "chain-x · matchblox · build-box\n\n  Step one is done.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "4e0b36a4abf1": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "pocket · matchblox · desk\n\n  Editing four files in the list view.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "3d3e51b92583": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "review · matchblox · build-box\n\n  Allow running the test suite?\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "55f62604bc0f": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "notes · notes · desk\n\n  The notes are up to date.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "c5cea0c8c644": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "notes · notes · build-box\n\n  Release notes drafted.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "37fe7f5cfe89": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "cold · matchblox · desk\n\n  The spike is done. Nothing left to try.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "},
+      "2fb5e0765d5b": {"cols": 60, "rows": 20, "cursor": {"x": 2, "y": 19}, "text": "parked · matchblox · desk\n\n  The spike's branch is ready to try.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n> "}
     }
   }
 ]

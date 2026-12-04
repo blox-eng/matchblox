@@ -1,18 +1,24 @@
 [
   {
     "host": "desk",
-    "at": "0001-01-01T00:00:00Z",
+    "at": "2026-12-03T10:30:00Z",
     "sessions": [
       {
         "id": "a3c65041dd67",
         "pane": "%1",
         "name": "api-fix",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "billing",
         "word": "idle",
         "busy": false,
         "permits": true,
+        "said": [
+          "The migration adds two columns to invoices.",
+          "Run the migrations on the test database?"
+        ],
+        "status_at": "2026-12-03T10:29:00Z",
+        "turn_end": "2026-12-03T10:29:00Z",
         "group": "WAITS FOR YOU",
         "asks": true
       },
@@ -20,12 +26,17 @@
         "id": "a06491672538",
         "pane": "%9@mbx",
         "name": "stoker-s1",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "matchblox",
         "word": "idle",
         "busy": false,
         "permits": true,
+        "said": [
+          "Start the next step of chain-a?"
+        ],
+        "status_at": "2026-12-03T10:29:30Z",
+        "turn_end": "2026-12-03T10:29:30Z",
         "group": "WAITS FOR YOU",
         "asks": true
       },
@@ -33,44 +44,58 @@
         "id": "ec313dabd779",
         "pane": "%7",
         "name": "chain-a",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "matchblox",
         "chain": "chain-a",
         "word": "busy",
         "busy": true,
+        "said": [
+          "Writing the list's tests."
+        ],
+        "status_at": "2026-12-03T10:10:00Z",
         "group": "WAITS FOR YOU"
       },
       {
         "id": "b9682f8fae9b",
         "pane": "%8",
         "name": "chain-b",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "matchblox",
         "chain": "chain-a",
         "word": "idle",
         "busy": false,
+        "said": [
+          "Waiting for chain-a's tests."
+        ],
+        "status_at": "2026-12-03T09:30:00Z",
+        "turn_end": "2026-12-03T09:30:00Z",
         "group": "WAITS FOR YOU"
       },
       {
         "id": "cb3d218f65b7",
         "pane": "%3",
         "name": "migrate",
-        "agent": "",
+        "agent": "codex",
         "host": "desk",
-        "repo": "",
+        "repo": "billing",
         "word": "idle",
         "busy": false,
+        "said": [
+          "The schema change is ready for review."
+        ],
+        "status_at": "2026-12-03T10:25:00Z",
+        "turn_end": "2026-12-03T10:25:00Z",
         "group": "WAITS FOR YOU"
       },
       {
         "id": "16f9d9591599",
         "pane": "%3",
         "name": "question",
-        "agent": "",
+        "agent": "claude",
         "host": "build-box",
-        "repo": "",
+        "repo": "billing",
         "word": "idle",
         "busy": false,
         "ask": {
@@ -82,6 +107,12 @@
             }
           ]
         },
+        "said": [
+          "The invoice PDF needs a font.",
+          "Allow the edit?"
+        ],
+        "status_at": "2026-12-03T09:30:00Z",
+        "turn_end": "2026-12-03T09:30:00Z",
         "group": "WAITS FOR YOU",
         "asks": true
       },
@@ -89,22 +120,32 @@
         "id": "a2fc3e2f1409",
         "pane": "%2",
         "name": "docs",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "site",
         "word": "idle",
         "busy": false,
+        "said": [
+          "Three pages moved under Guides.",
+          "The docs build is green."
+        ],
+        "status_at": "2026-12-03T10:28:00Z",
+        "turn_end": "2026-12-03T10:28:00Z",
         "group": "WAITS FOR YOU"
       },
       {
         "id": "36a41287087d",
         "pane": "%4",
         "name": "api-fix",
-        "agent": "",
+        "agent": "codex",
         "host": "build-box",
-        "repo": "",
+        "repo": "billing",
         "word": "busy",
         "busy": true,
+        "said": [
+          "Reading the invoice totals."
+        ],
+        "status_at": "2026-12-03T10:15:00Z",
         "group": "WORKING"
       },
       {
@@ -123,47 +164,64 @@
         "id": "fdc2fb4d0793",
         "pane": "%6",
         "name": "chain-y",
-        "agent": "",
+        "agent": "claude",
         "host": "build-box",
-        "repo": "",
+        "repo": "matchblox",
         "chain": "chain-x",
         "word": "busy",
         "busy": true,
+        "said": [
+          "Running the build."
+        ],
+        "status_at": "2026-12-03T10:25:00Z",
         "group": "WORKING"
       },
       {
         "id": "3c025fc0722c",
         "pane": "%5",
         "name": "chain-x",
-        "agent": "",
+        "agent": "claude",
         "host": "build-box",
-        "repo": "",
+        "repo": "matchblox",
         "chain": "chain-x",
         "word": "idle",
         "busy": false,
+        "said": [
+          "Step one is done."
+        ],
+        "status_at": "2026-12-03T10:28:00Z",
+        "turn_end": "2026-12-03T10:28:00Z",
         "group": "WORKING"
       },
       {
         "id": "4e0b36a4abf1",
         "pane": "%4",
         "name": "pocket",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "matchblox",
         "word": "busy",
         "busy": true,
+        "said": [
+          "Editing four files in the list view."
+        ],
+        "status_at": "2026-12-03T10:20:00Z",
         "group": "WORKING"
       },
       {
         "id": "3d3e51b92583",
         "pane": "%2",
         "name": "review",
-        "agent": "",
+        "agent": "claude",
         "host": "build-box",
-        "repo": "",
+        "repo": "matchblox",
         "word": "busy",
         "busy": true,
         "permits": true,
+        "said": [
+          "Allow running the test suite?"
+        ],
+        "status_at": "2026-12-03T10:29:00Z",
         "group": "WORKING",
         "asks": true
       },
@@ -171,45 +229,66 @@
         "id": "55f62604bc0f",
         "pane": "%6",
         "name": "notes",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "notes",
         "word": "idle",
         "busy": false,
+        "said": [
+          "The notes are up to date."
+        ],
+        "status_at": "2026-12-03T10:20:00Z",
+        "turn_end": "2026-12-03T10:20:00Z",
         "group": "QUIET"
       },
       {
         "id": "c5cea0c8c644",
         "pane": "%1",
         "name": "notes",
-        "agent": "",
+        "agent": "claude",
         "host": "build-box",
-        "repo": "",
+        "repo": "notes",
         "word": "idle",
         "busy": false,
+        "said": [
+          "Release notes drafted."
+        ],
+        "status_at": "2026-12-03T10:20:00Z",
+        "turn_end": "2026-12-03T10:20:00Z",
         "group": "QUIET"
       },
       {
         "id": "37fe7f5cfe89",
         "pane": "%10",
         "name": "cold",
-        "agent": "",
+        "agent": "codex",
         "host": "desk",
-        "repo": "",
+        "repo": "matchblox",
         "word": "idle",
         "busy": false,
+        "said": [
+          "The spike is done. Nothing left to try."
+        ],
+        "status_at": "2026-12-02T04:30:00Z",
+        "turn_end": "2026-12-02T04:30:00Z",
         "group": "QUIET"
       },
       {
         "id": "2fb5e0765d5b",
         "pane": "%5",
         "name": "parked",
-        "agent": "",
+        "agent": "claude",
         "host": "desk",
-        "repo": "",
+        "repo": "matchblox",
         "word": "held",
         "busy": false,
-        "group": "HELD"
+        "said": [
+          "The spike's branch is ready to try."
+        ],
+        "status_at": "2026-12-03T08:00:00Z",
+        "turn_end": "2026-12-03T08:00:00Z",
+        "group": "HELD",
+        "held_until": "2026-12-03T11:30:00Z"
       }
     ],
     "chains": [
@@ -222,6 +301,20 @@
         "count": 2
       }
     ],
+    "meters": [
+      {
+        "account": "Max",
+        "window": "5h",
+        "percent": 42,
+        "resets": "2026-12-03T13:00:00Z"
+      },
+      {
+        "account": "Max",
+        "window": "wk",
+        "percent": 18,
+        "resets": "2026-12-08T09:00:00Z"
+      }
+    ],
     "hosts": [
       {
         "name": "desk",
@@ -229,7 +322,21 @@
           "SHA256:ZGVzayBlZDI1NTE5IGhvc3Qga2V5IGZha2UgZm9yIGRlbW8"
         ],
         "host8": "d0e1f2a3",
-        "reachable": true
+        "reachable": true,
+        "meters": [
+          {
+            "account": "Max",
+            "window": "5h",
+            "percent": 42,
+            "resets": "2026-12-03T13:00:00Z"
+          },
+          {
+            "account": "Max",
+            "window": "wk",
+            "percent": 18,
+            "resets": "2026-12-08T09:00:00Z"
+          }
+        ]
       },
       {
         "name": "build-box",
@@ -237,7 +344,21 @@
           "SHA256:YnVpbGQtYm94IGVkMjU1MTkgaG9zdCBrZXkgZmFrZQ"
         ],
         "host8": "b0c1d2e3",
-        "reachable": true
+        "reachable": true,
+        "meters": [
+          {
+            "account": "Pro",
+            "window": "5h",
+            "percent": 63,
+            "resets": "2026-12-03T12:10:00Z"
+          },
+          {
+            "account": "Pro",
+            "window": "wk",
+            "percent": 30,
+            "resets": "2026-12-07T18:00:00Z"
+          }
+        ]
       }
     ]
   }
