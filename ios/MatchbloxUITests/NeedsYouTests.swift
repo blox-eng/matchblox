@@ -355,14 +355,15 @@ final class NeedsYouTests: XCTestCase {
         expect(app.staticTexts["demo-acts"], says: "2 acts sent")
         XCTAssertEqual(last(app), "park:%3 host=build-box text=off confirm= id=16f9d9591599", "Undo does not let go")
 
+        // The line shows for 5 s from the hold. XCUITest's own lag only lengthens what it
+        // measures, so the line must last 4.5 s from the swipe and be gone by 9 s.
+        let swiped = Date()
         swipe(row(app, "build-box", "question"), left: false, full: true)
         expect(app.staticTexts["demo-acts"], says: "3 acts sent")
-        // The line shows for 5 s: still there well inside them, gone a little after.
         let undo = app.staticTexts["undo-line"]
         XCTAssertTrue(undo.waitForExistence(timeout: 2), app.debugDescription)
-        Thread.sleep(forTimeInterval: 2)
-        XCTAssertTrue(undo.exists, "Held · Undo went before 5 s")
-        XCTAssertTrue(undo.waitForNonExistence(timeout: 6), "Held · Undo stays past 5 s")
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 9), "Held · Undo stays past 5 s")
+        XCTAssertGreaterThan(Date().timeIntervalSince(swiped), 4.5, "Held · Undo went before 5 s")
         let held = row(app, "build-box", "question")
         XCTAssertGreaterThan(held.frame.minY, group(app, "HELD").frame.minY, "the held row is not in HELD")
         XCTAssertEqual(group(app, "HELD").label, "HELD, 2")
