@@ -289,6 +289,97 @@ final class NeedsYouTests: XCTestCase {
         keep(app, "10 unreached")
     }
 
+    // MARK: Swipes
+
+    /// Hostile: a full left swipe never kills. Kill asks first, naming the session and its
+    /// machine; Cancel sends nothing; Kill sends the desk's kill, with its confirm and `anyway`.
+    @MainActor
+    func testKillAlwaysAsks() {
+        let app = launched(extra: ["-demoActLog"])
+        let acts = app.staticTexts["demo-acts"]
+        swipe(row(app, "build-box", "api-fix"), left: true, full: true)
+        expect(acts, says: "1 acts sent")
+        XCTAssertEqual(last(app), "snooze:%4 host=build-box text=15m confirm= id=36a41287087d", "a full left swipe sent more than a snooze")
+        XCTAssertFalse(app.staticTexts["Kill api-fix on build-box?"].exists, "a full swipe asked to kill")
+        XCTAssertTrue(app.staticTexts["undo-line"].waitForNonExistence(timeout: 8), app.debugDescription)
+
+        swipe(row(app, "build-box", "api-fix"), left: true, full: false)
+        tapSwipe(app, "Kill")
+        let title = app.staticTexts["Kill api-fix on build-box?"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+        keep(app, "11 kill asks")
+        dialogButton(app, "Cancel").tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(acts.label, "1 acts sent", "Cancel sent an act")
+        XCTAssertTrue(row(app, "build-box", "api-fix").exists, app.debugDescription)
+
+        swipe(row(app, "build-box", "api-fix"), left: true, full: false)
+        tapSwipe(app, "Kill")
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+        dialogButton(app, "Kill").tap()
+        expect(acts, says: "2 acts sent")
+        XCTAssertEqual(last(app), "kill:%4 host=build-box text=anyway confirm=y id=36a41287087d")
+        XCTAssertTrue(app.descendants(matching: .any)["row-build-box-api-fix"].waitForNonExistence(timeout: 5), "the killed row stays")
+    }
+
+    /// A full right swipe holds the row on its machine: it moves to HELD, and `Held · Undo`
+    /// lets it go again, back to its group.
+    @MainActor
+    func testFullSwipeRightHolds() {
+        let app = launched(extra: ["-demoActLog"])
+        swipe(row(app, "build-box", "question"), left: false, full: true)
+        expect(app.staticTexts["demo-acts"], says: "1 acts sent")
+        XCTAssertEqual(last(app), "park:%3 host=build-box text=on confirm= id=16f9d9591599")
+        XCTAssertTrue(app.staticTexts["undo-line"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["undo-line"].label, "Held")
+        keep(app, "12 held, undo")
+        app.buttons["undo"].tap()
+        expect(app.staticTexts["demo-acts"], says: "2 acts sent")
+        XCTAssertEqual(last(app), "park:%3 host=build-box text=off confirm= id=16f9d9591599", "Undo does not let go")
+
+        swipe(row(app, "build-box", "question"), left: false, full: true)
+        expect(app.staticTexts["demo-acts"], says: "3 acts sent")
+        XCTAssertTrue(app.staticTexts["undo-line"].waitForNonExistence(timeout: 8), "Held · Undo stays past 5 s")
+        let held = row(app, "build-box", "question")
+        XCTAssertGreaterThan(held.frame.minY, group(app, "HELD").frame.minY, "the held row is not in HELD")
+        XCTAssertEqual(group(app, "HELD").label, "HELD, 2")
+    }
+
+    /// A full left swipe snoozes the row for 15 min.
+    @MainActor
+    func testFullSwipeLeftSnoozes15m() {
+        let app = launched(extra: ["-demoActLog"])
+        swipe(row(app, "desk", "migrate"), left: true, full: true)
+        expect(app.staticTexts["demo-acts"], says: "1 acts sent")
+        XCTAssertEqual(last(app), "snooze:%3 host= text=15m confirm= id=cb3d218f65b7")
+        XCTAssertTrue(app.staticTexts["undo-line"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.staticTexts["undo-line"].label, "Snoozed 15 min")
+        expect(row(app, "desk", "migrate"), says: "Held until")
+    }
+
+    /// Snooze offers 15 min, 1 h and until it asks again; each sends its end.
+    @MainActor
+    func testSnoozeOffersThreeTimes() {
+        let app = launched(extra: ["-demoActLog"])
+        swipe(row(app, "build-box", "question"), left: true, full: false)
+        tapSwipe(app, "Snooze")
+        XCTAssertTrue(app.staticTexts["Snooze question"].waitForExistence(timeout: 5), app.debugDescription)
+        for end in ["15 min", "1 h", "Until it asks again"] {
+            XCTAssertTrue(dialogButton(app, end).exists, "Snooze does not offer \(end): \(app.debugDescription)")
+        }
+        keep(app, "13 snooze ends")
+        dialogButton(app, "1 h").tap()
+        expect(app.staticTexts["demo-acts"], says: "1 acts sent")
+        XCTAssertEqual(last(app), "snooze:%3 host=build-box text=1h confirm= id=16f9d9591599")
+
+        swipe(row(app, "build-box", "question"), left: true, full: false)
+        tapSwipe(app, "Snooze")
+        XCTAssertTrue(app.staticTexts["Snooze question"].waitForExistence(timeout: 5), app.debugDescription)
+        dialogButton(app, "Until it asks again").tap()
+        expect(app.staticTexts["demo-acts"], says: "2 acts sent")
+        XCTAssertEqual(last(app), "snooze:%3 host=build-box text=asks confirm= id=16f9d9591599")
+    }
+
     // MARK: Helpers
 
     /// A row by its machine and name, scrolled into view.
@@ -306,6 +397,35 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     private func group(_ app: XCUIApplication, _ name: String) -> XCUIElement {
         app.descendants(matching: .any)["group-\(name)"]
+    }
+
+    /// A swipe on a row: a full one runs the edge's action, a short one shows the buttons.
+    @MainActor
+    private func swipe(_ row: XCUIElement, left: Bool, full: Bool) {
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: left ? 0.95 : 0.05, dy: 0.5))
+        let by = row.frame.width * (full ? 0.9 : 0.45) * (left ? -1 : 1)
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: by, dy: 0)),
+                   withVelocity: full ? .fast : .slow, thenHoldForDuration: full ? 0 : 0.2)
+    }
+
+    @MainActor
+    private func tapSwipe(_ app: XCUIApplication, _ label: String) {
+        let button = app.buttons[label].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(label) swipe button: \(app.debugDescription)")
+        button.tap()
+    }
+
+    /// A button of the confirmation dialog, not the swipe button of the same name.
+    @MainActor
+    private func dialogButton(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        let sheet = app.sheets.firstMatch
+        return sheet.exists ? sheet.buttons[label] : app.buttons[label].firstMatch
+    }
+
+    /// Every field of the last act the demo received.
+    @MainActor
+    private func last(_ app: XCUIApplication) -> String {
+        app.staticTexts["demo-act-last"].value as? String ?? ""
     }
 
     @MainActor
