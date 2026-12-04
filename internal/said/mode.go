@@ -20,6 +20,16 @@ var modeFooters = []struct{ text, mode string }{
 	{"bypass permissions on", ModeBypass},
 }
 
+// ModeFooter is the footer text that names mode, as Claude Code draws it.
+func ModeFooter(mode string) string {
+	for _, f := range modeFooters {
+		if f.mode == mode {
+			return f.text
+		}
+	}
+	return mode
+}
+
 // Mode is the permission mode that a Claude Code pane's footer shows: one
 // of the Mode constants, or "" when no footer shows one. Only the lines
 // under the lowest prompt line count, so a reply that quotes a footer

@@ -17,8 +17,15 @@ import (
 // never while a person types in it, and never through bypass permissions.
 
 // autoOffLine is what the Needs-you item of a pane stuck out of auto mode
-// says.
-const autoOffLine = "Auto mode did not come back after a retry. Press Shift+Tab in this pane until the footer reads auto mode on."
+// says: the footer it reads now, and the fix.
+func autoOffLine(mode string) string {
+	now := "no mode"
+	if mode != "" {
+		now = said.ModeFooter(mode)
+	}
+	return "Auto mode did not come back after a retry: the footer reads " + now +
+		". Press Shift+Tab in this pane until it reads auto mode on."
+}
 
 var (
 	// retryDeadline bounds one switch: its presses and its reads. The hook
@@ -45,11 +52,12 @@ type openRetry struct {
 // retryState is what the retries of the builder's panes hold. Its own
 // lock: a switch takes up to retryDeadline and must not hold s.mu.
 type retryState struct {
-	mu      sync.Mutex
-	open    map[string]openRetry       // pane -> its open retry
-	retried map[string]map[string]bool // session -> the hashes retried in its turn
-	stuck   map[string]string          // pane -> session: out of auto mode, with an auto-off item
-	ticking bool                       // a recheck of the stuck panes is due
+	mu       sync.Mutex
+	open     map[string]openRetry       // pane -> its open retry
+	retried  map[string]map[string]bool // session -> the hashes retried in its turn
+	stuck    map[string]string          // pane -> session: out of auto mode, with an auto-off item
+	ticking  bool                       // a recheck of the stuck panes is due
+	pressing map[string]bool            // panes a switch sends keys to now: one switch a pane
 }
 
 // PermissionDenied takes a call that auto mode blocked: it switches the
@@ -127,7 +135,7 @@ func (s *Service) restoreAuto(ctx context.Context, session, pane string) {
 		return
 	}
 	s.mu.Lock()
-	s.queue.SetAutoOff(session, pane, autoOffLine, s.now())
+	s.queue.SetAutoOff(session, pane, autoOffLine(s.paneMode(pane)), s.now())
 	s.mergeQueue()
 	s.mu.Unlock()
 	s.broadcast()
@@ -171,7 +179,9 @@ func (s *Service) recheckAutoOff() {
 	r.mu.Unlock()
 	var back []string
 	for pane, session := range stuck {
-		if s.paneMode(pane) == said.ModeAuto {
+		// A restore that waited for a prompt, or for a person, goes on now
+		// if the pane lets it.
+		if s.switchMode(context.Background(), pane, said.ModeAuto) {
 			back = append(back, session)
 			r.mu.Lock()
 			delete(r.stuck, pane)
@@ -226,6 +236,21 @@ func (s *Service) keysWelcome(pane string) bool {
 	return at.IsZero() || s.now().Sub(at) >= personTypes
 }
 
+// safeToPress tells if a Shift+Tab in the pane changes only its mode: no
+// person types in it, it is not in copy mode, and it shows no prompt or
+// question, where Shift+Tab picks an answer ("Yes, and always allow").
+func (s *Service) safeToPress(pane string) bool {
+	if !s.keysWelcome(pane) {
+		return false
+	}
+	screen, ok := s.mux().Screens([]string{pane})[pane]
+	if !ok {
+		return false
+	}
+	_, kind := said.Screen(screen)
+	return kind != said.Permits && kind != said.Asks
+}
+
 func (s *Service) paneMode(pane string) string {
 	screen, ok := s.mux().Screens([]string{pane})[pane]
 	if !ok {
@@ -238,6 +263,22 @@ func (s *Service) paneMode(pane string) string {
 // within maxModePresses and retryDeadline. A footer that reads bypass
 // permissions on the way stops a switch to any mode but auto.
 func (s *Service) switchMode(ctx context.Context, pane, want string) bool {
+	r := &s.retry
+	r.mu.Lock()
+	if r.pressing[pane] {
+		r.mu.Unlock()
+		return false
+	}
+	if r.pressing == nil {
+		r.pressing = map[string]bool{}
+	}
+	r.pressing[pane] = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.pressing, pane)
+		r.mu.Unlock()
+	}()
 	deadline := time.Now().Add(retryDeadline)
 	mode := s.paneMode(pane)
 	for range maxModePresses {
@@ -245,6 +286,9 @@ func (s *Service) switchMode(ctx context.Context, pane, want string) bool {
 			return true
 		}
 		if mode == said.ModeBypass && want != said.ModeAuto {
+			return false
+		}
+		if !s.safeToPress(pane) {
 			return false
 		}
 		res := s.Actions.Do(context.WithoutCancel(ctx), advice.Action{Label: "auto mode retry", Steps: [][]string{s.mux().Keys(pane, "BTab")}}, "")

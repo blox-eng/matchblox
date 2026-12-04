@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -208,7 +211,7 @@ func TestStuckRestoreWaitsForYou(t *testing.T) {
 	s.queue.Merge([]sample.Session{{SessionID: "s1", Pane: "%5", Name: "app", Status: "idle"}}, time.Now())
 	items := s.queue.Items()
 	s.mu.Unlock()
-	if len(items) != 1 || items[0].State != queue.StateAutoOff || items[0].LastLine != autoOffLine {
+	if len(items) != 1 || items[0].State != queue.StateAutoOff || !strings.HasPrefix(items[0].LastLine, "Auto mode did not come back") {
 		t.Fatalf("items %+v", items)
 	}
 }
@@ -317,4 +320,69 @@ func TestAutoOffGoesAtTheRecheck(t *testing.T) {
 	}
 	p.setMode("auto mode on")
 	eventually(t, "the recheck keeps the item of a pane in auto mode", func() bool { return autoOffItems(s) == 0 })
+}
+
+// promptScreen is a Claude Code permission prompt, where Shift+Tab picks
+// "Yes, and always allow".
+func promptScreen(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "menus", "claude-bash-2.1.330.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestRestoreNeverPressesAtAPrompt(t *testing.T) {
+	old := autoOffRecheck
+	autoOffRecheck = 50 * time.Millisecond
+	t.Cleanup(func() { autoOffRecheck = old })
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	if !s.PermissionDenied(context.Background(), blocked("h1")) {
+		t.Fatal("no retry")
+	}
+	p.fake.SetScreen("%5", promptScreen(t)) // the agent's next call asks
+	before := len(p.sent())
+	s.closeRetry(context.Background(), "%5")
+	if k := p.sent()[before:]; len(k) != 0 {
+		t.Fatalf("keys sent at a prompt: %q", k)
+	}
+	if autoOffItems(s) != 1 {
+		t.Fatal("no auto-off item while the restore waits")
+	}
+	p.fake.SetScreen("%5", footer(p.mode())) // the prompt is answered
+	eventually(t, "the recheck did not finish the restore", func() bool { return p.mode() == "auto mode on" })
+	eventually(t, "the item stays once auto mode is back", func() bool { return autoOffItems(s) == 0 })
+}
+
+func TestRestoreNeverPressesOverAPerson(t *testing.T) {
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	if !s.PermissionDenied(context.Background(), blocked("h1")) {
+		t.Fatal("no retry")
+	}
+	p.fake.Typed = map[string]time.Time{"%5": time.Now()}
+	before := len(p.sent())
+	s.closeRetry(context.Background(), "%5")
+	if k := p.sent()[before:]; len(k) != 0 {
+		t.Fatalf("keys sent while a person types: %q", k)
+	}
+}
+
+func TestAutoOffNamesTheMode(t *testing.T) {
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	if !s.PermissionDenied(context.Background(), blocked("h1")) {
+		t.Fatal("no retry")
+	}
+	p.setMode("accept edits on") // stuck on accept edits
+	s.closeRetry(context.Background(), "%5")
+	s.mu.Lock()
+	s.queue.Merge([]sample.Session{{SessionID: "s1", Pane: "%5", Name: "app", Status: "idle"}}, time.Now())
+	items := s.queue.Items()
+	s.mu.Unlock()
+	if len(items) != 1 || !strings.Contains(items[0].LastLine, "accept edits on") {
+		t.Fatalf("items %+v, want a line that names accept edits", items)
+	}
 }
