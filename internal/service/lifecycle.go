@@ -1453,6 +1453,9 @@ func worktreeStep(ctx context.Context, dir, branch string) ([]string, string, er
 	if _, err := os.Stat(wt); err == nil {
 		return nil, "", fmt.Errorf("%s is there already", wt)
 	}
+	if err := gitread.Programs(ctx, root, false); err != nil {
+		return nil, "", fmt.Errorf("git could run a program the config of %s names: add the worktree yourself (%w)", root, err)
+	}
 	base := "HEAD"
 	if _, err := git("rev-parse", "--verify", "-q", "refs/remotes/origin/HEAD"); err == nil {
 		base = "origin/HEAD"

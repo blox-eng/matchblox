@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/gitread/gitreadtest"
@@ -135,5 +136,24 @@ func TestWorktreeAddRunsNoHook(t *testing.T) {
 	}
 	if gitreadtest.Ran(marker) {
 		t.Fatal("adding the worktree ran the repository's hook")
+	}
+}
+
+// Hostile: the repository a new session's worktree is added to names a
+// smudge filter. The service does not add it, and says to do it by hand.
+func TestWorktreeAddRefusesAProgramOfTheConfig(t *testing.T) {
+	w := newScanWorld(t, "main")
+	marker := gitreadtest.Filter(t, w.repo, "README.md")
+	gitreadtest.Git(t, w.repo, "checkout", "--", "README.md")
+	_ = os.Remove(marker) // the test's own checkout ran it
+	argv, _, err := worktreeStep(t.Context(), w.repo, "side")
+	if err == nil {
+		_, _ = exec.Command(argv[0], argv[1:]...).CombinedOutput() //nolint:gosec // the step under test
+	}
+	if gitreadtest.Ran(marker) {
+		t.Fatal("adding the worktree ran the repository's filter")
+	}
+	if err == nil || !strings.Contains(err.Error(), "yourself") {
+		t.Fatalf("worktreeStep = %v, want a refusal that says to add it yourself", err)
 	}
 }
