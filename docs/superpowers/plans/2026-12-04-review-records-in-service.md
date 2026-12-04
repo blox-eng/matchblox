@@ -220,6 +220,7 @@ Read cold against the spec: each done-when line maps below; each round-4 item ha
 - Round 7 (B9 one line): a branch the match pushed at one head to several remotes is one ready line, origin's first (`readied`, by branch and head). `TestABranchOnTwoRemotesIsOneLine`.
 - Round 7 (B10 fork ok): a card's ok binds the card's URL (since B4). An ok with no card on a branch whose config names no push remote is for the URL its newest recorded push went to (`pushedTo`), and its review store is that URL's repository, as the scan reads it, so the ok clears the line. `TestAnOkOfAForkBranchClearsIt`.
 - Round 7 (B11 push urls): `pushURLs` keeps every push URL of a remote (`remote.<x>.pushurl` set more than once), and the push act takes any of them as the checkout's (`remoteOfURL`); the scan asks and reads each push URL on its own (views by URL), and a remote's recorded default holds for each of its URLs. `TestEachPushURLOfARemoteIsItsOwn` (the push to the first of two push URLs waited before).
+- Round 7 (B8 peer): `d` on a peer's held card sends nothing: the review pane reaches only this machine's service, where the same pane id names another session; the note says so. `TestDOnAPeersCardStaysHere`.
 
 ## Review round 5 fixes
 

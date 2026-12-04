@@ -499,6 +499,10 @@ func (m frameModel) reviewKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.reviewHand(reviewAct{Act: "leave"})
 	}
 	if r.spec.held && bkey.Matches(k, m.keys.review.Dismiss) {
+		if r.spec.host != "" {
+			r.note = "not dismissed: " + hostName(r.spec.host) + " is another machine: this pane reaches only this machine's service"
+			return m, nil
+		}
 		return m, m.reviewDismiss()
 	}
 	f := r.file()

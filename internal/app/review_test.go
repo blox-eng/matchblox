@@ -2088,3 +2088,20 @@ func TestDDismissesOnlyAHeldCard(t *testing.T) {
 		})
 	}
 }
+
+// d on a peer's held card asks this machine's service nothing: the pane
+// reaches only it, and a pane id names another session here.
+func TestDOnAPeersCardStaysHere(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	pane := New(Options{NoMotion: true, Now: func() time.Time { return demoAt }, Pane: "%9", Tmux: d.tm.run, Conn: d.pane})
+	f, err := reviewFrameFromArgv(pane, []string{"--kind=review", "--session", "ux-pass", "--pane", "%7", "--dir", dir, "--host", "box", "--head", head, "--held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = frameKey(t, f, "d")
+	if acts := d.actsOn(proto.ReviewDismissPrefix); len(acts) != 0 || !strings.Contains(f.rev.note, "another machine") {
+		t.Fatalf("acts %+v, note %q, want none and the reason", acts, f.rev.note)
+	}
+}
