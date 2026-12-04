@@ -12,8 +12,12 @@ the change is ok.
 ## The review
 
 `D` on the desk puts the review of the chosen match in the agent seat. It
-opens for a session on this machine only. The diff is against the branch
-the match started from.
+opens for a session on this machine, or on a peer: a peer's checkout is
+read on that host, by matchblox there, over ssh. A card's diff is
+exactly from the base its judgment measured, what the remote had (see
+[pushed without review](#pushed-without-review)), to its head; the phone
+shows the same. A session with no card diffs against the branch it
+started from.
 
 The review shows one file at a time. Its head names the match, the
 branch the diff is against, and the files with their `+n −n`; above the
@@ -77,9 +81,11 @@ one. While a card of the session waits, the list starts with that card. `y` appr
 and stays away while later pushes change only the files you approved,
 also after a rebase or an amend. A push that changes another file brings
 it back. The card also leaves once the branch is merged: when the
-default branch the clone has fetched holds each of its files as the
-branch has them (a squash or a rebase merge too), or when the remote no
-longer has the branch the next time the service asks it about a push.
+remote's default branch, as the service last asked it, holds each of its
+files as the branch has them (a squash or a rebase merge too), or when
+the remote no longer has the branch. The clone needs that commit to
+compare: until it fetches, the line says `fetch first`. A branch pushed
+to two remotes at one head is one line.
 
 When the review cannot read a work branch, such as one that shares no
 history with the default branch, the line says so and stays quiet:
@@ -113,9 +119,13 @@ still fails the push when it fails.
 
 A push that trips nothing goes out, and nothing shows. A commit you or
 the agent never pushed shows nothing either: the review is at the push.
-A held push keeps its card while it is its branch's newest push and the
-remote still has what it had then; a newer push that goes, or the remote
-moving on (a merged pull request), clears it.
+A held push keeps its card while it is its branch's newest push to that
+remote and the remote still has what it had then; a newer push that
+goes, or the remote moving on (a merged pull request), clears it. Its
+card reads the remote it went to, also one other than `origin`, and a
+held delete of the default branch has a card too. `d` in the review of a
+held push's card dismisses the card for good; the push still waits for
+your `y`.
 
 When matchblox cannot set up the hold for a match, the match's row says
 why, such as `push not held · hooks not written: …`, and its pushes go
@@ -212,9 +222,12 @@ defaults.
 ## Pushed without review
 
 A push can go around the hold: `git push --no-verify`, or a push from
-outside matchblox. The scan looks at each match's remote every few
-seconds. When the default branch has a head that the gate would hold and
-that nobody approved, `NEEDS YOU` shows:
+outside matchblox. The service asks each match's remote itself, with its
+own `git ls-remote`, at most once every 30 seconds per remote URL, and
+keeps the answer. The clone's remote-tracking refs and reflogs, which the
+agent writes, decide nothing. When the remote's default branch has a head
+that no pass of the hold and no ok of yours covers, and the gate would
+hold it, `NEEDS YOU` shows:
 
 ```
 ux-pass  pushed without review · D review it now · head 3f9a2c1
@@ -223,6 +236,18 @@ ux-pass  pushed without review · D review it now · head 3f9a2c1
 The change is already out. `D` opens it: read it, and send comments for
 a fix, or `y` to approve the head. The card then leaves. A work branch
 pushed that way shows its `ready for review` card, as any other.
+
+The remote does not say who pushed. A change that someone else pushed to
+the default branch, or a pull request merged there, shows the same card
+when the gate would hold it. The diff is measured from the last head the
+hold let go or you approved, else from what the remote had when the
+service first knew it. A head the clone does not have shows `fetch
+first`: the service never fetches into an agent's clone. A remote that
+does not answer is read from its last answer; one that never answered
+shows nothing new, and a held push keeps its card.
+
+`y` binds the remote, the branch, the base the diff was read from and the
+head. The same head measured from another base waits again.
 
 ## Which session gets the card
 
@@ -342,5 +367,6 @@ agent's work on the repository better.
 ## Limits
 
 - A tag never waits, and the scan reads branches only.
-- `D` and `y` reach this machine's matches only. A match on another host
-  is reviewed from a console on that host.
+- `D` reads a peer's change, but comments, `y` and `d` reach this
+  machine's service only. A peer's push is approved from a console on
+  that host.
