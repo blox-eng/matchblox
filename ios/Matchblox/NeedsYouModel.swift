@@ -119,6 +119,7 @@ final class NeedsYouModel {
     /// One link per paired computer, which the sessions it opens share.
     @ObservationIgnored private let hostLinks = Links()
     @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var settle: Task<Void, Never>?
     @ObservationIgnored private var reviewTasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextID = 0
     @ObservationIgnored private var clock: Task<Void, Never>?
@@ -275,6 +276,16 @@ final class NeedsYouModel {
         pairing.update(links.map {
             OnePairing.Feed(link: $0.id, fingerprint: $0.fingerprint, state: $0.state, live: $0.phase == .live && $0.list)
         })
+        // A desk's rows that differ from a machine's own give its pairing back once the grace runs
+        // out, though no feed changes then.
+        settle?.cancel()
+        if let at = pairing.settles {
+            settle = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                self?.refreshPairing()
+            }
+        }
         if case .machine(let source) = chip, !machines.contains(where: { $0.source == source }) {
             chip = .all
         }

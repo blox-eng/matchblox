@@ -1,9 +1,15 @@
+import Foundation
+
 /// Each machine shows once on home. A machine comes on a link as the paired computer itself or as
 /// a machine its desk lists; two sources are one machine only when their host keys meet, never
 /// by name, since two machines can share a name.
 ///
-/// A paired computer that lists no machine of its own is hidden when a live desk reaches it now
-/// and vouches for the key the phone pinned at pairing: its rows come through that desk. Of two
+/// A paired computer that lists no machine of its own is hidden when a live desk reaches it now,
+/// vouches for the key the phone pinned at pairing, and lists for it the very sessions (by phone
+/// id) the computer's own live feed lists: its rows come through that desk. A desk taken over so
+/// cannot hide a machine's real rows behind made-up ones. Once it gave way, the pairing stays
+/// hidden through a difference shorter than `grace` (a session that just started or ended on one
+/// side) and while its own feed is down; a pairing that shows gives way only on a match. Of two
 /// desks that list one machine, the one that reaches it shows it; and a desk's listing of a
 /// paired computer that shows by itself goes. The keys a desk named for a machine are kept while
 /// it lists that machine, so its "not reachable" line never sits beside the same machine's live
@@ -62,11 +68,20 @@ public struct OnePairing: Equatable, Sendable {
         }
     }
 
+    /// How long a desk's rows may differ from a paired computer's own before its pairing shows.
+    public static let grace: TimeInterval = 10
+
     /// The sources whose rows and chips home leaves out.
     public private(set) var hidden: Set<Source> = []
     public private(set) var through: [Through] = []
+    /// When the earliest difference inside its grace runs out: `update` again then.
+    public private(set) var settles: Date?
     /// The keys each desk last vouched for, by the machine it lists.
     private var kept: [Source: Set<String>] = [:]
+    /// The paired computers that gave way on a match.
+    private var gaveWay: Set<Int> = []
+    /// Since when a paired computer that gave way lists other rows than its desk does.
+    private var differs: [Int: Date] = [:]
 
     public init() {}
 
@@ -75,7 +90,7 @@ public struct OnePairing: Equatable, Sendable {
         !(kept[source] ?? []).isEmpty
     }
 
-    public mutating func update(_ feeds: [Feed]) {
+    public mutating func update(_ feeds: [Feed], now: Date = Date()) {
         // The keys a live desk vouches for now: only for a machine it reaches.
         var vouched: [(source: Source, keys: Set<String>, order: Int)] = []
         var listed: [(source: Source, reachable: Bool, order: Int)] = []
@@ -112,16 +127,21 @@ public struct OnePairing: Equatable, Sendable {
         }
         var hidden = Set(machines.flatMap { $0.listings.dropFirst() })
         var through: [Through] = []
-        // A paired computer that relays no machine of its own goes when a desk reaches it and
-        // vouches for its key now; its rows come through the listing that shows the machine.
+        // A paired computer that relays no machine of its own goes when a desk reaches it, vouches
+        // for its key now and lists its sessions; its rows come through the listing that shows
+        // the machine.
+        var gaveWay: Set<Int> = []
+        var differs: [Int: Date] = [:]
         for feed in feeds where !listsOthers.contains(feed.link) && !feed.fingerprint.isEmpty {
             let reached = machines.first { m in
                 m.reachable && vouched.contains { m.listings.contains($0.source) && $0.keys.contains(feed.fingerprint) }
             }
-            if let via = reached?.shows {
-                hidden.insert(.own(feed.link))
-                through.append(Through(link: feed.link, via: via.link, machine: via.host ?? ""))
-            }
+            guard let via = reached?.shows,
+                  case .givesWay(let since) = way(of: feed, to: via, feeds: feeds, now: now) else { continue }
+            gaveWay.insert(feed.link)
+            differs[feed.link] = since
+            hidden.insert(.own(feed.link))
+            through.append(Through(link: feed.link, via: via.link, machine: via.host ?? ""))
         }
         // A paired computer that shows by itself: every desk's listing of that machine goes.
         func hideListings(of feed: Feed) {
@@ -141,5 +161,26 @@ public struct OnePairing: Equatable, Sendable {
         }
         self.through = through.filter { !hidden.contains(Source(link: $0.via, host: $0.machine)) }
         self.hidden = hidden
+        self.gaveWay = gaveWay.filter { hidden.contains(.own($0)) }
+        self.differs = differs.filter { self.gaveWay.contains($0.key) }
+        settles = self.differs.values.map { $0.addingTimeInterval(Self.grace) }.min()
+    }
+
+    private enum Way { case shows, givesWay(differsSince: Date?) }
+
+    /// Whether `feed`'s pairing gives way to the listing `via`: only when the computer's own live
+    /// feed lists the sessions `via` lists for it, by phone id. A pairing that gave way holds
+    /// through a difference shorter than `grace`, and while its own feed is down.
+    private func way(of feed: Feed, to via: Source, feeds: [Feed], now: Date) -> Way {
+        let gave = gaveWay.contains(feed.link)
+        guard feed.live, let own = feed.state else { return gave ? .givesWay(differsSince: nil) : .shows }
+        let mine = own.sessions.filter(\.own)
+        let desk = feeds.first { $0.link == via.link }?.state?.sessions.filter { Source.of($0, link: via.link) == via } ?? []
+        if !(mine + desk).contains(where: \.id.isEmpty), Set(mine.map(\.id)) == Set(desk.map(\.id)) {
+            return .givesWay(differsSince: nil)
+        }
+        guard gave else { return .shows }
+        let since = differs[feed.link] ?? now
+        return now.timeIntervalSince(since) < Self.grace ? .givesWay(differsSince: since) : .shows
     }
 }

@@ -2,20 +2,27 @@ import XCTest
 import MatchbloxKit
 
 /// A machine paired directly and also listed by a paired desk shows once, through the desk; the
-/// match is by the host key the phone pinned, never by a name.
+/// match is by the host key the phone pinned, never by a name, and the desk's rows for it must be
+/// the ones the machine itself lists.
 final class OnePairingTests: XCTestCase {
     private let boxKey = "SHA256:YnVpbGQtYm94IGVkMjU1MTkgaG9zdCBrZXkgZmFrZQ"
     private let deskKey = "SHA256:ZGVzayBlZDI1NTE5IGhvc3Qga2V5IGZha2UgZm9yIGRlbW8"
     private let otherKey = "SHA256:b3RoZXIgYnVpbGQtYm94IGtleSBmYWtl"
+    /// The phone id of build-box's one session, as build-box and desk both list it.
+    private let question = "16f9d9591599"
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// desk, claimed under its pairing: its own entry, then build-box with `keys`.
-    private func desk(box keys: [String], reachable: Bool = true, name: String = "build-box", host8: String = "") -> PhoneState {
+    /// desk, claimed under its pairing: its own entry, then build-box with `keys` and the rows
+    /// `rows` (phone ids; build-box's real one by default).
+    private func desk(box keys: [String], reachable: Bool = true, name: String = "build-box", host8: String = "",
+                      rows: [String]? = nil) -> PhoneState {
         var links = PhoneLinks()
         _ = links.add(id: 1, label: "desk")
         let state = PhoneState(host: "desk", sessions: [
-            PhoneSession(pane: "%1", name: "api-fix", host: "desk", word: "idle"),
-            PhoneSession(pane: "%2", name: "question", host: name, word: "idle"),
-        ], hosts: [
+            PhoneSession(id: "a3c65041dd67", pane: "%1", name: "api-fix", host: "desk", word: "idle"),
+        ] + (rows ?? [question]).enumerated().map { i, id in
+            PhoneSession(id: id, pane: "%\(i + 2)", name: "question", host: name, word: "idle")
+        }, hosts: [
             PhoneHost(name: "desk", hostKeys: [deskKey], reachable: true),
             PhoneHost(name: name, hostKeys: keys, host8: host8, reachable: reachable),
         ])
@@ -23,22 +30,108 @@ final class OnePairingTests: XCTestCase {
     }
 
     /// build-box paired directly: its own rows and entry, under its pairing.
-    private func box(id: Int = 2, label: String = "build-box") -> PhoneState {
+    private func box(id: Int = 2, label: String = "build-box", rows: [String]? = nil) -> PhoneState {
         var links = PhoneLinks()
         _ = links.add(id: id, label: label)
-        let state = PhoneState(host: "build-box", sessions: [
-            PhoneSession(pane: "%2", name: "question", host: "build-box", word: "idle"),
-        ], hosts: [PhoneHost(name: "build-box", hostKeys: [boxKey], reachable: true)])
+        let state = PhoneState(host: "build-box", sessions: (rows ?? [question]).enumerated().map { i, id in
+            PhoneSession(id: id, pane: "%\(i + 2)", name: "question", host: "build-box", word: "idle")
+        }, hosts: [PhoneHost(name: "build-box", hostKeys: [boxKey], reachable: true)])
         return links.claim(state, for: id)
     }
 
     private func plan(_ feeds: [OnePairing.Feed]) -> OnePairing {
         var pairing = OnePairing()
-        pairing.update(feeds)
+        pairing.update(feeds, now: t0)
         return pairing
     }
 
+    private func feeds(desk rows: [String]? = nil, box boxRows: [String]? = nil, boxLive: Bool = true) -> [OnePairing.Feed] {
+        [
+            .init(link: 1, fingerprint: deskKey, state: desk(box: [boxKey], rows: rows), live: true),
+            .init(link: 2, fingerprint: boxKey, state: box(rows: boxRows), live: boxLive),
+        ]
+    }
+
     // MARK: Hostile first
+
+    /// A desk that names build-box's real key and reaches it, but lists made-up sessions for it,
+    /// hides no pairing: build-box shows by its own pairing, and the desk's made-up rows go.
+    func testADeskListingMadeUpSessionsHidesNoPairing() {
+        for rows in [["0badc0ffee00"], [question, "0badc0ffee00"], []] {
+            let p = plan(feeds(desk: rows))
+            XCTAssertFalse(p.hidden.contains(.own(2)), "\(rows)")
+            XCTAssertTrue(p.hidden.contains(OnePairing.Source(link: 1, host: "build-box")), "\(rows): \(p.hidden)")
+            XCTAssertTrue(p.through.isEmpty)
+        }
+    }
+
+    /// Rows with no phone id prove nothing, though both sides have the same count of them.
+    func testRowsWithNoIdHideNoPairing() {
+        let p = plan(feeds(desk: [""], box: [""]))
+        XCTAssertFalse(p.hidden.contains(.own(2)))
+    }
+
+    /// build-box's own feed is not live yet: nothing checks the desk's rows, so the pairing stays.
+    func testADirectFeedNotLiveYetKeepsItsPairing() {
+        let p = plan(feeds(boxLive: false))
+        XCTAssertFalse(p.hidden.contains(.own(2)))
+        XCTAssertTrue(p.through.isEmpty)
+    }
+
+    /// A desk that stops matching after the pairing gave way: the pairing comes back once the
+    /// rows have differed for the settling grace, and the desk's rows go.
+    func testADeskThatStopsMatchingGivesThePairingBack() {
+        var p = OnePairing()
+        p.update(feeds(), now: t0)
+        XCTAssertEqual(p.hidden, [.own(2)])
+        p.update(feeds(desk: ["0badc0ffee00"]), now: t0.addingTimeInterval(1))
+        XCTAssertEqual(p.hidden, [.own(2)], "a difference inside the grace hides the pairing still")
+        XCTAssertEqual(p.settles, t0.addingTimeInterval(1 + OnePairing.grace))
+        p.update(feeds(desk: ["0badc0ffee00"]), now: t0.addingTimeInterval(1 + OnePairing.grace))
+        XCTAssertEqual(p.hidden, [OnePairing.Source(link: 1, host: "build-box")])
+        XCTAssertTrue(p.through.isEmpty)
+        XCTAssertNil(p.settles)
+    }
+
+    // MARK: Settling
+
+    /// A session that starts on build-box shows there before the desk lists it, and one that
+    /// ends goes from build-box first: inside the grace the pairing does not flicker.
+    func testASessionThatJustStartedDoesNotFlickerThePairing() {
+        var p = OnePairing()
+        p.update(feeds(), now: t0)
+        p.update(feeds(box: [question, "5e551017a8e1"]), now: t0.addingTimeInterval(2))
+        XCTAssertEqual(p.hidden, [.own(2)])
+        p.update(feeds(desk: [question, "5e551017a8e1"], box: [question, "5e551017a8e1"]), now: t0.addingTimeInterval(4))
+        XCTAssertEqual(p.hidden, [.own(2)])
+        XCTAssertNil(p.settles)
+        // A new difference starts its own grace.
+        p.update(feeds(desk: [question, "5e551017a8e1"]), now: t0.addingTimeInterval(4 + OnePairing.grace - 1))
+        XCTAssertEqual(p.hidden, [.own(2)])
+    }
+
+    /// A pairing that shows gives way only once the rows match: a session that started on one
+    /// side keeps it shown until the other lists it too.
+    func testAPairingGivesWayOnlyOnAMatch() {
+        var p = OnePairing()
+        p.update(feeds(box: [question, "5e551017a8e1"]), now: t0)
+        XCTAssertFalse(p.hidden.contains(.own(2)))
+        p.update(feeds(desk: [question, "5e551017a8e1"], box: [question, "5e551017a8e1"]), now: t0.addingTimeInterval(1))
+        XCTAssertEqual(p.hidden, [.own(2)])
+    }
+
+    /// After a match, build-box's own feed drops (the phone left its network): the desk keeps
+    /// carrying it, since the desk is how the phone reaches build-box from afar.
+    func testAPairingThatGaveWayHoldsWhileItsFeedIsDown() {
+        var p = OnePairing()
+        p.update(feeds(), now: t0)
+        p.update(feeds(desk: ["0badc0ffee00"], boxLive: false), now: t0.addingTimeInterval(60))
+        XCTAssertEqual(p.hidden, [.own(2)])
+        // Back on its network, the made-up rows show up as a difference.
+        p.update(feeds(desk: ["0badc0ffee00"]), now: t0.addingTimeInterval(61))
+        p.update(feeds(desk: ["0badc0ffee00"]), now: t0.addingTimeInterval(61 + OnePairing.grace))
+        XCTAssertFalse(p.hidden.contains(.own(2)))
+    }
 
     /// A desk entry named like the direct pairing, with another machine's key, hides nothing:
     /// names collide.
@@ -94,7 +187,9 @@ final class OnePairingTests: XCTestCase {
         let rsaKey = "SHA256:YnVpbGQtYm94IHJzYSBob3N0IGtleSBmYWtl"
         var links = PhoneLinks()
         _ = links.add(id: 3, label: "laptop")
-        let laptop = links.claim(PhoneState(host: "laptop", hosts: [
+        let laptop = links.claim(PhoneState(host: "laptop", sessions: [
+            PhoneSession(id: question, pane: "%2", name: "question", host: "build-box", word: "idle"),
+        ], hosts: [
             PhoneHost(name: "laptop", reachable: true),
             PhoneHost(name: "build-box", hostKeys: [rsaKey], reachable: true),
         ]), for: 3)
@@ -139,11 +234,11 @@ final class OnePairingTests: XCTestCase {
         p.update([
             .init(link: 1, fingerprint: deskKey, state: desk(box: [boxKey]), live: true),
             .init(link: 2, fingerprint: boxKey, state: box(), live: true),
-        ])
+        ], now: t0)
         p.update([
             .init(link: 1, fingerprint: deskKey, state: desk(box: [], reachable: false), live: true),
             .init(link: 2, fingerprint: boxKey, state: box(), live: true),
-        ])
+        ], now: t0)
         XCTAssertEqual(p.hidden, [OnePairing.Source(link: 1, host: "build-box")])
         XCTAssertTrue(p.through.isEmpty)
     }
@@ -200,11 +295,11 @@ final class OnePairingTests: XCTestCase {
         p.update([
             .init(link: 1, fingerprint: deskKey, state: desk(box: [boxKey]), live: true),
             .init(link: 3, fingerprint: otherKey, state: laptop, live: true),
-        ])
+        ], now: t0)
         p.update([
             .init(link: 1, fingerprint: deskKey, state: desk(box: [], reachable: false), live: true),
             .init(link: 3, fingerprint: otherKey, state: laptop, live: true),
-        ])
+        ], now: t0)
         XCTAssertEqual(p.hidden, [OnePairing.Source(link: 1, host: "build-box")])
     }
 
