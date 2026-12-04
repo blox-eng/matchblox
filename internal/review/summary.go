@@ -83,6 +83,18 @@ func CardOf(sums []Summary, pane, name string) (Summary, bool) {
 	return Summary{}, false
 }
 
+// CardAt is the card of the session in pane or by name at head, on
+// branch when branch is not "": the card an act names. None: CardOf.
+func CardAt(sums []Summary, pane, name, branch, head string) (Summary, bool) {
+	i := slices.IndexFunc(sums, func(r Summary) bool {
+		return head != "" && r.Of(pane, name) && r.Head == head && (branch == "" || r.Branch == branch)
+	})
+	if i < 0 {
+		return CardOf(sums, pane, name)
+	}
+	return sums[i], true
+}
+
 // Card names the card: its session, pane, branch and head, as one line
 // of plain text.
 func (s Summary) Card() string {

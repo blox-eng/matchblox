@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"net/url"
 	"os"
 	"os/exec"
@@ -211,5 +212,43 @@ func TestAForgedApprovalFileGrantsNothing(t *testing.T) {
 	_ = os.Remove(filepath.Join(w.s.reviewsRoot(), url.PathEscape(review.RepoKey(t.Context(), scanGit, w.repo)), "started%.json"))
 	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
 		t.Fatalf("Reviews = %+v, want pushed-unreviewed main at %s: a forged ok is none", got, head[:7])
+	}
+}
+
+// The owner acts on the second and third of three branches ready for
+// review: each act names its card, and the service acts on that card.
+func TestAnActOnAReadyBranchActsOnThatBranch(t *testing.T) {
+	w := newScanWorld(t, "main")
+	heads := map[string]string{}
+	for _, b := range []string{"feat", "b2", "b3"} {
+		if b != "feat" {
+			w.git(w.repo, "checkout", "-q", "-b", b, "main")
+		}
+		heads[b] = w.commit("docs/" + b + ".md")
+		w.git(w.repo, "push", "-q", "--no-verify", "origin", b)
+	}
+	w.git(w.repo, "checkout", "-q", "feat")
+	for _, b := range []string{"feat", "b2", "b3"} {
+		if got := w.scan(); !readyAt(got, b, heads[b]) {
+			t.Fatalf("Reviews = %+v, want %s ready", got, b)
+		}
+	}
+	res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: heads["b2"], Dir: w.repo, ReviewFor: proto.ReviewFor{Branch: "b2"}})
+	var kept proto.ReviewComments
+	if res.Err != "" || json.Unmarshal(res.Body, &kept) != nil || kept.For == nil || kept.For.Branch != "b2" {
+		t.Fatalf("comments of b2: %+v, want them for b2", res)
+	}
+	if res := w.reviewAct(proto.ReviewOKPrefix, proto.ReviewAct{Head: heads["b2"], Dir: w.repo, ReviewFor: *kept.For}); res.Err != "" {
+		t.Fatalf("ok of b2: %s", res.Err)
+	}
+	if !w.store("b2").Approved(heads["b2"]) {
+		t.Fatal("the ok of b2 is not kept in b2's review")
+	}
+	c := reviewComment("docs/b3.md", 1, "say why")
+	if res := w.reviewAct(proto.ReviewCommentPrefix, proto.ReviewAct{Head: heads["b3"], Dir: w.repo, Comment: c, ReviewFor: proto.ReviewFor{Branch: "b3"}}); res.Err != "" {
+		t.Fatalf("comment on b3: %s", res.Err)
+	}
+	if got := w.store("b3").Unsent(heads["b3"]); len(got) != 1 {
+		t.Fatalf("b3 keeps %d comments, want the one", len(got))
 	}
 }

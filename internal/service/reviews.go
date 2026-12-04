@@ -1096,10 +1096,14 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
 	}
+	var in proto.ReviewAct // the read names no card: it reads CardOf's
+	parsed := json.Unmarshal([]byte(a.Text), &in) == nil
 	s.mu.Lock()
-	card, carded := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
+	card, carded := review.CardAt(s.cur.Reviews, x.Pane, x.Name, in.Branch, in.Head)
 	s.mu.Unlock()
-	x.Cwd = s.checkoutOf(x)
+	if carded && card.Dir != "" { // as checkoutOf, of the card the act names
+		x.Cwd = card.Dir
+	}
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
 	defer cancel()
 	run := s.reviewGit()
@@ -1120,8 +1124,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if prefix == proto.ReviewPrefix {
 		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd), head, branch)
 	}
-	var in proto.ReviewAct
-	if json.Unmarshal([]byte(a.Text), &in) != nil || in.Head == "" || in.Dir == "" {
+	if !parsed || in.Head == "" || in.Dir == "" {
 		return proto.Result{Err: "the review act does not read"}
 	}
 	if phone && in.Dir != dirOf(x.Cwd) || !phone && filepath.Clean(in.Dir) != dirOf(x.Cwd) {
