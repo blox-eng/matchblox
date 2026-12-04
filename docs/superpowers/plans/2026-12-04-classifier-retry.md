@@ -11,8 +11,6 @@ Next: builder:build
 - `internal/said/mode.go` (create) — `Mode(screen string) string`: the permission mode a Claude Code footer shows (`"auto"`, `"accept edits"`, `"plan"`, `""`).
 - `internal/said/mode_test.go`, `testdata/menus/footer-*.txt` (create) — its tests and the footers the spike captures.
 - `internal/hooks/hook.go` (change) — `Parse` reads `PermissionDenied` and `PostToolUseFailure`; `Event` gets `Tool` and `InputHash`.
-- `internal/retry/retry.go` (create) — the open-retry record in the state dir: `Open`, `Get`, `Close`, and `Decide`, which the PreToolUse hook reads within its 30 ms.
-- `internal/retry/retry_test.go` (create) — its tests.
 - `internal/queue/queue.go` (change) — `StateAutoOff`, `SetAutoOff`, `ClearAutoOff`, and the order permission > auto-off > the rest.
 - `internal/service/retry.go` (create) — `Service.PermissionDenied` (switch, confirm, open, reply) and `Service.retryEvent` (close, restore, the auto-off item).
 - `internal/service/retry_test.go` (create) — its tests, with the service's fake mux.
@@ -20,9 +18,9 @@ Next: builder:build
 - `internal/proto/proto.go` (change) — `KindRetry`, `RetryReply`.
 - `internal/proto/phone.go` (change) — `PhoneSession.AutoOff`, filled in `Phone(doc)` from the queue item's state.
 - `internal/mux/muxtest/fake.go` (change) — a test can make a pane's screen change when keys run in it.
-- `cmd/matchblox/main.go` (change) — `hook()`: `PermissionDenied` asks the service within `retryTimeout`; a PreToolUse that is not Bash or the question tool reads `retry.Decide`.
+- `cmd/matchblox/main.go` (change) — `hook()`: `PermissionDenied` asks the service within `retryTimeout` and prints its reply.
 - `cmd/matchblox/hook_test.go` (change) — the reply shapes, and `TestHookStaysUnder50ms` for more events.
-- `internal/setup/claude.go` (change) — `Events` gains `PermissionDenied` and `PostToolUseFailure`; the PreToolUse matcher covers every tool.
+- `internal/setup/claude.go` (change) — `Events` gains `PermissionDenied` and `PostToolUseFailure`.
 - `internal/app/queue.go` (change) — the desk row for the auto-off item.
 - `docs/agents.md`, `CHANGELOG.md` (change) — what a builder sees.
 
@@ -57,16 +55,9 @@ Next: builder:build
 - **Commit:** `feat(hooks): read a classifier block and key each call by a hash of its input`
 - **Also (second read):** `TestParsePermissionDenied` reads its input from `testdata/hooks/permission-denied.json`; the hostile test keeps its own made-up secret path.
 
-## Task 4: the open-retry record, read within the PreToolUse budget
+## Task 4: cut on 2026-12-05
 
-- **Surface:** an agent's tools.
-- **Files:** `internal/retry/retry.go`, `internal/retry/retry_test.go`.
-- **Test first:** `TestDecideAsksForEveryOtherCall`: after `Open(dir, "sock", "%5", hash, now)`, `Decide(dir, "sock", "%5", otherHash, now)` gives `"ask"`; the same hash gives `""`. Hostile: `Decide` for `%6`, or for `%5` on another socket, gives `""`; a record older than `MaxOpen` (5 min) gives `""`; a missing or corrupt file gives `""`. `Close` removes only that pane's record. `TestDecideIsFast`: 1000 `Decide` calls on a record of 50 panes take under 5 ms each.
-- **Run:** `go test ./internal/retry`. Before: does not build. After: passes.
-- **Do:** one JSON file `retry.json` in the state dir, written by temp file and rename. `Record{Socket, Pane, Hash, At}`. `Open`, `Get`, `Close`, `Decide`.
-- **Done when:** both tests pass.
-- **Commit:** `feat(retry): an open retry is kept where the hook reads it fast`
-- **Also (second read):** signatures: `Open(dir, socket, pane, hash string, at time.Time) error`, `Get(dir, socket, pane string) (Record, bool)`, `Close(dir, socket, pane string) error`, `Decide(dir, socket, pane, hash string, now time.Time) string`.
+Manual mode asks for every other call itself, so no hook reads an open retry. The open retry lives in the service's memory (Task 6).
 
 ## Task 5: the queue holds an "auto mode not back" item beside the hook items
 
@@ -78,15 +69,15 @@ Next: builder:build
 - **Commit:** `feat(queue): a session whose auto mode did not come back waits for you`
 - **Also (second read):** `SetAutoOff(id, pane, line string, since time.Time)`. The auto-off item shows in every `Merge` branch except a menu or a permission prompt, also while the session works: it is about the mode, not a wait. The `UnseenGrace` cleanup clears `autoOff` too. Test both.
 
-## Task 6: a block switches the pane to accept edits and answers retry, once
+## Task 6: a block switches the pane to manual mode and answers retry, once
 
 - **Surface:** an agent's tools.
 - **Files:** `internal/service/retry.go`, `internal/service/retry_test.go`.
-- **Test first (fake mux, its screen moves to the next footer on each `BTab`):** `TestBlockRetriesInAcceptEdits`: a `PermissionDenied` for pane `%5` whose footer reads auto: the mux gets `BTab` only for `%5`, until the screen reads accept edits; the reply is `Retry: true`; `retry.Get` holds the block's hash. Hostile and edge cases, each with reply `Retry: false` and no keys: the event has no pane; the pane is in copy mode; `TypedAt` is 1 s ago; the footer does not read auto when the block comes (keys on an unknown mode could move it anywhere); the event comes from another tmux server than the builder's (pane ids repeat across servers; the stoker's panes are left out, as in `askGo`); the same hash was retried earlier in this turn. `TestSecondBlockClosesTheOpenRetry`: a block while a retry is open for `%5` (two blocks at once) gets `Retry: false`, closes the record, and the keys bring the footer back to auto. `TestBlockGivesUpAndRestores`: a screen that never reads accept edits within the deadline: the reply is `Retry: false`, and the keys bring the footer back to auto.
+- **Test first (fake mux, its screen moves to the next footer on each `BTab`):** `TestBlockRetriesInManualMode`: a `PermissionDenied` for pane `%5` whose footer reads auto: the mux gets `BTab` only for `%5`, until the screen reads manual; the reply is `Retry: true`; the service holds the block's hash as the pane's open retry. Hostile and edge cases, each with reply `Retry: false` and no keys: the event has no pane; the pane is in copy mode; `TypedAt` is 1 s ago; the footer does not read auto when the block comes (keys on an unknown mode could move it anywhere); the event comes from another tmux server than the builder's (pane ids repeat across servers; the stoker's panes are left out, as in `askGo`); the same hash was retried earlier in this turn. `TestSecondBlockClosesTheOpenRetry`: a block while a retry is open for `%5` (two blocks at once) gets `Retry: false`, closes the record, and the keys bring the footer back to auto. `TestBlockGivesUpAndRestores`: a screen that never reads manual within the deadline: the reply is `Retry: false`, and the keys bring the footer back to auto.
 - **Run:** `go test ./internal/service -run 'TestBlock'`. Before: does not build. After: passes.
-- **Do:** `func (s *Service) PermissionDenied(ctx context.Context, ev hooks.Event) proto.RetryReply`. It handles a block while a retry is open itself (close, restore, `Retry: false`): a `PermissionDenied` reaches the service only as `KindRetry`, never through `Hook`. It checks the guards above (the `InMode` and `TypedAt` checks of `peerWait`, not its busy check), sends `s.mux().Keys(ev.Pane, "BTab")` through `s.Actions.Do`, and reads `said.Mode` from `s.mux().Screens` every 50 ms after each press: at most the spike's press count (4 if the spike found fewer), all within `retryDeadline = 2500 * time.Millisecond`, so that the reply, the give-up and its restore all come before the hook's 3 s. Then `retry.Open`. The hashes retried in the turn are kept in memory per session and cleared at Stop; a restart forgets them, which allows at most one more retry. Extend `muxtest.Fake` so that a test can move a pane's screen when keys run in it.
+- **Do:** `func (s *Service) PermissionDenied(ctx context.Context, ev hooks.Event) proto.RetryReply`. It handles a block while a retry is open itself (close, restore, `Retry: false`): a `PermissionDenied` reaches the service only as `KindRetry`, never through `Hook`. It checks the guards above (the `InMode` and `TypedAt` checks of `peerWait`, not its busy check), sends `s.mux().Keys(ev.Pane, "BTab")` through `s.Actions.Do`, and reads `said.Mode` from `s.mux().Screens` every 50 ms after each press: at most the spike's press count (4 if the spike found fewer), all within `retryDeadline = 2500 * time.Millisecond`, so that the reply, the give-up and its restore all come before the hook's 3 s. Then it keeps the open retry (pane, socket, hash, time) in memory, under `s.mu`. The hashes retried in the turn are kept in memory per session and cleared at Stop; a restart forgets them, which allows at most one more retry. Extend `muxtest.Fake` so that a test can move a pane's screen when keys run in it.
 - **Done when:** the tests pass.
-- **Commit:** `feat(service): a classifier block retries once in accept edits`
+- **Commit:** `feat(service): a classifier block retries once in manual mode`
 - **Also (second read):** at most 6 presses and `retryDeadline` (2.5 s). If any footer on the way reads bypass permissions, stop at once, press on to auto, and give no retry (test it). In tests, move the screen in the test's `Actions` runner, not in `muxtest.Fake`. The action: label `"auto mode retry"`, `Destructive: false`.
 
 ## Task 7: the pane goes back to auto mode after the retry, or a Needs-you item says so
@@ -100,26 +91,25 @@ Next: builder:build
 - **Commit:** `feat(service): the session returns to auto mode after its retry`
 - **Also (second read):** the second `PermissionDenied` is Task 6's, not a `Hook` event: drop it from this test. The restore runs in a goroutine, so `Hook` is not delayed; the same 6-press, 2.5 s limit and the same bypass stop apply.
 
-## Task 8: the hook asks for the retry, and every other call asks the builder
+## Task 8: the hook asks the service for the retry
 
 - **Surface:** an agent's tools.
 - **Files:** `internal/proto/proto.go`, `internal/service/service.go`, `cmd/matchblox/main.go`, `cmd/matchblox/hook_test.go`.
-- **Test first:** `TestHookPermissionDeniedPrintsRetry`: a fake service that answers `Retry: true` makes `hook` print exactly `{"hookSpecificOutput":{"hookEventName":"PermissionDenied","retry":true}}`. `Retry: false`, no service, or a service that does not know `KindRetry` (an older service): `hook` prints nothing, within `retryTimeout`. `TestHookAsksDuringAnOpenRetry`: a `retry.json` open for the pane with another hash: a PreToolUse of `Edit` prints a PreToolUse `"permissionDecision":"ask"`; with the same hash, or no record, it prints nothing. `TestHookStaysUnder50ms` runs PreToolUse of Bash and of Edit, PostToolUse and Stop, each under 50 ms.
-- **Run:** `go test ./cmd/matchblox -run 'TestHookPermissionDenied|TestHookAsks|TestHookStaysUnder50ms'`. Before: fails. After: passes.
-- **Do:** `proto.KindRetry`, `proto.RetryReply{Retry bool}`. The connection handler answers `KindRetry` with `s.PermissionDenied`. In `hook()`: `PermissionDenied` asks over the socket within `retryTimeout = 3 * time.Second` and prints the reply. A PreToolUse that is not Bash and not the question tool reads `retry.Decide` and prints the ask decision, then returns before any send.
-- **Done when:** the three tests pass.
-- **Commit:** `feat(hook): a blocked call asks for its retry, and other calls ask while it is open`
-- **Also (second read):** the `KindRetry` case applies `onServer` and `hookFrom(pid, ev)` as `KindHook` does; `TestRetryFromAnotherProcessIsRefused` (surface, hostile): a request from a pid outside the pane gets `Retry: false` and no keys. Bash PreToolUse reads `retry.Decide` before the merge guard; test it. A `PermissionDenied` is never spooled; a `PostToolUseFailure` spools as a PostToolUse does. The request uses `transport.Ask`, as `KindNews` does.
+- **Test first:** `TestHookPermissionDeniedPrintsRetry`: a fake service that answers `Retry: true` makes `hook` print exactly `{"hookSpecificOutput":{"hookEventName":"PermissionDenied","retry":true}}`. `Retry: false`, no service, or a service that does not know `KindRetry` (an older service): `hook` prints nothing, within `retryTimeout`. `TestHookStaysUnder50ms` runs PreToolUse of Bash, PostToolUse and Stop, each under 50 ms.
+- **Run:** `go test ./cmd/matchblox -run 'TestHookPermissionDenied|TestHookStaysUnder50ms'`. Before: fails. After: passes.
+- **Do:** `proto.KindRetry`, `proto.RetryReply{Retry bool}`. The connection handler answers `KindRetry` with `s.PermissionDenied`. In `hook()`: `PermissionDenied` asks over the socket within `retryTimeout = 3 * time.Second` and prints the reply.
+- **Done when:** the tests pass.
+- **Commit:** `feat(hook): a blocked call asks the service for its retry`
+- **Also (second read):** the `KindRetry` case applies `onServer` and `hookFrom(pid, ev)` as `KindHook` does; `TestRetryFromAnotherProcessIsRefused` (surface, hostile): a request from a pid outside the pane gets `Retry: false` and no keys. A `PermissionDenied` is never spooled; a `PostToolUseFailure` spools as a PostToolUse does. The request uses `transport.Ask`, as `KindNews` does.
 
 ## Task 9: setup installs the new hooks, on a new and an existing install
 
 - **Files:** `internal/setup/claude.go`, its test file.
-- **Test first:** `TestAddHooksAddsClassifierRetry`: an empty settings file gets `PermissionDenied`, `PostToolUseFailure`, and a PreToolUse entry for every tool. A settings file from the last release (the question-tool and Bash matchers) gets the same, keeps the builder's own hooks, and gets no duplicate entry on a second run.
+- **Test first:** `TestAddHooksAddsClassifierRetry`: an empty settings file gets `PermissionDenied` and `PostToolUseFailure` entries. A settings file from the last release gets the same, keeps every other entry, and gets no duplicate on a second run.
 - **Run:** `go test ./internal/setup -run TestAddHooksAddsClassifierRetry`. Before: fails. After: passes.
-- **Do:** extend `Events`; PreToolUse gets one entry with no matcher, which covers every tool. `withHooks` first removes each PreToolUse entry that `runsMatchblox` says runs `matchblox hook PreToolUse` (any matcher), then adds the one. Entries that run anything else are the builder's own and stay. The test asserts that a Bash call would run the hook once, not twice.
+- **Do:** extend `Events`. The PreToolUse matchers stay as they are.
 - **Done when:** the test passes.
 - **Commit:** `feat(setup): install the hooks the classifier retry reads`
-- **Also (second read):** call `runsMatchblox` per entry; an entry that holds both a matchblox command and a builder's command keeps the builder's command.
 
 ## Task 10: the desk shows the item, and the phone gets the field
 
@@ -140,15 +130,15 @@ Next: builder:build
 ## Task 12: the docs say what a builder sees
 
 - **Files:** `docs/agents.md`, `CHANGELOG.md`.
-- **Do:** one short section: what happens on a block, the one retry, accept edits only, the Needs-you item and its fix. One CHANGELOG line under Unreleased.
+- **Do:** one short section: what happens on a block, the one retry, manual mode only, the Needs-you item and its fix. One CHANGELOG line under Unreleased.
 - **Done when:** `go test ./internal/docscheck` passes.
-- **Commit:** `docs: an auto-mode block retries once in accept edits`
+- **Commit:** `docs: an auto-mode block comes to you as one question`
 
 ## Task 13: the live walk
 
 - **Do:** build the binary, run `matchblox setup` on the build machine, restart the service, open a Claude Code session in auto mode in tmux, and ask for the request that Task 1 found. If Task 1 found none that blocks every time, send `testdata/hooks/permission-denied.json` (from Task 1) through `matchblox hook PermissionDenied`, with `TMUX` and `TMUX_PANE` set to that pane.
 - **Done when:** the write lands, the footer reads `auto mode on` afterwards, and a Bash block shows a prompt in Needs you. The plan records what was seen.
-- **Also (second read):** on the fallback path, done means the footer goes to accept edits, then back to auto. The Bash-prompt line drops when Task 1 found no Bash block.
+- **Also (second read):** on the fallback path, done means the footer goes to manual, then back to auto. The Bash-prompt line drops when Task 1 found no Bash block.
 
 ## Task 14: review
 
@@ -173,7 +163,7 @@ Run on 2026-12-05 with Claude Code 2.1.337 (it updated itself from 2.1.336), in 
 ## Lens findings
 
 - Engineering: two calls blocked at the same moment. Changed Task 6: the second gets no retry while one is open.
-- Engineering: a stale `retry.json` after a crash would make every call ask. Changed Task 4: a record older than 5 min is ignored.
+- Engineering: a stale `retry.json` after a crash would make every call ask. Changed Task 4: a record older than 5 min is ignored. (Task 4 cut on 2026-12-05.)
 - Engineering: the hook holds the agent up to 3 s. No change, because it happens only on a block, and the hook prints nothing if the service is slow.
 - Architecture: a new hook against an older service. Changed Task 8: an unknown `KindRetry` gives no retry within the timeout.
 - Architecture: `service.go` is changed by #604 and #606 too. No change, because this plan adds one line in `Hook` and one case in the handler, as the peers agreed.
@@ -185,19 +175,23 @@ Run on 2026-12-05 with Claude Code 2.1.337 (it updated itself from 2.1.336), in 
 
 | Spec line | Task |
 |---|---|
-| Done: a blocked write retries, footer back to auto (recorded input) | Task 6, Task 7 |
+| Done: a recorded block retries, footer back to auto | Task 6, Task 7 |
 | Done: a stuck footer shows the item, which clears on auto | Task 7, Task 10 |
 | Done: two blocks of one call in a turn, one retry | Task 6 |
-| Done: another call during an open retry gets ask | Task 4, Task 8 |
-| Done: under 50 ms for PreToolUse of Edit, PostToolUse, Stop | Task 8 |
+| Done: under 50 ms for PostToolUse and Stop | Task 8 |
 | Done: live walk on 2.1.336 | Task 1, Task 13 |
 | Done: #609 records Codex and opencode | Task 11 |
-| Anti: session stays in accept edits unseen | Task 7 |
-| Anti: another call runs in accept edits with no question | Task 4, Task 8, Task 9 |
+| Anti: session stays out of auto mode unseen | Task 7 |
+| Anti: a call runs with no check and no question | Task 6 (manual mode asks), Task 7 |
 | Anti: more than one retry for one block | Task 6 |
 | Anti: keys to the wrong pane, or into the builder's typing | Task 6 |
 | Anti: other hook events slower than 50 ms | Task 8 |
 | Surface: an agent's tools (input stays in the hook) | Task 3 |
+
+## Changes during build
+
+- 2026-12-05: the retry mode is manual, not accept edits (the owner, after the spike). Cut Task 4 and the per-call ask of Tasks 8 and 9; Tasks 6, 7, 12 and 13 target manual mode. From auto, manual is 1 press; back is 3 presses (manual → accept edits → plan → auto). The restore passes through accept edits for well under a second (estimated); the spec accepts it, because the retried call has ended by then.
+- 2026-12-05: Task 1 committed the test data under Claude Code 2.1.337, which updated itself from 2.1.336.
 
 ## Calls
 
