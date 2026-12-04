@@ -16,6 +16,10 @@ import (
 // list to it.
 const notOnList = "That session is not on this list"
 
+// sessionEnded refuses a phone's act on a row whose session is no longer
+// the one in its pane.
+const sessionEnded = "That session ended"
+
 // phoneParkText refuses a phone's park: with no on or off: a toggle sent
 // twice would undo itself.
 const phoneParkText = "a phone holds with on and lets go with off"
@@ -96,22 +100,36 @@ func (s *Service) sessionsOn(host string) ([]sample.Session, bool) {
 	return nil, false
 }
 
-// listedPane tells if the session in pane on host is one a phone was
-// listed.
-func (s *Service) listedPane(host, pane string) bool {
-	if pane == "" {
-		return false
+// listedSession is the session in pane on host that a phone's act may
+// reach, or why not. id is the phone id of the row the act names; ""
+// takes the session in pane now (an answer, whose ticket or question
+// names its own agent). Either was listed to a phone in the last 24 h.
+func (s *Service) listedSession(host, pane, id string) (sample.Session, string) {
+	if pane == "" || (id != "" && !s.wasListed(host, id)) {
+		return sample.Session{}, notOnList
 	}
-	sessions, ok := s.sessionsOn(host)
-	if !ok {
-		return false
+	sessions, live := s.sessionsOn(host)
+	if !live && id != "" {
+		return sample.Session{}, host + " is not reachable now"
 	}
 	for _, x := range sessions {
-		if x.Pane == pane {
-			return s.wasListed(host, sample.PhoneID(x))
+		if x.Pane != pane {
+			continue
 		}
+		switch {
+		case id == "" && s.wasListed(host, sample.PhoneID(x)):
+			return x, ""
+		case id == "":
+			return sample.Session{}, notOnList
+		case sample.PhoneID(x) == id:
+			return x, ""
+		}
+		return sample.Session{}, sessionEnded
 	}
-	return false
+	if id == "" {
+		return sample.Session{}, notOnList
+	}
+	return sample.Session{}, sessionEnded
 }
 
 // phoneListedAct is a phone's act on a session the desk lists: a hold, a
@@ -126,8 +144,18 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 	if device == "" {
 		return proto.Result{Err: phoneOnlyPicks}, true
 	}
-	if !s.listedPane(host, pane) {
+	id := a.ID
+	if id == "" && rowAct(prefix) {
 		return proto.Result{Err: notOnList}, true
+	}
+	x, why := s.listedSession(host, pane, id)
+	if why != "" {
+		return proto.Result{Err: why}, true
+	}
+	if rowAct(prefix) {
+		// The host checks the agent again as it acts: a desk's view of
+		// another machine lags it.
+		a.PID, a.Start = x.PID, x.Start
 	}
 	switch {
 	case prefix == "park:" && a.Text != "on" && a.Text != "off":
@@ -161,6 +189,11 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		return refuseText(host + " is not in this desk's hosts"), true
 	}
 	return l.Act(ctx, host, a, "", nil), true
+}
+
+// rowAct: a phone's act of prefix names its row's session by its id.
+func rowAct(prefix string) bool {
+	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:"
 }
 
 // phonePaneActOf is phonePaneAct for a, as the phone names its host.

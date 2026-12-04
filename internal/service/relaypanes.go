@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -537,6 +538,41 @@ func (l *HostLinks) reopen(k *hostLink, c relayConn, end func(*relayStream, stri
 			}
 		}()
 	}
+}
+
+// takeStreams forgets each phone stream k shows, and gives them. l.mu is
+// held.
+func (l *HostLinks) takeStreams(k *hostLink) []*relayStream {
+	var out []*relayStream
+	for remote, rs := range k.streams {
+		delete(k.streams, remote)
+		if !slices.Contains(out, rs) {
+			out = append(out, rs)
+		}
+	}
+	if k.lost != nil {
+		k.lost.stop()
+		k.lost = nil
+	}
+	return out
+}
+
+// endStreams ends each of streams, telling its phone the host's name and
+// why. l.mu is not held.
+func (l *HostLinks) endStreams(streams []*relayStream, why string) {
+	for _, rs := range streams {
+		if l.endStream != nil {
+			l.endStream(rs, rs.host+" "+why)
+		}
+	}
+}
+
+// afterLocked is l.afterFunc, or time.AfterFunc. l.mu is held.
+func (l *HostLinks) afterLocked(d time.Duration, f func()) func() bool {
+	if l.afterFunc != nil {
+		return l.afterFunc(d, f)
+	}
+	return time.AfterFunc(d, f).Stop
 }
 
 // relayConn is what reopen sends on.

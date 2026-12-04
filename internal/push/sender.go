@@ -414,7 +414,7 @@ func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time
 				answer = &a
 			}
 		}
-		s.sendBuzz(r, b, o.host8+x.Pane, sealedLine(line, answer))
+		s.sendBuzz(r, b, collapseID(o.host8, x.Pane), sealedLine(line, answer))
 	}
 }
 
@@ -431,11 +431,17 @@ func (s *Sender) sendBuzz(r Registration, b Buzz, collapse string, plain []byte)
 	b.Sealed = sealed
 	body.Buzz = b
 	pl, _ := json.Marshal(body)
-	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl, CollapseID: collapseID(collapse)})
+	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl, CollapseID: collapse})
 }
 
-// collapseID is id as APNs takes it: at most 64 bytes.
-func collapseID(id string) string {
+// collapseID is the collapse id of a buzz on pane of the machine host8,
+// as APNs takes it: at most 64 bytes. A machine with no Host8 the desk
+// trusts gets none: a bare pane would fold two machines' waits into one.
+func collapseID(host8, pane string) string {
+	if host8 == "" {
+		return ""
+	}
+	id := host8 + pane
 	if len(id) > 64 {
 		return id[:64]
 	}
@@ -510,7 +516,7 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 		x := sessionOf(doc, id)
 		host8 := Host8(s.hostFP)
 		for _, reg := range phones {
-			s.sendBuzz(reg, Buzz{Host: host8, N: num, ID: sample.PhoneID(x)}, host8+x.Pane+"/review", plain)
+			s.sendBuzz(reg, Buzz{Host: host8, N: num, ID: sample.PhoneID(x)}, collapseID(host8, x.Pane+"/review"), plain)
 		}
 	}
 }

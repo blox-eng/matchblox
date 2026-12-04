@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"strconv"
@@ -185,6 +186,10 @@ func (l *HostLinks) linked(k *hostLink, c transport.Conn) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	k.conn, k.waits = c, map[string]chan proto.Result{}
+	if k.lost != nil {
+		k.lost.stop()
+		k.lost = nil
+	}
 	l.reopen(k, c, l.endStream)
 	for viewer, w := range k.watchers {
 		id, got := l.waitFor(k)
@@ -214,6 +219,25 @@ func (l *HostLinks) unlinked(k *hostLink) {
 	}
 	k.conn, k.waits = nil, nil
 	l.unlinkedOpens(k)
+	if len(k.streams) > 0 && k.lost == nil {
+		p := &park{}
+		p.stop = l.afterLocked(proto.PaneGrace, func() { l.endLost(k, p) })
+		k.lost = p
+	}
+}
+
+// endLost ends k's phone streams when the link lost at p is not back.
+func (l *HostLinks) endLost(k *hostLink, p *park) {
+	l.mu.Lock()
+	if k.lost != p || k.conn != nil {
+		l.mu.Unlock()
+		return
+	}
+	k.lost = nil
+	why := cmp.Or(k.link.Why, "the link ended")
+	lost := l.takeStreams(k)
+	l.mu.Unlock()
+	l.endStreams(lost, "is not reachable: "+why)
 }
 
 // answered passes the host's result of the relayed act id to its asker.

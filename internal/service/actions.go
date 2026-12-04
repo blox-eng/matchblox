@@ -313,12 +313,21 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 		return s.stokerAct(s.hostUnit(), verb, s.now())
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "park:"); ok {
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
 		return s.park(pane, a.Text)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "snooze:"); ok {
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
 		return s.snooze(pane, a.Text)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "kill:"); ok {
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
 		return s.kill(ctx, pane, a)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, proto.ChoosePrefix); ok {
@@ -544,6 +553,16 @@ func (s *Service) sessionAtLocked(pane string) (sample.Session, bool) {
 		}
 	}
 	return sample.Session{}, false
+}
+
+// agentEnded: a names its agent (a phone's act, checked by the desk), and
+// that agent is no longer the one in pane.
+func (s *Service) agentEnded(pane string, a proto.Act) bool {
+	if a.PID <= 0 {
+		return false
+	}
+	x, ok := s.sessionAt(pane)
+	return !ok || !sameAgent(x, a)
 }
 
 // sessionAt is the agent session in a pane, as last sampled.

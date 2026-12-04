@@ -59,8 +59,12 @@ type HostLinks struct {
 	// OnState is given each new state of a live host, with the Host8 its
 	// hello named and ssh trusts, outside the lock. Nil: none.
 	OnState func(host, host8 string, st proto.State)
-	// endStream ends a phone's stream of a host that ended it there.
+	// endStream ends a phone's stream of a host that ended it there, or
+	// that the desk lost.
 	endStream func(rs *relayStream, why string)
+	// afterFunc runs f after d unless stopped. Nil: time.AfterFunc. l.mu
+	// guards it.
+	afterFunc func(d time.Duration, f func()) (stop func() bool)
 
 	mu    sync.Mutex
 	order []string
@@ -85,9 +89,11 @@ type hostLink struct {
 	watchers, asked map[string]*watcher
 	// opens are the phones' opens it owes an opened, by the id they went
 	// with; streams are the phones' streams it shows, by its own id. The
-	// streams stay over a lost link and resume on the next.
+	// streams stay over a lost link and resume on the next, for
+	// proto.PaneGrace; lost is that grace's, nil while the link is live.
 	opens   map[string]*openWait
 	streams map[string]*relayStream
+	lost    *park
 	// st is the host's last state, without its history, found and used,
 	// which hist, found and used keep from the snapshots that had them.
 	// stGen counts its states, foundGen the changes of found or used.
@@ -131,6 +137,7 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 	}
 	l.mu.Lock()
 	changed := !slices.Equal(order, l.order)
+	var gone []*relayStream
 	defer func() {
 		if changed {
 			l.ver++
@@ -139,6 +146,7 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 		if changed {
 			l.changed()
 		}
+		l.endStreams(gone, "is not in this desk's hosts")
 	}()
 	if l.links == nil {
 		l.links = map[string]*hostLink{}
@@ -147,6 +155,7 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 		if !slices.Contains(order, h) {
 			k.stop()
 			delete(l.links, h)
+			gone = append(gone, l.takeStreams(k)...)
 		}
 	}
 	for _, h := range order {
@@ -295,9 +304,15 @@ func (l *HostLinks) keep(ctx context.Context, k *hostLink) {
 			backoff = 0
 		}
 		if blocking(err) {
+			why := blockedWhy(err, host, l.Self)
 			l.update(k, func(h *proto.HostLink) {
-				h.Status, h.Why, h.Lost, h.Redialing, h.Backoff = linkBlocked, blockedWhy(err, host, l.Self), true, false, 0
+				h.Status, h.Why, h.Lost, h.Redialing, h.Backoff = linkBlocked, why, true, false, 0
 			})
+			// No redial comes by itself: the phone hears why now.
+			l.mu.Lock()
+			blocked := l.takeStreams(k)
+			l.mu.Unlock()
+			l.endStreams(blocked, "is not reachable: "+why)
 			select {
 			case <-ctx.Done():
 				return
@@ -499,7 +514,7 @@ func (s *Service) startLinks(ctx context.Context) {
 				s.Push.OnHost(host, host8, st)
 			}
 		},
-		endStream: func(rs *relayStream, why string) { s.endRelayed(rs, why, false) }}
+		endStream: func(rs *relayStream, why string) { s.endRelayed(rs, why, false) }, afterFunc: s.afterFunc}
 	s.mu.Lock()
 	s.links = l
 	s.mu.Unlock()

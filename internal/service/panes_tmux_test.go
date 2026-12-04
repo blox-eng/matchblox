@@ -131,14 +131,14 @@ func TestOpenFromAnAgentsPaneIsRefused(t *testing.T) {
 	}
 }
 
-func TestOpenUnknownIDSaysGone(t *testing.T) {
+func TestOpenUnknownIDSaysNotListed(t *testing.T) {
 	outside := sample.Session{Name: "outside", PID: 74, Start: 2}
 	s := listed(t, api, outside)
 	withTmux(s, "3.4")
 	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
 
 	notListed := sample.PhoneID(sample.Session{Pane: "%0", PID: 7})
-	if got := openOver(t, c, "o1", proto.PaneOpen{ID: notListed, Cols: 40, Rows: 20}); got.Code != proto.CodeGone {
+	if got := openOver(t, c, "o1", proto.PaneOpen{ID: notListed, Cols: 40, Rows: 20}); got.Code != proto.CodeNotListed {
 		t.Errorf("an id not listed: %+v", got)
 	}
 	if got := openOver(t, c, "o2", proto.PaneOpen{ID: sample.PhoneID(outside), Cols: 40, Rows: 20}); got.Code != proto.CodeNoTmux {

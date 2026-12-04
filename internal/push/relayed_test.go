@@ -117,3 +117,17 @@ func TestRelayedEventPostsItsCollapseID(t *testing.T) {
 		t.Fatalf("an event with no collapse id sends one: %+v", got)
 	}
 }
+
+// A host whose Host8 the desk does not trust buzzes with no collapse id at
+// all: a bare pane would fold the waits of two machines into one alert.
+func TestAnUntrustedHostBuzzesWithNoCollapseID(t *testing.T) {
+	r := &fakeRelay{}
+	c := &clock{t: t0}
+	p, _ := phone(t, "a", true, false)
+	s := newSender(t, r, c, p)
+	s.handleHost("build-box", "", waiting("x"))
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 1 || ev[0].CollapseID != "" {
+		t.Fatalf("an untrusted host's buzz: %+v, want no collapse id", ev)
+	}
+}

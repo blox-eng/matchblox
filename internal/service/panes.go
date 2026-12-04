@@ -133,6 +133,10 @@ func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid i
 	if req.Resume != nil && s.resume(cl, env.ID, device, req) {
 		return
 	}
+	if !cl.relay && device != "" && !s.wasListed("", req.ID) {
+		_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Code: proto.CodeNotListed})
+		return
+	}
 	opened, st := s.paneOpen(ctx, cl, device, req)
 	if err := cl.c.Send(proto.KindOpened, env.ID, opened); err != nil || st == nil {
 		return
