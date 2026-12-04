@@ -63,3 +63,31 @@ Review happens at the PR, not at each push.
 ## Rulings
 
 - 2026-12-04: spec approved. Decided by: owner.
+
+## Round 7 design changes (2026-12-04)
+
+Owner, 2026-12-04: keep the review rounds in #604.
+
+### A. Agent repositories are read in-process
+
+Each review round found another program that git runs from a checkout's own config: a signature program, a replace ref, a submodule diff, a partial clone's lazy fetch, a clean or smudge filter. Options on the command line cannot close that class.
+
+- The service and the desk read an agent's repository with an in-process reader (`internal/gitread`, built on go-git) that runs no program. It answers the fixed set of read commands the service and the desk use, in git's output format, so their parsers stay.
+- The reader refuses a repository whose config sets `extensions.partialClone` or any `remote.*.promisor`, and any repository extension it does not know. It never fetches.
+- A peer host answers the desk through `matchblox gitread`, which runs the same reader there.
+- The git binary stays for two things only: the service's own `ls-remote` against a URL, run from its records folder, and writes the owner asks for (such as `worktree add`), which run with hooks off.
+
+### B. The remote's default head is the truth
+
+A clone's tracking refs and reflogs are written by the agent. The scan and the push act trust the remote instead.
+
+- The service asks the remote with `ls-remote`, at most once per 30 s per URL, and keeps the answer.
+- A head of the remote's default branch with no signed pass or approval, which the service never judged, is one "pushed without review" card.
+- A ready line clears when the remote's default branch has the branch's changes (by file content, so squash and rebase merges count), or when the remote no longer has the branch.
+- Each review diff is measured from the remote's default head that the judgment used. The signed push record keeps that base and the URL. The desk and the phone show exactly base..head, and an approval binds URL, branch, base and head.
+- A commit the clone lacks is never fetched by the service: the card says "fetch first".
+
+### Calls
+
+- 2026-12-04: read agent repositories with go-git in-process; the git binary only for the service's own `ls-remote` and owner-asked writes with hooks off. Decided by: owner.
+- 2026-12-04: the remote's default head, asked by the service and cached per URL for 30 s, is the base of every review and the measure of every check. Decided by: owner.
