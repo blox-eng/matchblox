@@ -32,6 +32,19 @@ type repo struct {
 	all     config // the user's, then the repository's
 	shallow map[plumbing.Hash]bool
 	commits map[plumbing.Hash]*object.Commit
+	read    int64 // bytes of blobs and files read so far
+}
+
+// take counts n more bytes read, past maxRead an error, and is the
+// context's error once it ends: every loop of a read calls it.
+func (r *repo) take(n int64) error {
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	if r.read += n; r.read > maxRead {
+		return errTooMuch
+	}
+	return nil
 }
 
 var errNotRepo = errors.New("gitread: not a git repository")
@@ -58,6 +71,11 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	}
 	if !placed(r.top, r.gitDir, r.common) {
 		return nil, errors.New("gitread: refused: the checkout's git folder is outside it and no worktree's of a repository")
+	}
+	if !regularOrNone(filepath.Join(r.gitDir, "index"), filepath.Join(r.gitDir, "config.worktree"),
+		filepath.Join(r.common, "config"), filepath.Join(r.common, "packed-refs"), filepath.Join(r.common, "shallow"),
+		filepath.Join(r.common, "objects", "info", "packs")) {
+		return nil, errors.New("gitread: refused: a file of the git folder is no regular file")
 	}
 	if r.local, err = readConfig(filepath.Join(r.common, "config")); err != nil {
 		return nil, err
@@ -98,10 +116,6 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	return r, nil
 }
 
-// maxBlob is the largest object read into memory: a larger one streams
-// from disk when it is checked.
-const maxBlob = 32 << 20
-
 // errDamaged is an object whose bytes do not hash to its name: a broken
 // file, or one written to stand in for another.
 var errDamaged = errors.New("gitread: this repository has a damaged object · fetch again")
@@ -133,7 +147,7 @@ func (v *verified) EncodedObject(t plumbing.ObjectType, h plumbing.Hash) (plumbi
 // validHead tells if gitDir's HEAD names a ref or a commit, without
 // which git takes the folder for no repository.
 func validHead(gitDir string) bool {
-	b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	b, err := readSmall(filepath.Join(gitDir, "HEAD"))
 	head := strings.TrimSpace(string(b))
 	if ref, ok := strings.CutPrefix(head, "ref:"); ok {
 		return err == nil && strings.HasPrefix(strings.TrimSpace(ref), "refs/")
@@ -161,7 +175,7 @@ func discover(dir string) (top, gitDir string, err error) {
 		case err == nil && fi.IsDir():
 			return p, dot, nil
 		case err == nil:
-			b, err := os.ReadFile(dot)
+			b, err := readSmall(dot)
 			if err != nil {
 				return "", "", err
 			}
@@ -204,7 +218,7 @@ func pathIn(b string) (string, error) {
 // commonDir is the folder gitDir's worktrees share: the one its commondir
 // file names, relative to gitDir, else gitDir itself.
 func commonDir(gitDir string) (string, error) {
-	b, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
+	b, err := readSmall(filepath.Join(gitDir, "commondir"))
 	if errors.Is(err, os.ErrNotExist) {
 		return gitDir, nil
 	}
@@ -296,7 +310,7 @@ type configValue struct {
 
 // readConfig reads the config file at path; none is an empty config.
 func readConfig(path string) (config, error) {
-	b, err := os.ReadFile(path)
+	b, err := readSmall(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

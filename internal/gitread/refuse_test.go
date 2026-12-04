@@ -2,7 +2,6 @@ package gitread_test
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,8 +68,8 @@ func TestUnsupported(t *testing.T) {
 	}
 }
 
-// TestRunReturnsWhenTheContextEnds: a read that blocks, as on a dead
-// network mount, gives way when the context ends, as a killed git does.
+// TestRunReturnsWhenTheContextEnds: a HEAD that is a FIFO no one writes
+// blocks no read: Run answers before its context ends, and never later.
 func TestRunReturnsWhenTheContextEnds(t *testing.T) {
 	f := newFixture(t)
 	dir := f.repo(map[string]string{"a.txt": "one\n"})
@@ -90,8 +89,8 @@ func TestRunReturnsWhenTheContextEnds(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("Run = %v, want the context's end", err)
+		if err == nil {
+			t.Error("Run read a FIFO HEAD as a repository")
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run still blocks after its context ended")

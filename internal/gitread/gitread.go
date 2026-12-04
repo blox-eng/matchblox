@@ -20,11 +20,18 @@
 // its commit; linked worktrees list by their folder's name; neither the
 // system config nor a config include is read; a revision is a sha or a
 // ref, never one with ^ or ~ after it.
+//
+// It reads within limits: a blob or working-tree file over 32 MiB is a
+// binary file too large to show, as git shows a big file; a command reads
+// at most 256 MiB of them; a FIFO or a device in the working tree is a
+// changed file, never read; a file of the git folder that is none is
+// refused. Every object read hashes to its name, or the command fails.
 package gitread
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -41,6 +48,11 @@ func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	}
 	done := make(chan answer, 1)
 	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				done <- answer{nil, errors.New("gitread: the read failed")}
+			}
+		}()
 		out, err := run(ctx, dir, args...)
 		done <- answer{out, err}
 	}()
@@ -66,7 +78,7 @@ func run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	case name == "check-ref-format":
 		err = checkRefFormat(&out, rest)
 	case name == "diff" && slices.Contains(rest, "--no-index"):
-		err = noIndex(&out, dir, rest)
+		err = noIndex(ctx, &out, dir, rest)
 	default:
 		cmd, ok := commands[name]
 		if !ok {

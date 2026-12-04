@@ -3,6 +3,7 @@ package gitread
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -280,17 +282,31 @@ func (r *repo) findRenames(pairs []pair) ([]pair, error) {
 	return out, nil
 }
 
-// content is f's bytes: a submodule's is the line git shows for it.
+// content is f's bytes: a submodule's is the line git shows for it. A
+// blob or file past maxBlob is errUnread, never read.
 func (r *repo) content(f *file) ([]byte, error) {
 	switch {
 	case f == nil:
 		return nil, nil
+	case f.unread:
+		return nil, errUnread
 	case f.data != nil:
 		return f.data, nil
 	case f.mode == filemode.Submodule:
 		return []byte("Subproject commit " + f.hash.String() + "\n"), nil
 	case f.hash == emptyBlob:
 		return nil, nil
+	}
+	size, err := r.st.EncodedObjectSize(f.hash)
+	if err != nil {
+		return nil, fmt.Errorf("gitread: cannot read blob %s: %w", f.hash, err)
+	}
+	if size > maxBlob {
+		f.unread, f.size = true, size
+		return nil, errUnread
+	}
+	if err := r.take(size); err != nil {
+		return nil, err
 	}
 	o, err := r.st.EncodedObject(plumbing.BlobObject, f.hash)
 	if err != nil {
@@ -315,9 +331,10 @@ type line struct {
 	text string
 }
 
-func lineDiff(a, b []byte) []line {
+// lineDiff is the line diff of a and b, coarser past budget.
+func lineDiff(a, b []byte, budget time.Duration) []line {
 	var out []line
-	for _, d := range diff.Do(string(a), string(b)) {
+	for _, d := range diff.DoWithTimeout(string(a), string(b), budget) {
 		op := map[diffmatchpatch.Operation]byte{diffmatchpatch.DiffEqual: ' ', diffmatchpatch.DiffDelete: '-', diffmatchpatch.DiffInsert: '+'}[d.Type]
 		for t := d.Text; t != ""; {
 			i := strings.IndexByte(t, '\n') + 1
@@ -342,18 +359,22 @@ type counted struct {
 
 func (r *repo) count(p pair) (counted, error) {
 	c := counted{pair: p}
-	var err error
-	if c.old, err = r.content(p.from); err != nil {
+	old, oerr := r.content(p.from)
+	new, nerr := r.content(p.to)
+	if errors.Is(oerr, errUnread) || errors.Is(nerr, errUnread) { // shown as git shows a big file
+		c.binary = true
+		c.added, c.freed = r.size(p.to, new), r.size(p.from, old)
+		return c, nil
+	}
+	if err := cmp.Or(oerr, nerr); err != nil {
 		return c, err
 	}
-	if c.new, err = r.content(p.to); err != nil {
-		return c, err
-	}
+	c.old, c.new = old, new
 	if c.binary = isBinary(c.old) || isBinary(c.new); c.binary {
 		c.added, c.freed = len(c.new), len(c.old)
 		return c, nil
 	}
-	c.lines = lineDiff(c.old, c.new)
+	c.lines = lineDiff(c.old, c.new, r.budget())
 	for _, l := range c.lines {
 		switch l.op {
 		case '+':
@@ -368,24 +389,50 @@ func (r *repo) count(p pair) (counted, error) {
 // similarity is the share of the larger side of a rename that both sides
 // keep, by lines: near git's score, which counts chunks.
 func (r *repo) similarity(p pair) (int, error) {
-	if p.from.hash == p.to.hash {
+	if p.from.hash == p.to.hash && !p.from.unread && !p.to.unread {
 		return 100, nil
 	}
 	old, err := r.content(p.from)
+	if errors.Is(err, errUnread) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
 	new, err := r.content(p.to)
+	if errors.Is(err, errUnread) {
+		return 0, nil
+	}
 	if err != nil {
 		return 0, err
 	}
 	kept := 0
-	for _, l := range lineDiff(old, new) {
+	for _, l := range lineDiff(old, new, r.budget()) {
 		if l.op == ' ' {
 			kept += len(l.text)
 		}
 	}
 	return kept * 100 / max(len(old), len(new), 1), nil
+}
+
+// size is f's size in bytes, data what was read of it.
+func (r *repo) size(f *file, data []byte) int {
+	switch {
+	case f == nil:
+		return 0
+	case f.unread:
+		return int(f.size)
+	}
+	return len(data)
+}
+
+// budget is how long one line diff may take: until the context ends,
+// else diffTime.
+func (r *repo) budget() time.Duration {
+	if d, ok := r.ctx.Deadline(); ok {
+		return max(time.Until(d), time.Millisecond)
+	}
+	return diffTime
 }
 
 // typeChanged: the two sides are of other kinds, as a file and a link.
@@ -404,7 +451,7 @@ func writePatch(w *bytes.Buffer, c counted) {
 	if c.typeChanged() {
 		del, add := c, c
 		del.to, del.new, add.from, add.old = nil, nil, nil, nil
-		del.lines, add.lines = lineDiff(c.old, nil), lineDiff(nil, c.new)
+		del.lines, add.lines = lineDiff(c.old, nil, diffTime), lineDiff(nil, c.new, diffTime)
 		writePatch(w, del)
 		writePatch(w, add)
 		return
@@ -912,8 +959,10 @@ func scale(n, width, maxChange int) int {
 }
 
 // noIndex answers git diff --no-index -- /dev/null <path>: the patch of a
-// new file, which git answers with exit status 1; here no error.
-func noIndex(out *bytes.Buffer, dir string, args []string) error {
+// new file, which git answers with exit status 1; here no error. The path
+// is read inside dir only, never through a link out of it, and only a
+// regular file is read: one past maxBlob is shown as a big binary file.
+func noIndex(ctx context.Context, out *bytes.Buffer, dir string, args []string) error {
 	f, err := parse(args, spec(flagBool, "--no-index", flagNoop, append(slices.Clone(noops), "-U3")))
 	if err != nil {
 		return err
@@ -922,37 +971,51 @@ func noIndex(out *bytes.Buffer, dir string, args []string) error {
 		return unsupported("diff --no-index other than of a new file")
 	}
 	name := f.paths[1]
-	full := name
-	if !filepath.IsAbs(full) {
-		full = filepath.Join(dir, name)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
 	}
-	fi, err := os.Lstat(full)
+	defer func() { _ = root.Close() }()
+	fi, err := root.Lstat(name)
 	if err != nil {
 		return err
 	}
 	to := &file{mode: filemode.Regular}
 	switch {
 	case fi.Mode()&os.ModeSymlink != 0:
-		target, err := os.Readlink(full)
+		target, err := root.Readlink(name)
 		if err != nil {
 			return err
 		}
 		to.mode, to.data = filemode.Symlink, []byte(target)
 	case !fi.Mode().IsRegular():
 		return unsupported("diff --no-index of other than a file")
+	case fi.Size() > maxBlob:
+		to.unread, to.size = true, fi.Size()
 	default:
 		if fi.Mode()&0o111 != 0 {
 			to.mode = filemode.Executable
 		}
-		if to.data, err = os.ReadFile(full); err != nil {
+		if to.data, err = upTo(maxBlob)(root.OpenFile(name, os.O_RDONLY|nonBlock, 0)); err != nil {
 			return err
 		}
 	}
-	to.hash = plumbing.ComputeHash(plumbing.BlobObject, to.data)
+	if !to.unread {
+		to.hash = plumbing.ComputeHash(plumbing.BlobObject, to.data)
+	}
 	name = filepath.ToSlash(name)
 	c := counted{pair: pair{oldPath: name, newPath: name, to: to}, new: to.data}
-	if c.binary = isBinary(to.data); !c.binary {
-		c.lines = lineDiff(nil, to.data)
+	switch {
+	case to.unread:
+		c.binary, c.added = true, int(to.size)
+	case isBinary(to.data):
+		c.binary = true
+	default:
+		budget := diffTime
+		if d, ok := ctx.Deadline(); ok {
+			budget = max(time.Until(d), time.Millisecond)
+		}
+		c.lines = lineDiff(nil, to.data, budget)
 	}
 	writePatch(out, c)
 	return nil

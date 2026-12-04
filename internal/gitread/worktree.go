@@ -25,6 +25,9 @@ type file struct {
 	mode filemode.FileMode
 	hash plumbing.Hash
 	data []byte
+	// unread: too large to read, or no regular file; size is its size
+	unread bool
+	size   int64
 }
 
 // treeFiles are the files of commit's tree by path; none for the zero hash.
@@ -39,6 +42,9 @@ func (r *repo) treeFiles(commit plumbing.Hash) (map[string]file, error) {
 	}
 	var walk func(h plumbing.Hash, prefix string) error
 	walk = func(h plumbing.Hash, prefix string) error {
+		if err := r.take(0); err != nil {
+			return err
+		}
 		t, err := object.GetTree(r.st, h)
 		if err != nil {
 			return err
@@ -120,6 +126,9 @@ func (w *worktree) underLink(p string) bool {
 // read is the working tree's file at p, for its index entry e; ok is
 // false when there is none.
 func (w *worktree) read(p string, e *index.Entry) (f file, ok bool, err error) {
+	if err := w.r.take(0); err != nil {
+		return f, false, err
+	}
 	if w.underLink(p) {
 		return f, false, nil
 	}
@@ -140,6 +149,8 @@ func (w *worktree) read(p string, e *index.Entry) (f file, ok bool, err error) {
 		return f, false, nil
 	case fi.Mode()&fs.ModeSymlink != 0:
 		f.mode = filemode.Symlink
+	case !fi.Mode().IsRegular(): // a FIFO, a device: changed, never read
+		return file{mode: filemode.Regular, unread: true}, true, nil
 	case fi.Mode()&0o111 != 0:
 		f.mode = filemode.Executable
 	default:
@@ -158,8 +169,21 @@ func (w *worktree) read(p string, e *index.Entry) (f file, ok bool, err error) {
 			return f, false, err
 		}
 		f.data = []byte(target)
-	} else if f.data, err = w.root.ReadFile(p); err != nil {
-		return f, false, err
+	} else {
+		if fi.Size() > maxBlob {
+			f.unread, f.size = true, fi.Size()
+			return f, true, nil
+		}
+		if err := w.r.take(fi.Size()); err != nil {
+			return f, false, err
+		}
+		f.data, err = upTo(maxBlob)(w.root.OpenFile(p, os.O_RDONLY|nonBlock, 0))
+		if errors.Is(err, errUnread) { // it changed while read
+			return file{mode: f.mode, unread: true, size: fi.Size()}, true, nil
+		}
+		if err != nil {
+			return f, false, err
+		}
 	}
 	f.hash = plumbing.ComputeHash(plumbing.BlobObject, f.data)
 	return f, true, nil
@@ -209,10 +233,10 @@ func (w *worktree) ignores() []gitignore.Pattern {
 		}
 		excludes = filepath.Join(xdg, "git", "ignore")
 	}
-	if b, err := os.ReadFile(excludes); err == nil {
+	if b, err := readSmall(excludes); err == nil {
 		ps = append(ps, patterns(b, nil)...)
 	}
-	if b, err := os.ReadFile(filepath.Join(w.r.common, "info", "exclude")); err == nil {
+	if b, err := readSmall(filepath.Join(w.r.common, "info", "exclude")); err == nil {
 		ps = append(ps, patterns(b, nil)...)
 	}
 	return ps
@@ -261,7 +285,7 @@ func (w *worktree) untracked(dirs bool) ([]string, error) {
 			domain = strings.Split(strings.TrimSuffix(dir, "/"), "/")
 		}
 		if fi, err := w.root.Lstat(dir + ".gitignore"); err == nil && fi.Mode().IsRegular() {
-			if b, err := w.root.ReadFile(dir + ".gitignore"); err == nil {
+			if b, err := upTo(maxFile)(w.root.OpenFile(dir+".gitignore", os.O_RDONLY|nonBlock, 0)); err == nil {
 				ps = append(slices.Clip(ps), patterns(b, domain)...)
 			}
 		}
@@ -270,7 +294,7 @@ func (w *worktree) untracked(dirs bool) ([]string, error) {
 		if dir != "" {
 			name = strings.TrimSuffix(dir, "/")
 		}
-		d, err := w.root.Open(name)
+		d, err := w.root.OpenFile(name, os.O_RDONLY|nonBlock, 0)
 		if err != nil {
 			return false, nil
 		}

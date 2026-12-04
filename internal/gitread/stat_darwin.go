@@ -13,3 +13,6 @@ func statOf(fi fs.FileInfo) (ino uint64, ctime time.Time, ok bool) {
 	}
 	return st.Ino, time.Unix(st.Ctimespec.Unix()), true
 }
+
+// nonBlock opens a FIFO without waiting for a writer.
+const nonBlock = syscall.O_NONBLOCK

@@ -271,7 +271,7 @@ func (r *repo) reflog(ref string) ([][2]string, error) {
 	if !validRefName(ref, true) {
 		return nil, errUnknown
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "logs", filepath.FromSlash(ref)))
+	b, err := readSmall(filepath.Join(dir, "logs", filepath.FromSlash(ref)))
 	if err != nil {
 		return nil, errUnknown
 	}
@@ -556,7 +556,7 @@ func worktreeCmd(r *repo, out *bytes.Buffer, args []string) error {
 		return unsupported("worktree other than list --porcelain")
 	}
 	head := func(gitDir string) string {
-		b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+		b, err := readSmall(filepath.Join(gitDir, "HEAD"))
 		if err != nil {
 			return "HEAD " + plumbing.ZeroHash.String() + "\n"
 		}
@@ -581,13 +581,13 @@ func worktreeCmd(r *repo, out *bytes.Buffer, args []string) error {
 	}
 	for _, e := range entries {
 		dir := filepath.Join(r.common, "worktrees", e.Name())
-		b, err := os.ReadFile(filepath.Join(dir, "gitdir"))
+		b, err := readSmall(filepath.Join(dir, "gitdir"))
 		if err != nil {
 			continue
 		}
 		gitFile := strings.TrimSpace(string(b))
 		fmt.Fprintf(out, "worktree %s\n%s", strings.TrimSuffix(gitFile, "/.git"), head(dir))
-		if why, err := os.ReadFile(filepath.Join(dir, "locked")); err == nil {
+		if why, err := readSmall(filepath.Join(dir, "locked")); err == nil {
 			fmt.Fprintln(out, strings.TrimSpace("locked "+strings.TrimSpace(string(why))))
 		}
 		if _, err := os.Stat(gitFile); err != nil {
