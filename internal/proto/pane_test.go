@@ -49,6 +49,7 @@ func TestPaneWireMatchesTheVector(t *testing.T) {
 		Seq: 7, Cols: 40, Rows: 20, CursorX: 2, CursorY: 19,
 		Alt: true, CursorOn: true, KeypadCursor: true, Keypad: true,
 		ScrollUpper: 3, ScrollLower: 9,
+		MouseAny: true, MouseSGR: true,
 		Text: "\x1b[1mready\x1b[0m\r\n> ",
 	}
 	bodies := []struct {

@@ -204,3 +204,32 @@ func whole(row string) bool {
 	i, err := strconv.Atoi(n)
 	return ok && err == nil && xs == strings.Repeat("x", i%60)
 }
+
+// TestSnapshotCarriesTheMouseModes: a full-screen agent such as Claude Code
+// takes the mouse and has no scrollback; the phone scrolls it with wheel
+// events only when the snapshot says the agent reads the mouse.
+func TestSnapshotCarriesTheMouseModes(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := tmuxOn(t, server)
+	tmux("new-session", "-d", "-s", "work", "-x", "80", "-y", "24", `printf '\033[?1049h\033[?1003h\033[?1006hfull'; sleep 60`)
+	pane := tmux("display-message", "-p", "-t", "work", "#{pane_id}")
+	waitUntil(t, "the agent's screen", func() bool { return strings.Contains(tmux("capture-pane", "-p", "-t", pane), "full") })
+
+	snap, err := Snapshot(t.Context(), open(t, server, pane), pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !snap.Alt || !snap.MouseAny || !snap.MouseSGR || snap.MouseStandard || snap.MouseButton {
+		t.Fatalf("alt %v, mouse standard %v button %v any %v sgr %v; want alt, any and sgr", snap.Alt, snap.MouseStandard, snap.MouseButton, snap.MouseAny, snap.MouseSGR)
+	}
+
+	tmux("new-session", "-d", "-s", "plain", "-x", "80", "-y", "24", "cat")
+	plain := tmux("display-message", "-p", "-t", "plain", "#{pane_id}")
+	snap, err = Snapshot(t.Context(), open(t, server, plain), plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.MouseStandard || snap.MouseButton || snap.MouseAny || snap.MouseSGR {
+		t.Fatalf("a pane that reads no mouse says it does: %+v", snap)
+	}
+}

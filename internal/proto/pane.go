@@ -72,7 +72,14 @@ type PaneSnapshot struct {
 	Keypad       bool   `json:"keypad"`
 	ScrollUpper  int    `json:"scroll_upper"`
 	ScrollLower  int    `json:"scroll_lower"`
-	Text         string `json:"text"`
+	// The mouse modes the pane's program turned on (DECSET 1000, 1002,
+	// 1003, 1006). A phone sends a full-screen agent wheel events only
+	// when it reads the mouse; an older host leaves them false.
+	MouseStandard bool   `json:"mouse_standard"`
+	MouseButton   bool   `json:"mouse_button"`
+	MouseAny      bool   `json:"mouse_any"`
+	MouseSGR      bool   `json:"mouse_sgr"`
+	Text          string `json:"text"`
 }
 
 type PaneOutput struct {

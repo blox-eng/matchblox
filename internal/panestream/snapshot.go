@@ -15,7 +15,8 @@ import (
 const snapshotWait = 2 * time.Second
 
 const modes = "#{cursor_x},#{cursor_y},#{alternate_on},#{pane_width},#{pane_height}," +
-	"#{cursor_flag},#{keypad_cursor_flag},#{keypad_flag},#{scroll_region_upper},#{scroll_region_lower}"
+	"#{cursor_flag},#{keypad_cursor_flag},#{keypad_flag},#{scroll_region_upper},#{scroll_region_lower}," +
+	"#{mouse_standard_flag},#{mouse_button_flag},#{mouse_any_flag},#{mouse_sgr_flag}"
 
 // Snapshot gives pane's screen, its modes and at most proto.SnapshotLines of
 // its history, read on one command line so the cursor matches the text.
@@ -31,13 +32,14 @@ func Snapshot(ctx context.Context, c *Ctl, pane string) (proto.PaneSnapshot, err
 	if err != nil {
 		return s, err
 	}
-	n, err := ints(strings.TrimSpace(replies[0]), 10)
+	n, err := ints(strings.TrimSpace(replies[0]), 14)
 	if err != nil {
 		return s, fmt.Errorf("tmux pane modes %q: %w", replies[0], err)
 	}
 	s.CursorX, s.CursorY, s.Alt, s.Cols, s.Rows = n[0], n[1], n[2] == 1, n[3], n[4]
 	s.CursorOn, s.KeypadCursor, s.Keypad = n[5] == 1, n[6] == 1, n[7] == 1
 	s.ScrollUpper, s.ScrollLower = n[8], n[9]
+	s.MouseStandard, s.MouseButton, s.MouseAny, s.MouseSGR = n[10] == 1, n[11] == 1, n[12] == 1, n[13] == 1
 	s.Text = replies[1]
 	return s, nil
 }

@@ -33,6 +33,15 @@ All notable changes to matchblox are in this file. The format follows
   computer and listed it as a machine. Only a phone with no computer offers
   it now.
 
+## [0.74.4] - 2026-12-03
+
+### Fixed
+
+- **A pane's snapshot names its mouse modes.** A full-screen agent such
+  as Claude Code reads the mouse and keeps no scrollback, and the snapshot
+  a phone gets did not say so. It now names the mouse modes the agent
+  turned on, so Pocket can scroll it with wheel events.
+
 ## [0.74.3] - 2026-12-03
 
 ### Fixed
@@ -2414,7 +2423,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.3...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.4...HEAD
+[0.74.4]: https://github.com/blox-eng/matchblox/compare/v0.74.3...v0.74.4
 [0.74.3]: https://github.com/blox-eng/matchblox/compare/v0.74.2...v0.74.3
 [0.74.2]: https://github.com/blox-eng/matchblox/compare/v0.74.1...v0.74.2
 [0.74.1]: https://github.com/blox-eng/matchblox/compare/v0.74.0...v0.74.1
