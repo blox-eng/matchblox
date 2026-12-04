@@ -245,17 +245,27 @@ func (h hold) ref(ctx context.Context, branch, local, remoteRef, remoteSHA strin
 // service's own records folder, with the owner's own config and
 // credentials. git looks for no repository above that folder: one a match
 // planted in a shared folder, such as the temp folder, would run its
-// config as the service.
+// config as the service. The URL is the agent's: only https and ssh are
+// asked, never a local repository, whose upload-pack reads its config, nor
+// a remote helper. The owner's credential helpers stand: they are how a
+// private remote answers.
 func (s *Service) remoteGit() gitscan.Runner {
 	if s.ReviewGit != nil {
 		return s.ReviewGit
 	}
 	dir := s.recordsRoot()
+	pre := []string{
+		"--no-replace-objects", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false",
+		"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always",
+	}
+	if s.remoteFileOK {
+		pre = append(pre, "-c", "protocol.file.allow=always")
+	}
 	return func(ctx context.Context, _ string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "protocol.ext.allow=never"}, args...)...) //nolint:gosec // ls-remote with its own argv
+		cmd := exec.CommandContext(ctx, "git", slices.Concat(pre, args)...) //nolint:gosec // ls-remote with its own argv
 		cmd.Dir = dir
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") }),
-			"GIT_CEILING_DIRECTORIES="+filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+			"GIT_NO_REPLACE_OBJECTS=1", "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 		return gitscan.OutputMax(cmd, review.MaxDiff)
 	}
 }

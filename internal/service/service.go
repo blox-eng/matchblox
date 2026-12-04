@@ -206,6 +206,9 @@ type Service struct {
 	// ReviewGit answers the review scan's read-only git commands, whose
 	// diff can be long. Nil: git.
 	ReviewGit gitscan.Runner
+	// remoteFileOK lets the service ask a remote that is a local
+	// repository: only a test's, whose remotes are folders.
+	remoteFileOK bool
 	// Activity is the builder's last key in any tmux client: it keeps a
 	// stoker that rests resting while they work in a pane.
 	Activity func() time.Time

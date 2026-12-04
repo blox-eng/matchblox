@@ -55,6 +55,7 @@ func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
 	w.git(w.repo, "push", "-q", "origin", defaultBranch)
 	w.git(w.repo, "checkout", "-q", "-b", "feat")
 	w.s = New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
+	w.s.remoteFileOK = true // its origin is a folder
 	w.s.StatePath = filepath.Join(root, "state", "state.json")
 	w.s.mu.Lock()
 	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo}}

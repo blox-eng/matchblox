@@ -147,3 +147,38 @@ func TestALaterAskOfTheSameHeadMovesNoCard(t *testing.T) {
 		t.Fatalf("reviews %+v, want feat's card on %%0, which pushed it first", w.s.State().Reviews)
 	}
 }
+
+// Hostile: the agent names the remote's URL. A local path, a file:// URL
+// or a remote helper's URL is refused, and nothing it would run runs:
+// not the upload-pack of a repository the agent made, nor a helper on
+// the PATH.
+func TestRemoteGitAsksOnlyRealTransports(t *testing.T) {
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("HOME", t.TempDir())
+	s := New(config.Default(), nil, nil)
+	s.StatePath = filepath.Join(t.TempDir(), "state.json")
+	if _, err := s.reviewRecords(); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ran")
+	for _, name := range []string{"git-remote-planted", "git-upload-pack"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\ntouch '"+marker+"'\nexit 1\n"), 0o700); err != nil { //nolint:gosec // a test's own program
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	repo := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	for _, url := range []string{repo, "file://" + repo, "planted::" + repo, "ext::sh -c touch% " + marker} {
+		if _, err := review.AskRemote(t.Context(), s.remoteGit(), "", "origin", url); err == nil {
+			t.Errorf("ls-remote of %s succeeded, want a refusal", url)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Errorf("ls-remote of %s ran a program", url)
+			_ = os.Remove(marker)
+		}
+	}
+}
