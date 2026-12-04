@@ -114,8 +114,9 @@ final class NeedsYouModel {
     @ObservationIgnored private var shown: Set<String> = []
     /// The links whose first state came: their asks are not new.
     @ObservationIgnored private var seeded: Set<Int> = []
-    /// The answers that wait for their result, by act id, with their link's id.
-    @ObservationIgnored private var pending: [String: (link: Int, done: CheckedContinuation<SendOutcome, Never>)] = [:]
+    /// The acts that wait for their result, by act id, with their link's id and what they are
+    /// (`answer`, `hold`, …) for the words of a refusal.
+    @ObservationIgnored private var pending: [String: (link: Int, what: String, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
     /// Each link's rows for the chip, as its desk ordered them.
     private var lists: [(link: Link, list: DeskList)] {
@@ -201,7 +202,7 @@ final class NeedsYouModel {
         for link in links where !paired.contains(link.host.fingerprint) {
             tasks.removeValue(forKey: link.id)?.cancel()
             reviewTasks.removeValue(forKey: link.id)?.cancel()
-            finishAll(link: link.id, "\(link.label) is removed; the answer was not sent")
+            finishAll(link: link.id) { "\(link.label) is removed; the \($0) was not sent" }
             names.remove(id: link.id)
         }
         links.removeAll { !paired.contains($0.host.fingerprint) }
@@ -303,13 +304,14 @@ final class NeedsYouModel {
         self.link(row.link)?.state?.sessions.first { $0.linkKey == row.session.linkKey }
     }
 
-    /// Sends an answer, and only to a computer that is live: one it cannot reach refuses it here.
-    /// A row of another machine names it, and the desk relays the act there.
-    func send(_ act: PhoneAct, for row: Row) async -> SendOutcome {
+    /// Sends an act on a row, and only to a computer that is live: one it cannot reach refuses it
+    /// here. A row of another machine names it, and the desk relays the act there. `what` names
+    /// the act in a refusal.
+    func send(_ act: PhoneAct, for row: Row, what: String = "answer") async -> SendOutcome {
         guard let link = self.link(row.link) else {
-            return .refused("\(row.session.host) is not connected; the answer was not sent")
+            return .refused("\(row.session.host) is not connected; the \(what) was not sent")
         }
-        let unreached = "Can't reach \(link.label) yet; the answer was not sent"
+        let unreached = "Can't reach \(link.label) yet; the \(what) was not sent"
         guard link.phase == .live else { return .refused(unreached) }
         var act = act
         act.host = row.session.answerHost
@@ -317,7 +319,7 @@ final class NeedsYouModel {
         let id = UUID().uuidString
         let feed = link.feed
         let outcome = await withCheckedContinuation { (done: CheckedContinuation<SendOutcome, Never>) in
-            pending[id] = (link.id, done)
+            pending[id] = (link.id, what, done)
             Task { @MainActor in
                 if await !feed.send(sent, id: id) { self.finish(id, .refused(unreached)) }
             }
@@ -353,9 +355,9 @@ final class NeedsYouModel {
         pending.removeValue(forKey: id)?.done.resume(returning: outcome)
     }
 
-    private func finishAll(link: Int, _ why: String) {
+    private func finishAll(link: Int, _ why: (String) -> String) {
         for (act, wait) in pending where wait.link == link {
-            finish(act, .refused(why))
+            finish(act, .refused(why(wait.what)))
         }
     }
 
@@ -412,7 +414,9 @@ final class NeedsYouModel {
             switch outcome {
             case .sent: finish(actID, .sent)
             case .gone: finish(actID, .gone)
-            case .failed(let why): finish(actID, .refused("\(links[id].label) refused the answer: \(why)"))
+            case .failed(let why):
+                let what = pending[actID]?.what ?? "answer"
+                finish(actID, .refused("\(links[id].label) refused the \(what): \(why)"))
             }
         case .error(let why):
             links[id].problem = why
@@ -420,7 +424,8 @@ final class NeedsYouModel {
             links[id].phase = .outdated(outdated)
         case .reaching(let since, let says):
             links[id].phase = .reaching(since: since, says: says)
-            finishAll(link: link, "Can't reach \(links[id].label) yet; the answer was not sent")
+            let label = links[id].label
+            finishAll(link: link) { "Can't reach \(label) yet; the \($0) was not sent" }
         case .opened, .output, .ended, .pong:
             break
         }

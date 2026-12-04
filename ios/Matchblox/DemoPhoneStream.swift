@@ -8,6 +8,9 @@ import Observation
 actor DemoPhoneStream: PhoneFeed {
     nonisolated let label: String
     private var state: PhoneState
+    /// Each held row as it was before its hold, by phone id, and where it stood: letting go
+    /// puts it back.
+    private var unheld: [String: (session: PhoneSession, at: Int)] = [:]
     private var out: AsyncStream<PhoneStream.Event>.Continuation?
 
     init(state: PhoneState) {
@@ -122,11 +125,69 @@ actor DemoPhoneStream: PhoneFeed {
         )
     }
 
+    /// A hold, a snooze or a kill acts as the desk's phone allow list does; any other act is a
+    /// pick.
+    private func apply(_ act: PhoneAct) -> PhoneStream.ActOutcome {
+        let host = act.host.isEmpty ? state.host : act.host
+        for prefix in ["park:", "snooze:", "kill:"] where act.recID.hasPrefix(prefix) {
+            let pane = String(act.recID.dropFirst(prefix.count))
+            guard !act.id.isEmpty,
+                  let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host && $0.id == act.id })
+            else { return .failed("That session is not on this list") }
+            state.at = Date()
+            switch prefix {
+            case "park:" where act.text == "on":
+                hold(i, until: nil)
+            case "park:" where act.text == "off":
+                letGo(i)
+            case "snooze:":
+                switch act.text {
+                case "15m": hold(i, until: Date().addingTimeInterval(15 * 60))
+                case "1h": hold(i, until: Date().addingTimeInterval(60 * 60))
+                case "asks": hold(i, until: nil)
+                default: return .failed("Snooze takes 15m, 1h or asks")
+                }
+            case "kill:" where act.confirm == "y" && act.text == "anyway":
+                unheld.removeValue(forKey: act.id)
+                state.sessions.remove(at: i)
+            case "kill:":
+                return .failed("needs confirm")
+            default:
+                return .failed("a phone holds with on and lets go with off")
+            }
+            return .sent
+        }
+        return pick(act, host: host)
+    }
+
+    /// The row moves to the top of HELD, as the desk shows a hold.
+    private func hold(_ i: Int, until: Date?) {
+        var s = state.sessions[i]
+        if s.group != "HELD" { unheld[s.id] = (s, i) }
+        s.group = "HELD"
+        s.word = "held"
+        s.heldUntil = until
+        state.sessions.remove(at: i)
+        state.sessions.insert(s, at: state.sessions.firstIndex { $0.group == "HELD" } ?? state.sessions.endIndex)
+    }
+
+    /// The row goes back where it stood before its hold; one held from the start goes to QUIET.
+    private func letGo(_ i: Int) {
+        var s = state.sessions.remove(at: i)
+        if let was = unheld.removeValue(forKey: s.id) {
+            state.sessions.insert(was.session, at: min(was.at, state.sessions.endIndex))
+            return
+        }
+        s.group = "QUIET"
+        s.word = "idle"
+        s.heldUntil = nil
+        state.sessions.insert(s, at: state.sessions.firstIndex { $0.group == "HELD" } ?? state.sessions.endIndex)
+    }
+
     /// A pick for the question the session still asks, on the machine the act names: the
     /// session takes it, works, and moves to the top of WORKING.
-    private func apply(_ act: PhoneAct) -> PhoneStream.ActOutcome {
+    private func pick(_ act: PhoneAct, host: String) -> PhoneStream.ActOutcome {
         let pane = String(act.recID.dropFirst("pick:".count))
-        let host = act.host.isEmpty ? state.host : act.host
         guard act.recID.hasPrefix("pick:"),
               let answer = try? JSONDecoder().decode(PhoneAnswer.self, from: Data(act.text.utf8)),
               let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host })

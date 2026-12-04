@@ -21,6 +21,13 @@ struct NeedsYouView: View {
     @State private var chat: SessionTarget?
     /// One line at the bottom for a moment, such as a head with no pane.
     @State private var notice: String?
+    /// `Held · Undo` at the bottom for 5 s after a hold or a snooze.
+    @State private var undo: Undo?
+
+    struct Undo: Equatable {
+        let line: String
+        let row: NeedsYouModel.Row
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,11 +41,13 @@ struct NeedsYouView: View {
         .background(Theme.bg.ignoresSafeArea())
         .overlay(alignment: .top) { bannerView }
         .overlay(alignment: .bottom) { noticeView }
+        .overlay(alignment: .bottom) { undoView }
         #if DEBUG
         .overlay(alignment: .bottomLeading) { demoActs }
         #endif
         .animation(move, value: model.banner?.id)
         .animation(move, value: notice)
+        .animation(move, value: undo)
         .sensoryFeedback(.selection, trigger: model.chip)
         .sensoryFeedback(.impact(weight: .light), trigger: model.sheet?.id) { _, new in new != nil }
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.sends)
@@ -238,6 +247,12 @@ struct NeedsYouView: View {
         .accessibilityAction { tap(row) }
         .accessibilityAction(named: "Open session") { open(row) }
         .accessibilityIdentifier("row-\(s.host)-\(s.name)")
+        .rowSwipes(row, model: model) { result in
+            switch result {
+            case .undo(let line, let row): undo = Undo(line: line, row: row)
+            case .refused(let why): notice = why
+            }
+        }
     }
 
     /// A change that waits for the owner's review: a tap opens the review.
@@ -411,18 +426,62 @@ struct NeedsYouView: View {
         }
     }
 
+    /// The line after a hold or a snooze, and Undo, which lets the row go. A refusal replaces it.
+    @ViewBuilder
+    private var undoView: some View {
+        if let undo, notice == nil {
+            HStack(spacing: 16) {
+                Text(undo.line)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.fg)
+                    .accessibilityIdentifier("undo-line")
+                Button("Undo") {
+                    self.undo = nil
+                    let row = undo.row
+                    Task {
+                        if case .refused(let why) = await model.send(.park(row.session, on: false), for: row, what: "undo") {
+                            notice = why
+                        }
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("undo")
+            }
+            .padding(.horizontal, 16)
+            .background(Theme.wash, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
+            .padding(.bottom, 24)
+            .transition(.opacity)
+            .task(id: undo) {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self.undo = nil
+            }
+        }
+    }
+
     #if DEBUG
     /// The UI tests' count of the acts the demo received, and the last one with its machine.
     @ViewBuilder
     private var demoActs: some View {
         if ProcessInfo.processInfo.arguments.contains("-demoActLog") {
             let sent = DemoActs.shared.sent
-            Text("\(sent.count) acts sent")
-                .font(.caption2)
-                .foregroundStyle(Theme.faint)
-                .padding(.leading, 16)
-                .accessibilityIdentifier("demo-acts")
-                .accessibilityValue(sent.last.map { $0.recID + " " + $0.host } ?? "")
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(sent.count) acts sent")
+                    .accessibilityIdentifier("demo-acts")
+                    .accessibilityValue(sent.last.map { $0.recID + " " + $0.host } ?? "")
+                // Every field of the last act, as the desk reads it.
+                Text(" ")
+                    .accessibilityIdentifier("demo-act-last")
+                    .accessibilityValue(sent.last.map {
+                        "\($0.recID) host=\($0.host) text=\($0.text) confirm=\($0.confirm) id=\($0.id)"
+                    } ?? "")
+            }
+            .font(.caption2)
+            .foregroundStyle(Theme.faint)
+            .padding(.leading, 16)
         }
     }
     #endif
