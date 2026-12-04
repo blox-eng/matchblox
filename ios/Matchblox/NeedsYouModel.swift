@@ -91,6 +91,8 @@ final class NeedsYouModel {
     private(set) var banner: Row?
     /// Counts the answers that went, for a firm tick each.
     private(set) var sends = 0
+    /// Counts the row acts that went (a hold, a snooze, Undo, a kill), for a light tick each.
+    private(set) var rowActs = 0
 
     /// What came of an answer.
     enum SendOutcome: Equatable {
@@ -340,7 +342,9 @@ final class NeedsYouModel {
                 if await !feed.send(sent, id: id) { self.finish(id, .refused(unreached)) }
             }
         }
-        if outcome == .sent { sends += 1 }
+        if outcome == .sent {
+            if what == "answer" { sends += 1 } else { rowActs += 1 }
+        }
         return outcome
     }
 

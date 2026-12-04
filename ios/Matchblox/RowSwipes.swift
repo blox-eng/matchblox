@@ -4,17 +4,22 @@ import SwiftUI
 /// A row's swipes, as in Mail. Right holds, and a full swipe holds; a held row lets go instead.
 /// Left: `15 min` snoozes (a full swipe does it), `Snooze` offers each end, and `Kill` asks
 /// first, naming the session and its machine: it is never a full swipe. VoiceOver has the same
-/// acts as custom actions. Each act goes to the row's machine through the desk.
+/// acts as custom actions. Each act goes to the row's machine through the desk. A dialog acts on
+/// the agent it opened on: another agent that starts in the pane meanwhile is not the one named.
 struct RowSwipes: ViewModifier {
     let row: NeedsYouModel.Row
     let model: NeedsYouModel
     let onResult: (SwipeResult) -> Void
 
-    @State private var snoozing = false
-    @State private var killing = false
+    @State private var snoozing: PhoneSession?
+    @State private var killing: PhoneSession?
 
     private var session: PhoneSession { row.session }
-    private var held: Bool { session.group == "HELD" || session.word == "held" }
+    private var held: Bool { Self.held(session) }
+
+    private static func held(_ session: PhoneSession) -> Bool {
+        session.group == "HELD" || session.word == "held"
+    }
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -34,50 +39,65 @@ struct RowSwipes: ViewModifier {
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button { snooze(.quarter) } label: { Label(Snooze.quarter.label, systemImage: "moon.zzz") }
                         .tint(Theme.warn)
-                    Button { snoozing = true } label: { Label("Snooze", systemImage: "clock") }
+                    Button { snoozing = session } label: { Label("Snooze", systemImage: "clock") }
                         .tint(Theme.muted)
-                    Button { killing = true } label: { Label("Kill", systemImage: "xmark") }
+                    Button { killing = session } label: { Label("Kill", systemImage: "xmark") }
                         .tint(Theme.neg)
                 }
-                .confirmationDialog("Snooze \(session.name)", isPresented: $snoozing, titleVisibility: .visible) {
+                .confirmationDialog(
+                    snoozing.map { "Snooze \($0.name)" } ?? "", isPresented: shown($snoozing), titleVisibility: .visible,
+                    presenting: snoozing
+                ) { asked in
                     ForEach(Snooze.allCases, id: \.self) { end in
-                        Button(end.label) { snooze(end) }
+                        Button(end.label) { snooze(end, asked) }
                     }
                     Button("Cancel", role: .cancel) {}
                 }
-                .confirmationDialog("Kill \(session.name) on \(session.host)?", isPresented: $killing, titleVisibility: .visible) {
-                    Button("Kill", role: .destructive) { send(.kill(session), what: "kill", undo: nil) }
+                .confirmationDialog(
+                    killing.map { "Kill \($0.name) on \($0.host)?" } ?? "", isPresented: shown($killing), titleVisibility: .visible,
+                    presenting: killing
+                ) { asked in
+                    Button("Kill", role: .destructive) { send(.kill(asked), on: asked, what: "kill", undo: nil) }
                     Button("Cancel", role: .cancel) {}
                 }
+                #if DEBUG
+                .task(id: killing?.id) { await DemoDesk.swapAgentUnder(killing) }
+                #endif
                 .accessibilityAction(named: held ? "Let go" : "Hold") {
                     if held { letGo() } else { hold() }
                 }
                 .accessibilityAction(named: "Snooze 15 min") { snooze(.quarter) }
                 .accessibilityAction(named: "Snooze 1 h") { snooze(.hour) }
                 .accessibilityAction(named: "Snooze until it asks again") { snooze(.asks) }
-                .accessibilityAction(named: "Kill") { killing = true }
+                .accessibilityAction(named: "Kill") { killing = session }
         }
     }
 
+    /// A dialog is up while it holds the session it asks about.
+    private func shown(_ asked: Binding<PhoneSession?>) -> Binding<Bool> {
+        Binding { asked.wrappedValue != nil } set: { if !$0 { asked.wrappedValue = nil } }
+    }
+
     private func hold() {
-        send(.park(session, on: true), what: "hold", undo: "Held")
+        send(.park(session, on: true), on: session, what: "hold", undo: "Held")
     }
 
     private func letGo() {
-        send(.park(session, on: false), what: "let go", undo: nil)
+        send(.park(session, on: false), on: session, what: "let go", undo: nil)
     }
 
     /// A snooze on a row that was held already has no Undo: letting go would end the first hold
     /// too.
-    private func snooze(_ end: Snooze) {
+    private func snooze(_ end: Snooze, _ asked: PhoneSession? = nil) {
+        let target = asked ?? session
         let line = end == .asks ? "Snoozed until it asks" : "Snoozed \(end.label)"
-        send(.snooze(session, end), what: "snooze", undo: held ? nil : line)
+        send(.snooze(target, end), on: target, what: "snooze", undo: Self.held(target) ? nil : line)
     }
 
-    /// Sends the act on the row; with `undo`, a sent act shows that line with Undo, which lets
-    /// the row go.
-    private func send(_ act: PhoneAct, what: String, undo: String?) {
-        let row = row
+    /// Sends the act on `session`, the row's agent when the act was asked; with `undo`, a sent
+    /// act shows that line with Undo, which lets that agent go.
+    private func send(_ act: PhoneAct, on session: PhoneSession, what: String, undo: String?) {
+        let row = NeedsYouModel.Row(link: row.link, session: session)
         let model = model
         let onResult = onResult
         Task { @MainActor in
@@ -94,7 +114,7 @@ struct RowSwipes: ViewModifier {
 }
 
 /// What a swipe's act came to, for home's bottom line.
-enum SwipeResult: Equatable {
+enum SwipeResult {
     /// Sent; `line` shows with Undo, which lets `row` go.
     case undo(line: String, row: NeedsYouModel.Row)
     case refused(String)

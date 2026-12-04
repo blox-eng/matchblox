@@ -48,9 +48,14 @@ struct NeedsYouView: View {
         .animation(move, value: model.banner?.id)
         .animation(move, value: notice)
         .animation(move, value: undo)
+        // A refusal or any other line replaces Undo for good: it never comes back after it.
+        .onChange(of: notice) { _, now in
+            if now != nil { undo = nil }
+        }
         .sensoryFeedback(.selection, trigger: model.chip)
         .sensoryFeedback(.impact(weight: .light), trigger: model.sheet?.id) { _, new in new != nil }
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.sends)
+        .sensoryFeedback(.impact(weight: .light), trigger: model.rowActs)
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.banner?.id) { _, new in new != nil }
         .sheet(item: $model.sheet, onDismiss: {
             guard let target = model.opening else { return }
@@ -426,10 +431,10 @@ struct NeedsYouView: View {
         }
     }
 
-    /// The line after a hold or a snooze, and Undo, which lets the row go. A refusal replaces it.
+    /// The line after a hold or a snooze, and Undo, which lets the row go. A notice replaces it.
     @ViewBuilder
     private var undoView: some View {
-        if let undo, notice == nil {
+        if let undo {
             HStack(spacing: 16) {
                 Text(undo.line)
                     .font(.subheadline)

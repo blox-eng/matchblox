@@ -12,10 +12,14 @@ actor DemoPhoneStream: PhoneFeed {
     /// puts it back.
     private var unheld: [String: (session: PhoneSession, at: Int)] = [:]
     private var out: AsyncStream<PhoneStream.Event>.Continuation?
+    /// Every phone id this desk has listed: an act on one that is gone from its pane names an
+    /// agent that ended, as the desk says.
+    private var listed: Set<String>
 
     init(state: PhoneState) {
         label = state.host
         self.state = state
+        listed = Set(state.sessions.map(\.id))
     }
 
     /// One feed for each computer of the vector.
@@ -86,9 +90,7 @@ actor DemoPhoneStream: PhoneFeed {
         out.yield(.live(host: state.host, panes: true, list: true))
         out.yield(.state(state))
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-demoDropPane") {
-            Task { await DemoMachineDrops.shared.listen { [weak self] machine in await self?.lose(machine) } }
-        }
+        Task { await DemoDesk.shared.listen { [weak self] event in await self?.take(event) } }
         // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoAsleep") {
             out.yield(.reaching(since: Date().addingTimeInterval(-4 * 60), says: true))
@@ -107,6 +109,24 @@ actor DemoPhoneStream: PhoneFeed {
         #endif
     }
 
+    #if DEBUG
+    private func take(_ event: DemoDesk.Event) async {
+        switch event {
+        case .lose(let machine): await lose(machine)
+        case .swapAgent(let pane, let host): swapAgent(pane: pane, host: host)
+        }
+    }
+
+    /// The UI test's new agent in a pane: a new id, as a new process gets; the row stays.
+    private func swapAgent(pane: String, host: String) {
+        guard let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host }) else { return }
+        state.sessions[i].id = String(state.sessions[i].id.reversed())
+        state.sessions[i].said = ["A new agent started in this pane."]
+        listed.insert(state.sessions[i].id)
+        state.at = Date()
+        out?.yield(.state(state))
+    }
+
     /// The UI test's lost machine: for 5 s desk lists it as not reachable, without its rows, as
     /// the desk does while it reconnects; then as before.
     private func lose(_ machine: String) async {
@@ -121,6 +141,7 @@ actor DemoPhoneStream: PhoneFeed {
         state.sessions = before.sessions
         out?.yield(.state(state))
     }
+    #endif
 
     private func ask(_ session: PhoneSession) {
         state.sessions.insert(session, at: 0)
@@ -151,7 +172,7 @@ actor DemoPhoneStream: PhoneFeed {
             let pane = String(act.recID.dropFirst(prefix.count))
             guard !act.id.isEmpty,
                   let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host && $0.id == act.id })
-            else { return .failed("That session is not on this list") }
+            else { return .failed(listed.contains(act.id) ? "That session ended" : "That session is not on this list") }
             state.at = Date()
             switch prefix {
             case "park:" where act.text == "on":
@@ -233,18 +254,33 @@ actor DemoPhoneStream: PhoneFeed {
 }
 
 #if DEBUG
-/// The UI test's lost machine: the demo pane that streams a session of it tells the demo desk,
-/// whose list says it is not reachable for a while.
-actor DemoMachineDrops {
-    static let shared = DemoMachineDrops()
-    private var listeners: [@Sendable (String) async -> Void] = []
+/// What the UI tests make happen on the demo desk from elsewhere in the app: a demo pane that
+/// streams a session of a machine loses that machine for a while, and a kill dialog sees another
+/// agent start in its pane.
+actor DemoDesk {
+    enum Event: Sendable {
+        case lose(machine: String)
+        case swapAgent(pane: String, host: String)
+    }
 
-    func listen(_ listener: @escaping @Sendable (String) async -> Void) {
+    static let shared = DemoDesk()
+    private var listeners: [@Sendable (Event) async -> Void] = []
+
+    func listen(_ listener: @escaping @Sendable (Event) async -> Void) {
         listeners.append(listener)
     }
 
-    func drop(_ machine: String) async {
-        for listener in listeners { await listener(machine) }
+    func send(_ event: Event) async {
+        for listener in listeners { await listener(event) }
+    }
+
+    /// With `-demoSwapAgent`, a second after the kill dialog opens on `session`, another agent
+    /// starts in its pane.
+    static func swapAgentUnder(_ session: PhoneSession?) async {
+        guard let session, ProcessInfo.processInfo.arguments.contains("-demoSwapAgent") else { return }
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
+        await shared.send(.swapAgent(pane: session.pane, host: session.host))
     }
 }
 #endif

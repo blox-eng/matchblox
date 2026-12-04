@@ -145,7 +145,7 @@ actor DemoPaneStream: LinkTransport {
         case .end(let stream):
             if let ended = panes.end(stream) { send([ended]) }
         case .dropMachine(let machine):
-            Task { await DemoMachineDrops.shared.drop(machine) }
+            Task { await DemoDesk.shared.send(.lose(machine: machine)) }
         }
     }
     #endif
