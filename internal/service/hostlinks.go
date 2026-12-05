@@ -55,6 +55,8 @@ type HostLinks struct {
 	Every time.Duration
 	// after waits a backoff. Nil: time.After.
 	after func(time.Duration) <-chan time.Time
+	// now is the time a link went live and was lost. Nil: time.Now.
+	now func() time.Time
 	// Changed is called after any link changes, outside the lock.
 	Changed func()
 	// OnState is given each new state of a live host, with the Host8 its
@@ -343,6 +345,13 @@ func (l *HostLinks) keep(ctx context.Context, k *hostLink) {
 	}
 }
 
+func (l *HostLinks) clock() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
 func (l *HostLinks) wait(d time.Duration) <-chan time.Time {
 	if l.after != nil {
 		return l.after(d)
@@ -350,9 +359,13 @@ func (l *HostLinks) wait(d time.Duration) <-chan time.Time {
 	return time.After(d)
 }
 
-// errWasLive wraps the loss of a link that was live: its backoff starts
+// errWasLive wraps the loss of a link that stayed live: its backoff starts
 // again.
 var errWasLive = errors.New("the link was live")
+
+// stayedLive is how long a link is live before its loss starts the backoff
+// again: one that drops right after its hello keeps backing off.
+const stayedLive = 30 * time.Second
 
 // serve dials k's host and reads it until the link ends.
 func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
@@ -364,8 +377,9 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	live := false
+	var liveAt time.Time
 	lost := func(err error) error {
-		if live {
+		if live && l.clock().Sub(liveAt) >= stayedLive {
 			return errors.Join(errWasLive, err)
 		}
 		return err
@@ -398,6 +412,7 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			if !live {
 				l.linked(k, c)
 				defer l.unlinked(k)
+				liveAt = l.clock()
 			}
 			live = true
 			l.update(k, func(link *proto.HostLink) {
