@@ -16,8 +16,8 @@ struct SessionsLock: View {
             HStack(alignment: .center, spacing: 12) {
                 DotRows(dots: shown.dots, more: shown.more, size: 9)
                 Spacer(minLength: 8)
-                LimitMatchView(match: IslandLook.limitMatch(m.state), thickness: 6)
-                    .frame(width: 120, height: 26)
+                LimitMatchView(state: m.state, thickness: 6)
+                    .frame(width: 140, height: 36)
             }
             ForEach(Array(IslandLook.lockLines(m.state, names: m.names).enumerated()), id: \.offset) { _, line in
                 LineView(line: line, stacked: false)
@@ -39,8 +39,8 @@ struct SessionsExpanded: View {
             HStack(alignment: .center, spacing: 12) {
                 DotRows(dots: shown.dots, more: shown.more, size: 9)
                 Spacer(minLength: 8)
-                LimitMatchView(match: IslandLook.limitMatch(m.state), thickness: 5)
-                    .frame(width: 96, height: 22)
+                LimitMatchView(state: m.state, thickness: 5)
+                    .frame(width: 112, height: 30)
             }
             HStack(alignment: .center) {
                 LineView(line: line, stacked: true, size: 14)
@@ -63,8 +63,8 @@ struct SessionsSmall: View {
             HStack(alignment: .center, spacing: 8) {
                 DotRows(dots: shown.dots, more: shown.more, size: 7, perRow: 6)
                 Spacer(minLength: 4)
-                LimitMatchView(match: IslandLook.limitMatch(m.state), thickness: 4)
-                    .frame(width: 60, height: 18)
+                LimitMatchView(state: m.state, thickness: 4)
+                    .frame(width: 68, height: 24)
             }
             LineView(line: IslandLook.smallLine(m.state, names: m.names), stacked: false, size: 13)
         }
@@ -201,46 +201,41 @@ struct DotRows: View {
     }
 }
 
-/// The match lying down for the 5 h limit, in the tray match's colours: its wood is what is left
-/// of the window and burns from the right, where the head sits. The head burns with a small flame
-/// while any agent works, is a red head not struck when all is quiet, and is blue on grey wood
-/// when a limit stopped the agents.
+/// The match lying down for the 5 h limit, drawn as the old match (`MatchView`): the burnt
+/// head on the left, the charred wood up to the front, and the fresh wood after it, as long as
+/// the window has left. While any agent works the front burns with the old flame; while
+/// something waits and none works the ember smoulders under smoke; when all is quiet a fresh
+/// stick waits, its red head ready to strike; when a limit stopped the agents the stick is grey
+/// and its head cold blue. In the app the flame flickers and the smoke rises; a Live Activity
+/// draws the still frame and the system cross-fades between them; Reduce Motion stills it.
 struct LimitMatchView: View {
-    let match: IslandLook.LimitMatch
+    let state: IslandState
     let thickness: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { geo in
-            let th = thickness
-            let headW = th * 2.1
-            let y = geo.size.height * 0.68
-            let x0 = th * 0.3
-            // Room on the right for the head and its flame at a full window.
-            let full = max(0, geo.size.width - x0 - headW - th)
-            let head = x0 + full * CGFloat(min(max(match.left, 0), 1))
-            ZStack(alignment: .topLeading) {
-                Path(roundedRect: CGRect(x: x0, y: y - th / 2, width: head - x0 + headW * 0.4, height: th), cornerRadius: th * 0.25)
-                    .fill(match.head == .stopped ? IslandLook.Dot.idle.colour : Tokens.markStick)
-                if match.head == .lit {
-                    // The charred end and its ember, before the burning head.
-                    let start = max(x0, head - th * 2)
-                    Path(roundedRect: CGRect(x: start, y: y - th * 0.39, width: head - start + headW * 0.4, height: th * 0.78), cornerRadius: th * 0.2)
-                        .fill(LinearGradient(colors: [Tokens.markLeft.opacity(0), Tokens.matchEmber], startPoint: .leading, endPoint: .trailing))
-                }
-                Path(ellipseIn: CGRect(x: head, y: y - th * 0.78, width: headW, height: th * 1.56))
-                    .fill(headColour)
-                if match.head == .lit {
-                    FlameView(x: head + headW * 0.5, y: y - th * 0.4, size: th * 2.4, glow: 0.28)
+        let burn = IslandLook.limitBurn(state)
+        let front = 1 - IslandLook.limitMatch(state).left
+        switch burn {
+        case .flame, .smoulders:
+            let match = IslandLook.Match(state: burn == .flame ? .burns : .waits, front: front)
+            let smokes = IslandLook.limitSmokes(state)
+            TimelineView(.animation(minimumInterval: 1.0 / 24, paused: IslandLook.limitMotion(burn, reduceMotion: reduceMotion) == .still)) { tick in
+                MatchView(match: match, thickness: thickness, smokes: smokes,
+                          phase: IslandLook.limitMotion(burn, reduceMotion: reduceMotion) == .still ? nil : tick.date.timeIntervalSinceReferenceDate)
+            }
+        case .unlit, .cold:
+            GeometryReader { geo in
+                let g = MatchGeometry(size: geo.size, th: thickness, front: front)
+                let cold = burn == .cold
+                ZStack(alignment: .topLeading) {
+                    if g.front < g.end {
+                        g.stick(from: g.front).fill(cold ? IslandLook.Dot.idle.colour : Tokens.markStick)
+                    }
+                    Path(ellipseIn: CGRect(x: g.front - g.headW * 0.6, y: g.y - thickness * 0.78, width: g.headW, height: thickness * 1.56))
+                        .fill(cold ? Tokens.night : Tokens.matchHead)
                 }
             }
-        }
-    }
-
-    private var headColour: Color {
-        switch match.head {
-        case .lit: Tokens.markRight
-        case .unlit: Tokens.matchHead
-        case .stopped: Tokens.night
         }
     }
 }

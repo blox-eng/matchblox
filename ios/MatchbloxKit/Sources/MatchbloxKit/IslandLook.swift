@@ -131,6 +131,37 @@ public enum IslandLook {
         return LimitMatch(left: Double(100 - pct) / 100, head: head)
     }
 
+    /// How the limit match burns, as the old match drew it: a full flame while any agent works,
+    /// a smouldering head under smoke while something waits and none works, unlit when all is
+    /// quiet, cold and blue when a limit stopped the agents.
+    public enum LimitBurn: Equatable, Sendable { case flame, smoulders, unlit, cold }
+
+    public static func limitBurn(_ s: IslandState) -> LimitBurn {
+        switch limitMatch(s).head {
+        case .stopped: return .cold
+        case .lit: return .flame
+        case .unlit: return dots(s).contains(.waits) || s.wait > 0 ? .smoulders : .unlit
+        }
+    }
+
+    /// Smoke rises over the match while something waits, whether or not work burns it.
+    public static func limitSmokes(_ s: IslandState) -> Bool {
+        limitBurn(s) != .cold && (dots(s).contains(.waits) || s.wait > 0)
+    }
+
+    /// What moves: the flame flickers, a smouldering head breathes under drifting smoke, and an
+    /// unlit or cold match is still; with Reduce Motion nothing moves.
+    public enum LimitMotion: Equatable, Sendable { case flicker, drift, still }
+
+    public static func limitMotion(_ burn: LimitBurn, reduceMotion: Bool) -> LimitMotion {
+        guard !reduceMotion else { return .still }
+        switch burn {
+        case .flame: return .flicker
+        case .smoulders: return .drift
+        case .unlit, .cold: return .still
+        }
+    }
+
     /// When the agents a limit stopped come back: the first stopped session's return, else the
     /// top's, else the first reset of a window the limit filled.
     public static func backAt(_ s: IslandState) -> Date? {

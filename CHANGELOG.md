@@ -26,8 +26,10 @@ All notable changes to matchblox are in this file. The format follows
   `◂ ↑ ↓ ⏎ Esc ^C`.
 - **The island shows every session as dots.** The Dynamic Island, the
   lock screen, the Watch Smart Stack and CarPlay show one dot for each
-  session on every machine, and one match for the 5 h limit. A tap goes
-  to the next session that needs you.
+  session on every machine, and one match for the 5 h limit: its wood is
+  what the window has left, it burns while agents work, smoulders under
+  smoke while one waits, and turns cold blue when a limit stops them. A
+  tap goes to the next session that needs you.
 - **Tap a session, land on its pane.** A tap on a row, a buzz or the
   island opens that agent's own screen in Pocket, with up to 2000 lines of
   its history drawn. Scroll it with your finger, hold to select and copy,

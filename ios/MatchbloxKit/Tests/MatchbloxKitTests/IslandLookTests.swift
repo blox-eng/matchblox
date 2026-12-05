@@ -112,6 +112,31 @@ final class IslandLookTests: XCTestCase {
         XCTAssertFalse(IslandLook.stopped(state("ob", burn: 1)), "work still runs")
     }
 
+    /// The old match's looks: work burns it, a wait without work smoulders under smoke, quiet
+    /// leaves it unlit, a limit makes it cold; smoke rises over a flame too while something waits.
+    func testTheMatchBurnsAsTheOldOneDid() {
+        XCTAssertEqual(IslandLook.limitBurn(state("bi", burn: 1)), .flame)
+        XCTAssertEqual(IslandLook.limitBurn(state("wib")), .flame)
+        XCTAssertTrue(IslandLook.limitSmokes(state("wib")))
+        XCTAssertFalse(IslandLook.limitSmokes(state("bi", burn: 1)))
+        XCTAssertEqual(IslandLook.limitBurn(state("wid")), .smoulders)
+        XCTAssertTrue(IslandLook.limitSmokes(state("wid")))
+        XCTAssertEqual(IslandLook.limitBurn(state("id")), .unlit)
+        XCTAssertEqual(IslandLook.limitBurn(state("")), .unlit)
+        var stopped = state("oowi")
+        stopped.accounts = [account(1, 100, idle: true)]
+        XCTAssertEqual(IslandLook.limitBurn(stopped), .cold)
+        XCTAssertFalse(IslandLook.limitSmokes(stopped), "a cold match does not smoke")
+    }
+
+    /// The flame flickers, a smouldering head drifts smoke, unlit and cold are still; Reduce
+    /// Motion stills every one.
+    func testEachLookMovesItsOwnWayAndReduceMotionStillsIt() {
+        let burns: [IslandLook.LimitBurn] = [.flame, .smoulders, .unlit, .cold]
+        XCTAssertEqual(burns.map { IslandLook.limitMotion($0, reduceMotion: false) }, [.flicker, .drift, .still, .still])
+        XCTAssertEqual(burns.map { IslandLook.limitMotion($0, reduceMotion: true) }, [.still, .still, .still, .still])
+    }
+
     func testALimitSaysWhenTheAgentsComeBack() {
         let at = Date(timeIntervalSince1970: 1_792_600_800)  // 16:40 UTC
         var s = state("oo")
