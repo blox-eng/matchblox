@@ -91,7 +91,9 @@ func Filter(t testing.TB, dir, name string) (marker string) {
 		Git(t, dir, "config", k, script)
 	}
 	write(t, filepath.Join(dir, name), "changed by the filter's test\n")
-	proveRuns(t, dir, marker, "status")
+	// status skips the filter when the size alone shows a change; a diff
+	// must read the file, so it always runs it.
+	proveRuns(t, dir, marker, "diff")
 	return marker
 }
 
