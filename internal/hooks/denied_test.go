@@ -80,3 +80,25 @@ func TestParseBlockedBashIsScrubbed(t *testing.T) {
 		}
 	}
 }
+
+// TestRetriedBashMatchesByItsCommand: an agent that retries a blocked shell
+// command can reword its description; the retry must still be the call
+// that asks (#609 review). Another command is another call.
+func TestRetriedBashMatchesByItsCommand(t *testing.T) {
+	hash := func(name, input string) string {
+		t.Helper()
+		in := `{"session_id":"s","tool_name":"Bash","tool_use_id":"t","tool_input":` + input + `}`
+		ev, err := Parse(strings.NewReader(in), name, noEnv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev.InputHash
+	}
+	blocked := hash("PermissionDenied", `{"command":"rm -rf build","description":"Clean the build"}`)
+	if retried := hash("PreToolUse", `{"command":"rm -rf build","description":"Remove the build folder","timeout":60000}`); retried != blocked {
+		t.Error("the same command with another description gives another hash")
+	}
+	if other := hash("PreToolUse", `{"command":"rm -rf dist","description":"Clean the build"}`); other == blocked {
+		t.Error("another command gives the same hash")
+	}
+}

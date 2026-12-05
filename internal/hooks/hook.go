@@ -156,11 +156,16 @@ func Parse(stdin io.Reader, name string, env func(string) string) (Event, error)
 
 // inputHash is the hex sha256 of a tool name and its input, the input
 // read and written again so that the order of its keys does not count.
-// "" when the input is not JSON.
+// For Bash it is the command alone: an agent that retries a command can
+// reword its description or change its timeout. "" when the input is not
+// JSON.
 func inputHash(tool string, input json.RawMessage) string {
 	var v any
 	if json.Unmarshal(input, &v) != nil {
 		return ""
+	}
+	if m, ok := v.(map[string]any); ok && tool == BashTool {
+		v = m["command"]
 	}
 	canon, err := json.Marshal(v)
 	if err != nil {
