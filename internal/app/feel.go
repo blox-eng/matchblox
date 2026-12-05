@@ -19,7 +19,7 @@ func feelOf(was, now []queue.Item) string {
 			continue
 		}
 		switch it.State {
-		case queue.StatePermission, queue.StateQuestion:
+		case queue.StatePermission, queue.StateQuestion, queue.StateAutoOff:
 			return keycmd.FeelNeeds
 		case queue.StateFinished:
 			feel = keycmd.FeelDone

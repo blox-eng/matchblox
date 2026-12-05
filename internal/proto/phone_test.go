@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/blox-eng/matchblox/internal/queue"
 	"os"
 	"path/filepath"
 	"strings"
@@ -357,5 +358,21 @@ func TestIsPhoneID(t *testing.T) {
 		if IsPhoneID(v) {
 			t.Errorf("%q is a phone id", v)
 		}
+	}
+}
+
+// TestPhoneSessionCarriesAutoOff: the desk's word that matchblox could not
+// bring a session back to auto mode reaches the phone as data (#609).
+func TestPhoneSessionCarriesAutoOff(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Pane: "%1", Name: "api", SessionID: "s1"}, {Pane: "%2", Name: "web", SessionID: "s2"}}
+	doc.Queue = []queue.Item{{SessionID: "s1", Pane: "%1", State: queue.StateAutoOff}, {SessionID: "s2", Pane: "%2", State: queue.StateFinished}}
+	p := Phone(doc, "desk")
+	if !p.Sessions[0].AutoOff || p.Sessions[1].AutoOff {
+		t.Fatalf("auto_off: %v %v, want true false", p.Sessions[0].AutoOff, p.Sessions[1].AutoOff)
+	}
+	b, _ := json.Marshal(p.Sessions[0])
+	if !strings.Contains(string(b), `"auto_off":true`) {
+		t.Errorf("json %s has no auto_off", b)
 	}
 }

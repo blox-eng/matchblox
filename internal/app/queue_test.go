@@ -331,3 +331,30 @@ func TestANarrowApprovalRowKeepsItsWaitWords(t *testing.T) {
 		t.Fatalf("width %d: the row lacks its wait words:\n%s", w, ansi.Strip(next.(Model).render()))
 	}
 }
+
+// TestAutoOffRowSaysTheFix: a session matchblox could not bring back to
+// auto mode has its own word and its fix on its row, and Ctrl+O goes to
+// its pane (#609).
+func TestAutoOffRowSaysTheFix(t *testing.T) {
+	st := queueState()
+	st.Queue[0].State = queue.StateAutoOff
+	st.Queue[0].LastLine = "Auto mode did not come back after a retry: the footer reads manual mode on. Press Shift+Tab in this pane until it reads auto mode on."
+	m, _ := loadedWith(t, 200, st)
+	out := strings.Join(strings.Fields(ansi.Strip(m.render())), " ")
+	if !strings.Contains(out, "app-feature") || !strings.Contains(out, "mode") || !strings.Contains(out, "Auto mode did not come back") {
+		t.Fatalf("no auto-off row with its word and line:\n%s", out)
+	}
+	if got := m.queueWordOf(st.Queue[0]); got != "mode" {
+		t.Errorf("word %q, want mode", got)
+	}
+	var ran []string
+	m.opt.Run = func(argv []string) error { ran = argv; return nil }
+	next, cmd := key(m, "ctrl+o")
+	if cmd == nil {
+		t.Fatal("no command")
+	}
+	fed(next, cmd)
+	if strings.Join(ran, " ") != "tmux switch-client -t %1" {
+		t.Fatalf("ran %v", ran)
+	}
+}
