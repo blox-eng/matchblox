@@ -214,7 +214,7 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(loading.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(loading.label, "Loading sessions…")
         keep(app, "0 loading dots")
-        XCTAssertTrue(row(app, "desk", "api-fix").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(row(app, "desk", "api-fix").waitForExistence(timeout: 20), app.debugDescription)
         let gone = NSPredicate(format: "exists == false")
         expectation(for: gone, evaluatedWith: loading)
         waitForExpectations(timeout: 5)
