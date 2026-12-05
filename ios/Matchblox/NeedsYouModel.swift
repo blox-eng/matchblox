@@ -518,6 +518,12 @@ final class NeedsYouModel {
         links.filter { $0.host.fingerprint == host.fingerprint }.compactMap(\.state).flatMap(\.sessions)
     }
 
+    /// The island dot of the session `target` opens, as its feed names it now; nil before a feed
+    /// lists it or from an older desk.
+    func dot(of target: SessionTarget) -> IslandLook.Dot? {
+        sessions(of: target.host).first { $0.id == target.id }?.dot.first.flatMap(IslandLook.Dot.init(rawValue:))
+    }
+
     /// The link a session opens on, and the name of its computer: the computer whose feed lists
     /// it, else the host's first. Nil before the host has a feed.
     func link(for target: SessionTarget) -> (core: HostLinkCore, computer: String)? {

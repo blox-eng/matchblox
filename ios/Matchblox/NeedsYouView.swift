@@ -206,9 +206,13 @@ struct NeedsYouView: View {
         .rowAskDialogs(asks, model: model, onResult: swiped)
     }
 
-    /// A group's name and count. An empty group is never sent, so it draws nothing.
+    /// A group's dot, name and count. An empty group is never sent, so it draws nothing.
     private func header(_ name: String, count: Int) -> some View {
         HStack(spacing: 8) {
+            if let dot = IslandLook.dot(ofGroup: name) {
+                DotView(dot: dot, size: 8)
+                    .accessibilityHidden(true)
+            }
             Text(name)
                 .font(.caption.weight(.semibold))
                 .tracking(0.8)

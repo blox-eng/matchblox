@@ -35,6 +35,10 @@ All notable changes to matchblox are in this file. The format follows
   them and a line that says what it waits for. When the list comes,
   each dot takes its session's state, then the list fades in. With
   Reduce Motion on, no dot blinks.
+- **Dots name the state at a glance.** Each group on home has its dot:
+  red for NEEDS YOU, yellow for WORKING, grey for QUIET. In a session,
+  the top bar shows the session's own dot beside its name, and it
+  changes as the session does.
 - **Tap a session, land on its pane.** A tap on a row, a buzz or the
   island opens that agent's own screen in Pocket, with up to 2000 lines of
   its history drawn. Scroll it with your finger, hold to select and copy,

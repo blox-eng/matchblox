@@ -295,6 +295,7 @@ struct MatchbloxApp: App {
         if let session, session.path == path {
             SessionView(
                 stream: session,
+                dot: needsYou.dot(of: path.place.target),
                 onBack: { router.back() },
                 onBox: openHome
             )

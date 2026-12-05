@@ -102,6 +102,16 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
     }
 
+    /// The top bar shows the session's dot, as the desk names its state: pocket works.
+    @MainActor
+    func testTheTopBarShowsTheSessionsDot() {
+        let app = launched()
+        row(app, "pocket").tap()
+        let dot = app.descendants(matching: .any)["session-dot"]
+        XCTAssertTrue(dot.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(dot.label, "working")
+    }
+
     @MainActor
     func testBackReturnsToNeedsYou() {
         let app = launched()

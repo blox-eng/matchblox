@@ -436,4 +436,13 @@ final class IslandLookTests: XCTestCase {
         let desk = try PhoneState.decodeList(testdata("phone/demo.json"))[0]
         XCTAssertEqual(String(desk.sessions.map(\.dot).joined()), "wwbidwdbibibbiiii")
     }
+
+    /// Each group's name has its dot, in the island's colours; an older desk's names have none.
+    func testEachGroupHasItsDot() {
+        XCTAssertEqual(IslandLook.dot(ofGroup: "NEEDS YOU"), .waits)
+        XCTAssertEqual(IslandLook.dot(ofGroup: "WORKING"), .works)
+        XCTAssertEqual(IslandLook.dot(ofGroup: "QUIET"), .idle)
+        XCTAssertEqual(IslandLook.dot(ofGroup: "HELD"), .done)
+        XCTAssertNil(IslandLook.dot(ofGroup: "READY"))
+    }
 }

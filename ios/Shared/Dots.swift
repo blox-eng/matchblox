@@ -15,6 +15,17 @@ extension IslandLook.Dot {
     }
 
     var glows: Bool { self == .waits || self == .works }
+
+    /// What the dot says to VoiceOver.
+    var spoken: String {
+        switch self {
+        case .waits: "needs you"
+        case .works: "working"
+        case .idle: "quiet"
+        case .done: "turn ended"
+        case .out: "stopped by a limit"
+        }
+    }
 }
 
 struct DotView: View {

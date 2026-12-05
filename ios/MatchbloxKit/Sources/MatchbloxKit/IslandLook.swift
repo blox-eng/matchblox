@@ -85,6 +85,18 @@ public enum IslandLook {
         capped(sessions.map { $0.dot.first.flatMap(Dot.init(rawValue:)) ?? .idle }, max: max).dots
     }
 
+    /// The dot beside a group's name on home, in the island's colours: red for NEEDS YOU, yellow
+    /// for WORKING, grey for QUIET, unlit for HELD; none for a group an older desk names.
+    public static func dot(ofGroup name: String) -> Dot? {
+        switch name {
+        case "NEEDS YOU": .waits
+        case "WORKING": .works
+        case "QUIET": .idle
+        case "HELD": .done
+        default: nil
+        }
+    }
+
     private static func capped(_ all: [Dot], max: Int) -> (dots: [Dot], more: Int) {
         guard all.count > max else { return (all, 0) }
         var keep = Set<Int>()

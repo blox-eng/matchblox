@@ -185,11 +185,13 @@ final class SessionStream {
     }
 }
 
-/// The native session screen: a top bar with `‹`, the session's name and computer; the agent's
+/// The native session screen: a top bar with `‹`, the session's dot, name and computer; the agent's
 /// pane, streamed; the belt under it. Away from the screen a cover hides the pane, so the app
 /// switcher's snapshot holds none of it.
 struct SessionView: View {
     let stream: SessionStream
+    /// The session's island dot, as the desk names it now: it changes with the session.
+    var dot: IslandLook.Dot?
     let onBack: () -> Void
     let onBox: () -> Void
 
@@ -275,6 +277,12 @@ struct SessionView: View {
             }
             .accessibilityLabel("Back to Needs you")
             .accessibilityIdentifier("back-needs-you")
+            if let dot {
+                DotView(dot: dot, size: 8)
+                    .animation(.easeOut(duration: 0.25), value: dot)
+                    .accessibilityLabel(dot.spoken)
+                    .accessibilityIdentifier("session-dot")
+            }
             if !stream.name.isEmpty {
                 Text(stream.name)
                     .foregroundStyle(Theme.fg)
