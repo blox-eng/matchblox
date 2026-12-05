@@ -47,6 +47,8 @@ func inert(section, name string) bool {
 		switch name {
 		case "bare", "repositoryformatversion", "filemode", "ignorecase", "logallrefupdates", "precomposeunicode", "symlinks":
 			return true
+		case "worktree": // open took it only when it is the checkout itself, as a submodule's is
+			return true
 		}
 	case "remote":
 		return name == "url" || name == "pushurl" || name == "fetch"

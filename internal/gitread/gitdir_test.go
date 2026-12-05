@@ -47,8 +47,7 @@ func TestHostileTrailingSpaceInTheGitFile(t *testing.T) {
 
 // Hostile: a commondir with a trailing space, or one naming a folder
 // that is not the repository the worktree's git folder lives in, is
-// refused, as is a .git file naming a folder outside the checkout that
-// is no worktree's.
+// refused.
 func TestHostileGitFolderElsewhere(t *testing.T) {
 	f := newFixture(t)
 	for name, plant := range map[string]func(dir string){
@@ -63,13 +62,6 @@ func TestHostileGitFolderElsewhere(t *testing.T) {
 			wt := filepath.Join(t.TempDir(), "wt")
 			f.git(dir, "worktree", "add", "-q", "-b", "w", wt)
 			write(t, filepath.Join(dir, ".git", "worktrees", "wt", "commondir"), filepath.Join(other, ".git")+"\n")
-		},
-		"git folder outside the checkout": func(dir string) {
-			elsewhere := filepath.Join(t.TempDir(), "g")
-			if err := os.Rename(filepath.Join(dir, ".git"), elsewhere); err != nil {
-				t.Fatal(err)
-			}
-			write(t, filepath.Join(dir, ".git"), "gitdir: "+elsewhere+"\n")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -130,5 +122,117 @@ func TestRealGitFilesRead(t *testing.T) {
 		if err := gitread.Programs(context.Background(), d, false); err != nil {
 			t.Errorf("Programs %s: %v", d, err)
 		}
+	}
+}
+
+// Hostile: git resolves a .git file's path as the file system does, a
+// link first and its ".." after it; a reader that cleans the text first
+// reads another folder. Here lnk/../realgit is evil/realgit to git, which
+// sets a smudge filter, and a clean realgit beside lnk to a cleaner.
+func TestHostileLinkThenDotDotInTheGitFile(t *testing.T) {
+	f := newFixture(t)
+	script, marker := planted(t, "cat")
+	dir := f.repo(map[string]string{"a.txt": "one\n", ".gitattributes": "* filter=planted\n"})
+	evil := filepath.Join(filepath.Dir(dir), "evil")
+	if err := os.MkdirAll(filepath.Join(evil, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cp", "-a", filepath.Join(dir, ".git"), filepath.Join(dir, "realgit")).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v\n%s", err, out)
+	}
+	if err := os.Rename(filepath.Join(dir, ".git"), filepath.Join(evil, "realgit")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../evil/sub", filepath.Join(dir, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	f.git(dir, "--git-dir", filepath.Join(evil, "realgit"), "config", "filter.planted.smudge", script)
+	write(t, filepath.Join(dir, ".git"), "gitdir: lnk/../realgit\n")
+	if err := os.Remove(filepath.Join(dir, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	proveRuns(t, f, dir, marker, "checkout", "--", "a.txt")
+
+	want := f.git(dir, "rev-parse", "--path-format=absolute", "--git-dir")
+	got, err := gitread.Run(context.Background(), dir, "rev-parse", "--path-format=absolute", "--git-dir")
+	if err != nil || string(got) != want {
+		t.Errorf("git folder = %q, %v; git reads %q", got, err, want)
+	}
+	if err := gitread.Programs(context.Background(), dir, false); err == nil {
+		t.Error("Programs took a checkout whose git folder, as git reads it, sets a filter")
+	}
+}
+
+// A worktree's commondir is resolved as git resolves it too: lnk/../..
+// with lnk the git folder itself is the repository's .git, not the
+// worktrees folder the cleaned text names.
+func TestALinkInTheCommondirReadsAsGitReadsIt(t *testing.T) {
+	f := newFixture(t)
+	dir := f.repo(map[string]string{"a.txt": "one\n"})
+	wt := filepath.Join(t.TempDir(), "wt")
+	f.git(dir, "worktree", "add", "-q", "-b", "w", wt)
+	gd := filepath.Join(dir, ".git", "worktrees", "wt")
+	if err := os.Symlink(".", filepath.Join(gd, "lnk")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(gd, "commondir"), "lnk/../..\n")
+	want := f.git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	got, err := gitread.Run(context.Background(), wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || string(got) != want {
+		t.Errorf("common folder = %q, %v; git reads %q", got, err, want)
+	}
+}
+
+// Layouts git reads whose git folder is outside the checkout read too,
+// as git reads them, and take an owner's write: a worktree of a bare
+// repository, a .bare folder beside a .git file, a clone with a separate
+// git folder, and a submodule of a linked worktree.
+func TestGitFoldersElsewhereGitReadsRead(t *testing.T) {
+	f := newFixture(t)
+	src := f.repo(map[string]string{"a.txt": "one\n"})
+	sub := f.repo(map[string]string{"s.txt": "s\n"})
+	f.git(src, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sm")
+	f.commit(src, "sm")
+	root := t.TempDir()
+
+	f.git(root, "clone", "-q", "--bare", src, "repo.git")
+	bareWT := filepath.Join(root, "wt-bare")
+	f.git(filepath.Join(root, "repo.git"), "worktree", "add", "-q", bareWT, "main")
+
+	proj := filepath.Join(root, "proj")
+	f.git(root, "clone", "-q", "--bare", src, filepath.Join(proj, ".bare"))
+	write(t, filepath.Join(proj, ".git"), "gitdir: ./.bare\n")
+	dotBare := filepath.Join(proj, "main")
+	f.git(proj, "worktree", "add", "-q", dotBare, "main")
+
+	sep := filepath.Join(root, "sep")
+	f.git(root, "clone", "-q", "--separate-git-dir", filepath.Join(root, "sepgit"), src, sep)
+
+	linked := filepath.Join(root, "wt2")
+	f.git(src, "worktree", "add", "-q", linked, "-b", "w2")
+	f.git(linked, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
+	smInLinked := filepath.Join(linked, "sm")
+
+	for name, dir := range map[string]string{
+		"worktree of a bare repository": bareWT, ".bare layout": dotBare,
+		"separate git folder": sep, "submodule of a linked worktree": smInLinked,
+	} {
+		t.Run(name, func(t *testing.T) {
+			write(t, filepath.Join(dir, "new.txt"), "new\n")
+			for _, args := range [][]string{
+				{"status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"},
+				{"rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"},
+				{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD"},
+			} {
+				want := f.git(dir, args...)
+				got, err := gitread.Run(context.Background(), dir, args...)
+				if err != nil || string(got) != want {
+					t.Errorf("%v = %q, %v; git says %q", args, got, err, want)
+				}
+			}
+			if err := gitread.Programs(context.Background(), dir, false); err != nil {
+				t.Errorf("Programs: %v", err)
+			}
+		})
 	}
 }
