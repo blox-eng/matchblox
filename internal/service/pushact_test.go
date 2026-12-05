@@ -508,3 +508,24 @@ func TestAnOldRecordGivesNoCheckoutAnotherSessionStartedIn(t *testing.T) {
 		t.Fatalf("pushes %+v: m0 took a push in m1's checkout", ps)
 	}
 }
+
+// A push that waits lands none of its lines: what the service keeps of
+// the remote shows none of them.
+func TestAPushThatWaitsAddsNoBranchToTheRemote(t *testing.T) {
+	w := mainWorld(t)
+	w.s.PeerPane = func(int) string { return "%0" }
+	feat := w.commit("notes.txt")
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	ask := w.askOf("main", head)
+	ask.Refs += "refs/heads/feat " + feat + " refs/heads/feat " + strings.Repeat("0", 40) + "\n"
+	if why := pushOver(t, w.s, 4242, ask); why == "" {
+		t.Fatal("the push went")
+	}
+	w.s.remotes.mu.Lock()
+	got := w.s.remotes.by[w.remote].view.Heads["feat"]
+	w.s.remotes.mu.Unlock()
+	if got != "" {
+		t.Fatalf("the remote's kept answer has feat at %s from a push that waits", got[:7])
+	}
+}

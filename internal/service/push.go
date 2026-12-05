@@ -88,8 +88,9 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		fault = review.RemoteUnseen(remote)
 	}
 	remote.URL = s.canonURL(ask.URL) // every spelling of the repository is one in the records
-	if err == nil {
-		s.remotes.keep(ask.URL, remote, ask.Refs, s.now()) // under the URL asked, as the scan keeps it
+	answered := err == nil
+	if answered {
+		s.remotes.keep(ask.URL, remote, "", s.now()) // under the URL asked, as the scan keeps it
 	}
 	guard := s.guarded(ctx, run, ask.Dir, records, ask.Remote, &remote)
 	cfg, err := config.Load(s.configPath())
@@ -149,6 +150,9 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	}
 	if why != "" {
 		return proto.PushReply{Why: why}
+	}
+	if answered { // the push goes: its work branches are there once it lands
+		s.remotes.keep(ask.URL, remote, ask.Refs, s.now())
 	}
 	for _, p := range passes {
 		if err := records.AddPass(p); err != nil {
