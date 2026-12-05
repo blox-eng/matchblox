@@ -8,6 +8,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/mux"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -64,7 +65,8 @@ func (s *Service) paneOfTTY(pid int) (string, bool) {
 // terminal (tty), or else the pane of the agent that runs on that terminal:
 // "" for none, as when tmux runs no server. ok is false
 // when pid has no terminal, when it is the terminal of an agent outside
-// tmux, or tmux fails another way: then nothing tells whose it is.
+// tmux, a pane of another tmux server, or tmux fails another way: then
+// nothing tells whose it is.
 func (s *Service) paneOfTerminal(pid int, tty func(int) (ttyDevice, bool), dev func(string) (ttyDevice, bool)) (pane string, ok bool) {
 	want, ok := tty(pid)
 	if !ok {
@@ -96,7 +98,13 @@ func (s *Service) paneOfTerminal(pid int, tty func(int) (ttyDevice, bool), dev f
 			return x.Pane, x.Pane != ""
 		}
 	}
-	return "", true
+	inTmux := s.ttyInTmux
+	if inTmux == nil {
+		inTmux = func(pid int) bool { return tmuxLeads(procfs.FS{Root: "/proc"}, pid) }
+	}
+	// a pane of a tmux server matchblox does not read, as one an agent
+	// started, is not the person's terminal
+	return "", !inTmux(pid)
 }
 
 // paneMuxes are the multiplexers whose panes a peer can run in: the
@@ -196,4 +204,20 @@ func paneOfPID(pid int, parent func(int) (int, bool), panes []sample.Pane) strin
 // lists.
 func PaneOfProcess(pid int, panes []sample.Pane) string {
 	return paneOfPID(pid, parentOf, panes)
+}
+
+// tmuxLeads tells if a tmux server started the session of pid's terminal:
+// its leader's parent is tmux. Read from /proc; false where there is none,
+// or the leader is gone.
+func tmuxLeads(fs procfs.FS, pid int) bool {
+	p, ok := fs.Proc(pid)
+	if !ok || p.SID <= 0 {
+		return false
+	}
+	leader, ok := fs.Proc(p.SID)
+	if !ok {
+		return false
+	}
+	parent, ok := fs.Proc(leader.PPID)
+	return ok && strings.HasPrefix(parent.Comm, "tmux")
 }

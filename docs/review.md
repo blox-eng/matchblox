@@ -316,10 +316,17 @@ session's own checkout: the one it started in, or a worktree of that
 repository no other live session started in. A push from another
 session's checkout gets its answer, and records nothing.
 
-Only you act on a card: from a console the service can place, in a tmux
-pane or a terminal that is no agent's, or from a paired phone. A process
-with neither, such as one an agent started and detached, cannot review,
-approve, dismiss or answer a rule.
+Only you act on a card: from a console the service can place, in a pane
+of the tmux server matchblox reads or a terminal that is no agent's and
+no other tmux server's, or from a paired phone. A process with neither,
+such as one an agent started and detached, cannot review, approve,
+dismiss or answer a rule.
+
+This console check stops honest mistakes and an agent in a sandbox with
+its own process namespace, whose processes the service cannot place. It
+does not stop an agent that runs as you outside a sandbox: such an agent
+can open a fresh terminal of its own, which reads as yours. See
+[What the gate guards](#what-the-gate-guards).
 
 ## The review cannot read
 

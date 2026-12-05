@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/gitremote"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/hooks"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -574,5 +576,58 @@ func TestCallerPaneOfGuardedOrphan(t *testing.T) {
 	s.PeerPane = func(int) string { return "" } // the orphan's tree no longer leads to a pane
 	if pane, placed := s.callerPane(900); pane != "%7" || !placed {
 		t.Fatalf("the orphan of a guarded Cursor is placed in %q (placed %v), want its Cursor's pane %%7: else it passes for the person", pane, placed)
+	}
+}
+
+// Hostile: an agent starts a tmux server of its own and acts from a pane
+// there. That pane's terminal is no pane matchblox reads and no agent's,
+// but its session was started by tmux: it is not the person's terminal,
+// and the caller is unplaced. A person's terminal outside tmux still is.
+func TestAPaneOnAnotherTmuxServerIsNotThePersons(t *testing.T) {
+	s := newTest(t, time.Hour)
+	s.cur.Sessions = []sample.Session{{Pane: "%1", PID: 100, Agent: "claude"}}
+	dev := func(path string) (ttyDevice, bool) {
+		d, ok := map[string]ttyDevice{"/dev/pts/1": {136, 1}}[path]
+		return d, ok
+	}
+	tty := func(pid int) (ttyDevice, bool) {
+		d, ok := map[int]ttyDevice{100: {136, 1}, 902: {136, 60}, 903: {136, 61}}[pid]
+		return d, ok
+	}
+	s.TmuxOut = func([]string) (string, error) { return paneLine("%1", "a:0.0", 11, "/dev/pts/1", false), nil }
+	s.ttyInTmux = func(pid int) bool { return pid == 902 }
+	if pane, ok := s.paneOfTerminal(902, tty, dev); pane != "" || ok {
+		t.Errorf("a pane of another tmux server: %q, placed %v; want unplaced", pane, ok)
+	}
+	if pane, ok := s.paneOfTerminal(903, tty, dev); pane != "" || !ok {
+		t.Errorf("a person's terminal: %q, placed %v; want the person's", pane, ok)
+	}
+}
+
+// tmuxLeads reads /proc: the leader of pid's session is a child of tmux.
+func TestTmuxLeadsReadsTheSessionLeadersParent(t *testing.T) {
+	root := t.TempDir()
+	stat := func(pid int, comm string, ppid, sid int) {
+		line := strconv.Itoa(pid) + " (" + comm + ") S " + strconv.Itoa(ppid) + " " + strconv.Itoa(sid) + " " + strconv.Itoa(sid) +
+			" 34816 0 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0\n"
+		if err := os.MkdirAll(filepath.Join(root, strconv.Itoa(pid)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, strconv.Itoa(pid), "stat"), []byte(line), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stat(10, "tmux: server", 1, 10)
+	stat(20, "bash", 10, 20) // a pane's shell, its session's leader
+	stat(21, "node", 20, 20) // a process in that pane
+	stat(30, "sshd", 1, 30)  // a login's daemon
+	stat(40, "zsh", 30, 40)  // the person's shell
+	stat(41, "git", 40, 40)  // a process on the person's terminal
+	stat(50, "evil", 1, 99)  // a session whose leader is gone
+	fs := procfs.FS{Root: root}
+	for pid, want := range map[int]bool{21: true, 20: true, 41: false, 50: false, 77: false} {
+		if got := tmuxLeads(fs, pid); got != want {
+			t.Errorf("pid %d: %v, want %v", pid, got, want)
+		}
 	}
 }
