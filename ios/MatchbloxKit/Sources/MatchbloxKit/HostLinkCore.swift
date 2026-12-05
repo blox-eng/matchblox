@@ -130,11 +130,20 @@ public actor HostLinkCore {
         return events
     }
 
-    /// Sends keys, only to a session live on that stream.
+    /// The most one input carries: the host refuses more (`proto.MaxInput`).
+    public static let maxInput = 4096
+
+    /// Sends keys, only to a session live on that stream. A long paste goes in order, in pieces
+    /// the host takes.
     public func input(_ input: PaneInput) async {
         guard let pane = panes.values.first(where: { $0.screen.stream == input.stream }),
               let keys = pane.screen.input([UInt8](input.data)) else { return }
-        _ = await phone?.input(stream: keys.stream, data: keys.data)
+        var at = keys.data.startIndex
+        while at < keys.data.endIndex {
+            let end = keys.data.index(at, offsetBy: Self.maxInput, limitedBy: keys.data.endIndex) ?? keys.data.endIndex
+            guard await phone?.input(stream: keys.stream, data: Data(keys.data[at..<end])) == true else { return }
+            at = end
+        }
     }
 
     /// The newest open of the session takes the size. Asked before it is live, only the latest
@@ -337,6 +346,8 @@ public actor HostLinkCore {
         guard let phone, let pane = panes[key], pane.request == nil else { return }
         let resume = pane.screen.stream.map { PaneResume(stream: $0, seq: pane.screen.seq) }
         guard let request = await phone.open(id: pane.id, cols: pane.cols, rows: pane.rows, resume: resume) else { return }
+        // The write can outlast its connection: the next one opens the session itself.
+        guard self.phone === phone else { return }
         guard panes[key] != nil else {
             if let opened = early.removeValue(forKey: request) { await closeUnused(opened) } else { dropped.insert(request) }
             return
@@ -350,17 +361,19 @@ public actor HostLinkCore {
     }
 
     private func deliver(_ key: Int, _ event: PaneEvent) async {
-        guard var pane = panes[key] else { return }
+        guard panes[key] != nil else { return }
         switch event {
         case .opened(let opened):
-            pane.request = nil
+            panes[key]?.request = nil
             if opened.snapshot != nil { snapshotRead() }
         case .output(let output):
             if output.reset != nil { snapshotRead() }
         default:
             break
         }
-        let frame = pane.screen.apply(event)
+        // In place: a copy would share the kept bytes, and each output would copy them whole.
+        let frame = panes[key]?.screen.apply(event)
+        guard var pane = panes[key] else { return }
         if let frame, !pane.drawn {
             pane.drawn = true
             let ms = Int((now() - pane.asked) / .milliseconds(1))
