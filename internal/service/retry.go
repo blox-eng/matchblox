@@ -14,7 +14,8 @@ import (
 // A step that auto mode blocks gets one retry in manual mode, where the
 // builder answers it as a normal prompt; then the pane goes back to auto
 // mode (#609). Keys go only to a pane of the builder's own tmux server,
-// never while a person types in it, and never through bypass permissions.
+// never while a person types in it, and a retry never switches into bypass
+// permissions.
 
 // autoOffLine is what the Needs-you item of a pane stuck out of auto mode
 // says: the footer it reads now, and the fix.
@@ -27,7 +28,7 @@ func autoOffLine(mode string) string {
 		". Press Shift+Tab in this pane until it reads auto mode on."
 }
 
-var (
+const (
 	// retryDeadline bounds one switch: its presses and its reads. The hook
 	// waits retryTimeout, a little longer, so a reply and its give-up both
 	// reach it.
@@ -45,10 +46,7 @@ const autoOffRecheck = 10 * time.Second
 const maxModePresses = 6
 
 // openRetry is the one retry a pane has open.
-type openRetry struct {
-	session, hash string
-	at            time.Time
-}
+type openRetry struct{ session, hash string }
 
 // stuckPane is a pane a restore left out of auto mode: its session, and
 // the mode matchblox left it in.
@@ -90,7 +88,7 @@ func (s *Service) PermissionDenied(ctx context.Context, ev hooks.Event) bool {
 	if r.open == nil {
 		r.open, r.retried = map[string]openRetry{}, map[string]map[string]bool{}
 	}
-	r.open[ev.Pane] = openRetry{session: ev.SessionID, hash: ev.InputHash, at: s.now()}
+	r.open[ev.Pane] = openRetry{session: ev.SessionID, hash: ev.InputHash}
 	if r.retried[ev.SessionID] == nil {
 		r.retried[ev.SessionID] = map[string]bool{}
 	}

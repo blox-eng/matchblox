@@ -615,7 +615,7 @@ var hookTimeout = 30 * time.Millisecond // a var: a test scales it above a runne
 
 // retryTimeout bounds a PermissionDenied hook: the service switches the
 // pane's mode within its own, shorter deadline (#609).
-var retryTimeout = 3 * time.Second
+const retryTimeout = 3 * time.Second
 
 // hookDeny is Claude Code's PreToolUse answer that refuses the tool call,
 // with why: one of the stoker's Deny reasons.
