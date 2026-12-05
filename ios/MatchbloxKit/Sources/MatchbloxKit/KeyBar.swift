@@ -39,6 +39,7 @@ public enum KeyBar {
         if id == ctrl || id == wheel { return [] }
         if let bytes = fixed[id] { return bytes }
         if let bytes = BoardBelt.bytes(for: id) { return bytes }
+        if let bytes = ReviewBelt.bytes(for: id) { return bytes }
         guard isCommandID(id) else { return nil }
         return Array("\u{1b}_matchblox;cmd=\(id)\u{1b}\\".utf8)
     }

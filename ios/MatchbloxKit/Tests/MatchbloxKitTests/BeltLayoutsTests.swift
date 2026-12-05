@@ -84,6 +84,33 @@ final class BeltLayoutsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Mine.self, from: JSONEncoder().encode(mine)), mine)
     }
 
+    func testReviewIsTheSixthLayout() throws {
+        XCTAssertEqual(BeltLayout.allCases, [.steer, .commands, .tmux, .mine, .board, .review])
+        XCTAssertEqual(BeltLayout.review.rawValue, "review")
+        XCTAssertEqual(BeltLayout.picked, [.steer, .commands, .tmux, .mine, .board], "REVIEW is in the drawer only while a review shows")
+        XCTAssertEqual(BeltLayout.review.forSession, .steer)
+
+        let c = try catalog()
+        let keys = c.keys(.review, agent: "claude", mine: [])
+        XCTAssertEqual(keys.map(\.id), ["review.back", "Wheel", "review.chat", "review.finish"])
+        XCTAssertEqual(keys.map(\.cells), [1, 2, 2, 2])
+        XCTAssertEqual(keys.map { KeyFace($0, in: c).label }, ["◂", "Wheel", "chat", "finish"])
+        XCTAssertEqual(keys.map { KeyFace($0, in: c).spoken }, ["Back", "Match head", "Open the chat", "Finish the review"])
+
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "review.back") ?? []), .back)
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "review.chat") ?? []), .chat)
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "review.finish") ?? []), .finish)
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "⏎") ?? []), .comment, "a press of the head comments")
+        XCTAssertNil(ReviewBelt.key(KeyBar.bytes(for: "Esc") ?? []))
+        XCTAssertEqual(PaneKey(KeyBar.bytes(for: "review.chat") ?? []), .drop, "a review key never reaches a pane")
+    }
+
+    func testAStoredReviewOpensAsSteer() {
+        let d = defaults()
+        BeltLayout.review.save(to: d)
+        XCTAssertEqual(BeltLayout.load(from: d), .steer)
+    }
+
     func testWheelSendsNothingAndSaysWhatItIs() throws {
         XCTAssertEqual(KeyBar.bytes(for: KeyBar.wheel), [], "the head sends nothing itself, as Ctrl")
         XCTAssertEqual(KeyFace(BeltKey(id: "Wheel", cells: 1), in: try catalog()).spoken, "Match head")

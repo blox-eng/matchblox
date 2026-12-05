@@ -1,0 +1,231 @@
+[
+  {
+    "kind": "snapshot",
+    "json": {
+      "host": "build-box",
+      "at": "2026-12-01T09:41:00Z",
+      "sessions": [],
+      "reviews": [
+        {
+          "id": "a1b2c3d4e5f6",
+          "number": 3,
+          "pane": "%3",
+          "name": "api-fix",
+          "branch": "api-fix",
+          "head": "3f9a2c1d",
+          "state": "waits",
+          "commits": 3,
+          "files": 4,
+          "added": 212,
+          "removed": 38,
+          "why": [
+            "ci",
+            "secrets"
+          ]
+        }
+      ],
+      "proposals": [
+        {
+          "id": "p1",
+          "rule": "Name the file and the reason when a file is skipped.",
+          "slug": "name-skipped-files",
+          "comments": [
+            "Skipped with no word.",
+            "Say which file and why.",
+            "Name the file and the reason."
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "kind": "review",
+    "json": {
+      "dir": "t:9f8e7d6c5b4a39281706f5e4",
+      "against": "main",
+      "review": {
+        "session": "api-fix",
+        "repo": "acme/api",
+        "branch": "api-fix",
+        "base": "1a2b3c4d",
+        "head": "3f9a2c1d",
+        "upstream": "origin/api-fix",
+        "note": "",
+        "commits": [
+          {
+            "hash": "3f9a2c1d",
+            "subject": "limits: say which file failed"
+          }
+        ],
+        "files": [
+          {
+            "old": "api/limits.go",
+            "new": "api/limits.go",
+            "status": "modified",
+            "binary": false,
+            "tooLarge": false,
+            "oldMode": 33188,
+            "newMode": 33188,
+            "added": 2,
+            "removed": 1,
+            "hunks": [
+              {
+                "oldStart": 40,
+                "newStart": 40,
+                "func": "func check(path string) error {",
+                "lines": [
+                  {
+                    "kind": "ctx",
+                    "old": 40,
+                    "new": 40,
+                    "text": "\tif err != nil {",
+                    "noEOL": false,
+                    "marks": []
+                  },
+                  {
+                    "kind": "del",
+                    "old": 41,
+                    "new": 0,
+                    "text": "\t\treturn err",
+                    "noEOL": false,
+                    "marks": [
+                      {
+                        "from": 8,
+                        "to": 11
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "add",
+                    "old": 0,
+                    "new": 41,
+                    "text": "\t\treturn fmt.Errorf(\"%s: %w\", path, err)",
+                    "noEOL": false,
+                    "marks": [
+                      {
+                        "from": 8,
+                        "to": 39
+                      }
+                    ]
+                  },
+                  {
+                    "kind": "add",
+                    "old": 0,
+                    "new": 42,
+                    "text": "\treturn nil",
+                    "noEOL": true,
+                    "marks": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "old": "assets/logo.png",
+            "new": "assets/logo.png",
+            "status": "modified",
+            "binary": true,
+            "tooLarge": false,
+            "oldMode": 0,
+            "newMode": 0,
+            "added": 0,
+            "removed": 0,
+            "hunks": []
+          },
+          {
+            "old": "",
+            "new": "limits/big.json",
+            "status": "added",
+            "binary": false,
+            "tooLarge": true,
+            "oldMode": 0,
+            "newMode": 0,
+            "added": 48210,
+            "removed": 0,
+            "hunks": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "kind": "comments",
+    "json": {
+      "unsent": [
+        {
+          "file": "api/limits.go",
+          "line": 42,
+          "side": "new",
+          "code": "\treturn nil",
+          "text": "Say which file failed.",
+          "head": "3f9a2c1d",
+          "at": "2026-12-01T09:41:00Z"
+        }
+      ],
+      "sent": [
+        {
+          "repo": "acme/api",
+          "branch": "api-fix",
+          "head": "2e1d0c9b",
+          "files": [
+            "api/limits.go"
+          ],
+          "comments": [
+            {
+              "file": "api/limits.go",
+              "line": 42,
+              "side": "new",
+              "code": "\treturn nil",
+              "text": "Say which file failed.",
+              "head": "3f9a2c1d",
+              "at": "2026-12-01T09:41:00Z"
+            }
+          ],
+          "kind": "send",
+          "at": "2026-12-01T09:41:00Z"
+        }
+      ],
+      "for": {
+        "branch": "api-fix",
+        "remote": "origin",
+        "url": "t:0a1b2c3d4e5f60718293a4b5",
+        "over": "9e8d7c6b"
+      }
+    }
+  },
+  {
+    "kind": "act-comment",
+    "json": {
+      "head": "3f9a2c1d",
+      "dir": "t:9f8e7d6c5b4a39281706f5e4",
+      "comment": {
+        "file": "api/limits.go",
+        "line": 42,
+        "side": "new",
+        "code": "\treturn nil",
+        "text": "Say which file failed.",
+        "head": "",
+        "at": "0001-01-01T00:00:00Z"
+      }
+    }
+  },
+  {
+    "kind": "act-discard",
+    "json": {
+      "head": "3f9a2c1d",
+      "dir": "t:9f8e7d6c5b4a39281706f5e4",
+      "typed": "yes"
+    }
+  },
+  {
+    "kind": "act-ok",
+    "json": {
+      "head": "3f9a2c1d",
+      "dir": "t:9f8e7d6c5b4a39281706f5e4",
+      "branch": "api-fix",
+      "remote": "origin",
+      "url": "t:0a1b2c3d4e5f60718293a4b5",
+      "over": "9e8d7c6b"
+    }
+  }
+]

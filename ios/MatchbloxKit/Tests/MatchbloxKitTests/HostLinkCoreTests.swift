@@ -122,6 +122,28 @@ final class HostLinkCoreTests: XCTestCase {
         await link.say(try envelope("opened", id: request, PaneOpened(stream: stream, snapshot: snapshot(seq: seq))))
     }
 
+    func testTheReviewFeedHasTheCardsOfEachSnapshot() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "build-box")
+        var feed = core.feed().makeAsyncIterator()
+        let seen = Seen()
+        let reading = Task {
+            for await cards in core.reviewFeed() {
+                seen.add(cards.reviews.map(\.name).joined(separator: ","))
+            }
+        }
+        defer { reading.cancel() }
+
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        let body = try XCTUnwrap(String(data: ReviewWireTests.vector()["snapshot"] ?? Data(), encoding: .utf8))
+        await link.say(#"{"kind":"snapshot","body":\#(body)}"#)
+        _ = await feed.next()
+
+        await until("the card") { seen.all.last == "api-fix" }
+    }
+
     func testAChangedHostKeyNeverRedials() async throws {
         let link = FakeLink(failures: [.hostKeyChanged, .hostKeyChanged])
         let core = HostLinkCore(transport: link, label: "desk")

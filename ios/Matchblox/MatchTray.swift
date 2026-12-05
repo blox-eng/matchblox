@@ -10,8 +10,8 @@ final class TrayModel {
     private(set) var flaring: BeltLayout?
     var agent: String?
     var mineEditable = true
-    /// The layouts the tray holds: all five, or a session's three.
-    var offered = BeltLayout.allCases
+    /// The layouts the tray holds: all five, a session's three, or the six of a review.
+    var offered = BeltLayout.picked
     @ObservationIgnored var onPick: (BeltLayout) -> Void = { _ in }
     @ObservationIgnored var onEdit: () -> Void = {}
     @ObservationIgnored var onBox: () -> Void = {}
