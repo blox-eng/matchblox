@@ -198,8 +198,10 @@ final class NeedsYouModel {
     /// link shows, and each session once (`OneRow`).
     private var lists: [(link: Link, list: DeskList)] { worked().lists }
 
+    /// Only the links the chip shows take part: another link's copy of a session must not
+    /// win the row and leave the picked machine's chip without it.
     private func buildLists() -> [(link: Link, list: DeskList)] {
-        let once = OneRow.once(links.compactMap { link in
+        let once = OneRow.once(links.filter { deskChip(on: $0) != nil }.compactMap { link in
             link.state.map { state in
                 OneRow.List(link: link.id, live: link.phase == .live,
                             sessions: state.sessions.filter { !pairing.hidden.contains(OnePairing.Source.of($0, link: link.id)) })
