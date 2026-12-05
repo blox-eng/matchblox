@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bluekeyes/go-gitdiff/gitdiff"
 
@@ -461,5 +462,49 @@ func TestWritesNothing(t *testing.T) {
 		if _, ok := after[p]; !ok {
 			t.Errorf("%s is gone", p)
 		}
+	}
+}
+
+// 80 files of about 87 KB, each moved and edited in the working tree: a
+// rename search compares every pair, and reads each blob once, so the
+// diff stays under the read cap and answers in time, finding git's
+// renames.
+func TestManyRenamesReadEachBlobOnce(t *testing.T) {
+	f := newFixture(t)
+	files := map[string]string{}
+	body := func(i int) string {
+		var b strings.Builder
+		for l := range 2000 {
+			b.WriteString("file " + strconv.Itoa(i) + " line " + strconv.Itoa(l) + " of some text to fill it out\n")
+		}
+		return b.String()
+	}
+	for i := range 80 {
+		files["old/f"+strconv.Itoa(i)+".txt"] = body(i)
+	}
+	dir := f.repo(files)
+	base := strings.TrimSpace(f.git(dir, "rev-parse", "HEAD"))
+	for i := range 80 {
+		name := "f" + strconv.Itoa(i) + ".txt"
+		if err := os.Remove(filepath.Join(dir, "old", name)); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, "new", name), body(i)+"one more line\n")
+	}
+	f.git(dir, "add", "-A")
+	args := []string{"diff", "--numstat", "-z", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--end-of-options", base}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	start := time.Now()
+	got, err := gitread.Run(ctx, dir, args...)
+	took := time.Since(start)
+	if err != nil {
+		t.Fatalf("diff: %v", err)
+	}
+	if took > 10*time.Second {
+		t.Errorf("diff took %v", took)
+	}
+	if want := f.git(dir, args...); string(got) != want {
+		t.Errorf("numstat differs from git's:\n%q\nwant\n%q", got[:min(len(got), 300)], want[:min(len(want), 300)])
 	}
 }

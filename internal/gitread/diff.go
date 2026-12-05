@@ -283,7 +283,8 @@ func (r *repo) findRenames(pairs []pair) ([]pair, error) {
 }
 
 // content is f's bytes: a submodule's is the line git shows for it. A
-// blob or file past maxBlob is errUnread, never read.
+// blob or file past maxBlob is errUnread, never read. A blob is read and
+// counted once per command, however many renames compare it.
 func (r *repo) content(f *file) ([]byte, error) {
 	switch {
 	case f == nil:
@@ -296,6 +297,9 @@ func (r *repo) content(f *file) ([]byte, error) {
 		return []byte("Subproject commit " + f.hash.String() + "\n"), nil
 	case f.hash == emptyBlob:
 		return nil, nil
+	}
+	if b, ok := r.blobs[f.hash]; ok {
+		return b, nil
 	}
 	size, err := r.st.EncodedObjectSize(f.hash)
 	if err != nil {
@@ -317,7 +321,11 @@ func (r *repo) content(f *file) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = rd.Close() }()
-	return io.ReadAll(rd)
+	b, err := io.ReadAll(rd)
+	if err == nil {
+		r.blobs[f.hash] = b
+	}
+	return b, err
 }
 
 var emptyBlob = plumbing.ComputeHash(plumbing.BlobObject, nil)
@@ -387,32 +395,69 @@ func (r *repo) count(p pair) (counted, error) {
 }
 
 // similarity is the share of the larger side of a rename that both sides
-// keep, by lines: near git's score, which counts chunks.
+// keep, counted as git counts it: each side cut in chunks at a line's end
+// or every 64 bytes, a CR before LF left out, and the bytes of the chunks
+// both have. It takes time in proportion to the files, not their product.
 func (r *repo) similarity(p pair) (int, error) {
 	if p.from.hash == p.to.hash && !p.from.unread && !p.to.unread {
 		return 100, nil
 	}
-	old, err := r.content(p.from)
+	old, err := r.chunks(p.from)
 	if errors.Is(err, errUnread) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	new, err := r.content(p.to)
+	new, err := r.chunks(p.to)
 	if errors.Is(err, errUnread) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
+	}
+	if len(new.count) < len(old.count) {
+		old, new = new, old
 	}
 	kept := 0
-	for _, l := range lineDiff(old, new, r.budget()) {
-		if l.op == ' ' {
-			kept += len(l.text)
-		}
+	for c, n := range old.count {
+		kept += min(n, new.count[c])
 	}
-	return kept * 100 / max(len(old), len(new), 1), nil
+	return kept * 100 / max(old.size, new.size, 1), nil
+}
+
+// chunked is a file cut as similarity cuts it: the bytes of each chunk,
+// and the file's size.
+type chunked struct {
+	count map[string]int
+	size  int
+}
+
+// chunks is f cut for similarity, once per command.
+func (r *repo) chunks(f *file) (chunked, error) {
+	if c, ok := r.chunked[f]; ok {
+		return c, nil
+	}
+	b, err := r.content(f)
+	if err != nil {
+		return chunked{}, err
+	}
+	c := chunked{count: map[string]int{}, size: len(b)}
+	text := !isBinary(b)
+	for len(b) > 0 {
+		n := min(len(b), 64)
+		if i := bytes.IndexByte(b[:n], '\n'); i >= 0 {
+			n = i + 1
+		}
+		chunk := b[:n]
+		if text && n >= 2 && chunk[n-1] == '\n' && chunk[n-2] == '\r' {
+			chunk = append(chunk[:n-2:n-2], '\n')
+		}
+		c.count[string(chunk)] += len(chunk)
+		b = b[n:]
+	}
+	r.chunked[f] = c
+	return c, nil
 }
 
 // size is f's size in bytes, data what was read of it.

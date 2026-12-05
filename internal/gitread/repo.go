@@ -32,7 +32,9 @@ type repo struct {
 	all     config // the user's, then the repository's
 	shallow map[plumbing.Hash]bool
 	commits map[plumbing.Hash]*object.Commit
-	read    int64 // bytes of blobs and files read so far
+	blobs   map[plumbing.Hash][]byte // blobs read, kept for the command
+	chunked map[*file]chunked        // files cut for similarity
+	read    int64                    // bytes of blobs and files read so far
 }
 
 // take counts n more bytes read, past maxRead an error, and is the
@@ -59,7 +61,7 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
-	r := &repo{ctx: ctx, cwd: cwd, commits: map[plumbing.Hash]*object.Commit{}}
+	r := &repo{ctx: ctx, cwd: cwd, commits: map[plumbing.Hash]*object.Commit{}, blobs: map[plumbing.Hash][]byte{}, chunked: map[*file]chunked{}}
 	if r.top, r.gitDir, err = discover(cwd); err != nil {
 		return nil, err
 	}
