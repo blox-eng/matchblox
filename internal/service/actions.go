@@ -828,11 +828,18 @@ func (s *Service) names() proto.Result {
 		chs = s.cur.Chains.Chains
 	}
 	s.mu.Unlock()
-	// The island may lead with a session of another machine.
+	// The island may lead with a session of another machine, which it
+	// names by the machine's tag.
+	n := &proto.Names{Sessions: map[int]string{}, Accounts: map[int]string{}, Chains: map[int]string{}}
 	for _, m := range s.IslandMachines() {
 		sessions = append(slices.Clip(sessions), m.State.Sessions...)
+		if s.Push != nil {
+			if n.Machines == nil {
+				n.Machines = map[string]string{}
+			}
+			n.Machines[s.Push.Tag(m.Name)] = m.Name
+		}
 	}
-	n := &proto.Names{Sessions: map[int]string{}, Accounts: map[int]string{}, Chains: map[int]string{}}
 	if s.PushNumbers != nil {
 		n.Sessions, n.Accounts, n.Chains = s.PushNumbers.Names(sessions, accounts, chs)
 	}

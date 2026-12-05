@@ -15,7 +15,7 @@ import (
 const boxFP = "SHA256:Zb3PqQx8kq0y3yT0n5v2y1VbZ3lK0c9pZb7G1h2J3k4"
 
 // TestRelayedWaitBuzzesWithTheHostsCollapseID: the desk buzzes a new wait
-// on build-box, named build-box, with build-box's Host8 and pane as the
+// on build-box, named build-box inside the seal, with build-box's Host8 and pane as the
 // collapse id, and the ticket the desk minted. build-box's own buzz of the
 // same wait, to a phone paired with it, collapses into it.
 func TestRelayedWaitBuzzesWithTheHostsCollapseID(t *testing.T) {
@@ -49,11 +49,11 @@ func TestRelayedWaitBuzzesWithTheHostsCollapseID(t *testing.T) {
 	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Buzz.Host != box8 || body.Buzz.Name != "build-box" || body.Buzz.Via != Host8(fp) || body.Buzz.ID != idOf("x") {
+	if body.Buzz.Host != box8 || body.Buzz.Via != Host8(fp) || body.Buzz.ID != idOf("x") {
 		t.Fatalf("buzz %+v", body.Buzz)
 	}
 	plain := sealedOf(t, ev, key)
-	if !strings.HasPrefix(string(plain), `{"line":"build-box · api-x asks`) || !strings.Contains(string(plain), `"ticket":"desk-ticket"`) {
+	if !strings.HasPrefix(string(plain), `{"line":"build-box · api-x asks`) || !strings.Contains(string(plain), `"machine":"build-box"`) || !strings.Contains(string(plain), `"ticket":"desk-ticket"`) {
 		t.Fatalf("sealed %s", plain)
 	}
 	if len(minted) != 1 || minted[0] != "build-box|x|a" {

@@ -84,6 +84,7 @@ type Sender struct {
 	// for them.
 	hostMu   sync.Mutex
 	hostIn   map[string]hostDoc
+	host8s   map[string]string // each host's trusted Host8 by name, as OnHost last had it
 	hostKick chan struct{}
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -117,7 +118,7 @@ func NewSender(r Relay, p Phones, n *Numbers, dir, hostFP string, now func() tim
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // Close calls cancel
 	started, err := loadStarts(dir)
 	s := &Sender{relay: r, phones: p, n: n, dir: dir, hostFP: hostFP, now: now,
-		in: make(chan state.Doc, 1), hostIn: map[string]hostDoc{}, hostKick: make(chan struct{}, 1), hostPace: map[string]*buzzPace{}, ctx: ctx, cancel: cancel, done: make(chan struct{}),
+		in: make(chan state.Doc, 1), hostIn: map[string]hostDoc{}, host8s: map[string]string{}, hostKick: make(chan struct{}, 1), hostPace: map[string]*buzzPace{}, ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		started: started, starts: err, tried: map[string]time.Time{}, dead: map[string]bool{}, follows: map[string]string{}}
 	go s.run()
 	return s
@@ -258,11 +259,21 @@ type hostDoc struct {
 func (s *Sender) OnHost(name, host8 string, st proto.State) {
 	s.hostMu.Lock()
 	s.hostIn[name] = hostDoc{host8: host8, doc: st.Doc}
+	s.host8s[name] = host8
 	s.hostMu.Unlock()
 	select {
 	case s.hostKick <- struct{}{}:
 	default:
 	}
+}
+
+// Tag is the tag the island and a buzz name host name by (MachineTag):
+// its trusted Host8 as OnHost last had it, else its keyed hash.
+func (s *Sender) Tag(name string) string {
+	s.hostMu.Lock()
+	host8 := s.host8s[name]
+	s.hostMu.Unlock()
+	return MachineTag(name, host8, s.hostFP)
 }
 
 // handleHost buzzes the new waits of host name's doc; the worker calls it.
@@ -358,7 +369,8 @@ type buzzPace struct {
 }
 
 // origin is the machine a buzz is about: this one, or a host the desk
-// links, with name its name and via this machine's Host8.
+// links, with name its name, which goes only sealed, and via this
+// machine's Host8.
 type origin struct {
 	label, host8, name, via string
 	pace                    *buzzPace
@@ -408,7 +420,7 @@ func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time
 	line := BuzzLine(o.label, *fresh, doc.Chains)
 	answerable := o.answer != nil && waits(*fresh) && !x.MenuUnread &&
 		(x.Wait == said.Approval.String() || x.Wait == said.Plan.String())
-	b := Buzz{Host: o.host8, N: num, ID: sample.PhoneID(x), Name: o.name, Via: o.via}
+	b := Buzz{Host: o.host8, N: num, ID: sample.PhoneID(x), Via: o.via}
 	for _, r := range regs {
 		if !r.Buzz || r.DeviceToken == "" {
 			continue
@@ -419,7 +431,7 @@ func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time
 				answer = &a
 			}
 		}
-		s.sendBuzz(r, b, collapseID(o.host8, x.Pane), sealedLine(line, answer))
+		s.sendBuzz(r, b, collapseID(o.host8, x.Pane), sealedLine(line, o.name, answer))
 	}
 }
 
@@ -641,10 +653,10 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 	if s.Machines != nil {
 		machines = s.Machines()
 	}
-	cs := Island(doc, machines, s.hostFP, s.n, now)
+	cs := Island(doc, machines, s.Tag, s.hostFP, s.n, now)
 	noReviews := doc
 	noReviews.Reviews = nil
-	older := Island(noReviews, machines, s.hostFP, s.n, now) // for an app that reads no reviews
+	older := Island(noReviews, machines, s.Tag, s.hostFP, s.n, now) // for an app that reads no reviews
 	if !numbered(cs) || !numbered(older) {
 		return // a number that could not be written down: Status says so
 	}

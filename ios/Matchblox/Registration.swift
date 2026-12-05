@@ -147,7 +147,7 @@ enum Registration {
             island: want.island
         )
         let reply = try await exchange(request, host: host, key: key)
-        IslandSettings.saveNames(IslandNames(sessions: reply.sessions, accounts: reply.accounts), host: host)
+        IslandSettings.saveNames(IslandNames(sessions: reply.sessions, accounts: reply.accounts, machines: reply.machines), host: host)
         var kept = want
         kept.island?.ended = false  // a word of this open: the next comparison never counts it
         IslandSettings.setRecord(kept, host: host)

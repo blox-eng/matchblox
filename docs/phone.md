@@ -535,17 +535,24 @@ Activity cannot be encrypted, so it holds only:
 - whether the stoker runs;
 - window short names: `5h`, `wk`, `mo`;
 - `host`: 8 characters of the fingerprint of the host key;
+- a machine's tag, on a row of another machine the desk lists: that
+  machine's own 8 characters, or, from an older matchblox, 8 hex characters
+  of a hash of its name keyed by the desk's host key;
 - phone ids: for each session, 12 hex characters of a hash of its pane,
   process and start time.
 
-No session name, account name, provider, path or text is in an update.
+No session name, machine name, account name, provider, path or text is in
+an update. The phone maps each tag back to its machine from the names the
+desk sends it when it registers.
 
 **The buzz has one sealed blob.** It is a line of the host's label, the
 session's name and a state word, with the last line of what the agent said,
 cut to 120 characters. The host seals it to the notification key of that
 phone (HPKE), and only the app's Notification Service Extension can open it.
 The relay and Apple see only ciphertext, the session number, its phone id
-and `host`. The
+and `host`; on a wait the desk relays from another machine, `host` is that
+machine's and `via` the desk's, and the machine's name is in the sealed
+blob. The
 alert that Apple shows before the extension runs says only `matchblox`, with
 a sound; the start of an island has the title and the body `matchblox`.
 

@@ -2,6 +2,7 @@ package service
 
 import (
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
@@ -41,5 +42,23 @@ func TestNamesNameTheSessionsOfEveryLiveMachine(t *testing.T) {
 	got := s.names().Names.Sessions
 	if got[n.Session("sid-question")] != "question" || got[n.Session("sid-api-fix")] != "api-fix" {
 		t.Fatalf("names %v, want build-box's question and desk's api-fix", got)
+	}
+}
+
+// TestNamesMapEachMachineTagToItsName: the island and a buzz name
+// build-box by its tag; the names a phone gets when it registers map the
+// tag back, so the lock screen can say build-box.
+func TestNamesMapEachMachineTagToItsName(t *testing.T) {
+	s := deskOfTwoHosts(t, liveBuildBox(t))
+	n, err := push.OpenNumbers(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.PushNumbers = n
+	s.Push = push.NewSender(&pushRelay{}, pushPhones{}, n, t.TempDir(), pushFP, time.Now)
+	t.Cleanup(s.Push.Close)
+	got := s.names().Names.Machines
+	if tag := s.Push.Tag("build-box"); len(got) != 1 || got[tag] != "build-box" {
+		t.Fatalf("machines %v, want build-box by its tag %q", got, tag)
 	}
 }

@@ -5,7 +5,7 @@ import struct MatchbloxKit.Host
 
 final class IslandLookTests: XCTestCase {
     let utc = TimeZone(identifier: "UTC")!
-    let names = IslandNames(sessions: [3: "api"], accounts: [1: "Max"])
+    let names = IslandNames(sessions: [3: "api"], accounts: [1: "Max"], machines: ["0badc0de": "build-box"])
 
     func fixture() throws -> IslandState { try PushFixture.load("content-state") }
 
@@ -174,10 +174,10 @@ final class IslandLookTests: XCTestCase {
     /// not the desk's own, what it asks and `Answer`; a finished turn opens.
     func testTheExpandedIslandNamesTheNextSessionAndItsMachine() {
         var t = top("waits")
-        t.host = "build-box"
+        t.host = "0badc0de"
         t.asks = true
         var s = state("wb", wait: 1, burn: 1, top: t)
-        s.needs = [.init(n: 3, kind: "question", host: "build-box")]
+        s.needs = [.init(n: 3, kind: "question", host: "0badc0de")]
         XCTAssertEqual(IslandLook.next(s, names: names), .init(name: "api", machine: "build-box", detail: "asks you a question", button: "Answer"))
         s.top = top("done")
         s.needs = [.init(n: 3, kind: "done")]
@@ -198,7 +198,7 @@ final class IslandLookTests: XCTestCase {
     func testTheLockScreenListsThreeThatNeedYouElseOneLine() {
         var s = state("wwwwb", wait: 4, burn: 1, top: top("waits"))
         s.need = 4
-        s.needs = [.init(n: 3, kind: "question"), .init(n: 4, kind: "command", host: "build-box"), .init(n: 5, kind: "done")]
+        s.needs = [.init(n: 3, kind: "question"), .init(n: 4, kind: "command", host: "0badc0de"), .init(n: 5, kind: "done")]
         XCTAssertEqual(IslandLook.lockLines(s, names: names), [
             .init(name: "api", detail: "asks you a question"),
             .init(name: "session 4", machine: "build-box", detail: "asks to run a command"),
@@ -208,6 +208,35 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(IslandLook.lockLines(state("b", burn: 1, top: top("burns")), names: names), [.init(name: "api works")])
         XCTAssertEqual(IslandLook.lockLines(state("i"), names: names), [.init(name: "All quiet")])
         XCTAssertEqual(IslandLook.smallLine(s, names: names), .init(name: "api", detail: "asks you a question"))
+    }
+
+    /// The desk names another machine by its tag, never by name: the phone maps the tag back
+    /// from the names the desk sent. A tag it does not know shows no machine, never the tag.
+    func testAMachineTagShowsItsNameAndAnUnknownOneShowsNothing() {
+        XCTAssertEqual(names.machine("0badc0de"), "build-box")
+        XCTAssertNil(names.machine("12345678"))
+        XCTAssertNil(names.machine(""))
+        var s = state("w", wait: 1, top: top("waits"))
+        s.top?.host = "12345678"
+        s.top?.id = "11a43da8125d"
+        s.needs = [.init(n: 3, kind: "question", host: "12345678")]
+        XCTAssertEqual(IslandLook.next(s, names: names), .init(name: "api", detail: "asks you a question", button: "Open"))
+        XCTAssertEqual(IslandLook.lockLines(s, names: names), [.init(name: "api", detail: "asks you a question")])
+        let url = IslandLook.link(s, names: names)?.absoluteString ?? ""
+        XCTAssertEqual(url, "matchblox://open?host=f10f7812", "an unknown machine opens Needs you, not a session on the desk")
+        XCTAssertFalse(url.contains("12345678"))
+    }
+
+    /// The names the desk sends on registering carry the machines by tag; an older desk sends none.
+    func testTheRegisterReplyCarriesTheMachines() throws {
+        let reply = try JSONDecoder().decode(RegisterReply.self, from: Data(#"{"ok":true,"sessions":{},"accounts":{},"machines":{"0badc0de":"build-box"}}"#.utf8))
+        XCTAssertEqual(reply.machines, ["0badc0de": "build-box"])
+        let old = try JSONDecoder().decode(RegisterReply.self, from: Data(#"{"ok":true,"sessions":{},"accounts":{}}"#.utf8))
+        XCTAssertEqual(old.machines, [:])
+        let kept = try JSONDecoder().decode(IslandNames.self, from: JSONEncoder().encode(names))
+        XCTAssertEqual(kept, names)
+        let older = try JSONDecoder().decode(IslandNames.self, from: Data(#"{"sessions":{},"accounts":{}}"#.utf8))
+        XCTAssertEqual(older.machines, [:])
     }
 
     func testAnOldStateHasNoNeeds() throws {
@@ -245,9 +274,9 @@ final class IslandLookTests: XCTestCase {
     /// opens its answer sheet; one that asks nothing opens the session.
     func testIslandLinkOpensTheTopRowOnItsMachine() throws {
         var s = try fixture()
-        s.top?.host = "build-box"
+        s.top?.host = "0badc0de"
         s.top?.asks = true
-        let url = try XCTUnwrap(IslandLook.link(s))
+        let url = try XCTUnwrap(IslandLook.link(s, names: names))
         XCTAssertEqual(url.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d&machine=build-box&ask=1")
         let link = try XCTUnwrap(OpenLink(url: url))
         XCTAssertEqual(link.machine, "build-box")
@@ -262,9 +291,9 @@ final class IslandLookTests: XCTestCase {
         XCTAssertFalse(link.names(onBox), "the same id on another machine is another session")
 
         s.top?.asks = false
-        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d&machine=build-box")
+        XCTAssertEqual(IslandLook.link(s, names: names)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d&machine=build-box")
         s.top?.host = ""
-        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
+        XCTAssertEqual(IslandLook.link(s, names: names)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
     }
 
     /// A face that shows nothing (a host not followed) opens nothing on a tap.

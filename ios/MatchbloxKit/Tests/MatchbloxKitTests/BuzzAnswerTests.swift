@@ -47,34 +47,41 @@ final class BuzzAnswerTests: XCTestCase {
         XCTAssertEqual(obj["sign"] as? String, "5f0c2d9a7e31b864")
     }
 
-    /// A buzz desk relays from build-box: the answer goes to desk, the paired computer, and
-    /// names build-box, so desk sends it on there and never types into its own %3.
+    /// A buzz desk relays from build-box: the plain part names no machine, only `via`; the
+    /// seal names build-box. The tap and the answer go to desk, the paired computer, naming
+    /// build-box, so desk sends it on there and never types into its own %3.
     func testAnswerForARelayedRowGoesToTheDesk() throws {
         let relayed: [AnyHashable: Any] = ["buzz": [
-            "host": "b0c1d2e3", "n": 3, "id": "a3c65041dd67", "sealed": "AAAA", "name": "build-box", "via": "d0e1f2a3",
+            "host": "b0c1d2e3", "n": 3, "id": "a3c65041dd67", "sealed": "AAAA", "via": "d0e1f2a3",
         ] as [String: Any]]
         let event = try XCTUnwrap(BuzzPayload.event(relayed))
         XCTAssertEqual(event.target, "d0e1f2a3")
-        XCTAssertEqual(event.machine, "build-box")
-        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: answer.requestLine(pick: .approve, host: event.machine)) as? [String: Any])
-        XCTAssertEqual(obj["host"] as? String, "build-box")
-        XCTAssertEqual(BuzzPayload.link(relayed)?.absoluteString, "matchblox://open?host=d0e1f2a3&id=a3c65041dd67&machine=build-box",
+        let sealed = #"{"line":"build-box · api asks","machine":"build-box"}"#
+        let opened = try XCTUnwrap(BuzzPayload.open(relayed, open: { _ in sealed }))
+        XCTAssertEqual(opened.link.absoluteString, "matchblox://open?host=d0e1f2a3&id=a3c65041dd67&machine=build-box",
                        "a tap opens it on build-box through desk")
+        var shown = relayed
+        shown["open"] = opened.link.absoluteString  // as the extension keeps it
+        XCTAssertEqual(BuzzPayload.answerMachine(shown), "build-box")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: answer.requestLine(pick: .approve, host: "build-box")) as? [String: Any])
+        XCTAssertEqual(obj["host"] as? String, "build-box")
+        XCTAssertEqual(BuzzPayload.link(relayed)?.absoluteString, "matchblox://open?host=d0e1f2a3",
+                       "unopened, the buzz knows no machine: it opens Needs you on desk")
 
         // The machine's own buzz goes to the machine and names none.
         let own: [AnyHashable: Any] = ["buzz": ["host": "d0e1f2a3", "n": 3, "sealed": "AAAA"] as [String: Any]]
         let mine = try XCTUnwrap(BuzzPayload.event(own))
         XCTAssertEqual(mine.target, "d0e1f2a3")
-        XCTAssertEqual(mine.machine, "")
-        let line = try XCTUnwrap(JSONSerialization.jsonObject(with: answer.requestLine(pick: .approve, host: mine.machine)) as? [String: Any])
-        XCTAssertNil(line["host"])
+        XCTAssertEqual(BuzzPayload.answerMachine(own), "")
 
-        // Hostile: a via with no machine is not a relay: the answer goes to the buzz's own host,
-        // never to desk with no machine named, which would type into desk's own pane.
-        let half: [AnyHashable: Any] = ["buzz": ["host": "b0c1d2e3", "n": 3, "sealed": "AAAA", "via": "d0e1f2a3"] as [String: Any]]
-        let odd = try XCTUnwrap(BuzzPayload.event(half))
-        XCTAssertEqual(odd.target, "b0c1d2e3")
-        XCTAssertEqual(odd.machine, "")
+        // Hostile: a relayed buzz whose seal names no machine opens Needs you, and never answers
+        // desk with no machine named, which would type into desk's own pane.
+        let bare = try XCTUnwrap(BuzzPayload.open(relayed, open: { _ in "build-box · api asks" }))
+        XCTAssertEqual(bare.link.absoluteString, "matchblox://open?host=d0e1f2a3")
+        var unnamed = relayed
+        unnamed["open"] = bare.link.absoluteString
+        XCTAssertNil(BuzzPayload.answerMachine(unnamed))
+        XCTAssertNil(BuzzPayload.answerMachine(relayed))
     }
 
     func testADeclineThatIsEscSendsDigitZeroAndNoText() throws {

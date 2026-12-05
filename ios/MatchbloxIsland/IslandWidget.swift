@@ -14,7 +14,7 @@ struct IslandModel {
     let now: Date
 
     /// Nil on the face `nothing`: the widget URL and the buttons open nothing there.
-    var link: URL? { IslandLook.link(state, face: face) }
+    var link: URL? { IslandLook.link(state, face: face, names: names) }
 }
 
 /// Reads the Island setting and the names from the App Group, where the app keeps them.

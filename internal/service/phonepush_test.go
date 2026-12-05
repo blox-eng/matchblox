@@ -78,7 +78,7 @@ func TestRelayedWaitPushesOnceWithCollapseID(t *testing.T) {
 	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.Buzz.Host != box8 || body.Buzz.Name != "build-box" || body.Buzz.ID != sample.PhoneID(x) {
+	if body.Buzz.Host != box8 || body.Buzz.Via == "" || body.Buzz.ID != sample.PhoneID(x) {
 		t.Fatalf("buzz %+v", body.Buzz)
 	}
 	time.Sleep(300 * time.Millisecond)

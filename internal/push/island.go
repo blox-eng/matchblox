@@ -27,7 +27,8 @@ import (
 //
 // Dots are every row's state in the list's order, one letter each, for the
 // island's dots; Back is when the first session a limit stopped comes back.
-func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numbers, now time.Time) ContentState {
+// A row of another machine names it by tag(name), never by name.
+func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) string, hostFP string, n *Numbers, now time.Time) ContentState {
 	cs := Build(doc, hostFP, n, now)
 	// The desk is named "": no machine it reaches is, so no name is shared.
 	in := desklist.Input{Hosts: append([]desklist.HostState{{State: proto.State{Doc: doc}}}, machines...)}
@@ -56,6 +57,12 @@ func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numb
 		cs.Top, cs.Chain = nil, nil
 	}
 	cs.Burn, cs.Wait, cs.WaitAt = 0, 0, time.Time{}
+	tagOf := func(host string) string {
+		if host == "" {
+			return ""
+		}
+		return tag(host)
+	}
 
 	var lead *desklist.Row
 	leadState, leadRank := "", len(desklist.GroupNames)
@@ -83,7 +90,7 @@ func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numb
 			}
 			cs.Need++
 			if s.SessionID != "" && len(cs.Needs) < MaxNeeds {
-				cs.Needs = append(cs.Needs, Need{N: n.Session(s.SessionID), Kind: kindOf(s, it, queued), ID: sample.PhoneID(s), Host: r.Host})
+				cs.Needs = append(cs.Needs, Need{N: n.Session(s.SessionID), Kind: kindOf(s, it, queued), ID: sample.PhoneID(s), Host: tagOf(r.Host)})
 			}
 		case desklist.Working:
 			st = "burns"
@@ -109,7 +116,7 @@ func Island(doc state.Doc, machines []desklist.HostState, hostFP string, n *Numb
 		return cs // a review leads, or no row can
 	}
 	s := lead.Session
-	top := &Top{N: n.Session(s.SessionID), State: leadState, Out: s.Out.UTC(), ID: sample.PhoneID(s), Host: lead.Host, Asks: lead.Asks}
+	top := &Top{N: n.Session(s.SessionID), State: leadState, Out: s.Out.UTC(), ID: sample.PhoneID(s), Host: tagOf(lead.Host), Asks: lead.Asks}
 	if top.State == "parked" {
 		top.State = "idle" // alive, and nothing for you to do
 	}

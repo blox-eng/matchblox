@@ -35,16 +35,19 @@ public enum IslandLook {
     }
 
     /// Where a tap and the button go: the top session by its id, on the machine the desk lists it
-    /// on, to its answer sheet when it asks; else (idle, quiet or no id) the host, which opens
-    /// Needs you.
-    public static func link(_ s: IslandState) -> URL? {
-        guard let top = s.top, state(top) != .idle else { return OpenLink.pushed(host: s.host, id: nil)?.url }
-        return OpenLink.pushed(host: s.host, id: top.id, machine: top.host, ask: top.asks)?.url
+    /// on, to its answer sheet when it asks; else (idle, quiet, no id, or a machine tag `names`
+    /// does not know) the host, which opens Needs you.
+    public static func link(_ s: IslandState, names: IslandNames = IslandNames()) -> URL? {
+        let home = OpenLink.pushed(host: s.host, id: nil)?.url
+        guard let top = s.top, state(top) != .idle else { return home }
+        if top.host.isEmpty { return OpenLink.pushed(host: s.host, id: top.id, ask: top.asks)?.url }
+        guard let machine = names.machine(top.host) else { return home }
+        return OpenLink.pushed(host: s.host, id: top.id, machine: machine, ask: top.asks)?.url
     }
 
     /// The link of one render: none for a face that shows nothing, so a tap there opens nothing.
-    public static func link(_ s: IslandState, face: Face) -> URL? {
-        face == .nothing ? nil : link(s)
+    public static func link(_ s: IslandState, face: Face, names: IslandNames = IslandNames()) -> URL? {
+        face == .nothing ? nil : link(s, names: names)
     }
 
     // MARK: the dots
@@ -230,7 +233,7 @@ public enum IslandLook {
         case .waits, .done:
             let need = s.needs.first { $0.n == top.n && $0.host == top.host }
             let detail = need.map { ask($0.kind) } ?? (state(top) == .done ? ask("done") : "waits for you")
-            return Line(name: names.session(top.n), machine: machine(top.host), detail: detail, button: top.asks ? "Answer" : "Open")
+            return Line(name: names.session(top.n), machine: names.machine(top.host), detail: detail, button: top.asks ? "Answer" : "Open")
         case .burns:
             let more = s.burn - 1
             return Line(name: more > 0 ? "\(names.session(top.n)) and \(more) more" : names.session(top.n), button: "Open")
@@ -243,7 +246,7 @@ public enum IslandLook {
     /// and what it asks; else `api and 2 more work`, `Back at 17:00` or `All quiet`.
     public static func lockLines(_ s: IslandState, names: IslandNames, zone: TimeZone = .current) -> [Line] {
         if !s.needs.isEmpty {
-            return s.needs.prefix(3).map { Line(name: names.session($0.n), machine: machine($0.host), detail: ask($0.kind)) }
+            return s.needs.prefix(3).map { Line(name: names.session($0.n), machine: names.machine($0.host), detail: ask($0.kind)) }
         }
         var line = next(s, names: names, zone: zone)
         line.button = nil
@@ -263,7 +266,6 @@ public enum IslandLook {
     }
 
     /// The machine tag: none for the desk's own.
-    private static func machine(_ host: String) -> String? { host.isEmpty ? nil : host }
 
     // MARK: usage
 
@@ -375,47 +377,64 @@ public enum BuzzPayload {
               let n = b["n"] as? Int,
               let s = b["sealed"] as? String, let sealed = Data(base64Encoded: s)
         else { return nil }
-        return BuzzEvent(host: host, n: n, id: b["id"] as? String, sealed: sealed, name: b["name"] as? String, via: b["via"] as? String)
+        return BuzzEvent(host: host, n: n, id: b["id"] as? String, sealed: sealed, via: b["via"] as? String)
     }
 
     /// The link a tap on the buzz opens, from its plain id: it needs no opened seal. A buzz
-    /// with no phone id gives the host's link, which opens Needs you. A relayed buzz opens
-    /// through its desk, on the machine it names.
+    /// with no phone id gives the host's link, which opens Needs you; so does a relayed buzz,
+    /// whose machine only the seal names.
     public static func link(_ userInfo: [AnyHashable: Any]) -> URL? {
-        event(userInfo).flatMap { OpenLink.pushed(host: $0.target, id: $0.id, machine: $0.machine) }?.url
+        event(userInfo).flatMap { OpenLink.pushed(host: $0.target, id: $0.relayed ? nil : $0.id) }?.url
     }
 
     /// The line to show, the link a tap opens and the answer, if the buzz carries one; nil when
-    /// anything fails, and the placeholder alert goes as it came (never the ciphertext).
+    /// anything fails, and the placeholder alert goes as it came (never the ciphertext). A relayed
+    /// buzz opens through its desk on the machine its seal names; one whose seal names none
+    /// opens Needs you and carries no answer, which would go to the desk's own pane.
     public static func open(
         _ userInfo: [AnyHashable: Any],
         open: (Data) throws -> String
     ) -> (body: String, link: URL, answer: BuzzAnswer?)? {
-        guard let e = event(userInfo), let link = OpenLink.pushed(host: e.target, id: e.id, machine: e.machine),
-              let text = try? open(e.sealed)
+        guard let e = event(userInfo), let text = try? open(e.sealed) else { return nil }
+        let s = sealed(text)
+        guard !s.line.isEmpty else { return nil }
+        let lost = e.relayed && s.machine.isEmpty
+        guard let link = OpenLink.pushed(host: e.target, id: lost ? nil : e.id, machine: e.relayed ? s.machine : "")
         else { return nil }
-        let (line, answer) = sealed(text)
-        guard !line.isEmpty else { return nil }
-        return (line, link.url, answer)
+        return (s.line, link.url, lost ? nil : s.answer)
+    }
+
+    /// The machine an answer names to the desk: "" for the paired computer's own wait, the
+    /// machine the opened seal named (kept in `userInfo["open"]`) for a relayed one, and nil
+    /// when a relayed buzz names none: no answer goes then.
+    public static func answerMachine(_ userInfo: [AnyHashable: Any]) -> String? {
+        guard let e = event(userInfo) else { return nil }
+        guard e.relayed else { return "" }
+        let link = (userInfo["open"] as? String).flatMap(URL.init(string:)).flatMap(OpenLink.init(url:))
+        guard let machine = link?.machine, !machine.isEmpty else { return nil }
+        return machine
     }
 
     /// The opened text of a buzz (internal/push/seal.go sealedLine): the line alone, or
-    /// `{"line":…,"answer":{…}}`. An answer that does not read leaves the line with no answer.
-    static func sealed(_ text: String) -> (line: String, answer: BuzzAnswer?) {
+    /// `{"line":…,"machine":…,"answer":{…}}`. An answer that does not read leaves the line with
+    /// no answer.
+    static func sealed(_ text: String) -> (line: String, machine: String, answer: BuzzAnswer?) {
         guard text.hasPrefix("{"), let s = try? JSONDecoder().decode(SealedBuzz.self, from: Data(text.utf8))
-        else { return (text, nil) }
-        return (s.line, s.answer)
+        else { return (text, "", nil) }
+        return (s.line, s.machine, s.answer)
     }
 
     private struct SealedBuzz: Decodable {
         let line: String
+        let machine: String
         let answer: BuzzAnswer?
 
-        enum CodingKeys: String, CodingKey { case line, answer }
+        enum CodingKeys: String, CodingKey { case line, machine, answer }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             line = try c.decode(String.self, forKey: .line)
+            machine = (try? c.decodeIfPresent(String.self, forKey: .machine)) ?? ""
             answer = try? c.decodeIfPresent(BuzzAnswer.self, forKey: .answer)
         }
     }

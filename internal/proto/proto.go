@@ -541,6 +541,8 @@ type Names struct {
 	Sessions map[int]string `json:"sessions"`
 	Accounts map[int]string `json:"accounts"`
 	Chains   map[int]string `json:"chains,omitempty"`
+	// Machines map the tag a push names each other machine by to its name.
+	Machines map[string]string `json:"machines,omitempty"`
 }
 
 // The notes of a start or a switch that ran: each is one skip of its

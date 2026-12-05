@@ -46,7 +46,7 @@ func TestIslandTopIsTheFirstWaitingRowOfEveryMachine(t *testing.T) {
 	desk, box := in.Hosts[0].State, in.Hosts[1]
 	n := openNumbers(t, t.TempDir())
 
-	got := Island(desk.Doc, []desklist.HostState{box}, fp, n, t0)
+	got := Island(desk.Doc, []desklist.HostState{box}, named, fp, n, t0)
 	if got.Top == nil || got.Top.Host != "" || !got.Top.Asks || got.Top.State != "waits" || got.Top.N != n.Session("sid-api-fix") {
 		t.Fatalf("top = %+v, want desk's api-fix, which asks", got.Top)
 	}
@@ -64,7 +64,7 @@ func TestIslandTopIsTheFirstWaitingRowOfEveryMachine(t *testing.T) {
 	}
 
 	// Desk's own waits answered: the next row that waits is build-box's.
-	got = Island(answered(desk).Doc, []desklist.HostState{box}, fp, n, t0)
+	got = Island(answered(desk).Doc, []desklist.HostState{box}, named, fp, n, t0)
 	if got.Top == nil || got.Top.Host != "build-box" || !got.Top.Asks || got.Top.State != "waits" ||
 		got.Top.N != n.Session("sid-question") || got.Top.ID != idOfRow(t, in, "build-box", "question") {
 		t.Fatalf("top = %+v, want build-box's question", got.Top)
@@ -93,7 +93,7 @@ func TestIslandQuietWithNothingWaiting(t *testing.T) {
 	desk, box := answered(in.Hosts[0].State), in.Hosts[1]
 	box.State = answered(box.State)
 	n := openNumbers(t, t.TempDir())
-	got := Island(desk.Doc, []desklist.HostState{box}, fp, n, t0)
+	got := Island(desk.Doc, []desklist.HostState{box}, named, fp, n, t0)
 	if got.Need != 0 || got.Wait != 0 || len(got.Needs) != 0 {
 		t.Fatalf("need %d wait %d needs %+v, want none", got.Need, got.Wait, got.Needs)
 	}
@@ -109,7 +109,7 @@ func TestIslandQuietWithNothingWaiting(t *testing.T) {
 func TestIslandLeavesAMachineItCannotReachOut(t *testing.T) {
 	in := twoHosts(t)
 	n := openNumbers(t, t.TempDir())
-	got := Island(answered(in.Hosts[0].State).Doc, nil, fp, n, t0)
+	got := Island(answered(in.Hosts[0].State).Doc, nil, named, fp, n, t0)
 	if got.Need != 0 || got.Top != nil && got.Top.Host != "" {
 		t.Fatalf("need %d top %+v: build-box was not handed in", got.Need, got.Top)
 	}
@@ -121,7 +121,7 @@ func TestIslandWaitIsAQueueWaitOrAnAsk(t *testing.T) {
 	n := openNumbers(t, t.TempDir())
 	d := doc([]sample.Session{sess("burn", true, t0), sess("wait", false, t0)},
 		[]queue.Item{{SessionID: "wait", Pane: "%wait", State: queue.StateQuestion, Since: t0}})
-	got := Island(d, nil, fp, n, t0.Add(time.Minute))
+	got := Island(d, nil, named, fp, n, t0.Add(time.Minute))
 	if got.Top == nil || got.Top.N != n.Session("wait") || got.Top.State != "waits" || got.Top.Asks ||
 		got.Wait != 1 || !got.WaitAt.Equal(t0) || got.Burn != 1 || got.Need != 1 {
 		t.Fatalf("got %+v top %+v", got, got.Top)
@@ -133,7 +133,7 @@ func TestIslandWaitIsAQueueWaitOrAnAsk(t *testing.T) {
 func TestIslandDotsFollowTheList(t *testing.T) {
 	in := twoHosts(t)
 	n := openNumbers(t, t.TempDir())
-	got := Island(in.Hosts[0].State.Doc, []desklist.HostState{in.Hosts[1]}, fp, n, t0)
+	got := Island(in.Hosts[0].State.Doc, []desklist.HostState{in.Hosts[1]}, named, fp, n, t0)
 	rows, _ := desklist.Build(desklist.Input{Hosts: []desklist.HostState{{State: in.Hosts[0].State}, in.Hosts[1]}})
 	if len(got.Dots) != len(rows) || got.More != 0 {
 		t.Fatalf("dots %q more %d, want one per row of the %d", got.Dots, got.More, len(rows))
@@ -147,7 +147,7 @@ func TestIslandDotsFollowTheList(t *testing.T) {
 	if !got.Back.IsZero() {
 		t.Fatalf("back = %v, want none: no limit stopped a session", got.Back)
 	}
-	got = Island(in.Hosts[0].State.Doc, nil, fp, n, t0)
+	got = Island(in.Hosts[0].State.Doc, nil, named, fp, n, t0)
 	if len(got.Dots) >= len(rows) {
 		t.Fatalf("dots %q: build-box was not handed in", got.Dots)
 	}
@@ -168,7 +168,7 @@ func TestIslandDotsKeepEveryWaitPastTheCap(t *testing.T) {
 	for i := range 30 {
 		ss = append(ss, sess(fmt.Sprintf("s%02d", i), true, t0.Add(time.Duration(i)*time.Minute)))
 	}
-	got := Island(doc(ss, nil), nil, fp, n, t0)
+	got := Island(doc(ss, nil), nil, named, fp, n, t0)
 	if got.Dots != strings.Repeat("b", MaxDots) || got.More != 6 || got.Burn != 30 {
 		t.Fatalf("dots %q more %d burn %d", got.Dots, got.More, got.Burn)
 	}
@@ -180,7 +180,7 @@ func TestIslandBackIsTheFirstSessionALimitFrees(t *testing.T) {
 	n := openNumbers(t, t.TempDir())
 	a, b := sess("a", false, t0), sess("b", false, t0)
 	a.Out, b.Out = t0.Add(2*time.Hour), t0.Add(time.Hour)
-	got := Island(doc([]sample.Session{a, b}, nil), nil, fp, n, t0)
+	got := Island(doc([]sample.Session{a, b}, nil), nil, named, fp, n, t0)
 	if got.Dots != "oo" || !got.Back.Equal(t0.Add(time.Hour)) {
 		t.Fatalf("dots %q back %v", got.Dots, got.Back)
 	}
@@ -207,7 +207,7 @@ func TestTheIslandsLiveActivityStaysWellUnder4KB(t *testing.T) {
 	desk := doc(ss, q, as...)
 	host := strings.Repeat("h", 63) // a long machine name
 	box := desklist.HostState{Name: host, State: proto.State{Doc: doc(ss, q)}}
-	cs := Island(desk, []desklist.HostState{box}, fp, n, t0)
+	cs := Island(desk, []desklist.HostState{box}, named, fp, n, t0)
 	for i := range cs.Needs {
 		cs.Needs[i].Host = host
 	}
@@ -239,3 +239,6 @@ func TestADotThatChangesUpdatesTheIslandAtOnce(t *testing.T) {
 		t.Error("a dot that began to burn is not low")
 	}
 }
+
+// named tags a machine by its name, so a test reads which machine a row is on.
+func named(name string) string { return name }

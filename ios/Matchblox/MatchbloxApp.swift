@@ -56,10 +56,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let userInfo = response.notification.request.content.userInfo
         if let choice = BuzzAnswer.choice(action: response.actionIdentifier),
            let answer = BuzzAnswer(userInfo: userInfo),
-           let event = BuzzPayload.event(userInfo) {
+           let event = BuzzPayload.event(userInfo),
+           let machine = BuzzPayload.answerMachine(userInfo) {
             let name = BuzzAnswer.name(line: response.notification.request.content.body)
             Task { @MainActor in
-                await NotificationAnswer.send(choice, answer: answer, host: event.target, machine: event.machine, name: name)
+                await NotificationAnswer.send(choice, answer: answer, host: event.target, machine: machine, name: name)
                 completionHandler()
             }
             return
