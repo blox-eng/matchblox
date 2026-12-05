@@ -25,7 +25,7 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertTrue(first.permits)
         XCTAssertEqual(first.said, ["The migration adds two columns to invoices.", "Run the migrations on the test database?"])
         XCTAssertEqual(first.turnEnd, at("2026-12-03T10:29:00Z"))
-        XCTAssertEqual(first.group, "WAITS FOR YOU")
+        XCTAssertEqual(first.group, "NEEDS YOU")
         XCTAssertTrue(first.asks)
         XCTAssertFalse(first.headless)
         XCTAssertNil(first.heldUntil)
@@ -36,7 +36,7 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertTrue(question.asks)
 
         let docs = try XCTUnwrap(desk.sessions.first { $0.name == "docs" })
-        XCTAssertEqual(docs.group, "WAITS FOR YOU")
+        XCTAssertEqual(docs.group, "NEEDS YOU")
         XCTAssertFalse(docs.asks, "a turn that ended asks nothing")
 
         let stoker = try XCTUnwrap(desk.sessions.first { $0.headless })

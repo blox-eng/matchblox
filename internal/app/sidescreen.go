@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
@@ -647,9 +648,9 @@ func (m Model) sideTap(x, y int) (tea.Model, tea.Cmd) {
 		case hit.head:
 			fold := maps.Clone(m.sideFold)
 			if fold == nil {
-				fold = map[sideState]bool{}
+				fold = map[int]bool{}
 			}
-			fold[hit.state] = !fold[hit.state]
+			fold[hit.group] = !fold[hit.group]
 			m.sideFold = fold
 			return m, nil
 		case hit.k != (paneKey{}) && m.besideMode() && !m.onePaneAt(m.winW, m.winH):
@@ -776,7 +777,7 @@ func (m *Model) flipExited() tea.Cmd {
 func (m Model) sideWaits() []sample.Session {
 	var out []sample.Session
 	for _, g := range m.sideGroups() {
-		if g.state != sideNeed {
+		if g.group != desklist.Waits {
 			continue
 		}
 		for _, u := range m.sideShows(g) {

@@ -22,7 +22,7 @@ final class DeskListTests: XCTestCase {
         let list = DeskList(state: state, chip: .all)
         XCTAssertFalse(list.outdated)
         XCTAssertEqual(list.groups.flatMap(\.rows), state.sessions, "every row, in the file's order")
-        XCTAssertEqual(list.groups.map(\.name), ["WAITS FOR YOU", "WORKING", "QUIET", "HELD"])
+        XCTAssertEqual(list.groups.map(\.name), ["NEEDS YOU", "WORKING", "QUIET", "HELD"])
         XCTAssertEqual(list.groups.map(\.rows.count), [7, 6, 3, 1])
         for group in list.groups {
             XCTAssertTrue(group.rows.allSatisfy { $0.group == group.name }, group.name)
@@ -32,18 +32,37 @@ final class DeskListTests: XCTestCase {
 
         // The phone never sorts: a group the desk names again starts again, where the desk put it.
         let again = PhoneState(host: "desk", sessions: [
-            row("b", "desk", "WORKING"), row("a", "desk", "WAITS FOR YOU"), row("c", "desk", "WORKING"),
+            row("b", "desk", "WORKING"), row("a", "desk", "NEEDS YOU"), row("c", "desk", "WORKING"),
         ])
         let split = DeskList(state: again, chip: .all)
-        XCTAssertEqual(split.groups.map(\.name), ["WORKING", "WAITS FOR YOU", "WORKING"])
+        XCTAssertEqual(split.groups.map(\.name), ["WORKING", "NEEDS YOU", "WORKING"])
         XCTAssertEqual(split.groups.map { $0.rows.map(\.name) }, [["b"], ["a"], ["c"]])
+    }
+
+    /// A review is a row of NEEDS YOU in the desk's order (owner, 2026-12-05): right after its
+    /// session's row, or at the top when its session is not in NEEDS YOU.
+    func testAReviewSitsInNeedsYouInTheDesksOrder() {
+        var asks = row("asks", "desk", "NEEDS YOU")
+        var done = row("done", "desk", "NEEDS YOU")
+        let remote = row("done-there", "build-box", "NEEDS YOU")
+        asks.own = true
+        done.own = true
+        let rows = [asks, done, remote]
+        // done's review follows done; works' session works, so its review leads; done-there is
+        // another machine's session, whose review is never this computer's.
+        let got = DeskList.needsYou(rows, reviews: ["done", "works", "done-there"], session: { $0 })
+        XCTAssertEqual(got, [
+            .review("works"), .review("done-there"), .session(asks), .session(done), .review("done"), .session(remote),
+        ])
+        XCTAssertEqual(DeskList.needsYou(rows, reviews: [String](), session: { $0 }), rows.map { DeskList.Entry<String>.session($0) })
+        XCTAssertEqual(DeskList.needsYou([], reviews: ["works"], session: { $0 }), [.review("works")])
     }
 
     /// A machine the desk names like itself but does not list has no limits of its own: never the
     /// desk's.
     func testAMachineNamedLikeTheDeskGetsNoDeskLimits() {
         let own = [PhoneMeter(account: "Max", window: "5h", percent: 42)]
-        let state = PhoneState(host: "build-box", sessions: [row("question", "build-box", "WAITS FOR YOU")], meters: own,
+        let state = PhoneState(host: "build-box", sessions: [row("question", "build-box", "NEEDS YOU")], meters: own,
                                hosts: [PhoneHost(name: "desk", reachable: true, meters: own)])
         XCTAssertEqual(DeskList(state: state, chip: .machine("build-box")).meters, [])
     }
@@ -54,14 +73,14 @@ final class DeskListTests: XCTestCase {
         let rows = list.groups.flatMap(\.rows)
         XCTAssertEqual(rows, state.sessions.filter { $0.host == "build-box" })
         XCTAssertEqual(rows.map(\.name), ["question", "api-fix", "stoker", "chain-y", "chain-x", "review", "notes"])
-        XCTAssertEqual(list.groups.map(\.name), ["WAITS FOR YOU", "WORKING", "QUIET"], "no group without its rows")
+        XCTAssertEqual(list.groups.map(\.name), ["NEEDS YOU", "WORKING", "QUIET"], "no group without its rows")
         XCTAssertEqual(list.meters.map(\.account), ["Pro", "Pro"])
         XCTAssertEqual(list.meters.map(\.percent), [63, 30])
         XCTAssertEqual(list.hosts.map(\.name), ["build-box"])
 
         let home = DeskList(state: state, chip: .machine("desk"))
         XCTAssertTrue(home.groups.flatMap(\.rows).allSatisfy { $0.host == "desk" })
-        XCTAssertEqual(home.groups.map(\.name), ["WAITS FOR YOU", "WORKING", "QUIET", "HELD"])
+        XCTAssertEqual(home.groups.map(\.name), ["NEEDS YOU", "WORKING", "QUIET", "HELD"])
         XCTAssertEqual(home.meters, state.meters)
 
         var down = state

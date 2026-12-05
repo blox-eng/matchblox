@@ -45,6 +45,18 @@ actor DemoPhoneStream: PhoneFeed {
         return feeds
     }
 
+    #if DEBUG
+    /// The UI test's reviews with `-demoReview`, on desk: docs (in NEEDS YOU) and pocket (it
+    /// works) wait for the owner.
+    nonisolated static func reviews(on label: String) -> ReviewSnapshot {
+        guard label == "desk", ProcessInfo.processInfo.arguments.contains("-demoReview") else { return ReviewSnapshot() }
+        return ReviewSnapshot(host: "desk", reviews: [
+            ReviewCard(id: "a2fc3e2f1409", pane: "%2", name: "docs", branch: "docs-quick-start", files: 2, added: 14, removed: 3),
+            ReviewCard(id: "4e0b36a4abf1", pane: "%4", name: "pocket", branch: "pocket-belt", files: 1, added: 6, removed: 1),
+        ])
+    }
+    #endif
+
     nonisolated func events() -> AsyncStream<PhoneStream.Event> {
         let (events, out) = AsyncStream<PhoneStream.Event>.makeStream()
         Task { await self.begin(out) }
@@ -174,7 +186,7 @@ actor DemoPhoneStream: PhoneFeed {
                 ]),
             ]),
             said: ["The API tests are ready.", "Run the API tests against staging?"],
-            statusAt: now, turnEnd: now, group: "WAITS FOR YOU", asks: true
+            statusAt: now, turnEnd: now, group: "NEEDS YOU", asks: true
         )
     }
 

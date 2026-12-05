@@ -11,11 +11,12 @@ The header is one row. It shows the mark, the host, one chip for each
 repo, and `● N need you`. A chip shows that repo's matches. The count
 is every wait, on every host and in every chain.
 
-The list draws `NEEDS YOU`, then `DONE`, then `WORKING`, `IDLE` and
-`HELD`. `DONE` is a turn that ended after you last gave the keys. The
-row's time is `now` for the first minute, then its age. `⏎` on that row
-gives the keys, and the row leaves `DONE`. `↑` and `↓` do not. An agent
-that the list first sees at rest, with no turn end seen, is `IDLE`.
+The list draws `NEEDS YOU`, then `WORKING`, `QUIET` and `HELD`: the same
+four groups as the full list and the phone. A turn that ended after you
+last gave the keys is `QUIET` with a `✓`. The row's time is `now` for
+the first minute, then its age. `⏎` on that row gives the keys, and the
+`✓` goes. `↑` and `↓` do not. An agent that the list first sees at rest,
+with no turn end seen, is `QUIET` with a `╵`.
 
 The agent's pane is the agent's own tmux pane. Typing there is typing
 into the agent. `g` in the list tiles that chain's agents in the agent
@@ -64,14 +65,13 @@ search. See [Keys](keys.md).
 
 The console opens on Sessions: the list of every match at the left, and
 the chat of the chosen match at the right. The list puts each match in
-one of five groups:
+one of four groups:
 
 | Group | A match is here when |
 |---|---|
 | `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. A pull request it drives waits for your merge, and it does not work. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`) and it does not work. Or its turn ended today and it waits for input (`waits`, `paused`). Or its change has a review card: see [Review before the push](review.md). |
-| `DONE` | Its last turn ended after you last gave the keys. The row's time is `now` for the first minute, then its age. `⏎` gives the keys and the row leaves `DONE`. `↑` and `↓` leave it there. An agent first seen at rest is `IDLE`. |
 | `WORKING` | It is `busy`, `agents`, `tests` or `shell`. |
-| `IDLE` | Everything else: `idle`, `cold`, `stale` and `out`. |
+| `QUIET` | Everything else: a turn that ended (`✓`), `idle`, `cold`, `stale` and `out`. A finished turn's time is `now` for the first minute, then its age; `⏎` gives the keys and its `✓` goes. |
 | `HELD` | You parked it (`z`), or the stoker holds it and it asks nothing. |
 
 A match you parked is in `HELD`, and the header does not count it.
@@ -79,11 +79,11 @@ A review card is the exception: when a review waits, a push went out
 without review, or the review cannot read, the match shows in
 `NEEDS YOU`, parked or not, and the header counts it. See
 [Review before the push](review.md). A wait from before today is cold,
-and cold is `IDLE`.
+and cold is `QUIET`.
 Otherwise a match is in the first group whose rule holds. So a match the
 stoker holds is in `NEEDS YOU` while it asks, and the header counts it.
 
-Inside a group the oldest wait or the oldest start is first. `IDLE` puts
+Inside a group the oldest wait or the oldest start is first. `QUIET` puts
 the newest first. A phone and a desk show the same order. A group with
 no match takes no row: the header's count says it.
 
@@ -114,7 +114,7 @@ A member whose tmux server stopped waits for `matchblox recover`. It
 stays in its team, after the live members: `└ ◌ kindle-web    waits for
 recover`, in its own lavender color. The head counts it apart: `step 2
 of 3 · 2 + 1 wait`. A team whose members all wait reads `3 wait` and
-sits last in `IDLE`. A match that waits in two teams is one row, in the
+sits last in `QUIET`. A match that waits in two teams is one row, in the
 first team. `↑` `↓` choose a waiting row too. Its second line says when
 its server stopped and what the keys do: `its server stopped 22:14 · ⏎
 reopen · m menu` (a day, `19 Nov`, when it was not today). `⏎` reopens
@@ -704,7 +704,7 @@ Each row starts with a match:
 | Mark | Word | It means |
 |---|---|---|
 | `╿` | asks, waits, paused | The agent needs you. The match is struck, and its head breathes while it asks. |
-| `✓` | done | The last turn ended after you last gave the keys. The row is in `DONE`. |
+| `✓` | done | The last turn ended after you last gave the keys. The row is in `QUIET`. |
 | `✦` | busy, agents, tests, shell | The agent works. The match burns. `agents`: its turn ended and its subagents still work, and their results start its next turn. It does not need you. |
 | `╽` | held | The stoker holds it, or you parked it. |
 | `╵` | idle, cold, stale, out | The agent rests. `out`: the plan's limit stops it, and the row says when it can work again: `19:50`, or the weekday when that is more than a day away. A session left a day or more keeps its word: `cold`, `stale`. |

@@ -20,6 +20,14 @@ All notable changes to matchblox are in this file. The format follows
   computer, a card, a buzz or the island opens that computer's console on
   its list. Off, the default, Pocket never shows the console.
 
+### Changed
+
+- **One NEEDS YOU, on every screen.** The console's list, its sidebar and
+  Pocket show the same four groups, in this order: `NEEDS YOU`, `WORKING`,
+  `QUIET` and `HELD`. A finished turn sits in `QUIET` with its `✓`. In
+  Pocket a change that waits for your review is a row of `NEEDS YOU`, right
+  after its session, not a `REVIEW` group above the list.
+
 ### Fixed
 
 - **A tap opens the session it names.** In Pocket 0.9.4 a tapped session

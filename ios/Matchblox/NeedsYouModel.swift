@@ -53,12 +53,43 @@ final class NeedsYouModel {
         var id: String { "\(link) \(session.linkKey)" }
     }
 
+    /// A row of home: a session, or a review that waits for the owner, which sits in NEEDS YOU.
+    enum Item: Identifiable, Equatable {
+        case session(Row)
+        case review(Review)
+
+        var id: String {
+            switch self {
+            case .session(let row): row.id
+            case .review(let review): "review " + review.id
+            }
+        }
+    }
+
     /// A group of the desk's list, with its rows in the desk's order.
     struct Section: Identifiable, Equatable {
         /// The name, made unique when the desk names a group twice.
         let id: String
         let name: String
-        var rows: [Row]
+        var items: [Item]
+
+        /// Its sessions, without the reviews.
+        var rows: [Row] {
+            items.compactMap { item -> Row? in
+                if case .session(let row) = item { return row }
+                return nil
+            }
+        }
+
+        /// What the header counts: each session once, so a review right after its session's row
+        /// adds nothing, as the island counts a session that waits for its review once.
+        var count: Int {
+            let sessions = self.rows
+            return items.filter {
+                guard case .review(let review) = $0 else { return true }
+                return !sessions.contains { $0.link == review.link && $0.session.own && $0.session.id == review.card.id }
+            }.count
+        }
     }
 
     typealias Machine = MachineChip
@@ -157,21 +188,60 @@ final class NeedsYouModel {
     }
 
     /// The desk's groups, in its order. A second paired computer adds its rows to the group of
-    /// the same name, after the first's.
+    /// the same name, after the first's. The reviews that wait are rows of NEEDS YOU, in the
+    /// desk's order (`DeskList.needsYou`); NEEDS YOU is always first.
     var sections: [Section] {
         var out: [Section] = []
+        var left = reviews
         for (n, shown) in lists.enumerated() {
-            for group in shown.list.groups {
-                let rows = group.rows.map { Row(link: shown.link.id, session: $0) }
-                if n > 0, let i = out.firstIndex(where: { $0.name == group.name }) {
-                    out[i].rows += rows
-                } else {
-                    let again = out.filter { $0.name == group.name }.count
-                    out.append(Section(id: again == 0 ? group.name : "\(group.name) \(again + 1)", name: group.name, rows: rows))
+            let link = shown.link.id
+            var groups = shown.list.groups.map { (name: $0.name, rows: $0.rows) }
+            let mine = left.filter { $0.link == link }
+            left.removeAll { $0.link == link }
+            if !mine.isEmpty, !groups.contains(where: { $0.name == DeskList.needsYou }) {
+                groups.insert((name: DeskList.needsYou, rows: []), at: 0)
+            }
+            var placed = false
+            for group in groups {
+                var items = group.rows.map { Item.session(Row(link: link, session: $0)) }
+                if group.name == DeskList.needsYou, !placed {
+                    placed = true
+                    items = DeskList.needsYou(group.rows, reviews: mine, session: \.card.id).map { entry -> Item in
+                        switch entry {
+                        case .session(let session): return .session(Row(link: link, session: session))
+                        case .review(let review): return .review(review)
+                        }
+                    }
                 }
+                Self.add(group.name, items, to: &out, merge: n > 0)
+            }
+        }
+        // A computer with reviews and no list yet: its reviews lead NEEDS YOU.
+        if !left.isEmpty {
+            let items = left.map(Item.review)
+            if let i = out.firstIndex(where: { $0.name == DeskList.needsYou }) {
+                out[i].items = items + out[i].items
+            } else {
+                Self.add(DeskList.needsYou, items, to: &out, merge: true)
             }
         }
         return out
+    }
+
+    /// Adds a group's items: to the group of the same name when `merge`, else as a group of its
+    /// own. A NEEDS YOU that only a later computer has goes first.
+    private static func add(_ name: String, _ items: [Item], to out: inout [Section], merge: Bool) {
+        if merge, let i = out.firstIndex(where: { $0.name == name }) {
+            out[i].items += items
+            return
+        }
+        let again = out.filter { $0.name == name }.count
+        let section = Section(id: again == 0 ? name : "\(name) \(again + 1)", name: name, items: items)
+        if merge, name == DeskList.needsYou, again == 0 {
+            out.insert(section, at: 0)
+        } else {
+            out.append(section)
+        }
     }
 
     /// One chip per machine: each desk's list of machines, or a paired computer that sends none.
@@ -462,8 +532,14 @@ final class NeedsYouModel {
     }
 
     /// The review cards of a real computer's link, after each of its snapshots. The demo has
-    /// none.
+    /// none, but for the UI test's `-demoReview`.
     private func watchReviews(_ link: Link) {
+        #if DEBUG
+        if link.host.isDemo, let i = links.firstIndex(where: { $0.id == link.id }) {
+            links[i].reviews = DemoPhoneStream.reviews(on: link.label)
+            return
+        }
+        #endif
         guard !link.host.isDemo, let core = hostLinks.core(link.host, computer: link.label) else { return }
         let id = link.id
         reviewTasks[id] = Task { [weak self] in

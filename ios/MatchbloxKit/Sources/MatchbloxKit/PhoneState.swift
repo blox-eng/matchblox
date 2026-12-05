@@ -79,7 +79,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var said: [String]
     public var statusAt: Date?
     public var turnEnd: Date?
-    /// The desk's group of the row (`WAITS FOR YOU`, `WORKING`, `QUIET`, `HELD`); empty from an
+    /// The desk's group of the row (`NEEDS YOU`, `WORKING`, `QUIET`, `HELD`); empty from an
     /// older desk.
     public var group: String
     /// The agent shows a menu, asks a permission or asks a question: a tap answers it.

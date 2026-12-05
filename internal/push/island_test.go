@@ -51,7 +51,7 @@ func TestIslandTopIsTheFirstWaitingRowOfEveryMachine(t *testing.T) {
 		t.Fatalf("top = %+v, want desk's api-fix, which asks", got.Top)
 	}
 	// api-fix, stoker-s1, migrate and docs on desk, question on build-box:
-	// chain-a works and chain-b is cold, listed under WAITS FOR YOU only
+	// chain-a works and chain-b is cold, listed under NEEDS YOU only
 	// with their chain.
 	if got.Need != 5 {
 		t.Fatalf("need = %d, want the 5 rows of both machines that wait themselves", got.Need)
@@ -139,7 +139,7 @@ func TestIslandDotsFollowTheList(t *testing.T) {
 		t.Fatalf("dots %q more %d, want one per row of the %d", got.Dots, got.More, len(rows))
 	}
 	// api-fix and stoker-s1 ask; chain-a works and chain-b is cold under
-	// WAITS FOR YOU with their chain; migrate finished its turn; then
+	// NEEDS YOU with their chain; migrate finished its turn; then
 	// build-box's question, …, and the parked one is idle.
 	if got.Dots != "wwbidwdbibibbiiii" {
 		t.Fatalf("dots = %q", got.Dots)

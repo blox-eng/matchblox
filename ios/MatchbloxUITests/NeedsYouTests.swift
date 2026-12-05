@@ -37,9 +37,9 @@ final class NeedsYouTests: XCTestCase {
         let first = row(app, "desk", "api-fix")
         let later = row(app, "build-box", "question")
         XCTAssertLessThan(first.frame.minY, later.frame.minY, "the rows left the desk's order")
-        XCTAssertEqual(group(app, "WAITS FOR YOU").label, "WAITS FOR YOU, 7")
+        XCTAssertEqual(group(app, "NEEDS YOU").label, "NEEDS YOU, 7")
 
-        let names = ["WAITS FOR YOU", "WORKING", "QUIET", "HELD"]
+        let names = ["NEEDS YOU", "WORKING", "QUIET", "HELD"]
         var seen: [String] = []
         for _ in 0..<12 {
             let shown = names.filter { group(app, $0).exists }.sorted { group(app, $0).frame.minY < group(app, $1).frame.minY }
@@ -52,6 +52,29 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(seen, names, "the groups left the desk's order")
         XCTAssertEqual(group(app, "HELD").label, "HELD, 1")
         keep(app, "2 the end of the list")
+    }
+
+    /// A review that waits is a row of NEEDS YOU in the desk's order, never a REVIEW group of its
+    /// own (owner, 2026-12-05): pocket works, so its review leads NEEDS YOU; docs's sits right
+    /// after docs, and the header counts docs once.
+    @MainActor
+    func testAReviewIsARowOfNeedsYou() {
+        let app = launched(extra: ["-demoReview"])
+        let needs = group(app, "NEEDS YOU")
+        XCTAssertTrue(needs.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(group(app, "REVIEW").exists, "a REVIEW group shows")
+        XCTAssertEqual(needs.label, "NEEDS YOU, 8")
+        let pocket = app.descendants(matching: .any)["review-pocket"]
+        XCTAssertTrue(pocket.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertGreaterThan(pocket.frame.minY, needs.frame.minY, "pocket's review is not in NEEDS YOU")
+        XCTAssertLessThan(pocket.frame.minY, row(app, "desk", "api-fix").frame.minY, "pocket's review does not lead NEEDS YOU")
+        keep(app, "a review in NEEDS YOU")
+
+        let docs = row(app, "desk", "docs")
+        let review = app.descendants(matching: .any)["review-docs"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(review.frame.minY, docs.frame.maxY, accuracy: 12, "docs's review is not right after docs")
+        XCTAssertFalse(group(app, "REVIEW").exists, "a REVIEW group shows")
     }
 
     /// A machine chip shows that machine's rows and limits; `All` shows both again.
@@ -71,7 +94,7 @@ final class NeedsYouTests: XCTestCase {
         expect(app.staticTexts["limits"], says: "42%")
     }
 
-    /// A row that asks opens its answer; a row in WAITS FOR YOU whose turn ended, and a working
+    /// A row that asks opens its answer; a row in NEEDS YOU whose turn ended, and a working
     /// row, open the session.
     @MainActor
     func testTapOpensSheetOnlyWhenItAsks() {
@@ -83,12 +106,12 @@ final class NeedsYouTests: XCTestCase {
         closeSheet(app)
 
         let migrate = row(app, "desk", "migrate")
-        XCTAssertGreaterThan(migrate.frame.minY, group(app, "WAITS FOR YOU").frame.minY, "migrate is not in WAITS FOR YOU")
+        XCTAssertGreaterThan(migrate.frame.minY, group(app, "NEEDS YOU").frame.minY, "migrate is not in NEEDS YOU")
         let working = group(app, "WORKING")
         for _ in 0..<5 where !working.exists {
             app.swipeUp(velocity: .slow)
         }
-        XCTAssertLessThan(migrate.frame.minY, working.frame.minY, "migrate is not in WAITS FOR YOU")
+        XCTAssertLessThan(migrate.frame.minY, working.frame.minY, "migrate is not in NEEDS YOU")
 
         let terminal = app.descendants(matching: .any)["session-terminal"]
         migrate.tap()
@@ -290,7 +313,7 @@ final class NeedsYouTests: XCTestCase {
         keep(app, "8 banner")
         XCTAssertTrue(banner.waitForNonExistence(timeout: 10), "the banner stayed")
         XCTAssertTrue(row(app, "desk", "api-tests").exists, app.debugDescription)
-        XCTAssertEqual(group(app, "WAITS FOR YOU").label, "WAITS FOR YOU, 8")
+        XCTAssertEqual(group(app, "NEEDS YOU").label, "NEEDS YOU, 8")
     }
 
     /// desk's stream dropped and its tries ran past 20 s: home says since when, its rows dim,

@@ -55,3 +55,42 @@ public struct DeskList: Equatable, Sendable {
         self.groups = groups
     }
 }
+
+extension DeskList {
+    /// The group of what needs the person: the desk's first group, and the reviews' place.
+    public static let needsYou = "NEEDS YOU"
+
+    /// A row of NEEDS YOU: a session of the desk's list, or a review that waits for the owner.
+    public enum Entry<Review: Equatable>: Equatable {
+        case session(PhoneSession)
+        case review(Review)
+    }
+
+    /// NEEDS YOU's rows with the reviews among them, in the desk's order: a review sits right after
+    /// its session's row, and a review whose session is not in `rows` (it works, or is not
+    /// listed) sits at the top, in the order given. `session` is a review's session's phone id,
+    /// a session of the paired computer's own.
+    public static func needsYou<Review: Equatable>(
+        _ rows: [PhoneSession], reviews: [Review], session: (Review) -> String
+    ) -> [Entry<Review>] {
+        let here = Set(rows.filter(\.own).map(\.id))
+        var top: [Entry<Review>] = []
+        var after: [String: [Review]] = [:]
+        for review in reviews {
+            let id = session(review)
+            if !id.isEmpty, here.contains(id) {
+                after[id, default: []].append(review)
+            } else {
+                top.append(.review(review))
+            }
+        }
+        var out = top
+        for row in rows {
+            out.append(.session(row))
+            if row.own, let reviews = after.removeValue(forKey: row.id) {
+                out += reviews.map { .review($0) }
+            }
+        }
+        return out
+    }
+}

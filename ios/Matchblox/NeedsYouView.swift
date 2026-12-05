@@ -156,27 +156,21 @@ struct NeedsYouView: View {
     private var list: some View {
         List {
             notices
-            if !model.reviews.isEmpty {
-                Section {
-                    ForEach(model.reviews) { review in
-                        reviewRow(review)
-                    }
-                } header: {
-                    header("REVIEW", count: model.reviews.count)
-                }
-            }
             ForEach(model.sections) { section in
                 Section {
-                    ForEach(section.rows) { row in
-                        rowView(row)
+                    ForEach(section.items) { item in
+                        switch item {
+                        case .session(let row): rowView(row)
+                        case .review(let review): reviewRow(review)
+                        }
                     }
                 } header: {
                     if !section.name.isEmpty {
-                        header(section.name, count: section.rows.count)
+                        header(section.name, count: section.count)
                     }
                 }
             }
-            if model.sections.isEmpty, model.reviews.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty,
+            if model.sections.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty,
                model.links.contains(where: { $0.state != nil }) {
                 Text("No sessions")
                     .foregroundStyle(Theme.muted)

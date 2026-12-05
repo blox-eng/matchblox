@@ -223,7 +223,7 @@ func TestPhoneGoldenMatchesTheVector(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Errorf("phone state differs from %s; write it with -phone-vector if the change is meant:\n%s", phoneVector, got)
 	}
-	if !strings.Contains(string(got), `"group": "WAITS FOR YOU"`) {
+	if !strings.Contains(string(got), `"group": "NEEDS YOU"`) {
 		t.Errorf("the vector names no group")
 	}
 }

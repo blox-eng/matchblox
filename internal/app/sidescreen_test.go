@@ -376,7 +376,7 @@ func TestExitedAgentsShowWithE(t *testing.T) {
 	}
 	idle := func(m Model) string {
 		for _, l := range strings.Split(listOf(m), "\n") {
-			if strings.Contains(l, "IDLE") || strings.Contains(l, "WORKING") {
+			if strings.Contains(l, "QUIET") || strings.Contains(l, "WORKING") {
 				return strings.TrimSpace(l)
 			}
 		}
@@ -394,7 +394,7 @@ func TestExitedAgentsShowWithE(t *testing.T) {
 	if foot, _ := footLine(m); strings.Contains(foot, "exited") {
 		t.Fatalf("the foot %q counts what the list shows", foot)
 	}
-	if idle(m) != head && !strings.HasPrefix(idle(m), "IDLE · 0") {
+	if idle(m) != head && !strings.HasPrefix(idle(m), "QUIET · 0") {
 		t.Fatalf("the head %q counts the exited agent (was %q)", idle(m), head)
 	}
 	if m = pressOn(m, "e"); strings.Contains(listOf(m), "4242") {

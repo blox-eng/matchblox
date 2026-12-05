@@ -79,7 +79,7 @@ func TestZParksAndFreesTheChosenCard(t *testing.T) {
 	held := portShot(t, 120, 40, "kindle-legacy", nil)
 	legacy := matchOf(t, held, "kindle-legacy")
 	if h := held.sideStateOf(legacy); h != sideHeld {
-		t.Errorf("a match parked by you is in %s", h.head())
+		t.Errorf("a match parked by you is in %s", h)
 	}
 	if word, _ := held.cardSays(legacy); word != "⏸ parked by you" {
 		t.Errorf("the parked card says %q", word)

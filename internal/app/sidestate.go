@@ -4,12 +4,13 @@ import (
 	"cmp"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
-// sideState is the state of a session in the list. The order is the rank:
-// the list draws its groups in it.
+// sideState is the state of a session in the list: its glyph and its
+// words. The list groups it by the desk list's groups (group).
 type sideState int
 
 const (
@@ -20,8 +21,19 @@ const (
 	sideHeld // last: the builder put it away (#211)
 )
 
-func (h sideState) head() string {
-	return [...]string{"NEEDS YOU", "DONE", "WORKING", "IDLE", "HELD"}[h]
+// group is the desk list's group a session in state h sits in: a finished
+// turn and an idle agent are both QUIET.
+func (h sideState) group() int {
+	return [...]int{desklist.Waits, desklist.Quiet, desklist.Working, desklist.Quiet, desklist.Held}[h]
+}
+
+// head is the name of h's group.
+func (h sideState) head() string { return desklist.GroupNames[h.group()] }
+
+// String is the state's own word, for a test's words: two states share
+// QUIET.
+func (h sideState) String() string {
+	return [...]string{"needs you", "done", "working", "idle", "held"}[h]
 }
 
 // sideStateOf is the state of a session: the first rule that holds. A park
@@ -208,13 +220,21 @@ func (m Model) needCount() int {
 	return n
 }
 
-// doneCount is sessions in the DONE group: a finished member that still
-// sits under a NEEDS YOU chain is not counted.
+// doneCount is the finished sessions in QUIET: a finished member that
+// still sits under a NEEDS YOU chain is not counted.
 func (m Model) doneCount() int {
+	n := 0
 	for _, g := range m.sideGroups() {
-		if g.state == sideDone {
-			return g.count
+		if g.group != desklist.Quiet {
+			continue
+		}
+		for _, u := range g.units {
+			for _, s := range u.members {
+				if m.sideStateOf(s) == sideDone {
+					n++
+				}
+			}
 		}
 	}
-	return 0
+	return n
 }

@@ -123,7 +123,7 @@ func TestOnlyWaitingAndFireMove(t *testing.T) {
 				fire := h == sideWork && m.matchOf(s) == matchLit
 				asks := h == sideNeed && m.asks(s)
 				if !fire && !asks {
-					t.Fatalf("+%dms: the match of %s moves in %s: %+v → %+v", step*200, name, h.head(), a[y][x], b[y][x])
+					t.Fatalf("+%dms: the match of %s moves in %s: %+v → %+v", step*200, name, h, a[y][x], b[y][x])
 				}
 			}
 		}

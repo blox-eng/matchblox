@@ -15,17 +15,17 @@
    └ ✓ flint-api  #4560 ci 40m ✻│
        said Opened #4560 and as…│
 ────────────────────────────────│
- DONE · 4  −                    │
-   ✓ ember-reports          3h ⬢│
-     said Nothing left on my li…│
-   ✓ cinder-c… #4549 merged 2h ❋│
-     said Merged. The deploy ru…│
-   ✓ hearth-notes@gpu-1     1h ✻│
-     said Done.                 │
+ WORKING · 2  −                 │
+   ✦ ember-billing@gpu-1       ✻│
+   ✦ spark-docs                ✻│
+────────────────────────────────│
+ QUIET · 6  −                   │
    ✓ hearth-limits #4551 ci 4m ✻│
      said Pushed. CI runs.      │
-────────────────────────────────│
- ↓ 5 more                       │
+   ╵ wick-mobile         23:50 ▣│
+   ✓ hearth-notes@gpu-1     1h ✻│
+     said Done.                 │
+ ↓ 4 more                       │
  + new · ✧ 7 tips               │ ›                      ⏎ send to spark-search
 ────────────────────────────────────────────────────────────────────────────────
  in the list · ↑↓ ⌥1-9 choose · ⏎ write · s hosts · g chain · m menu

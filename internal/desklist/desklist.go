@@ -21,7 +21,8 @@ import (
 )
 
 // The groups of the list, by what each session needs from the person
-// (design/0006 §5.1), in their order.
+// (design/0006 §5.1), in their order. The console's list, its sidebar and
+// the phone draw these and no other (owner, 2026-12-05).
 const (
 	Waits = iota
 	Working
@@ -29,7 +30,7 @@ const (
 	Held
 )
 
-var GroupNames = [...]string{"WAITS FOR YOU", "WORKING", "QUIET", "HELD"}
+var GroupNames = [...]string{"NEEDS YOU", "WORKING", "QUIET", "HELD"}
 
 // HostState is the last state one host sent.
 type HostState struct {

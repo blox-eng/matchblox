@@ -19,7 +19,7 @@
         ],
         "status_at": "2026-12-03T10:29:00Z",
         "turn_end": "2026-12-03T10:29:00Z",
-        "group": "WAITS FOR YOU",
+        "group": "NEEDS YOU",
         "asks": true
       },
       {
@@ -37,7 +37,7 @@
         ],
         "status_at": "2026-12-03T10:29:30Z",
         "turn_end": "2026-12-03T10:29:30Z",
-        "group": "WAITS FOR YOU",
+        "group": "NEEDS YOU",
         "asks": true
       },
       {
@@ -54,7 +54,7 @@
           "Writing the list's tests."
         ],
         "status_at": "2026-12-03T10:10:00Z",
-        "group": "WAITS FOR YOU"
+        "group": "NEEDS YOU"
       },
       {
         "id": "b9682f8fae9b",
@@ -71,7 +71,7 @@
         ],
         "status_at": "2026-12-03T09:30:00Z",
         "turn_end": "2026-12-03T09:30:00Z",
-        "group": "WAITS FOR YOU"
+        "group": "NEEDS YOU"
       },
       {
         "id": "cb3d218f65b7",
@@ -87,7 +87,7 @@
         ],
         "status_at": "2026-12-03T10:25:00Z",
         "turn_end": "2026-12-03T10:25:00Z",
-        "group": "WAITS FOR YOU"
+        "group": "NEEDS YOU"
       },
       {
         "id": "16f9d9591599",
@@ -120,7 +120,7 @@
         ],
         "status_at": "2026-12-03T09:30:00Z",
         "turn_end": "2026-12-03T09:30:00Z",
-        "group": "WAITS FOR YOU",
+        "group": "NEEDS YOU",
         "asks": true
       },
       {
@@ -138,7 +138,7 @@
         ],
         "status_at": "2026-12-03T10:28:00Z",
         "turn_end": "2026-12-03T10:28:00Z",
-        "group": "WAITS FOR YOU"
+        "group": "NEEDS YOU"
       },
       {
         "id": "36a41287087d",

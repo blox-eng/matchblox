@@ -36,7 +36,7 @@ func reviewModel(t *testing.T, sum review.Summary, edit func(*proto.State, sampl
 func TestReviewCardInNeedsYou(t *testing.T) {
 	m, s := reviewModel(t, waitingReview("ux-pass"), nil)
 	if h := m.sideStateOf(s); h != sideNeed {
-		t.Fatalf("a waiting review is %v, want NEEDS YOU", h.head())
+		t.Fatalf("a waiting review is %v, want NEEDS YOU", h)
 	}
 	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
 	if len(got) != 3 || !strings.Contains(got[0], "ux-pass") ||
@@ -57,7 +57,7 @@ func TestPushedWithoutReviewCard(t *testing.T) {
 	sum.State = "pushed-unreviewed"
 	m, s := reviewModel(t, sum, nil)
 	if h := m.sideStateOf(s); h != sideNeed {
-		t.Fatalf("a push without review is %v, want NEEDS YOU", h.head())
+		t.Fatalf("a push without review is %v, want NEEDS YOU", h)
 	}
 	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
 	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · D review it now · head 3f9a2c1") {
@@ -75,7 +75,7 @@ func TestCannotReadCard(t *testing.T) {
 	sum := review.Summary{Session: "ux-pass", State: "cannot-read", Note: "git log: bad object"}
 	m, s := reviewModel(t, sum, nil)
 	if h := m.sideStateOf(s); h != sideNeed {
-		t.Fatalf("a review that cannot be read is %v, want NEEDS YOU", h.head())
+		t.Fatalf("a review that cannot be read is %v, want NEEDS YOU", h)
 	}
 	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
 	if len(got) != 2 || !strings.Contains(got[1], "the review cannot read · git log: bad object") {
@@ -91,7 +91,7 @@ func TestReviewIsNotHeld(t *testing.T) {
 			st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: by, Why: "not the priority"})
 		})
 		if h := m.sideStateOf(s); h != sideNeed {
-			t.Errorf("held by %s: a waiting review is %v, want NEEDS YOU", by, h.head())
+			t.Errorf("held by %s: a waiting review is %v, want NEEDS YOU", by, h)
 		}
 		for _, l := range plainLines(m.sideRow(s, 80, true, sideLink{})) {
 			if strings.Contains(strings.ToLower(l), "held") {

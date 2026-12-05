@@ -640,7 +640,7 @@ type Model struct {
 	// session ctrl+o went into.
 	listOff, listSet, listOne bool
 	footAt                    int
-	sideFold                  map[sideState]bool
+	sideFold                  map[int]bool // by desklist group
 	sidePlace                 sidePlace
 	sideTip                   int
 	sideHost                  string // the host whose trouble the host place shows

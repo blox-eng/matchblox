@@ -43,7 +43,7 @@ func TestAWaitingReportNeedsYou(t *testing.T) {
 	s := reported("flint-auth", "waiting", "permission prompt")
 	col, word, says := laneOf(t, boardState(s))
 	if col != sideNeed || word != "asks" || says != "permission prompt" {
-		t.Fatalf("got %s %q %q, want NEEDS YOU asks permission prompt", col.head(), word, says)
+		t.Fatalf("got %s %q %q, want NEEDS YOU asks permission prompt", col, word, says)
 	}
 	if w := stoker.Word(s); w != "asks" { // matchblox sessions and peek say the board's word
 		t.Fatalf("stoker.Word %q, want asks", w)
@@ -58,7 +58,7 @@ func TestAReportedWaitBeatsAFinishedRow(t *testing.T) {
 	st := boardState(s)
 	st.Queue = []queue.Item{waitFor(s, queue.StateFinished, 20*time.Minute)}
 	if col, word, says := laneOf(t, st); col != sideNeed || word != "asks" || says != "permission prompt" {
-		t.Fatalf("got %s %q %q, want NEEDS YOU asks permission prompt", col.head(), word, says)
+		t.Fatalf("got %s %q %q, want NEEDS YOU asks permission prompt", col, word, says)
 	}
 }
 
@@ -70,7 +70,7 @@ func TestABusyReportBeatsAnOldAsk(t *testing.T) {
 	st := boardState(s)
 	st.Queue = []queue.Item{waitFor(s, queue.StateQuestion, 20*time.Minute)}
 	if col, word, _ := laneOf(t, st); col != sideWork || word != "busy" {
-		t.Fatalf("got %s %q, want WORKING busy", col.head(), word)
+		t.Fatalf("got %s %q, want WORKING busy", col, word)
 	}
 	if w := stoker.Word(s); w != "busy" { // matchblox sessions agrees with the board
 		t.Fatalf("stoker.Word %q, want busy", w)
@@ -84,7 +84,7 @@ func TestAMenuBeatsABusyReport(t *testing.T) {
 	s := reported("ember-billing", "busy", "")
 	s.Permits, s.LastLine = true, "Do you want to proceed?"
 	if col, word, _ := laneOf(t, boardState(s)); col != sideNeed || word != "asks" {
-		t.Fatalf("got %s %q, want NEEDS YOU asks", col.head(), word)
+		t.Fatalf("got %s %q, want NEEDS YOU asks", col, word)
 	}
 	if w := stoker.Word(s); w != "asks" {
 		t.Fatalf("stoker.Word %q, want asks", w)
@@ -101,7 +101,7 @@ func TestAShellReportIsWorking(t *testing.T) {
 	s := reported("kindle-web", "shell", "")
 	s.Asks = true // the turn that started the shells ended on a question
 	if col, word, _ := laneOf(t, boardState(s)); col != sideWork || word != "shell" {
-		t.Fatalf("got %s %q, want WORKING shell", col.head(), word)
+		t.Fatalf("got %s %q, want WORKING shell", col, word)
 	}
 	if !s.Works() {
 		t.Fatal("a shell report does not work")
@@ -115,7 +115,7 @@ func TestAStokerGoStillNeedsYouWhileBusy(t *testing.T) {
 	st := boardState(s)
 	st.Stoker = &proto.StokerView{Mode: proto.StokerMode{On: true}, Run: []proto.StokerEntry{goFor(s, 2*time.Minute)}}
 	if col, _, _ := laneOf(t, st); col != sideNeed {
-		t.Fatalf("got %s, want NEEDS YOU", col.head())
+		t.Fatalf("got %s, want NEEDS YOU", col)
 	}
 }
 
@@ -124,11 +124,11 @@ func TestAStokerGoStillNeedsYouWhileBusy(t *testing.T) {
 func TestAnIdleReportKeepsTodaysRules(t *testing.T) {
 	s := reported("spark-docs", "idle", "")
 	if col, _, _ := laneOf(t, boardState(s)); col != sideDone {
-		t.Fatalf("idle, nothing: got %s, want DONE", col.head())
+		t.Fatalf("idle, nothing: got %s, want DONE", col)
 	}
 	s.Asks, s.LastLine = true, "Should I also update the docs?"
 	if col, _, says := laneOf(t, boardState(s)); col != sideNeed || says != s.LastLine {
-		t.Fatalf("idle on a question: got %s %q, want NEEDS YOU", col.head(), says)
+		t.Fatalf("idle on a question: got %s %q, want NEEDS YOU", col, says)
 	}
 }
 
@@ -156,12 +156,12 @@ func TestAnOpencodeReportDecidesItsLane(t *testing.T) {
 		s.Asks = c.status == "busy" // an old question while it works is no ask
 		col, _, says := laneOf(t, boardState(s))
 		if col != c.want || c.says != "" && says != c.says {
-			t.Errorf("%s %s: got %s %q, want %s %q", c.status, c.why, col.head(), says, c.want.head(), c.says)
+			t.Errorf("%s %s: got %s %q, want %s %q", c.status, c.why, col, says, c.want, c.says)
 		}
 	}
 	s := opencode("retry", "")
 	s.Retry = 3
 	if col, word, says := laneOf(t, boardState(s)); col != sideWork || word != "busy" || says != "retrying · attempt 3" {
-		t.Fatalf("retry: got %s %q %q, want WORKING busy retrying · attempt 3", col.head(), word, says)
+		t.Fatalf("retry: got %s %q %q, want WORKING busy retrying · attempt 3", col, word, says)
 	}
 }
