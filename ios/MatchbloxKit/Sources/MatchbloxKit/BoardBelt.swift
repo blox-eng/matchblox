@@ -208,6 +208,12 @@ public struct BoardBelt: Equatable, Sendable {
         return faces[token]?.spoken
     }
 
+    /// The key a console key stands for in an agent's pane, or nil when it has no meaning there:
+    /// the console's `/` (find) types a slash, for the agent's slash commands.
+    public static func paneKey(of id: String) -> String? {
+        id == "board./" ? "/" : nil
+    }
+
     /// The bytes of a Board key of the app's own, or nil for any other id.
     public static func bytes(for id: String) -> [UInt8]? {
         guard id.hasPrefix("board."), let token = tokens[id] else { return nil }

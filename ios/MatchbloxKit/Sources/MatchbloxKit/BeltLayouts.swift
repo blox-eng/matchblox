@@ -33,10 +33,11 @@ public struct KeyCatalog: Sendable {
     static let scroll = [BeltKey(id: KeyBar.wheel, cells: 1)]
     static let homeRow = row("◂", "↑", "↓", "⏎")
     static let steer = homeRow + row("Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟")
-    /// A session's Steer: the same keys one cell each, so `◂ ↑ ↓ ⏎ Esc ^C` rest on the screen.
-    static let sessionSteer = steer.map { BeltKey(id: $0.id, cells: 1) }
+    /// A session's Steer: the same keys one cell each, so `◂ ↑ ↓ ⏎ Esc ^C` rest on the screen,
+    /// then `/`, which types a slash for the agent's slash commands.
+    static let sessionSteer = (steer + row("/")).map { BeltKey(id: $0.id, cells: 1) }
     static let sessionSteerHome = 6
-    static let edit = row("Tab", "⇧Tab", "←", "→", "⌫")
+    static let edit = row("Tab", "⇧Tab", "←", "→", "⌫", "/")
     static let digits = row("1", "2", "3", "4", "5", "6", "7", "8", "9")
     static let ctrl = row(KeyBar.ctrl, "^A", "^B", "^D", "^L", "^R")
     static let tmux = homeRow + row("⇞", "⇟", "Tab", "⇧Tab", "^B")

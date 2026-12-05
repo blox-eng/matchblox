@@ -65,6 +65,9 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **`/` reaches the agent from the key belt.** In a session the belt's `/`
+  showed as off. Now a session's Steer ends with `/`, and the console's
+  `/` in your own layout types a slash into the agent's pane too.
 - **An answer on the phone lags no more.** Each answer, hold or snooze from
   Pocket, and each change on a linked machine, sent every console and every
   desk link the whole state again, changed or not, and the phone the

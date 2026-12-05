@@ -20,6 +20,7 @@ public enum KeyBar {
             "⇧Tab": [esc, 0x5b, 0x5a],
             "Esc": [esc],
             "⌫": [0x7f],
+            "/": [0x2f],
             "⇞": Array("\u{1b}[5~".utf8),
             "⇟": Array("\u{1b}[6~".utf8),
         ]

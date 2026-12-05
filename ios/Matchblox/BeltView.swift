@@ -568,7 +568,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     /// A console key is off where Board says so, on any layout: away from the console it would
     /// type into an agent's pane.
     private func isBoardDim(_ piece: Piece) -> Bool {
-        (layout == .board || BoardBelt.label(of: piece.id) != nil) && board.isDim(piece.id)
+        if inSession, BoardBelt.paneKey(of: piece.id) != nil { return false }
+        return (layout == .board || BoardBelt.label(of: piece.id) != nil) && board.isDim(piece.id)
     }
 
     private static func paint(_ piece: Piece, pressed: Bool, lit: Bool = false) {
@@ -815,7 +816,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
             onCtrl()
             return
         }
-        guard let bytes = KeyBar.bytes(for: motion.keys[i].id) else { return }
+        let key = motion.keys[i].id
+        guard let bytes = KeyBar.bytes(for: inSession ? BoardBelt.paneKey(of: key) ?? key : key) else { return }
         let id = ObjectIdentifier(piece.layer)
         presses[id, default: 0] += 1
         let press = presses[id]

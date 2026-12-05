@@ -62,7 +62,7 @@ final class BeltLayoutsTests: XCTestCase {
         XCTAssertEqual(groups.map(\.name), ["Scroll", "Steer", "Edit", "Digits", "Ctrl", "Console", "Claude Code", "Codex", "OpenCode", "Grok Build"])
         XCTAssertEqual(groups[0].keys, [BeltKey(id: "Wheel", cells: 1)])
         XCTAssertEqual(groups[1].keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
-        XCTAssertEqual(groups[2].keys.map(\.id), ["Tab", "⇧Tab", "←", "→", "⌫"])
+        XCTAssertEqual(groups[2].keys.map(\.id), ["Tab", "⇧Tab", "←", "→", "⌫", "/"])
         XCTAssertEqual(groups[3].keys.map(\.id), (1...9).map(String.init))
         XCTAssertEqual(groups[4].keys.map(\.id), ["Ctrl", "^A", "^B", "^D", "^L", "^R"])
         XCTAssertEqual(groups[9].keys.map(\.id), ["cursor-summarize", "cursor-clear", "cursor-model"])
@@ -295,7 +295,7 @@ final class BeltLayoutsTests: XCTestCase {
         let c = try catalog()
         let layout = BeltLayout.board.forSession
         let keys = c.keys(layout, agent: nil, mine: [], inSession: true)
-        XCTAssertEqual(keys.map(\.id), c.keys(.steer, agent: nil, mine: []).map(\.id))
+        XCTAssertEqual(keys.map(\.id), c.keys(.steer, agent: nil, mine: []).map(\.id) + ["/"])
         for width: CGFloat in [375, 402] {
             let geometry = BeltGeometry(width: width, layout: layout, inSession: true)
             var belt = BeltMotion(keys: keys, geometry: geometry)
@@ -308,6 +308,26 @@ final class BeltLayoutsTests: XCTestCase {
             XCTAssertTrue(belt.atRest)
             XCTAssertEqual(shown().first, "Tab", "at \(width) pt: \(shown())")
         }
+    }
+
+    /// A session's Steer ends with `/`, which types a slash into the agent's pane, so its slash
+    /// commands are one tap away (the owner, 2026-12-05). The console's Steer has none: there
+    /// `/` is the list's find.
+    func testASessionsSteerTypesASlash() throws {
+        let c = try catalog()
+        XCTAssertEqual(c.keys(.steer, agent: nil, mine: [], inSession: true).last?.id, "/")
+        XCTAssertFalse(c.keys(.steer, agent: nil, mine: []).map(\.id).contains("/"))
+        XCTAssertEqual(KeyBar.bytes(for: "/"), [0x2f])
+    }
+
+    /// The console's `/` (find) in Mine is off in a session as a console key, but there it
+    /// stands for a typed slash: it is on, and sends `/` to the agent.
+    func testTheConsolesSlashTypesASlashInASession() {
+        XCTAssertEqual(BoardBelt.paneKey(of: "board./"), "/")
+        XCTAssertEqual(BoardBelt.paneKey(of: "board./").flatMap(KeyBar.bytes(for:)), [0x2f])
+        XCTAssertNil(BoardBelt.paneKey(of: "board.m"), "a console act has no meaning in a pane")
+        XCTAssertNil(BoardBelt.paneKey(of: "/"))
+        XCTAssertTrue(BoardBelt.away.isDim("board./"), "on the console's own belt it stays the console's find")
     }
 
     /// The console's Steer keeps the home row filling the screen: its Esc and ^C wait past ⏎.
