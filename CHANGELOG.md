@@ -86,9 +86,12 @@ All notable changes to matchblox are in this file. The format follows
 - **Swipe to snooze works again.** In Pocket 0.9.14 a row's swipes could
   stop answering on a phone. The row's tap, hold and swipes sit on the
   list row again, as before.
-- **A held key repeats.** Holding delete on the keyboard over an agent's
-  text, or ⌫ or an arrow on the key belt, sent one press. Now it repeats
-  as a keyboard does: after half a second, ten times a second.
+- **A held belt key repeats.** Holding ⌫ or an arrow on the key belt
+  sent one press. Now it repeats as a keyboard does: after half a second,
+  ten times a second.
+- **The phone keyboard's delete repeats.** Holding delete on the phone's
+  keyboard over an agent's text sent one backspace, in Pocket 0.9.15 too.
+  Now it keeps deleting until you let go.
 - **`/` reaches the agent from the key belt.** In a session the belt's `/`
   showed as off. Now a session's Steer ends with `/`, and the console's
   `/` in your own layout types a slash into the agent's pane too.

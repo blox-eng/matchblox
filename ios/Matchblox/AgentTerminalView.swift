@@ -49,21 +49,11 @@ class AgentTerminalView: TerminalView {
         UIFont.monospacedSystemFont(ofSize: CGFloat(size.points), weight: .regular)
     }
 
-    /// The keyboard repeats a held delete only while the view says it has text before the cursor
-    /// (`hasText`). SwiftTerm counts only what this keyboard typed since the last Return, so over
-    /// the agent's own text, or after a paste, a held ⌫ sent one backspace. Its `hasText` is not
-    /// `open`: this class answers the keyboard's `hasText` message itself, always yes, as a
-    /// terminal's line may always hold text. SwiftTerm's own Swift calls still read its count.
-    private static let heldDeleteRepeats: Void = {
-        let selector = #selector(getter: UIKeyInput.hasText)
-        guard let inherited = class_getInstanceMethod(TerminalView.self, selector) else { return }
-        let always: @convention(block) (AnyObject) -> Bool = { _ in true }
-        class_addMethod(AgentTerminalView.self, selector, imp_implementationWithBlock(always), method_getTypeEncoding(inherited))
-    }()
+    /// True while the text document holds only the placeholder space of `keepDeleteRepeating`.
+    private var deletePlaceholder = false
 
     init(textSize: TextSize) {
         self.textSize = textSize
-        _ = Self.heldDeleteRepeats
         super.init(frame: .zero, font: AgentTerminalView.font(textSize))
 
         // SwiftTerm's long-press only shows its menu, and the drag after it went to tmux as a
@@ -464,12 +454,54 @@ class AgentTerminalView: TerminalView {
 
     override func insertText(_ text: String) {
         onTyped()
+        dropDeletePlaceholder()
         super.insertText(text)
     }
 
     override func deleteBackward() {
         onTyped()
         super.deleteBackward()
+        keepDeleteRepeating()
+    }
+
+    /// The keyboard repeats a held delete only while the text document has text before the
+    /// cursor. SwiftTerm 1.20's document holds only what this keyboard typed since the last
+    /// Return, so over the agent's own text a held delete sent one backspace. Once a delete
+    /// empties it, the document gets one space, never sent, and the keyboard goes on deleting.
+    /// SwiftTerm 1.99.5 does the same inside (#861); its 1.99 API is not the one this app uses.
+    private func keepDeleteRepeating() {
+        guard !hasText, markedTextRange == nil else { return }
+        quietly {
+            setMarkedText(" ", selectedRange: NSRange(location: 1, length: 0))
+            markedTextRange = nil
+        }
+        deletePlaceholder = true
+    }
+
+    /// Typed text starts a new document: kept, the placeholder would be part of what the keyboard
+    /// corrects, and a correction would send a backspace for it.
+    private func dropDeletePlaceholder() {
+        guard deletePlaceholder else { return }
+        deletePlaceholder = false
+        guard markedTextRange == nil, let all = textRange(from: beginningOfDocument, to: endOfDocument),
+              text(in: all) == " " else { return }
+        quietly {
+            selectedTextRange = all
+            setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0))
+        }
+    }
+
+    /// Changes the text document without sending a key, and tells the keyboard once around the
+    /// change: SwiftTerm's own notes would show it the placeholder as marked text for a moment.
+    private func quietly(_ change: () -> Void) {
+        let keyboard = inputDelegate
+        keyboard?.selectionWillChange(self)
+        keyboard?.textWillChange(self)
+        inputDelegate = nil
+        change()
+        inputDelegate = keyboard
+        keyboard?.textDidChange(self)
+        keyboard?.selectionDidChange(self)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
