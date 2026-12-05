@@ -59,7 +59,7 @@ final class BeltLayoutsTests: XCTestCase {
 
     func testGroups() throws {
         let groups = try catalog().groups
-        XCTAssertEqual(groups.map(\.name), ["Scroll", "Steer", "Edit", "Digits", "Ctrl", "Console", "Claude Code", "Codex", "OpenCode", "Cursor"])
+        XCTAssertEqual(groups.map(\.name), ["Scroll", "Steer", "Edit", "Digits", "Ctrl", "Console", "Claude Code", "Codex", "OpenCode", "Grok Build"])
         XCTAssertEqual(groups[0].keys, [BeltKey(id: "Wheel", cells: 1)])
         XCTAssertEqual(groups[1].keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
         XCTAssertEqual(groups[2].keys.map(\.id), ["Tab", "⇧Tab", "←", "→", "⌫"])
