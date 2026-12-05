@@ -163,9 +163,41 @@ final class NeedsYouModel {
     /// (`answer`, `hold`, …) for the words of a refusal.
     @ObservationIgnored private var pending: [String: (link: Int, what: String, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
+    /// What home's rows are worked out from: they change only when one of these does.
+    private struct HomeInputs: Equatable {
+        struct Feed: Equatable {
+            let id: Int
+            let state: PhoneState?
+            let list: Bool
+            let reviews: ReviewSnapshot
+        }
+
+        let chip: Pick
+        let hidden: Set<OnePairing.Source>
+        let feeds: [Feed]
+    }
+
+    /// Home's rows, worked out once for each change of their inputs: the list, the banner and an
+    /// island's link all read them, and a frame that changes nothing must not build them again.
+    @ObservationIgnored private var home: (inputs: HomeInputs, lists: [(link: Link, list: DeskList)], sections: [Section])?
+
+    private func worked() -> (lists: [(link: Link, list: DeskList)], sections: [Section]) {
+        let inputs = HomeInputs(
+            chip: chip, hidden: pairing.hidden,
+            feeds: links.map { HomeInputs.Feed(id: $0.id, state: $0.state, list: $0.list, reviews: $0.reviews) }
+        )
+        if let home, home.inputs == inputs { return (home.lists, home.sections) }
+        let lists = buildLists()
+        let sections = buildSections(lists)
+        home = (inputs, lists, sections)
+        return (lists, sections)
+    }
+
     /// Each link's rows for the chip, as its desk ordered them, without the machines another
     /// link shows.
-    private var lists: [(link: Link, list: DeskList)] {
+    private var lists: [(link: Link, list: DeskList)] { worked().lists }
+
+    private func buildLists() -> [(link: Link, list: DeskList)] {
         links.compactMap { link in
             guard let state = link.state, let chip = deskChip(on: link) else { return nil }
             var shown = state
@@ -190,7 +222,9 @@ final class NeedsYouModel {
     /// The desk's groups, in its order. A second paired computer adds its rows to the group of
     /// the same name, after the first's. The reviews that wait are rows of NEEDS YOU, in the
     /// desk's order (`DeskList.needsYou`); NEEDS YOU is always first.
-    var sections: [Section] {
+    var sections: [Section] { worked().sections }
+
+    private func buildSections(_ lists: [(link: Link, list: DeskList)]) -> [Section] {
         var out: [Section] = []
         var left = reviews
         for (n, shown) in lists.enumerated() {
@@ -339,10 +373,27 @@ final class NeedsYouModel {
         refreshPairing()
     }
 
-    /// Works out again which link shows each machine, after any link's state or reach changes.
-    private func refreshPairing() {
-        pairing.update(links.map {
-            OnePairing.Feed(link: $0.id, fingerprint: $0.fingerprint, state: $0.state, live: $0.phase == .live && $0.list)
+    /// What the pairing is worked out from.
+    private struct PairingInput: Equatable {
+        let link: Int
+        let fingerprint: String
+        let state: PhoneState?
+        let live: Bool
+        let list: Bool
+    }
+
+    @ObservationIgnored private var pairingInputs: [PairingInput]?
+
+    /// Works out again which link shows each machine, after any link's state or reach changes:
+    /// only when one did, or `again` when its grace ran out.
+    private func refreshPairing(again: Bool = false) {
+        let inputs = links.map {
+            PairingInput(link: $0.id, fingerprint: $0.fingerprint, state: $0.state, live: $0.phase == .live, list: $0.list)
+        }
+        guard again || inputs != pairingInputs else { return }
+        pairingInputs = inputs
+        pairing.update(inputs.map {
+            OnePairing.Feed(link: $0.link, fingerprint: $0.fingerprint, state: $0.state, live: $0.live && $0.list)
         })
         // A desk's rows that differ from a machine's own give its pairing back once the grace runs
         // out, though no feed changes then.
@@ -351,7 +402,7 @@ final class NeedsYouModel {
             settle = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))
                 guard !Task.isCancelled else { return }
-                self?.refreshPairing()
+                self?.refreshPairing(again: true)
             }
         }
         if case .machine(let source) = chip, !machines.contains(where: { $0.source == source }) {
@@ -545,7 +596,7 @@ final class NeedsYouModel {
         reviewTasks[id] = Task { [weak self] in
             for await cards in core.reviewFeed() {
                 guard let self, let i = self.links.firstIndex(where: { $0.id == id }) else { return }
-                self.links[i].reviews = cards
+                if self.links[i].reviews != cards { self.links[i].reviews = cards } // each snapshot sends them again
             }
         }
     }
@@ -558,10 +609,12 @@ final class NeedsYouModel {
             links[id].list = list
             refreshPairing()
         case .state(let state):
+            // The same state again changes nothing on screen: home and the pairing stay as they are.
+            let claimed = names.claim(state, for: link)
+            if links[id].problem != nil { links[id].problem = nil }
+            guard claimed != links[id].state else { break }
             let before = Set(asking.map(Self.key))
-            links[id].state = names.claim(state, for: link)
-            links[id].problem = nil
-            now = Date()
+            links[id].state = claimed
             refreshPairing()
             let after = asking
             if seeded.contains(link), let new = after.first(where: { !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {

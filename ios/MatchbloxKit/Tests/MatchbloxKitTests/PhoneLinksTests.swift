@@ -25,6 +25,16 @@ final class PhoneLinksTests: XCTestCase {
         XCTAssertEqual(b.sessions.map(\.host), ["laptop"])
     }
 
+    /// The same state claimed twice is the same state: home skips a frame that changes nothing,
+    /// and works out its rows and the pairing only for one that does (owner, 2026-12-05: the lag).
+    func testTheSameStateClaimedTwiceIsTheSame() {
+        var links = PhoneLinks()
+        _ = links.add(id: 1, label: "desk")
+        let state = asking("desk", ask: "toolu_a")
+        XCTAssertEqual(links.claim(state, for: 1), links.claim(state, for: 1))
+        XCTAssertNotEqual(links.claim(state, for: 1), links.claim(asking("desk", ask: "toolu_b"), for: 1))
+    }
+
     /// A desk's list names the other machines it reaches: their rows keep those names, and the
     /// desk's own rows and its entry in `hosts` take the paired name.
     func testTheRowsOfAnotherMachineKeepTheirName() {
