@@ -26,6 +26,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         let wasAtRest: Bool
         var tap = TapOrDrag()
         var travel: CGFloat = 0
+        /// A held key repeated: the lift sends nothing more.
+        var repeated = false
     }
 
     static let handleHeight: CGFloat = 24
@@ -197,6 +199,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     private var pieces: [Piece] = []
     private var builtWidth: CGFloat = 0
     private var touch: Touch?
+    /// Sends the held key again and again (`KeyRepeat`) while the finger stays on it.
+    private var repeater: Task<Void, Never>?
     /// The finger's last x while it drags the belt.
     private var dragX: CGFloat = 0
     private var link: CADisplayLink?
@@ -671,6 +675,28 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         let start = first.location(in: belt)
         dragX = start.x
         touch = Touch(start: start, wasAtRest: wasAtRest)
+        if wasAtRest, let i = keyIndex(at: start) { startRepeat(i) }
+    }
+
+    /// A held key that moves or deletes repeats, as a keyboard's does; a drag or the lift stops it.
+    private func startRepeat(_ i: Int) {
+        stopRepeat()
+        guard let motion, motion.keys.indices.contains(i), KeyRepeat.repeats(motion.keys[i].id) else { return }
+        repeater = Task { [weak self] in
+            try? await Task.sleep(for: KeyRepeat.delay)
+            while !Task.isCancelled {
+                guard let self, var touch = self.touch, !touch.tap.isDrag else { return }
+                touch.repeated = true
+                self.touch = touch
+                self.press(i)
+                try? await Task.sleep(for: KeyRepeat.interval)
+            }
+        }
+    }
+
+    private func stopRepeat() {
+        repeater?.cancel()
+        repeater = nil
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -680,6 +706,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         if headDriver.isTouched { return headDriver.moved(to: first.location(in: belt), time: first.timestamp) }
         guard touch != nil else { return super.touchesMoved(touches, with: event) }
         measure(first)
+        if touch?.tap.isDrag == true { stopRepeat() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -689,7 +716,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         if headDriver.isTouched { return headDriver.ended(at: first.timestamp) }
         guard touch != nil else { return super.touchesEnded(touches, with: event) }
         measure(first)
-        if let touch, !touch.tap.isDrag, touch.wasAtRest, let i = keyIndex(at: first.location(in: belt)) {
+        stopRepeat()
+        if let touch, !touch.repeated, !touch.tap.isDrag, touch.wasAtRest, let i = keyIndex(at: first.location(in: belt)) {
             press(i)
         }
         touch = nil
@@ -702,6 +730,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
             return super.touchesCancelled(touches, with: event)
         }
         if headDriver.isTouched { return headDriver.cancelled() }
+        stopRepeat()
         touch = nil
         if pan.state != .began && pan.state != .changed { settleIfHeld() }
     }

@@ -49,8 +49,21 @@ class AgentTerminalView: TerminalView {
         UIFont.monospacedSystemFont(ofSize: CGFloat(size.points), weight: .regular)
     }
 
+    /// The keyboard repeats a held delete only while the view says it has text before the cursor
+    /// (`hasText`). SwiftTerm counts only what this keyboard typed since the last Return, so over
+    /// the agent's own text, or after a paste, a held ⌫ sent one backspace. Its `hasText` is not
+    /// `open`: this class answers the keyboard's `hasText` message itself, always yes, as a
+    /// terminal's line may always hold text. SwiftTerm's own Swift calls still read its count.
+    private static let heldDeleteRepeats: Void = {
+        let selector = #selector(getter: UIKeyInput.hasText)
+        guard let inherited = class_getInstanceMethod(TerminalView.self, selector) else { return }
+        let always: @convention(block) (AnyObject) -> Bool = { _ in true }
+        class_addMethod(AgentTerminalView.self, selector, imp_implementationWithBlock(always), method_getTypeEncoding(inherited))
+    }()
+
     init(textSize: TextSize) {
         self.textSize = textSize
+        _ = Self.heldDeleteRepeats
         super.init(frame: .zero, font: AgentTerminalView.font(textSize))
 
         // SwiftTerm's long-press only shows its menu, and the drag after it went to tmux as a

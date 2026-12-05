@@ -65,6 +65,9 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **A held key repeats.** Holding delete on the keyboard over an agent's
+  text, or ⌫ or an arrow on the key belt, sent one press. Now it repeats
+  as a keyboard does: after half a second, ten times a second.
 - **`/` reaches the agent from the key belt.** In a session the belt's `/`
   showed as off. Now a session's Steer ends with `/`, and the console's
   `/` in your own layout types a slash into the agent's pane too.
