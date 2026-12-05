@@ -525,9 +525,9 @@ func (r *Records) Dismiss(d Dismissal) error {
 	if err != nil {
 		all = nil
 	}
-	if r.isDismissed(all, d.URL, d.Ref, d.Head, d.Over) {
-		return nil
-	}
+	all = slices.DeleteFunc(all, func(o Dismissal) bool {
+		return o.URL == d.URL && o.Ref == d.Ref && o.Head == d.Head && o.Over == d.Over
+	})
 	d.At = time.Now().UTC()
 	d.MAC = ""
 	d.MAC = r.mac(d)
@@ -535,16 +535,16 @@ func (r *Records) Dismiss(d Dismissal) error {
 	return r.write(dismissRecord, all[max(0, len(all)-dismissedKept):])
 }
 
-// Dismissed: the owner dismissed the card of head to ref at url, over over.
-func (r *Records) Dismissed(url, ref, head, over string) bool {
+// Dismissed: the owner dismissed the card of head to ref at url, over
+// over, after the push of it made at pushed: a push asked again since has
+// its card back.
+func (r *Records) Dismissed(url, ref, head, over string, pushed time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	all, _ := r.dismissed()
-	return r.isDismissed(all, url, ref, head, over)
-}
-
-func (r *Records) isDismissed(all []Dismissal, url, ref, head, over string) bool {
-	return slices.ContainsFunc(all, func(d Dismissal) bool { return d.URL == url && d.Ref == ref && d.Head == head && d.Over == over })
+	return slices.ContainsFunc(all, func(d Dismissal) bool {
+		return d.URL == url && d.Ref == ref && d.Head == head && d.Over == over && d.At.After(pushed)
+	})
 }
 
 // PRAnswer is the forge's word on a head of a remote's default branch:

@@ -978,7 +978,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			}
 			v, remoteSHA = review.RemoteView{Name: nameOf(url), URL: url, DefaultBranch: d.Branch, Heads: map[string]string{d.Branch: d.SHA}}, p.Over
 		}
-		if remoteSHA == p.Head || remoteSHA != p.Over || records.Dismissed(url, "refs/heads/"+p.Branch, p.Head, p.Over) {
+		if remoteSHA == p.Head || remoteSHA != p.Over || records.Dismissed(url, "refs/heads/"+p.Branch, p.Head, p.Over, p.At) {
 			continue
 		}
 		in := review.JudgeInput{SHA: p.Head, Branch: p.Branch, Ref: "refs/heads/" + p.Branch, RemoteSHA: remoteSHA, Remote: v, Held: s.remotes.held(v.URL)}

@@ -346,6 +346,10 @@ func TestTheOwnerDismissesAHeldCard(t *testing.T) {
 	if why := pushOver(t, w.s, 4242, w.askOf("main", head)); !strings.Contains(why, "why: ci") {
 		t.Fatalf("got %q, want the push to wait still", why)
 	}
+	// the push asked again waits again: its card is back
+	if got := w.scan(); len(got) != 1 || got[0].State != "waits" {
+		t.Fatalf("Reviews = %+v after the push was asked again, want its card back", got)
+	}
 }
 
 // One branch pushed at one head to two remotes is one ready line.
