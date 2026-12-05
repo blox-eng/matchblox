@@ -66,7 +66,8 @@ type reviewSeen struct {
 	silent                 []string                     // the records' urls of remotes that never answered
 	torn                   []string                     // the records' urls another spelling of which answered otherwise
 	sums                   []review.Summary
-	quiet                  []string // remote refs this read kept as they were
+	prev                   []review.Summary // the read's sums before this one
+	quiet                  []string         // remote refs this read kept as they were
 }
 
 // reviewsLoop keeps Doc.Reviews. A service with no binary writes no hooks,
@@ -576,13 +577,18 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 		next.sums = last.sums
 		return next
 	}
+	next.prev = last.sums
 	sums, quiet, err := s.judgeMatch(ctx, run, dir, next, records)
 	if err != nil {
 		return cannot(err)
 	}
 	next.sums, next.quiet = sums, quiet
-	if slices.ContainsFunc(next.sums, func(r review.Summary) bool { return r.State == "cannot-read" || r.State == "ready" && r.Note != "" }) {
-		next.stamp = "" // read it again next scan
+	// read it again next scan; a line that waits for a fetch is read again
+	// when the clone's refs change, which the stamp sees
+	if slices.ContainsFunc(next.sums, func(r review.Summary) bool {
+		return r.State == "cannot-read" || r.State == "ready" && r.Note != "" && !strings.HasPrefix(r.Note, "fetch ")
+	}) {
+		next.stamp = ""
 	}
 	return next
 }
@@ -826,6 +832,14 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
+		case errors.Is(err, review.ErrUnseen) && slices.ContainsFunc(m.prev, func(p review.Summary) bool {
+			return p.State == "ready" && p.Note == "" && p.Branch == in.Branch && p.Head == in.SHA
+		}):
+			// only the remote's default moved, which the clone lacks: the line keeps what it said
+			i := slices.IndexFunc(m.prev, func(p review.Summary) bool {
+				return p.State == "ready" && p.Note == "" && p.Branch == in.Branch && p.Head == in.SHA
+			})
+			sums = append(sums, m.prev[i])
 		case err != nil:
 			// a work branch blocks nothing: what cannot be read of it is no
 			// NEEDS YOU, only its quiet line (the owner's ruling)

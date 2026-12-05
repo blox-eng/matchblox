@@ -391,3 +391,36 @@ func TestEachPushURLOfARemoteIsItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// When only the remote's default branch moved and the clone lacks it, a
+// ready line keeps what it said, and the scan does not judge again until
+// something changes.
+func TestADefaultTheCloneLacksFloodsNoReadyLine(t *testing.T) {
+	w := mainWorld(t)
+	head := w.commit("docs/a.md")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	before := w.scan()
+	if len(before) != 1 || before[0].State != "ready" || before[0].Note != "" {
+		t.Fatalf("control: Reviews = %+v, want feat ready", before)
+	}
+	w.othersPush("docs/b.md")
+	got := w.scan()
+	if i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "feat" }); i < 0 || got[i].Head != head || got[i].Note != "" || got[i].Commits != before[0].Commits {
+		t.Fatalf("Reviews = %+v after main moved, want feat's line as it was: %+v", got, before)
+	}
+	var reads atomic.Int32
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if len(args) > 0 && (args[0] == "diff" || args[0] == "merge-base" || args[0] == "rev-list" || args[0] == "log") {
+			reads.Add(1)
+		}
+		if len(args) > 0 && args[0] == "ls-remote" {
+			return exec.CommandContext(ctx, "git", args...).Output() //nolint:gosec // a test's own remote
+		}
+		return scanGit(ctx, dir, args...)
+	}
+	w.scan()
+	w.scan()
+	if n := reads.Load(); n != 0 {
+		t.Fatalf("the scan judged again %d times with nothing changed", n)
+	}
+}
