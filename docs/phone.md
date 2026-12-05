@@ -18,8 +18,15 @@ console stays one tap away.
   commits, files and why. A push that changes no file but rewrites
   history also counts the commits it drops: the review's `drops` field,
   which an older Pocket ignores. A branch the agent pushed and you did not
-  approve yet is no card and no buzz: it waits for you on the desk as
-  `ready for review`, and blocks nothing. A session that runs
+  approve yet is in a quiet list, `ready for review`: one entry per
+  branch, on the session that pushed it, with its commits, files and
+  `+n −n`. It blocks nothing, never buzzes and counts in no `Needs you`.
+  Tap it to read the branch's change as its pull request shows it, leave
+  comments on lines, send them to the agent, or `y` to approve it, as on
+  the desk. Each card opens exactly its own change, also when two
+  sessions share a checkout or an agent pushed from a worktree. A card
+  whose session pushed a newer commit since says so and opens nothing
+  else. A session that runs
   outside tmux has its card by its name. A review of a checkout no live
   session is in sends no card: it waits on the desk until a session
   starts there.

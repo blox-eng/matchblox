@@ -75,7 +75,8 @@ never adds a row.
 
 The card reads the whole branch against the point where it left the
 default branch, as its pull request does. It blocks nothing: it is not in
-`NEEDS YOU`, counts in no `need you` number and goes to no phone. `D`
+`NEEDS YOU` and counts in no `need you` number. On the phone it is in a
+quiet list and never buzzes; a tap opens it there, as `D` does here. `D`
 opens it; with several, `D` lists the branches and `⏎` opens the chosen
 one. While a card of the session waits, the list starts with that card. `y` approves its head. The card then leaves,
 and stays away while later pushes change only the files you approved,
@@ -90,7 +91,7 @@ to two remotes at one head is one line.
 When the review cannot read a work branch, such as one that shares no
 history with the default branch, the line says so and stays quiet:
 `ready for review · the review cannot read · <reason>`. It is no
-`NEEDS YOU` card and goes to no phone.
+`NEEDS YOU` card; on the phone it stays in the quiet list.
 
 ## When a push waits
 
