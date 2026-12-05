@@ -638,6 +638,42 @@ does not. No Cursor hook fires when its approval menu
 are global, so an `agent -p` you run counts only in a pane where Cursor
 runs.
 
+## A step auto mode blocks
+
+In auto mode, Claude Code's classifier can block a tool call: a write
+outside the working folder, or a command. Claude Code then sends the
+`PermissionDenied` hook, and matchblox gives the step one more try, as a
+question for you:
+
+1. matchblox presses Shift+Tab in the agent's pane until the footer reads
+   `manual mode on`, and tells the agent it may make the call again.
+2. In manual mode the call shows a normal permission prompt. It waits in
+   Needs you, and you answer it there or in the pane.
+3. When the call ends, or the turn ends, matchblox presses Shift+Tab until
+   the footer reads `auto mode on` again.
+
+One block gets one retry in its turn. A second block while the retry is
+open gets none, and the pane goes back to auto mode. matchblox never
+switches to bypass permissions, and never answers a prompt itself.
+
+matchblox sends the keys only to a pane of your default tmux server, only
+for the agent that runs in it, and never while you type in the pane, while
+it is in copy mode, or while it shows a prompt or a question: there
+Shift+Tab picks an answer. If it cannot press, the agent sees the block as
+it did before.
+
+When the footer does not come back to auto mode, the session waits in
+Needs you as `mode`: "Auto mode did not come back after a retry: the
+footer reads manual mode on. Press Shift+Tab in this pane until it reads
+auto mode on." matchblox reads the footer again at the pane's next hook
+event and every 10 seconds. Between turns it presses back to auto mode
+itself. A mode you pick yourself stays: the item then goes.
+
+The setup step "Add the queue hooks" adds `PermissionDenied` and
+`PostToolUseFailure`. An install from before them shows the step again.
+Cursor's auto-review asks instead of blocking, so it needs none of this.
+Codex and OpenCode are not covered yet.
+
 An approval menu (Codex, OpenCode, Cursor) shows as `asks`. Answer it in its pane,
 where `Enter` takes the selected choice.
 

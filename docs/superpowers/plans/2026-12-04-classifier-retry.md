@@ -158,7 +158,17 @@ Run on 2026-12-05 with Claude Code 2.1.337 (it updated itself from 2.1.336), in 
 
 ## Codex and opencode result
 
-(Task 11 writes it.)
+Run on 2026-12-05.
+
+- **Codex 0.172:** not checked. `--approve-for-me` "routes approval requests through automatic review using the workspace-write sandbox" (its help). In a scratch repo, started with `--approve-for-me` in a separate tmux server, the TUI queued the request ("Queued follow-up inputs") and never started a turn in about 3 minutes, also after a second send. Its one warning said it ran in embedded mode. So it is unknown whether its review blocks a call or turns it into a prompt.
+- **opencode:** not installed on the build machine; not checked.
+- **Cursor 2026.12.01:** its help says auto-review "prompts for the rest": no block, nothing to build.
+
+Draft comment for #609 (posted only after the owner's yes):
+
+> Checked on 2026-12-05. Claude Code 2.1.337: built (retry in manual mode, then back to auto). Cursor: its auto-review turns a no into a prompt, so there is no dead end. Codex 0.172: not checked, the TUI did not start a turn in the probe. opencode: not installed on the build machine, not checked. A Codex or opencode block can get its own issue once someone can reproduce one.
+
+- 2026-12-05 (matchbloxpocket): when #606 lands, `internal/desklist` builds the NEEDS YOU group for the console and the phone. Whichever of #606 and this work merges second makes desklist's needs rule count `queue.StateAutoOff`, or the console and the phone disagree.
 
 ## Lens findings
 
