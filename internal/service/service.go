@@ -1252,6 +1252,25 @@ func (s *Service) broadcast() {
 // in its first snapshot; what the scan found, then and when it changes.
 // false: there is none yet, or it is the one the console last got.
 func (s *Service) stateFor(cl *client) (proto.State, bool) {
+	st, ok := s.stateOf(cl)
+	if !ok {
+		return proto.State{}, false
+	}
+	// A kick from a phone's act or a link's change sent every console and
+	// link the same state again. The parts that go once, on a change, go
+	// whenever they come; the rest is compared whole, out of s.mu: the doc
+	// is a value no one changes in place.
+	once := st.History != nil || st.Found != nil || st.Used != nil
+	rest := st
+	rest.History, rest.Found, rest.Used = nil, nil, nil
+	if !cl.changed(rest) && !once {
+		return proto.State{}, false
+	}
+	return st, true
+}
+
+// stateOf is the state for cl now, with the parts it has not had yet.
+func (s *Service) stateOf(cl *client) (proto.State, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
@@ -1274,15 +1293,6 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	st.Refreshes = s.refreshList()
 	if !cl.reviews {
 		st.Reviews, st.ReviewNote, st.Proposals, st.Unheld = nil, "", nil, nil // an older console
-	}
-	// A kick from a phone's act or a link's change sent every console and
-	// link the same state again. The parts that go once, on a change, go
-	// whenever they come; the rest is compared whole.
-	once := st.History != nil || st.Found != nil || st.Used != nil
-	rest := st
-	rest.History, rest.Found, rest.Used = nil, nil, nil
-	if !cl.changed(rest) && !once {
-		return proto.State{}, false
 	}
 	return st, true
 }
