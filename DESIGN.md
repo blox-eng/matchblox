@@ -115,14 +115,64 @@ proposed: the owner picks them.
 
 ## 3. The mark
 
-The mark is an isometric matchbox: three faces, a drawer, a striker on the
-side, and a match that stands on the drawer.
+The mark is the dots: four match heads in a 2 × 2 square, like the island's
+dots. The mark itself is three red heads and a dark one bottom-right; fifteen
+more colour sets are the app's other icons.
 
-- **Site:** `www/assets/matchblox-mark*.svg`, and the strike canvas in the
-  hero (`app.js`): blocks fall into the box, the drawer opens, the match
-  strikes and burns. In light mode it is daylight: the match lights only
-  while the pointer is on it.
-- **Console start screen:** the same mark, drawn with half-blocks (two pixels
+- **Geometry:** `viewBox="0 0 40 40"`; each head is a circle, `r="6"`, at
+  (13,13) top-left, (27,13) top-right, (13,27) bottom-left and (27,27)
+  bottom-right. Its fill is a radial gradient, `cx="50%" cy="42%" r="58%"`,
+  with stops at 0, .55 and 1. A lit head blooms: a `feGaussianBlur` of
+  `stdDeviation="1.8"` merged under it. An unlit head (black, white, ice)
+  does not. A black head has a 1-unit ring, `#4a443b` on a dark ground and
+  `#cbbfa9` on a light one; white and ice heads have the light ring on a
+  light ground only.
+- **Colours** (stops 0, .55, 1):
+
+  | Head | 0 | .55 | 1 | Lit |
+  |---|---|---|---|---|
+  | red | `#ff8a5c` | `#e2603d` | `#b8432a` | yes |
+  | amber | `#fff3c4` | `#ffd58a` | `#e0a24a` | yes |
+  | black | `#3a332b` | `#1c1914` | `#0c0a08` | no |
+  | blue | `#a9c2ff` | `#7c8bb0` | `#4d5a7c` | yes |
+  | green | `#9fe3a6` | `#4caf6a` | `#2d7a45` | yes |
+  | white | `#ffffff` | `#efe9dd` | `#c9c0ae` | no |
+  | pink | `#ffc2d6` | `#f08aab` | `#c25a7d` | yes |
+  | orange | `#ffc27a` | `#f28a2e` | `#b85c15` | yes |
+  | gold | `#fff0b8` | `#e8c25a` | `#a8832a` | yes |
+  | teal | `#a8efe6` | `#3fb5a8` | `#21786f` | yes |
+  | violet | `#d6c4ff` | `#9a7be6` | `#6447b0` | yes |
+  | ice | `#f2fbff` | `#bfe3f2` | `#86b6cc` | no |
+
+- **Sets** (top-left, top-right, bottom-left, bottom-right): `default`
+  Three red, one dark (red, red, red, black), the mark; `four-red` (red ×4);
+  `one-lit` (red, amber, red, red); `two-and-two` (red, amber, amber, red);
+  `ember` (black, black, black, red); `winter` (red, ice, ice, red);
+  `holidays` (red, green, green, red); `night-blue` (blue, red, red, blue);
+  `spring` (pink, green, green, pink); `summer` (orange, gold, gold,
+  orange); `autumn` (orange, red, red, gold); `halloween` (orange, black,
+  black, orange); `sea` (red, red, red, teal); `violet` (red, violet, red,
+  red); `monochrome` (white ×4); `inverse` (black, red, black, black).
+- **Files:** `internal/mark` is their one source. `go generate
+  ./internal/mark` (or `make -C ios icon`) writes them, and its test fails
+  when one is stale. Each set has a folder, `www/assets/mark/<set>/`:
+  `mark.svg` follows the system's light or dark mode, `mark-dark.svg` and
+  `mark-light.svg` are fixed, `mark-<dark|light>-<px>.png` come at 16, 32,
+  48, 64, 128, 180, 192, 256, 512 and 1024, `icon-<px>.png` stand on the
+  dark ground at 180, 192, 512 and 1024, and `favicon.ico` holds 16, 32 and
+  48. The mark is also at `www/assets/matchblox-mark*.svg` and
+  `www/favicon.ico`; the docs link to it. In the app's asset catalog,
+  `AppIcon` is the mark, `AppIcon-<set>` are the alternates, and
+  `icon-<set>` are the picker's previews; MatchbloxKit's
+  `AppIconChoice.all` lists the sets.
+- **Site:** the header draws the mark inline, and the page's theme strokes
+  its rings. The strike canvas in the hero (`app.js`) keeps the matchbox:
+  blocks fall into the box, the drawer opens, the match strikes and burns.
+  In light mode it is daylight: the match lights only while the pointer is
+  on it.
+- **Pocket:** the app's icon is the mark. Settings › App icon shows every
+  set; a tap makes it the icon.
+- **Console start screen:** the hero's matchbox, drawn with half-blocks (two pixels
   in each cell), 40 × 24 pixels. Fall to 300 ms, open to 380 ms, strike to
   480 ms, stand to 560 ms. In a dark terminal the match burns; in a light
   terminal it stays unlit. Any key stops it. `--no-motion` or `NO_MOTION=1`

@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The dots are matchblox's mark.** Four match heads in a square, three
+  lit and one dark, take the matchbox's place on the site, in the README,
+  in the docs and as the app's icon. In Pocket, Settings › App icon makes
+  any of 16 colour sets the icon on your home screen, from Four red to
+  Halloween. Every set is in `www/assets/mark/` as SVG, PNG in each size,
+  app icons and a favicon.
+
 ## [0.75.1] - 2026-12-05
 
 ### Changed
