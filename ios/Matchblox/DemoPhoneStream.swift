@@ -124,6 +124,16 @@ actor DemoPhoneStream: PhoneFeed {
             self.out = nil
             return
         }
+        // The UI test's busy desk: a fresh state every 0.7 s, as a real desk sends while an agent
+        // works, so a swipe runs while home takes new states.
+        if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoTicks") {
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    await self.tick()
+                }
+            }
+        }
         // The UI test's new ask: a row that asks on desk, 5 s after the start, so the test is on
         // the screen before the 1.5 s banner comes and goes.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoNewAsk") {
@@ -136,6 +146,16 @@ actor DemoPhoneStream: PhoneFeed {
     }
 
     #if DEBUG
+    /// One state of the busy desk: a working row says something new.
+    private func tick() {
+        guard let out else { return }
+        state.at = Date()
+        if let i = state.sessions.firstIndex(where: \.busy) {
+            state.sessions[i].said = ["Working, step \(Int(Date().timeIntervalSince1970 * 10) % 1000)"]
+        }
+        out.yield(.state(state))
+    }
+
     private func take(_ event: DemoDesk.Event) async {
         switch event {
         case .lose(let machine): await lose(machine)

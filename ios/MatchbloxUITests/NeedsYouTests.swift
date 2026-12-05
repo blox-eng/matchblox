@@ -457,6 +457,22 @@ final class NeedsYouTests: XCTestCase {
         expect(row(app, "desk", "migrate"), says: "Held until")
     }
 
+    /// The swipes work while the desk sends states, as a real desk does while an agent works
+    /// (0.9.14 lost them on a phone: the demo's desk sent no state while the swipe tests ran).
+    @MainActor
+    func testSwipesWorkWhileTheDeskSendsStates() {
+        let app = launched(extra: ["-demoActLog", "-demoTicks"])
+        swipe(row(app, "desk", "migrate"), left: true, full: true)
+        expect(app.staticTexts["demo-acts"], says: "1 acts sent")
+        XCTAssertEqual(last(app), "snooze:%3 host= text=15m confirm= id=cb3d218f65b7")
+        swipe(row(app, "build-box", "question"), left: true, full: false)
+        tapSwipe(app, "Snooze")
+        XCTAssertTrue(app.staticTexts["Snooze question"].waitForExistence(timeout: 5), app.debugDescription)
+        for end in ["15 min", "1 h", "Until it asks again"] {
+            XCTAssertTrue(dialogButton(app, end).exists, "Snooze does not offer \(end): \(app.debugDescription)")
+        }
+    }
+
     /// Snooze offers 15 min, 1 h and until it asks again; each sends its end.
     @MainActor
     func testSnoozeOffersThreeTimes() {
