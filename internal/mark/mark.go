@@ -48,8 +48,8 @@ type Set struct {
 
 // Sets are every colour set; the first is the mark.
 var Sets = []Set{
-	{"default", "Three red, one dark", [4]string{"red", "red", "red", "black"}},
 	{"four-red", "Four red", [4]string{"red", "red", "red", "red"}},
+	{"one-dark", "Three red, one dark", [4]string{"red", "red", "red", "black"}},
 	{"one-lit", "One lit", [4]string{"red", "amber", "red", "red"}},
 	{"two-and-two", "Two and two", [4]string{"red", "amber", "amber", "red"}},
 	{"ember", "Ember", [4]string{"black", "black", "black", "red"}},

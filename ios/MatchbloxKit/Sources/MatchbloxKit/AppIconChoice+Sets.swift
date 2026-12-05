@@ -3,8 +3,8 @@
 extension AppIconChoice {
     /// Every colour set of the mark; the first is the app's own icon.
     public static let all: [AppIconChoice] = [
-        AppIconChoice(slug: "default", name: "Three red, one dark"),
         AppIconChoice(slug: "four-red", name: "Four red"),
+        AppIconChoice(slug: "one-dark", name: "Three red, one dark"),
         AppIconChoice(slug: "one-lit", name: "One lit"),
         AppIconChoice(slug: "two-and-two", name: "Two and two"),
         AppIconChoice(slug: "ember", name: "Ember"),

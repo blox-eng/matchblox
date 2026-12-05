@@ -15,16 +15,16 @@ import (
 
 const root = "../.."
 
-func TestTheDefaultIsThreeRedOneDark(t *testing.T) {
+func TestTheMarkIsFourRed(t *testing.T) {
 	if len(Sets) != 16 {
 		t.Fatalf("%d sets, want 16", len(Sets))
 	}
 	d := Sets[0]
-	if d.Slug != "default" || d.Name != "Three red, one dark" {
-		t.Errorf("first set is %q %q, want default \"Three red, one dark\"", d.Slug, d.Name)
+	if d.Slug != "four-red" || d.Name != "Four red" || d.Heads != [4]string{"red", "red", "red", "red"} {
+		t.Errorf("first set is %+v, want four red heads", d)
 	}
-	if d.Heads != [4]string{"red", "red", "red", "black"} {
-		t.Errorf("default heads %v, want the dark head bottom-right", d.Heads)
+	if o := oneDark(t); o.Heads != [4]string{"red", "red", "red", "black"} {
+		t.Errorf("one-dark heads %v, want the dark head bottom-right", o.Heads)
 	}
 	seen := map[string]bool{}
 	for _, s := range Sets {
@@ -41,8 +41,8 @@ func TestTheDefaultIsThreeRedOneDark(t *testing.T) {
 }
 
 func TestRingsAndBloom(t *testing.T) {
-	dark := string(SVG(Sets[0], Dark))
-	light := string(SVG(Sets[0], Light))
+	dark := string(SVG(oneDark(t), Dark))
+	light := string(SVG(oneDark(t), Light))
 	if !strings.Contains(dark, `stroke="#4a443b"`) || !strings.Contains(light, `stroke="#cbbfa9"`) {
 		t.Errorf("the black head's ring is wrong:\n%s\n%s", dark, light)
 	}
@@ -63,7 +63,7 @@ func TestRingsAndBloom(t *testing.T) {
 
 // The lit head glows past its edge; the dark one does not.
 func TestRenderBlooms(t *testing.T) {
-	img := Render(Sets[0], Dark, 400, false)
+	img := Render(oneDark(t), Dark, 400, false)
 	// 7.5 units right of the top-left centre (13,13): past the head, inside the bloom.
 	if a := img.NRGBAAt(205, 130).A; a == 0 {
 		t.Error("no bloom beside a lit head")
@@ -76,6 +76,17 @@ func TestRenderBlooms(t *testing.T) {
 	if c := icon.NRGBAAt(0, 0); c.A != 255 || c.R != 0x0f {
 		t.Errorf("icon corner %v, want the dark ground", c)
 	}
+}
+
+func oneDark(t *testing.T) Set {
+	t.Helper()
+	for _, s := range Sets {
+		if s.Slug == "one-dark" {
+			return s
+		}
+	}
+	t.Fatal("no one-dark set")
+	return Set{}
 }
 
 // Every generated file is in the repository as the generator writes it now.
@@ -92,7 +103,7 @@ func TestAssetsAreUpToDate(t *testing.T) {
 			t.Errorf("%s is stale (run go generate ./internal/mark)", rel)
 		}
 	}
-	for _, dir := range generatedDirs() {
+	for _, dir := range generatedDirs(root) {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
@@ -109,7 +120,7 @@ func TestAssetsAreUpToDate(t *testing.T) {
 	}
 }
 
-// The site's pages draw the default mark inline, so it follows the page's theme.
+// The site's pages draw the mark inline, so it follows the page's theme.
 func TestPagesDrawTheMark(t *testing.T) {
 	want := InlineSVG(Sets[0])
 	for _, page := range []string{"www/index.html", "www/404.html"} {
@@ -118,7 +129,7 @@ func TestPagesDrawTheMark(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !strings.Contains(string(b), want) {
-			t.Errorf("%s does not draw the mark as InlineSVG(default) writes it:\n%s", page, want)
+			t.Errorf("%s does not draw the mark as InlineSVG(Sets[0]) writes it:\n%s", page, want)
 		}
 	}
 }

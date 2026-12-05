@@ -30,11 +30,16 @@ const (
 	swift   = "ios/MatchbloxKit/Sources/MatchbloxKit/AppIconChoice+Sets.swift"
 )
 
-// generatedDirs are the folders that hold only generated files.
-func generatedDirs() []string {
+// generatedDirs are the folders under root that hold only generated files:
+// the sets' folders, and every app icon set and icon preview of the catalog,
+// so a set that is renamed or gone leaves no folder behind.
+func generatedDirs(root string) []string {
 	dirs := []string{assets}
-	for _, s := range Sets {
-		dirs = append(dirs, catalog+appIconSet(s), catalog+"icon-"+s.Slug+".imageset")
+	for _, pattern := range []string{"AppIcon*.appiconset", "icon-*.imageset"} {
+		found, _ := filepath.Glob(filepath.Join(root, catalog, pattern))
+		for _, f := range found {
+			dirs = append(dirs, catalog+filepath.Base(f))
+		}
 	}
 	return dirs
 }
@@ -158,7 +163,7 @@ func pngOf(img image.Image) ([]byte, error) {
 // the generated folders that it no longer makes.
 func Write(root string) error {
 	files := build(math.MaxInt)
-	for _, dir := range generatedDirs() {
+	for _, dir := range generatedDirs(root) {
 		if err := os.RemoveAll(filepath.Join(root, dir)); err != nil {
 			return err
 		}

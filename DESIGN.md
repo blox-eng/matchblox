@@ -116,8 +116,8 @@ proposed: the owner picks them.
 ## 3. The mark
 
 The mark is the dots: four match heads in a 2 × 2 square, like the island's
-dots. The mark itself is three red heads and a dark one bottom-right; fifteen
-more colour sets are the app's other icons.
+dots. The mark itself is four red heads; fifteen more colour sets are the
+app's other icons.
 
 - **Geometry:** `viewBox="0 0 40 40"`; each head is a circle, `r="6"`, at
   (13,13) top-left, (27,13) top-right, (13,27) bottom-left and (27,27)
@@ -144,9 +144,9 @@ more colour sets are the app's other icons.
   | violet | `#d6c4ff` | `#9a7be6` | `#6447b0` | yes |
   | ice | `#f2fbff` | `#bfe3f2` | `#86b6cc` | no |
 
-- **Sets** (top-left, top-right, bottom-left, bottom-right): `default`
-  Three red, one dark (red, red, red, black), the mark; `four-red` (red ×4);
-  `one-lit` (red, amber, red, red); `two-and-two` (red, amber, amber, red);
+- **Sets** (top-left, top-right, bottom-left, bottom-right): `four-red`
+  Four red (red ×4), the mark; `one-dark` Three red, one dark (red, red,
+  red, black); `one-lit` (red, amber, red, red); `two-and-two` (red, amber, amber, red);
   `ember` (black, black, black, red); `winter` (red, ice, ice, red);
   `holidays` (red, green, green, red); `night-blue` (blue, red, red, blue);
   `spring` (pink, green, green, pink); `summer` (orange, gold, gold,

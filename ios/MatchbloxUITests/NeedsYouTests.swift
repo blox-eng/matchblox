@@ -303,11 +303,11 @@ final class NeedsYouTests: XCTestCase {
         let app = launched()
         app.buttons["Sidebar"].tap()
         app.buttons["Settings"].tap()
-        let mark = app.buttons["app-icon-default"]
+        let mark = app.buttons["app-icon-four-red"]
         XCTAssertTrue(mark.waitForExistence(timeout: 5), app.debugDescription)
         let icons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "app-icon-"))
         XCTAssertEqual(icons.count, 16, app.debugDescription)
-        XCTAssertEqual(mark.label, "Three red, one dark")
+        XCTAssertEqual(mark.label, "Four red")
         XCTAssertTrue(mark.isSelected, "the mark is not the chosen icon")
         app.swipeUp()
         keep(app, "9 app icon")
