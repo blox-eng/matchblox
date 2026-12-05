@@ -82,7 +82,9 @@ type PhoneReview struct {
 
 // PhoneReviews are the review cards of doc's sessions: those that need
 // the owner, and the quiet "ready" ones. No path, note or repository
-// leaves the host in them, nor a review no session owns.
+// leaves the host in them, nor a review no session owns. They go in
+// review.CardOf's order, so a read that names no card opens a session's
+// first card that needs the owner.
 func PhoneReviews(doc state.Doc) []PhoneReview {
 	var out []PhoneReview
 	for _, r := range doc.Reviews {
@@ -101,6 +103,7 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 		}
 		out = append(out, pr)
 	}
+	slices.SortStableFunc(out, func(a, b PhoneReview) int { return review.CardRank(a.State) - review.CardRank(b.State) })
 	return out
 }
 

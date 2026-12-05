@@ -113,3 +113,25 @@ func TestASessionOutsideTmuxGetsItsCardOnThePhone(t *testing.T) {
 		t.Fatalf("cards %+v, want bare's alone", got)
 	}
 }
+
+// A session's cards go in the order review.CardOf takes them, which a read
+// that names no card opens: an older Pocket draws the first that waits or
+// went out unreviewed, and opens that one.
+func TestPhoneCardsGoInTheOrderAReadOpensThem(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "api-fix", Pane: "%1"}}
+	doc.Reviews = []review.Summary{
+		{Session: "api-fix", Pane: "%1", Branch: "feat", Head: "1111111", State: "ready"},
+		{Session: "api-fix", Pane: "%1", Branch: "main", Head: "2222222", State: "waits"},
+		{Session: "api-fix", Pane: "%1", Branch: "main", Head: "3333333", State: "pushed-unreviewed"},
+	}
+	want, _ := review.CardOf(doc.Reviews, "%1", "api-fix")
+	got := PhoneReviews(doc)
+	var heads []string
+	for _, c := range got {
+		heads = append(heads, c.Head)
+	}
+	if !slices.Equal(heads, []string{"3333333", "2222222", "1111111"}) || got[0].Head != want.Head {
+		t.Fatalf("heads %v, want CardOf's %s first, then waits, then ready", heads, want.Head)
+	}
+}

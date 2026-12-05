@@ -1289,6 +1289,9 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		card = review.Summary{}
 	}
 	if prefix == proto.ReviewPrefix {
+		if phone && in.Head != "" && (head != in.Head || in.Branch != "" && branch != in.Branch) {
+			return proto.Result{Err: x.Name + " has a newer commit · review it first"} // the card it draws moved: never another card's change
+		}
 		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd), head, branch, card.Base)
 	}
 	if !parsed || in.Head == "" || in.Dir == "" {
