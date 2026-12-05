@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
@@ -62,25 +63,35 @@ type asset struct {
 }
 
 // build makes every generated file, by its path from the repository's root,
-// leaving out the images larger than limit pixels.
+// leaving out the images larger than limit pixels. It holds every image of
+// every set at once: use eachFile where memory matters.
 func build(limit int) map[string]asset {
-	each := make([]map[string]asset, len(Sets))
-	var wg sync.WaitGroup
-	for i, s := range Sets {
-		wg.Go(func() { each[i] = setFiles(s, limit) })
-	}
-	wg.Wait()
 	out := map[string]asset{}
-	for _, files := range each {
+	_ = eachFile(limit, func(files map[string]asset) error {
 		maps.Copy(out, files)
-	}
-	d := assets + Sets[0].Slug + "/"
-	out["www/assets/matchblox-mark.svg"] = out[d+"mark.svg"]
-	out["www/assets/matchblox-mark-dark.svg"] = out[d+"mark-dark.svg"]
-	out["www/assets/matchblox-mark-light.svg"] = out[d+"mark-light.svg"]
-	out["www/favicon.ico"] = out[d+"favicon.ico"]
-	out[swift] = asset{data: swiftSets()}
+		return nil
+	})
 	return out
+}
+
+// eachFile hands over the generated files one colour set at a time, then
+// the files shared by all sets, so only one set's images live at once.
+func eachFile(limit int, use func(map[string]asset) error) error {
+	for i, s := range Sets {
+		files := setFiles(s, limit)
+		if i == 0 {
+			d := assets + s.Slug + "/"
+			files["www/assets/matchblox-mark.svg"] = files[d+"mark.svg"]
+			files["www/assets/matchblox-mark-dark.svg"] = files[d+"mark-dark.svg"]
+			files["www/assets/matchblox-mark-light.svg"] = files[d+"mark-light.svg"]
+			files["www/favicon.ico"] = files[d+"favicon.ico"]
+			files[swift] = asset{data: swiftSets()}
+		}
+		if err := use(files); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setFiles are the files of one colour set.
@@ -125,12 +136,14 @@ func setFiles(s Set, limit int) map[string]asset {
 	out[dir+"favicon.ico"] = asset{ico: ico}
 
 	appicon := catalog + appIconSet(s) + "/"
-	if limit >= 1024 {
-		out[appicon+"AppIcon.png"] = out[dir+"icon-1024.png"]
+	if a, ok := out[dir+"icon-1024.png"]; ok {
+		out[appicon+"AppIcon.png"] = a
 	}
 	out[appicon+"Contents.json"] = asset{data: []byte(appIconContents)}
 	preview := catalog + "icon-" + s.Slug + ".imageset/"
-	out[preview+"icon.png"] = out[dir+"icon-180.png"]
+	if a, ok := out[dir+"icon-180.png"]; ok {
+		out[preview+"icon.png"] = a
+	}
 	out[preview+"Contents.json"] = asset{data: []byte(imageContents)}
 	return out
 }
@@ -161,29 +174,125 @@ func pngOf(img image.Image) ([]byte, error) {
 
 // Write writes every generated file under root, and removes the files in
 // the generated folders that it no longer makes.
-func Write(root string) error {
-	files := build(math.MaxInt)
+func Write(root string) error { return write(root, math.MaxInt) }
+
+// write leaves a file that already holds the same pixels as it is: float
+// maths differ by a hair across CPUs, and a rewrite would put megabytes of
+// unchanged images into the repository's history.
+func write(root string, limit int) error {
+	made := map[string]bool{}
+	err := eachFile(limit, func(files map[string]asset) error {
+		var (
+			wg   sync.WaitGroup
+			mu   sync.Mutex
+			errs []error
+		)
+		for rel, a := range files {
+			made[filepath.FromSlash(rel)] = true
+			wg.Go(func() {
+				path := filepath.Join(root, rel)
+				if old, err := os.ReadFile(path); err == nil && a.matches(old) {
+					return
+				}
+				if err := writeFile(path, a); err != nil {
+					mu.Lock()
+					errs = append(errs, err)
+					mu.Unlock()
+				}
+			})
+		}
+		wg.Wait()
+		return errors.Join(errs...)
+	})
+	if err != nil {
+		return err
+	}
 	for _, dir := range generatedDirs(root) {
-		if err := os.RemoveAll(filepath.Join(root, dir)); err != nil {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil || made[rel] {
+				return err
+			}
+			return os.Remove(path)
+		})
+		if err != nil {
 			return err
 		}
 	}
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		errs []error
-	)
-	for rel, a := range files {
-		wg.Go(func() {
-			if err := writeFile(filepath.Join(root, rel), a); err != nil {
-				mu.Lock()
-				errs = append(errs, err)
-				mu.Unlock()
+	return nil
+}
+
+// matches says if b, a file on disk, already holds a: the same bytes, or for
+// an image the same pixels within 2 levels a channel.
+func (a asset) matches(b []byte) bool {
+	switch {
+	case a.img != nil:
+		return samePixels(b, a.img)
+	case a.ico != nil:
+		g := icoImages(b)
+		if len(g) != len(a.ico) {
+			return false
+		}
+		for i := range g {
+			if !samePixels(g[i], a.ico[i]) {
+				return false
 			}
-		})
+		}
+		return true
 	}
-	wg.Wait()
-	return errors.Join(errs...)
+	return bytes.Equal(b, a.data)
+}
+
+func samePixels(got []byte, w image.Image) bool {
+	g, err := png.Decode(bytes.NewReader(got))
+	if err != nil || g.Bounds() != w.Bounds() {
+		return false
+	}
+	b := g.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if !near(g, w, x, y) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func near(g, w image.Image, x, y int) bool {
+	gr, gg, gb, ga := g.At(x, y).RGBA()
+	wr, wg, wb, wa := w.At(x, y).RGBA()
+	for _, d := range [][2]uint32{{gr, wr}, {gg, wg}, {gb, wb}, {ga, wa}} {
+		a, b := d[0]>>8, d[1]>>8
+		if a > b+2 || b > a+2 {
+			return false
+		}
+	}
+	return true
+}
+
+func icoImages(b []byte) [][]byte {
+	if len(b) < 6 {
+		return nil
+	}
+	n := int(binary.LittleEndian.Uint16(b[4:]))
+	var out [][]byte
+	for i := 0; i < n; i++ {
+		if len(b) < 6+16*(i+1) {
+			return nil
+		}
+		e := b[6+16*i:]
+		size := binary.LittleEndian.Uint32(e[8:])
+		off := binary.LittleEndian.Uint32(e[12:])
+		if int(off)+int(size) > len(b) {
+			return nil
+		}
+		out = append(out, b[off:off+size])
+	}
+	return out
 }
 
 func writeFile(path string, a asset) error {

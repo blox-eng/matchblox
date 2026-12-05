@@ -1,10 +1,6 @@
 package mark
 
 import (
-	"bytes"
-	"encoding/binary"
-	"image"
-	"image/png"
 	"io/fs"
 	"math"
 	"os"
@@ -90,19 +86,24 @@ func oneDark(t *testing.T) Set {
 }
 
 // Every generated file is in the repository as the generator writes it now.
-// Run `go generate ./internal/mark` after a change to the mark.
+// Run `go generate ./internal/mark` after a change to the mark. One set's
+// images at a time: all 16 at once peak near 2 GB.
 func TestAssetsAreUpToDate(t *testing.T) {
-	files := build(imageLimit)
-	for rel, want := range files {
-		got, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Errorf("%s: %v (run go generate ./internal/mark)", rel, err)
-			continue
+	made := map[string]bool{}
+	_ = eachFile(imageLimit, func(files map[string]asset) error {
+		for rel, want := range files {
+			made[rel] = true
+			got, err := os.ReadFile(filepath.Join(root, rel))
+			if err != nil {
+				t.Errorf("%s: %v (run go generate ./internal/mark)", rel, err)
+				continue
+			}
+			if !want.matches(got) {
+				t.Errorf("%s is stale (run go generate ./internal/mark)", rel)
+			}
 		}
-		if !same(t, rel, got, want) {
-			t.Errorf("%s is stale (run go generate ./internal/mark)", rel)
-		}
-	}
+		return nil
+	})
 	for _, dir := range generatedDirs(root) {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
@@ -112,7 +113,7 @@ func TestAssetsAreUpToDate(t *testing.T) {
 			if imageLimit < math.MaxInt && strings.HasSuffix(rel, ".png") {
 				return nil
 			}
-			if _, ok := files[filepath.ToSlash(rel)]; !ok {
+			if !made[filepath.ToSlash(rel)] {
 				t.Errorf("%s is not made by the generator: remove it", rel)
 			}
 			return nil
@@ -132,75 +133,4 @@ func TestPagesDrawTheMark(t *testing.T) {
 			t.Errorf("%s does not draw the mark as InlineSVG(Sets[0]) writes it:\n%s", page, want)
 		}
 	}
-}
-
-// same compares images by their pixels, within 2 levels a channel: the PNG
-// encoder and floating point may differ by a hair across Go versions and CPUs.
-func same(t *testing.T, rel string, got []byte, want asset) bool {
-	t.Helper()
-	switch {
-	case want.img != nil:
-		return samePixels(got, want.img)
-	case want.ico != nil:
-		g := icoImages(got)
-		if len(g) != len(want.ico) {
-			return false
-		}
-		for i := range g {
-			if !samePixels(g[i], want.ico[i]) {
-				return false
-			}
-		}
-		return true
-	}
-	return bytes.Equal(got, want.data)
-}
-
-func samePixels(got []byte, w image.Image) bool {
-	g, err := png.Decode(bytes.NewReader(got))
-	if err != nil {
-		return false
-	}
-	if g.Bounds() != w.Bounds() {
-		return false
-	}
-	b := g.Bounds()
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if !near(g, w, x, y) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func near(g, w image.Image, x, y int) bool {
-	gr, gg, gb, ga := g.At(x, y).RGBA()
-	wr, wg, wb, wa := w.At(x, y).RGBA()
-	for _, d := range [][2]uint32{{gr, wr}, {gg, wg}, {gb, wb}, {ga, wa}} {
-		a, b := d[0]>>8, d[1]>>8
-		if a > b+2 || b > a+2 {
-			return false
-		}
-	}
-	return true
-}
-
-func icoImages(b []byte) [][]byte {
-	if len(b) < 6 {
-		return nil
-	}
-	n := int(binary.LittleEndian.Uint16(b[4:]))
-	var out [][]byte
-	for i := 0; i < n; i++ {
-		e := b[6+16*i:]
-		size := binary.LittleEndian.Uint32(e[8:])
-		off := binary.LittleEndian.Uint32(e[12:])
-		if int(off+size) > len(b) {
-			return nil
-		}
-		out = append(out, b[off:off+size])
-	}
-	return out
 }
