@@ -154,6 +154,9 @@ type PhoneSession struct {
 	// Asks: a menu, a permit or a question waits for the owner.
 	Asks     bool `json:"asks,omitempty"`
 	Headless bool `json:"headless,omitempty"`
+	// Dot is the row's island dot: w waits for the owner, d finished its
+	// turn, b works, i quiet or held, o stopped by a limit.
+	Dot string `json:"dot,omitempty"`
 	// HeldUntil is when a snoozed hold lifts itself; zero: held until
 	// released, or not held.
 	HeldUntil time.Time `json:"held_until,omitzero"`

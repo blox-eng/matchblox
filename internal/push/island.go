@@ -40,12 +40,7 @@ func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) 
 
 	// A review that needs the owner leads, as on the phone's home: Build
 	// lists them first, and counts each reviewed session once.
-	reviewed := map[string]bool{}
-	for _, r := range doc.Reviews {
-		if review.NeedsOwner(r.State) {
-			reviewed[r.Session] = true
-		}
-	}
+	reviewed := Reviewed(doc)
 	cs.Needs = slices.DeleteFunc(cs.Needs, func(nd Need) bool { return nd.Kind != "review" })
 	cs.Need = 0
 	for _, s := range doc.Sessions {
@@ -73,16 +68,10 @@ func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) 
 			dots = append(dots, dotOf["waits"])
 			continue // counted as a review
 		}
-		it, queued := waitOf(d.Queue, s)
-		_, held := desklist.HoldOf(d.Holds, s)
-		_, head := ix.HeadRow(s)
-		own := desklist.GroupOf(s, held, head, queued)
-		var st string
+		st, own, it, queued := rowState(r, d, ix)
 		switch own {
 		case desklist.Waits:
-			st = "done"
-			if r.Asks || queued && waits(it) {
-				st = "waits"
+			if st == "waits" {
 				cs.Wait++
 				if queued && it.Since.After(cs.WaitAt) {
 					cs.WaitAt = it.Since.UTC()
@@ -93,15 +82,7 @@ func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) 
 				cs.Needs = append(cs.Needs, Need{N: n.Session(s.SessionID), Kind: kindOf(s, it, queued), ID: sample.PhoneID(s), Host: tagOf(r.Host)})
 			}
 		case desklist.Working:
-			st = "burns"
 			cs.Burn++
-		case desklist.Quiet:
-			st = "idle"
-			if !s.Out.IsZero() {
-				st = "out"
-			}
-		default:
-			st = "parked"
 		}
 		dots = append(dots, dotOf[st])
 		if st == "out" && (cs.Back.IsZero() || s.Out.Before(cs.Back)) {
@@ -159,6 +140,55 @@ func capDots(dots []byte) (string, int) {
 		}
 	}
 	return string(out), len(dots) - MaxDots
+}
+
+// Reviewed are the sessions of doc whose change waits for the owner's
+// review: each counts as a wait, on the island and on the phone's rows.
+func Reviewed(doc state.Doc) map[string]bool {
+	reviewed := map[string]bool{}
+	for _, r := range doc.Reviews {
+		if review.NeedsOwner(r.State) {
+			reviewed[r.Session] = true
+		}
+	}
+	return reviewed
+}
+
+// Dot is row r's island dot. d is the state of r's machine, ix the list's
+// index, and reviewed says r's change waits for the owner's review.
+func Dot(r desklist.Row, d state.Doc, ix desklist.Index, reviewed bool) string {
+	if reviewed {
+		return string(dotOf["waits"])
+	}
+	st, _, _, _ := rowState(r, d, ix)
+	return string(dotOf[st])
+}
+
+// rowState is row r's island state (waits, done, burns, idle, out or
+// parked), its own group, and its queue row if it has one.
+func rowState(r desklist.Row, d state.Doc, ix desklist.Index) (st string, own int, it queue.Item, queued bool) {
+	s := r.Session
+	it, queued = waitOf(d.Queue, s)
+	_, held := desklist.HoldOf(d.Holds, s)
+	_, head := ix.HeadRow(s)
+	own = desklist.GroupOf(s, held, head, queued)
+	switch own {
+	case desklist.Waits:
+		st = "done"
+		if r.Asks || queued && waits(it) {
+			st = "waits"
+		}
+	case desklist.Working:
+		st = "burns"
+	case desklist.Quiet:
+		st = "idle"
+		if !s.Out.IsZero() {
+			st = "out"
+		}
+	default:
+		st = "parked"
+	}
+	return st, own, it, queued
 }
 
 // waitOf is the queue row of s in q, the queue of s's own machine.

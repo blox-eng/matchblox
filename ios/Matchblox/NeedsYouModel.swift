@@ -25,6 +25,16 @@ final class NeedsYouModel {
         case outdated(PhoneStream.Outdated)
     }
 
+    /// Home's loading dots (`LoadingDots`): unlit until the first list, then the rows' dots for a
+    /// moment, then the list. A feed that stops ends them at once: its line says why.
+    enum Loading: Equatable {
+        case waiting
+        case arrived([IslandLook.Dot])
+        case done
+    }
+
+    private(set) var loading = Loading.waiting
+
     /// One computer: the paired host that opens its sessions, and what its feed said last.
     struct Link: Identifiable {
         let id: Int
@@ -626,6 +636,15 @@ final class NeedsYouModel {
         }
     }
 
+    /// The first list came: the dots take its rows' states, and the list shows after a moment.
+    private func listCame() {
+        loading = .arrived(IslandLook.dots(of: sections.flatMap(\.rows).map(\.session)))
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            self?.loading = .done
+        }
+    }
+
     private func handle(_ event: PhoneStream.Event, link: Int) {
         guard let id = links.firstIndex(where: { $0.id == link }) else { return }
         switch event {
@@ -641,6 +660,7 @@ final class NeedsYouModel {
             let before = Set(asking.map(Self.key))
             links[id].state = claimed
             refreshPairing()
+            if loading == .waiting { listCame() }
             let after = asking
             if seeded.contains(link), let new = after.first(where: { !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
                 drop(new)
@@ -657,6 +677,7 @@ final class NeedsYouModel {
             }
         case .error(let why):
             links[id].problem = why
+            if loading == .waiting { loading = .done }
         case .outdated(let outdated):
             links[id].phase = .outdated(outdated)
             refreshPairing()

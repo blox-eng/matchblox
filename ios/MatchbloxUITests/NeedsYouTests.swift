@@ -206,6 +206,20 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(question.count, 1)
     }
 
+    /// Before the first list, home shows the island's dots and what it waits for; then the list.
+    @MainActor
+    func testHomeLoadsAsTheIslandsDots() {
+        let app = launched(extra: ["-demoListLate"], rows: false)
+        let loading = app.staticTexts["loading"]
+        XCTAssertTrue(loading.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(loading.label, "Loading sessions…")
+        keep(app, "0 loading dots")
+        XCTAssertTrue(row(app, "desk", "api-fix").waitForExistence(timeout: 10), app.debugDescription)
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: loading)
+        waitForExpectations(timeout: 5)
+    }
+
     /// ⚙ opens settings, and its back, top left where iOS puts it, returns home.
     @MainActor
     func testSettingsHasAWayBack() {

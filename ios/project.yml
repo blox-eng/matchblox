@@ -26,6 +26,7 @@ targets:
           - Demo/machine.tar
       - path: MatchbloxIsland/IslandAttributes.swift
       - path: Shared/Match.swift
+      - path: Shared/Dots.swift
       # The console's command table. testdata/keys/commands.json links to this file.
       - path: ../internal/keycmd/commands.json
         buildPhase: resources
@@ -114,6 +115,7 @@ targets:
       - path: MatchbloxIsland
       - path: Matchblox/Tokens.swift
       - path: Shared/Match.swift
+      - path: Shared/Dots.swift
     info:
       path: MatchbloxIsland/Info.plist
       properties:

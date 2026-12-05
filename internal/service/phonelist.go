@@ -3,6 +3,7 @@ package service
 import (
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
@@ -52,7 +53,8 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 		}
 		p.Hosts = append(p.Hosts, h)
 	}
-	rows, _ := desklist.Build(in)
+	rows, ix := desklist.Build(in)
+	reviewed := push.Reviewed(home)
 	for _, r := range rows {
 		host, doc := r.Session.Host, docs[r.Session.Host]
 		ps, ok := cards[host][sample.PhoneID(r.Session)]
@@ -61,6 +63,7 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 			ps = proto.Phone(doc, host).Sessions[0]
 		}
 		ps.Group, ps.Asks, ps.Headless = desklist.GroupNames[r.Group], r.Asks, r.Headless
+		ps.Dot = push.Dot(r, doc, ix, host == self.Name && r.Session.Name != "" && reviewed[r.Session.Name])
 		if h, held := desklist.HoldOf(doc.Holds, r.Session); held {
 			ps.HeldUntil = h.Until
 		}

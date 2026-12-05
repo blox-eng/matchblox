@@ -112,6 +112,16 @@ actor DemoPhoneStream: PhoneFeed {
             out.yield(.state(state))
             return
         }
+        // The UI test's slow desk: the list comes 2 s after the hello, so home shows its loading dots.
+        if ProcessInfo.processInfo.arguments.contains("-demoListLate") {
+            out.yield(.live(host: state.host, panes: true, list: true))
+            let late = state
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                out.yield(.state(late))
+            }
+            return
+        }
         #endif
         out.yield(.live(host: state.host, panes: true, list: true))
         out.yield(.state(state))

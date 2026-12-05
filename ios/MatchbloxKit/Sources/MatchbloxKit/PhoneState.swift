@@ -88,6 +88,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var headless: Bool
     /// When a snooze lifts by itself.
     public var heldUntil: Date?
+    /// The row's island dot, as the desk names it (`IslandLook.Dot`); empty from an older desk.
+    public var dot: String
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 
@@ -95,7 +97,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         id: String = "", number: Int? = nil, pane: String, name: String, agent: String = "", host: String, repo: String = "",
         chain: String? = nil, word: String, busy: Bool = false, permits: Bool = false, ask: PhoneAsk? = nil,
         said: [String] = [], statusAt: Date? = nil, turnEnd: Date? = nil,
-        group: String = "", asks: Bool = false, headless: Bool = false, heldUntil: Date? = nil
+        group: String = "", asks: Bool = false, headless: Bool = false, heldUntil: Date? = nil, dot: String = ""
     ) {
         self.id = id
         self.number = number
@@ -116,6 +118,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         self.asks = asks
         self.headless = headless
         self.heldUntil = heldUntil
+        self.dot = dot
     }
 
     /// The session among its host's: its pane, or its id for an agent outside tmux, which has no
@@ -137,7 +140,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, number, pane, name, agent, host, repo, chain, word, busy, permits, ask, said, group, asks, headless
+        case id, number, pane, name, agent, host, repo, chain, word, busy, permits, ask, said, group, asks, headless, dot
         case statusAt = "status_at"
         case turnEnd = "turn_end"
         case heldUntil = "held_until"
@@ -165,6 +168,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         asks = try c.decodeIfPresent(Bool.self, forKey: .asks) ?? false
         headless = try c.decodeIfPresent(Bool.self, forKey: .headless) ?? false
         heldUntil = try RFC3339.decode(c, .heldUntil)
+        dot = try c.decodeIfPresent(String.self, forKey: .dot) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -188,6 +192,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if asks { try c.encode(asks, forKey: .asks) }
         if headless { try c.encode(headless, forKey: .headless) }
         try RFC3339.encode(heldUntil, &c, .heldUntil)
+        if !dot.isEmpty { try c.encode(dot, forKey: .dot) }
     }
 }
 

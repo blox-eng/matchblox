@@ -39,6 +39,8 @@ struct NeedsYouView: View {
                 .fill(Theme.hair)
                 .frame(height: 1)
             list
+                .overlay { loadingDots }
+                .animation(.easeOut(duration: 0.35), value: model.loading)
         }
         .background(Theme.bg.ignoresSafeArea())
         .overlay(alignment: .top) { bannerView }
@@ -154,6 +156,22 @@ struct NeedsYouView: View {
     }
 
     // MARK: The list
+
+    /// The island's dots while the first list comes; the list fades in once they took its states.
+    @ViewBuilder private var loadingDots: some View {
+        switch model.loading {
+        case .waiting where !model.links.isEmpty:
+            LoadingDots(line: model.reachLines.first ?? "Loading sessions…", arrived: nil)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        case .arrived(let dots):
+            LoadingDots(line: LoadingDots.counts(dots), arrived: dots)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        case .waiting, .done:
+            EmptyView()
+        }
+    }
 
     private var list: some View {
         List {

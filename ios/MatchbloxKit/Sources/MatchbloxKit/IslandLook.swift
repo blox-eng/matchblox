@@ -75,9 +75,18 @@ public enum IslandLook {
     /// At most `max` dots in the desk's order, every wait among them first, and how many
     /// sessions are left out (the muted `+N`).
     public static func dotsShown(_ s: IslandState, max: Int) -> (dots: [Dot], more: Int) {
-        let all = dots(s)
-        let beyond = s.dots.isEmpty ? 0 : s.more
-        guard all.count > max else { return (all, beyond) }
+        let shown = capped(dots(s), max: max)
+        return (shown.dots, shown.more + (s.dots.isEmpty ? 0 : s.more))
+    }
+
+    /// The home list's rows as the island's dots, by the letter the desk gives each row, and at
+    /// most `max` as the island keeps them: the loading screen is the island it turns into.
+    public static func dots(of sessions: [PhoneSession], max: Int = wideDots) -> [Dot] {
+        capped(sessions.map { $0.dot.first.flatMap(Dot.init(rawValue:)) ?? .idle }, max: max).dots
+    }
+
+    private static func capped(_ all: [Dot], max: Int) -> (dots: [Dot], more: Int) {
+        guard all.count > max else { return (all, 0) }
         var keep = Set<Int>()
         for waits in [true, false] {
             for (i, d) in all.enumerated() where keep.count < max && (d == .waits) == waits {
@@ -85,7 +94,7 @@ public enum IslandLook {
             }
         }
         let shown = all.indices.filter(keep.contains).map { all[$0] }
-        return (shown, all.count - shown.count + beyond)
+        return (shown, all.count - shown.count)
     }
 
     /// Where the compact island puts its dot `i`: the column counted from the camera, so the

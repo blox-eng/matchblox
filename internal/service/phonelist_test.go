@@ -227,3 +227,21 @@ func TestPhoneGoldenMatchesTheVector(t *testing.T) {
 		t.Errorf("the vector names no group")
 	}
 }
+
+// TestPhoneRowsCarryTheIslandsDots: each row names its island dot, so the
+// phone draws its loading dots as the island does, and computes none.
+// The letters are TestIslandDotsFollowTheList's, for the same fixture.
+func TestPhoneRowsCarryTheIslandsDots(t *testing.T) {
+	s := deskOfTwoHosts(t, liveBuildBox(t))
+	st, ok := s.phoneStateFor(false, nil, "")
+	if !ok {
+		t.Fatal("no phone state")
+	}
+	var got strings.Builder
+	for _, p := range st.Sessions {
+		got.WriteString(p.Dot)
+	}
+	if got.String() != "wwbidwdbibibbiiii" {
+		t.Fatalf("the rows' dots are %q, want the island's", got.String())
+	}
+}

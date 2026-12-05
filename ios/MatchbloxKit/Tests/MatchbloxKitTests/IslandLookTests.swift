@@ -418,4 +418,22 @@ final class IslandLookTests: XCTestCase {
         let s = IslandState(host: "f10f7812", burn: 0, wait: 0, top: top("idle"), accounts: [], stoker: false)
         XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812")
     }
+
+    /// The loading screen's dots are the rows' dots as the desk names them, in its order; past
+    /// the cap every wait stays, as on the island.
+    func testTheLoadingDotsAreTheRowsDots() {
+        let rows = ["w", "b", "i", "d", "o", "", "x"].map { PhoneSession(pane: "%1", name: "s", host: "desk", word: "idle", dot: $0) }
+        XCTAssertEqual(IslandLook.dots(of: rows), [.waits, .works, .idle, .done, .out, .idle, .idle])
+
+        let many = (0..<30).map { PhoneSession(pane: "%\($0)", name: "s", host: "desk", word: "idle", dot: $0 == 29 ? "w" : "b") }
+        let shown = IslandLook.dots(of: many)
+        XCTAssertEqual(shown.count, IslandLook.wideDots)
+        XCTAssertEqual(shown.last, .waits, "the wait past the cap stays")
+    }
+
+    /// The shared vector carries each row's dot: the desk's island letters for the same list.
+    func testTheVectorsRowsCarryTheIslandsDots() throws {
+        let desk = try PhoneState.decodeList(testdata("phone/demo.json"))[0]
+        XCTAssertEqual(String(desk.sessions.map(\.dot).joined()), "wwbidwdbibibbiiii")
+    }
 }
