@@ -571,7 +571,7 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 		}
 	}
 	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + viewsStamp(next.views) +
-		strings.Join(next.silent, " ") + "|" + strings.Join(next.torn, " ") + s.reviewScan.cfgStamp
+		strings.Join(next.silent, " ") + "|" + strings.Join(next.torn, " ") + s.reviewScan.cfgStamp + s.forge.stamp(s.now())
 	if next.stamp == last.stamp {
 		next.sums = last.sums
 		return next

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
 )
@@ -186,5 +187,40 @@ func TestGhRunsFromTheRecordsWithAScrubbedEnv(t *testing.T) {
 	}
 	if strings.Contains(got, "GIT_DIR") || strings.Contains(got, "GH_REPO") {
 		t.Fatalf("gh got the service's other settings:\n%s", got)
+	}
+}
+
+// A "not merged" answer is not kept for good: the pull request may merge
+// later. It is asked again after a minute, then after two, doubling to an
+// hour; once it is merged, the card clears.
+func TestANotMergedAnswerIsAskedAgainLater(t *testing.T) {
+	var head string
+	var merged atomic.Bool
+	w, asks := githubWorld(t, func([]string) ([]byte, error) {
+		if merged.Load() {
+			return pulls("main", "2026-12-04T10:00:00Z", head, head), nil
+		}
+		return pulls("main", "", head, head), nil
+	})
+	now := time.Now()
+	w.s.Now = func() time.Time { return now }
+	head = w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	for _, step := range []struct {
+		after time.Duration
+		asks  int32
+	}{{0, 1}, {30 * time.Second, 1}, {31 * time.Second, 2}, {time.Minute, 2}, {time.Minute + time.Second, 3}} {
+		now = now.Add(step.after)
+		if got := w.scan(); !pushedUnreviewed(got, "main", head) || asks.Load() != step.asks {
+			t.Fatalf("+%v: Reviews = %+v after %d asks, want the card after %d", step.after, got, asks.Load(), step.asks)
+		}
+	}
+	if _, known := mustRecords(t, w.s).PR(w.remote, "main", head); known {
+		t.Fatal("a not-merged answer is kept in the records")
+	}
+	merged.Store(true)
+	now = now.Add(4*time.Minute + time.Second)
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v once the pull request merged, want none", got)
 	}
 }

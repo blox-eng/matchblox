@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -24,16 +25,79 @@ const forgeTimeout = 10 * time.Second
 // forgeMaxAnswer bounds what gh may answer.
 const forgeMaxAnswer = 4 << 20
 
+// Backoff of the asks of the forge about one head: a pull request not
+// merged yet may merge later, and a forge that failed may answer later.
+const (
+	forgeFirstWait = time.Minute
+	forgeMaxWait   = time.Hour
+)
+
+// forgeAsks is when each head's pull requests are asked again, by url,
+// branch and head, and what the last ask said.
+type forgeAsks struct {
+	mu    sync.Mutex
+	by    map[string]forgeBackoff
+	asked int // asks so far
+}
+
+type forgeBackoff struct {
+	next  time.Time
+	delay time.Duration
+	why   string
+}
+
+// stamp changes when a head's ask comes due, and with each ask: the
+// scan judges its card again then.
+func (f *forgeAsks) stamp(now time.Time) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	due := false
+	for _, b := range f.by {
+		due = due || !now.Before(b.next)
+	}
+	return fmt.Sprintf("forge %d %v", f.asked, due)
+}
+
 // mergedPR tells whether head reached branch of the remote at url through
 // a merged pull request into branch, as GitHub says (the owner's ruling,
 // 2026-12-04: such a head was reviewed there). why says why the forge
-// could not be asked. An answer is kept, signed, so each head is asked
-// once; a merged head becomes a pass, which later pushes are measured
-// from.
+// could not be asked. A merged answer is kept, signed, and the head
+// becomes a pass, which later pushes are measured from. Any other answer
+// is asked again after forgeFirstWait, the wait doubling to forgeMaxWait.
 func (s *Service) mergedPR(ctx context.Context, records *review.Records, url, branch, head string) (merged bool, why string) {
-	if merged, known := records.PR(url, branch, head); known {
-		return merged, ""
+	if merged, known := records.PR(url, branch, head); known && merged {
+		return true, ""
 	}
+	key := url + " " + branch + " " + head
+	s.forge.mu.Lock()
+	b, asked := s.forge.by[key]
+	s.forge.mu.Unlock()
+	if asked && s.now().Before(b.next) {
+		return false, b.why
+	}
+	merged, why = s.askForge(ctx, records, url, branch, head)
+	s.forge.mu.Lock()
+	defer s.forge.mu.Unlock()
+	s.forge.asked++
+	if s.forge.by == nil {
+		s.forge.by = map[string]forgeBackoff{}
+	}
+	if merged {
+		delete(s.forge.by, key)
+		return true, ""
+	}
+	b.delay = min(max(2*b.delay, forgeFirstWait), forgeMaxWait)
+	s.forge.by[key] = forgeBackoff{next: s.now().Add(b.delay), delay: b.delay, why: why}
+	for k, o := range s.forge.by { // a head not asked about for long is gone
+		if s.now().Sub(o.next) > forgeMaxWait {
+			delete(s.forge.by, k)
+		}
+	}
+	return false, why
+}
+
+// askForge asks the forge, once, as mergedPR says.
+func (s *Service) askForge(ctx context.Context, records *review.Records, url, branch, head string) (merged bool, why string) {
 	repoOf := s.forgeRepo
 	if repoOf == nil {
 		repoOf = githubRepo
@@ -61,15 +125,16 @@ func (s *Service) mergedPR(ctx context.Context, records *review.Records, url, br
 	if err != nil {
 		return false, "GitHub's answer does not read: the pull request was not checked"
 	}
-	if err := records.RecordPR(review.PRAnswer{URL: url, Branch: branch, Head: head, Merged: merged}); err != nil {
+	if !merged {
+		return false, ""
+	}
+	if err := records.RecordPR(review.PRAnswer{URL: url, Branch: branch, Head: head, Merged: true}); err != nil {
 		return false, "the answer of GitHub is not kept: " + err.Error()
 	}
-	if merged {
-		if err := records.AddPass(review.Pass{URL: url, Ref: "refs/heads/" + branch, Head: head}); err != nil {
-			return false, "the merged pull request is not kept: " + err.Error()
-		}
+	if err := records.AddPass(review.Pass{URL: url, Ref: "refs/heads/" + branch, Head: head}); err != nil {
+		return false, "the merged pull request is not kept: " + err.Error()
 	}
-	return merged, ""
+	return true, ""
 }
 
 // mergedInto reads gh's answer of commits/<head>/pulls strictly: one JSON
