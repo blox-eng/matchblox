@@ -105,6 +105,9 @@ func recordPushTo(s *Service, p review.PushRecord) error {
 	if err != nil {
 		return err
 	}
+	if p.Dir != "" {
+		p.Dir = realPath(p.Dir) // the push act keeps a checkout by its real path
+	}
 	return records.RecordPush(p)
 }
 
