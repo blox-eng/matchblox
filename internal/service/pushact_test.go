@@ -575,3 +575,36 @@ func TestACheckoutOnAnotherCheckoutsGitFolderRecordsNothing(t *testing.T) {
 		})
 	}
 }
+
+// Another live session works in a partial clone elsewhere, which the
+// reader refuses. It owns its own folder only: m0's push from a worktree
+// of its repository is still recorded. One that works inside that
+// worktree, refused too, takes it.
+func TestARefusedSessionFolderOwnsOnlyItsPath(t *testing.T) {
+	for where, mine := range map[string]bool{"elsewhere": true, "inside the worktree": false} {
+		t.Run(where, func(t *testing.T) {
+			w := newScanWorld(t, "main")
+			wt := filepath.Join(t.TempDir(), "wt")
+			w.git(w.repo, "worktree", "add", "-q", "-b", "side", wt)
+			partial := filepath.Join(t.TempDir(), "partial")
+			if !mine {
+				partial = filepath.Join(wt, "partial")
+			}
+			w.git(filepath.Dir(partial), "init", "-q", partial)
+			w.git(partial, "config", "extensions.partialclone", "origin")
+			w.s.mu.Lock()
+			w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m2", Pane: "%2", Cwd: partial})
+			w.s.mu.Unlock()
+			onTestServer(w.s)
+			w.s.procCwd = func(int) (string, bool) { return wt, true }
+			w.s.PeerPane = func(int) string { return "%0" }
+			side := w.git(wt, "rev-parse", "HEAD")
+			_ = pushOver(t, w.s, 4242, proto.PushAsk{Dir: wt, Remote: "origin", URL: w.remote,
+				Refs: "refs/heads/side " + side + " refs/heads/side " + strings.Repeat("0", 40) + "\n"})
+			ps, _ := kept(w.s)
+			if got := slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == wt && p.Owner.Pane == "%0" }); got != mine {
+				t.Fatalf("m0's push from its worktree recorded: %v, want %v (pushes %+v)", got, mine, ps)
+			}
+		})
+	}
+}

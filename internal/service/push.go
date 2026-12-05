@@ -267,8 +267,9 @@ func (s *Service) callerIn(pid int, dir string) bool {
 // repository it started in, or one inside the folder it started in when
 // that is no repository, that no other live session started in. It is
 // decided anew on each ask, from the live sessions: an earlier push grants
-// nothing. Another session whose folder cannot be read fails it. A push of
-// no owner owns no card: it is recorded as before.
+// nothing. Another session whose folder cannot be read fails it; one whose
+// repository the reader refuses takes only a checkout its folder is in. A
+// push of no owner owns no card: it is recorded as before.
 func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, owner review.Owner, dir string) bool {
 	if owner == (review.Owner{}) {
 		return true
@@ -287,6 +288,12 @@ func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, owner rev
 			return "", strings.Contains(err.Error(), "not a git repository")
 		}
 		return strings.TrimSpace(string(out)), true
+	}
+	// refused: the reader will not read d's repository, a partial clone
+	// say, so its checkout is not known: it holds d and no folder above
+	refused := func(d string) bool {
+		_, err := run(ctx, d, "rev-parse", "--show-toplevel")
+		return err != nil && strings.Contains(err.Error(), "gitread: refused")
 	}
 	common := func(d string) string {
 		out, err := run(ctx, d, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -318,6 +325,12 @@ func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, owner rev
 	}
 	for i, x := range sessions {
 		if i == mine {
+			continue
+		}
+		if x.Cwd != "" && refused(x.Cwd) {
+			if inside(dir, x.Cwd) {
+				return false
+			}
 			continue
 		}
 		if t, ok := top(x.Cwd); !ok || t == dir {
