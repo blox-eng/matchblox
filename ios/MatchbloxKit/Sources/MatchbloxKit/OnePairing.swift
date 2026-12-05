@@ -14,6 +14,12 @@ import Foundation
 /// paired computer that shows by itself goes. The keys a desk named for a machine are kept while
 /// it lists that machine, so its "not reachable" line never sits beside the same machine's live
 /// rows; kept keys only ever hide an entry, never a paired computer.
+///
+/// Two paired computers that list each other both stay: each session shows once by its phone id
+/// (`OneRow`), and a desk's listing that lists a session another paired computer runs is that
+/// computer, whatever name the desk gives it, so it folds into that computer's chip. The match is
+/// kept while the desk lists the machine, so its "not reachable" line never sits beside the
+/// computer's own live rows.
 public struct OnePairing: Equatable, Sendable {
     /// One paired computer's feed, as home has it.
     public struct Feed: Sendable {
@@ -82,6 +88,11 @@ public struct OnePairing: Equatable, Sendable {
     private var gaveWay: Set<Int> = []
     /// Since when a paired computer that gave way lists other rows than its desk does.
     private var differs: [Int: Date] = [:]
+    /// The listings that are a paired computer shown by itself, by a session both list: their
+    /// chips go, and that computer's chip stands for them.
+    public private(set) var folded: Set<Source> = []
+    /// The paired computer each listing was last seen to be, by a session both list.
+    private var sameAs: [Source: Int] = [:]
 
     public init() {}
 
@@ -161,9 +172,27 @@ public struct OnePairing: Equatable, Sendable {
         }
         self.through = through.filter { !hidden.contains(Source(link: $0.via, host: $0.machine)) }
         self.hidden = hidden
+        fold(feeds, listed: names)
         self.gaveWay = gaveWay.filter { hidden.contains(.own($0)) }
         self.differs = differs.filter { self.gaveWay.contains($0.key) }
         settles = self.differs.values.map { $0.addingTimeInterval(Self.grace) }.min()
+    }
+
+    /// A listing that lists a session a paired computer runs is that computer.
+    private mutating func fold(_ feeds: [Feed], listed: Set<Source>) {
+        var sameAs = self.sameAs.filter { listed.contains($0.key) }
+        for feed in feeds {
+            for session in feed.state?.sessions ?? [] where !session.own && !session.id.isEmpty {
+                let runs = feeds.first { other in
+                    other.link != feed.link && other.state?.sessions.contains { $0.own && $0.id == session.id } == true
+                }
+                if let runs { sameAs[Source(link: feed.link, host: session.host)] = runs.link }
+            }
+        }
+        self.sameAs = sameAs.filter { listed.contains($0.key) }
+        folded = Set(self.sameAs.filter { _, link in
+            !hidden.contains(.own(link)) && feeds.contains { $0.link == link && $0.state != nil }
+        }.keys)
     }
 
     private enum Way { case shows, givesWay(differsSince: Date?) }

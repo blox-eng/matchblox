@@ -45,14 +45,14 @@ public enum MachineChips {
     }
 
     /// One chip per machine: each desk's list of machines, or a paired computer that sends none.
-    /// A machine another link shows has no chip here.
+    /// A machine another link shows, or that is another paired computer, has no chip here.
     public static func chips(_ links: [Link], pairing: OnePairing) -> [MachineChip] {
         var out: [MachineChip] = []
         for link in links {
             if link.list, !link.hosts.isEmpty {
                 for host in link.hosts {
                     let source = OnePairing.Source.of(host, link: link.id)
-                    guard !pairing.hidden.contains(source) else { continue }
+                    guard !pairing.hidden.contains(source), !pairing.folded.contains(source) else { continue }
                     out.append(MachineChip(source: source, name: host.name, reachable: host.reachable && link.live, why: host.why,
                                            via: link.label, label: host.name))
                 }

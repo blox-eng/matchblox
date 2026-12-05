@@ -15,7 +15,8 @@ All notable changes to matchblox are in this file. The format follows
   out of reach says so in one line, never as an empty list. A
   `build-box` session opens, answers and buzzes like a desk one, through
   the desk. A machine you also paired directly shows once, and Settings
-  offers to remove that pairing. A desk on an older matchblox says
+  offers to remove that pairing. Two computers that list each other show
+  each session once, with one chip each. A desk on an older matchblox says
   `Update matchblox on desk to see every machine`.
 - **Swipe to hold, snooze or kill.** Swipe a row right to hold it, left
   to snooze it for 15 min, 1 h or until it asks again, or to kill it. A

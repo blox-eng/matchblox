@@ -168,6 +168,7 @@ final class NeedsYouModel {
         struct Feed: Equatable {
             let id: Int
             let state: PhoneState?
+            let live: Bool
             let list: Bool
             let reviews: ReviewSnapshot
         }
@@ -184,7 +185,7 @@ final class NeedsYouModel {
     private func worked() -> (lists: [(link: Link, list: DeskList)], sections: [Section]) {
         let inputs = HomeInputs(
             chip: chip, hidden: pairing.hidden,
-            feeds: links.map { HomeInputs.Feed(id: $0.id, state: $0.state, list: $0.list, reviews: $0.reviews) }
+            feeds: links.map { HomeInputs.Feed(id: $0.id, state: $0.state, live: $0.phase == .live, list: $0.list, reviews: $0.reviews) }
         )
         if let home, home.inputs == inputs { return (home.lists, home.sections) }
         let lists = buildLists()
@@ -194,14 +195,19 @@ final class NeedsYouModel {
     }
 
     /// Each link's rows for the chip, as its desk ordered them, without the machines another
-    /// link shows.
+    /// link shows, and each session once (`OneRow`).
     private var lists: [(link: Link, list: DeskList)] { worked().lists }
 
     private func buildLists() -> [(link: Link, list: DeskList)] {
-        links.compactMap { link in
-            guard let state = link.state, let chip = deskChip(on: link) else { return nil }
-            var shown = state
-            shown.sessions.removeAll { pairing.hidden.contains(.of($0, link: link.id)) }
+        let once = OneRow.once(links.compactMap { link in
+            link.state.map { state in
+                OneRow.List(link: link.id, live: link.phase == .live,
+                            sessions: state.sessions.filter { !pairing.hidden.contains(OnePairing.Source.of($0, link: link.id)) })
+            }
+        })
+        return links.compactMap { link in
+            guard var shown = link.state, let chip = deskChip(on: link) else { return nil }
+            shown.sessions = once.first { $0.link == link.id }?.sessions ?? []
             return (link: link, list: DeskList(state: shown, chip: chip, list: link.list))
         }
     }
