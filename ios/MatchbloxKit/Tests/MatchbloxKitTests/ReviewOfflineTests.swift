@@ -36,7 +36,24 @@ final class ReviewOfflineTests: XCTestCase {
         XCTAssertEqual(comments.unsent.count, 1)
         let acts = await log.acts
         XCTAssertEqual(acts.map(\.recID), ["review:%3", "review-comments:%3"])
-        XCTAssertEqual(try ReviewSample.text(acts[1])["dir"] as? String, "t:9f8e7d6c5b4a39281706f5e4")
+        let read = try ReviewSample.text(acts[0])
+        XCTAssertEqual(read["branch"] as? String, "api-fix", "the read names the card's branch, so the desk picks that card")
+        XCTAssertEqual(read["head"] as? String, "3f9a2c1d")
+        let comments2 = try ReviewSample.text(acts[1])
+        XCTAssertEqual(comments2["dir"] as? String, "t:9f8e7d6c5b4a39281706f5e4")
+        XCTAssertEqual(comments2["branch"] as? String, "api-fix")
+        XCTAssertEqual(comments2["base"] as? String, "1a2b3c4d", "the change shown is base..head")
+    }
+
+    /// A read the desk cannot serve says why in its own words: fetch first, or an older
+    /// matchblox on the machine.
+    func testAReadTheDeskRefusesShowsItsWords() async {
+        for why in ["fetch first: the remote has api-fix and this clone has none of it", "update matchblox on build-box"] {
+            let host = StubReviewHost(log: ReviewLog())
+            await host.answer("review:", with: .refused(why))
+            let loaded = await ReviewSession.load(ReviewSample.card, from: host)
+            XCTAssertEqual(loaded, .failed(why))
+        }
     }
 
     func testAReadThatDoesNotDecodeSaysSo() async {

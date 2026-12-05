@@ -57,10 +57,16 @@ public struct ReviewFinish: Equatable, Sendable {
 
     public var okLabel: String { asksConfirm ? "discard \(Self.count(comments.count)) and push" : "ok to push" }
 
+    /// The push the acts name: the comments read's, unchanged, else the change shown.
+    private var push: ReviewFor { pushFor ?? ReviewSession.named(shown) }
+
+    /// Only a held push has a card to dismiss: one that waits.
+    public var canDismiss: Bool { card.state == "waits" }
+
     public func send(via host: some ReviewHost, check: some OwnerCheck) async -> ReviewOutcome {
         guard !comments.isEmpty else { return .refused("no comments to send") }
         guard await check.check("Send \(Self.count(comments.count)) to \(card.name).") else { return .notChecked }
-        let act = ReviewActs.send(pane: card.pane, head: shown.review.head, dir: shown.dir)
+        let act = ReviewActs.send(pane: card.pane, head: shown.review.head, dir: shown.dir, for: push)
         return Self.outcome(await host.ask(act), host: host, done: "\(Self.count(comments.count)) sent to \(card.name)")
     }
 
@@ -71,11 +77,22 @@ public struct ReviewFinish: Equatable, Sendable {
         if asksConfirm && typed != "yes" { return .needsYes }
         guard await check.check("Push \(card.name).") else { return .notChecked }
         if asksConfirm {
-            let discarded = await host.ask(ReviewActs.discard(pane: card.pane, head: head, dir: shown.dir, typed: typed))
+            let discarded = await host.ask(ReviewActs.discard(pane: card.pane, head: head, dir: shown.dir, typed: typed, for: pushFor))
             guard case .answered = discarded else { return Self.outcome(discarded, host: host, done: "") }
         }
         let act = ReviewActs.ok(pane: card.pane, head: head, dir: shown.dir, for: pushFor)
         return Self.outcome(await host.ask(act), host: host, done: "ok to push sent to \(card.name)")
+    }
+
+    /// Drops the card of a held push for good, after the owner's check; the push still waits on
+    /// the desk, which shows it.
+    public func dismiss(via host: some ReviewHost, check: some OwnerCheck) async -> ReviewOutcome {
+        guard canDismiss else { return .refused("only the card of a held push is dismissed") }
+        let head = shown.review.head
+        guard !head.isEmpty, !shown.dir.isEmpty else { return .refused("\(card.name) changed · review it again") }
+        guard await check.check("Dismiss the review of \(card.name).") else { return .notChecked }
+        let act = ReviewActs.dismiss(pane: card.pane, head: head, dir: shown.dir, for: push)
+        return Self.outcome(await host.ask(act), host: host, done: "\(card.name)'s card is dismissed · the push still waits")
     }
 
     static func outcome(_ reply: ReviewReply, host: some ReviewHost, done: String) -> ReviewOutcome {
@@ -102,9 +119,16 @@ public enum ReviewSession {
         "\(host) is not reached · the review stays in NEEDS YOU"
     }
 
-    /// Reads the change, then the comments kept at its head.
+    /// The push an act names before the comments read named one: the branch and base of the
+    /// change shown.
+    static func named(_ shown: ReviewBody) -> ReviewFor {
+        ReviewFor(branch: shown.review.branch, base: shown.review.base)
+    }
+
+    /// Reads the change of the card's branch and head, then the comments kept at its head. A read
+    /// the desk refuses ("fetch first: …", "update matchblox on …") fails in its own words.
     public static func load(_ card: ReviewCard, from host: some ReviewHost) async -> Loaded {
-        switch await host.ask(ReviewActs.read(pane: card.pane)) {
+        switch await host.ask(ReviewActs.read(pane: card.pane, branch: card.branch, head: card.head)) {
         case .unreached:
             return .unreached(unreached(host: host.name))
         case .refused(let why):
@@ -119,7 +143,7 @@ public enum ReviewSession {
 
     /// Reads the comments kept at the head shown, and the push an ok would be for.
     public static func comments(_ card: ReviewCard, shown: ReviewBody, via host: some ReviewHost) async -> Loaded {
-        switch await host.ask(ReviewActs.comments(pane: card.pane, head: shown.review.head, dir: shown.dir)) {
+        switch await host.ask(ReviewActs.comments(pane: card.pane, head: shown.review.head, dir: shown.dir, for: named(shown))) {
         case .unreached:
             return .unreached(unreached(host: host.name))
         case .refused(let why):
@@ -134,7 +158,7 @@ public enum ReviewSession {
 
     /// Keeps a comment on the host, at the head shown; one with no text takes the line's away.
     public static func keep(_ comment: ReviewComment, card: ReviewCard, shown: ReviewBody, via host: some ReviewHost) async -> ReviewOutcome {
-        let act = ReviewActs.comment(comment, pane: card.pane, head: shown.review.head, dir: shown.dir)
+        let act = ReviewActs.comment(comment, pane: card.pane, head: shown.review.head, dir: shown.dir, for: named(shown))
         let done = comment.text.isEmpty ? "comment removed from \(comment.place)" : "comment kept on \(comment.place)"
         return ReviewFinish.outcome(await host.ask(act), host: host, done: done)
     }

@@ -60,21 +60,28 @@ public struct ReviewCard: Decodable, Equatable, Sendable {
     public var name: String
     public var branch: String
     public var head: String
+    /// The commit the change is read from: the change is `base..head`. An older desk sends none.
+    public var base: String
     public var state: String
     public var commits: Int
     public var files: Int
     public var added: Int
     public var removed: Int
     public var why: [String]
+    /// Of a rewrite: the commits the push takes off the remote.
+    public var drops: Int
 
     public init(id: String, number: Int? = nil, pane: String, name: String, branch: String = "", head: String = "",
-                state: String = "waits", commits: Int = 0, files: Int = 0, added: Int = 0, removed: Int = 0, why: [String] = []) {
+                base: String = "", state: String = "waits", commits: Int = 0, files: Int = 0, added: Int = 0, removed: Int = 0,
+                why: [String] = [], drops: Int = 0) {
         self.id = id
         self.number = number
         self.pane = pane
         self.name = name
         self.branch = branch
         self.head = head
+        self.base = base
+        self.drops = drops
         self.state = state
         self.commits = commits
         self.files = files
@@ -83,7 +90,12 @@ public struct ReviewCard: Decodable, Equatable, Sendable {
         self.why = why
     }
 
-    enum CodingKeys: String, CodingKey { case id, number, pane, name, branch, head, state, commits, files, added, removed, why }
+    /// The change the card is, as git names a range: `1a2b3c4..3f9a2c1`; "" with no base.
+    public var range: String {
+        base.isEmpty || head.isEmpty ? "" : "\(base.prefix(7))..\(head.prefix(7))"
+    }
+
+    enum CodingKeys: String, CodingKey { case id, number, pane, name, branch, head, base, state, commits, files, added, removed, why, drops }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -93,12 +105,14 @@ public struct ReviewCard: Decodable, Equatable, Sendable {
         name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
         branch = try c.decodeIfPresent(String.self, forKey: .branch) ?? ""
         head = try c.decodeIfPresent(String.self, forKey: .head) ?? ""
+        base = try c.decodeIfPresent(String.self, forKey: .base) ?? ""
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
         commits = try c.decodeIfPresent(Int.self, forKey: .commits) ?? 0
         files = try c.decodeIfPresent(Int.self, forKey: .files) ?? 0
         added = try c.decodeIfPresent(Int.self, forKey: .added) ?? 0
         removed = try c.decodeIfPresent(Int.self, forKey: .removed) ?? 0
         why = try c.decodeIfPresent([String].self, forKey: .why) ?? []
+        drops = try c.decodeIfPresent(Int.self, forKey: .drops) ?? 0
     }
 }
 
@@ -363,18 +377,21 @@ public struct ReviewFor: Codable, Equatable, Sendable {
     /// A token for the remote's url.
     public var url: String
     public var over: String
+    /// The commit the read measured the change from.
+    public var base: String
     /// The remote has the branch and the clone knows no head of it: fetch first.
     public var fetch: Bool
 
-    public init(branch: String = "", remote: String = "", url: String = "", over: String = "", fetch: Bool = false) {
+    public init(branch: String = "", remote: String = "", url: String = "", over: String = "", base: String = "", fetch: Bool = false) {
         self.branch = branch
         self.remote = remote
         self.url = url
         self.over = over
+        self.base = base
         self.fetch = fetch
     }
 
-    enum CodingKeys: String, CodingKey { case branch, remote, url, over, fetch }
+    enum CodingKeys: String, CodingKey { case branch, remote, url, over, base, fetch }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -382,6 +399,7 @@ public struct ReviewFor: Codable, Equatable, Sendable {
         remote = try c.decodeIfPresent(String.self, forKey: .remote) ?? ""
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         over = try c.decodeIfPresent(String.self, forKey: .over) ?? ""
+        base = try c.decodeIfPresent(String.self, forKey: .base) ?? ""
         fetch = try c.decodeIfPresent(Bool.self, forKey: .fetch) ?? false
     }
 
@@ -392,6 +410,7 @@ public struct ReviewFor: Codable, Equatable, Sendable {
         if !remote.isEmpty { try c.encode(remote, forKey: .remote) }
         if !url.isEmpty { try c.encode(url, forKey: .url) }
         if !over.isEmpty { try c.encode(over, forKey: .over) }
+        if !base.isEmpty { try c.encode(base, forKey: .base) }
         if fetch { try c.encode(fetch, forKey: .fetch) }
     }
 }
@@ -444,8 +463,9 @@ public struct ReviewComments: Decodable, Equatable, Sendable {
 }
 
 /// The review acts (`proto.ReviewPrefix` and its kin), each on the session in `pane`. Their text
-/// is a `proto.ReviewAct`: the head and folder token the review read, and for an ok the push
-/// the comments read named.
+/// is a `proto.ReviewAct`: the head and folder token the review read, and the push the comments
+/// read named, unchanged (before it, the card's branch and base): a session may have a card for
+/// each branch it pushed, and the desk picks the one the act names.
 public enum ReviewActs {
     private struct Text: Encodable {
         let head: String
@@ -467,29 +487,35 @@ public enum ReviewActs {
         }
     }
 
-    public static func read(pane: String) -> PhoneAct {
-        PhoneAct(recID: "review:" + pane, text: "", confirm: "")
+    /// Reads the change of the card on `branch` at `head`; no folder is known yet.
+    public static func read(pane: String, branch: String, head: String) -> PhoneAct {
+        act("review:", pane, Text(head: head, dir: "", pushFor: ReviewFor(branch: branch)), confirm: "")
     }
 
-    public static func comments(pane: String, head: String, dir: String) -> PhoneAct {
-        act("review-comments:", pane, Text(head: head, dir: dir), confirm: "")
+    public static func comments(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
+        act("review-comments:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "")
     }
 
     /// Keeps `comment` on its line; an empty text takes the line's comment away.
-    public static func comment(_ comment: ReviewComment, pane: String, head: String, dir: String) -> PhoneAct {
-        act("review-comment:", pane, Text(head: head, dir: dir, comment: comment), confirm: "")
+    public static func comment(_ comment: ReviewComment, pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
+        act("review-comment:", pane, Text(head: head, dir: dir, comment: comment, pushFor: push), confirm: "")
     }
 
-    public static func send(pane: String, head: String, dir: String) -> PhoneAct {
-        act("review-send:", pane, Text(head: head, dir: dir), confirm: "y")
+    public static func send(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
+        act("review-send:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "y")
     }
 
-    public static func discard(pane: String, head: String, dir: String, typed: String) -> PhoneAct {
-        act("review-discard:", pane, Text(head: head, dir: dir, typed: typed), confirm: "y")
+    public static func discard(pane: String, head: String, dir: String, typed: String, for push: ReviewFor) -> PhoneAct {
+        act("review-discard:", pane, Text(head: head, dir: dir, typed: typed, pushFor: push), confirm: "y")
     }
 
     public static func ok(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
         act("review-ok:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "y")
+    }
+
+    /// Drops the card of a held push for good; the push still waits on the desk.
+    public static func dismiss(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
+        act("review-dismiss:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "y")
     }
 
     private static func act(_ prefix: String, _ pane: String, _ text: Text, confirm: String) -> PhoneAct {

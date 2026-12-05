@@ -48,6 +48,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Changed
 
+- **Pocket reviews the card you opened.** A session with a card for each
+  branch it pushed shows the one you tapped: Pocket names its branch and
+  head to the desk. The review names the change it shows as
+  `base..head`, a rewrite's row counts the commits it drops, and a held
+  push's card can be dismissed from the review; the push still waits on
+  the desk.
 - **One NEEDS YOU, on every screen.** The console's list, its sidebar and
   Pocket show the same four groups, in this order: `NEEDS YOU`, `WORKING`,
   `QUIET` and `HELD`. A finished turn sits in `QUIET` with its `✓`. In

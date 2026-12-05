@@ -152,6 +152,13 @@ private struct ReviewFilesView: View {
         return VStack(alignment: .leading, spacing: 6) {
             Text("\(plural(shown.review.commits.count, "commit")) · \(plural(shown.review.files.count, "file")) · against \(shown.against)")
                 .foregroundStyle(Theme.fg)
+            if !card.range.isEmpty {
+                Text(card.range)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Theme.faint)
+                    .accessibilityLabel("the change from \(card.base.prefix(7)) to \(card.head.prefix(7))")
+                    .accessibilityIdentifier("review-range")
+            }
             ReviewStat(added: added, removed: removed,
                        cells: ReviewFile(new: "", added: added, removed: removed).statCells(), lit: lit)
             if !card.why.isEmpty {
@@ -483,6 +490,16 @@ private struct ReviewFinishView: View {
                     Text("Face ID comes next. The agent pushes on the review ok line.")
                         .font(.caption)
                         .foregroundStyle(Theme.faint)
+                    if finish.canDismiss {
+                        Button { Task { await model.dismissCard() } } label: {
+                            Text("dismiss this card · the push still waits on \(model.host.name)")
+                                .font(.footnote)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("review-dismiss")
+                    }
                 } else {
                     Text("reading the comments…")
                         .foregroundStyle(Theme.muted)

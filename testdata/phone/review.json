@@ -13,6 +13,7 @@
           "name": "api-fix",
           "branch": "api-fix",
           "head": "3f9a2c1d",
+          "base": "1a2b3c4d",
           "state": "waits",
           "commits": 3,
           "files": 4,
@@ -21,7 +22,8 @@
           "why": [
             "ci",
             "secrets"
-          ]
+          ],
+          "drops": 2
         }
       ],
       "proposals": [
@@ -189,8 +191,26 @@
         "branch": "api-fix",
         "remote": "origin",
         "url": "t:0a1b2c3d4e5f60718293a4b5",
-        "over": "9e8d7c6b"
+        "over": "9e8d7c6b",
+        "base": "1a2b3c4d"
       }
+    }
+  },
+  {
+    "kind": "act-read",
+    "json": {
+      "head": "3f9a2c1d",
+      "dir": "",
+      "branch": "api-fix"
+    }
+  },
+  {
+    "kind": "act-comments",
+    "json": {
+      "head": "3f9a2c1d",
+      "dir": "t:9f8e7d6c5b4a39281706f5e4",
+      "branch": "api-fix",
+      "base": "1a2b3c4d"
     }
   },
   {
@@ -198,6 +218,11 @@
     "json": {
       "head": "3f9a2c1d",
       "dir": "t:9f8e7d6c5b4a39281706f5e4",
+      "branch": "api-fix",
+      "remote": "origin",
+      "url": "t:0a1b2c3d4e5f60718293a4b5",
+      "over": "9e8d7c6b",
+      "base": "1a2b3c4d",
       "comment": {
         "file": "api/limits.go",
         "line": 42,
@@ -214,7 +239,12 @@
     "json": {
       "head": "3f9a2c1d",
       "dir": "t:9f8e7d6c5b4a39281706f5e4",
-      "typed": "yes"
+      "typed": "yes",
+      "branch": "api-fix",
+      "remote": "origin",
+      "url": "t:0a1b2c3d4e5f60718293a4b5",
+      "over": "9e8d7c6b",
+      "base": "1a2b3c4d"
     }
   },
   {
@@ -225,7 +255,20 @@
       "branch": "api-fix",
       "remote": "origin",
       "url": "t:0a1b2c3d4e5f60718293a4b5",
-      "over": "9e8d7c6b"
+      "over": "9e8d7c6b",
+      "base": "1a2b3c4d"
+    }
+  },
+  {
+    "kind": "act-dismiss",
+    "json": {
+      "head": "3f9a2c1d",
+      "dir": "t:9f8e7d6c5b4a39281706f5e4",
+      "branch": "api-fix",
+      "remote": "origin",
+      "url": "t:0a1b2c3d4e5f60718293a4b5",
+      "over": "9e8d7c6b",
+      "base": "1a2b3c4d"
     }
   }
 ]

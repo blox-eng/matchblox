@@ -254,6 +254,15 @@ final class ReviewModel {
         }
     }
 
+    /// Drops the card of a held push; the push waits on the desk.
+    func dismissCard() async {
+        guard let finish, !busy else { return }
+        busy = true
+        let outcome = await finish.dismiss(via: host, check: check)
+        busy = false
+        line = Self.words(outcome)
+    }
+
     /// The comments at the head shown and the push an ok is for, as the host has them now.
     private func readFinish() async {
         guard let shown else { return }

@@ -570,11 +570,12 @@ enum RowText {
         [s.host, age(s.statusAt, now: now)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// `Waits for your review · 3 files · +40 −2`.
+    /// `Waits for your review · 3 files · +40 −2`, and `· drops 2 commits` for a rewrite.
     static func review(_ card: ReviewCard) -> String {
         let state = card.state == "pushed-unreviewed" ? "Pushed with no review" : "Waits for your review"
         let files = card.files == 1 ? "1 file" : "\(card.files) files"
-        return "\(state) · \(files) · +\(card.added) −\(card.removed)"
+        let drops = card.drops == 0 ? "" : card.drops == 1 ? " · drops 1 commit" : " · drops \(card.drops) commits"
+        return "\(state) · \(files) · +\(card.added) −\(card.removed)" + drops
     }
 
     /// `5h 42% · week 18%`.

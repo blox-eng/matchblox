@@ -51,6 +51,37 @@ final class ReviewFinishTests: XCTestCase {
         XCTAssertEqual(try ReviewSample.text(discard)["typed"] as? String, "yes")
     }
 
+    /// A held push's card goes for good with a dismiss: the check first, then the act with the
+    /// push the comments read named. The push itself still waits.
+    func testDismissDropsAHeldPushsCard() async throws {
+        let log = ReviewLog()
+        let finish = ReviewSample.finish(comments: 0)
+        XCTAssertTrue(finish.canDismiss)
+        let outcome = await finish.dismiss(via: StubReviewHost(log: log), check: StubOwnerCheck(passes: true, log: log))
+        XCTAssertEqual(outcome, .done("api-fix's card is dismissed · the push still waits"))
+        let lines = await log.lines
+        XCTAssertEqual(lines, ["check", "act review-dismiss:"])
+        let act = try XCTUnwrap(await log.acts.first)
+        XCTAssertEqual(act.recID, "review-dismiss:%3")
+        let text = try ReviewSample.text(act)
+        XCTAssertEqual(text["branch"] as? String, "api-fix")
+        XCTAssertEqual(text["over"] as? String, "9e8d7c6b")
+        XCTAssertEqual(text["head"] as? String, "3f9a2c1d")
+    }
+
+    /// Only a push that waits has a card to dismiss; a pushed head with no review has none.
+    func testOnlyAWaitingCardIsDismissed() async {
+        var card = ReviewSample.card
+        card.state = "pushed-unreviewed"
+        let finish = ReviewFinish(card: card, shown: ReviewSample.shown, comments: ReviewComments(pushFor: ReviewSample.push))
+        XCTAssertFalse(finish.canDismiss)
+        let log = ReviewLog()
+        let outcome = await finish.dismiss(via: StubReviewHost(log: log), check: StubOwnerCheck(passes: true, log: log))
+        XCTAssertEqual(outcome, .refused("only the card of a held push is dismissed"))
+        let lines = await log.lines
+        XCTAssertEqual(lines, [])
+    }
+
     func testAFailedCheckSendsNothing() async {
         let log = ReviewLog()
         let host = StubReviewHost(log: log)

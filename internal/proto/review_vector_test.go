@@ -14,12 +14,14 @@ const reviewVector = "../../testdata/phone/review.json"
 
 // TestReviewWireMatchesTheVector pins the review bodies Go sends and Pocket
 // reads: the cards of a snapshot, a review: read, a review-comments read,
-// and the acts Pocket sends. Compared as decoded values, so either side may
+// and the acts Pocket sends. Each act names the card's branch and head,
+// and after the comments read the push they named, unchanged. Compared as decoded values, so either side may
 // order its keys.
 func TestReviewWireMatchesTheVector(t *testing.T) {
 	at := time.Date(2026, 12, 1, 9, 41, 0, 0, time.UTC)
 	kept := review.Comment{File: "api/limits.go", Line: 42, Side: "new", Code: "\treturn nil", Text: "Say which file failed.", Head: "3f9a2c1d", At: at}
-	for_ := ReviewFor{Branch: "api-fix", Remote: "origin", URL: "t:0a1b2c3d4e5f60718293a4b5", Over: "9e8d7c6b"}
+	for_ := ReviewFor{Branch: "api-fix", Remote: "origin", URL: "t:0a1b2c3d4e5f60718293a4b5", Over: "9e8d7c6b", Base: "1a2b3c4d"}
+	dir := "t:9f8e7d6c5b4a39281706f5e4"
 	bodies := []struct {
 		kind string
 		body any
@@ -27,7 +29,7 @@ func TestReviewWireMatchesTheVector(t *testing.T) {
 		{"snapshot", PhoneState{
 			Host: "build-box", At: at, Sessions: []PhoneSession{},
 			Reviews: []PhoneReview{{ID: "a1b2c3d4e5f6", Number: 3, Pane: "%3", Name: "api-fix", Branch: "api-fix", Head: "3f9a2c1d",
-				State: "waits", Commits: 3, Files: 4, Added: 212, Removed: 38, Why: []string{"ci", "secrets"}}},
+				Base: "1a2b3c4d", State: "waits", Commits: 3, Files: 4, Added: 212, Removed: 38, Why: []string{"ci", "secrets"}, Drops: 2}},
 			Proposals: []PhoneProposal{{ID: "p1", Rule: "Name the file and the reason when a file is skipped.", Slug: "name-skipped-files",
 				Comments: []string{"Skipped with no word.", "Say which file and why.", "Name the file and the reason."}}},
 		}},
@@ -49,10 +51,13 @@ func TestReviewWireMatchesTheVector(t *testing.T) {
 		{"comments", ReviewComments{Unsent: []review.Comment{kept}, For: &for_,
 			Sent: []review.Entry{{Repo: "acme/api", Branch: "api-fix", Head: "2e1d0c9b", Files: []string{"api/limits.go"},
 				Comments: []review.Comment{kept}, Kind: "send", At: at}}}},
-		{"act-comment", ReviewAct{Head: "3f9a2c1d", Dir: "t:9f8e7d6c5b4a39281706f5e4",
+		{"act-read", ReviewAct{Head: "3f9a2c1d", ReviewFor: ReviewFor{Branch: "api-fix"}}},
+		{"act-comments", ReviewAct{Head: "3f9a2c1d", Dir: dir, ReviewFor: ReviewFor{Branch: "api-fix", Base: "1a2b3c4d"}}},
+		{"act-comment", ReviewAct{Head: "3f9a2c1d", Dir: dir, ReviewFor: for_,
 			Comment: &review.Comment{File: "api/limits.go", Line: 42, Side: "new", Code: "\treturn nil", Text: "Say which file failed."}}},
-		{"act-discard", ReviewAct{Head: "3f9a2c1d", Dir: "t:9f8e7d6c5b4a39281706f5e4", Typed: "yes"}},
-		{"act-ok", ReviewAct{Head: "3f9a2c1d", Dir: "t:9f8e7d6c5b4a39281706f5e4", ReviewFor: for_}},
+		{"act-discard", ReviewAct{Head: "3f9a2c1d", Dir: dir, Typed: "yes", ReviewFor: for_}},
+		{"act-ok", ReviewAct{Head: "3f9a2c1d", Dir: dir, ReviewFor: for_}},
+		{"act-dismiss", ReviewAct{Head: "3f9a2c1d", Dir: dir, ReviewFor: for_}},
 	}
 
 	type entry struct {

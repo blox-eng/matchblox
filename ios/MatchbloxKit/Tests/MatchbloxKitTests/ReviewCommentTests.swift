@@ -36,7 +36,7 @@ final class ReviewCommentTests: XCTestCase {
         XCTAssertEqual(removal.text, "")
         XCTAssertEqual(removal.place, "api/limits.go:11")
 
-        let act = ReviewActs.comment(removal, pane: "%3", head: "3f9a2c1d", dir: "t:9f8e7d6c")
+        let act = ReviewActs.comment(removal, pane: "%3", head: "3f9a2c1d", dir: "t:9f8e7d6c", for: ReviewFor(branch: "api-fix"))
         let comment = try XCTUnwrap(ReviewSample.text(act)["comment"] as? [String: Any])
         XCTAssertEqual(comment["text"] as? String, "", "an empty text takes the line's comment away on the host")
         XCTAssertEqual(comment["line"] as? Int, 11)

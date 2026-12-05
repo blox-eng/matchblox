@@ -61,7 +61,7 @@ struct StubOwnerCheck: OwnerCheck {
 
 enum ReviewSample {
     static let card = ReviewCard(id: "a1b2c3d4e5f6", number: 3, pane: "%3", name: "api-fix", branch: "api-fix", head: "3f9a2c1d",
-                                 commits: 3, files: 3, added: 4, removed: 1, why: ["ci"])
+                                 base: "1a2b3c4d", commits: 3, files: 3, added: 4, removed: 1, why: ["ci"])
     static let push = ReviewFor(branch: "api-fix", remote: "origin", url: "t:0a1b2c3d", over: "9e8d7c6b")
 
     static func hunk(_ start: Int, changed: Int = 1) -> ReviewHunk {

@@ -24,8 +24,10 @@ final class ReviewWireTests: XCTestCase {
         let snapshot = try ReviewSnapshot.decode(data)
         XCTAssertEqual(snapshot.host, "build-box")
         XCTAssertEqual(snapshot.reviews, [ReviewCard(id: "a1b2c3d4e5f6", number: 3, pane: "%3", name: "api-fix", branch: "api-fix",
-                                                     head: "3f9a2c1d", state: "waits", commits: 3, files: 4, added: 212, removed: 38,
-                                                     why: ["ci", "secrets"])])
+                                                     head: "3f9a2c1d", base: "1a2b3c4d", state: "waits", commits: 3, files: 4,
+                                                     added: 212, removed: 38, why: ["ci", "secrets"], drops: 2)])
+        XCTAssertEqual(snapshot.reviews.first?.range, "1a2b3c4..3f9a2c1", "the card names the change it is: base..head")
+        XCTAssertEqual(ReviewCard(id: "x", pane: "%1", name: "n", head: "3f9a2c1d").range, "", "an older desk sends no base")
         XCTAssertEqual(snapshot.proposals.first?.slug, "name-skipped-files")
         XCTAssertEqual(snapshot.proposals.first?.comments.count, 3)
         XCTAssertEqual(try PhoneState.decode(data).host, "build-box", "the phone state still reads the same snapshot")
@@ -59,30 +61,41 @@ final class ReviewWireTests: XCTestCase {
         XCTAssertEqual(body.unsent.map(\.place), ["api/limits.go:42"])
         XCTAssertEqual(body.unsent.first?.head, "3f9a2c1d")
         XCTAssertEqual(body.sent.first?.kind, "send")
-        XCTAssertEqual(body.pushFor, ReviewFor(branch: "api-fix", remote: "origin", url: "t:0a1b2c3d4e5f60718293a4b5", over: "9e8d7c6b"))
+        XCTAssertEqual(body.pushFor, ReviewFor(branch: "api-fix", remote: "origin", url: "t:0a1b2c3d4e5f60718293a4b5", over: "9e8d7c6b",
+                                               base: "1a2b3c4d"))
     }
 
+    /// Each act names the card's branch and head, so the desk picks the card it is about; after
+    /// the comments read, each sends back the push that read named, unchanged.
     func testActsEncodeAsGoReadsThem() throws {
         let v = try Self.vector()
         let head = "3f9a2c1d"
         let dir = "t:9f8e7d6c5b4a39281706f5e4"
         let comment = ReviewComment(file: "api/limits.go", line: 42, side: "new", code: "\treturn nil", text: "Say which file failed.", head: "ignored")
-        let push = ReviewFor(branch: "api-fix", remote: "origin", url: "t:0a1b2c3d4e5f60718293a4b5", over: "9e8d7c6b")
+        let push = ReviewFor(branch: "api-fix", remote: "origin", url: "t:0a1b2c3d4e5f60718293a4b5", over: "9e8d7c6b", base: "1a2b3c4d")
+        func text(_ act: PhoneAct) throws -> NSDictionary { try object(Data(act.text.utf8)) }
+
+        XCTAssertEqual(try text(ReviewActs.read(pane: "%3", branch: "api-fix", head: head)), try object(v["act-read"]))
+        XCTAssertEqual(try text(ReviewActs.comments(pane: "%3", head: head, dir: dir, for: ReviewFor(branch: "api-fix", base: "1a2b3c4d"))),
+                       try object(v["act-comments"]))
 
         // Go writes a comment's head and at even when empty; Pocket leaves both to the host.
         let wantComment = try object(v["act-comment"]).mutableCopy() as! NSMutableDictionary
         let inner = (wantComment["comment"] as! NSDictionary).mutableCopy() as! NSMutableDictionary
         inner.removeObjects(forKeys: ["head", "at"])
         wantComment["comment"] = inner
-        XCTAssertEqual(try object(Data(ReviewActs.comment(comment, pane: "%3", head: head, dir: dir).text.utf8)), wantComment)
+        XCTAssertEqual(try text(ReviewActs.comment(comment, pane: "%3", head: head, dir: dir, for: push)), wantComment)
 
-        XCTAssertEqual(try object(Data(ReviewActs.discard(pane: "%3", head: head, dir: dir, typed: "yes").text.utf8)), try object(v["act-discard"]))
-        XCTAssertEqual(try object(Data(ReviewActs.ok(pane: "%3", head: head, dir: dir, for: push).text.utf8)), try object(v["act-ok"]))
+        XCTAssertEqual(try text(ReviewActs.discard(pane: "%3", head: head, dir: dir, typed: "yes", for: push)), try object(v["act-discard"]))
+        XCTAssertEqual(try text(ReviewActs.ok(pane: "%3", head: head, dir: dir, for: push)), try object(v["act-ok"]))
+        XCTAssertEqual(try text(ReviewActs.dismiss(pane: "%3", head: head, dir: dir, for: push)), try object(v["act-dismiss"]))
 
-        XCTAssertEqual(ReviewActs.read(pane: "%3"), PhoneAct(recID: "review:%3", text: "", confirm: ""))
+        XCTAssertEqual(ReviewActs.read(pane: "%3", branch: "api-fix", head: head).recID, "review:%3")
         XCTAssertEqual(ReviewActs.ok(pane: "%3", head: head, dir: dir, for: push).recID, "review-ok:%3")
-        XCTAssertEqual(ReviewActs.send(pane: "%3", head: head, dir: dir).recID, "review-send:%3")
-        XCTAssertEqual(ReviewActs.comments(pane: "%3", head: head, dir: dir).recID, "review-comments:%3")
+        XCTAssertEqual(ReviewActs.send(pane: "%3", head: head, dir: dir, for: push).recID, "review-send:%3")
+        XCTAssertEqual(ReviewActs.comments(pane: "%3", head: head, dir: dir, for: push).recID, "review-comments:%3")
+        XCTAssertEqual(ReviewActs.dismiss(pane: "%3", head: head, dir: dir, for: push).recID, "review-dismiss:%3")
+        XCTAssertEqual(ReviewActs.dismiss(pane: "%3", head: head, dir: dir, for: push).confirm, "y")
     }
 
     func testChangedWordsCutTheLine() {
