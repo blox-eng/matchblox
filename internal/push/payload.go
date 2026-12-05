@@ -185,15 +185,16 @@ func Host8(fingerprint string) string {
 
 // MachineTag is how a payload names a machine the desk reaches: its trusted
 // Host8, or, for an older matchblox that names none, 8 hex characters of
-// the HMAC-SHA256 of its name keyed by key, this machine's own host key
-// fingerprint, which no payload carries. A hosts-file name may be
-// user@address: the relay and Apple see only the tag. The desk's names
-// reply maps each tag back to its name for the phone.
-func MachineTag(name, host8, key string) string {
+// the HMAC-SHA256 of its name keyed by key, a secret the desk alone keeps:
+// its host key fingerprint is public, so a short tag keyed by it gives a
+// name away to a dictionary. A hosts-file name may be user@address: the
+// relay and Apple see only the tag. The desk's names reply maps each tag
+// back to its name for the phone.
+func MachineTag(name, host8 string, key []byte) string {
 	if host8 != "" {
 		return host8
 	}
-	m := hmac.New(sha256.New, []byte(key))
+	m := hmac.New(sha256.New, key)
 	m.Write([]byte(name))
 	return hex.EncodeToString(m.Sum(nil)[:4])
 }

@@ -2,7 +2,12 @@ package push
 
 import (
 	"crypto/ecdh"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -60,23 +65,52 @@ func TestIslandAndBuzzCarryNoHostName(t *testing.T) {
 }
 
 // A machine's tag is its trusted Host8; with none, 8 hex characters of its
-// name keyed by this machine's own keys, which no dictionary of names
-// reverses without them. The same name keeps its tag.
+// name keyed by the desk's secret, which no dictionary of names reverses
+// without it. The same name keeps its tag.
 func TestMachineTag(t *testing.T) {
-	if got := MachineTag("alice@203.0.113.7", "f10f7812", fp); got != "f10f7812" {
+	key, other := []byte("desk-secret"), []byte("another-desk")
+	if got := MachineTag("alice@203.0.113.7", "f10f7812", key); got != "f10f7812" {
 		t.Fatalf("tag %q, want the trusted Host8", got)
 	}
-	a := MachineTag("alice@203.0.113.7", "", fp)
+	a := MachineTag("alice@203.0.113.7", "", key)
 	if len(a) != 8 || strings.Trim(a, "0123456789abcdef") != "" {
 		t.Fatalf("tag %q, want 8 lowercase hex", a)
 	}
-	if a != MachineTag("alice@203.0.113.7", "", fp) {
+	if a != MachineTag("alice@203.0.113.7", "", key) {
 		t.Fatal("the same name got two tags")
 	}
-	if a == MachineTag("alice@203.0.113.7", "", boxFP) {
-		t.Fatal("another machine's keys give the same tag: it is not keyed")
+	if a == MachineTag("alice@203.0.113.7", "", other) {
+		t.Fatal("another desk's secret gives the same tag: it is not keyed")
 	}
-	if a == MachineTag("build-box", "", fp) {
+	if a == MachineTag("build-box", "", key) {
 		t.Fatal("two names share a tag")
+	}
+}
+
+// With no Host8, a machine's tag is keyed by a secret of the desk's own,
+// kept in its state dir: the host key fingerprint is public, and the relay
+// sees this machine's Host8. A restart keeps the secret, and so the tags.
+func TestMachineTagKeyIsTheDesksSecret(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{t: t0}
+	s := NewSender(&fakeRelay{}, phones(nil), openNumbers(t, t.TempDir()), dir, fp, c.now)
+	tag := s.Tag("build-box")
+	s.Close()
+	m := hmac.New(sha256.New, []byte(fp))
+	m.Write([]byte("build-box"))
+	if tag == hex.EncodeToString(m.Sum(nil)[:4]) {
+		t.Fatalf("tag %s is keyed by the public host key fingerprint", tag)
+	}
+	again := NewSender(&fakeRelay{}, phones(nil), openNumbers(t, t.TempDir()), dir, fp, c.now)
+	defer again.Close()
+	if got := again.Tag("build-box"); got != tag {
+		t.Fatalf("tag %s after a restart, was %s", got, tag)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "tag.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 || fi.Size() != 32 {
+		t.Fatalf("tag.key: mode %v, %d bytes; want 0600 and 32", fi.Mode().Perm(), fi.Size())
 	}
 }

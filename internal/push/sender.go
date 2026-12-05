@@ -77,6 +77,7 @@ type Sender struct {
 	n      *Numbers
 	dir    string // where starts.v2.json keeps the good starts across restarts
 	hostFP string
+	tagKey []byte // keys MachineTag, kept in dir
 	now    func() time.Time
 
 	in chan state.Doc
@@ -117,7 +118,7 @@ type Sender struct {
 func NewSender(r Relay, p Phones, n *Numbers, dir, hostFP string, now func() time.Time) *Sender {
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // Close calls cancel
 	started, err := loadStarts(dir)
-	s := &Sender{relay: r, phones: p, n: n, dir: dir, hostFP: hostFP, now: now,
+	s := &Sender{relay: r, phones: p, n: n, dir: dir, hostFP: hostFP, tagKey: loadTagKey(dir), now: now,
 		in: make(chan state.Doc, 1), hostIn: map[string]hostDoc{}, host8s: map[string]string{}, hostKick: make(chan struct{}, 1), hostPace: map[string]*buzzPace{}, ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		started: started, starts: err, tried: map[string]time.Time{}, dead: map[string]bool{}, follows: map[string]string{}}
 	go s.run()
@@ -273,7 +274,7 @@ func (s *Sender) Tag(name string) string {
 	s.hostMu.Lock()
 	host8 := s.host8s[name]
 	s.hostMu.Unlock()
-	return MachineTag(name, host8, s.hostFP)
+	return MachineTag(name, host8, s.tagKey)
 }
 
 // handleHost buzzes the new waits of host name's doc; the worker calls it.
