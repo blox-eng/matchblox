@@ -499,7 +499,7 @@ struct SessionRow: View, Equatable {
     let onTap: () -> Void
     let onOpen: () -> Void
 
-    static func == (a: SessionRow, b: SessionRow) -> Bool {
+    nonisolated static func == (a: SessionRow, b: SessionRow) -> Bool {
         a.row == b.row && a.place == b.place && a.away == b.away
     }
 
