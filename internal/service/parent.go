@@ -3,6 +3,8 @@
 package service
 
 import (
+	"math"
+
 	"github.com/shirou/gopsutil/v4/process"
 
 	"github.com/blox-eng/matchblox/internal/procfs"
@@ -13,7 +15,7 @@ func parentOf(pid int) (int, bool) {
 	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok {
 		return p.PPID, true
 	}
-	p, err := process.NewProcess(int32(pid)) //nolint:gosec // a pid fits in int32
+	p, err := sysProcess(pid)
 	if err != nil {
 		return 0, false
 	}
@@ -30,7 +32,7 @@ func startOf(pid int) (uint64, bool) {
 	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok {
 		return p.StartTime, true
 	}
-	p, err := process.NewProcess(int32(pid)) //nolint:gosec // a pid fits in int32
+	p, err := sysProcess(pid)
 	if err != nil {
 		return 0, false
 	}
@@ -44,10 +46,18 @@ func startOf(pid int) (uint64, bool) {
 // cwdOf is the folder pid works in, as the system names it: /proc on
 // Linux, proc_pidinfo on macOS.
 func cwdOf(pid int) (string, bool) {
-	p, err := process.NewProcess(int32(pid)) //nolint:gosec // a pid fits in int32
+	p, err := sysProcess(pid)
 	if err != nil {
 		return "", false
 	}
 	cwd, err := p.Cwd()
 	return cwd, err == nil && cwd != ""
+}
+
+// sysProcess is pid as the system knows it. A pid out of int32's range names no process.
+func sysProcess(pid int) (*process.Process, error) {
+	if pid <= 0 || pid > math.MaxInt32 {
+		return nil, process.ErrorProcessNotRunning
+	}
+	return process.NewProcess(int32(pid))
 }
