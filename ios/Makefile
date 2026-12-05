@@ -79,12 +79,8 @@ uitest: gen ## Run the UI tests on the simulator named by DESTINATION, for examp
 		test
 
 .PHONY: icon
-icon: ## Render the app icon from AppIcon.svg (needs rsvg-convert: brew install librsvg)
-	@command -v rsvg-convert >/dev/null 2>&1 || { echo "rsvg-convert not found. Run: brew install librsvg"; exit 1; }
-	mkdir -p $(DERIVED)
-	rsvg-convert -w 1024 -h 1024 AppIcon.svg -o $(DERIVED)/AppIcon.png
-	sips -s format jpeg -s formatOptions 100 $(DERIVED)/AppIcon.png --out $(DERIVED)/AppIcon.jpg >/dev/null
-	sips -s format png $(DERIVED)/AppIcon.jpg --out Matchblox/Assets.xcassets/AppIcon.appiconset/AppIcon.png >/dev/null
+icon: ## Make the app icons from the mark (DESIGN.md §3)
+	cd .. && go generate ./internal/mark
 
 .PHONY: test
 test: ## Run the MatchbloxKit tests
