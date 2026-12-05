@@ -27,8 +27,22 @@ private actor FakeLink: LinkTransport {
         return stream
     }
 
-    func write(_ data: Data) {
+    /// The next open line waits in `write` until `releaseOpen`, as a write does on a dying link.
+    private var holdNextOpen = false
+    private var heldOpen: CheckedContinuation<Void, Never>?
+
+    func holdTheNextOpen() { holdNextOpen = true }
+
+    func releaseOpen() {
+        heldOpen?.resume()
+        heldOpen = nil
+    }
+
+    func write(_ data: Data) async {
         written.append(data)
+        guard holdNextOpen, String(decoding: data, as: UTF8.self).contains(#""kind":"open""#) else { return }
+        holdNextOpen = false
+        await withCheckedContinuation { heldOpen = $0 }
     }
 
     func close() {
@@ -614,5 +628,48 @@ final class HostLinkCoreTests: XCTestCase {
         let line = try XCTUnwrap(lines.all.first)
         XCTAssertNotNil(line.range(of: #"^pane open a1b2c3d4e5f6 first frame \d+ ms, \d+ bytes$"#, options: .regularExpression), line)
         XCTAssertFalse(line.contains("secret"))
+    }
+
+    /// A paste longer than the host takes in one input (4096 bytes) goes in order, in pieces.
+    func testALongPasteGoesInPiecesTheHostTakes() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 1)
+        _ = await pane.next()
+
+        let paste = Data((0..<10_000).map { UInt8(0x61 + $0 % 26) })
+        await core.input(PaneInput(stream: "s-a", data: paste))
+        await until("three inputs") { await sent("input", on: link).count == 3 }
+        let pieces = try await sent("input", on: link).map { line in
+            let body = try XCTUnwrap(line["body"] as? [String: Any])
+            return try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(body["data"] as? String)))
+        }
+        XCTAssertEqual(pieces.map(\.count), [4096, 4096, 1808])
+        XCTAssertEqual(pieces.reduce(Data(), +), paste)
+    }
+
+    /// An open still being written when the link drops belongs to the old connection: the new
+    /// one opens the session again, so it does not stay dimmed on a live link.
+    func testAnOpenWrittenAcrossADropOpensAgain() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        let pane = await core.openPane(id: id, cols: 80, rows: 24)
+        let draining = Task { for await _ in pane {} }
+        defer { draining.cancel() }
+        await until("a dial") { await link.dials == 1 }
+        await link.holdTheNextOpen()
+        await link.say(hello())
+        await until("the open") { await sent("open", on: link).count == 1 }
+
+        await link.close()
+        await core.tryAgain()
+        await until("a redial") { await link.dials == 2 }
+        await link.releaseOpen()
+        try await Task.sleep(for: .milliseconds(100))
+        await link.say(hello())
+        await until("a second open") { await sent("open", on: link).count == 2 }
     }
 }
