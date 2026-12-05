@@ -471,3 +471,19 @@ func TestTheDefaultBranchsBaseAdvances(t *testing.T) {
 		t.Fatalf("Reviews = %+v, want main's card measured from %s, one commit", got, settled[:7])
 	}
 }
+
+// The read of a card whose head the clone lacks says to fetch first, as
+// its card does, on the desk and the phone alike.
+func TestTheReadOfALackedHeadSaysFetchFirst(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.s.recordRemoteDefaults(w.s.remoteDefaultsOf(t.Context(), w.repo))
+	w.othersPush(".github/workflows/x.yml")
+	head := w.git(filepath.Dir(w.repo), "--git-dir", w.remote, "rev-parse", "main")
+	if got := w.scan(); !slices.ContainsFunc(got, func(r review.Summary) bool { return r.Branch == "main" && r.Head == head }) {
+		t.Fatalf("control: Reviews = %+v", got)
+	}
+	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{Head: head, Dir: w.repo, Branch: "main"})
+	if !strings.HasPrefix(res.Err, "fetch first") {
+		t.Fatalf("the read: %+v, want fetch first", res)
+	}
+}

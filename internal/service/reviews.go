@@ -1493,6 +1493,9 @@ func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(.
 	if sha == "" {
 		return proto.Result{Err: "No changes to review: " + x.Name + " has no base branch to compare with (main, master or origin/HEAD)."}
 	}
+	if _, err := git("cat-file", "-e", "--end-of-options", head+"^{commit}"); review.IsSHA(head) && err != nil {
+		return proto.Result{Err: fetchFirst + ": " + x.Name + "'s clone lacks " + head[:7]}
+	}
 	r, err := review.LoadAt(ctx, run, x.Cwd, sha, head)
 	if err != nil {
 		return proto.Result{Err: "No changes to review: git cannot read " + x.Name + "."}
