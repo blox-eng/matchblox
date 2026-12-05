@@ -324,8 +324,8 @@ func TestYesStartsInTheProposalsCheckout(t *testing.T) {
 	if res := w.proposalAct(proto.ProposalYesPrefix, ps[0].ID, "1"); res.Err != "" {
 		t.Fatal(res.Err)
 	}
-	if !slices.Equal(dirs, []string{w.repo}) {
-		t.Fatalf("the rule's match started in %q, want %s", dirs, w.repo)
+	if !slices.Equal(dirs, []string{realPath(w.repo)}) {
+		t.Fatalf("the rule's match started in %q, want %s", dirs, realPath(w.repo))
 	}
 }
 

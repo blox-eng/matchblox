@@ -55,6 +55,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	if !filepath.IsAbs(ask.Dir) {
 		return proto.PushReply{Why: "push waits: matchblox cannot tell which checkout pushes"}
 	}
+	ask.Dir = realPath(ask.Dir) // as git names the checkout, and as it is recorded
 	if !wellFormed(ask.Refs) {
 		return proto.PushReply{Why: "push waits: a line of the push is malformed · push again with git"}
 	}
@@ -274,9 +275,7 @@ func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, owner rev
 	if owner == (review.Owner{}) {
 		return true
 	}
-	s.mu.Lock()
-	sessions := slices.Clone(s.cur.Sessions)
-	s.mu.Unlock()
+	sessions := s.reviewSessions()
 	// top is the checkout d is in: "" when d is in none; ok false when d
 	// cannot be read
 	top := func(d string) (string, bool) {
@@ -362,7 +361,7 @@ func (s *Service) sharesGitFolder(ctx context.Context, run gitscan.Runner, sessi
 		others = append(others, x.Cwd)
 	}
 	if records, err := s.reviewRecords(); err == nil {
-		if ps, err := records.Pushes(); err == nil {
+		if ps, err := pushesOf(records); err == nil {
 			for _, p := range ps {
 				others = append(others, p.Dir)
 			}
@@ -401,17 +400,13 @@ func onBranch(ctx context.Context, run gitscan.Runner, dir, sha string) bool {
 // folder lists them, or a checkout a push was recorded from. No git runs
 // in dir itself before this says yes.
 func (s *Service) matchCheckout(ctx context.Context, run gitscan.Runner, dir string) bool {
-	dir = realPath(dir)
 	if records, err := s.reviewRecords(); err == nil {
-		if ps, err := records.Pushes(); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return realPath(p.Dir) == dir }) {
+		if ps, err := pushesOf(records); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == dir }) {
 			return true
 		}
 	}
-	s.mu.Lock()
-	sessions := slices.Clone(s.cur.Sessions)
-	s.mu.Unlock()
 	var asked []string
-	for _, x := range sessions {
+	for _, x := range s.reviewSessions() {
 		if x.Cwd == "" || slices.Contains(asked, x.Cwd) {
 			continue
 		}
@@ -436,6 +431,31 @@ func realPath(p string) string {
 		return r
 	}
 	return filepath.Clean(p)
+}
+
+// reviewSessions are the live sessions with each start folder a realPath,
+// so the review compares it with the checkouts git names and the pushes
+// recorded. The sessions shown keep the folder as sampled.
+func (s *Service) reviewSessions() []sample.Session {
+	s.mu.Lock()
+	sessions := slices.Clone(s.cur.Sessions)
+	s.mu.Unlock()
+	for i := range sessions {
+		if sessions[i].Cwd != "" {
+			sessions[i].Cwd = realPath(sessions[i].Cwd)
+		}
+	}
+	return sessions
+}
+
+// pushesOf are the pushes records keeps, each folder a realPath: a record
+// of an older service may name its checkout through a link.
+func pushesOf(records *review.Records) ([]review.PushRecord, error) {
+	ps, err := records.Pushes()
+	for i := range ps {
+		ps[i].Dir = realPath(ps[i].Dir)
+	}
+	return ps, err
 }
 
 // hold is what every line of one push is decided with.

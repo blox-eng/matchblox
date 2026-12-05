@@ -1184,8 +1184,8 @@ func TestTheReviewOpensWhereThePushWas(t *testing.T) {
 	w.s.scanReviews(t.Context())
 	res := w.reviewAct(proto.ReviewPrefix, proto.ReviewAct{})
 	var read proto.ReviewRead
-	if res.Err != "" || json.Unmarshal([]byte(res.Body), &read) != nil || read.Dir != wt {
-		t.Fatalf("the review read %q (%s), want %s", read.Dir, res.Err, wt)
+	if res.Err != "" || json.Unmarshal([]byte(res.Body), &read) != nil || read.Dir != realPath(wt) {
+		t.Fatalf("the review read %q (%s), want %s", read.Dir, res.Err, realPath(wt))
 	}
 }
 
@@ -1287,8 +1287,8 @@ func TestTheDeskActsInTheFolderOfTheCard(t *testing.T) {
 			}
 			w.s.scanReviews(t.Context())
 			card, ok := review.CardOf(w.s.State().Reviews, "%0", "ux-pass")
-			if !ok || card.Dir != pushed {
-				t.Fatalf("card %+v of %+v, want one of %s", card, w.s.State().Reviews, pushed)
+			if !ok || card.Dir != realPath(pushed) {
+				t.Fatalf("card %+v of %+v, want one of %s", card, w.s.State().Reviews, realPath(pushed))
 			}
 			res := w.reviewAct(proto.ReviewCommentsPrefix, proto.ReviewAct{Head: head, Dir: card.Dir})
 			var body proto.ReviewComments

@@ -75,7 +75,7 @@ func TestASandboxPidIsTheHostPid(t *testing.T) {
 	}
 	ps = slices.DeleteFunc(ps, func(p review.PushRecord) bool { return p.Head == "" }) // the world's own record
 	want := review.Owner{Pane: "%0", PID: testPanePID("%0"), Start: 1}
-	if len(ps) != 1 || ps[0].Owner != want || ps[0].Dir != w.repo || ps[0].Branch != "feat" || ps[0].Head != head || ps[0].Held {
+	if len(ps) != 1 || ps[0].Owner != want || ps[0].Dir != realPath(w.repo) || ps[0].Branch != "feat" || ps[0].Head != head || ps[0].Held {
 		t.Fatalf("pushes %+v, want one of %%0 from %s on feat at %s", ps, w.repo, head[:7])
 	}
 }
@@ -433,7 +433,7 @@ func TestAPushFromAnotherSessionsCheckoutIsNotRecorded(t *testing.T) {
 		Refs: "refs/heads/side " + side + " refs/heads/side " + strings.Repeat("0", 40) + "\n"}); why != "" {
 		t.Fatalf("m0's push from its worktree waits: %s", why)
 	}
-	if ps, _ = kept(w.s); !slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Owner.Pane == "%0" && p.Dir == wt }) {
+	if ps, _ = kept(w.s); !slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Owner.Pane == "%0" && p.Dir == realPath(wt) }) {
 		t.Fatalf("pushes %+v, want m0's push from its worktree", ps)
 	}
 }
@@ -489,7 +489,7 @@ func TestAnOldRecordGivesNoCheckoutAnotherSessionStartedIn(t *testing.T) {
 			Refs: "refs/heads/side " + head + " refs/heads/side " + strings.Repeat("0", 40) + "\n"})
 	}
 	ask(w.git(wt, "rev-parse", "HEAD"))
-	if ps, _ := kept(w.s); !slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == wt && p.Owner.Pane == "%0" }) {
+	if ps, _ := kept(w.s); !slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == realPath(wt) && p.Owner.Pane == "%0" }) {
 		t.Fatalf("pushes %+v, want m0's first push from the worktree", ps)
 	}
 	w.s.mu.Lock()
@@ -569,7 +569,7 @@ func TestACheckoutOnAnotherCheckoutsGitFolderRecordsNothing(t *testing.T) {
 				t.Fatalf("m3's work branch push waits: %s", why)
 			}
 			ps, _ := kept(w.s)
-			if got := slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == a && p.Owner.Pane == "%3" }); got != mine {
+			if got := slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == realPath(a) && p.Owner.Pane == "%3" }); got != mine {
 				t.Fatalf("m3's push recorded: %v, want %v (pushes %+v)", got, mine, ps)
 			}
 		})
@@ -602,9 +602,40 @@ func TestARefusedSessionFolderOwnsOnlyItsPath(t *testing.T) {
 			_ = pushOver(t, w.s, 4242, proto.PushAsk{Dir: wt, Remote: "origin", URL: w.remote,
 				Refs: "refs/heads/side " + side + " refs/heads/side " + strings.Repeat("0", 40) + "\n"})
 			ps, _ := kept(w.s)
-			if got := slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == wt && p.Owner.Pane == "%0" }); got != mine {
+			if got := slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == realPath(wt) && p.Owner.Pane == "%0" }); got != mine {
 				t.Fatalf("m0's push from its worktree recorded: %v, want %v (pushes %+v)", got, mine, ps)
 			}
 		})
+	}
+}
+
+// A checkout reached through a link, as a Mac's /var is /private/var: git
+// names it by its real path, the session and the hook by the link. The
+// push is the session's all the same, recorded under the real path, and
+// its card is the session's.
+func TestAPushThroughALinkedFolderIsTheSessions(t *testing.T) {
+	w := newScanWorld(t, "main")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(w.repo), link); err != nil {
+		t.Fatal(err)
+	}
+	real := realPath(w.repo)
+	w.repo = filepath.Join(link, "repo")
+	w.s.mu.Lock()
+	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo}}
+	w.s.mu.Unlock()
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.held("main", head)
+	ps, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps = slices.DeleteFunc(ps, func(p review.PushRecord) bool { return p.Head != head })
+	if len(ps) != 1 || ps[0].Dir != real || ps[0].Owner != pushBy("%0") || !ps[0].Held {
+		t.Fatalf("pushes %+v, want one held of %%0 from %s", ps, real)
+	}
+	if got := w.scan(); len(got) != 1 || got[0].State != "waits" || got[0].Session != "m0" || got[0].Dir != real {
+		t.Fatalf("Reviews = %+v, want main waiting in %s for m0", got, real)
 	}
 }

@@ -98,9 +98,7 @@ func (s *Service) scanReviews(ctx context.Context) {
 		cfg, err := config.Load(s.configPath())
 		sc.cfgStamp, sc.cfg, sc.cfgErr = stamp, cfg.Review, err
 	}
-	s.mu.Lock()
-	sessions := s.cur.Sessions
-	s.mu.Unlock()
+	sessions := s.reviewSessions()
 	owners, err := s.reviewOwners() // records that cannot be read own nothing: each review goes to a session in its checkout
 	if msg := fmt.Sprint(err); err != nil && msg != sc.pushErr {
 		_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox:", msg)
@@ -280,11 +278,12 @@ func (s *Service) reviewOwners() (reviewOwners, error) {
 	if err != nil {
 		return o, err
 	}
-	if o.pushes, err = records.Pushes(); err != nil {
+	if o.pushes, err = pushesOf(records); err != nil {
 		return o, err
 	}
+	sessions := s.reviewSessions()
 	s.mu.Lock()
-	sessions, panes := slices.Clone(s.cur.Sessions), slices.Clone(s.cur.Panes)
+	panes := slices.Clone(s.cur.Panes)
 	s.mu.Unlock()
 	starts := map[int]uint64{}
 	startOf := func(pid int) uint64 {
@@ -436,7 +435,7 @@ func (s *Service) checkoutOf(x sample.Session) string {
 	if ok && r.Dir != "" {
 		return r.Dir
 	}
-	return x.Cwd
+	return realPath(x.Cwd)
 }
 
 // forgetPushes drops the pushes forget names.
@@ -719,7 +718,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	if err != nil {
 		return nil, nil, err
 	}
-	pushes, err := records.Pushes()
+	pushes, err := pushesOf(records)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1268,6 +1267,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if carded && card.Dir != "" { // as checkoutOf, of the card the act names
 		x.Cwd = card.Dir
 	}
+	x.Cwd = realPath(x.Cwd)
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
 	defer cancel()
 	run := s.reviewGit()
@@ -1294,7 +1294,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if !parsed || in.Head == "" || in.Dir == "" {
 		return proto.Result{Err: "the review act does not read"}
 	}
-	if phone && in.Dir != dirOf(x.Cwd) || !phone && filepath.Clean(in.Dir) != dirOf(x.Cwd) {
+	if phone && in.Dir != dirOf(x.Cwd) || !phone && realPath(in.Dir) != dirOf(x.Cwd) {
 		return proto.Result{Err: x.Name + " is not in the folder this review read · open the review again"}
 	}
 	if head != in.Head {
@@ -1753,7 +1753,7 @@ func (s *Service) pushedTo(dir, branch string, urls map[string][]string, url, re
 	if err != nil {
 		return url, remote
 	}
-	ps, _ := records.Pushes()
+	ps, _ := pushesOf(records)
 	for i := len(ps) - 1; i >= 0; i-- {
 		if p := ps[i]; p.Dir == dir && p.Branch == branch && p.URL != "" {
 			for _, name := range sortedKeys(urls) {
