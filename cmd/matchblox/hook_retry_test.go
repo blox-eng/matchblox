@@ -73,13 +73,6 @@ func TestHookPermissionDeniedWithNoServiceIsNotSpooled(t *testing.T) {
 		t.Errorf("a block was spooled: %s", b)
 	}
 
-	failed := strings.Replace(string(deniedInput(t)), `"PermissionDenied"`, `"PostToolUseFailure"`, 1)
-	if err := hook([]string{"PostToolUseFailure"}, strings.NewReader(failed), &out, sock, spool, false); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(spool); !bytes.Contains(b, []byte(`"name":"PostToolUseFailure"`)) {
-		t.Errorf("a PostToolUseFailure was not spooled: %s", b)
-	}
 }
 
 func TestOtherHooksStayUnder50ms(t *testing.T) {

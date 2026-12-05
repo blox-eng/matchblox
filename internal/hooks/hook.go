@@ -26,7 +26,7 @@ const (
 const BashTool = "Bash"
 
 type Event struct {
-	Name string `json:"name"` // Notification | Stop | UserPromptSubmit | SessionStart | SessionEnd | PreToolUse | PostToolUse | PostToolUseFailure | PermissionDenied
+	Name string `json:"name"` // Notification | Stop | UserPromptSubmit | SessionStart | SessionEnd | PreToolUse | PostToolUse | PermissionDenied
 	// Agent is the agent of an event of another agent's hooks (CursorAgent);
 	// "" is Claude Code's.
 	Agent string `json:"agent,omitempty"`
@@ -128,7 +128,7 @@ func Parse(stdin io.Reader, name string, env func(string) string) (Event, error)
 	case "Stop":
 		line, asks := said.Reply(in.LastAssistant)
 		ev.Message, ev.Asks = cut(line), asks
-	case "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionDenied":
+	case "PreToolUse", "PostToolUse", "PermissionDenied":
 		ev.ToolUseID, ev.AgentID = in.ToolUseID, in.AgentID
 		ev.Tool, ev.InputHash = in.ToolName, inputHash(in.ToolName, in.ToolInput)
 		if in.ToolName == BashTool {

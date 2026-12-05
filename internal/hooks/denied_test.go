@@ -61,7 +61,7 @@ func TestParsePermissionDenied(t *testing.T) {
 	if b := hash("PermissionDenied", `{"file_path":"/w/a","content":"y"}`); b == a {
 		t.Error("another content gives the same hash")
 	}
-	for _, name := range []string{"PreToolUse", "PostToolUse", "PostToolUseFailure"} {
+	for _, name := range []string{"PreToolUse", "PostToolUse"} {
 		if b := hash(name, `{"file_path":"/w/a","content":"x"}`); b != a {
 			t.Errorf("%s of the same call gives another hash", name)
 		}
@@ -70,7 +70,7 @@ func TestParsePermissionDenied(t *testing.T) {
 
 func TestParseBlockedBashIsScrubbed(t *testing.T) {
 	in := `{"session_id":"s","tool_name":"Bash","tool_use_id":"t","tool_input":{"command":"GH_TOKEN=secret gh pr merge 5"}}`
-	for _, name := range []string{"PermissionDenied", "PostToolUseFailure"} {
+	for _, name := range []string{"PermissionDenied"} {
 		ev, err := Parse(strings.NewReader(in), name, noEnv)
 		if err != nil {
 			t.Fatal(err)

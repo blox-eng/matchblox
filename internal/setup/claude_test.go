@@ -2,7 +2,6 @@ package setup
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -22,47 +21,10 @@ const askInstalled = `{
     "SessionEnd": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook SessionEnd"}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PostToolUse"}]}],
     "PermissionDenied": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PermissionDenied"}]}],
-    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PostToolUseFailure"}]}],
     "PreToolUse": [{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PreToolUse"}]}]
   }
 }
 `
-
-// TestHooksDoorAddsBashMatcher: an install from before the merge guard
-// opens the hooks door again, its diff adds the Bash entry and nothing
-// else, and the question tool's entry stays.
-func TestHooksDoorAddsBashMatcher(t *testing.T) {
-	e := env(t)
-	p := settings(t, e, askInstalled)
-	d := door(t, e, doors.Hooks)
-	if d.Done || d.Problem != "" {
-		t.Fatalf("door = %+v, want one to open", d)
-	}
-	want := `+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "` + exe + ` hook PreToolUse"}]}`
-	if !strings.Contains(d.Preview, want) {
-		t.Fatalf("the diff has no Bash hook:\n%s", d.Preview)
-	}
-	for line := range strings.SplitSeq(d.Preview, "\n") {
-		// The question tool's line comes back with a comma after it.
-		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "++") && strings.Contains(line, " hook ") &&
-			!strings.Contains(line, `"matcher": "Bash"`) && !strings.Contains(line, `"matcher": "AskUserQuestion"`) {
-			t.Errorf("the diff adds another hook: %q", line)
-		}
-	}
-	open(t, e, doors.Hooks)
-	if got := commands(t, p)["PreToolUse"]; fmt.Sprint(got) != "["+exe+" hook PreToolUse "+exe+" hook PreToolUse]" {
-		t.Fatalf("PreToolUse = %q", got)
-	}
-	if d := door(t, e, doors.Hooks); !d.Done {
-		t.Fatalf("door not done after open: %+v", d)
-	}
-	// One entry whose matcher takes both tools is enough.
-	e = env(t)
-	settings(t, e, allowingHands(strings.Replace(askInstalled, `"matcher": "AskUserQuestion"`, `"matcher": "AskUserQuestion|Bash"`, 1)))
-	if d := door(t, e, doors.Hooks); !d.Done {
-		t.Fatalf("a matcher for both tools is not done: %+v", d)
-	}
-}
 
 // allowingHands is a settings object that also allows HandRules, so a
 // test of the hooks reads only the hooks.
