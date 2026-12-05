@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,7 +81,7 @@ func TestRenderBlooms(t *testing.T) {
 // Every generated file is in the repository as the generator writes it now.
 // Run `go generate ./internal/mark` after a change to the mark.
 func TestAssetsAreUpToDate(t *testing.T) {
-	files := build()
+	files := build(imageLimit)
 	for rel, want := range files {
 		got, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
@@ -97,6 +98,9 @@ func TestAssetsAreUpToDate(t *testing.T) {
 				return err
 			}
 			rel, _ := filepath.Rel(root, path)
+			if imageLimit < math.MaxInt && strings.HasSuffix(rel, ".png") {
+				return nil
+			}
 			if _, ok := files[filepath.ToSlash(rel)]; !ok {
 				t.Errorf("%s is not made by the generator: remove it", rel)
 			}

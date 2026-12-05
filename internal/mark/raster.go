@@ -82,18 +82,25 @@ func (c *canvas) paint(x, y int, p rgba) {
 // Render draws set s on ground g, size × size pixels. With icon the ground
 // is painted, as an app icon needs; without it the mark stands on nothing.
 func Render(s Set, g Ground, size int, icon bool) *image.NRGBA {
+	return paintSet(s, g, size).image(g, icon)
+}
+
+func paintSet(s Set, g Ground, size int) *canvas {
 	c := &canvas{size: size, px: make([]rgba, size*size)}
-	if icon {
-		bg := hex(groundColor[g])
-		for i := range c.px {
-			c.px[i] = rgba{bg[0], bg[1], bg[2], 1}
-		}
-	}
 	for i, name := range s.Heads {
 		c.head(heads[name], g, centres[i][0], centres[i][1])
 	}
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	return c
+}
+
+// image is the canvas as pixels, over ground g when icon is set.
+func (c *canvas) image(g Ground, icon bool) *image.NRGBA {
+	bg := hex(groundColor[g])
+	img := image.NewNRGBA(image.Rect(0, 0, c.size, c.size))
 	for i, p := range c.px {
+		if icon {
+			p = p.over(rgba{bg[0], bg[1], bg[2], 1})
+		}
 		if p[3] == 0 {
 			continue
 		}

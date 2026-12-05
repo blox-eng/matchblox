@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,12 +56,13 @@ type asset struct {
 	ico  []image.Image
 }
 
-// build makes every generated file, by its path from the repository's root.
-func build() map[string]asset {
+// build makes every generated file, by its path from the repository's root,
+// leaving out the images larger than limit pixels.
+func build(limit int) map[string]asset {
 	each := make([]map[string]asset, len(Sets))
 	var wg sync.WaitGroup
 	for i, s := range Sets {
-		wg.Go(func() { each[i] = setFiles(s) })
+		wg.Go(func() { each[i] = setFiles(s, limit) })
 	}
 	wg.Wait()
 	out := map[string]asset{}
@@ -77,19 +79,38 @@ func build() map[string]asset {
 }
 
 // setFiles are the files of one colour set.
-func setFiles(s Set) map[string]asset {
+func setFiles(s Set, limit int) map[string]asset {
 	out := map[string]asset{}
 	dir := assets + s.Slug + "/"
 	out[dir+"mark.svg"] = asset{data: AutoSVG(s)}
 	out[dir+"mark-dark.svg"] = asset{data: SVG(s, Dark)}
 	out[dir+"mark-light.svg"] = asset{data: SVG(s, Light)}
+	// The grounds differ only in the rings, and an icon is the dark mark on
+	// its ground: each canvas is painted once.
+	canvases := map[[2]int]*canvas{}
+	paint := func(g Ground, n int) *canvas {
+		if !ringed(s) {
+			g = Dark
+		}
+		key := [2]int{int(g), n}
+		if canvases[key] == nil {
+			canvases[key] = paintSet(s, g, n)
+		}
+		return canvases[key]
+	}
 	for _, g := range []Ground{Dark, Light} {
 		for _, n := range Sizes {
-			out[fmt.Sprintf("%smark-%s-%d.png", dir, groundName(g), n)] = asset{img: Render(s, g, n, false)}
+			if n > limit {
+				continue
+			}
+			out[fmt.Sprintf("%smark-%s-%d.png", dir, groundName(g), n)] = asset{img: paint(g, n).image(g, false)}
 		}
 	}
 	for _, n := range iconSizes {
-		out[fmt.Sprintf("%sicon-%d.png", dir, n)] = asset{img: Render(s, Dark, n, true)}
+		if n > limit {
+			continue
+		}
+		out[fmt.Sprintf("%sicon-%d.png", dir, n)] = asset{img: paint(Dark, n).image(Dark, true)}
 	}
 	// A browser tab is light more often than dark; the light rings show on both.
 	var ico []image.Image
@@ -99,7 +120,9 @@ func setFiles(s Set) map[string]asset {
 	out[dir+"favicon.ico"] = asset{ico: ico}
 
 	appicon := catalog + appIconSet(s) + "/"
-	out[appicon+"AppIcon.png"] = out[dir+"icon-1024.png"]
+	if limit >= 1024 {
+		out[appicon+"AppIcon.png"] = out[dir+"icon-1024.png"]
+	}
 	out[appicon+"Contents.json"] = asset{data: []byte(appIconContents)}
 	preview := catalog + "icon-" + s.Slug + ".imageset/"
 	out[preview+"icon.png"] = out[dir+"icon-180.png"]
@@ -134,7 +157,7 @@ func pngOf(img image.Image) ([]byte, error) {
 // Write writes every generated file under root, and removes the files in
 // the generated folders that it no longer makes.
 func Write(root string) error {
-	files := build()
+	files := build(math.MaxInt)
 	for _, dir := range generatedDirs() {
 		if err := os.RemoveAll(filepath.Join(root, dir)); err != nil {
 			return err
@@ -163,10 +186,16 @@ func writeFile(path string, a asset) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // a folder of public assets
 		return err
 	}
-	return os.WriteFile(path, b, 0o644)
+	return os.WriteFile(path, b, 0o644) //nolint:gosec // a public asset in the repository
+}
+
+// ringed says whether a head of set s has a ring on either ground.
+func ringed(s Set) bool {
+	k, w := used(s)
+	return k || w
 }
 
 func groundName(g Ground) string {
