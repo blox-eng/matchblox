@@ -36,14 +36,20 @@ func TestTwoMachinesThatListEachOtherRestWhenIdle(t *testing.T) {
 	desk.Host, laptop.Host = "desk", "laptop"
 	var read [2]atomic.Int64
 	ctxs := map[string]context.Context{}
+	bothRun := make(chan struct{})
 	link := func(from, to *Service, n int) {
 		from.HostsPath = filepath.Join(t.TempDir(), "hosts")
 		if err := os.WriteFile(from.HostsPath, []byte(to.Host+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		from.DialHost = func(_ context.Context, host string) (transport.Conn, error) {
+		from.DialHost = func(ctx context.Context, host string) (transport.Conn, error) {
 			if host != to.Host {
 				t.Errorf("%s dialed %q", from.Host, host)
+			}
+			select {
+			case <-bothRun:
+			case <-ctx.Done():
+				return nil, ctx.Err()
 			}
 			a, b := net.Pipe()
 			go to.Handle(ctxs[to.Host], transport.NewConn(b)) //nolint:errcheck // ends with the test
@@ -54,6 +60,7 @@ func TestTwoMachinesThatListEachOtherRestWhenIdle(t *testing.T) {
 	link(laptop, desk, 1)
 	ctxs["desk"] = run(t, desk)
 	ctxs["laptop"] = run(t, laptop)
+	close(bothRun)
 	for _, s := range []*Service{desk, laptop} {
 		eventually(t, s.Host+" links the other", func() bool {
 			st := s.hostsState().Hosts
