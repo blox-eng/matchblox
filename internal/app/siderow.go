@@ -153,14 +153,17 @@ func (m Model) reviewLines(r review.Summary) (says, why string) {
 		says = "review waits · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
 			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed)
 	}
-	if len(r.Why) == 0 {
-		return says, ""
+	if len(r.Why) > 0 {
+		reasons := make([]string, len(r.Why))
+		for i, w := range r.Why {
+			reasons[i] = strings.TrimSpace(reviewVisible(strings.ToLower(w.Label) + " " + w.Path))
+		}
+		why = "why  " + strings.Join(reasons, " · ")
 	}
-	reasons := make([]string, len(r.Why))
-	for i, w := range r.Why {
-		reasons[i] = strings.TrimSpace(reviewVisible(strings.ToLower(w.Label) + " " + w.Path))
+	if r.State == "pushed-unreviewed" && r.Note != "" { // to fetch, or GitHub being asked: before the reasons
+		why = strings.TrimSuffix(reviewVisible(r.Note)+" · "+why, " · ")
 	}
-	return says, "why  " + strings.Join(reasons, " · ")
+	return says, why
 }
 
 // reviewTight is the review card's line for a narrow list, "" when the

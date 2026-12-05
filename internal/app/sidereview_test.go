@@ -281,3 +281,15 @@ func TestAnUnreviewedDefaultBranchIsOneNeedsYouRow(t *testing.T) {
 		t.Fatalf("the list:\n%s", text)
 	}
 }
+
+// A push without review says what its note says: to fetch, or that
+// GitHub is being asked.
+func TestPushedWithoutReviewShowsItsNote(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.State, sum.Note = "pushed-unreviewed", "fetch to review: this clone lacks abc1234"
+	m, s := reviewModel(t, sum, nil)
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if !slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, "fetch to review: this clone lacks abc1234") }) {
+		t.Fatalf("the card reads %q, want its note", got)
+	}
+}
