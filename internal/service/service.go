@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1164,6 +1165,9 @@ type client struct {
 	histSent   bool
 	foundGen   uint64
 	usedGen    uint64
+	// sent is the hash of the last state it was sent: a kick that
+	// changes nothing it would get sends it nothing.
+	sent [sha256.Size]byte
 	// streams are the pane streams this connection opened, by id, and
 	// relays the ones of other machines it shows through the desk.
 	streams map[string]*paneStream
@@ -1222,6 +1226,7 @@ func (s *Service) broadcast() {
 
 // stateFor is the next snapshot for one console. The history goes once,
 // in its first snapshot; what the scan found, then and when it changes.
+// false: there is none yet, or it is the one the console last got.
 func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1245,6 +1250,19 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	st.Refreshes = s.refreshList()
 	if !cl.reviews {
 		st.Reviews, st.ReviewNote, st.Proposals, st.Unheld = nil, "", nil, nil // an older console
+	}
+	// A kick from a phone's act or a link's change sent every console and
+	// link the same state again. The parts that go once, on a change, go
+	// whenever they come; the rest is compared whole.
+	once := st.History != nil || st.Found != nil || st.Used != nil
+	rest := st
+	rest.History, rest.Found, rest.Used = nil, nil, nil
+	if b, err := json.Marshal(rest); err == nil {
+		sum := sha256.Sum256(b)
+		if sum == cl.sent && !once {
+			return proto.State{}, false
+		}
+		cl.sent = sum
 	}
 	return st, true
 }

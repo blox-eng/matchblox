@@ -30,6 +30,10 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **An answer on the phone lags no more.** Each answer, hold or snooze from
+  Pocket, and each change on a linked machine, sent every console and every
+  desk link the whole state again, changed or not. Now a console or a link
+  hears the state only when it changed.
 - **A tap opens the session it names.** In Pocket 0.9.4 a tapped session
   showed a striking match, then nothing, or the console's list. Now it
   opens on the session's pane, sessions past 9 and with no number too.
