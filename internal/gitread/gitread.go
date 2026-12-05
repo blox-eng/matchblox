@@ -24,8 +24,9 @@
 // It reads within limits: a blob or working-tree file over 32 MiB is a
 // binary file too large to show, as git shows a big file; a command reads
 // at most 256 MiB of them; a FIFO or a device in the working tree is a
-// changed file, never read; a file of the git folder that is none is
-// refused. Every object read hashes to its name, or the command fails.
+// changed file, never read; a file of the git folder that is none (a
+// ref, an object, a pack, the index, HEAD) is refused, opened without
+// blocking. Every object read hashes to its name, or the command fails.
 package gitread
 
 import (
@@ -39,8 +40,9 @@ import (
 
 // Run answers git args in dir, as a gitscan.Runner does by running git.
 // A command outside the closed set is an error, never a run of git. It
-// returns when ctx ends, as a killed git would, even while a read of the
-// file system blocks: that read ends on its own.
+// returns when ctx ends, as a killed git would. No read waits on a FIFO:
+// each file of the repository is opened without blocking and read only
+// when it is a regular file.
 func Run(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	type answer struct {
 		out []byte

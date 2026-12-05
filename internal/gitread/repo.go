@@ -72,11 +72,6 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	if r.common != r.gitDir && filepath.Join(r.common, "worktrees", filepath.Base(r.gitDir)) != r.gitDir {
 		return nil, errors.New("gitread: refused: the worktree's commondir names no repository it is a worktree of")
 	}
-	if !regularOrNone(filepath.Join(r.gitDir, "index"), filepath.Join(r.gitDir, "config.worktree"),
-		filepath.Join(r.common, "config"), filepath.Join(r.common, "packed-refs"), filepath.Join(r.common, "shallow"),
-		filepath.Join(r.common, "objects", "info", "packs")) {
-		return nil, errors.New("gitread: refused: a file of the git folder is no regular file")
-	}
 	if r.local, err = readConfig(filepath.Join(r.common, "config")); err != nil {
 		return nil, err
 	}
@@ -99,7 +94,7 @@ func open(ctx context.Context, dir string) (*repo, error) {
 		return nil, errors.New("gitread: refused: the repository borrows objects from another")
 	}
 	r.all = append(userConfig(), r.local...)
-	fs := dotgit.NewRepositoryFilesystem(osfs.New(r.gitDir), osfs.New(r.common))
+	fs := dotgit.NewRepositoryFilesystem(regularFS{osfs.New(r.gitDir)}, regularFS{osfs.New(r.common)})
 	st := filesystem.NewStorageWithOptions(fs, cache.NewObjectLRUDefault(), filesystem.Options{LargeObjectThreshold: maxBlob})
 	r.st = &verified{Storage: st, ok: map[plumbing.Hash]bool{}}
 	shallow, err := r.st.Shallow()

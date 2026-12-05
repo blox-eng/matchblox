@@ -117,3 +117,57 @@ func TestRunRecoversAPanic(t *testing.T) {
 		t.Fatal("a panicking read returned no error")
 	}
 }
+
+// Hostile: a loose ref or a loose object of the git folder is a FIFO no
+// one writes. Each read returns at once, and no read is left blocked:
+// the goroutines stay as many across 20 runs.
+func TestHostileFIFOInTheGitFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fifo  func(f *fixture, dir string) string
+		reads [][]string
+	}{
+		{"loose ref", func(_ *fixture, dir string) string {
+			return filepath.Join(dir, ".git", "refs", "heads", "trap")
+		}, [][]string{{"for-each-ref", "--format=%(refname)"}, {"rev-parse", "--verify", "--quiet", "trap"}}},
+		{"loose object", func(f *fixture, dir string) string {
+			head := strings.TrimSpace(f.git(dir, "rev-parse", "HEAD"))
+			return filepath.Join(dir, ".git", "objects", head[:2], head[2:])
+		}, [][]string{{"log", "-1", "--format=%s"}, {"rev-parse", "--verify", "--quiet", "HEAD^{commit}"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := f.repo(map[string]string{"a.txt": "a\n"})
+			path := tc.fifo(f, dir)
+			_ = os.Remove(path)
+			if err := syscall.Mkfifo(path, 0o644); err != nil {
+				t.Skip("no FIFO here:", err)
+			}
+			t.Cleanup(func() { // ends a read the reader left blocked
+				for range 50 {
+					w, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+					if err != nil {
+						return
+					}
+					_ = w.Close()
+				}
+			})
+			before := runtime.NumGoroutine()
+			for range 20 {
+				for _, args := range tc.reads {
+					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+					start := time.Now()
+					_, _ = gitread.Run(ctx, dir, args...)
+					cancel()
+					if took := time.Since(start); took > 500*time.Millisecond {
+						t.Fatalf("%v took %v", args, took)
+					}
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+			if after := runtime.NumGoroutine(); after > before+2 {
+				t.Errorf("goroutines %d before, %d after: a read is left blocked", before, after)
+			}
+		})
+	}
+}

@@ -4,7 +4,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/go-git/go-billy/v5"
 )
 
 // Limits of one read: no file of the repository is taken whole past
@@ -63,14 +66,45 @@ func readSmall(path string) ([]byte, error) {
 	return readRegular(f, err, maxFile)
 }
 
-// regularOrNone tells that each of paths is a regular file or absent: go-git
-// opens them with no care for a FIFO, which would block.
-func regularOrNone(paths ...string) bool {
-	for _, p := range paths {
-		fi, err := os.Lstat(p)
-		if err == nil && !fi.Mode().IsRegular() {
-			return false
-		}
-	}
-	return true
+// regularFS is the git folder as go-git reads it, every file opened
+// without blocking and taken only when regular: a FIFO or a device put
+// for a ref, an object, a pack or the index is errUnread at once.
+type regularFS struct{ billy.Filesystem }
+
+func (fs regularFS) Open(name string) (billy.File, error) {
+	return fs.OpenFile(name, os.O_RDONLY, 0)
 }
+
+func (fs regularFS) OpenFile(name string, flag int, perm os.FileMode) (billy.File, error) {
+	if !filepath.IsLocal(name) {
+		return nil, billy.ErrCrossedBoundary
+	}
+	f, err := os.OpenFile(filepath.Join(fs.Root(), name), flag|nonBlock, perm) //nolint:gosec // a file of the git folder
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, errUnread
+	}
+	return regularFile{f, name}, nil
+}
+
+func (fs regularFS) Chroot(path string) (billy.Filesystem, error) {
+	inner, err := fs.Filesystem.Chroot(path)
+	if err != nil {
+		return nil, err
+	}
+	return regularFS{inner}, nil
+}
+
+// regularFile is a file regularFS opened, named as go-git asked for it.
+// The reader writes nothing, so it takes no lock.
+type regularFile struct {
+	*os.File
+	name string
+}
+
+func (f regularFile) Name() string { return f.name }
+func (regularFile) Lock() error    { return nil }
+func (regularFile) Unlock() error  { return nil }
