@@ -617,8 +617,8 @@ var consoleRuns = func(session string) bool {
 // up, down or stuck.
 var hookTimeout = 30 * time.Millisecond // a var: a test scales it above a runner's jitter
 
-// retryTimeout bounds a PermissionDenied hook: the service switches the
-// pane's mode within its own, shorter deadline (#609).
+// retryTimeout bounds a PermissionDenied hook's wait for the service's
+// answer: the agent waits on the hook, not the builder (#609).
 const retryTimeout = 3 * time.Second
 
 // hookDeny is Claude Code's PreToolUse answer that refuses the tool call,
