@@ -330,7 +330,26 @@ func TestThePhoneReadOfAMovedCardOpensNoOther(t *testing.T) {
 	w.pushedBy("%0", w.repo, "feat", second)
 	phoneCard(t, phoneCards(t, w), "%0", "feat", "ready")
 	res := pocketAct(t, w, proto.ReviewPrefix, old, proto.ReviewAct{Head: old.Head, ReviewFor: proto.ReviewFor{Branch: old.Branch}})
-	if res.Err != "ux-pass has a newer commit · review it first" || len(res.Body) != 0 {
+	if res.Err != "ux-pass pushed a newer commit to feat · open it again" || len(res.Body) != 0 {
 		t.Fatalf("the read of %s after %s: %+v", first[:7], second[:7], res)
+	}
+}
+
+// A card the phone still draws that left the list, here approved, opens
+// nothing: the read says the review is done, never "a newer commit", also
+// while the checkout's HEAD is still the card's head.
+func TestThePhoneReadOfADoneCardSaysSo(t *testing.T) {
+	w := twoPanes(t)
+	head := w.commitIn(w.repo, "feat-a.txt")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "feat")
+	w.pushedBy("%0", w.repo, "feat", head)
+	card := phoneCard(t, phoneCards(t, w), "%0", "feat", "ready")
+	phoneApproves(t, w, card, phoneOpens(t, w, card, "feat-a.txt"))
+	if left := phoneCards(t, w); slices.ContainsFunc(left, func(c proto.PhoneReview) bool { return c.Pane == "%0" }) {
+		t.Fatalf("the approved card stays: %+v", left)
+	}
+	res := pocketAct(t, w, proto.ReviewPrefix, card, proto.ReviewAct{Head: card.Head, ReviewFor: proto.ReviewFor{Branch: card.Branch}})
+	if res.Err != "this review is done · it left the list" || len(res.Body) != 0 {
+		t.Fatalf("the read of the approved %s: %+v", head[:7], res)
 	}
 }

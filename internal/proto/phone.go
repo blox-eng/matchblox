@@ -88,7 +88,8 @@ type PhoneReview struct {
 func PhoneReviews(doc state.Doc) []PhoneReview {
 	var out []PhoneReview
 	for _, r := range doc.Reviews {
-		if !review.NeedsOwner(r.State) && r.State != "ready" || r.Session == "" {
+		shown := review.NeedsOwner(r.State) || r.State == "ready"
+		if r.Session == "" || !shown {
 			continue
 		}
 		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return r.Of(s.Pane, s.Name) })

@@ -1232,6 +1232,18 @@ func (s *Service) pairedPhone(id string) bool {
 	return setup.PairedPhone(s.home(), id)
 }
 
+// movedCard says why the phone's card of x on branch opens nothing: the
+// session pushed past it, or it left the list (approved, dismissed, its
+// pull request merged).
+func (s *Service) movedCard(x sample.Session, branch string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if branch != "" && slices.ContainsFunc(s.cur.Reviews, func(r review.Summary) bool { return r.Of(x.Pane, x.Name) && r.Branch == branch }) {
+		return x.Name + " pushed a newer commit to " + branch + " · open it again"
+	}
+	return "this review is done · it left the list"
+}
+
 // reviewActOf is the review act recID names, and its pane.
 func reviewActOf(recID string) (prefix, pane string, ok bool) {
 	for _, p := range []string{proto.ReviewPrefix, proto.ReviewSendPrefix, proto.ReviewCommentPrefix, proto.ReviewCommentsPrefix, proto.ReviewOKPrefix, proto.ReviewDiscardPrefix, proto.ReviewSentPrefix, proto.ReviewDismissPrefix} {
@@ -1289,8 +1301,9 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		card = review.Summary{}
 	}
 	if prefix == proto.ReviewPrefix {
-		if phone && in.Head != "" && (head != in.Head || in.Branch != "" && branch != in.Branch) {
-			return proto.Result{Err: x.Name + " has a newer commit · review it first"} // the card it draws moved: never another card's change
+		drawn := carded && head == in.Head && (in.Branch == "" || branch == in.Branch)
+		if phone && in.Head != "" && !drawn {
+			return proto.Result{Err: s.movedCard(x, in.Branch)} // never another card's change
 		}
 		return s.reviewRead(ctx, run, git, x, dirOf(x.Cwd), head, branch, card.Base)
 	}
