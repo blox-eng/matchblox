@@ -100,7 +100,8 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		repo: repo, surfaces: cfg.Review.SurfacesOrDefault(), held: s.remotes.held(remote.URL)}
 	h.stop = cfg.Review.StopFor(h.repo)
 	top, _ := run(ctx, ask.Dir, "rev-parse", "--show-toplevel")
-	checkout := records != nil && strings.TrimSpace(string(top)) == ask.Dir // a bare clone has none
+	// a bare clone has none; another session's checkout records nothing of the caller's
+	checkout := records != nil && strings.TrimSpace(string(top)) == ask.Dir && s.ownCheckout(ctx, run, records, owner, ask.Dir)
 	var passes []review.Pass
 	var why string
 	sc := bufio.NewScanner(strings.NewReader(ask.Refs))
@@ -255,6 +256,50 @@ func (s *Service) callerIn(pid int, dir string) bool {
 	}
 	rel, err := filepath.Rel(dir, cwd)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// ownCheckout: dir is a checkout of owner's session, whose push it may
+// record: the checkout the session started in, one it pushed from
+// before, or a worktree of the repository it started in that no other
+// live session started in. A push of no owner owns no card: it is
+// recorded as before.
+func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, records *review.Records, owner review.Owner, dir string) bool {
+	if owner == (review.Owner{}) {
+		return true
+	}
+	if ps, err := records.Pushes(); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Owner == owner && p.Dir == dir }) {
+		return true
+	}
+	s.mu.Lock()
+	sessions := slices.Clone(s.cur.Sessions)
+	s.mu.Unlock()
+	gitOf := func(d string, args ...string) string {
+		out, err := run(ctx, d, args...)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	mine := slices.IndexFunc(sessions, func(x sample.Session) bool {
+		return owner.Pane != "" && x.Pane == owner.Pane || owner.Pane == "" && x.Name == owner.Session
+	})
+	if mine < 0 || sessions[mine].Cwd == "" {
+		return false
+	}
+	start := sessions[mine].Cwd
+	if gitOf(start, "rev-parse", "--show-toplevel") == dir {
+		return true
+	}
+	common := gitOf(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if common == "" || common != gitOf(start, "rev-parse", "--path-format=absolute", "--git-common-dir") {
+		return false
+	}
+	for i, x := range sessions {
+		if i != mine && x.Cwd != "" && gitOf(x.Cwd, "rev-parse", "--show-toplevel") == dir {
+			return false
+		}
+	}
+	return true
 }
 
 // onBranch: sha is a commit dir has on a local branch or tag. A push

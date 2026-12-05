@@ -398,3 +398,42 @@ func TestADamagedObjectMakesThePushWait(t *testing.T) {
 		t.Fatalf("the push says %q, want it to wait on a damaged object", why)
 	}
 }
+
+// Hostile: the agent of session m1, started in its own clone, works in
+// m0's checkout and pushes from there. Its push gets its verdict, but
+// nothing is recorded under m1: m0's card stays m0's. m0's own push from
+// a worktree of its repository is recorded.
+func TestAPushFromAnotherSessionsCheckoutIsNotRecorded(t *testing.T) {
+	w := newScanWorld(t, "main")
+	other := filepath.Join(t.TempDir(), "other")
+	w.git(filepath.Dir(other), "clone", "-q", w.remote, other)
+	w.s.mu.Lock()
+	w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m1", Pane: "%1", Cwd: other})
+	w.s.mu.Unlock()
+	onTestServer(w.s)
+	head := w.commit("notes.txt")
+	w.s.PeerPane = func(int) string { return "%1" }
+	if why := pushOver(t, w.s, 4242, w.askOf("feat", head)); why != "" {
+		t.Fatalf("m1's work branch push waits: %s", why)
+	}
+	ps, err := kept(w.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Owner.Pane == "%1" }) {
+		t.Fatalf("pushes %+v: m1 took a push in m0's checkout", ps)
+	}
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	w.git(w.repo, "worktree", "add", "-q", "-b", "side", wt)
+	w.s.procCwd = func(int) (string, bool) { return wt, true }
+	w.s.PeerPane = func(int) string { return "%0" }
+	side := w.git(wt, "rev-parse", "HEAD")
+	if why := pushOver(t, w.s, 4242, proto.PushAsk{Dir: wt, Remote: "origin", URL: w.remote,
+		Refs: "refs/heads/side " + side + " refs/heads/side " + strings.Repeat("0", 40) + "\n"}); why != "" {
+		t.Fatalf("m0's push from its worktree waits: %s", why)
+	}
+	if ps, _ = kept(w.s); !slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Owner.Pane == "%0" && p.Dir == wt }) {
+		t.Fatalf("pushes %+v, want m0's push from its worktree", ps)
+	}
+}
