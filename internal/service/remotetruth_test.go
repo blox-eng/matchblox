@@ -189,14 +189,40 @@ func TestACommitTheCloneLacksSaysFetchFirst(t *testing.T) {
 	head := w.git(filepath.Dir(w.repo), "--git-dir", w.remote, "rev-parse", "main")
 	got := w.scan()
 	i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "main" })
-	if i < 0 || got[i].State != "pushed-unreviewed" || got[i].Head != head || !strings.HasPrefix(got[i].Note, "fetch first") {
-		t.Fatalf("Reviews = %+v, want main pushed without review at %s, saying fetch first", got, head[:7])
+	if i < 0 || got[i].State != "ready" || got[i].Head != head || !strings.HasPrefix(got[i].Note, "fetch to review") {
+		t.Fatalf("Reviews = %+v, want main's quiet line at %s, saying fetch to review", got, head[:7])
 	}
 	if i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "feat" }); i < 0 || !strings.HasPrefix(got[i].Note, "fetch first") {
 		t.Fatalf("Reviews = %+v, want feat's line to say fetch first", got)
 	}
 	if err := exec.Command("git", "-C", w.repo, "cat-file", "-e", head+"^{commit}").Run(); err == nil {
 		t.Fatal("the scan fetched into the agent's clone")
+	}
+}
+
+// A head of the default branch the clone lacks meets the level: at gate
+// off it is no card; else it is a quiet line until the clone has it, then
+// judged as any other.
+func TestAHeadTheCloneLacksMeetsTheLevel(t *testing.T) {
+	w := mainWorld(t)
+	w.othersPush(".github/workflows/x.yml")
+	head := w.git(filepath.Dir(w.repo), "--git-dir", w.remote, "rev-parse", "main")
+	off := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(off, []byte("[review]\ngate = \"off\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.s.ConfigPath = off
+	if got := w.scan(); slices.ContainsFunc(got, func(r review.Summary) bool { return r.Branch == "main" }) {
+		t.Fatalf("Reviews = %+v at gate off, want no card of main", got)
+	}
+	w.s.ConfigPath = filepath.Join(t.TempDir(), "none.toml")
+	got := w.scan()
+	if i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "main" }); i < 0 || got[i].State != "ready" {
+		t.Fatalf("Reviews = %+v, want main's quiet line", got)
+	}
+	w.git(w.repo, "fetch", "-q", "origin")
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("Reviews = %+v once fetched, want main judged: pushed without review", got)
 	}
 }
 

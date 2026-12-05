@@ -775,7 +775,13 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			return nil
 		}
 		if why := lacks(in.SHA); why != "" {
-			add(review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: state, Note: why, URL: in.Remote.URL, Over: in.RemoteSHA}, in, state)
+			switch {
+			case state != "pushed-unreviewed": // a held push's head is the clone's own
+				add(review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: state, Note: why, URL: in.Remote.URL, Over: in.RemoteSHA}, in, state)
+			case in.Stop != "off": // nothing to judge it by yet: a quiet line, never NEEDS YOU, until the clone has it
+				sums = append(sums, review.Summary{Repo: in.Repo, Branch: in.Branch, Head: in.SHA, State: "ready", URL: in.Remote.URL, Over: in.RemoteSHA,
+					Note: "fetch to review: this clone lacks " + in.SHA[:min(7, len(in.SHA))]})
+			}
 			return nil
 		}
 		store, err := review.Open(s.reviewsRoot(), in.Repo, in.Branch)
