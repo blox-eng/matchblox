@@ -182,6 +182,7 @@ struct NeedsYouView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.bg)
         .environment(\.defaultMinListRowHeight, 44)
+        .refreshable { await model.refresh() }
     }
 
     /// A group's name and count. An empty group is never sent, so it draws nothing.

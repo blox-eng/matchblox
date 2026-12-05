@@ -65,6 +65,9 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **Pull down to refresh home.** A pull did nothing. Now each computer out
+  of reach dials again at once, and the pull lets go when every one is
+  live, or after 5 s.
 - **Swipe to snooze works again.** In Pocket 0.9.14 a row's swipes could
   stop answering on a phone. The row's tap, hold and swipes sit on the
   list row again, as before.

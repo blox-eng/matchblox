@@ -369,6 +369,23 @@ final class NeedsYouModel {
         hostLinks.scene(active: active)
     }
 
+    /// A pull on home: each computer out of reach dials again now, and the relative times move.
+    /// It ends when every link is live, or after `refreshWait`; a live desk sends its next state
+    /// as soon as anything changes, so there is nothing more to ask it.
+    func refresh() async {
+        now = Date()
+        for link in links where link.phase != .live && !link.host.isDemo {
+            let core = hostLinks.link(link.host).core
+            Task { await core.tryAgain() }
+        }
+        let deadline = Date().addingTimeInterval(Self.refreshWait)
+        while Date() < deadline, links.contains(where: { $0.phase != .live }), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    static let refreshWait: TimeInterval = 5
+
     /// Drops a demo computer paired directly, as removing its pairing does for a real one.
     func removeDemo(link id: Int) {
         guard let link = self.link(id), link.host.isDemo else { return }
