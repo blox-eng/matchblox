@@ -101,7 +101,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	h.stop = cfg.Review.StopFor(h.repo)
 	top, _ := run(ctx, ask.Dir, "rev-parse", "--show-toplevel")
 	// a bare clone has none; another session's checkout records nothing of the caller's
-	checkout := records != nil && strings.TrimSpace(string(top)) == ask.Dir && s.ownCheckout(ctx, run, records, owner, ask.Dir)
+	checkout := records != nil && strings.TrimSpace(string(top)) == ask.Dir && s.ownCheckout(ctx, run, owner, ask.Dir)
 	var passes []review.Pass
 	var why string
 	sc := bufio.NewScanner(strings.NewReader(ask.Refs))
@@ -258,23 +258,34 @@ func (s *Service) callerIn(pid int, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// ownCheckout: dir is a checkout of owner's session, whose push it may
-// record: the checkout the session started in, one it pushed from
-// before, or a worktree of the repository it started in that no other
-// live session started in. A push of no owner owns no card: it is
-// recorded as before.
-func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, records *review.Records, owner review.Owner, dir string) bool {
+// ownCheckout: dir is a checkout of owner's live session, whose push it
+// may record: the checkout the session started in; else a checkout of the
+// repository it started in, or one inside the folder it started in when
+// that is no repository, that no other live session started in. It is
+// decided anew on each ask, from the live sessions: an earlier push grants
+// nothing. Another session whose folder cannot be read fails it. A push of
+// no owner owns no card: it is recorded as before.
+func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, owner review.Owner, dir string) bool {
 	if owner == (review.Owner{}) {
-		return true
-	}
-	if ps, err := records.Pushes(); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Owner == owner && p.Dir == dir }) {
 		return true
 	}
 	s.mu.Lock()
 	sessions := slices.Clone(s.cur.Sessions)
 	s.mu.Unlock()
-	gitOf := func(d string, args ...string) string {
-		out, err := run(ctx, d, args...)
+	// top is the checkout d is in: "" when d is in none; ok false when d
+	// cannot be read
+	top := func(d string) (string, bool) {
+		if d == "" {
+			return "", false
+		}
+		out, err := run(ctx, d, "rev-parse", "--show-toplevel")
+		if err != nil {
+			return "", strings.Contains(err.Error(), "not a git repository")
+		}
+		return strings.TrimSpace(string(out)), true
+	}
+	common := func(d string) string {
+		out, err := run(ctx, d, "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err != nil {
 			return ""
 		}
@@ -283,23 +294,36 @@ func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, records *
 	mine := slices.IndexFunc(sessions, func(x sample.Session) bool {
 		return owner.Pane != "" && x.Pane == owner.Pane || owner.Pane == "" && x.Name == owner.Session
 	})
-	if mine < 0 || sessions[mine].Cwd == "" {
+	if mine < 0 {
 		return false
 	}
 	start := sessions[mine].Cwd
-	if gitOf(start, "rev-parse", "--show-toplevel") == dir {
+	startTop, ok := top(start)
+	switch {
+	case !ok:
+		return false
+	case startTop == dir:
 		return true
-	}
-	common := gitOf(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if common == "" || common != gitOf(start, "rev-parse", "--path-format=absolute", "--git-common-dir") {
+	case startTop == "" && !inside(start, dir):
+		return false
+	case startTop != "" && (common(dir) == "" || common(dir) != common(start)):
 		return false
 	}
 	for i, x := range sessions {
-		if i != mine && x.Cwd != "" && gitOf(x.Cwd, "rev-parse", "--show-toplevel") == dir {
+		if i == mine {
+			continue
+		}
+		if t, ok := top(x.Cwd); !ok || t == dir {
 			return false
 		}
 	}
 	return true
+}
+
+// inside tells if path is dir or inside it.
+func inside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // onBranch: sha is a commit dir has on a local branch or tag. A push

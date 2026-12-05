@@ -437,3 +437,74 @@ func TestAPushFromAnotherSessionsCheckoutIsNotRecorded(t *testing.T) {
 		t.Fatalf("pushes %+v, want m0's push from its worktree", ps)
 	}
 }
+
+// Hostile: another live session's folder cannot be read, or names none.
+// Nothing tells that it is not the checkout m0 pushes from: m0's push from
+// a worktree is not recorded.
+func TestAnUnreadableSessionFolderRecordsNothing(t *testing.T) {
+	for name, cwd := range map[string]func(t *testing.T) string{
+		"unreadable": func(t *testing.T) string {
+			d := filepath.Join(t.TempDir(), "locked")
+			if err := os.MkdirAll(filepath.Join(d, "inner"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(d, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(d, 0o700) })
+			return filepath.Join(d, "inner")
+		},
+		"none": func(*testing.T) string { return "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newScanWorld(t, "main")
+			wt := filepath.Join(t.TempDir(), "wt")
+			w.git(w.repo, "worktree", "add", "-q", "-b", "side", wt)
+			w.s.mu.Lock()
+			w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m2", Pane: "%2", Cwd: cwd(t)})
+			w.s.mu.Unlock()
+			onTestServer(w.s)
+			w.s.procCwd = func(int) (string, bool) { return wt, true }
+			w.s.PeerPane = func(int) string { return "%0" }
+			side := w.git(wt, "rev-parse", "HEAD")
+			_ = pushOver(t, w.s, 4242, proto.PushAsk{Dir: wt, Remote: "origin", URL: w.remote,
+				Refs: "refs/heads/side " + side + " refs/heads/side " + strings.Repeat("0", 40) + "\n"})
+			if ps, _ := kept(w.s); slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == wt }) {
+				t.Fatalf("pushes %+v, want none from the worktree", ps)
+			}
+		})
+	}
+}
+
+// Hostile: m0 pushed from a worktree once; since, session m1 started
+// there. m0's old record lets it record no new push there.
+func TestAnOldRecordGivesNoCheckoutAnotherSessionStartedIn(t *testing.T) {
+	w := newScanWorld(t, "main")
+	wt := filepath.Join(t.TempDir(), "wt")
+	w.git(w.repo, "worktree", "add", "-q", "-b", "side", wt)
+	w.s.procCwd = func(int) (string, bool) { return wt, true }
+	w.s.PeerPane = func(int) string { return "%0" }
+	ask := func(head string) {
+		_ = pushOver(t, w.s, 4242, proto.PushAsk{Dir: wt, Remote: "origin", URL: w.remote,
+			Refs: "refs/heads/side " + head + " refs/heads/side " + strings.Repeat("0", 40) + "\n"})
+	}
+	ask(w.git(wt, "rev-parse", "HEAD"))
+	if ps, _ := kept(w.s); !slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == wt && p.Owner.Pane == "%0" }) {
+		t.Fatalf("pushes %+v, want m0's first push from the worktree", ps)
+	}
+	w.s.mu.Lock()
+	w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m1", Pane: "%1", Cwd: wt})
+	w.s.mu.Unlock()
+	onTestServer(w.s)
+	w.s.procCwd = func(int) (string, bool) { return wt, true }
+	if err := os.WriteFile(filepath.Join(wt, "n.txt"), []byte("n\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.git(wt, "add", "n.txt")
+	w.git(wt, "commit", "-q", "-m", "n")
+	head := w.git(wt, "rev-parse", "HEAD")
+	ask(head)
+	if ps, _ := kept(w.s); slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Head == head && p.Owner.Pane == "%0" }) {
+		t.Fatalf("pushes %+v: m0 took a push in m1's checkout", ps)
+	}
+}
