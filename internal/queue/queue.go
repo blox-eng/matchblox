@@ -18,9 +18,6 @@ const (
 	StatePermission = "permission" // asks for permission
 	StateQuestion   = "question"   // waits for input
 	StateFinished   = "finished"   // finished its turn
-	// StateAutoOff: matchblox left auto mode for a retry and could not
-	// bring it back. It comes after a permission prompt and before the rest.
-	StateAutoOff = "auto_off"
 )
 
 type Item struct {
@@ -81,14 +78,13 @@ type Queue struct {
 	stopped map[string]string
 	forgot  map[string]time.Time // session id -> when its pane was forgotten
 	talks   map[string]*talk     // session id -> its recent turns
-	autoOff map[string]Item      // session id -> its auto-off item, set by the service
 	items   []Item
 }
 
 func New() *Queue {
 	return &Queue{hooked: map[string]hooks.Event{}, waiting: map[string]Item{}, seen: map[string]time.Time{}, asks: map[string]hookAsk{},
 		replies: map[string]hooks.Event{}, stopped: map[string]string{},
-		forgot: map[string]time.Time{}, talks: map[string]*talk{}, autoOff: map[string]Item{}}
+		forgot: map[string]time.Time{}, talks: map[string]*talk{}}
 }
 
 // Apply takes one hook event. Call Merge after it to update Items.
@@ -178,9 +174,6 @@ func (q *Queue) Apply(ev hooks.Event) {
 			delete(q.waiting, ev.SessionID)
 		}
 	case "UserPromptSubmit", "SessionStart", "SessionEnd":
-		if ev.Name == "SessionEnd" {
-			delete(q.autoOff, ev.SessionID)
-		}
 		// An ended session stays hooked until the sampler stops seeing it,
 		// so it is never guessed back into the queue.
 		delete(q.waiting, ev.SessionID)
@@ -255,7 +248,6 @@ func (q *Queue) Forget(ids []string, now time.Time) {
 		delete(q.replies, id)
 		delete(q.stopped, id)
 		delete(q.talks, id)
-		delete(q.autoOff, id)
 		q.forgot[id] = now
 	}
 }
@@ -289,13 +281,6 @@ func (q *Queue) Merge(sessions []sample.Session, now time.Time) {
 				// No hook may tell a drawn menu: Cursor sends none, and Claude
 				// Code can report busy at a hook's confirmation menu.
 				items = append(items, menuWait(id, s, q.waiting[id], now))
-				continue
-			}
-			if it, ok := q.autoOff[id]; ok && !q.asksPermission(id, s, now) {
-				// The mode is wrong whatever the session does: shown while it
-				// works too. Only a permission prompt comes first.
-				it.Pane, it.Target, it.Name = s.Pane, s.Target, s.Name
-				items = append(items, it)
 				continue
 			}
 			if it, ok := q.waiting[id]; ok {
@@ -342,11 +327,6 @@ func (q *Queue) Merge(sessions []sample.Session, now time.Time) {
 			items = append(items, menuWait(s.SessionID, s, Item{}, now))
 			continue
 		}
-		if it, ok := q.autoOff[s.SessionID]; ok && s.SessionID != "" && !s.Permits && !q.asksPermission(s.SessionID, s, now) {
-			it.Pane, it.Target, it.Name = s.Pane, s.Target, s.Name
-			items = append(items, it)
-			continue
-		}
 		if s.ReportsWait() {
 			items = append(items, reportedWait(s.SessionID, s, now))
 			continue
@@ -374,15 +354,6 @@ func (q *Queue) Merge(sessions []sample.Session, now time.Time) {
 			delete(q.replies, id)
 			delete(q.stopped, id)
 			delete(q.talks, id)
-			delete(q.autoOff, id)
-		}
-	}
-	for id, it := range q.autoOff {
-		// A session that sent no hook is not in q.hooked: its entry goes
-		// once the sampler has lost it for UnseenGrace.
-		if _, hooked := q.hooked[id]; !hooked && !slices.ContainsFunc(sessions, func(s sample.Session) bool { return s.SessionID == id }) &&
-			now.Sub(it.Since) > UnseenGrace {
-			delete(q.autoOff, id)
 		}
 	}
 	for id, at := range q.forgot {
@@ -414,25 +385,6 @@ func (q *Queue) Merge(sessions []sample.Session, now time.Time) {
 		return items[i].Name < items[j].Name
 	})
 	q.items = items
-}
-
-// SetAutoOff puts the session's auto-off item in the queue, with line as
-// its last line. It stays until ClearAutoOff, SessionEnd or Forget, or until
-// the sampler loses the session.
-func (q *Queue) SetAutoOff(id, pane, line string, since time.Time) {
-	q.autoOff[id] = Item{SessionID: id, Pane: pane, State: StateAutoOff, Since: since, LastLine: line}
-}
-
-// ClearAutoOff drops the session's auto-off item.
-func (q *Queue) ClearAutoOff(id string) { delete(q.autoOff, id) }
-
-// asksPermission tells if a session waits on a permission prompt: by its
-// hooks, or by its own report.
-func (q *Queue) asksPermission(id string, s sample.Session, now time.Time) bool {
-	if it, ok := q.waiting[id]; ok && it.State == StatePermission {
-		return true
-	}
-	return s.ReportsWait() && reportedWait(id, s, now).State == StatePermission
 }
 
 // permissionsFor are the reasons a report gives for a wait that is a

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
-	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -131,9 +130,6 @@ type PhoneSession struct {
 	Said     []string  `json:"said,omitempty"`
 	StatusAt time.Time `json:"status_at,omitzero"`
 	TurnEnd  time.Time `json:"turn_end,omitzero"`
-	// AutoOff: matchblox left auto mode for a retry and could not bring it
-	// back; the desk's Needs you says the fix (#609).
-	AutoOff bool `json:"auto_off,omitempty"`
 }
 
 type PhoneChain struct {
@@ -176,9 +172,6 @@ func Phone(doc state.Doc, host string) PhoneState {
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt
 		}
-		ps.AutoOff = slices.ContainsFunc(doc.Queue, func(it queue.Item) bool {
-			return it.State == queue.StateAutoOff && it.SessionID != "" && it.SessionID == s.SessionID
-		})
 		p.Sessions = append(p.Sessions, ps)
 	}
 	if doc.Chains != nil {

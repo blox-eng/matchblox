@@ -13,7 +13,6 @@ var queueWord = map[string]string{
 	queue.StatePermission: "asks",
 	queue.StateQuestion:   "waits",
 	queue.StateFinished:   "done",
-	queue.StateAutoOff:    "mode", // matchblox could not bring auto mode back (#609)
 }
 
 // queueWordOf is the word of a queue row: a turn that ended under 100%

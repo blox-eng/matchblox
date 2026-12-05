@@ -67,13 +67,3 @@ func TestNoFeelForBusyIdleChurn(t *testing.T) {
 		t.Fatalf("an ask that was there already felt %q", got)
 	}
 }
-
-// TestAutoOffFeelsLikeANeed: a session stuck out of auto mode needs the
-// person, as a prompt does (#609).
-func TestAutoOffFeelsLikeANeed(t *testing.T) {
-	was := []queue.Item{{Pane: "%1", State: queue.StateFinished}}
-	now := []queue.Item{{Pane: "%1", State: queue.StateAutoOff}}
-	if got := feelOf(was, now); got != keycmd.FeelNeeds {
-		t.Fatalf("feel %q, want %q", got, keycmd.FeelNeeds)
-	}
-}

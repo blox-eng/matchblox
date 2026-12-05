@@ -1263,10 +1263,12 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 	if env.Kind == proto.KindRetry {
 		// Keys go to the pane only for its own agent: a pid the service
 		// cannot place gets no retry.
+		// The record keeps the pane as its hook names it: the hook takes it
+		// by that name.
 		var ev hooks.Event
 		var r proto.RetryReply
 		if json.Unmarshal(env.Body, &ev) == nil {
-			if ev = s.onServer(ev, s.stokerSocket()); pid > 0 && s.hookFrom(pid, ev) {
+			if on := s.onServer(ev, s.stokerSocket()); pid > 0 && s.hookFrom(pid, on) {
 				r.Retry = s.PermissionDenied(ctx, ev)
 			}
 		}
