@@ -8,7 +8,9 @@ func diff(a, b string) string {
 	x, y := lines(a), lines(b)
 	// The longest common subsequence, from the end.
 	n, m := len(x), len(y)
-	if n*m > 4_000_000 { // a file this large is shown whole
+	// A file this large is shown whole. Each side is bounded on its own
+	// first, so that n*m and the table below cannot overflow.
+	if n > 4_000_000 || m > 4_000_000 || n*m > 4_000_000 {
 		return prefix(x, "-") + prefix(y, "+")
 	}
 	lcs := make([][]int, n+1)
