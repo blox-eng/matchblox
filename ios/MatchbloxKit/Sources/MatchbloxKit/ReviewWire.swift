@@ -27,11 +27,26 @@ public struct ReviewSnapshot: Decodable, Equatable, Sendable {
         try JSONDecoder().decode(ReviewSnapshot.self, from: data)
     }
 
-    /// The review that waits for the owner on the session with this phone id: a push that waits,
-    /// or a head pushed with no review. A checkout that cannot be read has nothing to show.
+    /// The reviews home lists: one per session, in the desk's order. A desk sends a card for each
+    /// branch pushed from a session's clone, under the session's one phone id; as on the desk, a
+    /// head pushed with no review comes first, then a push that waits. A checkout that cannot be
+    /// read has nothing to show.
+    public var waiting: [ReviewCard] {
+        var out: [ReviewCard] = []
+        for card in reviews where card.state == "pushed-unreviewed" || card.state == "waits" {
+            if let i = out.firstIndex(where: { $0.id == card.id }) {
+                if out[i].state == "waits", card.state == "pushed-unreviewed" { out[i] = card }
+            } else {
+                out.append(card)
+            }
+        }
+        return out
+    }
+
+    /// The review that waits for the owner on the session with this phone id, as home lists it.
     public func waiting(session id: String) -> ReviewCard? {
         guard !id.isEmpty else { return nil }
-        return reviews.first { $0.id == id && ($0.state == "waits" || $0.state == "pushed-unreviewed") }
+        return waiting.first { $0.id == id }
     }
 }
 

@@ -268,7 +268,10 @@ func TestAHostsHistoryGoesOnce(t *testing.T) {
 	rg := relayRig(t, flint())
 	r := read(connectListing(t, rg.ctx, rg.desk))
 	r.hostsThat(t, func(h proto.HostsState) bool { return len(h.Hosts) == 1 && h.Hosts[0].State != nil })
-	rg.box.republish()
+	rg.box.mu.Lock()
+	rg.box.cur.At = rg.box.cur.At.Add(time.Second) // a later state: the same one again is no news
+	rg.box.mu.Unlock()
+	rg.box.broadcast()
 	later := r.hostsThat(t, func(h proto.HostsState) bool {
 		return len(h.Hosts) == 1 && h.Hosts[0].State != nil && h.Hosts[0].State.History == nil
 	})
