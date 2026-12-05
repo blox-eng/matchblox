@@ -247,11 +247,11 @@ func resolve(base, name string) (string, error) {
 // worktree's and no module's (a .bare layout, --separate-git-dir), whose
 // core.worktree open checks is the checkout.
 func placed(top, gitDir, common string) bool {
-	if gitDir == filepath.Join(top, ".git") {
-		return true
-	}
 	if common != gitDir {
 		return filepath.Join(common, "worktrees", filepath.Base(gitDir)) == gitDir && worktreeTop(gitDir) == top
+	}
+	if gitDir == filepath.Join(top, ".git") {
+		return true
 	}
 	for d := gitDir; filepath.Dir(d) != d; d = filepath.Dir(d) {
 		if filepath.Base(filepath.Dir(d)) != "modules" {

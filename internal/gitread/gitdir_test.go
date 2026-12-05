@@ -239,7 +239,8 @@ func TestGitFoldersElsewhereGitReadsRead(t *testing.T) {
 
 // Hostile: a checkout's .git file names a git folder nothing ties to it:
 // another checkout's own .git, another checkout's worktree folder, whose
-// back-link names that checkout, or a module of a superproject the
+// back-link names that checkout, its own .git with a commondir naming
+// another repository, or a module of a superproject the
 // checkout is not in. The checkout would read, and git
 // would write, as the other repository: both are refused.
 func TestHostileGitFolderOfAnotherCheckout(t *testing.T) {
@@ -258,6 +259,9 @@ func TestHostileGitFolderOfAnotherCheckout(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(t, filepath.Join(a, ".git"), "gitdir: "+filepath.Join(b, ".git", "worktrees", "wt")+"\n")
+		},
+		"a .git folder whose commondir names another repository": func(a, b string) {
+			write(t, filepath.Join(a, ".git", "commondir"), filepath.Join(b, ".git")+"\n")
 		},
 		"a module of a superproject that does not hold it": func(a, b string) {
 			sub := f.repo(map[string]string{"s.txt": "s\n"})
