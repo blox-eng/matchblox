@@ -101,7 +101,7 @@ func Judge(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	a, approved := k.Approvals[sha]
 	settles := a.For.Over != "" && a.For.Over == in.RemoteSHA && (!rewritesLast || last == in.RemoteSHA || ancestor(last, in.RemoteSHA))
 	approved = approved && (!rewrites || settles)
-	if approved && a.For.Base == "" || in.RemoteSHA == sha && passed[sha] {
+	if approved && a.For.Base == "" && a.PreBase || in.RemoteSHA == sha && passed[sha] {
 		return Judgment{Done: true}, nil
 	}
 	if !passed[sha] {

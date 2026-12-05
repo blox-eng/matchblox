@@ -357,7 +357,7 @@ func TestApprovedIsNotListed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SealedBy(mustRecords(t, s)).Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
+	if err := st.SealedBy(mustRecords(t, s)).Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature", Base: "0b1c2d3"}); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())
@@ -971,7 +971,7 @@ func TestScanLogsACardOnChangeOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SealedBy(mustRecords(t, s)).Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature"}); err != nil {
+	if err := st.SealedBy(mustRecords(t, s)).Approve("3f9a2c1", "desk", review.Target{URL: "git@example.com:acme/app.git", Ref: "refs/heads/feature", Base: "0b1c2d3"}); err != nil {
 		t.Fatal(err)
 	}
 	s.scanReviews(t.Context())

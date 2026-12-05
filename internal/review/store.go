@@ -65,6 +65,10 @@ type approval struct {
 	For  Target    `json:"for"`
 	At   time.Time `json:"at"`
 	MAC  string    `json:"mac,omitempty"` // the seal's, of the approval in its store
+	// PreBase: an ok with no base that the upgrade signed, given before
+	// oks carried one; on the default branch only such an ok counts over
+	// any base
+	PreBase bool `json:"prebase,omitempty"`
 }
 
 // sealOf is a's MAC under s's seal: of the repository, the branch and the
@@ -449,6 +453,7 @@ func (s *Store) sealAll(r *Records) error {
 	return s.update(func(k *kept) (bool, *Entry, error) {
 		s.seal = r
 		for head, a := range k.Approvals {
+			a.PreBase = a.For.Base == ""
 			a.MAC = s.sealOf(head, a)
 			k.Approvals[head] = a
 		}
