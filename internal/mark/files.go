@@ -125,12 +125,14 @@ func setFiles(s Set, limit int) map[string]asset {
 	out[dir+"favicon.ico"] = asset{ico: ico}
 
 	appicon := catalog + appIconSet(s) + "/"
-	if limit >= 1024 {
-		out[appicon+"AppIcon.png"] = out[dir+"icon-1024.png"]
+	if a, ok := out[dir+"icon-1024.png"]; ok {
+		out[appicon+"AppIcon.png"] = a
 	}
 	out[appicon+"Contents.json"] = asset{data: []byte(appIconContents)}
 	preview := catalog + "icon-" + s.Slug + ".imageset/"
-	out[preview+"icon.png"] = out[dir+"icon-180.png"]
+	if a, ok := out[dir+"icon-180.png"]; ok {
+		out[preview+"icon.png"] = a
+	}
 	out[preview+"Contents.json"] = asset{data: []byte(imageContents)}
 	return out
 }
