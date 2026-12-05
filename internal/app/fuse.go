@@ -28,11 +28,6 @@ func (m Model) chainsOf(host string) *state.ChainsView {
 	return m.stateOf(host).Chains
 }
 
-// headOf is the chain stoker that heads chain k's fuse.
-func (m Model) headOf(k chainKey) (state.ChainStoker, bool) {
-	return desklist.HeadOf(m.stateOf(k.host).Stokers, k.id)
-}
-
 // unitOf is the last chain stoker host lists for chain k, ended or not.
 func (m Model) unitOf(k chainKey) (state.ChainStoker, bool) {
 	us := m.stateOf(k.host).Stokers

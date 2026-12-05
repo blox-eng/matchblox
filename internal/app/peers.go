@@ -247,7 +247,7 @@ func (m Model) peerHello(i int, h proto.Hello) (Model, tea.Cmd) {
 func (m Model) peerDown(i int, l proto.HostLink) (Model, tea.Cmd) {
 	p := m.peers[i]
 	other := l.Status == linkBlocked && l.Hello != nil && l.Hello.Version != proto.Version
-	var err error = errors.New(l.Why)
+	var err = errors.New(l.Why)
 	if l.Status == linkBlocked && !other {
 		err = remote.BlockedErr(l.Why)
 	}
