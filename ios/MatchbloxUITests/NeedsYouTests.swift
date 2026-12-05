@@ -594,4 +594,19 @@ final class NeedsYouTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    /// Settings offers every colour set of the mark as the app icon; the mark itself is chosen.
+    @MainActor
+    func testSettingsListsEveryAppIcon() {
+        let app = launched()
+        app.buttons["settings"].tap()
+        let mark = app.buttons["app-icon-four-red"]
+        if !mark.waitForExistence(timeout: 5) { app.swipeUp() }
+        XCTAssertTrue(mark.waitForExistence(timeout: 5), app.debugDescription)
+        let icons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "app-icon-"))
+        XCTAssertEqual(icons.count, 16, app.debugDescription)
+        XCTAssertEqual(mark.label, "Four red")
+        XCTAssertTrue(mark.isSelected, "the mark is not the chosen icon")
+    }
+
 }

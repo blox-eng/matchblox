@@ -1,7 +1,7 @@
 import MatchbloxKit
 import SwiftUI
 
-/// Pocket home: hosts first, then Live Activity, text size, quiet footer.
+/// Pocket home: hosts first, then Live Activity, app icon, text size, quiet footer.
 struct HostsView: View {
     let store: HostStore
     /// Console behind home, if any (`‹ host`).
@@ -32,6 +32,8 @@ struct HostsView: View {
     @State private var textSize = TextSize.load(from: .standard)
     @State private var prefs = IslandSettings.prefs
     @State private var raw = RawConsole().on
+    @State private var icon = AppIconChoice.current(UIApplication.shared.alternateIconName)
+    @State private var iconProblem: String?
     /// First-run mark play start; nil after it finishes or when skipped.
     @State private var firstRunPlayStart: Date?
     @State private var flags = HomeFlags()
@@ -139,6 +141,10 @@ struct HostsView: View {
 
                 if !firstRun {
                     rawConsoleRow
+                }
+
+                if UIApplication.shared.supportsAlternateIcons {
+                    region("APP ICON") { iconPicker }
                 }
 
                 HStack(spacing: 16) {
@@ -327,6 +333,56 @@ struct HostsView: View {
             Text("A tap opens the computer's console on its list, the old way.")
                 .font(.footnote)
                 .foregroundStyle(Theme.faint)
+        }
+    }
+
+    /// Every colour set of the mark, four to a row; a tap makes it the app's icon.
+    private var iconPicker: some View {
+        let all = AppIconChoice.all
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(stride(from: 0, to: all.count, by: 4)), id: \.self) { start in
+                HStack(spacing: 16) {
+                    ForEach(all[start..<min(start + 4, all.count)]) { choice in
+                        iconButton(choice)
+                    }
+                }
+            }
+            Text(icon.name).foregroundStyle(Theme.muted)
+            if let iconProblem {
+                Text(iconProblem).foregroundStyle(Theme.neg)
+            }
+        }
+    }
+
+    private func iconButton(_ choice: AppIconChoice) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return Button { pickIcon(choice) } label: {
+            Image(choice.preview)
+                .resizable()
+                .frame(width: 56, height: 56)
+                .clipShape(shape)
+                .padding(3)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(icon == choice ? Theme.accent : .clear, lineWidth: 2)
+                )
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(choice.name)
+        .accessibilityIdentifier("app-icon-\(choice.slug)")
+        .accessibilityAddTraits(icon == choice ? .isSelected : [])
+    }
+
+    private func pickIcon(_ choice: AppIconChoice) {
+        guard choice != icon else { return }
+        Task {
+            do {
+                try await UIApplication.shared.setAlternateIconName(choice.iconName)
+                icon = choice
+                iconProblem = nil
+            } catch {
+                iconProblem = "The icon did not change. Try again."
+            }
         }
     }
 
