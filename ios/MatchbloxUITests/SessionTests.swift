@@ -166,6 +166,8 @@ final class SessionTests: XCTestCase {
         let back = app.buttons["back-session"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(back.label, "Back to pocket")
+        XCTAssertTrue(back.isHittable, "the way back is off screen")
+        XCTAssertFalse(app.buttons["settings-back"].exists, "a second back, to Needs you, sits beside the way back to the session")
         back.tap()
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), "‹ did not go back to the session: \(app.debugDescription)")
         expect(terminal, holds: "pocket · ")

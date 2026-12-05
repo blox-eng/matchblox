@@ -65,6 +65,9 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **`BOX` shows the way back to the session.** Home over a session
+  showed a plain `‹ name` line beside settings' `‹ Needs you`, which left
+  the session. Now the way back is iOS's back, alone at the top left.
 - **Pull down to refresh home.** A pull did nothing. Now each computer out
   of reach dials again at once, and the pull lets go when every one is
   live, or after 5 s.

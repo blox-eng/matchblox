@@ -52,15 +52,23 @@ struct HostsView: View {
                     .foregroundStyle(Theme.accent)
                     .accessibilityLabel(HomeCopy.voiceOverBack(label: backHost.label))
                 } else if let backSession {
+                    // The way back to the session BOX left, as iOS draws a back button: the
+                    // only one here, so Needs you cannot be taken for it and drop the session.
                     Button(action: onBack) {
-                        Text("‹ \(backSession.isEmpty ? "session" : backSession)")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.body.weight(.semibold))
+                            Text(backSession.isEmpty ? "Session" : backSession)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .foregroundStyle(Theme.accent)
                     .accessibilityLabel(HomeCopy.voiceOverBack(label: backSession.isEmpty ? "the session" : backSession))
                     .accessibilityIdentifier("back-session")
                 }
-                if let onNeedsYou {
+                if backSession == nil, let onNeedsYou {
                     Button(action: onNeedsYou) {
                         HStack(spacing: 4) {
                             Image(systemName: "chevron.left")
