@@ -236,3 +236,48 @@ func TestGitFoldersElsewhereGitReadsRead(t *testing.T) {
 		})
 	}
 }
+
+// Hostile: a checkout's .git file names a git folder nothing ties to it:
+// another checkout's own .git, another checkout's worktree folder, whose
+// back-link names that checkout, or a module of a superproject the
+// checkout is not in. The checkout would read, and git
+// would write, as the other repository: both are refused.
+func TestHostileGitFolderOfAnotherCheckout(t *testing.T) {
+	f := newFixture(t)
+	for name, plant := range map[string]func(a, b string){
+		"another checkout's .git": func(a, b string) {
+			if err := os.RemoveAll(filepath.Join(a, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(a, ".git"), "gitdir: "+filepath.Join(b, ".git")+"\n")
+		},
+		"another checkout's worktree": func(a, b string) {
+			wt := filepath.Join(t.TempDir(), "wt")
+			f.git(b, "worktree", "add", "-q", "-b", "w", wt)
+			if err := os.RemoveAll(filepath.Join(a, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(a, ".git"), "gitdir: "+filepath.Join(b, ".git", "worktrees", "wt")+"\n")
+		},
+		"a module of a superproject that does not hold it": func(a, b string) {
+			sub := f.repo(map[string]string{"s.txt": "s\n"})
+			f.git(b, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sm")
+			if err := os.RemoveAll(filepath.Join(a, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(a, ".git"), "gitdir: "+filepath.Join(b, ".git", "modules", "sm")+"\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := f.repo(map[string]string{"a.txt": "one\n"})
+			b := f.repo(map[string]string{"b.txt": "two\n"})
+			plant(a, b)
+			if err := gitread.Programs(context.Background(), a, false); err == nil {
+				t.Error("Programs took it")
+			}
+			if out, err := gitread.Run(context.Background(), a, "rev-parse", "--path-format=absolute", "--git-dir"); err == nil {
+				t.Errorf("git folder = %q, want a refusal", out)
+			}
+		})
+	}
+}

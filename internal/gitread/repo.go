@@ -69,8 +69,8 @@ func open(ctx context.Context, dir string) (*repo, error) {
 	if r.common, err = commonDir(r.gitDir); err != nil {
 		return nil, err
 	}
-	if r.common != r.gitDir && filepath.Join(r.common, "worktrees", filepath.Base(r.gitDir)) != r.gitDir {
-		return nil, errors.New("gitread: refused: the worktree's commondir names no repository it is a worktree of")
+	if !placed(r.top, r.gitDir, r.common) {
+		return nil, errors.New("gitread: refused: nothing ties the checkout's git folder to it")
 	}
 	if r.local, err = readConfig(filepath.Join(r.common, "config")); err != nil {
 		return nil, err
@@ -236,6 +236,63 @@ func resolve(base, name string) (string, error) {
 		name = base + string(filepath.Separator) + name
 	}
 	return filepath.EvalSymlinks(name)
+}
+
+// placed tells if the git folder is the checkout's, on the evidence git
+// leaves, all paths resolved: its own .git; a linked worktree's, whose
+// commondir holds it at worktrees/<name> and whose gitdir names this
+// checkout's .git; a submodule's, under the .git/modules of a
+// superproject, or of its linked worktree, that holds the checkout; or a
+// git folder a .git file names that is no checkout's own .git, no
+// worktree's and no module's (a .bare layout, --separate-git-dir), whose
+// core.worktree open checks is the checkout.
+func placed(top, gitDir, common string) bool {
+	if gitDir == filepath.Join(top, ".git") {
+		return true
+	}
+	if common != gitDir {
+		return filepath.Join(common, "worktrees", filepath.Base(gitDir)) == gitDir && worktreeTop(gitDir) == top
+	}
+	for d := gitDir; filepath.Dir(d) != d; d = filepath.Dir(d) {
+		if filepath.Base(filepath.Dir(d)) != "modules" {
+			continue
+		}
+		super := filepath.Dir(filepath.Dir(d))
+		superTop := ""
+		switch {
+		case filepath.Base(super) == ".git":
+			superTop = filepath.Dir(super)
+		case filepath.Base(filepath.Dir(super)) == "worktrees":
+			superTop = worktreeTop(super)
+		default:
+			continue
+		}
+		return superTop != "" && superTop != top && within(superTop, top)
+	}
+	return filepath.Base(gitDir) != ".git" && filepath.Base(filepath.Dir(gitDir)) != "worktrees"
+}
+
+// worktreeTop is the checkout a linked worktree's git folder belongs to,
+// as its gitdir file names that checkout's .git; "" when it names none.
+func worktreeTop(gitDir string) string {
+	b, err := readSmall(filepath.Join(gitDir, "gitdir"))
+	if err != nil {
+		return ""
+	}
+	p, err := pathIn(string(b))
+	if err != nil {
+		return ""
+	}
+	if p, err = resolve(gitDir, p); err != nil || filepath.Base(p) != ".git" {
+		return ""
+	}
+	return filepath.Dir(p)
+}
+
+// within tells if path is dir or inside it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // refuse is an error when the repository's config asks for what the reader
