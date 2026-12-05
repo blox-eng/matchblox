@@ -1,6 +1,8 @@
 package service
 
 import (
+	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -51,4 +53,33 @@ func TestAConsoleAndALinkHearOnlyAChange(t *testing.T) {
 			t.Fatalf("relay %v: a kick with no change sent the state again", relay)
 		}
 	}
+}
+
+// A phone on cellular hears only a change: the desk sent an unchanged
+// ~16 KB snapshot about 1.4 times a second (owner, 2026-12-05: 12 in 8 s,
+// most byte-identical). A kick with no change sends a phone nothing, and
+// the next snapshot it reads is the change.
+func TestAPhoneHearsOnlyAChange(t *testing.T) {
+	s, _ := lifeTest(t)
+	p := readPhone(helloConn(t, s, 0, proto.Hello{Version: proto.Version, Client: proto.ClientPhone, Device: phone}))
+	eventually(t, "the first snapshot", func() bool { return len(p.states()) == 1 })
+	for range 3 {
+		s.broadcast()
+		time.Sleep(50 * time.Millisecond) // the kick is read: a state it sent would come now
+	}
+	if n := len(p.states()); n != 1 {
+		t.Fatalf("kicks with no change sent the phone %d snapshots, want 1", n)
+	}
+	s.publish(lifeSnap(true), func(state.Doc) {})
+	s.broadcast()
+	eventually(t, "the change", func() bool { return len(p.states()) == 2 })
+	if got := p.states(); reflect.DeepEqual(got[0], got[1]) {
+		t.Fatal("the second snapshot is the first again")
+	}
+}
+
+func (p *phoneReader) states() []proto.PhoneState {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.snapshots)
 }

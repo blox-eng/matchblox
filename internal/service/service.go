@@ -1257,14 +1257,26 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	once := st.History != nil || st.Found != nil || st.Used != nil
 	rest := st
 	rest.History, rest.Found, rest.Used = nil, nil, nil
-	if b, err := json.Marshal(rest); err == nil {
-		sum := sha256.Sum256(b)
-		if sum == cl.sent && !once {
-			return proto.State{}, false
-		}
-		cl.sent = sum
+	if !cl.changed(rest) && !once {
+		return proto.State{}, false
 	}
 	return st, true
+}
+
+// changed says whether v differs from the state cl was last sent, and
+// marks it sent: a phone on cellular hears only a change, as a console does
+// in stateFor. Only cl's own send loop calls it.
+func (cl *client) changed(v any) bool {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return true
+	}
+	sum := sha256.Sum256(b)
+	if sum == cl.sent {
+		return false
+	}
+	cl.sent = sum
+	return true
 }
 
 // phoneOnlyPicks refuses every act of a phone but pick:, choose: with the
@@ -1408,7 +1420,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			}
 			if phone {
 				st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device), keys, host8)
-				if !ok {
+				if !ok || !cl.changed(st) {
 					continue
 				}
 				s.noteListed(st)
