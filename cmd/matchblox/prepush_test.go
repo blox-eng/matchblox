@@ -714,8 +714,12 @@ func TestHoldTellsNotRunningFromUnreachable(t *testing.T) {
 		}
 		return nil, nil
 	}
-	dir := func() string { // a socket folder as the service keeps it
-		d := t.TempDir()
+	dir := func() string { // a socket folder as the service keeps it, short enough for a socket path
+		d, err := os.MkdirTemp("", "mb")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(d) })
 		if err := os.Chmod(d, 0o700); err != nil {
 			t.Fatal(err)
 		}

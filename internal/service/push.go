@@ -401,9 +401,9 @@ func onBranch(ctx context.Context, run gitscan.Runner, dir, sha string) bool {
 // folder lists them, or a checkout a push was recorded from. No git runs
 // in dir itself before this says yes.
 func (s *Service) matchCheckout(ctx context.Context, run gitscan.Runner, dir string) bool {
-	dir = filepath.Clean(dir)
+	dir = realPath(dir)
 	if records, err := s.reviewRecords(); err == nil {
-		if ps, err := records.Pushes(); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == dir }) {
+		if ps, err := records.Pushes(); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return realPath(p.Dir) == dir }) {
 			return true
 		}
 	}
@@ -421,12 +421,21 @@ func (s *Service) matchCheckout(ctx context.Context, run gitscan.Runner, dir str
 			continue
 		}
 		for line := range strings.SplitSeq(string(out), "\n") {
-			if p, ok := strings.CutPrefix(line, "worktree "); ok && filepath.Clean(p) == dir {
+			if p, ok := strings.CutPrefix(line, "worktree "); ok && realPath(p) == dir {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// realPath is p with its links followed, as git names a checkout; p
+// cleaned when it cannot be followed. A Mac's /var is /private/var.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // hold is what every line of one push is decided with.
