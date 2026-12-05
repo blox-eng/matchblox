@@ -526,6 +526,9 @@ type Service struct {
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
 	relayed  map[string]*relayStream
+	// relayOpening counts each phone's relayed opens that wait on their
+	// host: each holds a slot of its cap.
+	relayOpening map[string]int
 	// afterFunc runs f after d, until its stop: a phone's silence and a
 	// parked stream's grace (tests move their own clock).
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -1499,7 +1502,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch env.Kind {
 		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
-			s.paneKind(ctx, cl, h, pid, env)
+			s.paneKind(ctx, connCtx, cl, h, pid, env)
 			continue
 		}
 		if env.Kind != proto.KindAct {
