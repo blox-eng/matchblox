@@ -17,8 +17,11 @@ import (
 	"github.com/blox-eng/matchblox/internal/said"
 )
 
-// Events are the Claude Code hooks the queue reads.
-var Events = []string{"Notification", "Stop", "UserPromptSubmit", "SessionStart", "SessionEnd", "PostToolUse", "PreToolUse"}
+// Events are the Claude Code hooks the queue reads. PermissionDenied and
+// PostToolUseFailure are the classifier retry's (#609): a call auto mode
+// blocked, and the end of a retried call that failed.
+var Events = []string{"Notification", "Stop", "UserPromptSubmit", "SessionStart", "SessionEnd", "PostToolUse", "PreToolUse",
+	"PermissionDenied", "PostToolUseFailure"}
 
 // matchers narrow an event to the tools it is for, one entry each.
 // PreToolUse is for the question tool, the one sign of a waiting menu

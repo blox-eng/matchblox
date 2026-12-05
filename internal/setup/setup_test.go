@@ -737,6 +737,8 @@ const installed = `{
     "SessionStart": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook SessionStart"}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook SessionEnd"}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PostToolUse"}]}],
+    "PermissionDenied": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PermissionDenied"}]}],
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PostToolUseFailure"}]}],
     "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard-bash"}]}]
   }
 }
@@ -823,5 +825,37 @@ func TestPairDoorCloses(t *testing.T) {
 	}
 	if !door(t, e, doors.Pair).Closed {
 		t.Fatal("the door stayed open")
+	}
+}
+
+// TestAddHooksAddsClassifierRetry: a new install and one from the last
+// release both get the hooks the classifier retry reads (#609), once.
+func TestAddHooksAddsClassifierRetry(t *testing.T) {
+	var lastRelease strings.Builder
+	lastRelease.WriteString(`{"hooks": {`)
+	for i, ev := range []string{"Notification", "Stop", "UserPromptSubmit", "SessionStart", "SessionEnd", "PostToolUse"} {
+		if i > 0 {
+			lastRelease.WriteString(",")
+		}
+		lastRelease.WriteString(`"` + ev + `": [{"hooks": [{"type": "command", "command": "` + exe + ` hook ` + ev + `"}]}]`)
+	}
+	lastRelease.WriteString(`}}`)
+	for name, before := range map[string]string{"new": "{}\n", "last release": lastRelease.String() + "\n"} {
+		e := env(t)
+		p := settings(t, e, before)
+		open(t, e, doors.Hooks)
+		got := commands(t, p)
+		for _, ev := range []string{"PermissionDenied", "PostToolUseFailure"} {
+			if n := len(slices.DeleteFunc(slices.Clone(got[ev]), func(c string) bool { return c != exe+" hook "+ev })); n != 1 {
+				t.Errorf("%s: %d %s hooks, want 1: %q", name, n, ev, got[ev])
+			}
+		}
+		first, _ := os.ReadFile(p)
+		if _, err := AddHooks(p, exe, Sum(first)); err != nil {
+			t.Fatal(err)
+		}
+		if second, _ := os.ReadFile(p); string(first) != string(second) {
+			t.Errorf("%s: a second run changed the file:\n%s", name, second)
+		}
 	}
 }

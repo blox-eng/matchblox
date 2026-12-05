@@ -21,6 +21,8 @@ const askInstalled = `{
     "SessionStart": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook SessionStart"}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook SessionEnd"}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PostToolUse"}]}],
+    "PermissionDenied": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PermissionDenied"}]}],
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PostToolUseFailure"}]}],
     "PreToolUse": [{"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PreToolUse"}]}]
   }
 }
