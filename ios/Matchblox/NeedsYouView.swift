@@ -207,14 +207,27 @@ struct NeedsYouView: View {
         .accessibilityIdentifier("group-\(name)")
     }
 
-    /// A session: its name and machine, and what it says or asks. The row is drawn again only
-    /// when its own words change: a state or a clock tick that leaves it as it was must not lay
-    /// it out again while a swipe holds it open, or it twitches up and down.
+    /// A session: its name and machine, and what it says or asks. Its words are drawn again only
+    /// when they change: a state or a clock tick that leaves them as they were must not lay the
+    /// row out again while a swipe holds it open, or it twitches up and down. The tap, the hold,
+    /// VoiceOver's acts and the swipes sit on the list row itself, outside the words, as when
+    /// the swipes worked on a phone (0.9.13): inside the words, a swipe went nowhere on a phone.
     private func rowView(_ row: NeedsYouModel.Row) -> some View {
-        SessionRow(row: row, place: RowText.place(row.session, now: model.now), away: model.away(row),
-                   onTap: { tap(row) }, onOpen: { open(row) })
+        let s = row.session
+        let line = RowText.line(s)
+        return SessionRow(row: row, place: RowText.place(s, now: model.now), away: model.away(row))
             .equatable()
+            .contentShape(Rectangle())
+            .onTapGesture { tap(row) }
+            .onLongPressGesture(minimumDuration: 0.5) { open(row) }
             .plainRow()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(s.name), \(s.host), \(line)")
+            .accessibilityHint(s.headless ? "Runs without a pane" : (s.asks ? "Opens the answer" : "Opens the session"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tap(row) }
+            .accessibilityAction(named: "Open session") { open(row) }
+            .accessibilityIdentifier("row-\(s.host)-\(s.name)")
             .rowSwipes(row, model: model) { result in
                 switch result {
                 case .undo(let line, let row): undo = Undo(line: line, row: row)
@@ -491,13 +504,11 @@ private extension View {
     }
 }
 
-/// One session row of home. Equal words draw nothing new: the closures do not count.
+/// The words of one session row of home. Equal words draw nothing new.
 struct SessionRow: View, Equatable {
     let row: NeedsYouModel.Row
     let place: String
     let away: Bool
-    let onTap: () -> Void
-    let onOpen: () -> Void
 
     nonisolated static func == (a: SessionRow, b: SessionRow) -> Bool {
         a.row == b.row && a.place == b.place && a.away == b.away
@@ -530,16 +541,6 @@ struct SessionRow: View, Equatable {
         }
         .padding(.vertical, 6)
         .opacity(away ? 0.55 : 1)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
-        .onLongPressGesture(minimumDuration: 0.5, perform: onOpen)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(s.name), \(s.host), \(line)")
-        .accessibilityHint(s.headless ? "Runs without a pane" : (s.asks ? "Opens the answer" : "Opens the session"))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { onTap() }
-        .accessibilityAction(named: "Open session", onOpen)
-        .accessibilityIdentifier("row-\(s.host)-\(s.name)")
     }
 }
 

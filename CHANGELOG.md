@@ -65,6 +65,9 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **Swipe to snooze works again.** In Pocket 0.9.14 a row's swipes could
+  stop answering on a phone. The row's tap, hold and swipes sit on the
+  list row again, as before.
 - **A held key repeats.** Holding delete on the keyboard over an agent's
   text, or ⌫ or an arrow on the key belt, sent one press. Now it repeats
   as a keyboard does: after half a second, ten times a second.
