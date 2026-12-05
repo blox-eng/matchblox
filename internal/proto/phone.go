@@ -236,9 +236,12 @@ func phoneChain(doc state.Doc, s sample.Session) string {
 	return ""
 }
 
-// chainName names c as the service and the desk do: by its first member
-// that has a session name, else by its id.
+// chainName names c as the service and the desk do: by its own name, else
+// by its first member that has a session name, else by its id.
 func chainName(doc state.Doc, c chains.Chain) string {
+	if c.Name != "" {
+		return c.Name
+	}
 	for _, m := range c.Members {
 		for _, s := range doc.Sessions {
 			if s.Name != "" && memberOf(s).Same(m) {

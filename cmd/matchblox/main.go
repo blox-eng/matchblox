@@ -451,6 +451,7 @@ Commands:
   matchblox merge <who>            merge the pull request of a session that waits for your merge
   matchblox chain <who>|<chain>    join the chain of a match, or a chain by its name
   matchblox chain                  list your chains (--json)
+  matchblox chain rename <chain> <name>  give a chain a name of your own (in a shell, not an agent's pane)
   matchblox unchain [<chain>]      leave your chain, or the one named (--all: every chain)
   matchblox chain --off|--on       take no chains and no notices, or take them again
   matchblox switch <who> --agent <name>  run another agent in a session's pane (--extra, --handoff, --no-refresh, --anyway while it works)

@@ -55,10 +55,6 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
-- **A pane's snapshot names its mouse modes.** A full-screen agent such
-  as Claude Code reads the mouse and keeps no scrollback, and the snapshot
-  a phone gets did not say so. It now names the mouse modes the agent
-  turned on, so Pocket can scroll it with wheel events.
 - **Status says which reviews wait, and why.** A review card
   could not be explained once it was gone. Now `matchblox status` lists
   each review with its session, pane, branch, head, state and reasons, and
@@ -71,6 +67,30 @@ All notable changes to matchblox are in this file. The format follows
 - **A history rewrite says what it drops.** A push that changed no file
   could show a review card with 0 commits and 0 files and no reason you
   could see. Now such a card says `rewrites history · drops 2 commits`.
+
+## [0.75.0] - 2026-12-04
+
+### Added
+
+- **You name your chains.** A chain took the name of the match that
+  started it, so a chain kept the name of one match forever.
+  `matchblox chain rename hearth web`, run in a shell, names it `web`.
+  Each match of the chain hears the new name and how to leave it. An agent's pane cannot rename a chain.
+
+### Fixed
+
+- **The phone, the stoker and a chain's start sheet show the chain's own
+  name.** They named a chain by its first member, so the list said `hearth`
+  while the phone said `desk` for the same chain.
+
+## [0.74.4] - 2026-12-03
+
+### Fixed
+
+- **A pane's snapshot names its mouse modes.** A full-screen agent such
+  as Claude Code reads the mouse and keeps no scrollback, and the snapshot
+  a phone gets did not say so. It now names the mouse modes the agent
+  turned on, so Pocket can scroll it with wheel events.
 
 ## [0.74.3] - 2026-12-03
 
@@ -2453,7 +2473,9 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.3...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.75.0...HEAD
+[0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
+[0.74.4]: https://github.com/blox-eng/matchblox/compare/v0.74.3...v0.74.4
 [0.74.3]: https://github.com/blox-eng/matchblox/compare/v0.74.2...v0.74.3
 [0.74.2]: https://github.com/blox-eng/matchblox/compare/v0.74.1...v0.74.2
 [0.74.1]: https://github.com/blox-eng/matchblox/compare/v0.74.0...v0.74.1

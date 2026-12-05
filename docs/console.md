@@ -592,8 +592,10 @@ joins the chain named hearth. A match may be in several chains, and each
 hears only itself. `matchblox chain` lists your chains (`--json` prints
 `chains`). `matchblox unchain [<chain>]` leaves your chain, or the one
 named; `--all` leaves every chain. `matchblox chain --off` takes no chains
-and no notices; `--on` takes them again. See [chains](agents.md#chains) for
-what a match hears and what a chain grants.
+and no notices; `--on` takes them again. A chain takes the name of the
+match that started it; `matchblox chain rename hearth web`, run in a
+shell, names it `web`. See [chains](agents.md#chains) for what a match
+hears and what a chain grants.
 
 In the list, a chain is a head row with its members under it (see
 [The list](#the-list)). When the chosen session is in a chain, the links
