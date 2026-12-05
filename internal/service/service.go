@@ -1559,13 +1559,15 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			continue
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {
-			res := s.watchAct(s.viewerOf(connCtx, cl, a.Viewer, pane == ""), h.Client, a, pane)
+			res := s.watchFrom(connCtx, cl, h.Client, a, pane)
 			res.ActID = env.ID
 			_ = c.Send(proto.KindResult, env.ID, res)
 			continue
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.KeysPrefix); ok {
-			if res, handled := s.scrollKey(s.viewerOf(connCtx, cl, a.Viewer, false), h.Client, a, pane); handled {
+			res, handled := s.scrollKey(s.viewerOf(connCtx, cl, a.Viewer, false), h.Client, a, pane)
+			dropUnwatched(cl, a.Viewer)
+			if handled {
 				res.ActID = env.ID
 				_ = c.Send(proto.KindResult, env.ID, res)
 				continue
