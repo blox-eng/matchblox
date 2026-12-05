@@ -278,7 +278,7 @@ func (s *Service) reviewOwners() (reviewOwners, error) {
 	if err != nil {
 		return o, err
 	}
-	if o.pushes, err = pushesOf(records); err != nil {
+	if o.pushes, err = records.Pushes(); err != nil {
 		return o, err
 	}
 	sessions := s.reviewSessions()
@@ -718,7 +718,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	if err != nil {
 		return nil, nil, err
 	}
-	pushes, err := pushesOf(records)
+	pushes, err := records.Pushes()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1753,7 +1753,7 @@ func (s *Service) pushedTo(dir, branch string, urls map[string][]string, url, re
 	if err != nil {
 		return url, remote
 	}
-	ps, _ := pushesOf(records)
+	ps, _ := records.Pushes()
 	for i := len(ps) - 1; i >= 0; i-- {
 		if p := ps[i]; p.Dir == dir && p.Branch == branch && p.URL != "" {
 			for _, name := range sortedKeys(urls) {

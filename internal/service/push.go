@@ -361,7 +361,7 @@ func (s *Service) sharesGitFolder(ctx context.Context, run gitscan.Runner, sessi
 		others = append(others, x.Cwd)
 	}
 	if records, err := s.reviewRecords(); err == nil {
-		if ps, err := pushesOf(records); err == nil {
+		if ps, err := records.Pushes(); err == nil {
 			for _, p := range ps {
 				others = append(others, p.Dir)
 			}
@@ -401,7 +401,7 @@ func onBranch(ctx context.Context, run gitscan.Runner, dir, sha string) bool {
 // in dir itself before this says yes.
 func (s *Service) matchCheckout(ctx context.Context, run gitscan.Runner, dir string) bool {
 	if records, err := s.reviewRecords(); err == nil {
-		if ps, err := pushesOf(records); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == dir }) {
+		if ps, err := records.Pushes(); err == nil && slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == dir }) {
 			return true
 		}
 	}
@@ -446,16 +446,6 @@ func (s *Service) reviewSessions() []sample.Session {
 		}
 	}
 	return sessions
-}
-
-// pushesOf are the pushes records keeps, each folder a realPath: a record
-// of an older service may name its checkout through a link.
-func pushesOf(records *review.Records) ([]review.PushRecord, error) {
-	ps, err := records.Pushes()
-	for i := range ps {
-		ps[i].Dir = realPath(ps[i].Dir)
-	}
-	return ps, err
 }
 
 // hold is what every line of one push is decided with.

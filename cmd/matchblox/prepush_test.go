@@ -92,7 +92,11 @@ func newHookWorld(t *testing.T) *hookWorld {
 	w.start = w.git(w.env, w.repo, "rev-parse", "HEAD")
 	w.serve(root)
 	// a match works in the checkout: the service answers its pushes
-	if err := w.records().RecordPush(review.PushRecord{Dir: w.repo, Branch: "main"}); err != nil {
+	real, err := filepath.EvalSymlinks(w.repo) // the service keeps a checkout by its real path
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.records().RecordPush(review.PushRecord{Dir: real, Branch: "main"}); err != nil {
 		t.Fatal(err)
 	}
 	return w
