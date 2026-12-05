@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.75.1] - 2026-12-05
+
 ### Changed
 
 - **Work branches never wait for review.** An agent's push to any branch
@@ -2473,7 +2475,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.75.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.75.1...HEAD
+[0.75.1]: https://github.com/blox-eng/matchblox/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
 [0.74.4]: https://github.com/blox-eng/matchblox/compare/v0.74.3...v0.74.4
 [0.74.3]: https://github.com/blox-eng/matchblox/compare/v0.74.2...v0.74.3
