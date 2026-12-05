@@ -1033,7 +1033,7 @@ func doActAs(path string, h proto.Hello, a proto.Act, wait time.Duration, watch 
 
 // chainAct is the act `chain` asks for: join a team by its name, or the
 // team of a match (a team's name wins over a match's), take no chains
-// (--off), or take them again (--on).
+// (--off), take them again (--on), or rename a team (rename <chain> <name>).
 func chainAct(doc state.Doc, words []string, off, on bool, from string) (proto.Act, error) {
 	a := proto.Act{Confirm: "y", From: from}
 	switch {
@@ -1045,6 +1045,14 @@ func chainAct(doc state.Doc, words []string, off, on bool, from string) (proto.A
 		a.RecID = proto.ChainPrefix + "off"
 	case on:
 		a.RecID = proto.ChainPrefix + "on"
+	case len(words) > 0 && words[0] == "rename" && len(words) != 1:
+		if len(words) != 3 {
+			return a, errors.New("rename takes a chain and its new name: matchblox chain rename <chain> <name>")
+		}
+		if err := proto.CheckName(words[2]); err != nil {
+			return a, err
+		}
+		a.RecID = proto.ChainPrefix + "rename:" + words[1] + "=" + words[2]
 	case len(words) != 1:
 		return a, errors.New("chain takes one session: matchblox chain <who>")
 	case doc.Chains != nil && slices.ContainsFunc(doc.Chains.Chains, func(c chains.Chain) bool { return c.Name == words[0] }):
@@ -1061,11 +1069,11 @@ func chainAct(doc state.Doc, words []string, off, on bool, from string) (proto.A
 
 var errChainNeedsPane = errors.New("chain needs a match: run it from an agent's pane")
 
-// cliChain asks or accepts a chain, switches the notices, or, with no
+// cliChain asks or accepts a chain, renames one, switches the notices, or, with no
 // words, lists the chain of the pane it runs in.
 func cliChain(words []string, off, on, asJSON bool, w io.Writer, path string) error {
 	from := os.Getenv("TMUX_PANE")
-	if from == "" {
+	if from == "" && (len(words) == 0 || words[0] != "rename") { // the person renames from any terminal
 		return errChainNeedsPane
 	}
 	var doc state.Doc

@@ -118,6 +118,14 @@ func typesInto(a proto.Act) bool {
 	return send || typedPane(a.RecID) != "" || strings.HasPrefix(a.RecID, proto.KeysPrefix)
 }
 
+// ownersAct tells if recID is a review or a rule act: one only the person
+// takes, at a console the service can place, or on a paired phone.
+func ownersAct(recID string) bool {
+	_, _, review := reviewActOf(recID)
+	_, _, rule := proposalActOf(recID)
+	return review || rule
+}
+
 func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 	if id, ok := strings.CutPrefix(a.RecID, proto.KeysPrefix); ok && a.Text == "" {
 		return s.recordKeysAt(a, id)

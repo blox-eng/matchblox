@@ -20,7 +20,7 @@
 
 
 
-╭─ Stoke the chain kindle-web (3 matches)? ╮
+╭─ Stoke the chain hearth (3 matches)? ────╮
 │ How should I run this chain?             │
 │                                          │
 │ › merge on green▏                        │

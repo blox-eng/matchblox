@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/doors"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/statefile"
@@ -1177,5 +1179,59 @@ func TestALaptopStreamClaimingAPhoneOpensNoPane(t *testing.T) {
 			t.Fatalf("open from a laptop key = %s %+v, %v; want refused", env.ID, o, err)
 		}
 		return
+	}
+}
+
+// matchblox status says which reviews wait and why: it asks the service for
+// them, which sends them only to a client that reads them.
+func TestStatusListsTheReviews(t *testing.T) {
+	path := isolate(t)
+	l, err := transport.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	card := review.Summary{Session: "api-fix", Pane: "%4", Repo: "acme/app", Branch: "feature", Head: "3f9a2c1",
+		Commits: 2, Files: 1, Why: []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}}, State: "waits"}
+	go func() {
+		for {
+			nc, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c := transport.NewConn(nc)
+			env, err := c.Recv()
+			var h proto.Hello
+			if err != nil || json.Unmarshal(env.Body, &h) != nil {
+				continue
+			}
+			_ = c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version})
+			st := proto.State{}
+			st.At = time.Now()
+			if h.ReadsReview() {
+				st.Reviews = []review.Summary{card}
+			}
+			_ = c.Send(proto.KindSnapshot, "", st)
+		}
+	}()
+	var out bytes.Buffer
+	if err := status(&out, path, config.Default(), "", false); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Reviews []review.Summary `json:"reviews"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Reviews) != 1 || !reflect.DeepEqual(doc.Reviews[0], card) {
+		t.Fatalf("status JSON reviews = %+v, want %+v", doc.Reviews, card)
+	}
+	out.Reset()
+	if err := status(&out, path, config.Default(), "", true); err != nil {
+		t.Fatal(err)
+	}
+	if want := "review: api-fix (%4) feature 3f9a2c1 waits: ci"; !strings.Contains(out.String(), want) {
+		t.Fatalf("status text has no line %q:\n%s", want, out.String())
 	}
 }

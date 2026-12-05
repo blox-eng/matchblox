@@ -153,3 +153,143 @@ func TestHoldEnvUnarmedIsShown(t *testing.T) {
 		}
 	}
 }
+
+// Two matches share a name: the card is the one in its pane, not both.
+func TestReviewCardFollowsThePane(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.Pane = "%99"
+	m, s := reviewModel(t, sum, nil)
+	if _, ok := m.reviewOf(s); ok {
+		t.Fatalf("a review of pane %%99 shows on %s in %s", s.Name, s.Pane)
+	}
+	sum.Pane = s.Pane
+	if m, s = reviewModel(t, sum, nil); m.sideStateOf(s) != sideNeed {
+		t.Fatalf("a review of its own pane is not in NEEDS YOU")
+	}
+}
+
+// A push that changes no file but rewrites history says what it drops,
+// never a bare "0 commits · 0 files".
+func TestReviewCardSaysWhatARewriteDrops(t *testing.T) {
+	sum := review.Summary{Session: "ux-pass", Branch: "feature", Head: "3f9a2c1e5b", State: "waits", Drops: 2,
+		Why: []review.Reason{{Label: "history"}}, Note: "rewrites history · drops 2 commits"}
+	m, s := reviewModel(t, sum, nil)
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 3 || !strings.Contains(got[1], "review waits · rewrites history · drops 2 commits") ||
+		strings.Contains(got[1], "0 files") || !strings.Contains(got[2], "why  history") {
+		t.Fatalf("the card reads %q", got)
+	}
+}
+
+// A review no session owns is a row of its own under its full path: it
+// counts nowhere, so the group's head shows no count over it, and it
+// names no key that cannot act on it.
+func TestUnownedReviewIsANoSessionRow(t *testing.T) {
+	sum := waitingReview("")
+	sum.Folder = "/work/app"
+	m, _ := reviewModel(t, sum, nil)
+	if n := m.needCount(); n != 0 {
+		t.Fatalf("needCount = %d, want 0", n)
+	}
+	text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
+	for _, want := range []string{"no session · /work/app", "review waits · 3 commits · 4 files +212 −38", "start a session in /work/app to review it"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the list has no %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "NEEDS YOU · 0") {
+		t.Fatalf("the head counts 0 over a row:\n%s", text)
+	}
+	sum.State = "pushed-unreviewed"
+	m, _ = reviewModel(t, sum, nil)
+	text = strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
+	if !strings.Contains(text, "pushed without review · head 3f9a2c1") || strings.Contains(text, "D review") {
+		t.Fatalf("the row names a key it has no use for:\n%s", text)
+	}
+}
+
+// A work branch ready for review blocks nothing: its session stays where
+// it works, counts in no NEEDS YOU, and its row says it is ready.
+func TestAReadyCardIsNotNeedsYou(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.State, sum.Why = "ready", nil
+	m, s := reviewModel(t, sum, nil)
+	if h := m.sideStateOf(s); h == sideNeed {
+		t.Fatal("a branch ready for review is in NEEDS YOU")
+	}
+	if n := m.needCount(); n != 0 {
+		t.Errorf("needCount = %d, want 0", n)
+	}
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "ready for review · 3 commits · 4 files +212 −38") {
+		t.Fatalf("the row reads %q", got)
+	}
+}
+
+// A work branch the scan cannot read is on the session's quiet line, with
+// why, never in NEEDS YOU (the owner's ruling).
+func TestAnUnreadableReadyBranchIsAQuietLine(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.State, sum.Why, sum.Commits, sum.Files, sum.Note = "ready", nil, 0, 0, "it shares no history with origin's main"
+	m, s := reviewModel(t, sum, nil)
+	if h := m.sideStateOf(s); h == sideNeed {
+		t.Fatal("a work branch the review cannot read is in NEEDS YOU")
+	}
+	got := plainLines(m.sideRow(s, 100, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "ready for review · the review cannot read · it shares no history") {
+		t.Fatalf("the row reads %q", got)
+	}
+}
+
+// readyOf is a branch of ux-pass ready for review.
+func readyOf(branch string) review.Summary {
+	return review.Summary{Session: "ux-pass", Repo: "acme/app", Branch: branch, Head: "3f9a2c1e5b", Commits: 1, Files: 1, Added: 4, State: "ready"}
+}
+
+// The owner's ruling, 2026-12-04: branches ready for review are no
+// NEEDS YOU rows. Three branches of one session are one quiet line on its
+// row, and nothing counts in need you.
+func TestThreeReadyBranchesAreOneQuietLine(t *testing.T) {
+	m, s := reviewModel(t, readyOf("a"), func(st *proto.State, _ sample.Session) {
+		st.Reviews = append(st.Reviews, readyOf("b"), readyOf("c"))
+	})
+	if h := m.sideStateOf(s); h == sideNeed || m.needCount() != 0 {
+		t.Fatalf("ready branches are in NEEDS YOU: %v, need %d", h.head(), m.needCount())
+	}
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "3 branches ready for review") {
+		t.Fatalf("the row reads %q", got)
+	}
+	if text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n"); strings.Contains(text, "NEEDS YOU") {
+		t.Fatalf("the list has a NEEDS YOU group:\n%s", text)
+	}
+}
+
+// A change that reached the default branch without review is one NEEDS YOU
+// row, counted.
+func TestAnUnreviewedDefaultBranchIsOneNeedsYouRow(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.Branch, sum.State = "main", "pushed-unreviewed"
+	m, s := reviewModel(t, sum, func(st *proto.State, _ sample.Session) {
+		st.Reviews = append(st.Reviews, readyOf("a"), readyOf("b"))
+	})
+	if h := m.sideStateOf(s); h != sideNeed || m.needCount() != 1 {
+		t.Fatalf("%v, need %d: want one NEEDS YOU row", h.head(), m.needCount())
+	}
+	text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
+	if strings.Count(text, "pushed without review") != 1 {
+		t.Fatalf("the list:\n%s", text)
+	}
+}
+
+// A push without review says what its note says: to fetch, or that
+// GitHub is being asked.
+func TestPushedWithoutReviewShowsItsNote(t *testing.T) {
+	sum := waitingReview("ux-pass")
+	sum.State, sum.Note = "pushed-unreviewed", "fetch to review: this clone lacks abc1234"
+	m, s := reviewModel(t, sum, nil)
+	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	if !slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, "fetch to review: this clone lacks abc1234") }) {
+		t.Fatalf("the card reads %q, want its note", got)
+	}
+}

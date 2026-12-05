@@ -236,17 +236,18 @@ exit 1
 }
 
 // No askpass asks either: git's and ssh's are empty in git's env, and a
-// core.askPass from the builder's config is off for this clone.
+// core.askPass from the builder's config is off for this clone. Nor does
+// a hook run.
 func TestRunTurnsAskpassOff(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "env")
-	fakeGit(t, `printf '%s|%s|%s|%s|%s' "${GIT_ASKPASS-unset}" "${SSH_ASKPASS-unset}" "$1" "$2" "$3" > "`+out+`"
+	fakeGit(t, `printf '%s|%s|%s|%s|%s|%s|%s' "${GIT_ASKPASS-unset}" "${SSH_ASKPASS-unset}" "$1" "$2" "$3" "$4" "$5" > "`+out+`"
 exit 1
 `)
 	t.Setenv("GIT_ASKPASS", "/usr/local/bin/ask")
 	t.Setenv("SSH_ASKPASS", "/usr/local/bin/ask")
 	r := gitremote.Remote{URL: "git@github.com:o/r.git", Host: "github.com", Owner: "o", Repo: "r"}
 	_ = Run(context.Background(), r, filepath.Join(t.TempDir(), "r"), nil)
-	if b, _ := os.ReadFile(out); string(b) != "||-c|core.askPass=|clone" {
+	if b, _ := os.ReadFile(out); string(b) != "||-c|core.askPass=|-c|core.hooksPath="+os.DevNull+"|clone" {
 		t.Errorf("git saw %q", b)
 	}
 }

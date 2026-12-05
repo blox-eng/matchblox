@@ -125,10 +125,10 @@ func TestPhoneSessionFields(t *testing.T) {
 	if works.Chain != "" {
 		t.Errorf("a member with another session id is in chain %q", works.Chain)
 	}
-	if rests.Word != "idle" || rests.Chain != "rests" {
+	if rests.Word != "idle" || rests.Chain != "build" {
 		t.Errorf("idle member = word %q chain %q", rests.Word, rests.Chain)
 	}
-	if len(p.Chains) != 1 || p.Chains[0] != (PhoneChain{Name: "rests", Count: 1}) {
+	if len(p.Chains) != 1 || p.Chains[0] != (PhoneChain{Name: "build", Count: 1}) {
 		t.Errorf("chains = %+v", p.Chains)
 	}
 	want := PhoneMeter{Account: "alice · Max", Window: "5h", Percent: 40, Resets: at.Add(time.Hour)}
@@ -180,26 +180,29 @@ func TestPhoneRepoOutsideACheckoutIsEmpty(t *testing.T) {
 	}
 }
 
-// The phone names a chain as the desk and the service do: by its first
-// member that has a session name, else by its id.
-func TestPhoneChainIsNamedByItsFirstMember(t *testing.T) {
-	var doc state.Doc
-	doc.Sessions = []sample.Session{
-		{Pane: "%1", Name: "helper", SessionID: "s1"},
-		{Pane: "%2", Name: "lead", SessionID: "s2"},
-	}
-	doc.Chains = &state.ChainsView{Chains: []chains.Chain{{
-		ID: "c1", Name: "stale",
-		Members: []chains.Member{{SessionID: "s9"}, {SessionID: "s2"}, {SessionID: "s1"}},
-	}}}
-	st := Phone(doc, "desk")
-	for _, s := range st.Sessions {
-		if s.Chain != "lead" {
-			t.Errorf("%s: chain = %q, want lead", s.Name, s.Chain)
+// The phone names a chain as the desk and the service do: by its own name
+// (one-way chains, D1), else by its first member that has a session name
+// (a store an older build saved), else by its id.
+func TestPhoneChainIsNamedByItsOwnName(t *testing.T) {
+	for stored, want := range map[string]string{"hearth": "hearth", "": "lead"} {
+		var doc state.Doc
+		doc.Sessions = []sample.Session{
+			{Pane: "%1", Name: "helper", SessionID: "s1"},
+			{Pane: "%2", Name: "lead", SessionID: "s2"},
 		}
-	}
-	if len(st.Chains) != 1 || st.Chains[0].Name != "lead" || st.Chains[0].Count != 2 {
-		t.Errorf("chains = %+v, want lead with 2", st.Chains)
+		doc.Chains = &state.ChainsView{Chains: []chains.Chain{{
+			ID: "c1", Name: stored,
+			Members: []chains.Member{{SessionID: "s9"}, {SessionID: "s2"}, {SessionID: "s1"}},
+		}}}
+		st := Phone(doc, "desk")
+		for _, s := range st.Sessions {
+			if s.Chain != want {
+				t.Errorf("stored %q, %s: chain = %q, want %s", stored, s.Name, s.Chain, want)
+			}
+		}
+		if len(st.Chains) != 1 || st.Chains[0].Name != want || st.Chains[0].Count != 2 {
+			t.Errorf("stored %q: chains = %+v, want %s with 2", stored, st.Chains, want)
+		}
 	}
 }
 

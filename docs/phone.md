@@ -30,7 +30,14 @@ screen.
   (`build-box · 1 min`), and what it asks or last said. A held row says
   until when, such as `Held until 14:30`.
 - A change that waits for your review is a row of `NEEDS YOU`, right after
-  its session. A tap opens the review. See [Review before the push](review.md).
+  its session, with its commits, files and why. A push that changes no file
+  but rewrites history also counts the commits it drops: the review's
+  `drops` field, which an older Pocket ignores. A tap opens the review. See
+  [Review before the push](review.md).
+- A branch the agent pushed and you did not approve yet is no row and no
+  buzz: it waits for you on the desk as `ready for review`, and blocks
+  nothing. A review of a checkout no live session is in sends no row: it
+  waits on the desk until a session starts there.
 - A group with no session draws nothing. With no session at all, the list
   says `No sessions`.
 - Pocket keeps no marks of its own. A session leaves `NEEDS YOU` when the

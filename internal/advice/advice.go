@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -41,6 +42,7 @@ type Guard struct {
 	PID        int    `json:"pid,omitempty"`         // this pid is still the process
 	StartTicks uint64 `json:"start_ticks,omitempty"` // that started at this time
 	Worktree   string `json:"worktree,omitempty"`    // has no changes and no process inside
+	Checkout   string `json:"checkout,omitempty"`    // its config names no program git would run there
 	IdlePane   string `json:"idle_pane,omitempty"`   // the agent in this pane is still idle
 	RestPane   string `json:"rest_pane,omitempty"`   // no turn runs here: idle, or only its subagents work
 	AnswerPane string `json:"answer_pane,omitempty"` // the agent here still waits, and not at a permission prompt
@@ -334,10 +336,15 @@ func gitRecs(snap sample.Snapshot, git *gitscan.Report) []Rec {
 					Level: "info", score: 200 + float64(repo.Behind),
 					Title:    fmt.Sprintf("Update %s in %s", repo.Main, filepath.Base(repo.Path)),
 					Evidence: fmt.Sprintf("%s is %d commits behind its remote and %d sessions work on it", repo.Main, repo.Behind, wt.Sessions),
-					// It changes a checkout agents work in. The runner never lets
-					// git ask for credentials and stops it after two minutes.
-					Second: &Action{Label: "fast-forward", Destructive: true, Steps: one(
-						"git", "-C", wt.Path, "pull", "--ff-only")},
+					// It changes a checkout agents work in, whose config is the
+					// agent's: the guard refuses one that names a program, and
+					// hooks, the file monitor and any transport but https and
+					// ssh are off. The runner never lets git ask for
+					// credentials and stops it after two minutes.
+					Second: &Action{Label: "fast-forward", Destructive: true, Guards: []Guard{{Checkout: wt.Path}}, Steps: one(
+						"git", "-c", "core.hooksPath="+os.DevNull, "-c", "core.fsmonitor=false",
+						"-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.ssh.allow=always",
+						"-C", wt.Path, "pull", "--ff-only")},
 				})
 			}
 		}

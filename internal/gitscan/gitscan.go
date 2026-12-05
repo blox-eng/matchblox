@@ -1,7 +1,8 @@
 // Package gitscan reports on the checkouts agents work in: dirty paths, how
 // far the default branch is behind its remote, and which worktrees are safe
-// to remove. Every git call is read-only and skips optional locks, so it
-// never contends with the agents' own git use.
+// to remove. Its reads go through a Runner, gitread.Run in the service:
+// in-process, writing nothing, so they never contend with the agents' own
+// git use.
 package gitscan
 
 import (
@@ -115,14 +116,8 @@ type Input struct {
 	Remote      string
 }
 
-// Runner runs git with the given arguments in dir.
+// Runner answers git with the given arguments in dir.
 type Runner func(ctx context.Context, dir string, args ...string) ([]byte, error)
-
-func Git(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
-	return cmd.Output()
-}
 
 // ErrTooLarge: git said more than the reader takes.
 var ErrTooLarge = errors.New("git said more than matchblox reads")
@@ -402,7 +397,8 @@ func (s *Scanner) scanRepo(ctx context.Context, path string, in Input, sessionsI
 		}
 		wt.Safe = wt.Merged && wt.Dirty == 0 && !wt.InUse
 		if wt.Safe {
-			wt.Remove = []string{"git", "-C", path, "worktree", "remove", wt.Path}
+			// The repository's hooks and file monitor are the agent's: off.
+			wt.Remove = []string{"git", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-C", path, "worktree", "remove", wt.Path}
 		}
 	}
 	return r, nil

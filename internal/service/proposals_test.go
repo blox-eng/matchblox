@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/config"
-	"github.com/blox-eng/matchblox/internal/gitscan"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -62,7 +62,7 @@ func proposalWorldOf(t *testing.T, comments []string) (*scanWorld, review.Propos
 	w.s.LookPath = func(cmd string) (string, error) { return "/usr/bin/" + cmd, nil }
 	w.s.LearnRun = (&fakeModel{out: envelope(threeIDs)}).run
 	w.s.learnLog = &syncBuffer{}
-	w.learnNow(review.RepoKey(t.Context(), gitscan.Git, w.repo))
+	w.learnNow(review.RepoKey(t.Context(), gitread.Run, w.repo))
 	w.scan()
 	ps := w.s.State().Proposals
 	if len(ps) != 1 {
@@ -295,5 +295,48 @@ func TestYesTakesALongBrief(t *testing.T) {
 	text, _ := json.Marshal(proto.NewSession{Where: w.repo, Agent: "claude", First: brief})
 	if res := w.s.act(t.Context(), proto.Act{RecID: NewSessionID, Confirm: "y", Text: string(text), Console: true, FromPlaced: true}); res.Err == "" {
 		t.Fatal("a console's first message past 500 characters is not refused")
+	}
+}
+
+// y starts the rule's match in the checkout the proposal came from, the
+// one its session pushed from, not the folder that session started in.
+func TestYesStartsInTheProposalsCheckout(t *testing.T) {
+	w, _ := proposalWorld(t)
+	sub := filepath.Join(w.repo, "internal")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.s.mu.Lock()
+	w.s.cur.Sessions[0].Cwd = sub
+	w.s.mu.Unlock()
+	w.scan()
+	ps := w.s.State().Proposals
+	if len(ps) != 1 {
+		t.Fatalf("proposals %+v, want one", ps)
+	}
+	w.s.Mux = &muxtest.Fake{}
+	var dirs []string
+	w.s.WorktreeStep = func(_ context.Context, dir, branch string) ([]string, string, error) {
+		dirs = append(dirs, dir)
+		return []string{"git", "-C", dir, "worktree", "add", branch}, dir, nil
+	}
+	w.s.Actions.Run = func([]string) error { return nil }
+	if res := w.proposalAct(proto.ProposalYesPrefix, ps[0].ID, "1"); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if !slices.Equal(dirs, []string{realPath(w.repo)}) {
+		t.Fatalf("the rule's match started in %q, want %s", dirs, realPath(w.repo))
+	}
+}
+
+// A rule starts only where a live session works: a checkout an agent
+// pushed from, whose session has closed, proposes nothing.
+func TestAProposalStartsOnlyWhereAnOwnerLives(t *testing.T) {
+	w, _ := proposalWorld(t)
+	w.s.mu.Lock()
+	w.s.cur.Sessions = nil
+	w.s.mu.Unlock()
+	if ps := w.scan(); len(w.s.State().Proposals) != 0 {
+		t.Fatalf("proposals %+v with no live session (reviews %+v), want none", w.s.State().Proposals, ps)
 	}
 }

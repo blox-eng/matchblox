@@ -239,17 +239,17 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 		}
 		groups = slices.Insert(groups, at, sideGroup{group: desklist.Quiet}) // its head holds the exited agents
 	}
-	props := m.proposals()
-	if len(props) > 0 && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == desklist.Waits }) {
+	props, unowned := m.proposals(), m.unownedReviews()
+	if len(props)+len(unowned) > 0 && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == desklist.Waits }) {
 		groups = slices.Insert(groups, 0, sideGroup{group: desklist.Waits}) // its head holds the rule cards
 	}
 	for _, g := range groups {
 		units := m.sideShows(g)
-		rules := 0
+		rules, loose := 0, 0
 		if g.group == desklist.Waits {
-			rules = len(props)
+			rules, loose = len(props), len(unowned)
 		}
-		if len(units) == 0 && rules == 0 && (!exited || g.group != desklist.Quiet) {
+		if len(units) == 0 && rules+loose == 0 && (!exited || g.group != desklist.Quiet) {
 			continue
 		}
 		if len(lines) > 0 {
@@ -259,7 +259,11 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 		if m.sideFold[g.group] {
 			fold = "  +"
 		}
-		add(fit(" "+st.label.Render(desklist.GroupNames[g.group]+" · "+strconv.Itoa(m.sideCount(g, units)+rules))+st.faint.Render(fold), w), sideHit{head: true, group: g.group}, false)
+		head := desklist.GroupNames[g.group]
+		if n := m.sideCount(g, units) + rules; n > 0 || loose == 0 { // no-session rows count nowhere
+			head += " · " + strconv.Itoa(n)
+		}
+		add(fit(" "+st.label.Render(head)+st.faint.Render(fold), w), sideHit{head: true, group: g.group}, false)
 		if m.sideFold[g.group] {
 			continue
 		}
@@ -267,6 +271,11 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 			k := proposalKey(p.host, p.ID)
 			for _, l := range m.proposalCard(p, w, k == chosen) {
 				add(l, sideHit{k: k, group: g.group}, k == chosen)
+			}
+		}
+		for _, r := range unowned[:loose] {
+			for _, l := range m.unownedRow(r, w) {
+				add(l, sideHit{group: g.group}, false)
 			}
 		}
 		for _, u := range units {

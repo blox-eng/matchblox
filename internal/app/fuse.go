@@ -282,7 +282,7 @@ func (m Model) titleOf(s sample.Session) string {
 // openChainSheet opens the start sheet of chain k: a run of its stoker
 // needs an order and its goes.
 func (m Model) openChainSheet(k chainKey) Model {
-	name := m.chainName(k)
+	name := m.chainLabel(k)
 	if u, ok := m.unitOf(k); ok {
 		name = u.Name // the service's name for it
 	}

@@ -297,13 +297,13 @@ func commitLine(n int, first []string) string {
 	}
 }
 
-// readGit runs a read-only git command in dir: s.Git, else git with a short
-// timeout, its paths unquoted and its stderr out of the answer.
+// readGit answers a read-only git command in dir: s.Git, else in-process
+// with a short timeout.
 func (s *Service) readGit(dir string, args ...string) (string, error) {
 	if s.Git != nil {
 		return s.Git(dir, args...)
 	}
-	return readOnlyGit(context.Background(), dir, true, append([]string{"-c", "core.quotePath=false"}, args...)...)
+	return readOnlyGit(context.Background(), dir, args...)
 }
 
 // lone runs one call of a slow job at a time, in its own goroutine: a start

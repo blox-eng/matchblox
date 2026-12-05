@@ -63,7 +63,7 @@ func TestBuildRanksAndActs(t *testing.T) {
 	if rm := recs[4].Second; rm == nil || !rm.Destructive || len(rm.Steps) != 2 || len(rm.Guards) != 2 || rm.Guards[1].Worktree != "/w/wt/b" {
 		t.Errorf("bulk remove = %+v", rm)
 	}
-	if ff := recs[3].Second; ff == nil || !ff.Destructive || !strings.HasSuffix(strings.Join(ff.Steps[0], " "), "git -C /w/app pull --ff-only") {
+	if ff := recs[3].Second; ff == nil || !ff.Destructive || !strings.HasSuffix(strings.Join(ff.Steps[0], " "), "-C /w/app pull --ff-only") || len(ff.Guards) != 1 || ff.Guards[0].Checkout != "/w/app" {
 		t.Errorf("fast-forward = %+v", ff)
 	}
 	for _, r := range recs {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/keycmd"
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -355,5 +356,20 @@ func TestPrefixXOnAChainOfTwoLeavesOneView(t *testing.T) {
 	}
 	if m.chain != nil || m.besideShows != stays {
 		t.Fatalf("chain %+v, shows %v, want %v", m.chain, m.besideShows, stays)
+	}
+}
+
+// The review opens in the folder of its card, the checkout the agent
+// pushed from, which the service acts in too: not the folder the agent
+// started in.
+func TestAReviewOpensInTheFolderOfItsCard(t *testing.T) {
+	m, tm := besideConsoleWith(t, boardFixture(t), 40, 50, &besideTmux{winW: "160", alive: true})
+	m = chooseNamed(t, m, "flint-auth")
+	s, _ := m.sideChosen()
+	m.homeReviews = []review.Summary{{Session: s.Name, Pane: s.Pane, Branch: "feature", Head: "3f9a2c1", State: "waits", Dir: "/work/flint-wt"}}
+	next, cmd := m.askReview()
+	feed(t, next.(Model), cmd)
+	if r := respawnedLast(tm); !strings.Contains(r, " --dir /work/flint-wt") {
+		t.Fatalf("the review ran %q, want it in /work/flint-wt, not %s", r, s.Cwd)
 	}
 }

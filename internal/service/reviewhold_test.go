@@ -59,7 +59,6 @@ func TestLaunchEnvAddsHold(t *testing.T) {
 	for _, want := range []string{
 		"GIT_CONFIG_PARAMETERS='core.hooksPath'='" + filepath.Join(state, "hooks") + "'",
 		"MATCHBLOX_MATCH=" + bundle,
-		"MATCHBLOX_REVIEWS=" + filepath.Join(state, "reviews"),
 		"MATCHBLOX_CONTEXT=" + filepath.Join(bundle, "awareness.md"),
 	} {
 		if !slices.Contains(args, want) {

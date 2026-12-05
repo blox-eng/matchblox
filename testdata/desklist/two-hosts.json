@@ -29,7 +29,7 @@
         ],
         "chains": {
           "chains": [
-            {"id": "c1", "name": "c1", "repo": "", "members": [{"session_id": "sid-a"}, {"session_id": "sid-b"}]}
+            {"id": "c1", "name": "chain-a", "repo": "", "members": [{"session_id": "sid-a"}, {"session_id": "sid-b"}]}
           ]
         },
         "stokers": [
@@ -93,7 +93,7 @@
         ],
         "chains": {
           "chains": [
-            {"id": "c2", "name": "c2", "repo": "", "members": [{"session_id": "sid-x"}, {"session_id": "sid-y"}]}
+            {"id": "c2", "name": "chain-x", "repo": "", "members": [{"session_id": "sid-x"}, {"session_id": "sid-y"}]}
           ]
         },
         "stokers": [

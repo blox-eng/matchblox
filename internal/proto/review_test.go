@@ -2,6 +2,7 @@ package proto
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,12 +17,12 @@ func TestPhoneReviewsNameNoPath(t *testing.T) {
 	var doc state.Doc
 	doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", Number: 2, PID: 9, Start: 4, Cwd: "/srv/work/ux"}}
 	doc.Reviews = []review.Summary{
-		{Session: "ux-pass", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Commits: 3, Files: 4, Added: 212, Removed: 38,
+		{Session: "ux-pass", Pane: "%3", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3", Commits: 3, Files: 4, Added: 212, Removed: 38,
 			Why: []review.Reason{{Label: "ci", Path: ".github/workflows/test.yml"}}, State: "waits", Note: "/srv/work/ux secret"},
 		{Session: "gone", State: "waits"},
 	}
 	got := PhoneReviews(doc)
-	want := PhoneReview{ID: sample.PhoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1",
+	want := PhoneReview{ID: sample.PhoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3",
 		State: "waits", Commits: 3, Files: 4, Added: 212, Removed: 38, Why: []string{"ci"}}
 	if len(got) != 1 || !equalReview(got[0], want) {
 		t.Fatalf("reviews %+v\nwant %+v", got, want)
@@ -43,5 +44,58 @@ func equalReview(a, b PhoneReview) bool {
 func TestHelloReadsReview(t *testing.T) {
 	if (Hello{}).ReadsReview() || !(Hello{Reads: []string{"x", ReadReview}}).ReadsReview() {
 		t.Fatal("ReadsReview reads the wrong field")
+	}
+}
+
+// A card goes to the session in its pane, never to another of one name.
+func TestPhoneReviewFollowsThePane(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "api-fix", Pane: "%2", PID: 2}, {Name: "api-fix", Pane: "%1", PID: 1}}
+	doc.Reviews = []review.Summary{{Session: "api-fix", Pane: "%1", Head: "3f9a2c1", State: "waits"}}
+	got := PhoneReviews(doc)
+	if len(got) != 1 || got[0].Pane != "%1" || got[0].ID != sample.PhoneID(doc.Sessions[1]) {
+		t.Fatalf("cards %+v, want one on %%1", got)
+	}
+	doc.Reviews[0].Session, doc.Reviews[0].Pane, doc.Reviews[0].Folder = "", "", "app" // no session's
+	if got := PhoneReviews(doc); len(got) != 0 {
+		t.Fatalf("cards %+v of a review no session owns, want none", got)
+	}
+}
+
+// A phone's card of a rewrite with no file says how many commits it drops.
+func TestPhoneReviewSaysWhatARewriteDrops(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "api-fix", Pane: "%1"}}
+	doc.Reviews = []review.Summary{{Session: "api-fix", Pane: "%1", Head: "3f9a2c1", State: "waits", Drops: 2,
+		Why: []review.Reason{{Label: "history"}}, Note: "rewrites history · drops 2 commits"}}
+	got := PhoneReviews(doc)
+	if len(got) != 1 || got[0].Drops != 2 || !slices.Equal(got[0].Why, []string{"history"}) {
+		t.Fatalf("cards %+v, want one that drops 2 for history", got)
+	}
+	if b, _ := json.Marshal(got[0]); !strings.Contains(string(b), `"drops":2`) {
+		t.Fatalf("the wire reads %s", b)
+	}
+}
+
+// The owner's ruling, 2026-12-04: the phone gets only what needs the
+// owner. A work branch ready for review is no card on it.
+func TestThePhoneGetsNoReadyCard(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", PID: 9}}
+	doc.Reviews = []review.Summary{{Session: "ux-pass", Pane: "%3", Branch: "feat", Head: "3f9a2c1", Commits: 2, Files: 3, State: "ready"}}
+	if got := PhoneReviews(doc); len(got) != 0 {
+		t.Fatalf("cards %+v, want none", got)
+	}
+}
+
+// A session that runs outside tmux has no pane: its card reaches the
+// phone by its name. A card no session owns never does.
+func TestASessionOutsideTmuxGetsItsCardOnThePhone(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "bare", PID: 5, Number: 3}}
+	doc.Reviews = []review.Summary{{Session: "bare", Head: "3f9a2c1", State: "waits"}, {Folder: "/work/app", Head: "4e5f6a7", State: "waits"}}
+	got := PhoneReviews(doc)
+	if len(got) != 1 || got[0].Name != "bare" || got[0].Head != "3f9a2c1" {
+		t.Fatalf("cards %+v, want bare's alone", got)
 	}
 }

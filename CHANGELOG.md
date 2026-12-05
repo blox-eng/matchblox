@@ -101,6 +101,85 @@ All notable changes to matchblox are in this file. The format follows
   computer and listed it as a machine. Only a phone with no computer offers
   it now.
 
+## [0.75.1] - 2026-12-05
+
+### Changed
+
+- **Work branches never wait for review.** An agent's push to any branch
+  could wait for your read, and the push hook judged it from records an
+  agent could write. Now you review at the pull request: a pushed branch
+  is `ready for review` on its session's row, out of NEEDS YOU and off
+  the phone. Only a push to the default branch, a rewrite of it or a
+  delete of it waits at its stop. The service judges each push, finds the
+  session that pushed from the kernel's word, and keeps its records
+  itself, signed, outside every folder a match is given. It asks each
+  remote itself, at most once in 30 seconds, and trusts no ref of the
+  clone: a change on the default branch that no pass, no ok and no
+  merged pull request covers shows as pushed without review, and a head
+  the clone lacks says `fetch to review`. It keeps asking every remote a
+  checkout named in the last 14 days, so pointing `origin` elsewhere
+  hides nothing. GitHub is asked with your `gh` in the background; a
+  merged answer is kept, any other is asked again later, and a card that
+  could not ask says why. Each head the gate lets stand becomes the base
+  the next change is measured from. A card's diff, on the desk and on the phone,
+  runs from the base the service measured, and `y` binds that base. A
+  ready branch clears once the remote's default branch has its files, by
+  a merge, a squash or a rebase, or once the remote deletes it; a branch
+  on two remotes is one line. Every held push has a card, also one to a
+  remote other than `origin`, and `d` dismisses it. With matchblox not
+  running, only a push or a delete of the default branch waits.
+  Upgrading: the passes and oks older versions kept move into the new
+  records once, at the first start; a held push from before shows its
+  card again when its hook asks; a push to a work branch that waited
+  before now goes. A change on the default branch since the last head the
+  hold let go, not from a merged pull request, shows once as pushed
+  without review: `y` settles it.
+
+### Security
+
+- **Reviews run no program of an agent's.** The service reads agent
+  repositories without running their programs, and asks a remote only
+  over https or ssh. A push meets the level of the repository it goes to.
+  The service answers pushes only from a match's checkout and asks only
+  that checkout's remotes. An ok, a dismissal, a remote's recorded
+  default branch and the start of a review count only when the service
+  signed them. One session's asks never drop another session's records,
+  and a push from another session's checkout records nothing. Only a
+  console the service can place in a pane or a terminal no agent owns,
+  or a paired phone, reviews. The reader checks every object against its
+  name, reads a `.git` file as git does, and bounds what one read takes:
+  a big file shows as binary, and a FIFO is never read.
+
+### Fixed
+
+- **Status says which reviews wait, and why.** A review card
+  could not be explained once it was gone. Now `matchblox status` lists
+  each review with its session, pane, branch, head, state and reasons, and
+  the service logs one line when a card appears and one when it clears.
+- **A review card stays on its session.** Two sessions with one
+  name could swap review cards, on the desk and on the phone, so a push
+  that waits in one folder could show on a session in another. Now a card
+  follows the session's pane, and shows only on the session whose push
+  waits.
+- **A history rewrite says what it drops.** A push that changed no file
+  could show a review card with 0 commits and 0 files and no reason you
+  could see. Now such a card says `rewrites history · drops 2 commits`.
+
+## [0.75.0] - 2026-12-04
+
+### Added
+
+- **You name your chains.** A chain took the name of the match that
+  started it, so a chain kept the name of one match forever.
+  `matchblox chain rename hearth web`, run in a shell, names it `web`.
+  Each match of the chain hears the new name and how to leave it. An agent's pane cannot rename a chain.
+
+### Fixed
+
+- **The phone, the stoker and a chain's start sheet show the chain's own
+  name.** They named a chain by its first member, so the list said `hearth`
+  while the phone said `desk` for the same chain.
+
 ## [0.74.4] - 2026-12-03
 
 ### Fixed
@@ -2491,7 +2570,9 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.74.4...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.75.1...HEAD
+[0.75.1]: https://github.com/blox-eng/matchblox/compare/v0.75.0...v0.75.1
+[0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
 [0.74.4]: https://github.com/blox-eng/matchblox/compare/v0.74.3...v0.74.4
 [0.74.3]: https://github.com/blox-eng/matchblox/compare/v0.74.2...v0.74.3
 [0.74.2]: https://github.com/blox-eng/matchblox/compare/v0.74.1...v0.74.2
