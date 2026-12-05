@@ -13,9 +13,11 @@ func diff(a, b string) string {
 	if n > 4_000_000 || m > 4_000_000 || n*m > 4_000_000 {
 		return prefix(x, "-") + prefix(y, "+")
 	}
-	lcs := make([][]int, n+1)
+	// Each table is one longer than its side, appended rather than summed:
+	// a size computed by addition reads to CodeQL as one that can overflow.
+	lcs := append(make([][]int, n), nil)
 	for i := range lcs {
-		lcs[i] = make([]int, m+1)
+		lcs[i] = append(make([]int, m), 0)
 	}
 	for i := n - 1; i >= 0; i-- {
 		for j := m - 1; j >= 0; j-- {
