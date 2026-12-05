@@ -80,12 +80,13 @@ type PhoneReview struct {
 	Drops   int      `json:"drops,omitempty"` // of a rewrite: the commits it takes off the remote
 }
 
-// PhoneReviews are the review cards of doc's sessions: no path, note or
-// repository leaves the host in them, nor a review no session owns.
+// PhoneReviews are the review cards of doc's sessions: those that need
+// the owner, and the quiet "ready" ones. No path, note or repository
+// leaves the host in them, nor a review no session owns.
 func PhoneReviews(doc state.Doc) []PhoneReview {
 	var out []PhoneReview
 	for _, r := range doc.Reviews {
-		if !review.NeedsOwner(r.State) || r.Session == "" {
+		if !review.NeedsOwner(r.State) && r.State != "ready" || r.Session == "" {
 			continue
 		}
 		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return r.Of(s.Pane, s.Name) })
