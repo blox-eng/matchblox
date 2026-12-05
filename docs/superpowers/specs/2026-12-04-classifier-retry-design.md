@@ -1,4 +1,4 @@
-# A step auto mode blocks comes to the builder as one question, and the session is back in auto mode after it
+# A step auto mode blocks comes to the builder as one question, and the session never leaves auto mode
 
 Issue: #609
 
@@ -20,46 +20,44 @@ Today the builder opens the pane, presses Shift+Tab to leave auto mode, tells th
 
 ## The experience
 
-1. Auto mode blocks a tool call in a session that matchblox watches in tmux.
-2. Claude Code sends `PermissionDenied`. matchblox switches that pane to manual mode and reads the footer until it shows `manual mode on`. A retry is now open for that pane.
-3. matchblox replies `retry: true`. The agent makes the call again in the same turn. Nothing is typed into the builder's prompt line.
-4. The retried call shows a normal permission prompt, which reaches Needs you like any other prompt. The builder answers it there.
-5. The retry closes, and matchblox switches the pane back until the footer shows `auto mode on`, at the first of these: the retried call ends (PostToolUse or PostToolUseFailure of a call whose tool name and input hash match the blocked call), the turn ends (Stop), or another `PermissionDenied` comes from the pane. That second denial gets no retry: the agent sees it as it does today.
-6. While a retry is open, manual mode itself asks for every other edit and command in that pane. If the builder declines the retried call, the agent's next calls ask too, until the turn ends and the pane goes back to auto mode.
+1. Auto mode blocks a tool call in a session that matchblox watches.
+2. Claude Code sends `PermissionDenied`. matchblox records the blocked call (its tool and a hash of its input) for that pane, and replies `retry: true`.
+3. The agent makes the same call again. matchblox's PreToolUse hook sees the recorded call and answers `ask`, once.
+4. Claude Code shows a Yes/No permission prompt for that one call, with matchblox's reason. It reaches Needs you like any other prompt. The builder answers it there or in the pane.
+5. The session stays in auto mode the whole time. matchblox presses no key in the pane.
 
-One block gives at most one retry: a block of a call with the same tool name and input hash, in the same turn (until Stop), gets no second retry. A block inside a subagent is handled the same way, because the mode belongs to the whole session.
+One block gives at most one retry: a block of a call with the same tool and input hash, in the same turn (until Stop), gets no second retry. A block while the pane has a retry open gets none, and drops the open one.
 
 When it goes wrong:
 
-- The footer never shows `manual mode on` within the time limit. matchblox replies with no retry and switches the pane back to auto mode. The agent sees the block as it does today.
-- The footer never shows `auto mode on`, after a retry or after a failed switch. A Needs-you item for that session, with its own state (a `permission` item of the session comes before it; it comes before a `finished` item), says: "Auto mode did not come back after a retry. Press Shift+Tab in this pane until the footer reads auto mode on." Its one action jumps to the pane. matchblox reads that pane's footer at each later hook event of the pane and every 10 s while the item lasts (the plan, 2026-12-05), and drops the item when it reads `auto mode on`.
-- The session runs outside tmux, or the builder types in that pane or has it in copy mode (the typed-text check `TypedAt` and the copy-mode check from `internal/service/peersend.go`; not its busy check, because the pane is always busy here). matchblox sends no keys and replies with no retry. The agent sees the block as it does today.
+- No service answers within the hook's time limit, or the event is not from the pane's own agent. matchblox replies with no retry. The agent sees the block as it does today.
+- The agent retries with another input. The hash does not match, so the hook does not ask, and auto mode judges the new call as usual. A record nobody takes ends after 5 minutes.
 
 ## Non-goals
 
-- matchblox never switches a session to bypass permissions or don't-ask, and never answers a permission prompt by itself.
+- matchblox never changes a session's permission mode, presses no key in its pane, and never answers a permission prompt.
 - No retry for Cursor: its auto-review prompts instead of blocking, and matchblox already queues prompts.
-- Codex and opencode get support in this work only if the test shows that they block. Otherwise #609 records what they do.
-- No phone action. This work adds the field on the desk's session row only; the Pocket work draws it.
+- Codex and opencode are not built in this work; #609 records what was checked.
+- No new desk row or phone field: the prompt is an ordinary prompt.
 - No setting to turn this off.
 
 ## Anti-goals (failure even if it works)
 
-- A session stays out of auto mode after the retry, and nobody is told.
-- A tool call runs with neither auto mode's check nor a question to the builder.
+- A call auto mode blocked runs with no question to the builder.
+- Any call but the retried one is changed: asked when it would not be, or run when it would be asked.
 - One block leads to more than one retry.
-- Keys reach a pane that is not the blocked session's, or keys change text the builder types.
-- A hook event other than `PermissionDenied` gets slower than the 50 ms that `matchblox hook` keeps today (`TestHookStaysUnder50ms`).
+- A process other than the pane's own agent makes matchblox ask or record anything.
+- A hook event other than `PermissionDenied` gets slower than the 50 ms that `matchblox hook` keeps today.
 
 ## Surfaces
 
-- An agent's tools: matchblox loosens the agent's permission mode for one tool call. The harm is an edit or a command that runs with no check from auto mode and no question to the builder, beyond the one retried call. Its anti-goals are the first three above.
+- An agent's tools: matchblox lets an agent make a blocked call again, and turns that one call into a prompt. The harm is a blocked call that runs unasked, or a forged event that makes matchblox act for another pane. Its anti-goals are the first four above. The retry record lives in the state folder beside `driven.json`, holds no input, only a hash.
 - No other sensitive surface touched. Checked: authentication, money, uploads, webhooks, secrets, CI, personal data. From `PermissionDenied`, the hook sends the tool name, a scrubbed command for Bash (as a Bash PreToolUse sends today) and a hash of the tool name and full input for the match. No file path and no other part of `tool_input` leaves the hook process.
 
 ## Rulings
 
 - 2026-12-04 — The retry mode is accept edits, not bypass — because an edit is the common block, and a shell command in accept edits still asks the builder. — the owner. Replaced on 2026-12-05, below.
-- 2026-12-05 — The retry mode is manual, not accept edits — because the spike showed that every edit auto mode blocks is outside the working folder, so accept edits asks for it as manual mode does; manual mode also asks for every other edit while the retry is open, with no extra hook. — the owner.
+- 2026-12-05 — The retry mode is manual, not accept edits (replaced the same day, below) — because the spike showed that every edit auto mode blocks is outside the working folder, so accept edits asks for it as manual mode does; manual mode also asks for every other edit while the retry is open, with no extra hook. — the owner.
 - 2026-12-04 — Claude Code is built now. Codex and opencode are tested for a real block; one that blocks joins this work, and one that does not is recorded in #609 with the reason. Cursor needs nothing — because only Claude Code has a classifier that blocks and a hook for it (checked on Claude Code 2.1.336, Cursor 2026.12.01, Codex 0.172). — the owner.
 - 2026-12-04 — Ways: (a) inside the `PermissionDenied` hook: switch, confirm, reply `retry: true`, same turn; (b) after the turn: on Stop, switch and type "retry" into the prompt, which adds a turn and can change text the builder types; (c) a Needs-you card the builder taps, which is not automatic. Pick: (a) — no typed text, and the retry happens before the agent works around the block. — the owner.
 - 2026-12-04 — "Auto mode not restored" is a new `queue.Item` state. It shares nothing with #604's review cards — because #604 is in review and its held card is review-specific (mbdiffs, 2026-12-04). — proposed, approved with the spec.
@@ -68,6 +66,8 @@ When it goes wrong:
 - 2026-12-04 — Withdrawn on 2026-12-05 with the switch to manual mode: other tool calls during an open retry get `ask`, which needs the PreToolUse matcher to cover every tool, not only the question tool and Bash — because otherwise a parallel or a following edit runs in accept edits unseen. — proposed, approved with the spec.
 
 - 2026-12-04: spec approved. Decided by: the owner.
+
+- 2026-12-05 — The session never leaves auto mode: matchblox's PreToolUse hook answers `ask` for the one retried call — because the independent review found that manual mode applies the builder's allow rules again (the blocked call could run unasked) and that the way back could pass through bypass; and a spike on Claude Code 2.1.337 showed that a hook's `ask` gives a Yes/No prompt in auto mode, also over a matching allow rule. Ways: (a) ask, never switch; (b) keep switching and add the per-call ask; (c) stop #609. Pick: (a). — the owner.
 
 ## Left to the builder
 
@@ -87,11 +87,12 @@ When it goes wrong:
 
 ## Done when
 
-- [ ] A test feeds a recorded `PermissionDenied` input for a pane whose fake footer moves to `manual mode on`: the reply has `retry: true`, and after the retried call's PostToolUse the keys bring the footer back to `auto mode on`.
-- [ ] A test with a fake footer that never returns to `auto mode on` shows the new Needs-you item. When the footer later reads `auto mode on`, the item is gone.
+- [ ] A test feeds `testdata/hooks/permission-denied.json` to the service: the reply has `retry: true`, and the next PreToolUse of the same call prints `"permissionDecision":"ask"` once; a second PreToolUse of it prints nothing.
 - [ ] A test sends two blocks of the same call in one turn: only the first gets `retry: true`.
-- [ ] `TestHookStaysUnder50ms`, extended to PostToolUse and Stop, passes for each of them.
-- [ ] A live walk on Claude Code 2.1.336: the walk sends `testdata/hooks/permission-denied.json` through `matchblox hook PermissionDenied` to a live pane in auto mode (the spike found no block on demand). The footer goes to `manual mode on`, then back to `auto mode on` after the next call ends.
+- [ ] A PreToolUse of another call, or of another pane, prints no `ask`.
+- [ ] A retry request from a process outside the pane gets no retry and records nothing.
+- [ ] `TestHookStaysUnder50ms`, extended to PreToolUse of Edit, PostToolUse and Stop, passes for each.
+- [ ] A live walk on Claude Code: the recorded input sent through `matchblox hook PermissionDenied` in a live pane, then the same call, shows a Yes/No prompt in Needs you, and the footer reads `auto mode on` throughout.
 - [ ] #609 records what Codex and opencode do when their review says no.
 
 ## Cold read
