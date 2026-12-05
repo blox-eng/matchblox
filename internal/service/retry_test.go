@@ -300,10 +300,8 @@ func (p *modePane) setMode(mode string) {
 }
 
 func TestAutoOffGoesAtThePanesNextEvent(t *testing.T) {
-	old := autoOffRecheck
-	autoOffRecheck = time.Hour
-	t.Cleanup(func() { autoOffRecheck = old })
 	s := newTest(t, time.Hour)
+	s.retry.every = time.Hour
 	p := newModePane(t, s, claudeCycle)
 	stuckOutOfAuto(t, s, p)
 	p.setMode("auto mode on")
@@ -312,10 +310,8 @@ func TestAutoOffGoesAtThePanesNextEvent(t *testing.T) {
 }
 
 func TestAutoOffGoesAtTheRecheck(t *testing.T) {
-	old := autoOffRecheck
-	autoOffRecheck = 50 * time.Millisecond
-	t.Cleanup(func() { autoOffRecheck = old })
 	s := newTest(t, time.Hour)
+	s.retry.every = 50 * time.Millisecond
 	p := newModePane(t, s, claudeCycle)
 	stuckOutOfAuto(t, s, p)
 	time.Sleep(150 * time.Millisecond)
@@ -338,10 +334,8 @@ func promptScreen(t *testing.T) string {
 }
 
 func TestRestoreNeverPressesAtAPrompt(t *testing.T) {
-	old := autoOffRecheck
-	autoOffRecheck = 50 * time.Millisecond
-	t.Cleanup(func() { autoOffRecheck = old })
 	s := newTest(t, time.Hour)
+	s.retry.every = 50 * time.Millisecond
 	p := newModePane(t, s, claudeCycle)
 	if !s.PermissionDenied(context.Background(), blocked("h1")) {
 		t.Fatal("no retry")
@@ -355,7 +349,8 @@ func TestRestoreNeverPressesAtAPrompt(t *testing.T) {
 	if autoOffItems(s) != 1 {
 		t.Fatal("no auto-off item while the restore waits")
 	}
-	p.fake.SetScreen("%5", footer(p.mode())) // the prompt is answered
+	p.fake.SetScreen("%5", footer(p.mode())) // the prompt is answered, the turn ends
+	setTurn(s, false)
 	eventually(t, "the recheck did not finish the restore", func() bool { return p.mode() == "auto mode on" })
 	eventually(t, "the item stays once auto mode is back", func() bool { return autoOffItems(s) == 0 })
 }
@@ -425,5 +420,70 @@ func TestRetryFromAnotherProcessIsRefused(t *testing.T) {
 	s.PeerPane = func(pid int) string { return map[int]string{100: "%5"}[pid] }
 	if r := retryOver(t, s, 100, blocked("h1")); !r.Retry {
 		t.Error("the pane's own agent got no retry")
+	}
+}
+
+// setTurn makes the sampler see session s1 in pane %5 working or idle.
+func setTurn(s *Service, working bool) {
+	ss := sample.Session{SessionID: "s1", Pane: "%5", Name: "app", Status: "idle"}
+	if working {
+		ss.Status, ss.Busy = "busy", true
+	}
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{ss}
+	s.mu.Unlock()
+}
+
+// stuckAtPrompt leaves pane %5 in manual mode with an auto-off item: its
+// restore met a prompt.
+func stuckAtPrompt(t *testing.T, s *Service, p *modePane) {
+	t.Helper()
+	if !s.PermissionDenied(context.Background(), blocked("h1")) {
+		t.Fatal("no retry")
+	}
+	p.fake.SetScreen("%5", promptScreen(t))
+	s.closeRetry(context.Background(), "%5")
+	p.fake.SetScreen("%5", footer(p.mode()))
+	if autoOffItems(s) != 1 {
+		t.Fatal("no auto-off item")
+	}
+}
+
+func TestRecheckNeverPressesInATurn(t *testing.T) {
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	stuckAtPrompt(t, s, p)
+	setTurn(s, true)
+	before := len(p.sent())
+	s.recheckAutoOff()
+	if k := p.sent()[before:]; len(k) != 0 {
+		t.Fatalf("keys sent while a turn runs: %q", k)
+	}
+	setTurn(s, false)
+	s.recheckAutoOff()
+	if p.mode() != "auto mode on" || autoOffItems(s) != 0 {
+		t.Fatalf("idle: footer %q, items %d", p.mode(), autoOffItems(s))
+	}
+}
+
+func TestRecheckLeavesAModeAPersonPicked(t *testing.T) {
+	s := newTest(t, time.Hour)
+	p := newModePane(t, s, claudeCycle)
+	stuckAtPrompt(t, s, p)
+	setTurn(s, false)
+	p.setMode("plan mode on") // the builder chose plan mode
+	before := len(p.sent())
+	s.recheckAutoOff()
+	if k := p.sent()[before:]; len(k) != 0 {
+		t.Fatalf("keys sent over the builder's own mode: %q", k)
+	}
+	if autoOffItems(s) != 0 {
+		t.Fatal("the item stays after the builder took the mode")
+	}
+	s.retry.mu.Lock()
+	_, tracked := s.retry.stuck["%5"]
+	s.retry.mu.Unlock()
+	if tracked {
+		t.Fatal("the pane is still rechecked")
 	}
 }

@@ -34,10 +34,11 @@ var (
 	retryDeadline = 2500 * time.Millisecond
 	// modePoll is how often a switch reads the footer after a press.
 	modePoll = 50 * time.Millisecond
-	// autoOffRecheck is how often the footers of panes stuck out of auto
-	// mode are read again, while there is one.
-	autoOffRecheck = 10 * time.Second
 )
+
+// autoOffRecheck is how often the footers of panes stuck out of auto mode
+// are read again, while there is one.
+const autoOffRecheck = 10 * time.Second
 
 // maxModePresses is the most Shift+Tab presses one switch sends. Claude
 // Code's cycle has 4 modes; a fifth one can join it.
@@ -49,15 +50,20 @@ type openRetry struct {
 	at            time.Time
 }
 
+// stuckPane is a pane a restore left out of auto mode: its session, and
+// the mode matchblox left it in.
+type stuckPane struct{ session, mode string }
+
 // retryState is what the retries of the builder's panes hold. Its own
 // lock: a switch takes up to retryDeadline and must not hold s.mu.
 type retryState struct {
 	mu       sync.Mutex
 	open     map[string]openRetry       // pane -> its open retry
 	retried  map[string]map[string]bool // session -> the hashes retried in its turn
-	stuck    map[string]string          // pane -> session: out of auto mode, with an auto-off item
+	stuck    map[string]stuckPane       // panes out of auto mode, with an auto-off item
 	ticking  bool                       // a recheck of the stuck panes is due
 	pressing map[string]bool            // panes a switch sends keys to now: one switch a pane
+	every    time.Duration              // the recheck's interval: autoOffRecheck when 0
 }
 
 // PermissionDenied takes a call that auto mode blocked: it switches the
@@ -134,17 +140,21 @@ func (s *Service) restoreAuto(ctx context.Context, session, pane string) {
 	if s.switchMode(ctx, pane, said.ModeAuto) {
 		return
 	}
+	mode := s.paneMode(pane)
 	s.mu.Lock()
-	s.queue.SetAutoOff(session, pane, autoOffLine(s.paneMode(pane)), s.now())
+	s.queue.SetAutoOff(session, pane, autoOffLine(mode), s.now())
 	s.mergeQueue()
 	s.mu.Unlock()
 	s.broadcast()
 	r := &s.retry
 	r.mu.Lock()
 	if r.stuck == nil {
-		r.stuck = map[string]string{}
+		r.stuck = map[string]stuckPane{}
 	}
-	r.stuck[pane] = session
+	if mode == "" {
+		mode = said.ModeManual // a prompt hides the footer: the retry left manual mode
+	}
+	r.stuck[pane] = stuckPane{session: session, mode: mode}
 	r.mu.Unlock()
 	s.armAutoOff()
 }
@@ -158,7 +168,11 @@ func (s *Service) armAutoOff() {
 		return
 	}
 	r.ticking = true
-	time.AfterFunc(autoOffRecheck, func() {
+	every := r.every
+	if every == 0 {
+		every = autoOffRecheck
+	}
+	time.AfterFunc(every, func() {
 		r.mu.Lock()
 		r.ticking = false
 		r.mu.Unlock()
@@ -167,37 +181,62 @@ func (s *Service) armAutoOff() {
 	})
 }
 
-// recheckAutoOff reads the footer of each stuck pane, and drops the
-// auto-off item of each that reads auto mode again.
+// recheckAutoOff reads the footer of each stuck pane again. A pane in auto
+// mode loses its item. A pane whose footer reads another mode than the one
+// matchblox left was set by a person: matchblox lets it be and drops the
+// item. A pane that still reads matchblox's mode is pressed back to auto,
+// only while its session is idle: between turns no prompt can open under
+// the keys.
 func (s *Service) recheckAutoOff() {
 	r := &s.retry
 	r.mu.Lock()
-	stuck := make(map[string]string, len(r.stuck))
-	for pane, session := range r.stuck {
-		stuck[pane] = session
+	stuck := make(map[string]stuckPane, len(r.stuck))
+	for pane, sp := range r.stuck {
+		stuck[pane] = sp
 	}
 	r.mu.Unlock()
-	var back []string
-	for pane, session := range stuck {
-		// A restore that waited for a prompt, or for a person, goes on now
-		// if the pane lets it.
-		if s.switchMode(context.Background(), pane, said.ModeAuto) {
-			back = append(back, session)
-			r.mu.Lock()
-			delete(r.stuck, pane)
-			r.mu.Unlock()
+	var done []string
+	for pane, sp := range stuck {
+		screen, ok := s.mux().Screens([]string{pane})[pane]
+		mode := said.Mode(screen)
+		switch {
+		case !ok: // the pane is gone: the queue drops its session
+		case mode == said.ModeAuto:
+		case mode != "" && mode != sp.mode:
+		case mode == sp.mode && s.idleIn(pane) && s.switchMode(context.Background(), pane, said.ModeAuto):
+		default:
+			continue // a prompt, a turn, or a person: the next recheck
+		}
+		r.mu.Lock()
+		delete(r.stuck, pane)
+		r.mu.Unlock()
+		if ok {
+			done = append(done, sp.session)
 		}
 	}
-	if len(back) == 0 {
+	if len(done) == 0 {
 		return
 	}
 	s.mu.Lock()
-	for _, session := range back {
+	for _, session := range done {
 		s.queue.ClearAutoOff(session)
 	}
 	s.mergeQueue()
 	s.mu.Unlock()
 	s.broadcast()
+}
+
+// idleIn tells if the sampler sees the session in pane idle, with no
+// approval menu: no turn runs that could open a prompt.
+func (s *Service) idleIn(pane string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ss := range s.cur.Sessions {
+		if ss.Pane == pane {
+			return ss.Status == "idle" && !ss.Busy && !ss.Permits
+		}
+	}
+	return false
 }
 
 func (s *Service) openRetry(pane string) (openRetry, bool) {
