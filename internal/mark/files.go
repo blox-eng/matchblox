@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/png"
 	"io/fs"
-	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -60,18 +59,6 @@ type asset struct {
 	data []byte
 	img  image.Image
 	ico  []image.Image
-}
-
-// build makes every generated file, by its path from the repository's root,
-// leaving out the images larger than limit pixels. It holds every image of
-// every set at once: use eachFile where memory matters.
-func build(limit int) map[string]asset {
-	out := map[string]asset{}
-	_ = eachFile(limit, func(files map[string]asset) error {
-		maps.Copy(out, files)
-		return nil
-	})
-	return out
 }
 
 // eachFile hands over the generated files one colour set at a time, then
@@ -207,18 +194,29 @@ func write(root string, limit int) error {
 	if err != nil {
 		return err
 	}
+	var stray []string
 	for _, dir := range generatedDirs(root) {
 		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
 				return err
 			}
 			rel, err := filepath.Rel(root, path)
-			if err != nil || made[rel] {
-				return err
+			if err == nil && !made[rel] {
+				stray = append(stray, rel)
 			}
-			return os.Remove(path)
+			return err
 		})
 		if err != nil {
+			return err
+		}
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = r.Close() }()
+	for _, rel := range stray {
+		if err := r.Remove(rel); err != nil {
 			return err
 		}
 	}
