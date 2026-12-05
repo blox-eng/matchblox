@@ -59,10 +59,10 @@ final class BeltLayoutsTests: XCTestCase {
 
     func testGroups() throws {
         let groups = try catalog().groups
-        XCTAssertEqual(groups.map(\.name), ["Scroll", "Steer", "Edit", "Digits", "Ctrl", "Console", "Claude Code", "Codex", "OpenCode", "Cursor"])
+        XCTAssertEqual(groups.map(\.name), ["Scroll", "Steer", "Edit", "Digits", "Ctrl", "Console", "Claude Code", "Codex", "OpenCode", "Grok Build"])
         XCTAssertEqual(groups[0].keys, [BeltKey(id: "Wheel", cells: 1)])
         XCTAssertEqual(groups[1].keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
-        XCTAssertEqual(groups[2].keys.map(\.id), ["Tab", "⇧Tab", "←", "→", "⌫"])
+        XCTAssertEqual(groups[2].keys.map(\.id), ["Tab", "⇧Tab", "←", "→", "⌫", "/"])
         XCTAssertEqual(groups[3].keys.map(\.id), (1...9).map(String.init))
         XCTAssertEqual(groups[4].keys.map(\.id), ["Ctrl", "^A", "^B", "^D", "^L", "^R"])
         XCTAssertEqual(groups[9].keys.map(\.id), ["cursor-summarize", "cursor-clear", "cursor-model"])
@@ -82,6 +82,33 @@ final class BeltLayoutsTests: XCTestCase {
         XCTAssertEqual(try catalog().keys(.mine, agent: nil, mine: kept), kept)
         let mine = Mine(keys: kept)
         XCTAssertEqual(try JSONDecoder().decode(Mine.self, from: JSONEncoder().encode(mine)), mine)
+    }
+
+    func testReviewIsTheSixthLayout() throws {
+        XCTAssertEqual(BeltLayout.allCases, [.steer, .commands, .tmux, .mine, .board, .review])
+        XCTAssertEqual(BeltLayout.review.rawValue, "review")
+        XCTAssertEqual(BeltLayout.picked, [.steer, .commands, .tmux, .mine, .board], "REVIEW is in the drawer only while a review shows")
+        XCTAssertEqual(BeltLayout.review.forSession, .steer)
+
+        let c = try catalog()
+        let keys = c.keys(.review, agent: "claude", mine: [])
+        XCTAssertEqual(keys.map(\.id), ["review.back", "Wheel", "review.chat", "review.finish"])
+        XCTAssertEqual(keys.map(\.cells), [1, 2, 2, 2])
+        XCTAssertEqual(keys.map { KeyFace($0, in: c).label }, ["◂", "Wheel", "chat", "finish"])
+        XCTAssertEqual(keys.map { KeyFace($0, in: c).spoken }, ["Back", "Match head", "Open the chat", "Finish the review"])
+
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "review.back") ?? []), .back)
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "review.chat") ?? []), .chat)
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "review.finish") ?? []), .finish)
+        XCTAssertEqual(ReviewBelt.key(KeyBar.bytes(for: "⏎") ?? []), .comment, "a press of the head comments")
+        XCTAssertNil(ReviewBelt.key(KeyBar.bytes(for: "Esc") ?? []))
+        XCTAssertEqual(PaneKey(KeyBar.bytes(for: "review.chat") ?? []), .drop, "a review key never reaches a pane")
+    }
+
+    func testAStoredReviewOpensAsSteer() {
+        let d = defaults()
+        BeltLayout.review.save(to: d)
+        XCTAssertEqual(BeltLayout.load(from: d), .steer)
     }
 
     func testWheelSendsNothingAndSaysWhatItIs() throws {
@@ -261,17 +288,59 @@ final class BeltLayoutsTests: XCTestCase {
         for key in ["◂", "Esc", "Tab", "^C"] { XCTAssertTrue(steer.contains(key), key) }
     }
 
-    /// The home row fills a phone's screen at rest, so Steer's Esc and ^C wait past ⏎: one page
-    /// of the belt brings both on.
-    func testSteersEscAndInterruptAreOnePageFromHome() throws {
-        let keys = try catalog().keys(BeltLayout.board.forSession, agent: nil, mine: [])
-        var belt = BeltMotion(keys: keys, geometry: BeltGeometry(width: 402))
-        func shown() -> [String] { belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id } }
-        XCTAssertTrue(shown().contains("◂"), "\(shown())")
-        XCTAssertFalse(shown().contains("Esc") || shown().contains("^C"), "\(shown())")
-        _ = belt.page(forward: true)
-        for _ in 0..<2000 where !belt.atRest { _ = belt.step(dt: 1.0 / 60) }
-        XCTAssertTrue(belt.atRest)
-        XCTAssertTrue(shown().contains("Esc") && shown().contains("^C"), "\(shown())")
+    /// A session's Steer rests `◂ ↑ ↓ ⏎ Esc ^C` on the screen, so interrupting an agent is one
+    /// tap, and one page brings Tab on (the owner, 2026-12-04). Every key stays at least 44 pt
+    /// wide and tall, from the smallest supported phone up.
+    func testASessionsSteerRestsEscAndInterruptBesideTheHomeRow() throws {
+        let c = try catalog()
+        let layout = BeltLayout.board.forSession
+        let keys = c.keys(layout, agent: nil, mine: [], inSession: true)
+        XCTAssertEqual(keys.map(\.id), c.keys(.steer, agent: nil, mine: []).map(\.id) + ["/"])
+        for width: CGFloat in [375, 402] {
+            let geometry = BeltGeometry(width: width, layout: layout, inSession: true)
+            var belt = BeltMotion(keys: keys, geometry: geometry)
+            func shown() -> [String] { belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id } }
+            XCTAssertEqual(shown(), homeRow + ["Esc", "^C"], "at \(width) pt")
+            for key in keys { XCTAssertGreaterThanOrEqual(geometry.width(of: key), 44, "\(key.id) at \(width) pt") }
+            XCTAssertGreaterThanOrEqual(BeltGeometry.keyHeight, 44)
+            _ = belt.page(forward: true)
+            for _ in 0..<2000 where !belt.atRest { _ = belt.step(dt: 1.0 / 60) }
+            XCTAssertTrue(belt.atRest)
+            XCTAssertEqual(shown().first, "Tab", "at \(width) pt: \(shown())")
+        }
+    }
+
+    /// A session's Steer ends with `/`, which types a slash into the agent's pane, so its slash
+    /// commands are one tap away (the owner, 2026-12-05). The console's Steer has none: there
+    /// `/` is the list's find.
+    func testASessionsSteerTypesASlash() throws {
+        let c = try catalog()
+        XCTAssertEqual(c.keys(.steer, agent: nil, mine: [], inSession: true).last?.id, "/")
+        XCTAssertFalse(c.keys(.steer, agent: nil, mine: []).map(\.id).contains("/"))
+        XCTAssertEqual(KeyBar.bytes(for: "/"), [0x2f])
+    }
+
+    /// The console's `/` (find) in Mine is off in a session as a console key, but there it
+    /// stands for a typed slash: it is on, and sends `/` to the agent.
+    func testTheConsolesSlashTypesASlashInASession() {
+        XCTAssertEqual(BoardBelt.paneKey(of: "board./"), "/")
+        XCTAssertEqual(BoardBelt.paneKey(of: "board./").flatMap(KeyBar.bytes(for:)), [0x2f])
+        XCTAssertNil(BoardBelt.paneKey(of: "board.m"), "a console act has no meaning in a pane")
+        XCTAssertNil(BoardBelt.paneKey(of: "/"))
+        XCTAssertTrue(BoardBelt.away.isDim("board./"), "on the console's own belt it stays the console's find")
+    }
+
+    /// The console's Steer keeps the home row filling the screen: its Esc and ^C wait past ⏎.
+    func testTheConsolesSteerRestsOnTheHomeRow() throws {
+        let keys = try catalog().keys(.steer, agent: nil, mine: [])
+        let belt = BeltMotion(keys: keys, geometry: BeltGeometry(width: 402, layout: .steer, inSession: false))
+        XCTAssertEqual(belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id }, homeRow)
+    }
+
+    /// Only a session's Steer changes: its Commands and Mine keep the home row's cells.
+    func testASessionsOtherLayoutsKeepTheHomeRow() throws {
+        let c = try catalog()
+        XCTAssertEqual(c.keys(.commands, agent: "claude", mine: [], inSession: true), c.keys(.commands, agent: "claude", mine: []))
+        XCTAssertEqual(BeltGeometry(width: 402, layout: .commands, inSession: true).cell, BeltGeometry(width: 402).cell)
     }
 }

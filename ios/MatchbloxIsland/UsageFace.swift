@@ -3,8 +3,8 @@ import SwiftUI
 import WidgetKit
 
 // The Usage face (design/0010-island-usage.html): will the limits hold? Bars as the
-// console's dock draws them. Nothing here moves; the compact island keeps the match of
-// the top session on the left, beside the tightest window: the split.
+// console's dock draws them. Nothing here moves; the compact island keeps the sessions'
+// dots on the left, beside the tightest window: the split.
 
 struct UsageLock: View {
     let m: IslandModel
@@ -62,24 +62,6 @@ struct UsageCounts: View {
             if state.stoker { Text("stoker").foregroundStyle(Tokens.night) }
         }
         .font(IslandFont.mono)
-    }
-}
-
-/// The split's left: the burning match of the top session, as on the Sessions compact;
-/// the host mark `▰` when nothing is on.
-struct UsageCompactLeading: View {
-    let m: IslandModel
-    init(_ m: IslandModel) { self.m = m }
-
-    var body: some View {
-        if IslandLook.anythingOn(m.state) {
-            SessionsCompactLeading(m)
-        } else {
-            Text("▰")
-                .font(IslandFont.mono)
-                .foregroundStyle(Tokens.accent)
-                .padding(.leading, 4)
-        }
     }
 }
 

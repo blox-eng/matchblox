@@ -110,6 +110,21 @@ func TestAnswerMainSendsOneAct(t *testing.T) {
 	}
 }
 
+// TestAnswerForARelayedRowNamesItsMachine: a buzz the desk relays from
+// build-box is answered to the desk, and the act names build-box, so the
+// desk sends it on there and never to its own pane of that number.
+func TestAnswerForARelayedRowNamesItsMachine(t *testing.T) {
+	sock, got := fakeChooser(t, proto.Result{})
+	b, _ := json.Marshal(answerRequest{Ticket: answerTicket, Pane: "%3", PID: 4242, Start: 987654, N: 1, Text: "Yes", Sign: "s1gn", Host: "build-box"})
+	if reply := answer(t, sock, string(b)+"\n"); reply != `{"ok":true}` {
+		t.Fatalf("reply = %s", reply)
+	}
+	want := proto.Act{RecID: proto.ChoosePrefix + "%3", Ticket: answerTicket, PID: 4242, Start: 987654, Text: "1\x00Yes\x00s1gn", Host: "build-box"}
+	if g := <-got; g.act != want {
+		t.Fatalf("act = %+v, want %+v", g.act, want)
+	}
+}
+
 func TestAnswerMainSaysTheQuestionChanged(t *testing.T) {
 	sock, _ := fakeChooser(t, proto.Result{Err: proto.QuestionChanged})
 	if reply := answer(t, sock, answerLine(t, 1, "Yes")); reply != `{"ok":false,"error":"The question changed. Open the match to see it."}` {
@@ -178,16 +193,18 @@ func TestAnswerMainRefusesABadRequest(t *testing.T) {
 		return string(b) + "\n"
 	}
 	for name, in := range map[string]string{
-		"not json":        "matchblox\n",
-		"unterminated":    strings.Repeat("{", 5000),
-		"no ticket":       line(func(r *answerRequest) { r.Ticket = "" }),
-		"no sign":         line(func(r *answerRequest) { r.Sign = "" }),
-		"n over 9":        line(func(r *answerRequest) { r.N = 10 }),
-		"n under 0":       line(func(r *answerRequest) { r.N = -1 }),
-		"nul in text":     line(func(r *answerRequest) { r.Text = "Yes\x001" }),
-		"nul in sign":     line(func(r *answerRequest) { r.Sign = "s\x00x" }),
-		"pane not a pane": line(func(r *answerRequest) { r.Pane = "%3;x" }),
-		"no pane":         line(func(r *answerRequest) { r.Pane = "" }),
+		"not json":          "matchblox\n",
+		"unterminated":      strings.Repeat("{", 5000),
+		"no ticket":         line(func(r *answerRequest) { r.Ticket = "" }),
+		"no sign":           line(func(r *answerRequest) { r.Sign = "" }),
+		"n over 9":          line(func(r *answerRequest) { r.N = 10 }),
+		"n under 0":         line(func(r *answerRequest) { r.N = -1 }),
+		"nul in text":       line(func(r *answerRequest) { r.Text = "Yes\x001" }),
+		"nul in sign":       line(func(r *answerRequest) { r.Sign = "s\x00x" }),
+		"pane not a pane":   line(func(r *answerRequest) { r.Pane = "%3;x" }),
+		"no pane":           line(func(r *answerRequest) { r.Pane = "" }),
+		"host like a flag":  line(func(r *answerRequest) { r.Host = "-oProxyCommand=x" }),
+		"host with a space": line(func(r *answerRequest) { r.Host = "build box" }),
 	} {
 		t.Run(name, func(t *testing.T) {
 			sock, dials := listenCounting(t)

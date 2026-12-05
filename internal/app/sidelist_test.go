@@ -2,10 +2,12 @@ package app
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -59,9 +61,10 @@ func waitingLogin(t *testing.T, names ...string) Model {
 	return boardModel(t, st)
 }
 
+// groupOfState is the group a session in state h is listed in.
 func groupOfState(gs []sideGroup, h sideState) (sideGroup, bool) {
 	for _, g := range gs {
-		if g.state == h {
+		if g.group == h.group() {
 			return g, true
 		}
 	}
@@ -84,10 +87,34 @@ func TestEmptyGroupHasNoEntry(t *testing.T) {
 		t.Fatalf("NEEDS YOU has an entry with no session that needs you: %v", gs)
 	}
 	if g, ok := groupOfState(gs, sideDone); !ok || g.count != 1 {
-		t.Fatalf("DONE %v, want one session", g)
+		t.Fatalf("QUIET %v, want one session", g)
 	}
-	if _, ok := groupOfState(gs, sideIdle); ok {
-		t.Fatalf("IDLE has an entry for a quiet turn: %v", gs)
+	if _, ok := groupOfState(gs, sideWork); ok {
+		t.Fatalf("WORKING has an entry for a quiet turn: %v", gs)
+	}
+}
+
+// The sidebar's groups are the desk list's: NEEDS YOU · WORKING · QUIET ·
+// HELD, one set on the console, its sidebar and the phone (owner,
+// 2026-12-05). A finished turn and an idle agent share QUIET.
+func TestSidebarGroupsAreTheDeskListGroups(t *testing.T) {
+	done := boardMatch("hearth-api", time.Hour)
+	idle := boardMatch("ember-cli", 2*time.Hour)
+	idle.Idle = 25 * time.Hour // cold: idle, not finished
+	m := boardModel(t, boardState(done, idle))
+	if h := m.sideStateOf(m.all.sessions[1]); h != sideIdle {
+		t.Fatalf("ember-cli is %v, want idle", h)
+	}
+	gs := m.sideGroups()
+	if len(gs) != 1 || gs[0].group != desklist.Quiet || gs[0].count != 2 {
+		t.Fatalf("groups %+v, want one QUIET group of two", gs)
+	}
+	if !slices.Equal(desklist.GroupNames[:], []string{"NEEDS YOU", "WORKING", "QUIET", "HELD"}) {
+		t.Fatalf("desk list groups %v", desklist.GroupNames)
+	}
+	list := listOf(m)
+	if !strings.Contains(list, "QUIET · 2") || strings.Contains(list, "DONE") || strings.Contains(list, "IDLE") {
+		t.Fatalf("the list:\n%s", list)
 	}
 }
 
@@ -123,9 +150,11 @@ func TestChainMovesWhenItsWaitIsAnswered(t *testing.T) {
 	if _, ok := groupOfState(gs, sideNeed); ok {
 		t.Fatalf("NEEDS YOU still has an entry: %+v", gs)
 	}
-	done, ok := groupOfState(gs, sideDone)
-	if !ok || len(done.units) != 1 || done.count != 1 {
-		t.Fatalf("DONE %+v, want the chain as one unit and kindle-web counted", done)
+	// flint-auth and wick-mobile work and kindle-web finished: the chain
+	// sits in WORKING, before QUIET, and counts its two that work.
+	work, ok := groupOfState(gs, sideWork)
+	if !ok || len(work.units) != 1 || work.count != 2 {
+		t.Fatalf("WORKING %+v, want the chain as one unit and two counted", work)
 	}
 }
 

@@ -136,6 +136,28 @@ final class HostLinkCoreTests: XCTestCase {
         await link.say(try envelope("opened", id: request, PaneOpened(stream: stream, snapshot: snapshot(seq: seq))))
     }
 
+    func testTheReviewFeedHasTheCardsOfEachSnapshot() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "build-box")
+        var feed = core.feed().makeAsyncIterator()
+        let seen = Seen()
+        let reading = Task {
+            for await cards in core.reviewFeed() {
+                seen.add(cards.reviews.map(\.name).joined(separator: ","))
+            }
+        }
+        defer { reading.cancel() }
+
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        let body = try XCTUnwrap(String(data: ReviewWireTests.vector()["snapshot"] ?? Data(), encoding: .utf8))
+        await link.say(#"{"kind":"snapshot","body":\#(body)}"#)
+        _ = await feed.next()
+
+        await until("the card") { seen.all.last == "api-fix" }
+    }
+
     func testAChangedHostKeyNeverRedials() async throws {
         let link = FakeLink(failures: [.hostKeyChanged, .hostKeyChanged])
         let core = HostLinkCore(transport: link, label: "desk")
@@ -232,6 +254,87 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(refused, .refused(code: "matchblox"))
         let none = await sent("open", on: old)
         XCTAssertTrue(none.isEmpty)
+    }
+
+    /// A desk's hello that says it sends its list of every machine.
+    private func listHello() -> String {
+        #"{"kind":"hello","body":{"version":\#(PhoneStream.version),"host":"desk","phone":true,"panes":true,"list":true}}"#
+    }
+
+    /// The desk's list: one session of its own and `id` on build-box.
+    private func list() -> String {
+        #"{"kind":"snapshot","body":{"host":"desk","sessions":[{"id":"0a0b0c0d0e0f","host":"desk","pane":"%1","name":"docs"},{"id":"\#(id)","host":"build-box","pane":"%4","name":"api"}]}}"#
+    }
+
+    /// A session of another machine opens through the desk: its open, and its resume after a
+    /// drop, name the machine. The desk's own session names none.
+    func testOpenCarriesTheHost() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50))
+        var feed = core.feed().makeAsyncIterator()
+        var remote = await core.openPane(id: id, host: "build-box", cols: 80, rows: 24).makeAsyncIterator()
+        let own = await core.openPane(id: "0a0b0c0d0e0f", host: "", cols: 80, rows: 24)
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        await until("two opens") { await sent("open", on: link).count == 2 }
+        let bodies = await sent("open", on: link).compactMap { $0["body"] as? [String: Any] }
+        let remoteOpen = try XCTUnwrap(bodies.first { $0["id"] as? String == id })
+        XCTAssertEqual(remoteOpen["host"] as? String, "build-box")
+        let ownOpen = try XCTUnwrap(bodies.first { $0["id"] as? String == "0a0b0c0d0e0f" })
+        XCTAssertNil(ownOpen["host"], "the desk's own session names a machine")
+
+        let opens = await sent("open", on: link)
+        let request = try XCTUnwrap(opens.first { ($0["body"] as? [String: Any])?["id"] as? String == id }?["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-a", snapshot: snapshot(seq: 5))))
+        _ = await remote.next()
+        await link.close()
+        _ = await feed.next()
+        await until("the second dial") { await link.dials == 2 }
+        await link.say(hello())
+        await until("the resume") {
+            await sent("open", on: link).contains { ($0["body"] as? [String: Any])?["resume"] != nil }
+        }
+        let reopens = await sent("open", on: link)
+        let resume = try XCTUnwrap(reopens.compactMap { $0["body"] as? [String: Any] }.first { $0["resume"] != nil })
+        XCTAssertEqual(resume["host"] as? String, "build-box")
+        withExtendedLifetime((remote, own)) {}
+    }
+
+    /// Cold start: a kept session, a buzz or a link opens before the desk sent this phone any
+    /// list, and the desk refuses an id it never listed to it. So the open waits for the first
+    /// list, shows no refusal meanwhile, and finds its machine there when the tap named none.
+    func testAnOpenBeforeTheFirstListWaitsForIt() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(listHello())
+        try await Task.sleep(for: .milliseconds(200))
+        let early = await sent("open", on: link)
+        XCTAssertEqual(early.count, 0, "the open went before the desk's first list")
+
+        await link.say(list())
+        await until("the open") { await sent("open", on: link).count == 1 }
+        let sentOpens = await sent("open", on: link)
+        let open = try XCTUnwrap(sentOpens.first)
+        let body = try XCTUnwrap(open["body"] as? [String: Any])
+        XCTAssertEqual(body["host"] as? String, "build-box", "the open did not find its machine in the list")
+        let request = try XCTUnwrap(open["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-a", snapshot: snapshot(seq: 1))))
+        let first = await pane.next()
+        guard case .opened(let opened)? = first, opened.snapshot != nil else {
+            return XCTFail("the first event was \(String(describing: first)), not the screen")
+        }
+
+        // The list came already: the next open goes at once, and the desk's own session names
+        // no machine.
+        let own = await core.openPane(id: "0a0b0c0d0e0f", cols: 80, rows: 24)
+        await until("the second open") { await sent("open", on: link).count == 2 }
+        let both = await sent("open", on: link)
+        let second = try XCTUnwrap(both.last?["body"] as? [String: Any])
+        XCTAssertNil(second["host"], "the desk's own session names a machine")
+        withExtendedLifetime(own) {}
     }
 
     @MainActor

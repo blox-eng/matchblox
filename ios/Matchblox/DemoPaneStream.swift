@@ -22,10 +22,10 @@ actor DemoPaneStream: LinkTransport {
               let panes = try? DemoPanes(fixture: data, host: host)
         else { return nil }
         #if DEBUG
-        // The UI test's session that ended before the tap: rate-limits on desk is gone.
+        // The UI test's session that ended before the tap: migrate on desk is gone.
         if ProcessInfo.processInfo.arguments.contains("-demoGone"), host == "desk" {
             var gone = panes
-            gone.panes["7f8905ec3101"] = nil
+            gone.panes["cb3d218f65b7"] = nil
             return DemoPaneStream(panes: gone)
         }
         #endif
@@ -97,6 +97,7 @@ actor DemoPaneStream: LinkTransport {
     #if DEBUG
     private let arguments = ProcessInfo.processInfo.arguments
     private var dropped = false
+    private var machineDropped = false
     private var downUntil: ContinuousClock.Instant?
 
     private enum Step: Sendable {
@@ -104,13 +105,20 @@ actor DemoPaneStream: LinkTransport {
         /// The link ends, and no open succeeds for 2 s.
         case drop
         case end(stream: String)
+        /// The desk loses the stream's machine for a while; the stream stays.
+        case dropMachine(String)
     }
 
-    /// The UI tests' link drop (once, 3 s after an open) and pane end (3 s after each open).
+    /// The UI tests' link drop (once, 3 s after an open), desk's lost machine (once, 3 s after
+    /// an open on it) and pane end (3 s after each open).
     private func afterOpen(_ stream: String) {
         if arguments.contains("-demoLinkDrop"), !dropped {
             dropped = true
             later(.seconds(3), .drop)
+        }
+        if arguments.contains("-demoDropPane"), !machineDropped, let machine = panes.machine(of: stream), !machine.isEmpty {
+            machineDropped = true
+            later(.seconds(3), .dropMachine(machine))
         }
         if arguments.contains("-demoEnd") {
             later(.seconds(3), .end(stream: stream))
@@ -136,6 +144,8 @@ actor DemoPaneStream: LinkTransport {
             hangUp()
         case .end(let stream):
             if let ended = panes.end(stream) { send([ended]) }
+        case .dropMachine(let machine):
+            Task { await DemoDesk.shared.send(.lose(machine: machine)) }
         }
     }
     #endif

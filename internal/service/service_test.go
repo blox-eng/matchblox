@@ -57,6 +57,9 @@ func newTest(t *testing.T, interval time.Duration) *Service {
 	s.TTYPane = func(int) (string, bool) { return "", true }
 	s.ttyInTmux = func(int) bool { return false } // the fake pids are no processes of this machine
 	s.KeysToWorld = true                          // the demo's service; TestKeysAreRefusedOnTheRealService sets the real one
+	// No host key of this machine: two test services in one process are
+	// two machines, not one reached back by an alias.
+	s.HostKeyFiles = func() []string { return nil }
 	return s
 }
 

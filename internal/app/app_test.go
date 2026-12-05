@@ -60,13 +60,20 @@ func keysLongAgo(st *proto.State) {
 	}
 }
 
-// fakeConn is a service that answers with what the test puts in.
+// fakeConn is a service that answers with what the test puts in. A view
+// of it (peerView) is what it carries for one other host: its acts are
+// those sent with that Host, as the host gets them.
 type fakeConn struct {
 	in     chan proto.Envelope
 	mu     sync.Mutex
 	sent   []proto.Envelope
 	closed bool
+	of     *fakeConn
+	host   string
 }
+
+// peerView is what the service f carries to host.
+func (f *fakeConn) peerView(host string) *fakeConn { return &fakeConn{of: f, host: host} }
 
 func newFake() *fakeConn { return &fakeConn{in: make(chan proto.Envelope, 16)} }
 
@@ -112,15 +119,24 @@ func (f *fakeConn) acts() []proto.Act {
 	return out
 }
 
+// allActs are the acts sent for f's host: a service's own, or a view's
+// host's, without the Host that carried them.
 func (f *fakeConn) allActs() []proto.Act {
-	f.mu.Lock()
-	defer f.mu.Unlock()
+	src := f
+	if f.of != nil {
+		src = f.of
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
 	var out []proto.Act
-	for _, e := range f.sent {
+	for _, e := range src.sent {
 		if e.Kind == proto.KindAct {
 			var a proto.Act
 			_ = json.Unmarshal(e.Body, &a)
-			out = append(out, a)
+			if a.Host == f.host {
+				a.Host = ""
+				out = append(out, a)
+			}
 		}
 	}
 	return out
@@ -640,4 +656,30 @@ func TestFooterUsesClock(t *testing.T) {
 	if last := strings.TrimRight(lines[len(lines)-1], " "); !strings.HasSuffix(last, "sampled 5s ago") {
 		t.Fatalf("key line %q, want it to end with sampled 5s ago", last)
 	}
+}
+
+// actIDs are the ids of the acts sent for f's host, in order.
+func (f *fakeConn) actIDs() []string {
+	src := f
+	if f.of != nil {
+		src = f.of
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	var out []string
+	for _, e := range src.sent {
+		var a proto.Act
+		if e.Kind == proto.KindAct && json.Unmarshal(e.Body, &a) == nil && a.Host == f.host {
+			out = append(out, e.ID)
+		}
+	}
+	return out
+}
+
+func (f *fakeConn) lastActID() string {
+	ids := f.actIDs()
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[len(ids)-1]
 }

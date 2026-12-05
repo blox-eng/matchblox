@@ -906,3 +906,10 @@ func TestFilterFlushAfterResizeInReplayHoldsNothing(t *testing.T) {
 		t.Fatalf("after the flush: holding %v, the late bytes reached the pane: %v", f.Holding(), strings.HasSuffix(out.String(), "late bytes"))
 	}
 }
+
+// The notice names the agent as people know it now.
+func TestTheNoticeNamesGrokBuild(t *testing.T) {
+	if !strings.HasPrefix(Notice, "Grok Build ") {
+		t.Fatalf("notice %q, want Grok Build's", Notice)
+	}
+}

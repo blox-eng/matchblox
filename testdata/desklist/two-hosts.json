@@ -1,0 +1,126 @@
+{
+  "hosts": [
+    {
+      "name": "desk",
+      "state": {
+        "at": "2026-12-03T10:30:00Z",
+        "stoker_server": "mbx",
+        "git": {
+          "at": "2026-12-03T10:30:00Z",
+          "repos": [
+            {"path": "/src/matchblox", "main": "main", "worktrees": []},
+            {"path": "/src/billing", "main": "main", "worktrees": []},
+            {"path": "/src/site", "main": "main", "worktrees": []},
+            {"path": "/src/notes", "main": "main", "worktrees": []}
+          ],
+          "watching": []
+        },
+        "limits": [
+          {"provider": "anthropic", "account": "Max", "source": "claude-statusline", "state": "measured", "at": "2026-12-03T10:29:00Z",
+           "windows": [{"used_pct": 42, "window_minutes": 300, "resets_at": "2026-12-03T13:00:00Z"},
+                       {"used_pct": 18, "window_minutes": 10080, "resets_at": "2026-12-08T09:00:00Z"}]}
+        ],
+        "queue": [
+          {"pane": "%2", "target": "work:docs", "name": "docs", "state": "waiting", "since": "2026-12-03T10:00:00Z"},
+          {"pane": "%3", "target": "work:migrate", "name": "migrate", "state": "waiting", "since": "2026-12-02T09:00:00Z"}
+        ],
+        "holds": [
+          {"session_id": "sid-parked", "pane": "%5", "name": "parked", "by": "you", "at": "2026-12-03T08:00:00Z", "until": "2026-12-03T11:30:00Z"}
+        ],
+        "chains": {
+          "chains": [
+            {"id": "c1", "name": "chain-a", "repo": "", "members": [{"session_id": "sid-a"}, {"session_id": "sid-b"}]}
+          ]
+        },
+        "stokers": [
+          {"id": "s1", "chain": "c1", "name": "chain-a", "view": {"on": true, "pane_up": true}}
+        ],
+        "sessions": [
+          {"pid": 101, "pane": "%1", "target": "work:api-fix", "name": "api-fix", "agent": "claude", "cwd": "/src/billing/api", "session_id": "sid-api-fix",
+           "status": "idle", "permits": true, "idle_ns": 60000000000, "status_at": "2026-12-03T10:29:00Z",
+           "said": "The migration adds two columns to invoices.\nRun the migrations on the test database?"},
+          {"pid": 102, "pane": "%2", "target": "work:docs", "name": "docs", "agent": "claude", "cwd": "/src/site",
+           "status": "idle", "idle_ns": 120000000000, "status_at": "2026-12-03T10:28:00Z",
+           "said": "Three pages moved under Guides.\nThe docs build is green."},
+          {"pid": 103, "pane": "%3", "target": "work:migrate", "name": "migrate", "agent": "codex", "cwd": "/src/billing",
+           "status": "idle", "idle_ns": 300000000000, "status_at": "2026-12-03T10:25:00Z",
+           "said": "The schema change is ready for review."},
+          {"pid": 104, "pane": "%4", "target": "work:pocket", "name": "pocket", "agent": "claude", "cwd": "/src/matchblox",
+           "status": "busy", "busy": true, "status_at": "2026-12-03T10:20:00Z",
+           "said": "Editing four files in the list view."},
+          {"pid": 105, "pane": "%5", "target": "work:parked", "name": "parked", "agent": "claude", "cwd": "/src/matchblox", "session_id": "sid-parked",
+           "status": "idle", "idle_ns": 60000000000, "status_at": "2026-12-03T08:00:00Z",
+           "said": "The spike's branch is ready to try."},
+          {"pid": 106, "pane": "%6", "target": "work:notes", "name": "notes", "agent": "claude", "cwd": "/src/notes",
+           "status": "idle", "idle_ns": 600000000000, "status_at": "2026-12-03T10:20:00Z",
+           "said": "The notes are up to date."},
+          {"pid": 107, "pane": "%7", "target": "work:chain-a", "name": "chain-a", "agent": "claude", "cwd": "/src/matchblox", "session_id": "sid-a",
+           "status": "busy", "busy": true, "status_at": "2026-12-03T10:10:00Z",
+           "said": "Writing the list's tests."},
+          {"pid": 108, "pane": "%8", "target": "work:chain-b", "name": "chain-b", "agent": "claude", "cwd": "/src/matchblox", "session_id": "sid-b",
+           "status": "idle", "idle_ns": 3600000000000, "status_at": "2026-12-03T09:30:00Z",
+           "said": "Waiting for chain-a's tests."},
+          {"pid": 109, "pane": "%9@mbx", "target": "stoker-s1:0", "name": "stoker-s1", "agent": "claude", "cwd": "/src/matchblox",
+           "status": "idle", "permits": true, "idle_ns": 30000000000, "status_at": "2026-12-03T10:29:30Z",
+           "said": "Start the next step of chain-a?"},
+          {"pid": 110, "pane": "%10", "target": "work:cold", "name": "cold", "agent": "codex", "cwd": "/src/matchblox",
+           "status": "idle", "idle_ns": 108000000000000, "status_at": "2026-12-02T04:30:00Z",
+           "said": "The spike is done. Nothing left to try."}
+        ]
+      }
+    },
+    {
+      "name": "build-box",
+      "state": {
+        "at": "2026-12-03T10:30:00Z",
+        "stoker_server": "mbx",
+        "git": {
+          "at": "2026-12-03T10:30:00Z",
+          "repos": [
+            {"path": "/work/matchblox", "main": "main", "worktrees": []},
+            {"path": "/work/billing", "main": "main", "worktrees": []},
+            {"path": "/work/notes", "main": "main", "worktrees": []}
+          ],
+          "watching": []
+        },
+        "limits": [
+          {"provider": "openai", "account": "Pro", "source": "codex", "state": "measured", "at": "2026-12-03T10:28:00Z",
+           "windows": [{"used_pct": 63, "window_minutes": 300, "resets_at": "2026-12-03T12:10:00Z"},
+                       {"used_pct": 30, "window_minutes": 10080, "resets_at": "2026-12-07T18:00:00Z"}]}
+        ],
+        "queue": [
+          {"pane": "%3", "target": "work:question", "name": "question", "state": "waiting", "since": "2026-12-03T09:30:00Z"}
+        ],
+        "chains": {
+          "chains": [
+            {"id": "c2", "name": "chain-x", "repo": "", "members": [{"session_id": "sid-x"}, {"session_id": "sid-y"}]}
+          ]
+        },
+        "stokers": [
+          {"id": "s2", "chain": "c2", "name": "chain-x", "view": {"on": true}}
+        ],
+        "sessions": [
+          {"pid": 201, "pane": "%1", "target": "work:notes", "name": "notes", "agent": "claude", "cwd": "/work/notes",
+           "status": "idle", "idle_ns": 600000000000, "status_at": "2026-12-03T10:20:00Z",
+           "said": "Release notes drafted."},
+          {"pid": 202, "pane": "%2", "target": "work:review", "name": "review", "agent": "claude", "cwd": "/work/matchblox",
+           "status": "busy", "busy": true, "permits": true, "status_at": "2026-12-03T10:29:00Z",
+           "said": "Allow running the test suite?"},
+          {"pid": 203, "pane": "%3", "target": "work:question", "name": "question", "agent": "claude", "cwd": "/work/billing", "session_id": "sid-question",
+           "status": "idle", "idle_ns": 60000000000, "status_at": "2026-12-03T09:30:00Z",
+           "said": "The invoice PDF needs a font.\nAllow the edit?",
+           "ask": {"id": "t1", "questions": [{"question": "Allow the edit?", "options": [{"label": "Yes"}, {"label": "No"}]}]}},
+          {"pid": 204, "pane": "%4", "target": "work:api-fix", "name": "api-fix", "agent": "codex", "cwd": "/work/billing", "session_id": "sid-box-api-fix",
+           "status": "busy", "busy": true, "status_at": "2026-12-03T10:15:00Z",
+           "said": "Reading the invoice totals."},
+          {"pid": 205, "pane": "%5", "target": "work:chain-x", "name": "chain-x", "agent": "claude", "cwd": "/work/matchblox", "session_id": "sid-x",
+           "status": "idle", "idle_ns": 120000000000, "status_at": "2026-12-03T10:28:00Z",
+           "said": "Step one is done."},
+          {"pid": 206, "pane": "%6", "target": "work:chain-y", "name": "chain-y", "agent": "claude", "cwd": "/work/matchblox", "session_id": "sid-y",
+           "status": "busy", "busy": true, "status_at": "2026-12-03T10:25:00Z",
+           "said": "Running the build."}
+        ]
+      }
+    }
+  ]
+}

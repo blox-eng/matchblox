@@ -247,7 +247,7 @@ func TestAParkShowsInHeldAtOnce(t *testing.T) {
 	m := pressOn(listShot(t, st, 160, 38, "kindle-web"), "z")
 	s, _ := m.sessionAt(m.opt.Host, paneNamed(st, "kindle-web"))
 	if h := m.sideStateOf(s); h != sideHeld {
-		t.Fatalf("a parked row is in %s before any sample, want HELD", h.head())
+		t.Fatalf("a parked row is in %s before any sample, want HELD", h)
 	}
 	if row := drawnRow(t, m, "kindle-web"); !strings.Contains(row, "parking") {
 		t.Fatalf("the parked row reads %q, want parking", row)

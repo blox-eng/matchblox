@@ -243,24 +243,24 @@ func TestScreens(t *testing.T) {
 func threeHosts(t *testing.T, st proto.State, w, h int, gpu string) Model {
 	t.Helper()
 	now := demoAt.Add(-40 * time.Second)
-	conns := map[string]*fakeConn{"gpu-1": newFake(), "ws-1": newFake()}
+	_ = map[string]*fakeConn{"gpu-1": newFake(), "ws-1": newFake()}
 	m := (New(Options{NoMotion: true, Conn: newFake(), Now: func() time.Time { return now },
-		Peers: []Peer{{Host: "gpu-1", Conn: conns["gpu-1"]}, {Host: "ws-1", Conn: conns["ws-1"]}}}))
+		Peers: []Peer{{Host: "gpu-1"}, {Host: "ws-1"}}}))
 	m.viewPrefs.CopyCheckedPhone, m.viewPrefs.CopyCheckedDesk = true, true // the copy check is the board's first-run door
 	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	next, _ = next.Update(stateMsg(st))
 	gpuState, wsState := peerStates(st)
 	switch gpu {
 	case "blocked":
-		next, _ = next.Update(peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: lostMsg{err: fmt.Errorf("gpu-1: %w", remote.ErrNotConnected), conn: conns["gpu-1"]}})
+		next, _ = next.Update(linkLost("gpu-1", fmt.Errorf("gpu-1: %w", remote.ErrNotConnected)))
 	default:
-		next, _ = next.Update(peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: stateMsg(gpuState)})
+		next, _ = next.Update(linkState("gpu-1", gpuState))
 	}
 	if gpu == "stale" {
-		next, _ = next.Update(peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: lostMsg{err: io.EOF, conn: conns["gpu-1"]}})
+		next, _ = next.Update(linkLost("gpu-1", io.EOF))
 	}
 	now = demoAt
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(wsState)})
+	next, _ = next.Update(linkState("ws-1", wsState))
 	nm := next.(Model)
 	if gpu == "stale" {
 		nm.peers[0].redialing, nm.peers[0].backoff = true, 8*time.Second
@@ -311,11 +311,11 @@ func hostsTicks(st proto.State, w, h int) Shell {
 		},
 	})
 	_, ws := peerStates(st)
-	next, _ := sh.Update(sh.cur.dialPeer(0)()) // ws-1's first dial, as Init runs it
+	var next tea.Model = sh
 	for _, msg := range []tea.Msg{
 		tea.WindowSizeMsg{Width: w, Height: h},
 		stateMsg(st),
-		peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(ws)},
+		linkState("ws-1", ws),
 		layerMsg{},
 	} {
 		next, _ = next.Update(msg)
@@ -329,13 +329,12 @@ func hostsTicks(st proto.State, w, h int) Shell {
 func hostsRelease(st proto.State, w, h int, managed string) Shell {
 	sh := hostsTicks(st, w, h)
 	sh.cur.opt.Binary, sh.cur.opt.Local = "v0.42.0", true
-	ws := sh.cur.peers[0].conn
 	_, peer := peerStates(st)
 	peer.Update = &state.UpdateView{Mode: "offer", Current: "v0.38.1", Managed: managed}
 	var next tea.Model = sh
 	for _, msg := range []tea.Msg{
-		peerMsg{host: "ws-1", conn: ws, msg: helloMsg(proto.Hello{Version: proto.Version, Binary: "v0.38.1"})},
-		peerMsg{host: "ws-1", conn: ws, msg: stateMsg(peer)},
+		linkHello("ws-1", proto.Hello{Version: proto.Version, Binary: "v0.38.1"}),
+		linkState("ws-1", peer),
 		keyPress("down"),
 	} {
 		next, _ = next.Update(msg)

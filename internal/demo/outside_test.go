@@ -209,3 +209,33 @@ func startASession(t *testing.T) (string, *service.Service) {
 	}
 	return root, svc
 }
+
+// The demo is no machine of the person's: its hello names none of this
+// machine's SSH host keys.
+func TestTheDemoHelloNamesNoHostKeys(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	root, err := copyTree("../../testdata/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	_, svc, err := newService(root, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := net.Pipe()
+	go func() { _ = svc.Handle(t.Context(), transport.NewConn(b)) }()
+	c := transport.NewConn(a)
+	defer func() { _ = c.Close() }()
+	env, err := c.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h proto.Hello
+	if err := json.Unmarshal(env.Body, &h); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.HostKeys) != 0 || h.Host8 != "" {
+		t.Fatalf("the demo's hello names host keys %q, host8 %q", h.HostKeys, h.Host8)
+	}
+}

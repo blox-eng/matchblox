@@ -56,10 +56,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let userInfo = response.notification.request.content.userInfo
         if let choice = BuzzAnswer.choice(action: response.actionIdentifier),
            let answer = BuzzAnswer(userInfo: userInfo),
-           let host = BuzzPayload.event(userInfo)?.host {
+           let event = BuzzPayload.event(userInfo),
+           let machine = BuzzPayload.answerMachine(userInfo) {
             let name = BuzzAnswer.name(line: response.notification.request.content.body)
             Task { @MainActor in
-                await NotificationAnswer.send(choice, answer: answer, host: host, name: name)
+                await NotificationAnswer.send(choice, answer: answer, host: event.target, machine: machine, name: name)
                 completionHandler()
             }
             return
@@ -134,6 +135,13 @@ struct MatchbloxApp: App {
                             .toolbar(.hidden, for: .navigationBar)
                     }
             }
+            .accessibilityHidden(router.session != nil && router.layer != nil)
+            // BOX from a session: home over it, and `‹` back to it as it was.
+            .overlay {
+                if router.session != nil, let shown = router.layer {
+                    sessionLayer(shown)
+                }
+            }
             .foregroundStyle(Theme.fg)
             .fontDesign(.monospaced)
             .tint(Theme.accent)
@@ -156,6 +164,9 @@ struct MatchbloxApp: App {
             .onChange(of: router, initial: true) { followRouter() }
             .onChange(of: router.session.map { needsYou.sessions(of: $0.target.host) } ?? []) { _, sessions in
                 if let host = router.session?.target.host { router.named(sessions, on: host) }
+            }
+            .onChange(of: sessionMachineReach) { _, reachable in
+                if let reachable { session?.machine(reachable: reachable) }
             }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {
@@ -231,8 +242,7 @@ struct MatchbloxApp: App {
                     model: needsYou,
                     onConsole: RawConsole().on ? { go(.console($0)) } : nil,
                     onSession: openSession,
-                    onSettings: { go(.hosts) },
-                    onPair: { go(.scan) }
+                    onSettings: { go(.hosts) }
                 )
                 .onAppear { needsYou.connect(hosts: store.all()) }
             case .hosts:
@@ -294,6 +304,12 @@ struct MatchbloxApp: App {
         }
     }
 
+    /// Whether the desk reaches the open session's machine, from home's list.
+    private var sessionMachineReach: Bool? {
+        guard let session, let host = router.session?.target.host else { return nil }
+        return needsYou.reachable(session.computer, on: host)
+    }
+
     /// Where Pocket is, for the next launch: the open session, else the route under it.
     private var place: Route {
         guard let open = router.session else { return router.base }
@@ -314,7 +330,9 @@ struct MatchbloxApp: App {
         session?.close()
         needsYou.connect(hosts: store.all())
         let opens = router.opens
-        let stream = SessionStream(place: open, opens: opens, link: needsYou.link(for: open.target))
+        let stream = SessionStream(
+            place: open, opens: opens, link: needsYou.link(for: open.target), machine: needsYou.machine(of: open.target)
+        )
         stream.onEnded = { line in
             guard router.opens == opens, router.session != nil else { return }
             router.back()
@@ -337,11 +355,26 @@ struct MatchbloxApp: App {
         .contentShape(Rectangle())
     }
 
-    /// Home over the console `live`, or on its own when `live` is nil.
-    private func home(behind live: Host?) -> some View {
+    /// Home or Live Activity over the open session, which stays open under it.
+    @ViewBuilder
+    private func sessionLayer(_ shown: Router.Layer) -> some View {
+        Group {
+            switch shown {
+            case .home: home(behind: nil, session: router.session?.target.name)
+            case .island: IslandView(store: store, onBack: { router.back() })
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.bg.ignoresSafeArea())
+        .contentShape(Rectangle())
+    }
+
+    /// Home over the console `live` or over the open `session`, or on its own when both are nil.
+    private func home(behind live: Host?, session: String? = nil) -> some View {
         HostsView(
             store: store,
             backHost: live,
+            backSession: session,
             onOpen: { host in
                 if host.fingerprint == live?.fingerprint {
                     router.back()
@@ -363,12 +396,15 @@ struct MatchbloxApp: App {
                 if HomeRemove.clearsBack(removedFingerprint: host.fingerprint, backFingerprint: live?.fingerprint) {
                     go(.hosts)
                 }
-            }
+                needsYou.connect(hosts: store.all())
+            },
+            direct: needsYou.direct,
+            onRemoveDemo: { needsYou.removeDemo(link: $0) }
         )
     }
 
-    /// The `BOX` stamp: home, over the raw console, which stays connected; from a session, home
-    /// in its place. The keyboard goes down so it does not sit over home.
+    /// The `BOX` stamp: home, drawn over the raw console or the session, which stays connected.
+    /// The keyboard goes down so it does not sit over home.
     private func openHome() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         router.box()
@@ -381,8 +417,8 @@ struct MatchbloxApp: App {
         router.go(next)
     }
 
-    /// A card, a buzz, the island or a link opens its session over Needs you. A push under a
-    /// sheet still on screen leaves the session screen blank, so a card's sheet closes first and
+    /// A row, a buzz, the island or a link opens its session over home. A push under a sheet
+    /// still on screen leaves the session screen blank, so the answer sheet closes first and
     /// opens it from its `onDismiss`; the belt editor or a link's sheet closes first too.
     private func openSession(_ target: SessionTarget) {
         if needsYou.sheet != nil {
@@ -398,13 +434,30 @@ struct MatchbloxApp: App {
         root.dismiss(animated: true) { router.open(target, from: .needsYou, raw: RawConsole().on) }
     }
 
-    /// A tapped session (`matchblox://open`) opens through `openSession`, other links through the
+    /// An asking row the island or a link names opens its answer sheet over home, on its machine;
+    /// a sheet or another screen that covers home closes first.
+    private func answer(_ row: NeedsYouModel.Row) {
+        go(.needsYou)
+        let root = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow?.rootViewController }.first
+        guard needsYou.sheet == nil, let root, root.presentedViewController != nil else {
+            needsYou.sheet = row
+            return
+        }
+        root.dismiss(animated: true) { needsYou.sheet = row }
+    }
+
+    /// A tapped session (`matchblox://open`) opens through `openSession`, an asking one through
+    /// `answer`, other links through the
     /// router; an open console gives way to them and to a new pairing code only.
     private func open(_ url: URL) {
         if url.host == "open" {
             if let link = OpenLink(url: url) {
                 if !RawConsole().on, let target = Router.target(of: link, hosts: store.all()) {
-                    openSession(target)
+                    if link.ask, let row = needsYou.row(named: link, on: target.host) {
+                        answer(row)
+                    } else {
+                        openSession(target)
+                    }
                 } else {
                     router.open(link, hosts: store.all(), raw: RawConsole().on)
                 }

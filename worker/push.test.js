@@ -84,6 +84,23 @@ test("a send with a good grant reaches APNs with the right path and headers", as
   assert.equal(r2.headers["apns-priority"], "5");
 });
 
+test("a device alert's collapse id goes as apns-collapse-id", async () => {
+  const { env } = await fakeEnv();
+  const fetch = fakeFetch();
+  const res = await handlePush(post("/push/send", await event(env, "device", DEVICE, { collapse_id: "f10f7812%3" })), env, { fetch });
+  assert.equal(res.status, 200);
+  assert.equal(fetch.calls[0].headers["apns-collapse-id"], "f10f7812%3");
+  for (const bad of ["x".repeat(65), "", 7, "a b", "a\nb"]) {
+    const r = await handlePush(post("/push/send", await event(env, "device", DEVICE, { collapse_id: bad })), env, { fetch });
+    assert.equal(r.status, 400, `collapse id ${JSON.stringify(bad)}`);
+  }
+  const r = await handlePush(post("/push/send", await event(env, "channel", CHANNEL, { collapse_id: "f10f7812%3" })), env, { fetch });
+  assert.equal(r.status, 400, "a channel takes no collapse id");
+  assert.equal(fetch.calls.length, 1);
+  const none = await apnsRequest(env, await event(env, "device", DEVICE));
+  assert.equal(none.headers["apns-collapse-id"], undefined);
+});
+
 test("a broadcast send uses apns-channel-id", async () => {
   const { env } = await fakeEnv();
   const fetch = fakeFetch();

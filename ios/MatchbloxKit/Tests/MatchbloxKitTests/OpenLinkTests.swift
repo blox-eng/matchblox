@@ -70,4 +70,30 @@ final class OpenLinkTests: XCTestCase {
         XCTAssertNil(OpenLink(host: "f10f7812", session: 0))
         XCTAssertNil(OpenLink(host: "zz", session: 1))
     }
+
+    /// A link may name the machine a desk relays the session to, and that it asks; a machine
+    /// name ssh could read as an option, or one with no session, is refused.
+    func testALinkNamesItsMachine() throws {
+        let link = try XCTUnwrap(OpenLink(url: URL(string: "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&machine=build-box&ask=1")!))
+        XCTAssertEqual(link.machine, "build-box")
+        XCTAssertTrue(link.ask)
+        XCTAssertEqual(OpenLink(url: link.url), link)
+        let odd = try XCTUnwrap(OpenLink(host: "f10f7812", id: "a1b2c3d4e5f6", machine: "[fe80::1%eth0]"))
+        XCTAssertEqual(OpenLink(url: odd.url), odd)
+        for s in [
+            "matchblox://open?host=f10f7812&machine=build-box",
+            "matchblox://open?host=f10f7812&session=3&machine=build-box",
+            "matchblox://open?host=f10f7812&ask=1",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&ask=0",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&ask",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&machine=",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&machine=-oProxyCommand",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&machine=build%20box",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&machine=a&machine=b",
+        ] {
+            XCTAssertNil(OpenLink(url: try XCTUnwrap(URL(string: s), s)), s)
+        }
+        XCTAssertNil(OpenLink.pushed(host: "f10f7812", id: "a1b2c3d4e5f6", machine: "-x")?.machine)
+        XCTAssertEqual(OpenLink.pushed(host: "f10f7812", id: "a1b2c3d4e5f6", machine: "-x")?.id, "a1b2c3d4e5f6")
+    }
 }

@@ -12,7 +12,8 @@ import (
 
 // answerRequest is the one line a phone sends to `matchblox push answer`:
 // the sealed answer its notification carried, with the pick it took. N 0
-// is Esc, whose Text is empty.
+// is Esc, whose Text is empty. Host names the machine of a wait this
+// machine relays; "" for its own.
 type answerRequest struct {
 	Ticket string `json:"ticket"`
 	Pane   string `json:"pane"`
@@ -21,6 +22,7 @@ type answerRequest struct {
 	N      int    `json:"n"`
 	Text   string `json:"text"`
 	Sign   string `json:"sign"`
+	Host   string `json:"host,omitempty"`
 }
 
 // act is the choose act of r, or false when r does not read as a pick.
@@ -30,11 +32,11 @@ func (r answerRequest) act() (proto.Act, bool) {
 		key = "Escape"
 	}
 	if r.Ticket == "" || r.Sign == "" || !remote.PaneID(r.Pane) || r.N < 0 || r.N > 9 ||
-		strings.ContainsRune(r.Text, 0) || strings.ContainsRune(r.Sign, 0) {
+		strings.ContainsRune(r.Text, 0) || strings.ContainsRune(r.Sign, 0) || (r.Host != "" && !remote.ValidHost(r.Host)) {
 		return proto.Act{}, false
 	}
 	return proto.Act{RecID: proto.ChoosePrefix + r.Pane, Ticket: r.Ticket, PID: r.PID, Start: r.Start,
-		Text: key + "\x00" + r.Text + "\x00" + r.Sign}, true
+		Text: key + "\x00" + r.Text + "\x00" + r.Sign, Host: r.Host}, true
 }
 
 // answerMain reads one bounded request line from the phone whose device

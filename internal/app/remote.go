@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os/exec"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -170,6 +171,11 @@ func (m Model) jumpID() string {
 		return remote.NewJumpID()
 	}
 	return m.opt.JumpID()
+}
+
+// redialAfter is the wait before the next redial after one that waited b.
+func redialAfter(b time.Duration) time.Duration {
+	return min(max(b*2, 250*time.Millisecond), 10*time.Second)
 }
 
 // blocking: trying again cannot help, connecting the host can.

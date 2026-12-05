@@ -49,6 +49,9 @@ class AgentTerminalView: TerminalView {
         UIFont.monospacedSystemFont(ofSize: CGFloat(size.points), weight: .regular)
     }
 
+    /// True while the text document holds only the placeholder space of `keepDeleteRepeating`.
+    private var deletePlaceholder = false
+
     init(textSize: TextSize) {
         self.textSize = textSize
         super.init(frame: .zero, font: AgentTerminalView.font(textSize))
@@ -451,12 +454,57 @@ class AgentTerminalView: TerminalView {
 
     override func insertText(_ text: String) {
         onTyped()
+        dropDeletePlaceholder()
         super.insertText(text)
     }
 
+    /// The placeholder goes before SwiftTerm sees the delete: deleting a trailing space arms its
+    /// auto-period undo, and the next "." would reach the agent as a space.
     override func deleteBackward() {
         onTyped()
+        dropDeletePlaceholder()
         super.deleteBackward()
+        keepDeleteRepeating()
+    }
+
+    /// The keyboard repeats a held delete only while the text document has text before the
+    /// cursor. SwiftTerm 1.20's document holds only what this keyboard typed since the last
+    /// Return, so over the agent's own text a held delete sent one backspace. Once a delete
+    /// empties it, the document gets one space, never sent, and the keyboard goes on deleting.
+    /// SwiftTerm 1.99.5 does the same inside (#861); its 1.99 API is not the one this app uses.
+    private func keepDeleteRepeating() {
+        guard !hasText, markedTextRange == nil else { return }
+        quietly {
+            setMarkedText(" ", selectedRange: NSRange(location: 1, length: 0))
+            markedTextRange = nil
+        }
+        deletePlaceholder = true
+    }
+
+    /// Typed text starts a new document: kept, the placeholder would be part of what the keyboard
+    /// corrects, and a correction would send a backspace for it.
+    private func dropDeletePlaceholder() {
+        guard deletePlaceholder else { return }
+        deletePlaceholder = false
+        guard markedTextRange == nil, let all = textRange(from: beginningOfDocument, to: endOfDocument),
+              text(in: all) == " " else { return }
+        quietly {
+            selectedTextRange = all
+            setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0))
+        }
+    }
+
+    /// Changes the text document without sending a key, and tells the keyboard once around the
+    /// change: SwiftTerm's own notes would show it the placeholder as marked text for a moment.
+    private func quietly(_ change: () -> Void) {
+        let keyboard = inputDelegate
+        keyboard?.selectionWillChange(self)
+        keyboard?.textWillChange(self)
+        inputDelegate = nil
+        change()
+        inputDelegate = keyboard
+        keyboard?.textDidChange(self)
+        keyboard?.selectionDidChange(self)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

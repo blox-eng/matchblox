@@ -57,6 +57,9 @@ func rigShell(t *testing.T, added, hidden, ssh []string, start string, firstRun 
 			r.opened = append(r.opened, host)
 			f := newFake()
 			r.conns[host] = f
+			for _, h := range r.added { // what the service carries to each host
+				r.conns[h] = f.peerView(h)
+			}
 			redial := func() (transport.Conn, error) { r.redials[host]++; return newFake(), nil }
 			return Options{Conn: f, Host: host, Redial: redial}
 		},
@@ -72,18 +75,7 @@ func rigShell(t *testing.T, added, hidden, ssh []string, start string, firstRun 
 	})
 	next, _ := r.sh.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	r.sh = next.(Shell)
-	r.dialPeers()
 	return r
-}
-
-// dialPeers runs the first dial of each peer of the console, as its Init
-// would.
-func (r *shellRig) dialPeers() {
-	for i, l := range r.sh.cur.peers {
-		if l.conn == nil && l.redialing {
-			r.update(r.sh.cur.dialPeer(i)())
-		}
-	}
 }
 
 func (r *shellRig) key(t *testing.T, k string) {
@@ -143,10 +135,10 @@ func TestEnterOpensAHostAndEscStaysInTheConsole(t *testing.T) {
 	r := hidingShell(t, []string{"ws-1"}, []string{"this machine"}, "")
 	r.toHosts(t) // ws-1 selected
 	r.key(t, "enter")
-	if r.sh.layer != layerConsole || !slices.Equal(r.opened, []string{"ws-1"}) {
-		t.Fatalf("layer %v, opened %q", r.sh.layer, r.opened)
+	if r.sh.layer != layerConsole || !slices.Equal(r.opened, []string{""}) || r.sh.curHost != "ws-1" {
+		t.Fatalf("layer %v, opened %q, shown first %q", r.sh.layer, r.opened, r.sh.curHost)
 	}
-	next, _ := r.sh.Update(stateMsg(fixtureState()))
+	next, _ := r.sh.Update(linkState("ws-1", fixtureState()))
 	r.sh = next.(Shell)
 	if first := strings.Split(r.view(), "\n")[0]; !strings.Contains(first, "matchblox · ws-1 · 1 hidden") {
 		t.Fatalf("header %q", first)
@@ -166,8 +158,8 @@ func TestEnterOpensAHostAndEscStaysInTheConsole(t *testing.T) {
 
 func TestAHostArgumentOpensItDirectly(t *testing.T) {
 	r := newShell(t, nil, nil, "ws-9", false)
-	if r.sh.layer != layerConsole || !slices.Equal(r.opened, []string{"ws-9"}) {
-		t.Fatalf("layer %v, opened %q", r.sh.layer, r.opened)
+	if r.sh.layer != layerConsole || !slices.Equal(r.opened, []string{""}) || r.sh.curHost != "ws-9" || r.sh.cur.peerAt("ws-9") != 0 {
+		t.Fatalf("layer %v, opened %q, shown first %q", r.sh.layer, r.opened, r.sh.curHost)
 	}
 }
 
@@ -189,8 +181,8 @@ func TestAddAHostConnectsThenOpensIt(t *testing.T) {
 	if len(r.ran) != 1 || strings.Join(r.ran[0], " ") != "/bin/matchblox connect ws-2" {
 		t.Fatalf("ran %q", r.ran)
 	}
-	if r.sh.layer != layerConsole || r.opened[len(r.opened)-1] != "ws-2" {
-		t.Fatalf("after the connect: layer %v, opened %q", r.sh.layer, r.opened)
+	if r.sh.layer != layerConsole || !r.openedThrough("ws-2") {
+		t.Fatalf("after the connect: layer %v, opened %q, shown first %q", r.sh.layer, r.opened, r.sh.curHost)
 	}
 }
 
@@ -343,6 +335,7 @@ func TestALateLoginCheckOfAClosedConsoleIsDropped(t *testing.T) {
 	stopped := false
 	r.sh.cur.setLogin("ws-1", hostLogin{checking: true, checkStop: func() { stopped = true }, jumpLater: &action{}, login: remote.LoginPassword})
 	r.sh.cur.flash = "checking"
+	r.sh.cur, _ = r.sh.cur.tellBelt(false) // the board's keys are told: a cmd now would be the check's
 	next, cmd := r.sh.Update(loginMsg{host: "ws-1", gen: gen, login: remote.LoginUnreachable, detail: "timed out"})
 	r.sh = next.(Shell)
 	c := r.sh.cur.loginOf("ws-1")
@@ -377,6 +370,18 @@ func TestALongHostListScrolls(t *testing.T) {
 	r.key(t, "enter")
 	if r.sh.input == nil {
 		t.Fatal("enter on the last row did not start typing")
+	}
+}
+
+// A console opened alone on ws-1 (matchblox ws-1) hides this machine, but
+// the person hid nothing: the header counts no hidden host.
+func TestAConsoleOpenedAloneOnAHostCountsNothingHidden(t *testing.T) {
+	r := newShell(t, []string{"ws-1"}, nil, "", false)
+	r.sh, _ = r.sh.open("ws-1", false)
+	r.update(linkState("ws-1", fixtureState()))
+	r.sh.cur.splashDone = true
+	if head := strings.Split(r.view(), "\n")[0]; !strings.Contains(head, "matchblox · ws-1") || strings.Contains(head, "hidden") {
+		t.Fatalf("header %q", head)
 	}
 }
 
@@ -418,7 +423,7 @@ func TestTailscaleHostRowWarns(t *testing.T) {
 	}
 	// The console of ws-1 opens knowing its kind.
 	r.sh, _ = r.sh.open("ws-1", false)
-	if !homeLogin(r.sh.cur).tailscale {
+	if !r.sh.cur.loginOf("ws-1").tailscale {
 		t.Fatal("the console of ws-1 forgot its kind")
 	}
 }
@@ -493,7 +498,7 @@ func TestHostsNotesAreLive(t *testing.T) {
 	r.toHosts(t)
 	ws := hostState(sess(2, "api-auth", "%1", nil), sess(3, "docs", "%2", nil))
 	ws.Queue = []queue.Item{{Pane: "%1", Name: "api-auth", State: queue.StateQuestion, Since: time.Now().Add(-time.Minute)}}
-	r.update(peerMsg{host: "ws-1", conn: r.conns["ws-1"], msg: stateMsg(ws)})
+	r.update(linkState("ws-1", ws))
 	if row := r.rowOf("ws-1"); !strings.HasSuffix(strings.TrimSpace(row), "2 sessions · 1 waits") {
 		t.Fatalf("the ws-1 note: %q", row)
 	}
@@ -501,13 +506,13 @@ func TestHostsNotesAreLive(t *testing.T) {
 
 func TestEnterOpensTheTickedHosts(t *testing.T) {
 	r := hidingShell(t, []string{"ws-1", "gpu-1"}, []string{"gpu-1"}, "gpu-1")
-	alone := r.conns["gpu-1"]
+	alone := r.conns[""] // gpu-1 alone, through this machine's service
 	r.toHosts(t)
 	r.key(t, "enter")
 	if r.sh.layer != layerConsole || r.sh.cur.opt.Host != "" || !slices.Equal(peerHosts(r.sh.cur), []string{"ws-1", "gpu-1"}) {
 		t.Fatalf("layer %v, home %q, peers %q", r.sh.layer, r.sh.cur.opt.Host, peerHosts(r.sh.cur))
 	}
-	if !slices.Equal(r.opened[:3], []string{"gpu-1", "", "ws-1"}) || !alone.closed {
+	if !slices.Equal(r.opened, []string{"", ""}) || !alone.closed {
 		t.Fatalf("opened %q, gpu-1 alone closed %v", r.opened, alone.closed)
 	}
 }
@@ -522,7 +527,7 @@ func TestEscKeepsTheStreams(t *testing.T) {
 	if r.sh.layer != layerConsole || r.sh.cur.opt.Gen != gen {
 		t.Fatalf("layer %v, gen %d, was %d", r.sh.layer, r.sh.cur.opt.Gen, gen)
 	}
-	if !slices.Equal(r.opened, []string{"", "ws-1"}) || r.conns[""].closed || r.conns["ws-1"].closed {
+	if !slices.Equal(r.opened, []string{""}) || r.conns[""].closed {
 		t.Fatalf("opened %q, closed home %v ws-1 %v", r.opened, r.conns[""].closed, r.conns["ws-1"].closed)
 	}
 	if r.sh.cur.selPID != sel || sel == 0 {
@@ -536,7 +541,7 @@ func TestHidingAPeerKeepsItsStream(t *testing.T) {
 	r := newShell(t, []string{"ws-1"}, nil, "", false)
 	r.update(stateMsg(fixtureState()))
 	ws := r.conns["ws-1"]
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(hostState(sess(2, "api-auth", "%1", nil)))})
+	r.update(linkState("ws-1", hostState(sess(2, "api-auth", "%1", nil))))
 	r.toHosts(t)
 	r.key(t, "down")
 	r.key(t, "space")
@@ -555,44 +560,32 @@ func TestHidingAPeerKeepsItsStream(t *testing.T) {
 	}
 }
 
-// Review Focus 3: a removed peer's late redial tick reopens nothing. A
-// host added again is a new link: the old tick is not its own.
+// Review Focus 3: a removed peer's late link reopens nothing. A host added
+// again starts from what the service says of it now.
 func TestRemovedHostsStaleRedialDialsNothing(t *testing.T) {
 	r := newShell(t, []string{"ws-1"}, nil, "", false)
 	r.update(stateMsg(fixtureState()))
-	ws := r.conns["ws-1"]
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: lostMsg{err: io.EOF, conn: ws}})
-	late := peerRedialMsg{host: "ws-1", gen: r.sh.cur.opt.Gen, id: r.sh.cur.peers[0].id}
+	r.update(linkLost("ws-1", io.EOF))
 	r.added = nil // what x and y on ws-1 write
 	r.toHosts(t)
 	r.key(t, "enter")
-	if len(r.sh.cur.peers) != 0 || !ws.closed {
-		t.Fatalf("ws-1 removed: peers %q, closed %v", peerHosts(r.sh.cur), ws.closed)
+	if len(r.sh.cur.peers) != 0 {
+		t.Fatalf("ws-1 removed: peers %q", peerHosts(r.sh.cur))
 	}
-	if cmd := r.update(late); cmd != nil {
-		drain(cmd)
+	r.update(linkState("ws-1", hostState(sess(3, "ws-run", "%3", nil)))) // the service's last word of it
+	if len(r.sh.cur.peers) != 0 || strings.Contains(r.view(), "ws-run") {
+		t.Fatalf("a late link of a removed host: peers %q", peerHosts(r.sh.cur))
 	}
-	if r.redials["ws-1"] != 0 {
-		t.Fatalf("the late tick of a removed host: %d redials", r.redials["ws-1"])
-	}
-	// Added again: a new stream, lost too; only its own tick dials.
+	// Added again: it starts from the service's newest link, lost now.
+	r.update(linkLost("ws-1", io.EOF))
 	r.added = []string{"ws-1"}
 	r.toHosts(t)
 	r.key(t, "enter")
-	again := r.conns["ws-1"]
-	if again == ws || len(r.sh.cur.peers) != 1 {
-		t.Fatalf("ws-1 added again: peers %q", peerHosts(r.sh.cur))
+	if len(r.sh.cur.peers) != 1 || !r.sh.cur.peers[0].lost || r.sh.cur.peers[0].up {
+		t.Fatalf("ws-1 added again: peers %+v", r.sh.cur.peers)
 	}
-	r.update(peerMsg{host: "ws-1", conn: again, msg: lostMsg{err: io.EOF, conn: again}})
-	if cmd := r.update(late); cmd != nil {
-		drain(cmd)
-	}
-	if r.redials["ws-1"] != 0 {
-		t.Fatal("the old link's tick dialed the new one")
-	}
-	own := peerRedialMsg{host: "ws-1", gen: r.sh.cur.opt.Gen, id: r.sh.cur.peers[0].id}
-	if cmd := r.update(own); cmd == nil || cmd() == nil || r.redials["ws-1"] != 1 {
-		t.Fatalf("its own tick: %d redials", r.redials["ws-1"])
+	if got := r.opened; slices.ContainsFunc(got, func(h string) bool { return h != "" }) {
+		t.Fatalf("opened %q: the console dials no host", got)
 	}
 }
 
@@ -625,15 +618,15 @@ func TestHeaderCountsHidden(t *testing.T) {
 // opens ws-1 alone.
 func TestStartOpensTheTickedHosts(t *testing.T) {
 	r := hidingShell(t, []string{"ws-1", "gpu-1"}, []string{"gpu-1"}, "")
-	if r.sh.layer != layerConsole || r.sh.cur.opt.Host != "" || !slices.Equal(r.opened, []string{"", "ws-1", "gpu-1"}) || !slices.Equal(peerHosts(r.sh.cur), []string{"ws-1", "gpu-1"}) {
+	if r.sh.layer != layerConsole || r.sh.cur.opt.Host != "" || !slices.Equal(r.opened, []string{""}) || !slices.Equal(peerHosts(r.sh.cur), []string{"ws-1", "gpu-1"}) {
 		t.Fatalf("layer %v, opened %q, peers %q", r.sh.layer, r.opened, peerHosts(r.sh.cur))
 	}
 	if r.sh.cur.splashDone {
 		t.Fatal("the first console of a run plays its start")
 	}
 	one := hidingShell(t, []string{"ws-1", "gpu-1"}, nil, "ws-1")
-	if !slices.Equal(one.opened, []string{"ws-1"}) || len(one.sh.cur.peers) != 0 {
-		t.Fatalf("matchblox ws-1: opened %q, peers %q", one.opened, peerHosts(one.sh.cur))
+	if !slices.Equal(one.opened, []string{""}) || !slices.Equal(peerHosts(one.sh.cur), []string{"ws-1"}) || !slices.Equal(one.sh.cur.shownHosts(), []string{"ws-1"}) {
+		t.Fatalf("matchblox ws-1: opened %q, peers %q, shown %q", one.opened, peerHosts(one.sh.cur), one.sh.cur.shownHosts())
 	}
 	none := hidingShell(t, []string{"ws-1"}, []string{"this machine", "ws-1"}, "")
 	if none.sh.layer != layerHosts || len(none.opened) != 0 {
@@ -685,7 +678,6 @@ func TestASlowHostNeverStallsTheConsole(t *testing.T) {
 	if sh.layer != layerConsole || len(sh.cur.peers) != 1 || !sh.cur.peers[0].redialing {
 		t.Fatalf("layer %v, peers %+v", sh.layer, sh.cur.peers)
 	}
-	dial := sh.cur.dialPeer(0)
 	var next tea.Model = sh
 	within(t, "the first frame", func() {
 		next, _ = next.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
@@ -712,12 +704,8 @@ func TestASlowHostNeverStallsTheConsole(t *testing.T) {
 	if s.layer != layerConsole || len(s.cur.peers) != 2 || !s.cur.peers[1].redialing {
 		t.Fatalf("after Enter: layer %v, peers %+v", s.layer, s.cur.peers)
 	}
-	// The dial ends: ws-1's rows join.
-	got := make(chan tea.Msg, 1)
-	go func() { got <- dial() }()
-	release <- struct{}{}
-	next, _ = s.Update(<-got)
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(hostState(sess(3, "ws-run", "%3", nil)))})
+	// The service reaches ws-1: its rows join.
+	next, _ = s.Update(linkState("ws-1", hostState(sess(3, "ws-run", "%3", nil))))
 	if out := ansi.Strip(next.(Shell).render()); !strings.Contains(out, "ws-run") || !strings.Contains(out, "home-run") {
 		t.Fatalf("ws-1's rows did not join:\n%s", out)
 	}
@@ -752,10 +740,10 @@ func TestEnterWithNoneTickedSaysSo(t *testing.T) {
 	r := hidingShell(t, []string{"ws-1"}, []string{"this machine", "ws-1"}, "")
 	r.key(t, "down") // ws-1
 	r.key(t, "enter")
-	if r.sh.layer != layerConsole || r.sh.curHost != "ws-1" || len(r.sh.cur.peers) != 0 {
-		t.Fatalf("layer %v, host %q", r.sh.layer, r.sh.curHost)
+	if r.sh.layer != layerConsole || r.sh.curHost != "ws-1" || !slices.Equal(r.sh.cur.shownHosts(), []string{"ws-1"}) {
+		t.Fatalf("layer %v, host %q, shown %q", r.sh.layer, r.sh.curHost, r.sh.cur.shownHosts())
 	}
-	r.update(stateMsg(fixtureState()))
+	r.update(linkState("ws-1", fixtureState()))
 	r.sh.cur.splashDone = true
 	lines := strings.Split(r.view(), "\n")
 	if !strings.Contains(lines[0], "ws-1 · 1 hidden") {

@@ -2,23 +2,32 @@ import Foundation
 
 /// What a host sends a phone (`proto.PhoneState`): its sessions, chains and meters, with no
 /// folder path, process, container or git report. Fields the host leaves out read as empty.
+/// A desk that sends its list (`list` in its hello) sends every machine's rows in its own
+/// order, and `hosts` names each machine.
 public struct PhoneState: Codable, Equatable, Sendable {
     public var host: String
     public var at: Date?
     public var sessions: [PhoneSession]
     public var chains: [PhoneChain]
+    /// The paired machine's limits.
     public var meters: [PhoneMeter]
+    /// The paired machine first, then each machine of its hosts file.
+    public var hosts: [PhoneHost]
 
-    public init(host: String, at: Date? = nil, sessions: [PhoneSession] = [], chains: [PhoneChain] = [], meters: [PhoneMeter] = []) {
+    public init(
+        host: String, at: Date? = nil, sessions: [PhoneSession] = [], chains: [PhoneChain] = [], meters: [PhoneMeter] = [],
+        hosts: [PhoneHost] = []
+    ) {
         self.host = host
         self.at = at
         self.sessions = sessions
         self.chains = chains
         self.meters = meters
+        self.hosts = hosts
     }
 
     enum CodingKeys: String, CodingKey {
-        case host, at, sessions, chains, meters
+        case host, at, sessions, chains, meters, hosts
     }
 
     public init(from decoder: Decoder) throws {
@@ -28,6 +37,7 @@ public struct PhoneState: Codable, Equatable, Sendable {
         sessions = try c.decodeIfPresent([PhoneSession].self, forKey: .sessions) ?? []
         chains = try c.decodeIfPresent([PhoneChain].self, forKey: .chains) ?? []
         meters = try c.decodeIfPresent([PhoneMeter].self, forKey: .meters) ?? []
+        hosts = try c.decodeIfPresent([PhoneHost].self, forKey: .hosts) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -37,13 +47,14 @@ public struct PhoneState: Codable, Equatable, Sendable {
         try c.encode(sessions, forKey: .sessions)
         try c.encode(chains, forKey: .chains)
         try c.encode(meters, forKey: .meters)
+        if !hosts.isEmpty { try c.encode(hosts, forKey: .hosts) }
     }
 
     public static func decode(_ data: Data) throws -> PhoneState {
         try JSONDecoder().decode(PhoneState.self, from: data)
     }
 
-    /// Several hosts' states, as `testdata/phone/demo.json` holds them.
+    /// A list of states, as `testdata/phone/demo.json` holds them: one, the desk's.
     public static func decodeList(_ data: Data) throws -> [PhoneState] {
         try JSONDecoder().decode([PhoneState].self, from: data)
     }
@@ -68,11 +79,23 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var said: [String]
     public var statusAt: Date?
     public var turnEnd: Date?
+    /// The desk's group of the row (`NEEDS YOU`, `WORKING`, `QUIET`, `HELD`); empty from an
+    /// older desk.
+    public var group: String
+    /// The agent shows a menu, asks a permission or asks a question: a tap answers it.
+    public var asks: Bool
+    /// A chain head with no pane: nothing opens.
+    public var headless: Bool
+    /// When a snooze lifts by itself.
+    public var heldUntil: Date?
+    /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
+    public var own = false
 
     public init(
         id: String = "", number: Int? = nil, pane: String, name: String, agent: String = "", host: String, repo: String = "",
         chain: String? = nil, word: String, busy: Bool = false, permits: Bool = false, ask: PhoneAsk? = nil,
-        said: [String] = [], statusAt: Date? = nil, turnEnd: Date? = nil
+        said: [String] = [], statusAt: Date? = nil, turnEnd: Date? = nil,
+        group: String = "", asks: Bool = false, headless: Bool = false, heldUntil: Date? = nil
     ) {
         self.id = id
         self.number = number
@@ -89,6 +112,10 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         self.said = said
         self.statusAt = statusAt
         self.turnEnd = turnEnd
+        self.group = group
+        self.asks = asks
+        self.headless = headless
+        self.heldUntil = heldUntil
     }
 
     /// The session among its host's: its pane, or its id for an agent outside tmux, which has no
@@ -97,10 +124,23 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         pane.isEmpty ? "#" + id : pane
     }
 
+    /// The machine an answer names: none for the linked computer's own session, which it types
+    /// itself; else the machine the desk relays it to.
+    public var answerHost: String {
+        own ? "" : host
+    }
+
+    /// The session among every session one link brings: a machine the desk lists may share the
+    /// link's name.
+    public var linkKey: String {
+        (own ? "own " : "via ") + host + " " + key
+    }
+
     enum CodingKeys: String, CodingKey {
-        case id, number, pane, name, agent, host, repo, chain, word, busy, permits, ask, said
+        case id, number, pane, name, agent, host, repo, chain, word, busy, permits, ask, said, group, asks, headless
         case statusAt = "status_at"
         case turnEnd = "turn_end"
+        case heldUntil = "held_until"
     }
 
     public init(from decoder: Decoder) throws {
@@ -121,6 +161,10 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         said = try c.decodeIfPresent([String].self, forKey: .said) ?? []
         statusAt = try RFC3339.decode(c, .statusAt)
         turnEnd = try RFC3339.decode(c, .turnEnd)
+        group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
+        asks = try c.decodeIfPresent(Bool.self, forKey: .asks) ?? false
+        headless = try c.decodeIfPresent(Bool.self, forKey: .headless) ?? false
+        heldUntil = try RFC3339.decode(c, .heldUntil)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -140,6 +184,10 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if !said.isEmpty { try c.encode(said, forKey: .said) }
         try RFC3339.encode(statusAt, &c, .statusAt)
         try RFC3339.encode(turnEnd, &c, .turnEnd)
+        if !group.isEmpty { try c.encode(group, forKey: .group) }
+        if asks { try c.encode(asks, forKey: .asks) }
+        if headless { try c.encode(headless, forKey: .headless) }
+        try RFC3339.encode(heldUntil, &c, .heldUntil)
     }
 }
 
@@ -205,6 +253,54 @@ public struct PhoneOption: Codable, Equatable, Sendable {
     public init(label: String, description: String? = nil) {
         self.label = label
         self.description = description
+    }
+}
+
+/// One machine of the desk's list (`proto.PhoneHost`): its host keys and push id, so a machine
+/// also paired directly shows once, whether the desk reaches it now, and its limits.
+public struct PhoneHost: Codable, Equatable, Sendable {
+    public var name: String
+    public var hostKeys: [String]
+    public var host8: String
+    public var reachable: Bool
+    /// Why the desk does not reach it now.
+    public var why: String
+    public var meters: [PhoneMeter]
+    /// The linked computer's own entry, as `PhoneLinks.claim` found it: not on the wire.
+    public var own = false
+
+    public init(name: String, hostKeys: [String] = [], host8: String = "", reachable: Bool, why: String = "", meters: [PhoneMeter] = []) {
+        self.name = name
+        self.hostKeys = hostKeys
+        self.host8 = host8
+        self.reachable = reachable
+        self.why = why
+        self.meters = meters
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, host8, reachable, why, meters
+        case hostKeys = "host_keys"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        hostKeys = try c.decodeIfPresent([String].self, forKey: .hostKeys) ?? []
+        host8 = try c.decodeIfPresent(String.self, forKey: .host8) ?? ""
+        reachable = try c.decodeIfPresent(Bool.self, forKey: .reachable) ?? false
+        why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
+        meters = try c.decodeIfPresent([PhoneMeter].self, forKey: .meters) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        if !hostKeys.isEmpty { try c.encode(hostKeys, forKey: .hostKeys) }
+        if !host8.isEmpty { try c.encode(host8, forKey: .host8) }
+        try c.encode(reachable, forKey: .reachable)
+        if !why.isEmpty { try c.encode(why, forKey: .why) }
+        if !meters.isEmpty { try c.encode(meters, forKey: .meters) }
     }
 }
 

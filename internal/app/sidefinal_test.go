@@ -115,10 +115,10 @@ func TestLostMessagesComeBackInSendOrder(t *testing.T) {
 // TestASkippedAnswerIsNotSent: a guard that skips the answer's act is a
 // refusal. The digits come back, and the notice says why.
 func TestASkippedAnswerIsNotSent(t *testing.T) {
-	m, _, ws := peerSide(t, hostState(), askingPeer())
+	m, _, _ := peerSide(t, hostState(), askingPeer())
 	m = pressOn(m, "1", "1")
 	s := m.all.sessions[slices.IndexFunc(m.all.sessions, func(s sample.Session) bool { return s.Host == "ws-2" })]
-	next, cmd := m.Update(peerMsg{host: "ws-2", conn: ws, msg: resultMsg{ActID: "a" + strconv.Itoa(m.acts), Skipped: []string{"the pane shows another question"}}})
+	next, cmd := m.Update(resultMsg{ActID: "a" + strconv.Itoa(m.acts), Skipped: []string{"the pane shows another question"}})
 	drain(cmd)
 	m = next.(Model)
 	if _, sent := m.chatMarks(s); sent != 0 || !strings.Contains(m.noticeText, "the pane shows another question") {
@@ -144,10 +144,10 @@ func TestASkippedAnswerIsNotSent(t *testing.T) {
 // TestALostPeerForgetsTheAnswerInFlight: the answer's act has no answer
 // when the peer's conn goes. The digits come back, and the notice says so.
 func TestALostPeerForgetsTheAnswerInFlight(t *testing.T) {
-	m, _, ws := peerSide(t, hostState(), askingPeer())
+	m, _, _ := peerSide(t, hostState(), askingPeer())
 	m = pressOn(m, "1", "1")
 	s := m.all.sessions[slices.IndexFunc(m.all.sessions, func(s sample.Session) bool { return s.Host == "ws-2" })]
-	next, cmd := m.Update(peerMsg{host: "ws-2", conn: ws, msg: lostMsg{err: io.EOF, conn: ws}})
+	next, cmd := m.Update(linkLost("ws-2", io.EOF))
 	drain(cmd)
 	m = next.(Model)
 	if _, sent := m.chatMarks(s); sent != 0 || m.peekSentAct != "" || !strings.Contains(m.noticeText, "ws-2") {

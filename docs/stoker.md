@@ -317,7 +317,7 @@ The guard has limits:
   card. A pane you reach without the console (your own tmux keys) stays
   the stoker's until you go into it from the console while the stoker
   rests.
-- Codex, OpenCode and Cursor have no such hook. A session of those agents is
+- Codex, OpenCode and Grok Build (formerly Cursor) have no such hook. A session of those agents is
   unguarded. When the plan names one, the stoker's view says so, with each
   go the run does not give (`! no merge guard watches api-gw: its merges,
   releases and deploys go unchecked`), and the brief tells the stoker
@@ -408,7 +408,7 @@ The guard has limits:
   that works or needs you is refused (`api-gw works: the stoker kills
   only a session at rest`).
 - It starts sessions only in a run, only on your tmux server, and only
-  Claude Code, Codex, OpenCode or Cursor.
+  Claude Code, Codex, OpenCode or Grok Build.
 - It never answers a permission prompt: matchblox refuses a `send` to a
   session that waits at one, by its hooks or by the last sample of its
   pane (`a permission prompt is answered in its pane`).

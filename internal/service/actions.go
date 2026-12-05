@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -253,14 +254,14 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 }
 
 // yours are the acts only the person at a console sends: the launch
-// sheet's and the stoker tab's verbs, z, the doors and the update of a
-// host. The stoker's own plan and steps come from its CLI.
+// sheet's and the stoker tab's verbs, z, the doors, the update of a host
+// and a redial of one. The stoker's own plan and steps come from its CLI.
 func yours(recID string) bool {
 	if verb, ok := strings.CutPrefix(recID, "stoker:"); ok {
 		// matchblox stoker quit, new and order are the builder's in a shell too.
 		return verb != "plan" && verb != "step" && verb != "when" && verb != "quit" && verb != "new" && verb != "order-chain"
 	}
-	return strings.HasPrefix(recID, "park:") || personsOwn(recID)
+	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
 }
 
 // personsOwn are the acts that change the person's own files or binary: a
@@ -295,6 +296,9 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 	case "clone:stop":
 		return s.cloneStop(a.Text)
 	}
+	if host, ok := strings.CutPrefix(a.RecID, redialPrefix); ok {
+		return s.redial(host)
+	}
 	if verb, ok := strings.CutPrefix(a.RecID, "stoker:"); ok {
 		switch verb {
 		case "order":
@@ -318,9 +322,21 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 		return s.stokerAct(s.hostUnit(), verb, s.now())
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "park:"); ok {
-		return s.park(pane)
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
+		return s.park(pane, a.Text)
+	}
+	if pane, ok := strings.CutPrefix(a.RecID, "snooze:"); ok {
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
+		return s.snooze(pane, a.Text)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "kill:"); ok {
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
 		return s.kill(ctx, pane, a)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, proto.ChoosePrefix); ok {
@@ -546,6 +562,16 @@ func (s *Service) sessionAtLocked(pane string) (sample.Session, bool) {
 		}
 	}
 	return sample.Session{}, false
+}
+
+// agentEnded: a names its agent (a phone's act, checked by the desk), and
+// that agent is no longer the one in pane.
+func (s *Service) agentEnded(pane string, a proto.Act) bool {
+	if a.PID <= 0 {
+		return false
+	}
+	x, ok := s.sessionAt(pane)
+	return !ok || !sameAgent(x, a)
 }
 
 // sessionAt is the agent session in a pane, as last sampled.
@@ -810,7 +836,18 @@ func (s *Service) names() proto.Result {
 		chs = s.cur.Chains.Chains
 	}
 	s.mu.Unlock()
+	// The island may lead with a session of another machine, which it
+	// names by the machine's tag.
 	n := &proto.Names{Sessions: map[int]string{}, Accounts: map[int]string{}, Chains: map[int]string{}}
+	for _, m := range s.IslandMachines() {
+		sessions = append(slices.Clip(sessions), m.State.Sessions...)
+		if s.Push != nil {
+			if n.Machines == nil {
+				n.Machines = map[string]string{}
+			}
+			n.Machines[s.Push.Tag(m.Name)] = m.Name
+		}
+	}
 	if s.PushNumbers != nil {
 		n.Sessions, n.Accounts, n.Chains = s.PushNumbers.Names(sessions, accounts, chs)
 	}

@@ -29,7 +29,7 @@ func hostsConsole(t *testing.T, hidden ...string) (Model, *time.Time, map[string
 	m, _, conns := hostsAt(t, &now, "", 160, 40, "ws-2")
 	m = upd(t, m, helloMsg(proto.Hello{Version: proto.Version, Host: "ws-1"}))
 	m = upd(t, m, stateMsg(waiting(1, "hearth-api", "%1", now)))
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: stateMsg(waiting(2, "flint-auth", "%2", now))})
+	m = upd(t, m, linkState("ws-2", waiting(2, "flint-auth", "%2", now)))
 	m = consoleOn(m)
 	m.tab, m.keysIn, m.hiddenHosts = tabSessions, focusList, hidden
 	return m, &now, conns
@@ -79,7 +79,7 @@ func TestHUnhidesAndAllHostsShowsIt(t *testing.T) {
 		t.Fatalf("peers %q: a hidden host has a link too", peerHosts(r.sh.cur))
 	}
 	r.update(stateMsg(waiting(1, "hearth-api", "%1", time.Now())))
-	r.update(peerMsg{host: "ws-2", conn: r.conns["ws-2"], msg: stateMsg(waiting(2, "flint-auth", "%2", time.Now()))})
+	r.update(linkState("ws-2", waiting(2, "flint-auth", "%2", time.Now())))
 	r.sh.cur = consoleOn(r.sh.cur)
 	r.sh.cur.tab, r.sh.cur.keysIn = tabSessions, focusList
 	if strings.Contains(panelText(r.sh.cur, 60, 20), "flint-auth") {
@@ -141,8 +141,8 @@ func TestSIsNeverSilent(t *testing.T) {
 }
 
 func TestUnreachedHostDimsItsRows(t *testing.T) {
-	m, now, conns := hostsConsole(t)
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: lostMsg{err: io.EOF, conn: conns["ws-2"]}})
+	m, now, _ := hostsConsole(t)
+	m = upd(t, m, linkLost("ws-2", io.EOF))
 	*now = now.Add(2 * time.Minute)
 	m = pressOn(m, "s", "s") // ws-2
 	if got := headerOf(m); !strings.Contains(got, "ws-2 not reached · since 2m") {
@@ -161,11 +161,11 @@ func TestUnreachedHostDimsItsRows(t *testing.T) {
 // lostHidden is hostsConsole with ws-2 hidden, its stoker on, lost 2m ago.
 func lostHidden(t *testing.T) Model {
 	t.Helper()
-	m, now, conns := hostsConsole(t, "ws-2")
+	m, now, _ := hostsConsole(t, "ws-2")
 	st := waiting(2, "flint-auth", "%2", *now)
 	st.Stoker = &proto.StokerView{On: true}
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: stateMsg(st)})
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: lostMsg{err: io.EOF, conn: conns["ws-2"]}})
+	m = upd(t, m, linkState("ws-2", st))
+	m = upd(t, m, linkLost("ws-2", io.EOF))
 	*now = now.Add(2 * time.Minute)
 	return m
 }
@@ -218,11 +218,11 @@ func TestAnUnlinkedHiddenHostSaysWhereToShowIt(t *testing.T) {
 // TestOneHostShownStillNamesAnotherLostHost: s on ws-1 leaves out no
 // host's trouble: only all hosts leaves a hidden host out.
 func TestOneHostShownStillNamesAnotherLostHost(t *testing.T) {
-	m, now, conns := hostsConsole(t)
+	m, now, _ := hostsConsole(t)
 	st := waiting(2, "flint-auth", "%2", *now)
 	st.Stoker = &proto.StokerView{On: true}
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: stateMsg(st)})
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: lostMsg{err: io.EOF, conn: conns["ws-2"]}})
+	m = upd(t, m, linkState("ws-2", st))
+	m = upd(t, m, linkLost("ws-2", io.EOF))
 	*now = now.Add(2 * time.Minute)
 	m = pressOn(m, "s") // ws-1
 	if m.boardHost != "ws-1" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -38,6 +39,8 @@ type reader struct {
 	mu      sync.Mutex
 	screens []proto.Screen
 	results map[string]proto.Result
+	copies  []proto.Copy
+	hosts   []proto.HostsState
 }
 
 func read(c transport.Conn) *reader {
@@ -59,6 +62,16 @@ func read(c transport.Conn) *reader {
 				var res proto.Result
 				if json.Unmarshal(env.Body, &res) == nil {
 					r.results[env.ID] = res
+				}
+			case proto.KindCopy:
+				var cp proto.Copy
+				if json.Unmarshal(env.Body, &cp) == nil {
+					r.copies = append(r.copies, cp)
+				}
+			case proto.KindHosts:
+				var hs proto.HostsState
+				if json.Unmarshal(env.Body, &hs) == nil {
+					r.hosts = append(r.hosts, hs)
 				}
 			}
 			r.mu.Unlock()
@@ -461,5 +474,28 @@ func TestACaptureErrorIsNotGone(t *testing.T) {
 	back := r.screenThat(t, func(sc proto.Screen) bool { return sc.At.After(failed.At) && sc.Err == "" })
 	if back.Text != idleScreen || back.Gone {
 		t.Fatalf("the read after it: %+v", back)
+	}
+}
+
+func TestRefusedWatchesKeepNoViewer(t *testing.T) {
+	s, _ := lifeTest(t)
+	desk, far := net.Pipe()
+	t.Cleanup(func() { desk.Close(); far.Close() })
+	go io.Copy(io.Discard, far)
+	link := &client{c: transport.NewConn(desk), console: true, relay: true}
+	for i := 0; i <= maxViews; i++ {
+		v := fmt.Sprintf("v%d", i)
+		if res := s.watchFrom(t.Context(), link, proto.ClientConsole, proto.Act{Viewer: v}, "%999"); res.Err == "" {
+			t.Fatalf("watch of a gone pane was taken")
+		}
+	}
+	if n := len(link.viewers); n != 0 {
+		t.Fatalf("viewers kept after %d refused watches: %d", maxViews+1, n)
+	}
+	if res := s.watchFrom(t.Context(), link, proto.ClientConsole, proto.Act{Viewer: "desk-console"}, "%1"); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if v := link.viewers["desk-console"]; v.cl == nil || v.cl.c == nil {
+		t.Fatalf("a good watch after the refusals got the viewer that streams nowhere")
 	}
 }

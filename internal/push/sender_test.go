@@ -94,7 +94,7 @@ func waiting(ids ...string) state.Doc {
 	var q []queue.Item
 	for i, id := range ids {
 		ss = append(ss, sess(id, false, t0))
-		q = append(q, queue.Item{SessionID: id, Name: "api-" + id, State: queue.StateQuestion,
+		q = append(q, queue.Item{SessionID: id, Pane: "%" + id, Name: "api-" + id, State: queue.StateQuestion,
 			Since: t0.Add(time.Duration(i) * time.Second), LastLine: "Run the migration?"})
 	}
 	return doc(ss, q)
@@ -150,7 +150,7 @@ func TestANeedThatEndsGoesAtOnce(t *testing.T) {
 		var q []queue.Item
 		for i, id := range ids {
 			ss = append(ss, sess(id, false, t0))
-			q = append(q, queue.Item{SessionID: id, State: queue.StateFinished, Since: t0.Add(time.Duration(i) * time.Second)})
+			q = append(q, queue.Item{SessionID: id, Pane: "%" + id, State: queue.StateFinished, Since: t0.Add(time.Duration(i) * time.Second)})
 		}
 		return doc(ss, q)
 	}
@@ -235,7 +235,7 @@ func TestANewWaitUpdatesTheIslandAtOnce(t *testing.T) {
 	c.add(time.Second)
 	d := burning(10)
 	d.Sessions = append(d.Sessions, sess("w", false, t0))
-	d.Queue = []queue.Item{{SessionID: "w", State: queue.StatePermission, Since: t0}}
+	d.Queue = []queue.Item{{SessionID: "w", Pane: "%w", State: queue.StatePermission, Since: t0}}
 	s.handle(d)
 	ev := r.take()
 	if len(ev) != 1 || ev[0].Kind != "channel" || ev[0].Target != "chan-a" || ev[0].Grant != "g-chan-a" ||
@@ -782,7 +782,7 @@ func TestAFailedUpdateIsSentAgain(t *testing.T) {
 	c.add(time.Second)
 	d := burning(10)
 	d.Sessions = append(d.Sessions, sess("w", false, t0))
-	d.Queue = []queue.Item{{SessionID: "w", State: queue.StatePermission, Since: t0}}
+	d.Queue = []queue.Item{{SessionID: "w", Pane: "%w", State: queue.StatePermission, Since: t0}}
 	mu.Lock()
 	down = true
 	mu.Unlock()
@@ -829,7 +829,7 @@ func TestARefusedUpdateIsNotSentAgain(t *testing.T) {
 	c.add(time.Second)
 	d := burning(10)
 	d.Sessions = append(d.Sessions, sess("w", false, t0))
-	d.Queue = []queue.Item{{SessionID: "w", State: queue.StatePermission, Since: t0}}
+	d.Queue = []queue.Item{{SessionID: "w", Pane: "%w", State: queue.StatePermission, Since: t0}}
 	s.handle(d) // the update is refused
 	if ev := ofKind(r.take(), "channel"); len(ev) != 1 {
 		t.Fatalf("the update: %+v", ev)
@@ -1010,7 +1010,7 @@ func TestNothingToSendClearsTheStatus(t *testing.T) {
 // finishedDoc is one session, x, whose turn has just finished.
 func finishedDoc() state.Doc {
 	return doc([]sample.Session{sess("x", false, t0)},
-		[]queue.Item{{SessionID: "x", Name: "api-x", State: queue.StateFinished, Since: t0, LastLine: "All tests pass."}})
+		[]queue.Item{{SessionID: "x", Pane: "%x", Name: "api-x", State: queue.StateFinished, Since: t0, LastLine: "All tests pass."}})
 }
 
 func buzzSound(t *testing.T, e Event) string {
@@ -1064,7 +1064,7 @@ func TestAWaitWinsTheWindow(t *testing.T) {
 	s := newSender(t, r, &clock{t: t0}, p)
 	d := waiting("w")
 	d.Sessions = append(d.Sessions, sess("x", false, t0))
-	d.Queue = append(d.Queue, queue.Item{SessionID: "x", Name: "api-x", State: queue.StateFinished, Since: t0.Add(time.Minute)})
+	d.Queue = append(d.Queue, queue.Item{SessionID: "x", Pane: "%x", Name: "api-x", State: queue.StateFinished, Since: t0.Add(time.Minute)})
 	s.handle(d)
 	ev := ofKind(r.take(), "device")
 	if len(ev) != 1 {

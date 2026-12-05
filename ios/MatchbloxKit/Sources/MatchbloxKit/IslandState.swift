@@ -70,12 +70,18 @@ public struct IslandState: Codable, Hashable, Sendable {
         public var out: Date?
         /// The session's phone id; an older host sends none.
         public var id: String?
+        /// The tag of the machine the desk lists it on (`IslandNames.machine`); "" for the desk's
+        /// own, and from an older desk.
+        public var host = ""
+        /// It asks (a drawn menu, a permit or a question): a tap opens its answer sheet.
+        public var asks = false
 
-        public init(n: Int, state: String, pct: Int, out: Date? = nil, id: String? = nil) {
+        public init(n: Int, state: String, pct: Int, out: Date? = nil, id: String? = nil, host: String = "", asks: Bool = false) {
             self.n = n; self.state = state; self.pct = pct; self.out = out; self.id = id
+            self.host = host; self.asks = asks
         }
 
-        enum CodingKeys: String, CodingKey { case n, state, pct, out, id }
+        enum CodingKeys: String, CodingKey { case n, state, pct, out, id, host, asks }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,6 +90,8 @@ public struct IslandState: Codable, Hashable, Sendable {
             pct = try c.decode(Int.self, forKey: .pct)
             out = try RFC3339.decode(c, .out)
             id = try c.decodeIfPresent(String.self, forKey: .id)
+            host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+            asks = try c.decodeIfPresent(Bool.self, forKey: .asks) ?? false
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -93,6 +101,8 @@ public struct IslandState: Codable, Hashable, Sendable {
             try c.encode(pct, forKey: .pct)
             try RFC3339.encode(out, &c, .out)
             try c.encodeIfPresent(id, forKey: .id)
+            if !host.isEmpty { try c.encode(host, forKey: .host) }
+            if asks { try c.encode(asks, forKey: .asks) }
         }
     }
 
@@ -101,7 +111,31 @@ public struct IslandState: Codable, Hashable, Sendable {
         public var n: Int
         public var kind: String
         public var id: String?
-        public init(n: Int, kind: String, id: String? = nil) { self.n = n; self.kind = kind; self.id = id }
+        /// The tag of the machine the desk lists it on (`IslandNames.machine`); "" for the desk's
+        /// own, and from an older desk.
+        public var host = ""
+
+        public init(n: Int, kind: String, id: String? = nil, host: String = "") {
+            self.n = n; self.kind = kind; self.id = id; self.host = host
+        }
+
+        enum CodingKeys: String, CodingKey { case n, kind, id, host }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            n = try c.decode(Int.self, forKey: .n)
+            kind = try c.decode(String.self, forKey: .kind)
+            id = try c.decodeIfPresent(String.self, forKey: .id)
+            host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(n, forKey: .n)
+            try c.encode(kind, forKey: .kind)
+            try c.encodeIfPresent(id, forKey: .id)
+            if !host.isEmpty { try c.encode(host, forKey: .host) }
+        }
     }
 
     public var host: String
@@ -114,9 +148,15 @@ public struct IslandState: Codable, Hashable, Sendable {
     /// The sessions that need the person, at most 3, and how many there are in all.
     public var needs: [Need] = []
     public var need = 0
+    /// Every session of the desk's list in its order, one letter each (`IslandLook.Dot`), at
+    /// most 24 with every wait among them; `more` counts the rest. An older desk sends none.
+    public var dots = ""
+    public var more = 0
+    /// When the first session a limit stopped comes back.
+    public var back: Date?
 
     enum CodingKeys: String, CodingKey {
-        case host, burn, wait, top, accounts, stoker, needs, need
+        case host, burn, wait, top, accounts, stoker, needs, need, dots, more, back
         case waitAt = "wait_at"
     }
 
@@ -136,6 +176,9 @@ public struct IslandState: Codable, Hashable, Sendable {
         stoker = try c.decode(Bool.self, forKey: .stoker)
         needs = try c.decodeIfPresent([Need].self, forKey: .needs) ?? []
         need = try c.decodeIfPresent(Int.self, forKey: .need) ?? 0
+        dots = try c.decodeIfPresent(String.self, forKey: .dots) ?? ""
+        more = try c.decodeIfPresent(Int.self, forKey: .more) ?? 0
+        back = try RFC3339.decode(c, .back)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -149,6 +192,9 @@ public struct IslandState: Codable, Hashable, Sendable {
         try c.encode(stoker, forKey: .stoker)
         if !needs.isEmpty { try c.encode(needs, forKey: .needs) }
         if need > 0 { try c.encode(need, forKey: .need) }
+        if !dots.isEmpty { try c.encode(dots, forKey: .dots) }
+        if more > 0 { try c.encode(more, forKey: .more) }
+        try RFC3339.encode(back, &c, .back)
     }
 }
 
@@ -218,16 +264,26 @@ public struct WindowUse: Codable, Hashable, Sendable {
     }
 }
 
-/// The buzz event; mirrors Go push.Buzz. `sealed` is enc (32) followed by the ciphertext.
+/// The buzz event; mirrors Go push.Buzz. `sealed` is enc (32) followed by the ciphertext; the
+/// machine of a wait a desk relays is named only in there.
 public struct BuzzEvent: Codable, Hashable, Sendable {
     public var host: String
     public var n: Int
     public var id: String?
     public var sealed: Data
+    /// The Host8 of the desk that relays the wait; nil for the machine's own.
+    public var via: String?
 
-    public init(host: String, n: Int, id: String? = nil, sealed: Data) {
-        self.host = host; self.n = n; self.id = id; self.sealed = sealed
+    public init(host: String, n: Int, id: String? = nil, sealed: Data, via: String? = nil) {
+        self.host = host; self.n = n; self.id = id; self.sealed = sealed; self.via = via
     }
+
+    /// A desk relays this wait.
+    public var relayed: Bool { !(via ?? "").isEmpty }
+
+    /// The Host8 of the paired computer an answer and a tap go to: the desk that relays the
+    /// wait, else the machine itself.
+    public var target: String { relayed ? via ?? host : host }
 }
 
 public struct IslandReg: Codable, Hashable, Sendable {
@@ -269,20 +325,22 @@ public struct RegisterRequest: Codable, Hashable, Sendable {
     /// The app answers a menu from the notification, so an approval's buzz seals the answer too.
     public var answers: Bool
     public var island: IslandReg?
+    /// What the app shows beyond a wait, as its hello says: `review` gets a review's buzz.
+    public var reads: [String]
 
     public init(
         deviceToken: String, grants: [String: String], notifyKey: Data, buzz: Bool, answers: Bool = false,
-        island: IslandReg? = nil
+        island: IslandReg? = nil, reads: [String] = ["review"]
     ) {
         self.deviceToken = deviceToken; self.grants = grants; self.notifyKey = notifyKey
-        self.buzz = buzz; self.answers = answers; self.island = island
+        self.buzz = buzz; self.answers = answers; self.island = island; self.reads = reads
     }
 
     enum CodingKeys: String, CodingKey {
         case deviceToken = "device_token"
         case grants
         case notifyKey = "notify_key"
-        case buzz, answers, island
+        case buzz, answers, island, reads
     }
 
     /// A request with no `answers` is from an app that cannot answer.
@@ -294,6 +352,7 @@ public struct RegisterRequest: Codable, Hashable, Sendable {
         buzz = try c.decode(Bool.self, forKey: .buzz)
         answers = try c.decodeIfPresent(Bool.self, forKey: .answers) ?? false
         island = try c.decodeIfPresent(IslandReg.self, forKey: .island)
+        reads = try c.decodeIfPresent([String].self, forKey: .reads) ?? []
     }
 }
 
@@ -319,12 +378,15 @@ public struct RegisterReply: Codable, Hashable, Sendable {
     public var error: String?
     public var sessions: [Int: String]
     public var accounts: [Int: String]
+    /// Each other machine of the desk by the tag the island and a buzz name it by; an older desk
+    /// sends none.
+    public var machines: [String: String]
 
-    public init(ok: Bool, error: String? = nil, sessions: [Int: String] = [:], accounts: [Int: String] = [:]) {
-        self.ok = ok; self.error = error; self.sessions = sessions; self.accounts = accounts
+    public init(ok: Bool, error: String? = nil, sessions: [Int: String] = [:], accounts: [Int: String] = [:], machines: [String: String] = [:]) {
+        self.ok = ok; self.error = error; self.sessions = sessions; self.accounts = accounts; self.machines = machines
     }
 
-    enum CodingKeys: String, CodingKey { case ok, error, sessions, accounts }
+    enum CodingKeys: String, CodingKey { case ok, error, sessions, accounts, machines }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -332,6 +394,7 @@ public struct RegisterReply: Codable, Hashable, Sendable {
         error = try c.decodeIfPresent(String.self, forKey: .error)
         sessions = try decodeIntKeyed(c, CodingKeys.sessions)
         accounts = try decodeIntKeyed(c, CodingKeys.accounts)
+        machines = try c.decodeIfPresent([String: String].self, forKey: .machines) ?? [:]
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -340,6 +403,7 @@ public struct RegisterReply: Codable, Hashable, Sendable {
         try c.encodeIfPresent(error, forKey: .error)
         try c.encode(stringKeyed(sessions), forKey: .sessions)
         try c.encode(stringKeyed(accounts), forKey: .accounts)
+        if !machines.isEmpty { try c.encode(machines, forKey: .machines) }
     }
 }
 

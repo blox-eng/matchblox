@@ -31,6 +31,10 @@ type Hold struct {
 	Why       string    `json:"why,omitempty"`
 	Rebind    bool      `json:"rebind,omitempty"` // switched: the pane's until a new session id shows there
 	At        time.Time `json:"at"`
+	// A snooze: the hold lifts itself at Until, or once the session asks
+	// again. Neither: it stays until it is let go.
+	Until     time.Time `json:"until,omitzero"`
+	UntilAsks bool      `json:"until_asks,omitempty"`
 }
 
 // Store keeps holds.v2.json in a directory. An empty dir keeps them in
@@ -40,6 +44,9 @@ type Store struct {
 	mu   sync.Mutex
 	by   map[string]Hold
 	seen map[string]time.Time // when the session was last in a snapshot; not persisted
+	// quiet are the UntilAsks holds whose session Expire saw asking
+	// nothing: its next ask lifts the hold. Not persisted.
+	quiet map[string]bool
 }
 
 type holdsFile struct {
@@ -65,7 +72,7 @@ func wrapHolds(b []byte) ([]byte, error) {
 // Open reads holds.v2.json, or migrates holds.json into it. A missing file
 // is no holds. A newer or broken one is an error and stays.
 func Open(dir string) (*Store, error) {
-	s := &Store{dir: dir, by: map[string]Hold{}, seen: map[string]time.Time{}}
+	s := &Store{dir: dir, by: map[string]Hold{}, seen: map[string]time.Time{}, quiet: map[string]bool{}}
 	if dir == "" {
 		return s, nil
 	}
@@ -92,6 +99,7 @@ func (s *Store) Set(h Hold) error {
 	}
 	was, had := s.by[h.SessionID]
 	s.by[h.SessionID] = h
+	delete(s.quiet, h.SessionID) // a new snooze waits for an ask after it
 	if _, ok := s.seen[h.SessionID]; !ok {
 		s.seen[h.SessionID] = time.Now()
 	}
@@ -119,6 +127,7 @@ func (s *Store) Release(sessionID string) (Hold, bool, error) {
 		s.by[sessionID] = h
 		return Hold{}, false, err
 	}
+	delete(s.quiet, sessionID)
 	return h, true, nil
 }
 
@@ -219,6 +228,7 @@ func (s *Store) Prune(present map[string]bool, now time.Time) error {
 		case now.Sub(s.seen[id]) >= GoneFor:
 			delete(s.by, id)
 			delete(s.seen, id)
+			delete(s.quiet, id)
 			dropped = true
 		}
 	}
@@ -226,6 +236,46 @@ func (s *Store) Prune(present map[string]bool, now time.Time) error {
 		return nil
 	}
 	return s.save()
+}
+
+// Expire lifts each hold past its Until, and each UntilAsks hold whose
+// session asks again: asks says it asks now, after Expire saw it ask
+// nothing since the hold. It returns the holds it lifted.
+func (s *Store) Expire(now time.Time, asks func(Hold) bool) ([]Hold, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var lifted []Hold
+	for id, h := range s.by {
+		switch {
+		case !h.Until.IsZero() && !now.Before(h.Until):
+		case h.UntilAsks && asks(h):
+			if !s.quiet[id] {
+				continue // the ask it was snoozed on
+			}
+		case h.UntilAsks:
+			s.quiet[id] = true
+			continue
+		default:
+			continue
+		}
+		lifted = append(lifted, h)
+	}
+	if len(lifted) == 0 {
+		return nil, nil
+	}
+	for _, h := range lifted {
+		delete(s.by, h.SessionID)
+	}
+	if err := s.save(); err != nil {
+		for _, h := range lifted {
+			s.by[h.SessionID] = h
+		}
+		return nil, err
+	}
+	for _, h := range lifted {
+		delete(s.quiet, h.SessionID)
+	}
+	return lifted, nil
 }
 
 // save writes holds.v2.json. Callers hold mu.

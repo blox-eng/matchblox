@@ -130,10 +130,12 @@ struct BeltEditor: View {
                 .overlay(shape.strokeBorder(edge, lineWidth: 1))
                 .overlay(alignment: .topTrailing) {
                     if let mark = face.mark {
-                        Image("mark-\(mark)")
+                        Image(mark)
+                            .renderingMode(.template)
                             .resizable()
                             .scaledToFit()
                             .frame(width: 9, height: 9)
+                            .foregroundStyle(Theme.faint)
                             .padding(3)
                     }
                 }

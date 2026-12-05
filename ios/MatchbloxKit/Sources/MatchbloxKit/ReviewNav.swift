@@ -1,0 +1,304 @@
+import Foundation
+
+/// Where the review stands: one hunk of one file, and the line a comment goes on. The head's
+/// roll moves one hunk a detent, across files; a file with no hunks (binary, too large) is
+/// passed over. A tap chooses a line; until then it is the hunk's first changed line.
+public struct ReviewCursor: Equatable, Sendable {
+    private let review: Review
+    /// Every hunk, as (file, hunk), in reading order.
+    private let stops: [Stop]
+    private var at = 0
+    private var tapped: Int?
+
+    private struct Stop: Equatable, Sendable {
+        let file: Int
+        let hunk: Int
+    }
+
+    public init(_ review: Review) {
+        self.review = review
+        stops = review.files.indices.flatMap { f in review.files[f].hunks.indices.map { Stop(file: f, hunk: $0) } }
+    }
+
+    public var isEmpty: Bool { stops.isEmpty }
+    /// The head the change was read at.
+    public var head: String { review.head }
+
+    /// File `i` of the review, or nil.
+    public func changedFile(_ i: Int) -> ReviewFile? {
+        review.files.indices.contains(i) ? review.files[i] : nil
+    }
+    public var file: Int { stops.isEmpty ? 0 : stops[at].file }
+    public var hunk: Int { stops.isEmpty ? 0 : stops[at].hunk }
+    /// `2 of 7`: the hunk among all of the review's.
+    public var place: (index: Int, count: Int) { (at + 1, stops.count) }
+
+    /// The hunk among all of the review's, from 0.
+    public var stop: Int { at }
+
+    /// Goes to hunk `stop` of all; false, and stays, for one the review does not have.
+    @discardableResult
+    public mutating func go(stop: Int) -> Bool {
+        guard stops.indices.contains(stop) else { return false }
+        at = stop
+        tapped = nil
+        return true
+    }
+
+    public var current: (file: ReviewFile, hunk: ReviewHunk)? {
+        guard !stops.isEmpty else { return nil }
+        let file = review.files[stops[at].file]
+        return (file, file.hunks[stops[at].hunk])
+    }
+
+    /// The line a comment goes on: the one tapped, else the hunk's first change.
+    public var chosen: Int? {
+        guard let lines = current?.hunk.lines, !lines.isEmpty else { return nil }
+        return tapped ?? lines.firstIndex(where: \.isChange) ?? 0
+    }
+
+    /// Moves `notches` hunks (positive: on), stopping at the first and the last. `.end` when it
+    /// could not move at all.
+    @discardableResult
+    public mutating func step(_ notches: Int) -> HeadRoute {
+        guard !stops.isEmpty else { return .end }
+        let to = min(max(at + notches, 0), stops.count - 1)
+        guard to != at else { return .end }
+        at = to
+        tapped = nil
+        return .scrollback
+    }
+
+    /// Goes to the first hunk of `file`; false, and stays, for a file with none.
+    @discardableResult
+    public mutating func open(file: Int) -> Bool {
+        guard let i = stops.firstIndex(where: { $0.file == file }) else { return false }
+        at = i
+        tapped = nil
+        return true
+    }
+
+    /// A tap on a line of the hunk shown; a tap off it changes nothing.
+    public mutating func choose(line: Int) {
+        guard let lines = current?.hunk.lines, lines.indices.contains(line) else { return }
+        tapped = line
+    }
+
+    /// A comment on the chosen line, with `text`. A removed line is commented on its old side.
+    public func anchor(text: String = "") -> ReviewComment? {
+        guard let shown = current, let i = chosen else { return nil }
+        let file = shown.file
+        let line = shown.hunk.lines[i]
+        let old = line.kind == "del"
+        return ReviewComment(file: file.name, old: file.old != file.new && !file.new.isEmpty ? file.old : "",
+                             line: old ? line.old : line.new, side: old ? "old" : "new", code: line.text, text: text,
+                             head: review.head)
+    }
+}
+
+/// Where a review was when the owner left it for the box: back, it opens there again. Only for
+/// the head it was read at.
+public struct ReviewPlace: Equatable, Sendable {
+    public let head: String
+    public let screen: ReviewNav.Screen
+    /// The hunk among all of the review's.
+    public let stop: Int
+    /// The chosen line of that hunk.
+    public let line: Int
+
+    public init(head: String, screen: ReviewNav.Screen, stop: Int, line: Int) {
+        self.head = head
+        self.screen = screen
+        self.stop = stop
+        self.line = line
+    }
+}
+
+/// A comment open for writing, in place under its line: the line's comment when it has one,
+/// else a new one with no text.
+public struct ReviewEdit: Equatable, Sendable {
+    /// The line's index in the hunk shown.
+    public let line: Int
+    public let comment: ReviewComment
+    /// The line had no comment.
+    public let isNew: Bool
+}
+
+extension ReviewComment {
+    /// The same line: one comment a line, as the host keeps them.
+    public func sameLine(_ other: ReviewComment) -> Bool {
+        file == other.file && line == other.line && side == other.side
+    }
+}
+
+/// The review's screens and what the belt's keys do on them. A card opens the files; a file
+/// opens its first hunk. A press of the head opens the chosen line's comment in place, its text
+/// ready to edit; back cancels it. Back goes from a hunk or Finish to the files, and from the
+/// files out of the review, which turns the belt back to the layout picked before it.
+public struct ReviewNav: Equatable, Sendable {
+    public enum Screen: Equatable, Sendable {
+        case files, hunks, finish
+    }
+
+    public enum Exit: Equatable, Sendable {
+        /// Out of the review: home shows again.
+        case close
+        /// The agent's session, by its phone id.
+        case chat(id: String)
+    }
+
+    public let card: ReviewCard
+    /// The belt's layout before the review.
+    public let before: BeltLayout
+    public private(set) var screen = Screen.files
+    /// Set once the change is read.
+    public private(set) var cursor: ReviewCursor?
+    /// The comments kept at the head shown, one a line.
+    public private(set) var comments: [ReviewComment] = []
+    /// The comment being written, under its line.
+    public private(set) var editing: ReviewEdit?
+
+    public init(card: ReviewCard, before: BeltLayout) {
+        self.card = card
+        self.before = before
+    }
+
+    /// The belt shows Review while the review does.
+    public var layout: BeltLayout { .review }
+
+    /// The layout the belt turns back to when the review closes.
+    public var leave: BeltLayout { before == .review ? .steer : before }
+
+    public mutating func loaded(_ review: Review, comments: [ReviewComment] = []) {
+        cursor = ReviewCursor(review)
+        self.comments = comments
+    }
+
+    /// The comments as the host has them now.
+    public mutating func refreshed(comments: [ReviewComment]) {
+        self.comments = comments
+    }
+
+    /// The comment on line `i` of the hunk shown: its marker, and the text under it.
+    public func comment(atLine i: Int) -> ReviewComment? {
+        guard var cursor, let lines = cursor.current?.hunk.lines, lines.indices.contains(i) else { return nil }
+        cursor.choose(line: i)
+        guard let at = cursor.anchor() else { return nil }
+        return comments.last { $0.sameLine(at) }
+    }
+
+    /// A tap on a file in the list: its first hunk, if it has one.
+    public mutating func open(file: Int) {
+        guard cursor?.open(file: file) == true else { return }
+        editing = nil
+        screen = .hunks
+    }
+
+    /// A line chosen without opening its comment, and a comment being written left unsaved.
+    public mutating func choose(line: Int) {
+        editing = nil
+        cursor?.choose(line: line)
+    }
+
+    /// A tap on a line of the hunk shown: it is chosen, and its comment opens under it, its
+    /// text ready to edit, or a new one. A tap on the line already open keeps it open.
+    public mutating func tap(line: Int) {
+        guard screen == .hunks, editing?.line != line,
+              let lines = cursor?.current?.hunk.lines, lines.indices.contains(line) else { return }
+        choose(line: line)
+        _ = press(.comment)
+    }
+
+    /// The field closes without saving; the hunk and line stay.
+    public mutating func dismiss() {
+        editing = nil
+    }
+
+    /// The comments kept on file `i`, for its row in the files list.
+    public func commentCount(file i: Int) -> Int {
+        guard let file = cursor?.changedFile(i) else { return 0 }
+        return comments.filter { $0.file == file.name }.count
+    }
+
+    /// `2 comments`, or nil for none.
+    public static func commentWords(_ n: Int) -> String? {
+        switch n {
+        case ...0: nil
+        case 1: "1 comment"
+        default: "\(n) comments"
+        }
+    }
+
+    /// Where the review is now: its screen, hunk and chosen line.
+    public var place: ReviewPlace {
+        ReviewPlace(head: cursor?.head ?? "", screen: screen, stop: cursor?.stop ?? 0, line: cursor?.chosen ?? 0)
+    }
+
+    /// Back from the box: the review opens where it was, if `place` is of the head shown.
+    public mutating func restore(_ place: ReviewPlace) {
+        guard var cursor, !place.head.isEmpty, place.head == cursor.head else { return }
+        if place.screen == .hunks {
+            guard cursor.go(stop: place.stop) else { return }
+            cursor.choose(line: place.line)
+        }
+        self.cursor = cursor
+        editing = nil
+        screen = place.screen
+    }
+
+    /// The head rolled `notches` detents: a hunk shows, so it moves that many hunks.
+    public mutating func roll(_ notches: Int) -> HeadRoute {
+        guard screen == .hunks, cursor != nil else { return .nothing }
+        editing = nil
+        return cursor?.step(notches) ?? .nothing
+    }
+
+    /// A belt key. Returns where the review goes when it leaves this screen for another.
+    public mutating func press(_ key: ReviewBelt.Key) -> Exit? {
+        switch key {
+        case .chat:
+            editing = nil
+            return .chat(id: card.id)
+        case .finish:
+            editing = nil
+            screen = .finish
+        case .comment:
+            guard screen == .hunks, editing == nil, let cursor, let line = cursor.chosen, let at = cursor.anchor() else { return nil }
+            let kept = comments.last { $0.sameLine(at) }
+            editing = ReviewEdit(line: line, comment: kept ?? at, isNew: kept == nil)
+        case .back:
+            if editing != nil {
+                editing = nil
+                return nil
+            }
+            switch screen {
+            case .files: return .close
+            case .hunks, .finish: screen = .files
+            }
+        }
+        return nil
+    }
+
+    /// The comment to send for `text`: the line's comment with this text, or with none to take
+    /// it away. Nil, and the field closes, for a new comment with no text: nothing to send.
+    public mutating func save(_ text: String) -> ReviewComment? {
+        guard let editing else { return nil }
+        var comment = editing.comment
+        comment.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if comment.text.isEmpty && editing.isNew {
+            self.editing = nil
+            return nil
+        }
+        return comment
+    }
+
+    /// The host kept `comment` (or took it away, for no text). A new comment moves on to the
+    /// next hunk; an edit stays.
+    public mutating func saved(_ comment: ReviewComment) {
+        let wasNew = editing?.isNew ?? false
+        comments.removeAll { $0.sameLine(comment) }
+        if !comment.text.isEmpty { comments.append(comment) }
+        editing = nil
+        if wasNew { cursor?.step(1) }
+    }
+}

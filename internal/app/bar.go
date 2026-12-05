@@ -175,7 +175,7 @@ func (m Model) hostDown(host string) bool {
 		return false
 	}
 	l := m.peers[i]
-	return !l.have && (l.lost || l.blocked != nil || l.dialErr != nil)
+	return !l.have && (l.lost || l.blocked != nil)
 }
 
 // usageChip is the plan in one chip: 5h and the week, each with ↻ until

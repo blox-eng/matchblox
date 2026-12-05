@@ -13,10 +13,11 @@ import (
 // the hidden file, as Machine › Hosts does.
 type showHostMsg struct{ host string }
 
-// hostHidden: the builder hid host, so all hosts leaves it out. The home
-// host is never hidden.
+// hostHidden: the builder hid host, so all hosts leaves it out. This
+// machine, the home, is hidden only while the console shows another host
+// first.
 func (m Model) hostHidden(host string) bool {
-	return host != m.opt.Host && slices.Contains(m.hiddenHosts, hostName(host))
+	return slices.Contains(m.hiddenHosts, hostName(host))
 }
 
 // inView: host is the one s shows, or all hosts show and host is not
@@ -96,6 +97,16 @@ func (m *Model) unhide() tea.Cmd {
 	return m.notice(m.keys.side.Unhide.Help().Key + " shows a hidden host · " + m.keys.board.Host.Help().Key + " goes to it")
 }
 
+// hiddenByThePerson counts the hosts the person hid: not this machine when
+// only the console's opening alone on another host hid it.
+func (m Model) hiddenByThePerson() int {
+	n := len(m.hiddenHosts)
+	if m.homeHiddenByOpen && slices.Contains(m.hiddenHosts, hostName("")) {
+		n--
+	}
+	return n
+}
+
 // unlinkedWord is the notice of the hidden hosts that have no link: this
 // machine, hidden while another host is home.
 func (m Model) unlinkedWord() string {
@@ -112,7 +123,7 @@ func (m Model) hostShown(host string, hidden []string, err error) (Model, tea.Cm
 	if err != nil {
 		return m, m.notice("not saved: " + err.Error())
 	}
-	m.hiddenHosts = hidden
+	m.hiddenHosts, m.homeHiddenByOpen = hidden, false
 	return m, m.notice(m.nameOf(host) + " shows in all hosts")
 }
 

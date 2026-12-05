@@ -56,7 +56,8 @@ final class PhoneStreamTests: XCTestCase {
         let body = try XCTUnwrap(hello["body"] as? [String: Any])
         XCTAssertEqual(body["version"] as? Int, PhoneStream.version)
         XCTAssertEqual(body["client"] as? String, "phone")
-        XCTAssertEqual(body.count, 2)
+        XCTAssertEqual(body["reads"] as? [String], ["review"], "the phone draws review cards")
+        XCTAssertEqual(body.count, 3)
 
         let hosts = try XCTUnwrap(JSONSerialization.jsonObject(with: testdata("phone/demo.json")) as? [Any])
         var snapshot = Data(#"{"kind":"snapshot","body":"#.utf8)
@@ -244,6 +245,103 @@ final class PhoneStreamTests: XCTestCase {
         feed.yield(line(#"{"kind":"error","body":{"text":"bad act"}}"#))
         let error = await events.next()
         XCTAssertEqual(error, .error("bad act"))
+    }
+
+    func testAnAskGetsItsResultsBodyAndTheFeedDoesNot() async throws {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        let asked = Task { await stream.ask(PhoneAct(recID: "review:%3", text: "", confirm: ""), id: "r1") }
+        while await written.lines.count < 2 { await Task.yield() }
+        let sentLines = await written.lines
+        let envelope = try object(sentLines[1])
+        XCTAssertEqual(envelope["kind"] as? String, "act")
+        XCTAssertEqual(envelope["id"] as? String, "r1")
+
+        feed.yield(line(#"{"kind":"result","id":"r1","body":{"act_id":"r1","body":{"dir":"t:9f","against":"main"}}}"#))
+        let answered = await asked.value
+        let reply = try XCTUnwrap(answered)
+        XCTAssertNil(reply.err)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(reply.body)) as? [String: Any])
+        XCTAssertEqual(body["against"] as? String, "main")
+
+        feed.yield(line(#"{"kind":"error","body":{"text":"bad act"}}"#))
+        let next = await events.next()
+        XCTAssertEqual(next, .error("bad act"), "the asked result is the asker's alone")
+
+        let refused = Task { await stream.ask(PhoneAct(recID: "review-ok:%3", text: "{}", confirm: "y"), id: "r2") }
+        while await written.lines.count < 3 { await Task.yield() }
+        feed.yield(result("r2", err: "api-fix has a newer commit · review it first"))
+        let no = await refused.value
+        XCTAssertEqual(no?.err, "api-fix has a newer commit · review it first")
+        XCTAssertNil(no?.body)
+    }
+
+    func testAnAskEndsWithTheStream() async {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+        let early = await stream.ask(PhoneAct(recID: "review:%3", text: "", confirm: ""), id: "r0")
+        XCTAssertNil(early, "nothing is asked before the hello")
+
+        feed.yield(phoneHello())
+        _ = await events.next()
+        let asked = Task { await stream.ask(PhoneAct(recID: "review:%3", text: "", confirm: ""), id: "r1") }
+        while await written.lines.count < 2 { await Task.yield() }
+        feed.finish()
+        let reply = await asked.value
+        XCTAssertNil(reply)
+    }
+
+    func testASnapshotsReviewCardsAreKept() async throws {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        var snapshot = Data(#"{"kind":"snapshot","body":"#.utf8)
+        snapshot.append(try XCTUnwrap(ReviewWireTests.vector()["snapshot"]))
+        snapshot.append(Data("}\n".utf8))
+        feed.yield(snapshot)
+        guard case .state(let state)? = await events.next() else { return XCTFail("no state") }
+        XCTAssertEqual(state.host, "build-box")
+        let reviews = await stream.reviews
+        XCTAssertEqual(reviews.reviews.map(\.name), ["api-fix"])
+    }
+
+    /// An older desk (no `list` in its hello, no group on its rows) judges each session's clone
+    /// whole: every branch pushed from it comes as a review card of every session there, under the
+    /// session's one phone id.
+    func testAnOlderDeskListsEachSessionsReviewOnce() async throws {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(line(#"{"kind":"hello","body":{"version":\#(PhoneStream.version),"binary":"matchblox","host":"desk","os":"linux","arch":"amd64","tmux":"3.4","phone":true,"panes":true}}"#))
+        guard case .live(_, _, let list)? = await events.next() else { return XCTFail("no hello") }
+        XCTAssertFalse(list)
+
+        func card(_ id: String, _ pane: String, _ name: String, _ branch: String, _ state: String) -> String {
+            #"{"id":"\#(id)","number":1,"pane":"\#(pane)","name":"\#(name)","branch":"\#(branch)","head":"9f3c1d2","state":"\#(state)","commits":2,"files":3,"added":40,"removed":5}"#
+        }
+        let api = "a1b2c3d4e5f6", billing = "0826bd707857"
+        let reviews = [
+            card(api, "%3", "api-fix", "feat-a", "pushed-unreviewed"),
+            card(api, "%3", "api-fix", "feat-b", "pushed-unreviewed"),
+            card(api, "%3", "api-fix", "api-fix", "waits"),
+            card(billing, "%4", "billing", "feat-a", "pushed-unreviewed"),
+            card(billing, "%4", "billing", "feat-b", "pushed-unreviewed"),
+            card(billing, "%4", "billing", "billing", "cannot-read"),
+        ].joined(separator: ",")
+        let sessions = #"{"id":"\#(api)","number":1,"pane":"%3","name":"api-fix","agent":"claude","host":"desk","repo":"shop","word":"idle","busy":false,"status_at":"2026-11-29T09:40:00Z","turn_end":"2026-11-29T09:40:00Z"},{"id":"\#(billing)","number":2,"pane":"%4","name":"billing","agent":"claude","host":"desk","repo":"shop","word":"busy","busy":true,"status_at":"2026-11-29T09:44:00Z"}"#
+        let snapshot = line(#"{"kind":"snapshot","body":{"host":"desk","at":"2026-11-29T09:45:00Z","sessions":[\#(sessions)],"reviews":[\#(reviews)]}}"#)
+        for _ in 0..<3 {
+            feed.yield(snapshot)
+            guard case .state(let state)? = await events.next() else { return XCTFail("no state") }
+            XCTAssertEqual(state.sessions.map(\.id), [api, billing])
+        }
+        let waiting = await stream.reviews.waiting
+        XCTAssertEqual(waiting.map(\.id), [api, billing], "one review row per session, in the desk's order")
+        XCTAssertEqual(waiting.map(\.branch), ["feat-a", "feat-a"], "a head pushed without review first, as the desk shows it")
     }
 
     func testAStreamEndSaysTheFeedReachesAgain() async {

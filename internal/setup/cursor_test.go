@@ -237,3 +237,13 @@ func TestCursorContextDoorReadsCursorsConfigDir(t *testing.T) {
 		t.Errorf("path %q, want the one in CURSOR_CONFIG_DIR", d.Path)
 	}
 }
+
+// The doors name the agent as people know it now: Grok Build.
+func TestTheDoorsNameGrokBuild(t *testing.T) {
+	e := cursorEnv(t)
+	for _, d := range []doors.Door{cursorLimitsDoor(e), cursorHooksDoor(e)} {
+		if strings.Contains(d.Title+d.Why, "Cursor") || !strings.Contains(d.Title+d.Why, "Grok Build") {
+			t.Errorf("door %q: %q, want Grok Build", d.Title, d.Why)
+		}
+	}
+}

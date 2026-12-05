@@ -31,9 +31,38 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(router.base, .needsYou)
     }
 
-    func testBoxOpensHome() {
+    /// BOX from a session lays the box over it, and `‹` finds the session as it was: the same
+    /// open, so its stream is not opened again. The Live Activity steps back to the box first.
+    func testBoxFromASessionGoesBackToIt() {
         var router = Router(first: .needsYou)
         router.open(api, from: .needsYou, raw: false)
+        let opens = router.opens
+        router.box()
+        XCTAssertEqual(router.layer, .home)
+        XCTAssertEqual(router.session?.target, api)
+        router.go(.island)
+        XCTAssertEqual(router.layer, .island)
+        XCTAssertEqual(router.session?.target, api)
+        router.back()
+        XCTAssertEqual(router.layer, .home)
+        router.back()
+        XCTAssertNil(router.layer)
+        XCTAssertEqual(router.session?.target, api)
+        XCTAssertEqual(router.opens, opens)
+        router.back()
+        XCTAssertNil(router.session)
+        XCTAssertEqual(router.base, .needsYou)
+
+        router.open(api, from: .needsYou, raw: false)
+        router.box()
+        router.go(.needsYou)
+        XCTAssertNil(router.session)
+        XCTAssertNil(router.layer)
+        XCTAssertEqual(router.base, .needsYou)
+    }
+
+    func testBoxWithNoSessionOpensHome() {
+        var router = Router(first: .needsYou)
         router.box()
         XCTAssertEqual(router.base, .hosts)
         XCTAssertNil(router.session)

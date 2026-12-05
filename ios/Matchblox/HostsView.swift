@@ -1,11 +1,13 @@
 import MatchbloxKit
 import SwiftUI
 
-/// Pocket home: hosts first, then Live Activity, text size, quiet footer.
+/// Pocket home: hosts first, then Live Activity, app icon, text size, quiet footer.
 struct HostsView: View {
     let store: HostStore
     /// Console behind home, if any (`‹ host`).
     var backHost: Host? = nil
+    /// The session behind home, if any (`‹ name`): BOX opened home over it.
+    var backSession: String? = nil
     let onOpen: (Host) -> Void
     let onBack: () -> Void
     /// The `Raw console` setting changed: on or off.
@@ -17,14 +19,22 @@ struct HostsView: View {
     let onDemo: () -> Void
     /// Called after each confirmed remove (clear `‹ host` when that host went; last host stays on home).
     let onHostRemoved: (Host) -> Void
+    /// The computers paired directly that a desk now reaches: each offers its removal.
+    var direct: [NeedsYouModel.Direct] = []
+    /// Removes the demo's direct computer, which has no pairing of its own to remove.
+    var onRemoveDemo: (Int) -> Void = { _ in }
 
     @State private var hosts: [Host] = []
     @State private var removedNotice: String?
     @State private var problem: String?
     @State private var pendingRemove: Host?
+    @State private var pendingDirect: Int?
     @State private var textSize = TextSize.load(from: .standard)
     @State private var prefs = IslandSettings.prefs
     @State private var raw = RawConsole().on
+    @State private var icon = AppIconChoice.current(UIApplication.shared.alternateIconName)
+    @State private var iconProblem: String?
+    @State private var choosingIcon = false
     /// First-run mark play start; nil after it finishes or when skipped.
     @State private var firstRunPlayStart: Date?
     @State private var flags = HomeFlags()
@@ -44,13 +54,36 @@ struct HostsView: View {
                     }
                     .foregroundStyle(Theme.accent)
                     .accessibilityLabel(HomeCopy.voiceOverBack(label: backHost.label))
-                }
-                if let onNeedsYou {
-                    Button(action: onNeedsYou) {
-                        Text("Needs you")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                } else if let backSession {
+                    // The way back to the session BOX left, as iOS draws a back button: the
+                    // only one here, so Needs you cannot be taken for it and drop the session.
+                    Button(action: onBack) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.body.weight(.semibold))
+                            Text(backSession.isEmpty ? "Session" : backSession)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .foregroundStyle(Theme.accent)
+                    .accessibilityLabel(HomeCopy.voiceOverBack(label: backSession.isEmpty ? "the session" : backSession))
+                    .accessibilityIdentifier("back-session")
+                }
+                if backSession == nil, let onNeedsYou {
+                    Button(action: onNeedsYou) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.body.weight(.semibold))
+                            Text("Needs you")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .accessibilityLabel("Back to Needs you")
+                    .accessibilityIdentifier("settings-back")
                 }
 
                 if let start = firstRunPlayStart {
@@ -84,6 +117,9 @@ struct HostsView: View {
                         ForEach(hosts) { host in
                             hostBlock(host)
                         }
+                        ForEach(direct) { item in
+                            directBlock(item)
+                        }
                         Button(action: onPair) { tall("+ pair a host") }
                             .foregroundStyle(Theme.accent)
                             .accessibilityLabel("Pair a host")
@@ -106,6 +142,10 @@ struct HostsView: View {
 
                 if !firstRun {
                     rawConsoleRow
+                }
+
+                if UIApplication.shared.supportsAlternateIcons {
+                    iconRow
                 }
 
                 HStack(spacing: 16) {
@@ -205,6 +245,41 @@ struct HostsView: View {
         )
     }
 
+    /// A computer the phone pairs with directly that a desk now reaches: its sessions show once,
+    /// through the desk, and its own pairing can go. The remove asks first.
+    @ViewBuilder
+    private func directBlock(_ item: NeedsYouModel.Direct) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(item.name) now comes through \(item.via)")
+                .foregroundStyle(Theme.muted)
+            Button { pendingDirect = item.link } label: { tall("Remove the direct pairing") }
+                .foregroundStyle(Theme.accent)
+            if pendingDirect == item.link {
+                Text("Remove the direct pairing of \(item.name)? Its sessions still show through \(item.via).")
+                    .foregroundStyle(Theme.muted)
+                    .font(.footnote)
+                HStack(spacing: 24) {
+                    Button { removeDirect(item) } label: { tall("remove") }
+                        .foregroundStyle(Theme.neg)
+                        .accessibilityIdentifier("direct-remove-confirm")
+                    Button { pendingDirect = nil } label: { tall("keep") }
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("direct-remove-keep")
+                }
+            }
+        }
+    }
+
+    private func removeDirect(_ item: NeedsYouModel.Direct) {
+        pendingDirect = nil
+        if item.host.isDemo {
+            onRemoveDemo(item.link)
+            removedNotice = "The direct pairing of \(item.name) is removed."
+        } else {
+            confirmRemove(item.host)
+        }
+    }
+
     @ViewBuilder
     private func statusWord(_ status: HostRowStatus) -> some View {
         switch status {
@@ -259,6 +334,97 @@ struct HostsView: View {
             Text("A tap opens the computer's console on its list, the old way.")
                 .font(.footnote)
                 .foregroundStyle(Theme.faint)
+        }
+    }
+
+    /// The icon in use, by its look and name; a tap opens the drawer of every colour set.
+    private var iconRow: some View {
+        Button { choosingIcon = true } label: {
+            HStack(spacing: 12) {
+                Image(icon.preview)
+                    .resizable()
+                    .frame(width: 29, height: 29)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Text("App icon")
+                Spacer()
+                Text(icon.name).foregroundStyle(Theme.faint)
+                Text("›").foregroundStyle(Theme.faint)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(Theme.muted)
+        .accessibilityLabel("App icon")
+        .accessibilityValue(icon.name)
+        .accessibilityIdentifier("app-icon-row")
+        .sheet(isPresented: $choosingIcon) { iconDrawer }
+    }
+
+    /// Every colour set of the mark, four to a row. A tap makes it the app's icon and the drawer
+    /// stays, so the ring shows the change; Done or a pull down closes it.
+    private var iconDrawer: some View {
+        NavigationStack {
+            ScrollView { iconPicker.padding(24) }
+                .navigationTitle("App icon")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { choosingIcon = false }
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.bg)
+    }
+
+    private var iconPicker: some View {
+        let all = AppIconChoice.all
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(stride(from: 0, to: all.count, by: 4)), id: \.self) { start in
+                HStack(spacing: 16) {
+                    ForEach(all[start..<min(start + 4, all.count)]) { choice in
+                        iconButton(choice)
+                    }
+                }
+            }
+            Text(icon.name).foregroundStyle(Theme.muted)
+            if let iconProblem {
+                Text(iconProblem).foregroundStyle(Theme.neg)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func iconButton(_ choice: AppIconChoice) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return Button { pickIcon(choice) } label: {
+            Image(choice.preview)
+                .resizable()
+                .frame(width: 56, height: 56)
+                .clipShape(shape)
+                .padding(3)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(icon == choice ? Theme.accent : .clear, lineWidth: 2)
+                )
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(choice.name)
+        .accessibilityIdentifier("app-icon-\(choice.slug)")
+        .accessibilityAddTraits(icon == choice ? .isSelected : [])
+    }
+
+    private func pickIcon(_ choice: AppIconChoice) {
+        guard choice != icon else { return }
+        Task {
+            do {
+                try await UIApplication.shared.setAlternateIconName(choice.iconName)
+                icon = choice
+                iconProblem = nil
+            } catch {
+                iconProblem = "The icon did not change. Try again."
+            }
         }
     }
 

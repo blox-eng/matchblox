@@ -64,8 +64,8 @@ final class DemoConsoleTests: XCTestCase {
         expectTheConsole(in: app)
     }
 
-    /// `Raw console` on at home: a card's Open session opens the computer's console on its
-    /// list, the old way, and no session screen.
+    /// `Raw console` on at home: a row opens the computer's console on its list, the old way,
+    /// and no session screen.
     @MainActor
     func testRawConsoleOnOpensTheConsoleOnItsList() {
         let app = XCUIApplication()
@@ -75,16 +75,15 @@ final class DemoConsoleTests: XCTestCase {
         let raw = app.descendants(matching: .any)["raw-console"]
         XCTAssertTrue(raw.waitForExistence(timeout: 10), app.debugDescription)
         raw.tap()
-        app.buttons["Needs you"].tap()
+        app.buttons["settings-back"].tap()
 
-        openSheet(app, "rate-limits")
-        app.buttons["Open session"].tap()
+        row(app, "pocket").tap()
         expectTheConsole(in: app)
         XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
     }
 
-    /// `Raw console` off, as it starts: a card, a hold on the head, a computer in Needs you's
-    /// header and a computer on home end on the session screen or on Needs you, never the console.
+    /// `Raw console` off, as it starts: a tap on a row, a long press on a row, a machine chip and a
+    /// computer on home end on the session screen or on home, never the console.
     @MainActor
     func testRawConsoleOffShowsNoConsole() {
         let app = XCUIApplication()
@@ -93,34 +92,28 @@ final class DemoConsoleTests: XCTestCase {
         let console = app.descendants(matching: .any)["demo-terminal"]
         let session = app.descendants(matching: .any)["session-terminal"]
 
-        openSheet(app, "rate-limits")
-        app.buttons["Open session"].tap()
+        row(app, "migrate").tap()
         XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertFalse(console.exists, "a card opened the console")
+        XCTAssertFalse(console.exists, "a row opened the console")
         app.buttons["back-needs-you"].tap()
         XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
         expectNeedsYou(app)
 
-        let head = app.descendants(matching: .any)["match-head"]
-        XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
-        head.press(forDuration: 1.0)
+        row(app, "api-fix").press(forDuration: 1.0)
         XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertFalse(console.exists, "a hold on the head opened the console")
+        XCTAssertFalse(console.exists, "a long press on a row opened the console")
         app.buttons["back-needs-you"].tap()
         XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
         expectNeedsYou(app)
 
-        XCTAssertFalse(app.buttons["computer-desk"].exists, "desk in Needs you's header looks tappable")
-        let desk = app.staticTexts["computer-desk"]
-        XCTAssertTrue(desk.exists, app.debugDescription)
-        desk.tap()
-        XCTAssertFalse(console.waitForExistence(timeout: 3), "desk in Needs you's header opened the console")
+        app.buttons["chip-desk"].tap()
+        XCTAssertFalse(console.waitForExistence(timeout: 3), "desk's chip opened the console")
         expectNeedsYou(app)
 
         openHome(app)
-        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
-        row.tap()
+        let demo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), app.debugDescription)
+        demo.tap()
         expectNeedsYou(app)
         XCTAssertFalse(console.waitForExistence(timeout: 3), "a computer on home opened the console")
     }
@@ -551,45 +544,39 @@ final class DemoConsoleTests: XCTestCase {
         return app
     }
 
-    /// The demo opens on Needs you; a computer's name in its header opens the console.
+    /// The demo opens on home; ⚙, then the demo computer, opens its console.
     @MainActor
     private func toTheConsole(_ app: XCUIApplication) {
-        let desk = app.buttons["computer-desk"]
-        XCTAssertTrue(desk.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
-        desk.tap()
+        openHome(app)
+        let demo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), app.debugDescription)
+        demo.tap()
     }
 
-    /// Home, through the sidebar's Settings.
+    /// Home, through ⚙.
     @MainActor
     private func openHome(_ app: XCUIApplication) {
-        let sidebar = app.buttons["Sidebar"]
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
-        sidebar.tap()
-        let settings = app.buttons["Settings"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        let settings = app.buttons["settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "home did not show: " + app.debugDescription)
         settings.tap()
         XCTAssertTrue(app.staticTexts["▰ matchblox"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
-    /// The sheet of a session's card, its pile opened first when the card is under it.
+    /// A row of desk by its name, scrolled into view.
     @MainActor
-    private func openSheet(_ app: XCUIApplication, _ name: String) {
-        let card = app.buttons["card-\(name)"]
-        XCTAssertTrue(app.buttons["pile-ios-native-list"].waitForExistence(timeout: 30), app.debugDescription)
-        if !card.exists {
-            let pile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "pile-", name)).firstMatch
-            XCTAssertTrue(pile.exists, "no card or pile holds \(name): \(app.debugDescription)")
-            pile.tap()
+    private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        let row = app.descendants(matching: .any)["row-desk-\(name)"]
+        for _ in 0..<10 {
+            if row.waitForExistence(timeout: 3), row.isHittable { return row }
+            app.swipeUp(velocity: .slow)
         }
-        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
-        card.tap()
-        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTFail("no row \(name) on desk: \(app.debugDescription)")
+        return row
     }
 
     @MainActor
     private func expectNeedsYou(_ app: XCUIApplication) {
-        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Needs you · ")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     @MainActor

@@ -11,8 +11,8 @@ protocol PhoneFeed: Sendable {
 
 extension PhoneStream: PhoneFeed {}
 
-/// The sessions of every paired computer, for the Needs you screen. Each computer has its own
-/// feed; the marks (seen, snoozed, cleared) stay on this phone.
+/// Home's one list: the desk's own list of every machine it reaches, as the desk sent it. Each
+/// paired computer has its own feed; the phone keeps no marks and sorts nothing.
 @MainActor
 @Observable
 final class NeedsYouModel {
@@ -32,35 +32,109 @@ final class NeedsYouModel {
         let feed: any PhoneFeed
         /// The computer's name, from its pairing: never what its stream says it is.
         let label: String
+        /// The host key the phone pinned at pairing, which a desk's list must name to stand in
+        /// for this computer.
+        let fingerprint: String
         var phase: Phase = .connecting
         var state: PhoneState?
+        /// The hello said `list`: the state is the desk's own list of every machine.
+        var list = true
         /// Why the feed stopped and does not come back by itself.
         var problem: String?
+        /// The review cards of its last snapshot.
+        var reviews = ReviewSnapshot()
+    }
+
+    /// One row of home, on the link it came on: answers and opens go back on that link.
+    struct Row: Identifiable, Equatable {
+        let link: Int
+        let session: PhoneSession
+
+        var id: String { "\(link) \(session.linkKey)" }
+    }
+
+    /// A row of home: a session, or a review that waits for the owner, which sits in NEEDS YOU.
+    enum Item: Identifiable, Equatable {
+        case session(Row)
+        case review(Review)
+
+        var id: String {
+            switch self {
+            case .session(let row): row.id
+            case .review(let review): "review " + review.id
+            }
+        }
+    }
+
+    /// A group of the desk's list, with its rows in the desk's order.
+    struct Section: Identifiable, Equatable {
+        /// The name, made unique when the desk names a group twice.
+        let id: String
+        let name: String
+        var items: [Item]
+
+        /// Its sessions, without the reviews.
+        var rows: [Row] {
+            items.compactMap { item -> Row? in
+                if case .session(let row) = item { return row }
+                return nil
+            }
+        }
+
+        /// What the header counts: each session once, so a review right after its session's row
+        /// adds nothing, as the island counts a session that waits for its review once.
+        var count: Int {
+            let sessions = self.rows
+            return items.filter {
+                guard case .review(let review) = $0 else { return true }
+                return !sessions.contains { $0.link == review.link && $0.session.own && $0.session.id == review.card.id }
+            }.count
+        }
+    }
+
+    typealias Machine = MachineChip
+
+    /// What home shows: every machine, or one.
+    enum Pick: Hashable {
+        case all
+        case machine(OnePairing.Source)
+    }
+
+    /// A computer paired directly that a desk now reaches: its rows come through `via`.
+    struct Direct: Identifiable, Equatable {
+        let link: Int
+        let host: Host
+        let name: String
+        let via: String
+
+        var id: Int { link }
+    }
+
+    /// A review that waits for the owner, on the link it came on.
+    struct Review: Identifiable, Equatable {
+        let link: Int
+        let card: ReviewCard
+
+        var id: String { "\(link) \(card.id)" }
     }
 
     private(set) var links: [Link] = []
-    var marks: [String: Marks] = [:]
-    var grouping: Cards.Grouping = .chain
-    /// The names of the open piles.
-    var open: Set<String> = []
+    /// The machine home shows, or every machine.
+    var chip: Pick = .all
+    /// Which link shows each machine, so each shows once.
+    private(set) var pairing = OnePairing()
     private(set) var now = Date()
-    /// The card whose sheet is up.
-    var sheet: Card?
+    /// The row whose sheet is up.
+    var sheet: Row?
     /// The session to open once the sheet is gone: a push under a sheet still on screen leaves
     /// the session screen blank.
     var opening: SessionTarget?
-    /// The repo the screen shows alone, picked in the sidebar.
-    var space: String?
-    /// The match head's stop.
-    var head = 0
-    /// A new card that arrived while the screen is open, for 1.5 s.
-    private(set) var banner: Card?
+    /// A row that came to ask while the screen is open, for 1.5 s.
+    private(set) var banner: Row?
     /// Counts the answers that went, for a firm tick each.
     private(set) var sends = 0
-    /// Counts the clears, for a firm tick each.
-    private(set) var clears = 0
-    /// `Cleared 3. Nothing was answered.`, for a moment after a clear.
-    private(set) var toast: String?
+    /// Counts the row acts that went (a hold, a snooze, Undo, a kill), for a light tick each.
+    private(set) var rowActs = 0
 
     /// What came of an answer.
     enum SendOutcome: Equatable {
@@ -71,57 +145,194 @@ final class NeedsYouModel {
         case refused(String)
     }
 
-    /// Every session is claimed under the name of the link it came on, and routed by it.
+    /// Each link's own sessions are claimed under its paired name.
     @ObservationIgnored private var names = PhoneLinks()
     /// One link per paired computer, which the sessions it opens share.
     @ObservationIgnored private let hostLinks = Links()
-    /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
-    /// the app opens its console with the line.
-    @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
     @ObservationIgnored private var tasks: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var settle: Task<Void, Never>?
+    @ObservationIgnored private var reviewTasks: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextID = 0
     @ObservationIgnored private var clock: Task<Void, Never>?
-    @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
-    /// The cards this screen has shown, so a new one drops in as a banner.
+    /// The asks this screen has shown, so a new one drops in as a banner.
     @ObservationIgnored private var shown: Set<String> = []
-    /// The links whose first state came: their cards are not new.
+    /// The links whose first state came: their asks are not new.
     @ObservationIgnored private var seeded: Set<Int> = []
-    @ObservationIgnored private let defaults = UserDefaults.standard
-    /// The answers that wait for their result, by act id, with their link's id.
-    @ObservationIgnored private var pending: [String: (link: Int, done: CheckedContinuation<SendOutcome, Never>)] = [:]
+    /// The acts that wait for their result, by act id, with their link's id and what they are
+    /// (`answer`, `hold`, …) for the words of a refusal.
+    @ObservationIgnored private var pending: [String: (link: Int, what: String, done: CheckedContinuation<SendOutcome, Never>)] = [:]
 
-    var cards: Cards {
-        var states = links.compactMap(\.state)
-        if let space {
-            states = states.map { state in
-                var state = state
-                state.sessions = state.sessions.filter { $0.repo == space }
-                return state
+    /// What home's rows are worked out from: they change only when one of these does.
+    private struct HomeInputs: Equatable {
+        struct Feed: Equatable {
+            let id: Int
+            let state: PhoneState?
+            let live: Bool
+            let list: Bool
+            let reviews: ReviewSnapshot
+        }
+
+        let chip: Pick
+        let hidden: Set<OnePairing.Source>
+        let feeds: [Feed]
+    }
+
+    /// Home's rows, worked out once for each change of their inputs: the list, the banner and an
+    /// island's link all read them, and a frame that changes nothing must not build them again.
+    @ObservationIgnored private var home: (inputs: HomeInputs, lists: [(link: Link, list: DeskList)], sections: [Section])?
+
+    private func worked() -> (lists: [(link: Link, list: DeskList)], sections: [Section]) {
+        let inputs = HomeInputs(
+            chip: chip, hidden: pairing.hidden,
+            feeds: links.map { HomeInputs.Feed(id: $0.id, state: $0.state, live: $0.phase == .live, list: $0.list, reviews: $0.reviews) }
+        )
+        if let home, home.inputs == inputs { return (home.lists, home.sections) }
+        let lists = buildLists()
+        let sections = buildSections(lists)
+        home = (inputs, lists, sections)
+        return (lists, sections)
+    }
+
+    /// Each link's rows for the chip, as its desk ordered them, without the machines another
+    /// link shows, and each session once (`OneRow`).
+    private var lists: [(link: Link, list: DeskList)] { worked().lists }
+
+    /// Only the links the chip shows take part: another link's copy of a session must not
+    /// win the row and leave the picked machine's chip without it.
+    private func buildLists() -> [(link: Link, list: DeskList)] {
+        let once = OneRow.once(links.filter { deskChip(on: $0) != nil }.compactMap { link in
+            link.state.map { state in
+                OneRow.List(link: link.id, live: link.phase == .live,
+                            sessions: state.sessions.filter { !pairing.hidden.contains(OnePairing.Source.of($0, link: link.id)) })
+            }
+        })
+        return links.compactMap { link in
+            guard var shown = link.state, let chip = deskChip(on: link) else { return nil }
+            shown.sessions = once.first { $0.link == link.id }?.sessions ?? []
+            return (link: link, list: DeskList(state: shown, chip: chip, list: link.list))
+        }
+    }
+
+    /// The pick as `link`'s desk names it; nil when the pick is a machine of another link.
+    private func deskChip(on link: Link) -> DeskList.Chip? {
+        switch chip {
+        case .all: return .all
+        case .machine(let source) where source.link == link.id: return source.host.map(DeskList.Chip.machine) ?? .own
+        case .machine: return nil
+        }
+    }
+
+    private func covered(_ link: Link) -> Bool {
+        pairing.hidden.contains(.own(link.id))
+    }
+
+    /// The desk's groups, in its order. A second paired computer adds its rows to the group of
+    /// the same name, after the first's. The reviews that wait are rows of NEEDS YOU, in the
+    /// desk's order (`DeskList.needsYou`); NEEDS YOU is always first.
+    var sections: [Section] { worked().sections }
+
+    private func buildSections(_ lists: [(link: Link, list: DeskList)]) -> [Section] {
+        var out: [Section] = []
+        var left = reviews
+        for (n, shown) in lists.enumerated() {
+            let link = shown.link.id
+            var groups = shown.list.groups.map { (name: $0.name, rows: $0.rows) }
+            let mine = left.filter { $0.link == link }
+            left.removeAll { $0.link == link }
+            if !mine.isEmpty, !groups.contains(where: { $0.name == DeskList.needsYou }) {
+                groups.insert((name: DeskList.needsYou, rows: []), at: 0)
+            }
+            var placed = false
+            for group in groups {
+                var items = group.rows.map { Item.session(Row(link: link, session: $0)) }
+                if group.name == DeskList.needsYou, !placed {
+                    placed = true
+                    items = DeskList.needsYou(group.rows, reviews: mine, session: \.card.id).map { entry -> Item in
+                        switch entry {
+                        case .session(let session): return .session(Row(link: link, session: session))
+                        case .review(let review): return .review(review)
+                        }
+                    }
+                }
+                Self.add(group.name, items, to: &out, merge: n > 0)
             }
         }
-        return Cards(states: states, marks: marks, now: now)
-    }
-
-    struct Space: Identifiable {
-        let name: String
-        let count: Int
-
-        var id: String { name }
-    }
-
-    /// The repos of every session, with their counts, most first.
-    var spaces: [Space] {
-        var counts: [String: Int] = [:]
-        for s in links.compactMap(\.state).flatMap(\.sessions) where !s.repo.isEmpty {
-            counts[s.repo, default: 0] += 1
+        // A computer with reviews and no list yet: its reviews lead NEEDS YOU.
+        if !left.isEmpty {
+            let items = left.map(Item.review)
+            if let i = out.firstIndex(where: { $0.name == DeskList.needsYou }) {
+                out[i].items = items + out[i].items
+            } else {
+                Self.add(DeskList.needsYou, items, to: &out, merge: true)
+            }
         }
-        return counts.map { Space(name: $0.key, count: $0.value) }.sorted { $0.count != $1.count ? $0.count > $1.count : $0.name < $1.name }
+        return out
     }
 
-    var chains: [PhoneChain] { links.compactMap(\.state).flatMap(\.chains) }
+    /// Adds a group's items: to the group of the same name when `merge`, else as a group of its
+    /// own. A NEEDS YOU that only a later computer has goes first.
+    private static func add(_ name: String, _ items: [Item], to out: inout [Section], merge: Bool) {
+        if merge, let i = out.firstIndex(where: { $0.name == name }) {
+            out[i].items += items
+            return
+        }
+        let again = out.filter { $0.name == name }.count
+        let section = Section(id: again == 0 ? name : "\(name) \(again + 1)", name: name, items: items)
+        if merge, name == DeskList.needsYou, again == 0 {
+            out.insert(section, at: 0)
+        } else {
+            out.append(section)
+        }
+    }
 
-    var meters: [PhoneMeter] { links.compactMap(\.state).flatMap(\.meters) }
+    /// One chip per machine: each desk's list of machines, or a paired computer that sends none.
+    /// A machine another link shows has no chip here.
+    var machines: [Machine] {
+        MachineChips.chips(links.map {
+            MachineChips.Link(id: $0.id, label: $0.label, live: $0.phase == .live, list: $0.list, hosts: $0.state?.hosts ?? [])
+        }, pairing: pairing)
+    }
+
+    /// The limits line: the chosen machine's, or under `All` the first paired computer's that
+    /// shows by itself.
+    var meters: [PhoneMeter] {
+        switch chip {
+        case .all:
+            return lists.first { !covered($0.link) }?.list.meters ?? []
+        case .machine(let source):
+            return lists.first { $0.link.id == source.link }?.list.meters ?? []
+        }
+    }
+
+    /// The machines the chip shows that a live desk cannot reach now.
+    var unreachable: [Machine] {
+        var pick: OnePairing.Source?
+        if case .machine(let source) = chip { pick = source }
+        return MachineChips.unreachable(machines, live: Set(links.filter { $0.phase == .live }.map(\.id)), pick: pick, pairing: pairing)
+    }
+
+    /// The computers whose matchblox sends its own sessions and no list of every machine.
+    var outdatedDesks: [String] {
+        links.filter { $0.state != nil && !$0.list && !covered($0) }.map(\.label)
+    }
+
+    /// The computers paired directly that a desk now reaches, for ⚙ to offer their removal.
+    var direct: [Direct] {
+        pairing.through.compactMap { item in
+            guard let link = self.link(item.link), let via = self.link(item.via) else { return nil }
+            return Direct(link: link.id, host: link.host, name: link.label, via: via.label)
+        }
+    }
+
+    /// The reviews that wait for the owner, on the machines the chip shows: a desk's reviews are
+    /// its own.
+    var reviews: [Review] {
+        links.flatMap { link -> [Review] in
+            if case .machine(let source) = chip, source != .own(link.id) { return [] }
+            return link.reviews.waiting.map { Review(link: link.id, card: $0) }
+        }
+    }
 
     /// Starts a feed for each paired host that has none yet, and stops the feeds of hosts that
     /// are no longer paired.
@@ -129,9 +340,8 @@ final class NeedsYouModel {
         let paired = Set(hosts.map(\.fingerprint))
         for link in links where !paired.contains(link.host.fingerprint) {
             tasks.removeValue(forKey: link.id)?.cancel()
-            finishAll(link: link.id, "\(link.label) is removed; the answer was not sent")
-        }
-        for link in links where !paired.contains(link.host.fingerprint) {
+            reviewTasks.removeValue(forKey: link.id)?.cancel()
+            finishAll(link: link.id) { "\(link.label) is removed; the \($0) was not sent" }
             names.remove(id: link.id)
         }
         links.removeAll { !paired.contains($0.host.fingerprint) }
@@ -139,12 +349,13 @@ final class NeedsYouModel {
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
                 for feed in DemoPhoneStream.load(now: now) {
-                    add(host: host, label: feed.label, feed: feed)
+                    add(host: host, label: feed.label, fingerprint: feed.fingerprint, feed: feed)
                 }
             } else {
-                add(host: host, label: host.label, feed: hostLinks.link(host))
+                add(host: host, label: host.label, fingerprint: host.fingerprint, feed: hostLinks.link(host))
             }
         }
+        refreshPairing()
         if clock == nil {
             clock = Task { [weak self] in
                 while !Task.isCancelled {
@@ -158,6 +369,70 @@ final class NeedsYouModel {
     /// Pocket left or came back to the screen: the unlock keeps the console's grace.
     func scene(active: Bool) {
         hostLinks.scene(active: active)
+    }
+
+    /// A pull on home: each computer out of reach dials again now, and the relative times move.
+    /// It ends when every link is live, or after `refreshWait`; a live desk sends its next state
+    /// as soon as anything changes, so there is nothing more to ask it.
+    func refresh() async {
+        now = Date()
+        for link in links where link.phase != .live && !link.host.isDemo {
+            let core = hostLinks.link(link.host).core
+            Task { await core.tryAgain() }
+        }
+        let deadline = Date().addingTimeInterval(Self.refreshWait)
+        while Date() < deadline, links.contains(where: { $0.phase != .live }), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    static let refreshWait: TimeInterval = 5
+
+    /// Drops a demo computer paired directly, as removing its pairing does for a real one.
+    func removeDemo(link id: Int) {
+        guard let link = self.link(id), link.host.isDemo else { return }
+        tasks.removeValue(forKey: id)?.cancel()
+        finishAll(link: id) { "\(link.label) is removed; the \($0) was not sent" }
+        names.remove(id: id)
+        links.removeAll { $0.id == id }
+        refreshPairing()
+    }
+
+    /// What the pairing is worked out from.
+    private struct PairingInput: Equatable {
+        let link: Int
+        let fingerprint: String
+        let state: PhoneState?
+        let live: Bool
+        let list: Bool
+    }
+
+    @ObservationIgnored private var pairingInputs: [PairingInput]?
+
+    /// Works out again which link shows each machine, after any link's state or reach changes:
+    /// only when one did, or `again` when its grace ran out.
+    private func refreshPairing(again: Bool = false) {
+        let inputs = links.map {
+            PairingInput(link: $0.id, fingerprint: $0.fingerprint, state: $0.state, live: $0.phase == .live, list: $0.list)
+        }
+        guard again || inputs != pairingInputs else { return }
+        pairingInputs = inputs
+        pairing.update(inputs.map {
+            OnePairing.Feed(link: $0.link, fingerprint: $0.fingerprint, state: $0.state, live: $0.live && $0.list)
+        })
+        // A desk's rows that differ from a machine's own give its pairing back once the grace runs
+        // out, though no feed changes then.
+        settle?.cancel()
+        if let at = pairing.settles {
+            settle = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                self?.refreshPairing(again: true)
+            }
+        }
+        if case .machine(let source) = chip, !machines.contains(where: { $0.source == source }) {
+            chip = .all
+        }
     }
 
     /// Why feeds stopped, once each: one cancelled Face ID stops every computer with one line.
@@ -175,24 +450,16 @@ final class NeedsYouModel {
         }
     }
 
-    /// `Can't reach desk yet · seen 4 min ago` for a session of a computer that the feed has
-    /// tried to reach for longer than `QuietRetry.window`. A shorter drop says nothing.
-    func reachLine(_ session: PhoneSession) -> String? {
-        guard let link = self.link(of: session),
-              case .reaching(let since, says: true) = link.phase else { return nil }
-        return "Can't reach \(link.label) yet · seen \(CardText.ago(since, now: now))"
-    }
-
-    /// `Can't reach build-box yet · trying again`, for each computer that is not live, so
-    /// `Nothing needs you` never stands alone while one of them may have agents waiting.
+    /// `Can't reach desk yet · trying again`, for each computer that is not live, so the list
+    /// never stands empty and quiet while one of them may have agents waiting.
     var reachLines: [String] {
         links.compactMap { link in
-            guard link.problem == nil else { return nil }
+            guard link.problem == nil, !covered(link) else { return nil }
             switch link.phase {
             case .reaching(let since, says: true):
                 return link.state == nil
                     ? "Can't reach \(link.label) yet · trying again"
-                    : "Can't reach \(link.label) yet · seen \(CardText.ago(since, now: now))"
+                    : "Can't reach \(link.label) yet · seen \(RowText.ago(since, now: now))"
             case .connecting where link.state == nil, .reaching(_, says: false) where link.state == nil:
                 return "Connecting to \(link.label)…"
             case .connecting, .reaching, .live, .outdated:
@@ -201,12 +468,42 @@ final class NeedsYouModel {
         }
     }
 
-    /// The paired host whose feed sent this session.
-    func host(of session: PhoneSession) -> Host? {
-        link(of: session)?.host
+    /// The row's computer cannot be reached now: it dims.
+    func away(_ row: Row) -> Bool {
+        guard let link = self.link(row.link), case .reaching(_, says: true) = link.phase else { return false }
+        return true
     }
 
-    /// The sessions the feeds of `host` list now: the demo's two computers share one host.
+    /// The session a row opens: on the paired host whose feed listed it, on the row's machine.
+    func target(of row: Row) -> SessionTarget? {
+        self.link(row.link).map {
+            SessionTarget(host: $0.host, id: row.session.id, name: row.session.name, machine: row.session.answerHost)
+        }
+    }
+
+    /// The row home lists that a link names, on a feed of `host`: an asking island top or buzz
+    /// opens its answer sheet. Nil before a list names it.
+    func row(named link: OpenLink, on host: Host) -> Row? {
+        sections.lazy.flatMap(\.rows).first {
+            self.link($0.link)?.host.fingerprint == host.fingerprint && link.names($0.session)
+        }
+    }
+
+    /// The machine a session opens on: the target's, else the one a feed of its host lists it
+    /// on, else nil, for the desk's list to name.
+    func machine(of target: SessionTarget) -> String? {
+        if let machine = target.machine { return machine }
+        return sessions(of: target.host).first { $0.id == target.id }?.answerHost
+    }
+
+    /// Whether a desk of `host` reaches `machine` now; nil when no list names it.
+    func reachable(_ machine: String, on host: Host) -> Bool? {
+        links.lazy.filter { $0.host.fingerprint == host.fingerprint && $0.list }
+            .compactMap { $0.state?.hosts.first { $0.name == machine }?.reachable }
+            .first
+    }
+
+    /// The sessions the feeds of `host` list now: the demo's computers share one host.
     func sessions(of host: Host) -> [PhoneSession] {
         links.filter { $0.host.fingerprint == host.fingerprint }.compactMap(\.state).flatMap(\.sessions)
     }
@@ -221,93 +518,58 @@ final class NeedsYouModel {
         return (core, link.label)
     }
 
-    /// Hides the cards for 15 minutes; nothing reaches the host.
-    func snooze(_ cards: [Card]) {
-        now = Date()
-        for card in cards {
-            marks[card.session.host, default: Marks()].snooze(card.session, now: now)
+    /// The link a review opens on, and the host its chat opens on.
+    func reviewHost(_ review: Review) -> (core: HostLinkCore, host: Host)? {
+        guard let link = self.link(review.link), let core = hostLinks.core(link.host, computer: link.label) else { return nil }
+        return (core, link.host)
+    }
+
+    /// The row as the latest state of its computer has it.
+    func session(of row: Row) -> PhoneSession? {
+        self.link(row.link)?.state?.sessions.first { $0.linkKey == row.session.linkKey }
+    }
+
+    /// Sends an act on a row, and only to a computer that is live: one it cannot reach refuses it
+    /// here. A row of another machine names it, and the desk relays the act there. `what` names
+    /// the act in a refusal.
+    func send(_ act: PhoneAct, for row: Row, what: String = "answer") async -> SendOutcome {
+        guard let link = self.link(row.link) else {
+            return .refused("\(row.session.host) is not connected; the \(what) was not sent")
         }
-        save()
-    }
-
-    /// Removes the cards until their sessions ask again or finish another turn; nothing reaches
-    /// the host.
-    func clear(_ cards: [Card]) {
-        guard !cards.isEmpty else { return }
-        for card in cards {
-            marks[card.session.host, default: Marks()].clear(card.session)
-        }
-        save()
-        clears += 1
-        toast = "Cleared \(cards.count). Nothing was answered."
-        toastTask?.cancel()
-        toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
-            self?.toast = nil
-        }
-    }
-
-    /// The owner opened the session: its finished turn is seen.
-    func opened(_ session: PhoneSession) {
-        marks[session.host, default: Marks()].open(session)
-        save()
-    }
-
-    /// The marks of each real computer, kept per host on this phone. The demo's are not kept.
-    private func save() {
-        for link in links where !link.host.isDemo {
-            guard let mark = marks[link.label], let data = try? JSONEncoder().encode(mark) else { continue }
-            defaults.set(data, forKey: Self.marksKey(link.host))
-        }
-    }
-
-    private func loadMarks(_ link: Link) {
-        guard marks[link.label] == nil, let data = defaults.data(forKey: Self.marksKey(link.host)),
-              let mark = try? JSONDecoder().decode(Marks.self, from: data) else { return }
-        marks[link.label] = mark
-    }
-
-    /// By the host's key fingerprint: a host that renames itself keeps its marks.
-    private static func marksKey(_ host: Host) -> String { "needsYou.marks." + host.fingerprint }
-
-    /// The link a session came on, by the name it was claimed under.
-    private func link(of session: PhoneSession) -> Link? {
-        guard let id = names.link(of: session) else { return nil }
-        return links.first(where: { $0.id == id })
-    }
-
-    /// The session as the latest state of its computer has it.
-    func session(of card: Card) -> PhoneSession? {
-        link(of: card.session)?.state?.sessions.first(where: { $0.key == card.session.key })
-    }
-
-    /// Sends an answer, and only to a computer that is live: one it cannot reach refuses it here.
-    func send(_ act: PhoneAct, for session: PhoneSession) async -> SendOutcome {
-        guard let link = self.link(of: session) else {
-            return .refused("\(session.host) is not connected; the answer was not sent")
-        }
-        let unreached = "Can't reach \(link.label) yet; the answer was not sent"
+        let unreached = "Can't reach \(link.label) yet; the \(what) was not sent"
         guard link.phase == .live else { return .refused(unreached) }
+        var act = act
+        act.host = row.session.answerHost
+        let sent = act
         let id = UUID().uuidString
         let feed = link.feed
         let outcome = await withCheckedContinuation { (done: CheckedContinuation<SendOutcome, Never>) in
-            pending[id] = (link.id, done)
+            pending[id] = (link.id, what, done)
             Task { @MainActor in
-                if await !feed.send(act, id: id) { self.finish(id, .refused(unreached)) }
+                if await !feed.send(sent, id: id) { self.finish(id, .refused(unreached)) }
             }
         }
-        if outcome == .sent { sends += 1 }
+        if outcome == .sent {
+            if what == "answer" { sends += 1 } else { rowActs += 1 }
+        }
         return outcome
     }
 
-    /// A card is new when its session asks a new question or finishes a new turn.
-    private static func key(_ card: Card) -> String {
-        card.id + " " + (card.session.ask?.id ?? "") + " " + (card.at.map { "\($0.timeIntervalSince1970)" } ?? "")
+    private func link(_ id: Int) -> Link? {
+        links.first { $0.id == id }
     }
 
-    private func drop(_ card: Card) {
-        banner = card
+    /// An ask is new when its session asks a new question or changes again.
+    private static func key(_ row: Row) -> String {
+        row.id + " " + (row.session.ask?.id ?? "") + " " + (row.session.statusAt.map { "\($0.timeIntervalSince1970)" } ?? "")
+    }
+
+    private var asking: [Row] {
+        sections.flatMap(\.rows).filter(\.session.asks)
+    }
+
+    private func drop(_ row: Row) {
+        banner = row
         bannerTask?.cancel()
         bannerTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1500))
@@ -320,17 +582,18 @@ final class NeedsYouModel {
         pending.removeValue(forKey: id)?.done.resume(returning: outcome)
     }
 
-    private func finishAll(link: Int, _ why: String) {
+    private func finishAll(link: Int, _ why: (String) -> String) {
         for (act, wait) in pending where wait.link == link {
-            finish(act, .refused(why))
+            finish(act, .refused(why(wait.what)))
         }
     }
 
-    private func add(host: Host, label: String, feed: any PhoneFeed) {
-        let link = Link(id: nextID, host: host, feed: feed, label: names.add(id: nextID, label: label))
+    private func add(host: Host, label: String, fingerprint: String, feed: any PhoneFeed) {
+        let link = Link(id: nextID, host: host, feed: feed, label: names.add(id: nextID, label: label), fingerprint: fingerprint)
         nextID += 1
         links.append(link)
         listen(link)
+        watchReviews(link)
     }
 
     private func listen(_ link: Link) {
@@ -344,19 +607,42 @@ final class NeedsYouModel {
         }
     }
 
+    /// The review cards of a real computer's link, after each of its snapshots. The demo has
+    /// none, but for the UI test's `-demoReview`.
+    private func watchReviews(_ link: Link) {
+        #if DEBUG
+        if link.host.isDemo, let i = links.firstIndex(where: { $0.id == link.id }) {
+            links[i].reviews = DemoPhoneStream.reviews(on: link.label)
+            return
+        }
+        #endif
+        guard !link.host.isDemo, let core = hostLinks.core(link.host, computer: link.label) else { return }
+        let id = link.id
+        reviewTasks[id] = Task { [weak self] in
+            for await cards in core.reviewFeed() {
+                guard let self, let i = self.links.firstIndex(where: { $0.id == id }) else { return }
+                if self.links[i].reviews != cards { self.links[i].reviews = cards } // each snapshot sends them again
+            }
+        }
+    }
+
     private func handle(_ event: PhoneStream.Event, link: Int) {
         guard let id = links.firstIndex(where: { $0.id == link }) else { return }
         switch event {
-        case .live:
+        case .live(_, _, let list):
             links[id].phase = .live
+            links[id].list = list
+            refreshPairing()
         case .state(let state):
-            let before = Set(cards.cards.map(Self.key))
-            links[id].state = names.claim(state, for: link)
-            links[id].problem = nil
-            if !links[id].host.isDemo { loadMarks(links[id]) }
-            now = Date()
-            let after = cards.cards
-            if seeded.contains(link), let new = after.first(where: { $0.kind != .done && !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
+            // The same state again changes nothing on screen: home and the pairing stay as they are.
+            let claimed = names.claim(state, for: link)
+            if links[id].problem != nil { links[id].problem = nil }
+            guard claimed != links[id].state else { break }
+            let before = Set(asking.map(Self.key))
+            links[id].state = claimed
+            refreshPairing()
+            let after = asking
+            if seeded.contains(link), let new = after.first(where: { !before.contains(Self.key($0)) && !shown.contains(Self.key($0)) }) {
                 drop(new)
             }
             seeded.insert(link)
@@ -365,18 +651,20 @@ final class NeedsYouModel {
             switch outcome {
             case .sent: finish(actID, .sent)
             case .gone: finish(actID, .gone)
-            case .failed(let why): finish(actID, .refused("\(links[id].label) refused the answer: \(why)"))
+            case .failed(let why):
+                let what = pending[actID]?.what ?? "answer"
+                finish(actID, .refused("\(links[id].label) refused the \(what): \(why)"))
             }
         case .error(let why):
             links[id].problem = why
         case .outdated(let outdated):
             links[id].phase = .outdated(outdated)
-            if links.allSatisfy({ $0.state == nil }) {
-                onFallback(links[id].host, Opening.fallbackLine(host: links[id].label, update: outdated))
-            }
+            refreshPairing()
         case .reaching(let since, let says):
             links[id].phase = .reaching(since: since, says: says)
-            finishAll(link: link, "Can't reach \(links[id].label) yet; the answer was not sent")
+            refreshPairing()
+            let label = links[id].label
+            finishAll(link: link) { "Can't reach \(label) yet; the \($0) was not sent" }
         case .opened, .output, .ended, .pong:
             break
         }

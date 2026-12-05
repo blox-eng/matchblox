@@ -18,10 +18,15 @@ extension LinkTransport {
 /// Pocket's one link to a computer: one connection carries the Needs you feed and every open
 /// session, each session by its own stream. `LinkSchedule` decides when it dials, pings and
 /// hangs up. A session asked before the host's hello waits for it: a host that streams panes
-/// gets the open, an older one refuses it here. After a drop each session resumes where it was.
+/// gets the open, an older one refuses it here. A desk that sends its list refuses an id it has not
+/// listed to this phone, so there the open also waits for the connection's first list. After a
+/// drop each session resumes where it was.
 public actor HostLinkCore {
     private struct Pane {
         let id: String
+        /// The machine the desk relays the session to; "" for the desk's own, nil until the
+        /// desk's list names it.
+        var host: String?
         var cols: Int
         var rows: Int
         /// The size the host has: the last open's or size message's.
@@ -45,6 +50,10 @@ public actor HostLinkCore {
     private var phone: PhoneStream?
     /// The hello's `panes`; nil until this connection is live.
     private var streamsPanes: Bool?
+    /// The hello's `list`: opens wait for this connection's first list.
+    private var sendsList = false
+    /// This connection's hello named its own machine so.
+    private var helloHost = ""
     /// The host's matchblox speaks no phone mode this Pocket reads: no dial until the feed asks again.
     private var outdated: PhoneStream.Outdated?
     /// The fix line of a link that stopped: no dial until the feed asks again.
@@ -68,6 +77,8 @@ public actor HostLinkCore {
     private var dropped: Set<String> = []
     private var seen: Date?
     private var downSince: ContinuousClock.Instant?
+    /// Who reads the review cards: each gets them after every snapshot.
+    private var reviewFeeds: [UUID: AsyncStream<ReviewSnapshot>.Continuation] = [:]
 
     /// `log` gets one line per open, with no pane text. `snapshotRead` runs where a snapshot is read.
     /// `now` is the link's clock, moved by the tests past its waits.
@@ -100,9 +111,42 @@ public actor HostLinkCore {
         return await phone.send(act, id: id)
     }
 
-    /// Opens a listed session by its phone id. The stream ends when the session ends, is
-    /// refused or is closed; ending it closes the session.
-    public func openPane(id: String, cols: Int, rows: Int) async -> AsyncStream<PaneEvent> {
+    /// Sends one act and waits for its answer; nil, and nothing sent, when the link is not live,
+    /// and nil too when it drops before the answer.
+    public func ask(_ act: PhoneAct, id: String) async -> PhoneStream.Reply? {
+        guard let phone else { return nil }
+        return await phone.ask(act, id: id)
+    }
+
+    /// The review and rule cards of this connection's last snapshot.
+    public func reviews() async -> ReviewSnapshot {
+        await phone?.reviews ?? ReviewSnapshot()
+    }
+
+    /// The review cards now, then again after each snapshot, until the stream is dropped. It
+    /// keeps only the newest: a slow reader skips to the cards of now.
+    public nonisolated func reviewFeed() -> AsyncStream<ReviewSnapshot> {
+        let (cards, out) = AsyncStream<ReviewSnapshot>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let key = UUID()
+        out.onTermination = { _ in Task { await self.dropReviewFeed(key) } }
+        Task { await self.addReviewFeed(key, out) }
+        return cards
+    }
+
+    private func addReviewFeed(_ key: UUID, _ out: AsyncStream<ReviewSnapshot>.Continuation) async {
+        reviewFeeds[key] = out
+        out.yield(await reviews())
+    }
+
+    private func dropReviewFeed(_ key: UUID) {
+        reviewFeeds[key] = nil
+    }
+
+    /// Opens a listed session by its phone id. `host` is the machine the desk relays it to, ""
+    /// for the desk's own, nil when the tap does not know (a link, a buzz, the kept place): the
+    /// desk's list names it then. The stream ends when the session ends, is refused or is
+    /// closed; ending it closes the session.
+    public func openPane(id: String, host: String? = nil, cols: Int, rows: Int) async -> AsyncStream<PaneEvent> {
         let (events, out) = AsyncStream<PaneEvent>.makeStream()
         if let outdated {
             out.yield(.refused(code: Self.code(outdated)))
@@ -116,16 +160,16 @@ public actor HostLinkCore {
         }
         let key = nextPane
         nextPane += 1
-        panes[key] = Pane(id: id, cols: cols, rows: rows, screen: PaneScreen(name: id, host: label), asked: now(), out: out)
+        panes[key] = Pane(id: id, host: host, cols: cols, rows: rows, screen: PaneScreen(name: id, host: label), asked: now(), out: out)
         out.onTermination = { _ in Task { await self.forget(key) } }
         if !started {
             start()
             await act(schedule.on(.foreground, at: now()))
         }
         switch streamsPanes {
-        case true?: await sendOpen(key)
+        case true? where listed: await sendOpen(key)
+        case true?, nil: break
         case false?: finish(key, .refused(code: "matchblox"))
-        case nil: break
         }
         return events
     }
@@ -290,9 +334,16 @@ public actor HostLinkCore {
         await transport.close()
     }
 
+    /// The connection may take opens: a desk that sends its list has sent the first.
+    private var listed: Bool {
+        !sendsList || state != nil
+    }
+
     private func forgetConnection() {
         phone = nil
         streamsPanes = nil
+        sendsList = false
+        helloHost = ""
         early = [:]
         dropped = []
         hello = nil
@@ -302,19 +353,33 @@ public actor HostLinkCore {
     private func handle(_ event: PhoneStream.Event) async {
         await act(schedule.on(event == .pong ? .pong : .heard, at: now()))
         switch event {
-        case .live(_, let streams):
+        case .live(let host, let streams, let list):
             seen = Date()
             downSince = nil
             streamsPanes = streams
+            sendsList = list
+            helloHost = host
             hello = event
             feedOut?.yield(event)
             for key in panes.keys.sorted() {
-                if streams { await sendOpen(key) } else { finish(key, .refused(code: "matchblox")) }
+                if !streams {
+                    finish(key, .refused(code: "matchblox"))
+                } else if listed {
+                    await sendOpen(key)
+                }
             }
         case .state:
             seen = Date()
+            let first = !listed
             state = event
             feedOut?.yield(event)
+            if first, streamsPanes == true {
+                for key in panes.keys.sorted() { await sendOpen(key) }
+            }
+            if !reviewFeeds.isEmpty {
+                let cards = await reviews()
+                for out in reviewFeeds.values { out.yield(cards) }
+            }
         case .result, .error:
             seen = Date()
             feedOut?.yield(event)
@@ -343,9 +408,14 @@ public actor HostLinkCore {
     }
 
     private func sendOpen(_ key: Int) async {
-        guard let phone, let pane = panes[key], pane.request == nil else { return }
+        guard let phone, var pane = panes[key], pane.request == nil else { return }
+        if pane.host == nil, let machine = machine(of: pane.id) {
+            pane.host = machine
+            panes[key]?.host = machine
+        }
         let resume = pane.screen.stream.map { PaneResume(stream: $0, seq: pane.screen.seq) }
-        guard let request = await phone.open(id: pane.id, cols: pane.cols, rows: pane.rows, resume: resume) else { return }
+        guard let request = await phone.open(id: pane.id, host: pane.host, cols: pane.cols, rows: pane.rows, resume: resume)
+        else { return }
         // The write can outlast its connection: the next one opens the session itself.
         guard self.phone === phone else { return }
         guard panes[key] != nil else {
@@ -440,11 +510,28 @@ public actor HostLinkCore {
         _ = await phone?.close(stream: opened.stream)
     }
 
+    /// The machine the connection's list names for a session id: "" for the desk's own.
+    private func machine(of id: String) -> String? {
+        guard case .state(let list)? = state, let session = list.sessions.first(where: { $0.id == id }) else { return nil }
+        return session.host == helloHost || session.host == list.host ? "" : session.host
+    }
+
     private func key(of stream: String) -> Int? {
         panes.first(where: { $0.value.screen.stream == stream })?.key
     }
 
     private static func code(_ side: PhoneStream.Outdated) -> String {
         side == .host ? "matchblox" : "pocket"
+    }
+}
+
+/// A review's acts go over the link, each with a fresh id.
+extension HostLinkCore: ReviewHost {
+    public nonisolated var name: String { label }
+
+    public func ask(_ act: PhoneAct) async -> ReviewReply {
+        guard let reply = await ask(act, id: UUID().uuidString) else { return .unreached }
+        if let err = reply.err { return .refused(err) }
+        return .answered(reply.body)
     }
 }

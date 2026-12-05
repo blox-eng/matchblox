@@ -1,0 +1,17 @@
+{"host":"","name":"api-fix","group":"NEEDS YOU"}
+{"host":"","name":"stoker-s1","group":"NEEDS YOU"}
+{"host":"","name":"chain-a","group":"NEEDS YOU"}
+{"host":"","name":"chain-b","group":"NEEDS YOU"}
+{"host":"","name":"migrate","group":"NEEDS YOU"}
+{"host":"build-box","name":"question","group":"NEEDS YOU"}
+{"host":"","name":"docs","group":"NEEDS YOU"}
+{"host":"build-box","name":"api-fix","group":"WORKING"}
+{"host":"build-box","name":"stoker","group":"WORKING"}
+{"host":"build-box","name":"chain-y","group":"WORKING"}
+{"host":"build-box","name":"chain-x","group":"WORKING"}
+{"host":"","name":"pocket","group":"WORKING"}
+{"host":"build-box","name":"review","group":"WORKING"}
+{"host":"","name":"notes","group":"QUIET"}
+{"host":"build-box","name":"notes","group":"QUIET"}
+{"host":"","name":"cold","group":"QUIET"}
+{"host":"","name":"parked","group":"HELD"}

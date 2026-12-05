@@ -6,55 +6,101 @@ into a pane and back without tmux keys.
 
 ## Needs you
 
-Pocket opens on **Needs you**, over every paired computer. It shows the
-sessions that need you, and you answer them from this one screen. A tap
-on a session opens its pane: see [Open a session](#open-a-session).
+Pocket opens on **Needs you**: one list of every session on the computer
+you paired and on each machine it reaches. It is the desk's own list, in
+the desk's own order. You answer or open each session from this one
+screen.
 
-- A session is a card when it asks a question, shows an approval, or
-  finished a turn that you did not see on this phone. A card shows its
-  agent, repo and computer, its age, its name, its state (`Asks`,
-  `Allow?` or `Done`) and two lines of what it says.
-- A session whose push waits for your review is a card too, with its
-  commits, files and why. A push that changes no file but rewrites
-  history also counts the commits it drops: the review's `drops` field,
-  which an older Pocket ignores. A branch the agent pushed and you did not
-  approve yet is no card and no buzz: it waits for you on the desk as
-  `ready for review`, and blocks nothing. A session that runs
-  outside tmux has its card by its name. A review of a checkout no live
-  session is in sends no card: it waits on the desk until a session
-  starts there.
+```
+ ● desk   ● build-box   All                           ⚙
+ 5h 42% · week 18%
+ NEEDS YOU 2
+   ✻ api-fix   desk · 4 min        Run the migrations?
+   ✻ docs      build-box · 1 min   Allow the edit?
+ WORKING 3
+ QUIET 4
+ HELD 1
+```
+
+- The groups are the console's: `NEEDS YOU`, `WORKING`, `QUIET` and
+  `HELD`, with the same order inside each group and the same chain heads.
+  The desk builds the list once, for its console and for the phone, so a
+  session sits in the same group on both. See [The list](console.md#the-list).
+- A row shows its agent's mark, its name, its machine and age
+  (`build-box · 1 min`), and what it asks or last said. A held row says
+  until when, such as `Held until 14:30`.
+- A change that waits for your review is a row of `NEEDS YOU`, right after
+  its session, with its commits, files and why. A push that changes no file
+  but rewrites history also counts the commits it drops: the review's
+  `drops` field, which an older Pocket ignores. A tap opens the review. See
+  [Review before the push](review.md).
+- A branch the agent pushed and you did not approve yet is no row and no
+  buzz: it waits for you on the desk as `ready for review`, and blocks
+  nothing. A review of a checkout no live session is in sends no row: it
+  waits on the desk until a session starts there.
+- A group with no session draws nothing. With no session at all, the list
+  says `No sessions`.
+- Pocket keeps no marks of its own. A session leaves `NEEDS YOU` when the
+  desk says so.
 - One Face ID prompt opens every paired computer. If you cancel it, the
   screen says `Face ID did not unlock. Tap Try again.` Tap `Try again` to
   ask once more for all of them.
-- The header says `Needs you · N`. Each computer has a dot: live,
-  connecting, or out of reach.
-- The switch under the header groups the cards by **Chain**, **Repo** or
-  **Computer**. Chain is the default. A session in no chain goes under
-  `No chain`. Each group shows its name and its count.
-- A group with two or more cards is a pile. The newest card is on top,
-  with a count badge. Tap the pile to open it into a column. `Show less`
-  folds it again.
-- Under the groups, `Other sessions` has one line for each session that is
-  not a card: working, idle, held, out of limit, failed, snoozed or
-  cleared. Tap a line to open its session. Each session is a card or a
-  line there.
-- With no cards, the screen says `Nothing needs you`. Under it, each
-  computer Pocket cannot reach says so, such as
-  `Can't reach desk yet · trying again` or
-  `Can't reach desk yet · seen 4 min ago`: its agents may be waiting.
-- A new card that comes while Pocket is open drops in from the top, then
-  goes onto its pile.
+
+### Every machine through the desk
+
+The phone pairs with one computer, here `desk`. Every machine in desk's
+hosts file (the hosts you added with `matchblox connect`, see
+[Remote hosts](remote.md)) shows through it. It is one hop: Pocket shows
+desk's sessions and those of each machine desk lists, not the machines
+those machines reach. Desk carries everything between the phone and
+`build-box`: the list, the panes, your answers and acts, and the buzz of
+each wait. The phone holds no key to `build-box`, and desk's ssh key never
+reaches the phone.
+
+- A machine that you also paired directly shows once, through desk.
+  Settings (`⚙`) then says `build-box now comes through desk`, with
+  `Remove the direct pairing`. It asks first: `remove` or `keep`.
+- Pocket hands a machine to desk only when desk vouches for the host key
+  you paired with, and desk lists the same sessions as `build-box` itself.
+  Until then, the direct pairing shows `build-box`, and desk's rows for it
+  stay hidden.
+- The console's own views (hidden hosts, `s`, the search) stay on the
+  console. They never change the phone's list.
+
+### Machine chips
+
+The chips sit at the top: one for each machine, then `All`. Pocket opens
+on `All`.
+
+- A chip's dot says whether its machine is reachable now.
+- A tap on a machine's chip shows only its rows, and its limits under the
+  chips: `5h 42% · week 18%`. `All` shows every machine, with the limits
+  of the computer you paired.
+- Two machines with one name read `build-box via laptop` on the chip of
+  the one that comes through `laptop`.
+- `⚙` at the right opens Settings: your computers, pairing, Live Activity,
+  text size and `Raw console`.
+
+### Tap or hold a row
+
+- A tap on a row whose agent asks (a question, a menu, a permission) opens
+  the answer sheet.
+- A tap on any other row opens its session straight away. See
+  [Open a session](#open-a-session).
+- A long press always opens the session, also on a row that asks.
+- A chain head with no pane opens nothing. Pocket says
+  `This chain runs without a pane`.
 
 ### Answer in two taps
 
-- Tap a card. A sheet opens with the question or the last words, the last
-  lines of output, and `Open session ▸`.
+- The sheet shows the question or the last words, the last lines of
+  output, and `Open session ▸`.
 - For a question, the sheet lists the options. Tap an option to mark it:
   the sheet says `tap again to send`. Tap the same option again to send
-  it. The card leaves its pile. A tap on another option moves the mark.
+  it. A tap on another option moves the mark. The answer goes to the
+  row's own machine, through desk for `build-box`.
 - For an approval, the sheet has no answer buttons. Approvals are answered
   in the session, where the full command shows. Tap `Open session ▸`.
-- For a finished turn, the sheet shows what the session said.
 - If the question changed before your answer landed, the sheet says
   `This question is gone.` and what the session asks now. Nothing is
   typed.
@@ -64,80 +110,60 @@ on a session opens its pane: see [Open a session](#open-a-session).
 - If the computer refuses the answer, the sheet says why and keeps the
   mark. Tap again to send again.
 - Swipe the sheet down, or tap outside it, to close it.
-- `Open session ▸` opens the session's pane (see
-  [Open a session](#open-a-session)). Opening a session marks its finished
-  turn as seen.
 
-### Swipe, snooze and clear
+### Swipe to hold, snooze or kill
 
-- Swipe left on a card to show **Snooze**, **Answer** and **Clear**. On a
-  finished turn, **Answer** is **Open**. Tap the card to close them.
-- **Snooze** hides the card for 15 minutes. The session shows under
-  `Other sessions` as `Snoozed until` and the time. Then the card comes
-  back.
-- **Answer** opens the sheet. **Open** opens the session.
-- **Clear** removes the card. A long swipe left clears it in one move.
-- On a folded pile, the swipe shows **Snooze**, **Show** and **Clear** for
-  the whole group. **Show** opens the pile.
-- Swipe right does nothing. No swipe answers yes or no.
-- `✕` on a group header turns into `Clear`. Tap it again to clear the
-  group. `✕` beside the switch turns into `Clear all`. Tap it again to
-  clear every card. A note says, for example,
-  `Cleared 3. Nothing was answered.`
-- Snooze and clear never answer and never type a key. A cleared session
-  comes back as a card when it asks something new or finishes another
-  turn. The phone keeps these marks. The computer does not get them.
+Swipe a row, as in Mail. Each swipe acts on the row's own machine, so the
+console shows the same result.
 
-### The match head on Needs you
+- **Swipe right: `Hold`.** A full swipe holds. The row moves to `HELD`, and
+  `Held` shows with `Undo` for 5 s. On a held row, the right swipe is
+  `Let go`.
+- **Swipe left: `15 min`, `Snooze` and `Kill`.** A full swipe snoozes for
+  15 min. `Snooze` offers `15 min`, `1 h` and `Until it asks again`. A
+  snooze is a hold that lifts itself: the row waits in `HELD`, then goes
+  back to its group, and a row that asks then buzzes. `Snoozed 15 min`
+  shows with `Undo` for 5 s.
+- **`Kill` is never a full swipe.** It always asks, such as
+  `Kill api-fix on build-box?`, with a red `Kill` and `Cancel`.
+- A swipe never answers and never types a key. If the session ended
+  meanwhile, Pocket says `That session ended`.
+- A chain head with no pane has no swipes. VoiceOver offers the same acts
+  in its actions.
 
-The match head stays at the bottom of the screen, under your thumb.
+### When a machine is out of reach or out of date
 
-- Push it up or down. A highlight steps from card to card, with a soft tap
-  for each step. A folded pile is one step. An open pile has one step for
-  each card. Each line of `Other sessions` is a step.
-- Tap the head to open the highlighted card's sheet, or the highlighted
-  pile.
-- Hold the head for half a second to open the highlighted session.
-
-### The sidebar
-
-Tap `☰`, or swipe in from the left edge. The sidebar shows:
-
-- **Computers**: each paired computer, live, connecting or out of reach,
-  and when it was last seen. With `Raw console` on, tap one to open its
-  console.
-- **Spaces**: the repos and the count of sessions in each. Tap one to show
-  only its sessions.
-- **Chains**: each chain and its count of sessions.
-- **Usage**: the meters of each account.
-- **Pocket**: `Settings`, and `Pair a computer`.
-
-### When a computer is out of reach or out of date
-
-- When a computer sleeps or its connection drops, Pocket tries again as the
-  console does: 1, 2, 4, 8 s apart, then every 10 s, for as long as it is
-  open. For the first 20 s the computer says `connecting` and its cards
-  stay as they are. After that its dot turns grey, and its cards stay,
-  dimmed, with a line such as `Can't reach desk yet · seen 4 min ago`.
-  Pocket sends no answer to a computer that is not connected. The cards
-  come back to life with no tap when the computer answers.
+- When the computer you paired sleeps or its connection drops, Pocket
+  tries again as the console does: 1, 2, 4, 8 s apart, then every 10 s,
+  for as long as it is open. For the first 20 s the computer says
+  `connecting` and its rows stay as they are. After that its chip's dot
+  turns grey, and its rows stay, dimmed, with a line such as
+  `Can't reach desk yet · seen 4 min ago`. Pocket sends no answer to a
+  computer that is not connected. The rows come back to life with no tap
+  when the computer answers.
+- When desk cannot reach `build-box`, its chip's dot turns grey. Under
+  `All` its rows go, and one line says
+  `build-box: not reachable — desk tries again`. On `build-box`'s chip the
+  line adds desk's reason, such as `host key changed: check it on desk`.
+  An unreachable machine never shows as an empty list.
 - Pocket stops trying only for what you must fix, and says the fix with
   `Try again`: a new host key (`desk has a new host key. Run matchblox pair
   on desk again.`), a key the computer refuses, or a computer it never
-  reached (`Can't reach build-box. Open it to check its address, then tap
+  reached (`Can't reach desk. Open it to check its address, then tap
   Try again.`).
-- A computer needs this version of matchblox for Needs you. For an older
-  one, Needs you says `Update matchblox on desk for the native list`, and
-  the sidebar says `needs an update`. Update matchblox on that computer.
-  When Pocket is the older side, the line says
-  `Update Pocket for the native list of desk`. Pocket never opens the
-  console in its place. With `Raw console` on, tap the line to open that
-  computer's console.
+- A desk that runs an older matchblox sends no list of other machines.
+  Pocket shows `Update matchblox on desk to see every machine`, above the
+  sessions that desk still sends.
+- A computer far older than Pocket gets
+  `Update matchblox on desk for the native list`. When Pocket is the older
+  side, the line says `Update Pocket for the native list of desk`. Pocket
+  never opens the console in its place. With `Raw console` on, tap the
+  line to open that computer's console.
 
 ## Open a session
 
-A tap on a card, a line of `Other sessions`, `Open session ▸`, a buzz or
-the island opens that session's own pane, with its screen and up to 2000
+A tap on a row that asks nothing, a long press on any row,
+`Open session ▸`, a buzz or the island opens that session's own pane, with its screen and up to 2000
 lines of its history already drawn. No list, no console and no cover come
 first. Pocket names the session by its phone id, so a session past 9, or
 one with no number, opens the same way. One session is open at a time: a
@@ -165,6 +191,9 @@ new one closes the one before.
   the keyboard and the belt, and the agent draws its input line in the rows
   left, so what you type stays in view. Keys, the belt and the match head
   reach this session only.
+- **The key row:** the belt rests on `◂ ↑ ↓ ⏎ Esc ^C`, so interrupting an
+  agent is one tap. `Tab` and the rest of Steer come one page on. See
+  [The key belt](#the-key-belt).
 - **Lock and return:** away from Pocket, the pane is hidden, so the app
   switcher shows none of it. Pocket keeps its link for 30 s in the
   background, then hangs up. When you come back, the same session shows,
@@ -188,6 +217,25 @@ new one closes the one before.
   `Update Pocket to open sessions on desk`. The computer needs matchblox
   0.74.0 or later and tmux 3.2 or later.
 
+### A session on another machine
+
+A `build-box` session opens like a `desk` session: the same screen, belt
+and back key. Desk carries its pane, keys and copies.
+
+- The top bar and the opening and ended lines name `build-box`. The lines
+  about the phone's own link (`Can't reach desk`, the 8-session cap)
+  name desk.
+- When desk loses `build-box` while it is open, the screen dims under
+  `build-box dropped — reconnecting`. It comes back live with no tap when
+  desk reaches `build-box` again.
+- When desk ends the stream for good, the screen says desk's words, with
+  `Try again`: `build-box is not in this desk's hosts`, or
+  `build-box is not reachable:` and the reason.
+- A session or machine that desk did not list for this phone does not
+  open. The screen says `That session is not on this list`.
+- An older matchblox on `build-box` says
+  `Update matchblox on build-box to open sessions in Pocket`.
+
 ### On the desk
 
 The phone never moves the desk's terminal. While the phone shows a pane,
@@ -198,15 +246,15 @@ the window gets back its size, its zoom and the pane that was active.
 
 ### Raw console
 
-`Raw console` on home turns on the old way: a computer opens the matchblox
-console on its list, and you drive it with the belt. A computer on home, a
-computer's name on Needs you, a card, a buzz and the island each open that
-computer's console on its list; pick the row and press Return, as on the
+`Raw console` in Settings (`⚙`) turns on the old way: a computer opens the
+matchblox console on its list, and you drive it with the belt. A computer
+in Settings, a row, a buzz and the island each open that computer's
+console on its list; pick the row and press Return, as on the
 desk. The session screen never shows in this mode.
 
-It is off by default. Off, no screen shows the console: a computer's name
-on Needs you is a label, and a computer on home opens Needs you. Turn it
-off while a console is open under home, and that console closes. Pocket
+It is off by default. Off, no screen shows the console, and a computer in
+Settings opens Needs you. Turn it off while a console is open under
+Settings, and that console closes. Pocket
 never switches between the two by itself.
 
 ## The matchblox app
@@ -290,8 +338,8 @@ terminal.`
 - Each time the app opens, Face ID or the passcode unlocks the key. The key
   stays in the Secure Enclave of the device. Each host has its own key.
 - With no host, home opens: pair a host or try the demo. With a host,
-  the app opens on [Needs you](#needs-you). `Settings` in its sidebar
-  opens home, which lists the hosts. Tap a host to open Needs you (its
+  the app opens on [Needs you](#needs-you). `⚙` there opens home, the
+  Settings that list the hosts. Tap a host to open Needs you (its
   console, with `Raw console` on), or `+ pair a host` to add one. From a live console, pull the drawer and
   tap `BOX` (or tap `Hosts` on the cover) to open home. `‹ host` returns
   to that console.
@@ -369,10 +417,11 @@ camera and asks for no permission. On a fresh install, home opens first;
 `try the demo` works with or without the camera. Then the app saves a host
 called `demo`.
 
-The demo opens on Needs you, with the sessions of two made-up computers,
-desk and build-box. An answer there makes its session work. Tap a session
+The demo opens on Needs you, with the sessions of two made-up machines,
+desk and build-box, both through desk. An answer there makes its session
+work, and a swipe holds, snoozes or kills as on a real desk. Tap a session
 to open its pane: what you type there shows on its prompt. With
-`Raw console` on, tap a computer in the sidebar for the console demo.
+`Raw console` on, tap desk in Settings for the console demo.
 
 The console demo runs the real console on a made-up machine inside the app. It needs no
 network and starts fresh each time it opens. The list opens with
@@ -414,7 +463,7 @@ You can give the fingerprint instead of the name. See
 ## The buzz and the island
 
 With the app closed, the phone buzzes when an agent waits, and a Live
-Activity (the island) shows the session that matters most, or your usage.
+Activity (the island) shows your sessions on every machine and your limit.
 It needs iOS 18, and the host must run `matchblox serve`: the door "Keep
 matchblox running" in `matchblox setup` keeps it running with no console
 open. The door is done once the unit runs; while a console's service holds
@@ -424,27 +473,28 @@ Nothing connects to a host from the background.
 
 - **The buzz:** a new wait, when a session asks for a permission or a
   choice, or a finished turn. It plays a short pinch hiss. At most one buzz
-  each 30 s for each host; a wait goes before a finished turn. A tap on it
-  opens the session.
-- **The island:** what needs you comes first: a session that asks, then
-  one that finished its turn, the newest change first. A session you
-  parked needs nothing: it never buzzes and comes last. One session that
-  needs you: the compact island names it. More: it says `╿ N`. The
-  lock screen lists up to three, each with what it wants (`asks to run a
-  command`, `asks you a question`, `finished its turn`), then `+ N more`,
-  then one line of limits. With nothing that needs you, it shows the match
-  of the session that matters most. The match is lit while any session
-  lives, full while an agent works; it goes out when a limit stops the
-  session or no session runs. A new wait, done or out goes at once. Progress moves in steps of 5 %, at
-  most each 3 minutes. The Usage face moves when a window changes by 2 % or
-  more, or resets, at most each 5 minutes. A wait breaks through the Usage
-  face for 60 s. The compact island shows the fullest window of the
-  accounts a session works for now; an idle account stays in the list.
-- **A tap opens the session:** after Face ID, if it asks, the app opens
-  the pane of the session the buzz or the island names, as a tap on its
-  card does (see [Open a session](#open-a-session)). A second tap on the
-  same buzz opens it again. One with no session opens Needs you. If the
-  session has ended, Needs you says so, such as `api ended on desk`. With
+  each 30 s for each machine; a wait goes before a finished turn. A wait
+  on `build-box` buzzes through desk and names `build-box`; an answer from
+  the buzz goes back to it through desk.
+- **The island:** the Dynamic Island, the lock screen, the Watch Smart
+  Stack and CarPlay show two things. One dot for each session, in the
+  desk's order, on every machine: it waits for you, works, rests, finished
+  its turn, or a limit stopped it. And one match lying down for the 5 h
+  limit: it burns down as the window is spent, and turns blue when a limit
+  stops the agents, with when they come back, such as `Back at 19:50`.
+  The compact island adds `╿ N` beside the camera when N sessions need
+  you, else `✦ N` when N work. The expanded island and the lock screen add
+  the next session that needs you, with its machine and what it wants
+  (`asks to run a command`, `asks you a question`, `finished its turn`,
+  `waits for your review`). A new wait, done or out goes at once. The
+  Usage face moves when a window changes by 2 % or more, or resets, at
+  most each 5 minutes. A wait breaks through the Usage face for 60 s.
+- **A tap goes to the next session that needs you,** on any machine:
+  after Face ID, the app opens the answer sheet of a session that asks,
+  else its pane (see [Open a session](#open-a-session)). After an answer,
+  the island moves on to the next one. A second tap on the same buzz
+  opens it again. One with no session opens Needs you. If the session has
+  ended, Needs you says so, such as `api ended on desk`. With
   `Raw console` on, the tap opens that computer's console on its list.
 - **A tap goes back to the console:** with `Raw console` on and that host's
   console open behind the island, a tap brings the console back. The screen
@@ -457,7 +507,7 @@ Nothing connects to a host from the background.
   `Change address`. Only a changed host key, a refused key or a host never
   reached opens the Reach screen. Face ID asks again only after 5 minutes
   away.
-- **The setting:** the `Live Activity` row on home (real hosts only). The
+- **The setting:** the `Live Activity` row in Settings (real hosts only). The
   `show` line under it picks `sessions`, `usage` or `auto` with one tap.
   `Follow` is the one host that has the island (the host opened last). `Show`
   is `Sessions`, `Usage` or `Auto (Usage while the stoker runs)`. `Buzz` is
@@ -492,17 +542,24 @@ Activity cannot be encrypted, so it holds only:
 - whether the stoker runs;
 - window short names: `5h`, `wk`, `mo`;
 - `host`: 8 characters of the fingerprint of the host key;
+- a machine's tag, on a row of another machine the desk lists: that
+  machine's own 8 characters, or, from an older matchblox, 8 hex characters
+  of a hash of its name keyed by the desk's host key;
 - phone ids: for each session, 12 hex characters of a hash of its pane,
   process and start time.
 
-No session name, account name, provider, path or text is in an update.
+No session name, machine name, account name, provider, path or text is in
+an update. The phone maps each tag back to its machine from the names the
+desk sends it when it registers.
 
 **The buzz has one sealed blob.** It is a line of the host's label, the
 session's name and a state word, with the last line of what the agent said,
 cut to 120 characters. The host seals it to the notification key of that
 phone (HPKE), and only the app's Notification Service Extension can open it.
 The relay and Apple see only ciphertext, the session number, its phone id
-and `host`. The
+and `host`; on a wait the desk relays from another machine, `host` is that
+machine's and `via` the desk's, and the machine's name is in the sealed
+blob. The
 alert that Apple shows before the extension runs says only `matchblox`, with
 a sound; the start of an island has the title and the body `matchblox`.
 
@@ -574,7 +631,9 @@ behind the phone. Drag the belt with one finger. It slows after you lift
 and stops with a key at the left side.
 
 - **Home.** Each layout opens at home. At home, `◂` is at the left, and
-  `↑` `↓` `⏎` are at the right (each is two cells wide).
+  `↑` `↓` `⏎` are at the right (each is two cells wide). On a session's
+  Steer, home is `◂ ↑ ↓ ⏎ Esc ^C`, one cell each, so interrupting an agent
+  is one tap.
 - **Beside the list.** When the agent's pane shows beside the list, `◂`
   goes back to the list, and `⏎` shows the chosen agent. The belt has no
   `ctrl+q`: on the phone the way back to the list is `◂` or a tap on it.
@@ -610,7 +669,7 @@ each layout:
 
 | Layout | Keys |
 |---|---|
-| Steer (the default) | `◂ ↑ ↓ ⏎ Esc ^C ⇞ ⇟` |
+| Steer (the default) | `◂ ↑ ↓ ⏎ Esc ^C ⇞ ⇟`; in a session, `◂ ↑ ↓ ⏎ Esc ^C` rest on the screen, one cell each |
 | Commands | `◂ ↑ ↓ ⏎`, then the commands of the agent you are in |
 | tmux | `◂ ↑ ↓ ⏎ ⇞ ⇟ Tab ⇧Tab ^B` |
 | Mine | The keys you chose |
@@ -756,11 +815,12 @@ and `Esc`. The matchblox app adds its key belt. See [Keys](keys.md).
 
 ## The hosts on the phone
 
-The phone shows what the console of its host can open. If you connected
-`ws-1` to `ws-2` yourself, a phone paired to `ws-1` sees `ws-2` in the
-combined console and acts on it. The same phone reaches `ws-2` today from
-Hosts: on Machine, `Enter` on a host's row opens it. matchblox sets up no key between hosts, so
-a phone never sees a host that its host cannot open.
+The phone sees what its desk reaches. If you connected `ws-1` to `ws-2`,
+a phone paired with `ws-1` shows `ws-2`'s sessions on Needs you, one hop
+deep, and acts on them through `ws-1`. See
+[Every machine through the desk](#every-machine-through-the-desk).
+matchblox sets up no key between hosts, so a phone never sees a host that
+its desk cannot open.
 
-The phone does not combine the hosts that you paired in the app. Each host
-you pair has its own console. See [Use the app](#use-the-app).
+In the raw console, each host you pair has its own console, as before.
+See [Use the app](#use-the-app).

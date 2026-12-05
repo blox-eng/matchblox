@@ -2,46 +2,88 @@ import XCTest
 import MatchbloxKit
 
 final class PhoneStateTests: XCTestCase {
+    private func at(_ s: String) -> Date {
+        ISO8601DateFormatter().date(from: s)!
+    }
+
     func testDecodesTheSharedVector() throws {
-        let hosts = try PhoneState.decodeList(testdata("phone/demo.json"))
-        XCTAssertEqual(hosts.map(\.host), ["desk", "build-box"])
-        XCTAssertEqual(hosts[0].sessions.count, 6)
-        XCTAssertEqual(hosts[1].sessions.count, 3)
+        let states = try PhoneState.decodeList(testdata("phone/demo.json"))
+        XCTAssertEqual(states.map(\.host), ["desk"])
+        let desk = states[0]
+        XCTAssertEqual(desk.at, at("2026-12-03T10:30:00Z"))
+        XCTAssertEqual(desk.sessions.count, 17)
+        XCTAssertEqual(Set(desk.sessions.map(\.host)), ["desk", "build-box"])
 
-        let list = hosts[0].sessions[0]
-        XCTAssertEqual(list.id, "0826bd707857")
-        XCTAssertEqual(list.name, "ios-native-list")
-        XCTAssertEqual(list.number, 1)
-        XCTAssertEqual(list.pane, "%1")
-        XCTAssertEqual(list.repo, "matchblox")
-        XCTAssertEqual(list.chain, "ios-native-list")
-        XCTAssertEqual(list.word, "idle")
-        XCTAssertFalse(list.busy)
-        XCTAssertFalse(list.permits)
-        XCTAssertEqual(list.ask?.id, "toolu_1")
-        XCTAssertEqual(list.ask?.questions.count, 1)
-        XCTAssertEqual(list.ask?.questions.first?.options.map(\.label), ["Phone state", "Drawn cells", "Both"])
-        XCTAssertEqual(list.ask?.questions.first?.options.first?.description, "a trimmed snapshot from the service")
-        XCTAssertEqual(list.ask?.questions.first?.multiSelect, false)
-        XCTAssertEqual(list.said.count, 3)
-        XCTAssertEqual(list.turnEnd, ISO8601DateFormatter().date(from: "2026-11-29T09:41:00Z"))
+        let first = desk.sessions[0]
+        XCTAssertEqual(first.id, "a3c65041dd67")
+        XCTAssertEqual(first.name, "api-fix")
+        XCTAssertEqual(first.pane, "%1")
+        XCTAssertEqual(first.agent, "claude")
+        XCTAssertEqual(first.host, "desk")
+        XCTAssertEqual(first.repo, "billing")
+        XCTAssertEqual(first.word, "idle")
+        XCTAssertTrue(first.permits)
+        XCTAssertEqual(first.said, ["The migration adds two columns to invoices.", "Run the migrations on the test database?"])
+        XCTAssertEqual(first.turnEnd, at("2026-12-03T10:29:00Z"))
+        XCTAssertEqual(first.group, "NEEDS YOU")
+        XCTAssertTrue(first.asks)
+        XCTAssertFalse(first.headless)
+        XCTAssertNil(first.heldUntil)
 
-        let limits = hosts[0].sessions[1]
-        XCTAssertTrue(limits.permits)
-        XCTAssertNil(limits.ask)
+        let question = try XCTUnwrap(desk.sessions.first { $0.host == "build-box" && $0.name == "question" })
+        XCTAssertEqual(question.ask?.id, "t1")
+        XCTAssertEqual(question.ask?.questions.first?.question, "Allow the edit?")
+        XCTAssertTrue(question.asks)
 
-        let busy = hosts[0].sessions[3]
-        XCTAssertTrue(busy.busy)
-        XCTAssertNil(busy.turnEnd)
+        let docs = try XCTUnwrap(desk.sessions.first { $0.name == "docs" })
+        XCTAssertEqual(docs.group, "NEEDS YOU")
+        XCTAssertFalse(docs.asks, "a turn that ended asks nothing")
 
-        let docs = hosts[1].sessions[0]
-        XCTAssertNil(docs.chain)
-        XCTAssertEqual(hosts[1].sessions[1].ask?.questions.first?.options.first?.description, nil)
+        let stoker = try XCTUnwrap(desk.sessions.first { $0.headless })
+        XCTAssertEqual(stoker.host, "build-box")
+        XCTAssertEqual(stoker.pane, "")
+        XCTAssertEqual(stoker.group, "WORKING")
 
-        XCTAssertEqual(hosts[0].chains.map(\.name), ["ios-native-list", "rate-limits"])
-        XCTAssertEqual(hosts[0].chains.map(\.count), [3, 2])
-        XCTAssertEqual(hosts[0].meters.first?.account, "Max")
-        XCTAssertEqual(hosts[0].meters.first?.percent, 42)
-        XCTAssertTrue(hosts[1].meters.isEmpty)
+        let parked = try XCTUnwrap(desk.sessions.last)
+        XCTAssertEqual(parked.word, "held")
+        XCTAssertEqual(parked.group, "HELD")
+        XCTAssertEqual(parked.heldUntil, at("2026-12-03T11:30:00Z"))
+
+        XCTAssertEqual(desk.chains.map(\.name), ["chain-a", "chain-x"])
+        XCTAssertEqual(desk.meters.map(\.account), ["Max", "Max"])
+        XCTAssertEqual(desk.meters.first?.percent, 42)
+
+        XCTAssertEqual(desk.hosts.map(\.name), ["desk", "build-box"])
+        let buildBox = desk.hosts[1]
+        XCTAssertEqual(buildBox.hostKeys, ["SHA256:YnVpbGQtYm94IGVkMjU1MTkgaG9zdCBrZXkgZmFrZQ"])
+        XCTAssertEqual(buildBox.host8, "b0c1d2e3")
+        XCTAssertTrue(buildBox.reachable)
+        XCTAssertEqual(buildBox.why, "")
+        XCTAssertEqual(buildBox.meters.map(\.percent), [63, 30])
+        XCTAssertEqual(desk.hosts[0].meters, desk.meters)
+    }
+
+    /// An older desk sends none of the list's fields: each reads as empty.
+    func testAnOldStateReadsWithoutTheListsFields() throws {
+        let json = #"{"host":"desk","sessions":[{"id":"a3c65041dd67","pane":"%1","name":"api-fix","host":"desk","word":"idle","busy":false}]}"#
+        let state = try PhoneState.decode(Data(json.utf8))
+        XCTAssertTrue(state.hosts.isEmpty)
+        let row = try XCTUnwrap(state.sessions.first)
+        XCTAssertEqual(row.group, "")
+        XCTAssertFalse(row.asks)
+        XCTAssertFalse(row.headless)
+        XCTAssertNil(row.heldUntil)
+    }
+
+    /// The phone writes the list's fields back as the desk does, and leaves out the empty ones.
+    func testTheListsFieldsRoundTrip() throws {
+        let desk = try PhoneState.decodeList(testdata("phone/demo.json"))[0]
+        let again = try PhoneState.decode(JSONEncoder().encode(desk))
+        XCTAssertEqual(again, desk)
+
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(PhoneSession(pane: "%1", name: "x", host: "desk", word: "idle"))) as? [String: Any]
+        for key in ["group", "asks", "headless", "held_until"] {
+            XCTAssertNil(plain?[key], key)
+        }
     }
 }

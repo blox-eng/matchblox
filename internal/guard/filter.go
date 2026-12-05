@@ -18,7 +18,7 @@ import (
 const ClearCodes = "\x1b[H\x1b[2J\x1b[3J"
 
 // Notice is the one line the pane shows while the agent replays.
-const Notice = "Cursor redraws for the new width…"
+const Notice = "Grok Build redraws for the new width…"
 
 // SessionEnv names the session a guard runs for, for the words that say
 // how to start it again.

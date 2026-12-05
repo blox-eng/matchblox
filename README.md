@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="www/assets/matchblox-mark-dark.svg">
-  <img alt="matchblox" src="www/assets/matchblox-mark-light.svg" width="84">
+  <img alt="matchblox" src="www/assets/matchblox-mark-light.svg" width="72">
 </picture>
 
 # matchblox
@@ -27,7 +27,7 @@ host, over SSH, and from a phone.
 
 matchblox is the tmux control plane for agents — not another IDE.
 
-Works with Claude Code, Codex, OpenCode, Cursor, and any agent in tmux.
+Works with Claude Code, Codex, OpenCode, Grok Build (formerly Cursor), and any agent in tmux.
 
 Measured on Linux (ws-1, 6.17.0-29-generic x86_64, 2026-11-24): idle
 `matchblox serve` about 31 MiB RSS, local console about 25 MiB RSS
@@ -85,8 +85,8 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
 ## What it shows
 
 - **Every agent, one chat**: the list at the left puts each match in a
-  group, `NEEDS YOU`, `DONE`, `WORKING`, `IDLE` or `HELD`, with what needs you on
-  top. `DONE` is a turn that ended. The header counts what needs you: `● 3 need you`. A match for each:
+  group, `NEEDS YOU`, `WORKING`, `QUIET` or `HELD`, with what needs you on
+  top: the same groups on the phone. A `✓` is a turn that ended. The header counts what needs you: `● 3 need you`. A match for each:
   `╿` struck when it needs you, `✦` burning while it works, `╵` burnt out
   at rest. Its row says what it asks, its pull request and its chain.
 - **The agent beside the list**: in tmux, the right side is the agent's own
@@ -108,7 +108,7 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
   this host or another, and moves only your screen. `ctrl+a m` (your tmux
   prefix, then `m`) comes back, to the chat you left.
 - **Switch the agent, keep the seat**: `A` runs another agent in the same
-  pane (Claude Code, Codex, OpenCode or Cursor) with the session's name,
+  pane (Claude Code, Codex, OpenCode or Grok Build) with the session's name,
   directory and pull request, on the account you last started that agent
   on, else on `default`. The new agent gets saved handover evidence and a
   guide to its workspace and neighboring matches. Codex launches include
@@ -119,12 +119,12 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
   and server. When the server dies, `matchblox recover` lists them, and
   `matchblox recover --all` reopens each conversation in its folder,
   waiting for you, with no duplicates.
-- **More than one sign-in**: `N` starts Claude Code, Codex or Cursor on an
+- **More than one sign-in**: `N` starts Claude Code, Codex or Grok Build on an
   account, a folder beside your default sign-in, or makes a new one: like
   your default, an empty one, or a copy of it that is cloned and its own,
   and a start says what stays shared with the default. You
   finish the sign-in in the session. `N` opens on the agent and the
-  account you last started. Cursor accounts run on macOS only for now.
+  account you last started. Grok Build accounts run on macOS only for now.
   [Accounts](https://docs.matchblox.com/agents/#accounts).
 - **Start where you work**: `N` starts an agent in a tmux session of its
   own. Its `where` offers your repositories: after one yes, matchblox finds
@@ -214,7 +214,7 @@ and [SECURITY.md](SECURITY.md).
 
 matchblox works without a config. The first run writes
 `~/.config/matchblox/config.toml` with goals for this machine and the agents
-it finds. Every known agent (Claude Code, Codex, OpenCode, Cursor, Gemini,
+it finds. Every known agent (Claude Code, Codex, OpenCode, Grok Build, Gemini,
 aider, crush, qwen) is a session wherever it is installed; `agents` adds
 others. Every key is in [config.example.toml](config.example.toml) and on
 [Config](https://docs.matchblox.com/config/).

@@ -2,17 +2,27 @@ import Foundation
 import MatchbloxKit
 import Observation
 
-/// One computer of the demo: its state from the bundled `testdata/phone/demo.json`, with the
-/// times moved so the newest change is now. An answer marks the session working, as an agent
-/// that takes it does.
+/// One computer of the demo: its state from the bundled `testdata/phone/demo.json`, the desk's
+/// list of desk and build-box, with the times moved so the newest change is now. An answer marks
+/// the session working and moves it to WORKING, as the desk does.
 actor DemoPhoneStream: PhoneFeed {
     nonisolated let label: String
+    /// The host key its own entry names, as a paired computer's pinned key.
+    nonisolated let fingerprint: String
     private var state: PhoneState
+    /// Each held row as it was before its hold, by phone id, and where it stood: letting go
+    /// puts it back.
+    private var unheld: [String: (session: PhoneSession, at: Int)] = [:]
     private var out: AsyncStream<PhoneStream.Event>.Continuation?
+    /// Every phone id this desk has listed: an act on one that is gone from its pane names an
+    /// agent that ended, as the desk says.
+    private var listed: Set<String>
 
     init(state: PhoneState) {
         label = state.host
+        fingerprint = state.hosts.first { $0.name == state.host }?.hostKeys.first ?? Host.demoFingerprint
         self.state = state
+        listed = Set(state.sessions.map(\.id))
     }
 
     /// One feed for each computer of the vector.
@@ -21,8 +31,31 @@ actor DemoPhoneStream: PhoneFeed {
               let data = try? Data(contentsOf: url),
               let states = try? PhoneState.decodeList(data)
         else { return [] }
-        return states.map { DemoPhoneStream(state: $0.moved(to: now)) }
+        let feeds = states.map { DemoPhoneStream(state: $0.moved(to: now)) }
+        #if DEBUG
+        // The UI test's build-box, paired directly before desk, which also reaches it.
+        if ProcessInfo.processInfo.arguments.contains("-demoDirectBuildBox"), let desk = states.first.map({ $0.moved(to: now) }),
+           let box = desk.hosts.first(where: { $0.name == "build-box" }) {
+            let direct = PhoneState(
+                host: box.name, at: desk.at, sessions: desk.sessions.filter { $0.host == box.name }, meters: box.meters, hosts: [box]
+            )
+            return [DemoPhoneStream(state: direct)] + feeds
+        }
+        #endif
+        return feeds
     }
+
+    #if DEBUG
+    /// The UI test's reviews with `-demoReview`, on desk: docs (in NEEDS YOU) and pocket (it
+    /// works) wait for the owner.
+    nonisolated static func reviews(on label: String) -> ReviewSnapshot {
+        guard label == "desk", ProcessInfo.processInfo.arguments.contains("-demoReview") else { return ReviewSnapshot() }
+        return ReviewSnapshot(host: "desk", reviews: [
+            ReviewCard(id: "a2fc3e2f1409", pane: "%2", name: "docs", branch: "docs-quick-start", files: 2, added: 14, removed: 3),
+            ReviewCard(id: "4e0b36a4abf1", pane: "%4", name: "pocket", branch: "pocket-belt", files: 1, added: 6, removed: 1),
+        ])
+    }
+    #endif
 
     nonisolated func events() -> AsyncStream<PhoneStream.Event> {
         let (events, out) = AsyncStream<PhoneStream.Event>.makeStream()
@@ -57,9 +90,33 @@ actor DemoPhoneStream: PhoneFeed {
             return
         }
         #endif
-        out.yield(.live(host: state.host, panes: true))
+        #if DEBUG
+        // The UI test's desk that cannot reach build-box: its rows go, and its chip says why.
+        if ProcessInfo.processInfo.arguments.contains("-demoBuildBoxDown"),
+           let i = state.hosts.firstIndex(where: { $0.name == "build-box" }) {
+            state.hosts[i].reachable = false
+            state.hosts[i].why = "host key changed: check it on desk"
+            state.sessions.removeAll { $0.host == "build-box" }
+        }
+        // The UI test's desk on an older matchblox: no list, only its own sessions, ungrouped.
+        if ProcessInfo.processInfo.arguments.contains("-demoOldDesk") {
+            let own = state.host
+            state.hosts = []
+            state.sessions = state.sessions.filter { $0.host == own }.map { session in
+                var session = session
+                session.group = ""
+                session.asks = false
+                return session
+            }
+            out.yield(.live(host: state.host, panes: true, list: false))
+            out.yield(.state(state))
+            return
+        }
+        #endif
+        out.yield(.live(host: state.host, panes: true, list: true))
         out.yield(.state(state))
         #if DEBUG
+        Task { await DemoDesk.shared.listen { [weak self] event in await self?.take(event) } }
         // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoAsleep") {
             out.yield(.reaching(since: Date().addingTimeInterval(-4 * 60), says: true))
@@ -67,8 +124,18 @@ actor DemoPhoneStream: PhoneFeed {
             self.out = nil
             return
         }
-        // The UI test's new ask: a second card for the rate-limits chain, 5 s after the start, so
-        // the test is on the screen before the 1.5 s banner comes and goes.
+        // The UI test's busy desk: a fresh state every 0.7 s, as a real desk sends while an agent
+        // works, so a swipe runs while home takes new states.
+        if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoTicks") {
+            Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    await self.tick()
+                }
+            }
+        }
+        // The UI test's new ask: a row that asks on desk, 5 s after the start, so the test is on
+        // the screen before the 1.5 s banner comes and goes.
         if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoNewAsk") {
             Task {
                 try? await Task.sleep(for: .seconds(5))
@@ -78,16 +145,60 @@ actor DemoPhoneStream: PhoneFeed {
         #endif
     }
 
+    #if DEBUG
+    /// One state of the busy desk: a working row says something new.
+    private func tick() {
+        guard let out else { return }
+        state.at = Date()
+        if let i = state.sessions.firstIndex(where: \.busy) {
+            state.sessions[i].said = ["Working, step \(Int(Date().timeIntervalSince1970 * 10) % 1000)"]
+        }
+        out.yield(.state(state))
+    }
+
+    private func take(_ event: DemoDesk.Event) async {
+        switch event {
+        case .lose(let machine): await lose(machine)
+        case .swapAgent(let pane, let host): swapAgent(pane: pane, host: host)
+        }
+    }
+
+    /// The UI test's new agent in a pane: a new id, as a new process gets; the row stays.
+    private func swapAgent(pane: String, host: String) {
+        guard let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host }) else { return }
+        state.sessions[i].id = String(state.sessions[i].id.reversed())
+        state.sessions[i].said = ["A new agent started in this pane."]
+        listed.insert(state.sessions[i].id)
+        state.at = Date()
+        out?.yield(.state(state))
+    }
+
+    /// The UI test's lost machine: for 5 s desk lists it as not reachable, without its rows, as
+    /// the desk does while it reconnects; then as before.
+    private func lose(_ machine: String) async {
+        guard let i = state.hosts.firstIndex(where: { $0.name == machine }), state.hosts[i].reachable else { return }
+        let before = state
+        state.hosts[i].reachable = false
+        state.hosts[i].why = "not reachable — desk tries again"
+        state.sessions.removeAll { $0.host == machine }
+        out?.yield(.state(state))
+        try? await Task.sleep(for: .seconds(5))
+        state.hosts = before.hosts
+        state.sessions = before.sessions
+        out?.yield(.state(state))
+    }
+    #endif
+
     private func ask(_ session: PhoneSession) {
-        state.sessions.append(session)
+        state.sessions.insert(session, at: 0)
         state.at = session.statusAt
         out?.yield(.state(state))
     }
 
     private static func newAsk(now: Date) -> PhoneSession {
         PhoneSession(
-            number: 7, pane: "%7", name: "api-tests", agent: "claude", host: "desk", repo: "billing",
-            chain: "rate-limits", word: "idle",
+            id: "7a7e57000001", number: 11, pane: "%11", name: "api-tests", agent: "claude", host: "desk", repo: "billing",
+            word: "idle",
             ask: PhoneAsk(id: "toolu_7", questions: [
                 PhoneQuestion(question: "Run the API tests against staging?", options: [
                     PhoneOption(label: "Yes, staging"),
@@ -95,16 +206,76 @@ actor DemoPhoneStream: PhoneFeed {
                 ]),
             ]),
             said: ["The API tests are ready.", "Run the API tests against staging?"],
-            statusAt: now, turnEnd: now
+            statusAt: now, turnEnd: now, group: "NEEDS YOU", asks: true
         )
     }
 
-    /// A pick for the question the session still asks: the session takes it and works.
+    /// A hold, a snooze or a kill acts as the desk's phone allow list does; any other act is a
+    /// pick.
     private func apply(_ act: PhoneAct) -> PhoneStream.ActOutcome {
+        let host = act.host.isEmpty ? state.host : act.host
+        for prefix in ["park:", "snooze:", "kill:"] where act.recID.hasPrefix(prefix) {
+            let pane = String(act.recID.dropFirst(prefix.count))
+            guard !act.id.isEmpty,
+                  let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host && $0.id == act.id })
+            else { return .failed(listed.contains(act.id) ? "That session ended" : "That session is not on this list") }
+            state.at = Date()
+            switch prefix {
+            case "park:" where act.text == "on":
+                hold(i, until: nil)
+            case "park:" where act.text == "off":
+                letGo(i)
+            case "snooze:":
+                switch act.text {
+                case "15m": hold(i, until: Date().addingTimeInterval(15 * 60))
+                case "1h": hold(i, until: Date().addingTimeInterval(60 * 60))
+                case "asks": hold(i, until: nil)
+                default: return .failed("Snooze takes 15m, 1h or asks")
+                }
+            case "kill:" where act.confirm == "y" && act.text == "anyway":
+                unheld.removeValue(forKey: act.id)
+                state.sessions.remove(at: i)
+            case "kill:":
+                return .failed("needs confirm")
+            default:
+                return .failed("a phone holds with on and lets go with off")
+            }
+            return .sent
+        }
+        return pick(act, host: host)
+    }
+
+    /// The row moves to the top of HELD, as the desk shows a hold.
+    private func hold(_ i: Int, until: Date?) {
+        var s = state.sessions[i]
+        if s.group != "HELD" { unheld[s.id] = (s, i) }
+        s.group = "HELD"
+        s.word = "held"
+        s.heldUntil = until
+        state.sessions.remove(at: i)
+        state.sessions.insert(s, at: state.sessions.firstIndex { $0.group == "HELD" } ?? state.sessions.endIndex)
+    }
+
+    /// The row goes back where it stood before its hold; one held from the start goes to QUIET.
+    private func letGo(_ i: Int) {
+        var s = state.sessions.remove(at: i)
+        if let was = unheld.removeValue(forKey: s.id) {
+            state.sessions.insert(was.session, at: min(was.at, state.sessions.endIndex))
+            return
+        }
+        s.group = "QUIET"
+        s.word = "idle"
+        s.heldUntil = nil
+        state.sessions.insert(s, at: state.sessions.firstIndex { $0.group == "HELD" } ?? state.sessions.endIndex)
+    }
+
+    /// A pick for the question the session still asks, on the machine the act names: the
+    /// session takes it, works, and moves to the top of WORKING.
+    private func pick(_ act: PhoneAct, host: String) -> PhoneStream.ActOutcome {
         let pane = String(act.recID.dropFirst("pick:".count))
         guard act.recID.hasPrefix("pick:"),
               let answer = try? JSONDecoder().decode(PhoneAnswer.self, from: Data(act.text.utf8)),
-              let i = state.sessions.firstIndex(where: { $0.pane == pane })
+              let i = state.sessions.firstIndex(where: { $0.pane == pane && $0.host == host })
         else { return .failed("\(state.host) refused the answer: no such session") }
         guard let ask = state.sessions[i].ask, ask.id == answer.id else {
             return .gone("the session in \(pane) asks another question")
@@ -119,13 +290,48 @@ actor DemoPhoneStream: PhoneFeed {
         s.said = ["Took the answer: \(label)."]
         s.statusAt = Date()
         s.turnEnd = nil
-        state.sessions[i] = s
+        s.asks = false
+        s.group = "WORKING"
+        state.sessions.remove(at: i)
+        state.sessions.insert(s, at: state.sessions.firstIndex { $0.group == "WORKING" } ?? state.sessions.endIndex)
         state.at = Date()
         return .sent
     }
 }
 
-/// The acts the demo's feeds received: clears and snoozes add none.
+#if DEBUG
+/// What the UI tests make happen on the demo desk from elsewhere in the app: a demo pane that
+/// streams a session of a machine loses that machine for a while, and a kill dialog sees another
+/// agent start in its pane.
+actor DemoDesk {
+    enum Event: Sendable {
+        case lose(machine: String)
+        case swapAgent(pane: String, host: String)
+    }
+
+    static let shared = DemoDesk()
+    private var listeners: [@Sendable (Event) async -> Void] = []
+
+    func listen(_ listener: @escaping @Sendable (Event) async -> Void) {
+        listeners.append(listener)
+    }
+
+    func send(_ event: Event) async {
+        for listener in listeners { await listener(event) }
+    }
+
+    /// With `-demoSwapAgent`, a second after the kill dialog opens on `session`, another agent
+    /// starts in its pane.
+    static func swapAgentUnder(_ session: PhoneSession?) async {
+        guard let session, ProcessInfo.processInfo.arguments.contains("-demoSwapAgent") else { return }
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
+        await shared.send(.swapAgent(pane: session.pane, host: session.host))
+    }
+}
+#endif
+
+/// The acts the demo's feeds received.
 @MainActor
 @Observable
 final class DemoActs {
@@ -178,12 +384,21 @@ private extension PhoneState {
             var s = s
             s.statusAt = s.statusAt?.addingTimeInterval(shift)
             s.turnEnd = s.turnEnd?.addingTimeInterval(shift)
+            s.heldUntil = s.heldUntil?.addingTimeInterval(shift)
             return s
         }
-        moved.meters = meters.map { m in
-            var m = m
-            m.resets = m.resets?.addingTimeInterval(shift)
-            return m
+        let move = { (meters: [PhoneMeter]) in
+            meters.map { m in
+                var m = m
+                m.resets = m.resets?.addingTimeInterval(shift)
+                return m
+            }
+        }
+        moved.meters = move(meters)
+        moved.hosts = hosts.map { h in
+            var h = h
+            h.meters = move(h.meters)
+            return h
         }
         return moved
     }

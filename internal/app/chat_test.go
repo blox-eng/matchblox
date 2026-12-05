@@ -13,7 +13,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
-	"github.com/blox-eng/matchblox/internal/transport"
+	"slices"
 )
 
 func chatText(m Model, w, h int) string {
@@ -24,12 +24,13 @@ func chatText(m Model, w, h int) string {
 // goes on ws-2's own conn and the home conn gets none. A screen of ws-2
 // shows; a screen of the same pane id from home does not.
 func TestChatWatchesAPeersPane(t *testing.T) {
-	home, ws := newFake(), newFake()
-	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2", Conn: ws}}})
+	home := newFake()
+	ws := home.peerView("ws-2")
+	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2"}}})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, _ = next.Update(stateMsg(hostState()))
 	peer := hostState(sess(4242, "flint-auth", "%7", func(s *sample.Session) { s.Agent = "claude" }))
-	next, cmd := next.Update(peerMsg{host: "ws-2", conn: ws, msg: stateMsg(peer)})
+	next, cmd := next.Update(linkState("ws-2", peer))
 	drain(cmd)
 
 	if !hasAct(ws, proto.WatchPrefix+"%7") {
@@ -41,7 +42,7 @@ func TestChatWatchesAPeersPane(t *testing.T) {
 		}
 	}
 
-	next, _ = next.Update(peerMsg{host: "ws-2", conn: ws, msg: screenMsg{Pane: "%7", At: time.Now(), Text: "● the screen of ws-2"}})
+	next, _ = next.Update(hostScreen("ws-2", proto.Screen{Pane: "%7", At: time.Now(), Text: "● the screen of ws-2"}))
 	next, _ = next.Update(screenMsg{Pane: "%7", At: time.Now(), Text: "● the screen of home"})
 	m := next.(Model)
 	if got := chatText(m, 80, 12); !strings.Contains(got, "the screen of ws-2") || strings.Contains(got, "the screen of home") {
@@ -57,13 +58,14 @@ func TestChatWatchesAPeersPane(t *testing.T) {
 // TestAPeersRefusedWatchIsHeld: a peer that refuses the watch of a pane
 // that went is not asked again until its next state.
 func TestAPeersRefusedWatchIsHeld(t *testing.T) {
-	home, ws := newFake(), newFake()
-	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2", Conn: ws}}})
+	home := newFake()
+	ws := home.peerView("ws-2")
+	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2"}}})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, _ = next.Update(stateMsg(hostState()))
-	next, cmd := next.Update(peerMsg{host: "ws-2", conn: ws, msg: stateMsg(hostState(sess(4242, "flint-auth", "%7", nil)))})
+	next, cmd := next.Update(linkState("ws-2", hostState(sess(4242, "flint-auth", "%7", nil))))
 	drain(cmd)
-	next, cmd = next.Update(peerMsg{host: "ws-2", conn: ws, msg: resultMsg{ActID: watchActID + "%7", Err: "no pane %7"}})
+	next, cmd = next.Update(resultMsg{ActID: watchActID + "%7", Err: "no pane %7"})
 	drain(cmd)
 	if m := next.(Model); m.watchHeld != "%7" || m.watching != "" || m.flash != "" {
 		t.Fatalf("held %q watching %q flash %q", m.watchHeld, m.watching, m.flash)
@@ -201,14 +203,15 @@ func TestChatSaysTheSearchHidesAll(t *testing.T) {
 
 // peerChat is a console on a home host with no session and the peer ws-2
 // with flint-auth in %7, every command run. The home host has %7 and %8.
-func peerChat(t *testing.T, redial func() (transport.Conn, error)) (Model, *fakeConn, *fakeConn) {
+func peerChat(t *testing.T) (Model, *fakeConn, *fakeConn) {
 	t.Helper()
-	home, ws := newFake(), newFake()
-	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2", Conn: ws, Redial: redial}}})
+	home := newFake()
+	ws := home.peerView("ws-2")
+	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2"}}})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, cmd := next.Update(stateMsg(hostState(sess(4141, "hearth-api", "%7", nil), sess(4343, "spark-docs", "%8", nil))))
 	drain(cmd)
-	next, cmd = next.Update(peerMsg{host: "ws-2", conn: ws, msg: stateMsg(hostState(sess(4242, "flint-auth", "%7", nil)))})
+	next, cmd = next.Update(linkState("ws-2", hostState(sess(4242, "flint-auth", "%7", nil))))
 	drain(cmd)
 	return next.(Model), home, ws
 }
@@ -225,9 +228,9 @@ func chooseSide(m Model, k paneKey) Model {
 // home host's own %7 is another pane, and its watch is never held by it,
 // also when the chat comes back to it from home's %8.
 func TestHeldWatchOnAPeerDoesNotBlockTheSamePaneAtHome(t *testing.T) {
-	m, home, _ := peerChat(t, nil)
+	m, home, _ := peerChat(t)
 	m = chooseSide(m, paneKey{"ws-2", "%7"})
-	next, cmd := m.Update(peerMsg{host: "ws-2", conn: m.peers[0].conn, msg: resultMsg{ActID: watchActID + "%7", Err: "no pane %7"}})
+	next, cmd := m.Update(resultMsg{ActID: watchActID + "%7", Err: "no pane %7"})
 	drain(cmd)
 	m = chooseSide(next.(Model), paneKey{m.opt.Host, "%7"})
 	m = chooseSide(m, paneKey{m.opt.Host, "%8"})
@@ -241,26 +244,22 @@ func TestHeldWatchOnAPeerDoesNotBlockTheSamePaneAtHome(t *testing.T) {
 }
 
 // TestChatWatchesAgainAfterAPeerRedials: the watch goes with a lost peer's
-// conn and comes back on the new conn once the peer sends its state.
+// link and is asked again once the peer is back and sends its state.
 func TestChatWatchesAgainAfterAPeerRedials(t *testing.T) {
-	again := newFake()
-	m, _, ws := peerChat(t, func() (transport.Conn, error) { return again, nil })
+	m, _, ws := peerChat(t)
 	m = chooseSide(m, paneKey{"ws-2", "%7"})
 	if !hasAct(ws, proto.WatchPrefix+"%7") {
 		t.Fatalf("ws-2 got %+v", ws.allActs())
 	}
-	next, _ := m.Update(peerMsg{host: "ws-2", conn: ws, msg: lostMsg{err: io.EOF, conn: ws}})
+	before := len(ws.allActs())
+	next, _ := m.Update(linkLost("ws-2", io.EOF))
 	if nm := next.(Model); nm.watching != "" {
 		t.Fatalf("a lost peer is still watched: %q", nm.watching)
 	}
-	next, cmd := next.Update(peerRedialMsg{host: "ws-2"})
-	if cmd == nil {
-		t.Fatal("the redial tick dialed nothing")
-	}
-	next, _ = next.Update(cmd())
-	next, cmd = next.Update(peerMsg{host: "ws-2", conn: again, msg: stateMsg(hostState(sess(4242, "flint-auth", "%7", nil)))})
+	next, cmd := next.Update(linkState("ws-2", hostState(sess(4242, "flint-auth", "%7", nil))))
 	drain(cmd)
-	if nm := next.(Model); nm.watchHost != "ws-2" || nm.watching != "%7" || !hasAct(again, proto.WatchPrefix+"%7") {
-		t.Fatalf("after the redial: watching %q on %q, the new conn got %+v", nm.watching, nm.watchHost, again.allActs())
+	again := ws.allActs()[before:]
+	if nm := next.(Model); nm.watchHost != "ws-2" || nm.watching != "%7" || !slices.ContainsFunc(again, func(a proto.Act) bool { return a.RecID == proto.WatchPrefix+"%7" }) {
+		t.Fatalf("after the relink: watching %q on %q, ws-2 got %+v", nm.watching, nm.watchHost, again)
 	}
 }

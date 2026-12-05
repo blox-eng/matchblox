@@ -6,11 +6,15 @@ public struct SessionTarget: Equatable, Sendable {
     public let host: Host
     public let id: String
     public var name: String
+    /// The machine the paired desk relays the session to, "" for the desk's own; nil when the
+    /// tap does not know (a link, a buzz, the kept place), and the desk's list names it.
+    public let machine: String?
 
-    public init(host: Host, id: String, name: String) {
+    public init(host: Host, id: String, name: String, machine: String? = nil) {
         self.host = host
         self.id = id
         self.name = name
+        self.machine = machine
     }
 }
 
@@ -26,14 +30,15 @@ public struct SessionPlace: Equatable, Sendable {
 }
 
 /// What Pocket shows: a base route, the session open over it, and home or Live Activity over
-/// the raw console. Native mode never shows the console; raw mode never shows a session.
+/// the raw console or the open session. Native mode never shows the console; raw mode never
+/// shows a session.
 public struct Router: Equatable, Sendable {
     public enum Layer: Equatable, Sendable { case home, island }
 
     /// Under an open session, where it came from.
     public private(set) var base: Route
     public private(set) var session: SessionPlace?
-    /// Drawn over the raw console only.
+    /// Drawn over the raw console or the open session, which stays open under it.
     public private(set) var layer: Layer?
     /// Sessions opened so far: a second tap on the same session opens it again.
     public private(set) var opens = 0
@@ -69,33 +74,33 @@ public struct Router: Equatable, Sendable {
         if raw {
             console(host)
         } else if let id = link.id {
-            open(SessionTarget(host: host, id: id, name: ""), from: .needsYou, raw: false)
+            open(SessionTarget(host: host, id: id, name: "", machine: link.machine), from: .needsYou, raw: false)
         } else {
             go(.needsYou)
         }
     }
 
-    /// The session a link names by its id, on a paired host.
+    /// The session a link names by its id, on a paired host, on the machine the link names.
     public static func target(of link: OpenLink, hosts: [Host]) -> SessionTarget? {
         guard let id = link.id, let host = hosts.first(where: { host8($0.fingerprint) == link.host }) else { return nil }
-        return SessionTarget(host: host, id: id, name: "")
+        return SessionTarget(host: host, id: id, name: "", machine: link.machine)
     }
 
+    /// A layer goes first: from home over a session, `‹` finds the session as it was.
     public mutating func back() {
-        if session != nil {
-            session = nil
-            return
-        }
         switch layer {
         case .island: layer = .home
-        case .home, nil: layer = nil
+        case .home: layer = nil
+        case nil: session = nil
         }
     }
 
-    /// `BOX`: home, over the raw console so `‹` finds it as it was.
+    /// `BOX`: home, over the raw console or the open session, so `‹` finds it as it was.
     public mutating func box() {
         if case .console = base {
             session = nil
+            layer = .home
+        } else if session != nil {
             layer = .home
         } else {
             go(.hosts)
@@ -103,11 +108,11 @@ public struct Router: Equatable, Sendable {
     }
 
     public mutating func go(_ next: Route) {
-        session = nil
-        if case .console = base, layer != nil, next == .island {
+        if layer != nil, next == .island, session != nil || onConsole {
             layer = .island
             return
         }
+        session = nil
         layer = nil
         base = next
     }
@@ -117,6 +122,11 @@ public struct Router: Equatable, Sendable {
         guard let place = session, place.target.host == host,
               let name = sessions.first(where: { $0.id == place.target.id })?.name else { return }
         session?.target.name = name
+    }
+
+    private var onConsole: Bool {
+        if case .console = base { return true }
+        return false
     }
 
     /// The console of `host` on its list; the one already open stays as it was.

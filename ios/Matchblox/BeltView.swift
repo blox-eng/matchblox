@@ -26,6 +26,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         let wasAtRest: Bool
         var tap = TapOrDrag()
         var travel: CGFloat = 0
+        /// A held key repeated: the lift sends nothing more.
+        var repeated = false
     }
 
     static let handleHeight: CGFloat = 24
@@ -123,6 +125,9 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     var onSend: ([UInt8]) -> Void = { _ in }
     /// The match head rolled `lines` lines (positive: older). The answer says where they went.
     var onHead: (Int) -> HeadRoute = { _ in .nothing }
+    /// The match head rolled `notches` detents (positive: older), before any speed; nil hands
+    /// the roll to `onHead`.
+    var onHeadNotches: (Int) -> HeadRoute? = { _ in nil }
     /// VoiceOver paged the terminal with the match head (true: toward older lines).
     var onHeadPage: (Bool) -> HeadRoute = { _ in .nothing }
     /// A tap on the Ctrl key: the terminal arms or disarms ctrl for the next typed key.
@@ -194,6 +199,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     private var pieces: [Piece] = []
     private var builtWidth: CGFloat = 0
     private var touch: Touch?
+    /// Sends the held key again and again (`KeyRepeat`) while the finger stays on it.
+    private var repeater: Task<Void, Never>?
     /// The finger's last x while it drags the belt.
     private var dragX: CGFloat = 0
     private var link: CADisplayLink?
@@ -210,6 +217,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     private lazy var headDriver: HeadDriver = {
         let driver = HeadDriver(radius: Self.headRadius)
         driver.onLines = { [weak self] lines in self?.onHead(lines) ?? .nothing }
+        driver.onNotches = { [weak self] notches in self?.onHeadNotches(notches) }
         driver.say = { [weak self] message in self?.flash(message) }
         driver.draw = { [weak self] turn, heat, struck in self?.drawHead(turn: turn, heat: heat, struck: struck) }
         driver.onClick = { [weak self] in self?.onSend(Self.enter) }
@@ -443,10 +451,11 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         touch = nil
         presses = [:]
         builtWidth = width
-        let keys = Self.catalog.keys(layout, agent: agent, mine: Mine.load(from: .standard).keys, board: board)
+        let keys = Self.catalog.keys(layout, agent: agent, mine: Mine.load(from: .standard).keys, board: board,
+                                     inSession: inSession)
         builtKeys = keys
         guard !keys.isEmpty else { return }
-        let geometry = BeltGeometry(width: width)
+        let geometry = BeltGeometry(width: width, layout: layout, inSession: inSession)
         let motion = BeltMotion(keys: keys, geometry: geometry)
         let scale = max(traitCollection.displayScale, 2)
 
@@ -503,7 +512,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         text.contentsScale = scale
         bevel.addSublayer(text)
 
-        if let mark = face.mark, let image = UIImage(named: "mark-\(mark)")?.cgImage {
+        if let mark = face.mark, let image = Self.tinted(mark)?.cgImage {
             let markLayer = CALayer()
             markLayer.frame = CGRect(x: width - markInset - markSide, y: markInset, width: markSide, height: markSide)
             markLayer.contents = image
@@ -563,7 +572,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     /// A console key is off where Board says so, on any layout: away from the console it would
     /// type into an agent's pane.
     private func isBoardDim(_ piece: Piece) -> Bool {
-        (layout == .board || BoardBelt.label(of: piece.id) != nil) && board.isDim(piece.id)
+        if inSession, BoardBelt.paneKey(of: piece.id) != nil { return false }
+        return (layout == .board || BoardBelt.label(of: piece.id) != nil) && board.isDim(piece.id)
     }
 
     private static func paint(_ piece: Piece, pressed: Bool, lit: Bool = false) {
@@ -603,9 +613,19 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         CATransaction.commit()
     }
 
+    /// An agent's one-colour mark in the belt's faint ink, drawn once: a layer shows a bitmap,
+    /// which takes no tint.
+    private static func tinted(_ name: String) -> UIImage? {
+        guard let mark = UIImage(named: name) else { return nil }
+        return UIGraphicsImageRenderer(size: mark.size).image { _ in
+            mark.withTintColor(BeltLook.faint, renderingMode: .alwaysOriginal).draw(at: .zero)
+        }
+    }
+
     private func updateName() {
         let mark = layout == .commands ? Self.catalog.mark(of: agent) : nil
-        markView.image = mark.flatMap { UIImage(named: "mark-\($0)") }
+        markView.image = mark.flatMap { UIImage(named: $0)?.withRenderingMode(.alwaysTemplate) }
+        markView.tintColor = BeltLook.faint
         markView.isHidden = markView.image == nil
         setName(layout.rawValue.uppercased(), color: BeltLook.faint, kern: 0.8)
     }
@@ -655,6 +675,28 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         let start = first.location(in: belt)
         dragX = start.x
         touch = Touch(start: start, wasAtRest: wasAtRest)
+        if wasAtRest, let i = keyIndex(at: start) { startRepeat(i) }
+    }
+
+    /// A held key that moves or deletes repeats, as a keyboard's does; a drag or the lift stops it.
+    private func startRepeat(_ i: Int) {
+        stopRepeat()
+        guard let motion, motion.keys.indices.contains(i), KeyRepeat.repeats(motion.keys[i].id) else { return }
+        repeater = Task { [weak self] in
+            try? await Task.sleep(for: KeyRepeat.delay)
+            while !Task.isCancelled {
+                guard let self, var touch = self.touch, !touch.tap.isDrag else { return }
+                touch.repeated = true
+                self.touch = touch
+                self.press(i)
+                try? await Task.sleep(for: KeyRepeat.interval)
+            }
+        }
+    }
+
+    private func stopRepeat() {
+        repeater?.cancel()
+        repeater = nil
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -664,6 +706,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         if headDriver.isTouched { return headDriver.moved(to: first.location(in: belt), time: first.timestamp) }
         guard touch != nil else { return super.touchesMoved(touches, with: event) }
         measure(first)
+        if touch?.tap.isDrag == true { stopRepeat() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -673,7 +716,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         if headDriver.isTouched { return headDriver.ended(at: first.timestamp) }
         guard touch != nil else { return super.touchesEnded(touches, with: event) }
         measure(first)
-        if let touch, !touch.tap.isDrag, touch.wasAtRest, let i = keyIndex(at: first.location(in: belt)) {
+        stopRepeat()
+        if let touch, !touch.repeated, !touch.tap.isDrag, touch.wasAtRest, let i = keyIndex(at: first.location(in: belt)) {
             press(i)
         }
         touch = nil
@@ -686,6 +730,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
             return super.touchesCancelled(touches, with: event)
         }
         if headDriver.isTouched { return headDriver.cancelled() }
+        stopRepeat()
         touch = nil
         if pan.state != .began && pan.state != .changed { settleIfHeld() }
     }
@@ -800,7 +845,8 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
             onCtrl()
             return
         }
-        guard let bytes = KeyBar.bytes(for: motion.keys[i].id) else { return }
+        let key = motion.keys[i].id
+        guard let bytes = KeyBar.bytes(for: inSession ? BoardBelt.paneKey(of: key) ?? key : key) else { return }
         let id = ObjectIdentifier(piece.layer)
         presses[id, default: 0] += 1
         let press = presses[id]
@@ -1067,15 +1113,27 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     }
 
     /// On a session the belt offers Steer, Commands and Mine only: a console's layout (Board,
-    /// tmux) shows as Steer, and the person's pick for the console stays saved.
+    /// tmux) shows as Steer, and the person's pick for the console stays saved. A session's
+    /// Steer has its own keys, so a belt already on Steer rebuilds.
     var inSession = false {
         didSet {
-            trayModel.offered = inSession ? BeltLayout.inSession : BeltLayout.allCases
+            trayModel.offered = inSession ? BeltLayout.inSession : BeltLayout.picked
+            guard inSession != oldValue else { return }
+            let before = layout
             if inSession {
                 turn(to: layout.forSession)
                 trayModel.freshBox(inUse: layout)
             }
+            if layout == before { rebuild() }
         }
+    }
+
+    /// A review shows: the drawer offers Review beside the five, and the belt turns to it without
+    /// saving it, so the person's pick stays the layout to go back to.
+    func showReview() {
+        trayModel.offered = BeltLayout.allCases
+        turn(to: .review)
+        trayModel.freshBox(inUse: .review)
     }
 
     /// Turns to `layout` as the console's board asks, and keeps the person's pick saved.

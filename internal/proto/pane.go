@@ -33,10 +33,15 @@ const (
 	CodeTmux    = "tmux"
 	CodeRefused = "refused"
 	CodeFull    = "full"
+	// CodeNotListed: the desk never listed this id on that host, or knows
+	// no such host. A listed id that went away is CodeGone.
+	CodeNotListed = "notlisted"
 )
 
 type PaneOpen struct {
-	ID     string      `json:"id"`
+	ID string `json:"id"`
+	// Host is the machine the desk relays the open to; "": the desk.
+	Host   string      `json:"host,omitempty"`
 	Cols   int         `json:"cols"`
 	Rows   int         `json:"rows"`
 	Resume *PaneResume `json:"resume,omitempty"`
