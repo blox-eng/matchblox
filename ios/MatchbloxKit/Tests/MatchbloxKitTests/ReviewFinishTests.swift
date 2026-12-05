@@ -61,7 +61,8 @@ final class ReviewFinishTests: XCTestCase {
         XCTAssertEqual(outcome, .done("api-fix's card is dismissed · the push still waits"))
         let lines = await log.lines
         XCTAssertEqual(lines, ["check", "act review-dismiss:"])
-        let act = try XCTUnwrap(await log.acts.first)
+        let acts = await log.acts
+        let act = try XCTUnwrap(acts.first)
         XCTAssertEqual(act.recID, "review-dismiss:%3")
         let text = try ReviewSample.text(act)
         XCTAssertEqual(text["branch"] as? String, "api-fix")
