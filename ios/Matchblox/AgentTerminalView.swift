@@ -458,8 +458,11 @@ class AgentTerminalView: TerminalView {
         super.insertText(text)
     }
 
+    /// The placeholder goes before SwiftTerm sees the delete: deleting a trailing space arms its
+    /// auto-period undo, and the next "." would reach the agent as a space.
     override func deleteBackward() {
         onTyped()
+        dropDeletePlaceholder()
         super.deleteBackward()
         keepDeleteRepeating()
     }
