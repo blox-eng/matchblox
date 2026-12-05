@@ -211,12 +211,21 @@ func (w *hookWorld) approve(dir, branch, head, over string) {
 	w.approveOver(dir, branch, head, review.Target{URL: w.remote, Ref: "refs/heads/" + branch, Over: over})
 }
 
+// approveOver keeps the owner's ok of head for over, read from the base
+// the desk shows: where head meets what the remote's main has.
 func (w *hookWorld) approveOver(dir, branch, head string, over review.Target) {
 	w.t.Helper()
 	run := func(ctx context.Context, d string, args ...string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", d}, args...)...)
 		cmd.Env = w.env
 		return cmd.Output()
+	}
+	if over.Base == "" {
+		out, err := run(context.Background(), dir, "merge-base", head, w.remoteHas("main"))
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		over.Base = strings.TrimSpace(string(out))
 	}
 	s, err := review.Open(w.reviews, review.RepoKey(context.Background(), run, dir), branch)
 	if err != nil {
