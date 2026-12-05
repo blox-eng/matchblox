@@ -64,6 +64,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/retry"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/setup"
@@ -625,6 +626,13 @@ func hookDeny(reason string) map[string]any {
 	}}
 }
 
+// hookAsk is Claude Code's PreToolUse answer that makes a call ask the
+// builder, even in auto mode and over an allow rule.
+var hookAsk = map[string]any{"hookSpecificOutput": map[string]string{
+	"hookEventName": "PreToolUse", "permissionDecision": "ask",
+	"permissionDecisionReason": "matchblox: auto mode blocked this step; you decide",
+}}
+
 // hook delivers one agent hook event to the service, or to the spool when
 // no service answers. It returns nil on every path: a hook that fails must
 // not disturb the agent.
@@ -647,13 +655,16 @@ func hook(args []string, stdin io.Reader, out io.Writer, sock, spool string, pro
 		// The guard reads the line the shell runs: the scrubbed one is for
 		// the spool and the service only.
 		ev.Guards = stoker.Guards(ev.Raw)
-		if len(ev.Guards) == 0 {
-			return nil // a tool call the service has no use for
-		}
 		// The spool lives in the state dir, beside driven.json.
 		if why := stoker.DenyFamily(filepath.Dir(spool), ev.Socket, ev.Pane, ev.Guards); why != "" {
 			ev.Denied = true
 			_ = json.NewEncoder(out).Encode(hookDeny(why))
+		} else if ev.Pane != "" && retry.Take(filepath.Dir(spool), ev.Socket, ev.Pane, ev.InputHash, time.Now()) {
+			// The call auto mode blocked comes back: it asks the builder (#609).
+			encode(out, hookAsk)
+		}
+		if len(ev.Guards) == 0 {
+			return nil // a tool call the service has no use for
 		}
 	}
 	up := transport.Notify(sock, hookTimeout, proto.KindHook, ev) == nil
