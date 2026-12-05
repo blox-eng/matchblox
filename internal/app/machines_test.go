@@ -96,7 +96,7 @@ func TestMachineRowAccountsHideTheEmail(t *testing.T) {
 	m, _ := fourHosts(t, healthy(), healthy(), healthy(), ws)
 	lines := machinesText(m)
 	block := machineBlock(lines, "ws-1")
-	for _, want := range []string{"Claude Max", "OpenAI Pro", "Cursor", "newco", "Google"} {
+	for _, want := range []string{"Claude Max", "OpenAI Pro", "Grok Build", "newco", "Google"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("ws-1's row has no %q:\n%s", want, block)
 		}
@@ -326,7 +326,7 @@ func TestAccountsFoldWhenTheRowIsFull(t *testing.T) {
 	if strings.Contains(row, "Claude") || !strings.Contains(row, "io wait 77") {
 		t.Errorf("the full row did not fold its accounts: %q", row)
 	}
-	if !strings.Contains(under, "Claude Max · OpenAI Pro · Cursor") {
+	if !strings.Contains(under, "Claude Max · OpenAI Pro · Grok Build") {
 		t.Errorf("the folded accounts are not whole:\n%s", block)
 	}
 	if row, _, _ := strings.Cut(machineBlock(lines, "ws-1"), "\n"); !strings.Contains(row, "Claude Max") {
@@ -361,7 +361,7 @@ func TestMachineRowShowsOnlyAPlanAsAPlan(t *testing.T) {
 	m, _ := fourHosts(t, healthy(), healthy(), healthy(), ws)
 	lines := machinesText(m)
 	block := machineBlock(lines, "ws-1")
-	for _, want := range []string{"Cursor · ", "Claude Max", "account Pro"} {
+	for _, want := range []string{"Grok Build · ", "Claude Max", "account Pro"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("ws-1's row has no %q:\n%s", want, block)
 		}

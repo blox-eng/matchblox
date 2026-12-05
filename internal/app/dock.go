@@ -146,7 +146,7 @@ var providerMarks = map[string]string{"anthropic": "✻", "openai": "❋", "open
 // providerNames name the provider of each account: the plans of two
 // providers are often the same word ("Team"). OpenCode's accounts are
 // under the provider its model runs on; another provider goes by its id.
-var providerNames = map[string]string{"anthropic": "Claude", "openai": "OpenAI", "opencode": "OpenCode", "cursor": "Cursor", "google": "Google"}
+var providerNames = map[string]string{"anthropic": "Claude", "openai": "OpenAI", "opencode": "OpenCode", "cursor": "Grok Build", "google": "Google"}
 
 // usageCells are the usage lines of two or more hosts: an account label's
 // line for each window, with each host's own reading as a cell, in Hosts

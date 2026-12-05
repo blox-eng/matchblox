@@ -108,6 +108,7 @@ When it goes wrong:
 - 2026-12-05 — One group, one word: NEEDS YOU, at the top, everywhere (the console's list, its sidebar, the phone, the island). Waiting reviews are rows inside NEEDS YOU, in desk order, not a REVIEW group above it. The console's list and sidebar share one set of groups: NEEDS YOU · WORKING · QUIET · HELD (DONE and IDLE fold into QUIET), built once by the desk. The island's ╿ N counts the same rows — because WAITS FOR YOU, NEEDS YOU and REVIEW named one thing three ways. — the owner.
 - 2026-12-05 — The island faces and the loop fix ship together in TestFlight 0.9.13. — the owner.
 - 2026-12-02 — The raw console is a home setting only, never a fallback. — the owner (earlier ruling, kept).
+- 2026-12-05 — The Cursor agent is shown as Grok Build (its new name since 2026-11-30); the agent id `cursor` stays. — the owner.
 
 ## Left to the builder
 

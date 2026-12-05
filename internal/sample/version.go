@@ -31,7 +31,7 @@ func AgentLabel(agent string) string {
 	case "claude":
 		return "Claude Code"
 	case "cursor-agent":
-		return "Cursor"
+		return "Grok Build"
 	case "codex":
 		return "Codex"
 	case "opencode":

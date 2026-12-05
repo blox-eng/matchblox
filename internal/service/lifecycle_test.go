@@ -1164,7 +1164,7 @@ func TestCursorAccountsRunOnMacOnly(t *testing.T) {
 	} {
 		n.Where, n.Name = t.TempDir(), "fresh"
 		res := s.act(t.Context(), newAct(t, n))
-		if res.Err != "Cursor accounts run on macOS only for now" {
+		if res.Err != "Grok Build accounts run on macOS only for now" {
 			t.Fatalf("%+v: err %q", n, res.Err)
 		}
 	}

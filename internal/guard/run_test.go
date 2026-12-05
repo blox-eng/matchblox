@@ -316,7 +316,7 @@ func TestGuardCannotStart(t *testing.T) {
 	if status := Main([]string{"sh", "-c", "printf ran; exit 4"}, "web", s.slave, s.slave); status != 4 {
 		t.Fatalf("the agent exits 4 without the guard, and the guard gives %d", status)
 	}
-	want := "Cursor runs without the redraw guard: no ptys left\r\nran"
+	want := "Grok Build runs without the redraw guard: no ptys left\r\nran"
 	s.waitFor("the words and the agent's output", func(text string) bool { return text == want })
 }
 

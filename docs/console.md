@@ -484,10 +484,10 @@ or more is named at the right of `USAGE`, for example
   `not measured · signing in: the limits show once the account is signed
   in`.
 - With `cursor_usage` on, a Grok Build line with no figures yet says why:
-  `signing in: …` (a new account), `no Cursor login token read yet` (no
-  login; matchblox reads it again every 30 s), `Cursor's login token could
+  `signing in: …` (a new account), `no Grok Build login token read yet` (no
+  login; matchblox reads it again every 30 s), `Grok Build's login token could
   not be read` (the read was denied or failed; read again after 5
-  minutes), or `Cursor's API has not answered yet` (the token is read, or
+  minutes), or `Grok Build's API has not answered yet` (the token is read, or
   the call gave no figures yet).
 - `disk` is the file system that holds your home directory, and `/` beside
   it when that is another one.
@@ -551,7 +551,7 @@ them show `unknown screen` now.
 ```
 AGENT        VERSION   SESSIONS  UNKNOWN SCREEN
 Claude Code  2.3.1     4         1
-Cursor       2025.11   1         0
+Grok Build   2025.11   1         0
 Codex        0.9.0     1         no hooks: screen only
 ```
 

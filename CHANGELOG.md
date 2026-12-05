@@ -44,7 +44,7 @@ All notable changes to matchblox are in this file. The format follows
 - **Each agent shows its own mark.** Pocket's rows, answer sheet, key
   belt and tray show each agent's own mark, in the theme's ink: Claude
   Code, Codex, OpenCode and Grok Build (formerly Cursor), which Pocket
-  now names Grok Build.
+  and the console now name Grok Build.
 
 ### Changed
 

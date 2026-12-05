@@ -66,7 +66,7 @@ func TestAVersionRunsNothing(t *testing.T) {
 func TestAnAgentHasAName(t *testing.T) {
 	for agent, want := range map[string]string{
 		"claude":       "Claude Code",
-		"cursor-agent": "Cursor",
+		"cursor-agent": "Grok Build",
 		"codex":        "Codex",
 		"opencode":     "OpenCode",
 		"aider":        "aider",

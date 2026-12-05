@@ -361,7 +361,7 @@ the client selected it needs a new switch confirmation.
 
 Claude Code, Codex and OpenCode show their context use, read from the
 agent's own files: the transcript, the rollout, the session storage.
-Grok Build gives it to its status line: open the setup step "Show Cursor's
+Grok Build gives it to its status line: open the setup step "Show Grok Build's
 context" from the list's foot, or run `matchblox setup`, and each Grok Build session shows its
 context, model and window from its first turn. A status line of your own
 keeps running inside it; without one, the line shows what Grok Build's bar
@@ -418,7 +418,7 @@ Grok Build's is the email and team its CLI keeps in `~/.cursor/cli-config.json`
 (`⬢ you@example.com · Acme`), or in `<folder>/cfg/cli-config.json` for an
 account, and USAGE lists the account. Its plan usage,
 the share of the month's included usage as Grok Build's `/usage` shows it,
-needs `cursor_usage = true` under `[limits]`: matchblox then asks Cursor's
+needs `cursor_usage = true` under `[limits]`: matchblox then asks Grok Build's
 API with the default login's token from
 `$XDG_CONFIG_HOME/cursor/auth.json` or `~/.config/cursor/auth.json`, then
 `~/.cursor/auth.json`, then on macOS only the Keychain item
@@ -620,7 +620,7 @@ while the pane changes, waiting when it is idle and its last lines ask.
 Only the last lines count, never the older lines above them.
 
 Grok Build tells its turns through its own hooks: the setup step "Add the
-Cursor hooks" adds `matchblox hook --cursor` to `~/.cursor/hooks.json`, for
+Grok Build hooks" adds `matchblox hook --cursor` to `~/.cursor/hooks.json`, for
 `sessionStart`, `sessionEnd`, `beforeSubmitPrompt`, `stop`,
 `afterAgentResponse` and `postToolUse`, and for nothing else: Grok Build
 ignores the whole file, without a word, when one event in it is one it

@@ -83,10 +83,10 @@ func TestStatusTextHasTheLimits(t *testing.T) {
 // its own in USAGE, with Cursor's mark, as every agent's account does.
 func TestCursorsAccountIsInTheDock(t *testing.T) {
 	st := limitsState()
-	st.Limits = append(st.Limits, limits.Account{Provider: "cursor", Account: "builder@example.com · Acme", State: limits.Unmeasured, Fix: "Cursor's plan usage is not read yet"})
+	st.Limits = append(st.Limits, limits.Account{Provider: "cursor", Account: "builder@example.com · Acme", State: limits.Unmeasured, Fix: "Grok Build's plan usage is not read yet"})
 	m, _ := loadedWith(t, 200, st)
 	m.tab = tabMachine // read on Machine, the dock off the board (Task 12 step 2)
-	if out := screen(m); !strings.Contains(out, "⬢ Cursor Acme") || !strings.Contains(out, "not measured · Cursor's plan usage is not read yet") {
+	if out := screen(m); !strings.Contains(out, "⬢ Grok Build Acme") || !strings.Contains(out, "not measured · Grok Build's plan usage is not read yet") {
 		t.Errorf("the dock lacks Cursor's account:\n%s", out)
 	}
 }
