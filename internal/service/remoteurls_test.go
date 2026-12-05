@@ -1,7 +1,10 @@
 package service
 
 import (
+	"context"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -72,5 +75,47 @@ func TestAKnownRemoteThatStopsAnsweringSaysSo(t *testing.T) {
 		return s.State == "cannot-read" && s.Branch == "main" && s.Note != ""
 	}) {
 		t.Fatalf("Reviews = %+v, want a cannot-read card on main", got)
+	}
+}
+
+// Hostile: the known remote has a change pushed without review; the agent
+// points origin at another spelling of the same GitHub repository, which
+// answers with a copy that still has the old head. The known URL is still
+// asked: the card stays, or says the remote cannot be read; never a pass.
+func TestASpellingThatAnswersOtherwiseIsNoPass(t *testing.T) {
+	w := mainWorld(t)
+	real, stale := filepath.Join(t.TempDir(), "real.git"), filepath.Join(t.TempDir(), "stale.git")
+	w.git(w.repo, "clone", "-q", "--bare", w.remote, real)
+	w.git(w.repo, "clone", "-q", "--bare", w.remote, stale)
+	known, alias := "https://github.com/alice/desk.git", "git@github.com:Alice/Desk"
+	reaches := map[string]string{known: real, alias: stale}
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if len(args) > 0 && args[0] == "ls-remote" {
+			args = slices.Clone(args)
+			for i, a := range args {
+				if to, ok := reaches[a]; ok {
+					args[i] = to
+				}
+			}
+			return exec.CommandContext(ctx, "git", args...).Output() //nolint:gosec // a test's own remotes
+		}
+		return scanGit(ctx, dir, args...)
+	}
+	w.git(w.repo, "remote", "set-url", "origin", known)
+	w.scan()
+	w.git(w.repo, "checkout", "-q", "main")
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", real, "main")
+	if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+		t.Fatalf("control: Reviews = %+v", got)
+	}
+	w.git(w.repo, "remote", "set-url", "origin", alias)
+	for range 2 {
+		got := w.scan()
+		if !slices.ContainsFunc(got, func(s review.Summary) bool {
+			return s.Branch == "main" && (s.State == "cannot-read" || s.State == "pushed-unreviewed" && s.Head == head)
+		}) {
+			t.Fatalf("Reviews = %+v after origin moved to a spelling that answers otherwise, want a card on main", got)
+		}
 	}
 }

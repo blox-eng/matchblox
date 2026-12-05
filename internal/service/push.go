@@ -89,7 +89,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	}
 	remote.URL = s.canonURL(ask.URL) // every spelling of the repository is one in the records
 	if err == nil {
-		s.remotes.keep(remote.URL, remote, ask.Refs, s.now())
+		s.remotes.keep(ask.URL, remote, ask.Refs, s.now()) // under the URL asked, as the scan keeps it
 	}
 	guard := s.guarded(ctx, run, ask.Dir, records, ask.Remote, &remote)
 	cfg, err := config.Load(s.configPath())
@@ -433,8 +433,8 @@ const remoteHeldKept = 100
 
 // remoteView is what the remote called name at url has: the answer kept,
 // while it is younger than remoteEvery, else a new ask. false: the remote
-// never answered. The view, and the answer kept, are under the URL the
-// records keep url's repository under.
+// never answered. The view is under the URL the records keep url's
+// repository under; the answer is kept under url, as asked.
 func (s *Service) remoteView(ctx context.Context, dir, name, url string) (review.RemoteView, bool) {
 	every := s.remoteEvery
 	if every == 0 {
@@ -443,23 +443,23 @@ func (s *Service) remoteView(ctx context.Context, dir, name, url string) (review
 	key := s.canonURL(url)
 	r := &s.remotes
 	r.mu.Lock()
-	a, ok := r.by[key]
+	a, ok := r.by[url]
 	r.mu.Unlock()
 	if !ok || s.now().Sub(a.asked) >= every {
 		v, err := s.askRemote(ctx, proto.PushAsk{Dir: dir, Remote: name, URL: url})
 		if err == nil {
 			v.URL = key
-			r.keep(key, v, "", s.now())
-			if records, err := s.reviewRecords(); err == nil {
+			r.keep(url, v, "", s.now())
+			if records, err := s.reviewRecords(); err == nil && url == key {
 				_ = records.MarkAnswered(key) // without it, only a remote that stops answering goes unsaid
 			}
 			return v, true
 		}
 		r.mu.Lock()
 		r.init()
-		a = r.by[key]
+		a = r.by[url]
 		a.asked = s.now()
-		r.by[key] = a
+		r.by[url] = a
 		r.mu.Unlock()
 	}
 	v := a.view

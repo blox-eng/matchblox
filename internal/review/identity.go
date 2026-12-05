@@ -2,59 +2,81 @@ package review
 
 import (
 	"net/url"
-	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 )
 
-// Identity names the repository a remote URL reaches, the same for each
-// spelling of it: no scheme or user, the host in lower case, ssh's
-// host:path form as ssh://host/path, the default port dropped, and no
-// trailing "/", "/." or ".git". On GitHub, whose names ignore case, the
-// path is in lower case too, and ssh.github.com:443 is github.com.
+// Identity names the repository a remote URL reaches, the same only for
+// spellings proven to reach one: a GitHub repository is its owner/name in
+// lower case, by https, ssh:// or scp form, with or without ".git" (GitHub
+// names ignore case). Any other URL is itself, with its host in lower case
+// and no trailing "/": its user, its port and a ".git" may name another
+// repository there. A local path is its exact string.
 func Identity(raw string) string {
 	u := strings.TrimSpace(raw)
-	host, p := "", u
-	switch {
-	case strings.Contains(u, "://"):
+	if repo, ok := githubIdentity(u); ok {
+		return "github.com/" + repo
+	}
+	if strings.Contains(u, "://") {
 		parsed, err := url.Parse(u)
-		if err != nil {
+		if err != nil || parsed.Scheme == "file" || parsed.Host == "" {
 			return u
 		}
+		parsed.Host = strings.ToLower(parsed.Host)
+		return strings.TrimRight(parsed.String(), "/")
+	}
+	if colon := strings.Index(u, ":"); colon > 0 && !strings.Contains(u[:colon], "/") {
+		userHost := u[:colon]
+		user, host, ok := strings.Cut(userHost, "@")
+		if !ok {
+			user, host = "", userHost
+		} else {
+			user += "@"
+		}
+		return user + strings.ToLower(host) + ":" + strings.TrimRight(u[colon+1:], "/")
+	}
+	return u
+}
+
+// githubIdentity is the owner/name, in lower case, of a URL of a GitHub
+// repository: https://github.com/o/n, ssh://git@github.com[:22]/o/n,
+// ssh://git@ssh.github.com:443/o/n or git@github.com:o/n, each with or
+// without ".git" and a trailing "/".
+func githubIdentity(u string) (string, bool) {
+	p := ""
+	if strings.Contains(u, "://") {
+		parsed, err := url.Parse(u)
+		if err != nil {
+			return "", false
+		}
+		host, port := strings.ToLower(parsed.Hostname()), parsed.Port()
+		switch {
+		case parsed.Scheme == "https" && host == "github.com" && (port == "" || port == "443"):
+		case parsed.Scheme == "ssh" && parsed.User.Username() == "git" && (host == "github.com" && (port == "" || port == "22") || host == "ssh.github.com" && port == "443"):
+		default:
+			return "", false
+		}
 		p = parsed.Path
-		if parsed.Scheme != "file" {
-			host = strings.ToLower(parsed.Hostname())
-			defaultPort := parsed.Port() == "22" && parsed.Scheme == "ssh" || parsed.Port() == "443" && (parsed.Scheme == "https" || host == "ssh.github.com")
-			if parsed.Port() != "" && !defaultPort {
-				host += ":" + parsed.Port()
-			}
+	} else if rest, ok := strings.CutPrefix(u, "git@"); ok {
+		host, path, ok := strings.Cut(rest, ":")
+		if !ok || !strings.EqualFold(host, "github.com") {
+			return "", false
 		}
-	default:
-		if colon := strings.Index(u, ":"); colon > 0 && !strings.Contains(u[:colon], "/") {
-			host, p = strings.ToLower(u[:colon]), u[colon+1:]
-			if _, h, ok := strings.Cut(host, "@"); ok {
-				host = h
-			}
-		}
-	}
-	if host == "ssh.github.com" {
-		host = "github.com"
-	}
-	if host == "" {
-		p = filepath.Clean(p)
+		p = path
 	} else {
-		p = strings.TrimPrefix(path.Clean("/"+p), "/")
+		return "", false
 	}
-	p = strings.TrimSuffix(strings.TrimRight(p, "/"), ".git")
-	if host == "github.com" {
-		p = strings.ToLower(p)
+	parts := strings.Split(strings.TrimSuffix(strings.Trim(p, "/"), ".git"), "/")
+	if len(parts) != 2 {
+		return "", false
 	}
-	if host == "" {
-		return "file:" + p
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.Trim(strings.ToLower(part), "abcdefghijklmnopqrstuvwxyz0123456789-_.") != "" {
+			return "", false
+		}
 	}
-	return host + "/" + p
+	return strings.ToLower(parts[0] + "/" + parts[1]), true
 }
 
 // knownKept is how long a remote a checkout named stays known after the

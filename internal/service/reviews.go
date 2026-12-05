@@ -64,6 +64,7 @@ type reviewSeen struct {
 	remotes                map[string][]string          // push urls by remote name
 	views                  map[string]review.RemoteView // what each remote answered, by its records' url
 	silent                 []string                     // the records' urls of remotes that never answered
+	torn                   []string                     // the records' urls another spelling of which answered otherwise
 	sums                   []review.Summary
 	quiet                  []string // remote refs this read kept as they were
 }
@@ -551,13 +552,26 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 	}
 	next.views = map[string]review.RemoteView{}
 	for _, key := range sortedKeys(asks) {
-		if v, ok := s.remoteView(ctx, dir, asks[key].name, asks[key].url); ok {
+		v, ok := s.remoteView(ctx, dir, asks[key][0].name, asks[key][0].url)
+		known := records.Answered(key)
+		for _, other := range asks[key][1:] { // the config's other spellings of the repository
+			w, answered := s.remoteView(ctx, dir, other.name, other.url)
+			switch {
+			case !answered:
+			case !ok && !known: // the recorded URL never answered: nothing it holds is hidden
+				v, ok = w, true
+			case !ok || w.DefaultBranch != v.DefaultBranch || w.DefaultSHA() != v.DefaultSHA():
+				next.torn = append(next.torn, key)
+			}
+		}
+		if ok {
 			next.views[key] = v
 		} else {
 			next.silent = append(next.silent, key)
 		}
 	}
-	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + viewsStamp(next.views) + strings.Join(next.silent, " ") + s.reviewScan.cfgStamp
+	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + viewsStamp(next.views) +
+		strings.Join(next.silent, " ") + "|" + strings.Join(next.torn, " ") + s.reviewScan.cfgStamp
 	if next.stamp == last.stamp {
 		next.sums = last.sums
 		return next
@@ -579,9 +593,9 @@ type remoteAsk struct{ name, url string }
 // remoteAsks are the remotes the scan asks for the checkout of common, by
 // the URL the records keep each under: every push URL its config names
 // now, and each it named before, which an agent may have pointed
-// elsewhere or removed. Spellings of one repository are asked once, at
-// the config's URL.
-func (s *Service) remoteAsks(records *review.Records, common string, remotes map[string][]string) (map[string]remoteAsk, error) {
+// elsewhere or removed. The first ask of each is that URL itself; then
+// each other spelling the config names of the same repository.
+func (s *Service) remoteAsks(records *review.Records, common string, remotes map[string][]string) (map[string][]remoteAsk, error) {
 	var now []string
 	for _, name := range sortedKeys(remotes) {
 		now = append(now, remotes[name]...)
@@ -589,17 +603,23 @@ func (s *Service) remoteAsks(records *review.Records, common string, remotes map
 	if err := records.SeeRemotes(common, now, s.now()); err != nil {
 		return nil, fmt.Errorf("the review cannot keep the checkout's remotes: %w", err)
 	}
-	asks := map[string]remoteAsk{}
+	asks := map[string][]remoteAsk{}
 	for _, name := range sortedKeys(remotes) {
 		for _, url := range remotes[name] {
-			if key := records.Canonical(url); asks[key].url == "" {
-				asks[key] = remoteAsk{name, url}
+			key := records.Canonical(url)
+			if len(asks[key]) == 0 {
+				asks[key] = []remoteAsk{{"the remote", key}}
+			}
+			if url == key {
+				asks[key][0].name = name
+			} else if !slices.ContainsFunc(asks[key], func(a remoteAsk) bool { return a.url == url }) {
+				asks[key] = append(asks[key], remoteAsk{name, url})
 			}
 		}
 	}
 	for _, url := range records.KnownRemotes(common, s.now()) {
-		if key := records.Canonical(url); asks[key].url == "" {
-			asks[key] = remoteAsk{"the remote", url}
+		if key := records.Canonical(url); len(asks[key]) == 0 {
+			asks[key] = []remoteAsk{{"the remote", key}}
 		}
 	}
 	return asks, nil
@@ -844,13 +864,19 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			urls = append(urls, key)
 		}
 	}
-	// A remote that answered before and answers no more could hide what
-	// reached its default branch: its card says it cannot be read.
+	// A remote that answered before and answers no more, or that another
+	// spelling of it answers otherwise, could hide what reached its default
+	// branch: its card says it cannot be read.
 	for _, key := range m.silent {
 		if d := defaults[key]; d.Branch != "" && records.Answered(key) {
 			sums = append(sums, review.Summary{Repo: repoOf(key, m.repo), Branch: d.Branch, State: "cannot-read", URL: key,
 				Note: "matchblox cannot read " + nameOf(key) + ", which answered before · check the remote"})
 		}
+	}
+	for _, key := range m.torn {
+		branch := cmp.Or(views[key].DefaultBranch, defaults[key].Branch, "main")
+		sums = append(sums, review.Summary{Repo: repoOf(key, m.repo), Branch: branch, State: "cannot-read", URL: key,
+			Note: "matchblox cannot read " + nameOf(key) + ": another spelling of it answers otherwise · check the remote"})
 	}
 	readied := map[string]bool{} // by branch and head
 	for _, url := range urls {
