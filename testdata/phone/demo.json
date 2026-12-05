@@ -20,7 +20,8 @@
         "status_at": "2026-12-03T10:29:00Z",
         "turn_end": "2026-12-03T10:29:00Z",
         "group": "NEEDS YOU",
-        "asks": true
+        "asks": true,
+        "dot": "w"
       },
       {
         "id": "a06491672538",
@@ -38,7 +39,8 @@
         "status_at": "2026-12-03T10:29:30Z",
         "turn_end": "2026-12-03T10:29:30Z",
         "group": "NEEDS YOU",
-        "asks": true
+        "asks": true,
+        "dot": "w"
       },
       {
         "id": "ec313dabd779",
@@ -54,7 +56,8 @@
           "Writing the list's tests."
         ],
         "status_at": "2026-12-03T10:10:00Z",
-        "group": "NEEDS YOU"
+        "group": "NEEDS YOU",
+        "dot": "b"
       },
       {
         "id": "b9682f8fae9b",
@@ -71,7 +74,8 @@
         ],
         "status_at": "2026-12-03T09:30:00Z",
         "turn_end": "2026-12-03T09:30:00Z",
-        "group": "NEEDS YOU"
+        "group": "NEEDS YOU",
+        "dot": "i"
       },
       {
         "id": "cb3d218f65b7",
@@ -87,7 +91,8 @@
         ],
         "status_at": "2026-12-03T10:25:00Z",
         "turn_end": "2026-12-03T10:25:00Z",
-        "group": "NEEDS YOU"
+        "group": "NEEDS YOU",
+        "dot": "d"
       },
       {
         "id": "16f9d9591599",
@@ -121,7 +126,8 @@
         "status_at": "2026-12-03T09:30:00Z",
         "turn_end": "2026-12-03T09:30:00Z",
         "group": "NEEDS YOU",
-        "asks": true
+        "asks": true,
+        "dot": "w"
       },
       {
         "id": "a2fc3e2f1409",
@@ -138,7 +144,8 @@
         ],
         "status_at": "2026-12-03T10:28:00Z",
         "turn_end": "2026-12-03T10:28:00Z",
-        "group": "NEEDS YOU"
+        "group": "NEEDS YOU",
+        "dot": "d"
       },
       {
         "id": "36a41287087d",
@@ -153,7 +160,8 @@
           "Reading the invoice totals."
         ],
         "status_at": "2026-12-03T10:15:00Z",
-        "group": "WORKING"
+        "group": "WORKING",
+        "dot": "b"
       },
       {
         "id": "a8b5cd94d326",
@@ -165,7 +173,8 @@
         "word": "idle",
         "busy": false,
         "group": "WORKING",
-        "headless": true
+        "headless": true,
+        "dot": "i"
       },
       {
         "id": "fdc2fb4d0793",
@@ -181,7 +190,8 @@
           "Running the build."
         ],
         "status_at": "2026-12-03T10:25:00Z",
-        "group": "WORKING"
+        "group": "WORKING",
+        "dot": "b"
       },
       {
         "id": "3c025fc0722c",
@@ -198,7 +208,8 @@
         ],
         "status_at": "2026-12-03T10:28:00Z",
         "turn_end": "2026-12-03T10:28:00Z",
-        "group": "WORKING"
+        "group": "WORKING",
+        "dot": "i"
       },
       {
         "id": "4e0b36a4abf1",
@@ -213,7 +224,8 @@
           "Editing four files in the list view."
         ],
         "status_at": "2026-12-03T10:20:00Z",
-        "group": "WORKING"
+        "group": "WORKING",
+        "dot": "b"
       },
       {
         "id": "3d3e51b92583",
@@ -230,7 +242,8 @@
         ],
         "status_at": "2026-12-03T10:29:00Z",
         "group": "WORKING",
-        "asks": true
+        "asks": true,
+        "dot": "b"
       },
       {
         "id": "55f62604bc0f",
@@ -246,7 +259,8 @@
         ],
         "status_at": "2026-12-03T10:20:00Z",
         "turn_end": "2026-12-03T10:20:00Z",
-        "group": "QUIET"
+        "group": "QUIET",
+        "dot": "i"
       },
       {
         "id": "c5cea0c8c644",
@@ -262,7 +276,8 @@
         ],
         "status_at": "2026-12-03T10:20:00Z",
         "turn_end": "2026-12-03T10:20:00Z",
-        "group": "QUIET"
+        "group": "QUIET",
+        "dot": "i"
       },
       {
         "id": "37fe7f5cfe89",
@@ -278,7 +293,8 @@
         ],
         "status_at": "2026-12-02T04:30:00Z",
         "turn_end": "2026-12-02T04:30:00Z",
-        "group": "QUIET"
+        "group": "QUIET",
+        "dot": "i"
       },
       {
         "id": "2fb5e0765d5b",
@@ -295,6 +311,7 @@
         "status_at": "2026-12-03T08:00:00Z",
         "turn_end": "2026-12-03T08:00:00Z",
         "group": "HELD",
+        "dot": "i",
         "held_until": "2026-12-03T11:30:00Z"
       }
     ],
