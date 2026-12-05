@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +46,11 @@ var reviewGit = func(host, dir string, args ...string) (string, error) {
 		defer cancel()
 		out, err = gitread.Run(ctx, dir, args...)
 	}
+	var exit *exec.ExitError
 	switch {
+	case err != nil && host != "" && errors.As(err, &exit) && exit.ExitCode() != 255 && !strings.Contains(string(exit.Stderr), "matchblox gitread:"):
+		// it answered, but not as matchblox's gitread does: one older than it
+		return "", fmt.Errorf("matchblox on %s cannot read a checkout · update matchblox on %s", host, host)
 	case err != nil:
 		return "", fmt.Errorf("git %s did not succeed", args[0])
 	case len(out) > reviewGitMax:
