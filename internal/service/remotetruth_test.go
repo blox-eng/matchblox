@@ -444,3 +444,26 @@ func TestADefaultTheCloneLacksFloodsNoReadyLine(t *testing.T) {
 		t.Fatalf("the scan judged again %d times with nothing changed", n)
 	}
 }
+
+// The default branch's base moves on: a head that does not wait is kept
+// as a pass, so the next change is measured from it, not from what the
+// remote had weeks back.
+func TestTheDefaultBranchsBaseAdvances(t *testing.T) {
+	w := mainWorld(t)
+	w.othersPush("docs/b.md")
+	settled := w.git(filepath.Dir(w.repo), "--git-dir", w.remote, "rev-parse", "main")
+	w.git(w.repo, "fetch", "-q", "origin")
+	if got := w.scan(); slices.ContainsFunc(got, func(r review.Summary) bool { return r.Branch == "main" }) {
+		t.Fatalf("Reviews = %+v, want a docs change on main to clear", got)
+	}
+	if !w.passed("refs/heads/main", settled) {
+		t.Fatal("the settled head is no pass")
+	}
+	w.othersPush(".github/workflows/x.yml")
+	w.git(w.repo, "fetch", "-q", "origin")
+	got := w.scan()
+	i := slices.IndexFunc(got, func(r review.Summary) bool { return r.Branch == "main" })
+	if i < 0 || got[i].Base != settled || got[i].Commits != 1 {
+		t.Fatalf("Reviews = %+v, want main's card measured from %s, one commit", got, settled[:7])
+	}
+}

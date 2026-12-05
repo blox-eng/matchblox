@@ -802,6 +802,12 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			return ctx.Err()
 		case err != nil:
 			return cannot(err)
+		case (j.Done || !j.Verdict.Waits) && state == "pushed-unreviewed":
+			// the remote's head is settled: the next change is measured from it
+			if err := records.AddPass(review.Pass{URL: in.Remote.URL, Ref: in.Ref, Head: in.SHA}); err != nil {
+				return cannot(err)
+			}
+			return nil
 		case j.Done || !j.Verdict.Waits:
 			return nil
 		}
