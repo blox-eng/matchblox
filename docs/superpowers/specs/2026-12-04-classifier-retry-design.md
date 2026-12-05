@@ -71,19 +71,15 @@ When it goes wrong:
 
 ## Left to the builder
 
-- How the hook process waits for the service: a longer time limit for `PermissionDenied` only, and its value.
-- How many Shift+Tab presses to send, and how to read the footer between them.
-- Where the open retry for a pane is kept (the service's memory is enough: no hook reads it).
-- How `matchblox setup` adds `PermissionDenied` and `PostToolUseFailure` to the hook events, and how an existing install gets it.
-- The name of the new queue state and of the phone field. Tell matchbloxpocket the field name.
+- The `PermissionDenied` hook's time limit (3 s, `retryTimeout`).
+- Where the retry record lives (a small file per pane in the state folder, beside `driven.json`), and how the hook takes it once.
+- How `matchblox setup` adds `PermissionDenied`, makes PreToolUse cover every tool, and folds an old install's entries.
 
 ## Calls to check
 
-- Does Claude Code take Shift+Tab while a `PermissionDenied` hook runs, and does the retried call use the new mode? Recommendation: prove it with a spike on 2.1.336 before any other task — because the whole way (a) rests on it. Cost if wrong: switch to way (b) and ask the owner again.
-- The time limit for the `PermissionDenied` hook. Recommendation: 3 s — because a denial is rare, and a footer redraw takes well under a second (estimated). Cost if wrong: too short, and the switch fails often; too long, and a stuck service holds the agent for that long.
-- A PreToolUse hook on every tool call: withdrawn on 2026-12-05, because manual mode asks for every other call itself.
-- Does Codex 0.172 with `--approve-for-me` block, or prompt, when its review says no? Recommendation: test it in a scratch repo during the build — because the owner asked for its equivalent. Cost if wrong: Codex builders keep the dead end.
-- opencode is not installed on this machine. Recommendation: record in #609 that it is not checked, and why — because installing it only to test is outside this work. Cost if wrong: one more issue later.
+- Settled by the spike on 2026-12-05: a PreToolUse hook's `ask` gives a Yes/No prompt in auto mode, also over a matching allow rule (the plan's Spike result).
+- A PreToolUse hook on every tool call. Recommendation: accept it — because the hook already returns in under 50 ms, and the retried call can be any tool. Cost if wrong: a few ms on each tool call (measured under 50 ms in `TestOtherHooksStayUnder50ms`).
+- Codex 0.172 and opencode were not checked (the plan's "Codex and opencode result"). Recommendation: a separate issue once someone can reproduce a block there. Cost if wrong: their builders keep the dead end.
 
 ## Done when
 

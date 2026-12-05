@@ -21,6 +21,8 @@ The independent review (saved at `~/.config/builder/reviews/matchblox-609/feat-6
 
 ## File map
 
+This map and Tasks 1–14 are the plan before the redesign; the section above says which tasks it replaces and what stays.
+
 - `internal/said/mode.go` (create) — `Mode(screen string) string`: the permission mode a Claude Code footer shows (`"auto"`, `"accept edits"`, `"plan"`, `""`).
 - `internal/said/mode_test.go`, `testdata/menus/footer-*.txt` (create) — its tests and the footers the spike captures.
 - `internal/hooks/hook.go` (change) — `Parse` reads `PermissionDenied` and `PostToolUseFailure`; `Event` gets `Tool` and `InputHash`.
@@ -179,9 +181,9 @@ Run on 2026-12-05.
 
 Draft comment for #609 (posted only after the owner's yes):
 
-> Checked on 2026-12-05. Claude Code 2.1.337: built (retry in manual mode, then back to auto). Cursor: its auto-review turns a no into a prompt, so there is no dead end. Codex 0.172: not checked, the TUI did not start a turn in the probe. opencode: not installed on the build machine, not checked. A Codex or opencode block can get its own issue once someone can reproduce one.
+> Checked on 2026-12-05. Claude Code 2.1.337: built (the retried call asks you; the session stays in auto mode). Cursor: its auto-review turns a no into a prompt, so there is no dead end. Codex 0.172: not checked, the TUI did not start a turn in the probe. opencode: not installed on the build machine, not checked. A Codex or opencode block can get its own issue once someone can reproduce one.
 
-- 2026-12-05 (matchbloxpocket): when #606 lands, `internal/desklist` builds the NEEDS YOU group for the console and the phone. Whichever of #606 and this work merges second makes desklist's needs rule count `queue.StateAutoOff`, or the console and the phone disagree.
+- 2026-12-05 (matchbloxpocket): with the redesign there is no new queue state; a PreToolUse `ask` is an ordinary prompt, which Needs you and #606's desklist already show. Nothing to add when #606 lands.
 
 ## Lens findings
 
