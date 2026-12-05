@@ -175,13 +175,15 @@ private struct AgentTag: View {
     let agent: String?
 
     var body: some View {
-        if let agent, let name = KeyCatalog.agentNames[agent] {
+        if let agent, let name = AgentMark.name(agent) {
             HStack(spacing: 4) {
-                if let mark = BeltView.catalog.mark(of: agent) {
-                    Image("mark-\(mark)")
+                if let mark = AgentMark.asset(agent) {
+                    Image(mark)
+                        .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
                         .frame(width: Self.markSide, height: Self.markSide)
+                        .foregroundStyle(Theme.faint)
                         .accessibilityHidden(true)
                 }
                 Text(name)

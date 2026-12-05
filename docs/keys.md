@@ -45,7 +45,7 @@ the line empty and a question on the screen; else it types.
 | `m` | In the list, opens the menu of the chosen session. It names the acts that destroy nothing, with their keys: rename, stoke the chain, a new order. A kill, a merge, a go, a switch and the stoker's stop are keys of the list only. On a match that waits for recover, it opens that match's menu: reopen it, copy its name or its conversation id, or take it out of its team. |
 | `c` | In the list, copies what the agent said last. |
 | `z` | In the list, parks the chosen session: nothing types into it, and the stoker leaves it alone. `z` again lets it go. In the line of a parked session, `z` does nothing: `Esc`, then `z`. |
-| `N` | In the list, opens **New session**: where it starts (a path, or `←` `→` through your repositories and worktrees, then the ones found on the host, the most recent first), a branch for a new worktree beside the repository (blank: none), its name, the agent (`←` `→`, from the installed Claude Code, Codex, OpenCode and Cursor), for Claude Code, Codex and Cursor the account (see below), and a first message (blank: it waits for your first prompt; a new account has none). `Tab` goes to the next line. |
+| `N` | In the list, opens **New session**: where it starts (a path, or `←` `→` through your repositories and worktrees, then the ones found on the host, the most recent first), a branch for a new worktree beside the repository (blank: none), its name, the agent (`←` `→`, from the installed Claude Code, Codex, OpenCode and Grok Build, formerly Cursor), for Claude Code, Codex and Grok Build the account (see below), and a first message (blank: it waits for your first prompt; a new account has none). `Tab` goes to the next line. |
 | `x` | In the list, kills the chosen session: a box shows the commands, and they run on a typed `y`. A session that works or needs you asks for a second `y`. |
 | `r` | In the list, renames the chosen session: its tmux window, its tmux session when it is that session's one window, and Claude Code's own name (`/rename`), all alike. A Claude Code session that works takes its new name when it rests. |
 | `A` | In the list, switches the agent of the chosen session: choose another installed agent (`←` `→`), how it starts (`←` `→` or a tap: **continue** from the handover, or **no task**), and any extra instructions for this switch. The confirm names the switch, its account and its launch settings. A session that works or waits needs a second `y`. A switch that continues first asks an idle Claude Code or Codex agent to write its task record and waits up to 3 minutes, showing the wait in the bottom rows; `Esc` switches now. |
@@ -342,7 +342,7 @@ from the root, the home or here (`/…`, `~/…`, `./…`) is never a URL.
 | `Backspace` | Erases. On a path that `←` or `→` selected, goes back to what you typed. |
 | `Esc` | On where with the list open, closes the list and keeps the text as a path. While a clone runs, stops it and deletes its partial folder; the form stays, with the URL in where. Else closes the form. Nothing is sent. Editing where also stops the clone. |
 
-New session shows an account line when the agent keeps accounts: Claude Code, Codex, and Cursor on macOS. A new account adds a setup line.
+New session shows an account line when the agent keeps accounts: Claude Code, Codex, and Grok Build on macOS. A new account adds a setup line.
 
 | Field | What it does |
 |---|---|

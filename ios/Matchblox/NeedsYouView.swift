@@ -342,7 +342,7 @@ struct NeedsYouView: View {
         if let row = model.banner {
             Button { model.sheet = row } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(RowText.mark(row.session.agent))
+                    RowText.mark(row.session.agent)
                         .foregroundStyle(Theme.accent)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -507,7 +507,7 @@ struct SessionRow: View, Equatable {
         let s = row.session
         let line = RowText.line(s)
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(RowText.mark(s.agent))
+            RowText.mark(s.agent)
                 .font(.footnote)
                 .foregroundStyle(s.asks ? Theme.accent : Theme.faint)
                 .accessibilityHidden(true)
@@ -545,12 +545,10 @@ struct SessionRow: View, Equatable {
 
 /// The words a row shows.
 enum RowText {
-    static func mark(_ agent: String) -> String {
-        switch agent {
-        case "claude": "✻"
-        case "codex": "❋"
-        default: "●"
-        }
+    /// The agent's mark, its maker's, in the row's colour; a dot for an agent with none.
+    static func mark(_ agent: String) -> Text {
+        guard let asset = AgentMark.asset(agent) else { return Text("●") }
+        return Text(Image(asset))
     }
 
     static func source(_ s: PhoneSession) -> String {

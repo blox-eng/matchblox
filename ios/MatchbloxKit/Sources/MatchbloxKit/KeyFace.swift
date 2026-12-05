@@ -45,9 +45,9 @@ public struct KeyFace: Equatable, Sendable {
         if let command = catalog.command(key.id) {
             label = command.label
             size = .word
-            mark = command.mark
+            mark = AgentMark.asset(command.agent)
             isCommand = true
-            spoken = "/\(command.label), \(KeyCatalog.agentNames[command.agent] ?? command.agent)"
+            spoken = "/\(command.label), \(AgentMark.name(command.agent) ?? command.agent)"
             return
         }
         label = key.id
@@ -65,9 +65,10 @@ public struct KeyFace: Equatable, Sendable {
 }
 
 extension KeyCatalog {
-    /// The mark of an agent's commands, or nil for an agent with none.
+    /// The mark of an agent's commands (`AgentMark.asset`), or nil for an agent with none.
     public func mark(of agent: String?) -> String? {
-        commands.first { $0.agent == agent }?.mark
+        guard let agent, commands.contains(where: { $0.agent == agent }) else { return nil }
+        return AgentMark.asset(agent)
     }
 }
 

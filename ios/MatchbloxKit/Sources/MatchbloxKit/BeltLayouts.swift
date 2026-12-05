@@ -27,8 +27,8 @@ public struct KeyCatalog: Sendable {
         case badCommand(String)
     }
 
-    /// The agents of the command table, as the console names them.
-    public static let agentNames = ["claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "cursor": "Cursor"]
+    /// The agents of the command table, as a person knows them (`AgentMark.name`).
+    public static let agentNames = ["claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "cursor": "Grok Build"]
 
     static let scroll = [BeltKey(id: KeyBar.wheel, cells: 1)]
     static let homeRow = row("◂", "↑", "↓", "⏎")

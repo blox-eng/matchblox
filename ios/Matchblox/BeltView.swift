@@ -508,7 +508,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         text.contentsScale = scale
         bevel.addSublayer(text)
 
-        if let mark = face.mark, let image = UIImage(named: "mark-\(mark)")?.cgImage {
+        if let mark = face.mark, let image = Self.tinted(mark)?.cgImage {
             let markLayer = CALayer()
             markLayer.frame = CGRect(x: width - markInset - markSide, y: markInset, width: markSide, height: markSide)
             markLayer.contents = image
@@ -608,9 +608,19 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         CATransaction.commit()
     }
 
+    /// An agent's one-colour mark in the belt's faint ink, drawn once: a layer shows a bitmap,
+    /// which takes no tint.
+    private static func tinted(_ name: String) -> UIImage? {
+        guard let mark = UIImage(named: name) else { return nil }
+        return UIGraphicsImageRenderer(size: mark.size).image { _ in
+            mark.withTintColor(BeltLook.faint, renderingMode: .alwaysOriginal).draw(at: .zero)
+        }
+    }
+
     private func updateName() {
         let mark = layout == .commands ? Self.catalog.mark(of: agent) : nil
-        markView.image = mark.flatMap { UIImage(named: "mark-\($0)") }
+        markView.image = mark.flatMap { UIImage(named: $0)?.withRenderingMode(.alwaysTemplate) }
+        markView.tintColor = BeltLook.faint
         markView.isHidden = markView.image == nil
         setName(layout.rawValue.uppercased(), color: BeltLook.faint, kern: 0.8)
     }

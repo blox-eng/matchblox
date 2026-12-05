@@ -41,6 +41,10 @@ All notable changes to matchblox are in this file. The format follows
 - **Raw console keeps the old way.** Turn on `Raw console` in Settings,
   and a computer, a row, a buzz or the island opens that computer's
   console on its list. Off, the default, Pocket never shows the console.
+- **Each agent shows its own mark.** Pocket's rows, answer sheet, key
+  belt and tray show each agent's own mark, in the theme's ink: Claude
+  Code, Codex, OpenCode and Grok Build (formerly Cursor), which Pocket
+  now names Grok Build.
 
 ### Changed
 

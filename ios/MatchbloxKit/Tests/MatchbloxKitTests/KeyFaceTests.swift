@@ -24,7 +24,7 @@ final class KeyFaceTests: XCTestCase {
         let face = KeyFace(BeltKey(id: "codex-compact", cells: 2), in: c)
         XCTAssertEqual(face.label, "compact")
         XCTAssertEqual(face.size, .word)
-        XCTAssertEqual(face.mark, "openai")
+        XCTAssertEqual(face.mark, "agent-codex")
         XCTAssertTrue(face.isCommand)
         XCTAssertEqual(face.spoken, "/compact, Codex")
     }
@@ -49,8 +49,8 @@ final class KeyFaceTests: XCTestCase {
 
     func testMarkOfAgent() throws {
         let c = try catalog()
-        XCTAssertEqual(c.mark(of: "claude"), "claude-color")
-        XCTAssertEqual(c.mark(of: "codex"), "openai")
+        XCTAssertEqual(c.mark(of: "claude"), "agent-claude")
+        XCTAssertEqual(c.mark(of: "codex"), "agent-codex")
         XCTAssertNil(c.mark(of: ""))
         XCTAssertNil(c.mark(of: nil))
         XCTAssertNil(c.mark(of: "nobody"))

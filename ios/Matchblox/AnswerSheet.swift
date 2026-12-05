@@ -72,7 +72,7 @@ struct AnswerSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(RowText.mark(row.session.agent))
+                RowText.mark(row.session.agent)
                     .foregroundStyle(Theme.accent)
                     .accessibilityHidden(true)
                 Text(RowText.source(row.session))
