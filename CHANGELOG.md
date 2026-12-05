@@ -8,7 +8,26 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Added
 
-- **Tap a session, land on its pane.** A tap on a card, a buzz or the
+- **Every machine's sessions on your phone.** Pocket pairs with one
+  computer, your desk, and shows the sessions of every machine in its
+  hosts file, one hop deep, in the desk's own list and order. A chip for
+  each machine, then `All`, picks whose rows and limits show. A machine
+  out of reach says so in one line, never as an empty list. A
+  `build-box` session opens, answers and buzzes like a desk one, through
+  the desk. A machine you also paired directly shows once, and Settings
+  offers to remove that pairing. A desk on an older matchblox says
+  `Update matchblox on desk to see every machine`.
+- **Swipe to hold, snooze or kill.** Swipe a row right to hold it, left
+  to snooze it for 15 min, 1 h or until it asks again, or to kill it. A
+  kill always asks first. Each swipe acts on the session's own machine, so
+  the console shows it too.
+- **Esc and ^C one tap away.** In a session, Pocket's key row rests on
+  `◂ ↑ ↓ ⏎ Esc ^C`.
+- **The island shows every session as dots.** The Dynamic Island, the
+  lock screen, the Watch Smart Stack and CarPlay show one dot for each
+  session on every machine, and one match for the 5 h limit. A tap goes
+  to the next session that needs you.
+- **Tap a session, land on its pane.** A tap on a row, a buzz or the
   island opens that agent's own screen in Pocket, with up to 2000 lines of
   its history drawn. Scroll it with your finger, hold to select and copy,
   and type with the keyboard up. `‹` or a swipe in from the left edge goes
@@ -16,9 +35,9 @@ All notable changes to matchblox are in this file. The format follows
   caught up. A dropped link dims the screen with
   `Can't reach desk · trying again` until the link is back. The computer
   needs matchblox 0.74.0 or later and tmux 3.2 or later.
-- **Raw console keeps the old way.** Turn on `Raw console` on home, and a
-  computer, a card, a buzz or the island opens that computer's console on
-  its list. Off, the default, Pocket never shows the console.
+- **Raw console keeps the old way.** Turn on `Raw console` in Settings,
+  and a computer, a row, a buzz or the island opens that computer's
+  console on its list. Off, the default, Pocket never shows the console.
 
 ### Changed
 
@@ -27,6 +46,15 @@ All notable changes to matchblox are in this file. The format follows
   `QUIET` and `HELD`. A finished turn sits in `QUIET` with its `✓`. In
   Pocket a change that waits for your review is a row of `NEEDS YOU`, right
   after its session, not a `REVIEW` group above the list.
+- **Pocket's home is one plain list.** The cards, piles, sidebar,
+  grouping switch and match head on home are gone. A tap opens the answer
+  sheet only when the agent asks; otherwise it opens the session, and a
+  long press always does. Pocket keeps no snooze or clear of its own:
+  holds and snoozes live on the desk.
+- **Your machine's service dials every host.** The console dials no host
+  itself. The service links to each host in the hosts file once, and the
+  console and the phone read every host from it. A jump still uses your
+  own ssh.
 
 ### Fixed
 

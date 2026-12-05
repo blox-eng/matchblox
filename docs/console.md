@@ -268,8 +268,11 @@ After an answer, a merge or a go, the list keeps the session chosen.
 - A host that matchblox cannot reach is a part of the list's foot:
   `! ws-1 not reached`. `Enter` on it shows
   `ws-1: not reached since 14:02.` in the chat's place, and `Enter` there
-  dials it again. Its rows stay, faint, and the header does not count
-  them.
+  asks this machine's service to dial it again. Its rows stay, faint, and
+  the header does not count them.
+- The console dials no host itself. This machine's service dials each host
+  in the hosts file, and the console and a paired phone read
+  them all from it. See [Remote hosts](remote.md).
 
 ### Notices
 
