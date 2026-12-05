@@ -201,9 +201,26 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The direct pairing of build-box is removed."].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(notice.exists, "the notice stays after the remove")
 
-        app.buttons["Needs you"].tap()
+        app.buttons["settings-back"].tap()
         XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 10), "build-box's rows went with the direct pairing")
         XCTAssertEqual(question.count, 1)
+    }
+
+    /// ⚙ opens settings, and its back, top left where iOS puts it, returns home.
+    @MainActor
+    func testSettingsHasAWayBack() {
+        let app = launched()
+        let settings = app.buttons["settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10), app.debugDescription)
+        settings.tap()
+        let back = app.buttons["settings-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(back.label, "Back to Needs you")
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertLessThan(back.frame.minX, app.frame.width / 2, "the back is not on the left")
+        back.tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), "settings did not go back home: " + app.debugDescription)
+        XCTAssertTrue(row(app, "desk", "api-fix").exists, app.debugDescription)
     }
 
     /// An older desk sends no list: home says to update it, above the sessions it still sends.

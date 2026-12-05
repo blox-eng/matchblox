@@ -62,10 +62,17 @@ struct HostsView: View {
                 }
                 if let onNeedsYou {
                     Button(action: onNeedsYou) {
-                        Text("Needs you")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.body.weight(.semibold))
+                            Text("Needs you")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
                     .foregroundStyle(Theme.accent)
+                    .accessibilityLabel("Back to Needs you")
+                    .accessibilityIdentifier("settings-back")
                 }
 
                 if let start = firstRunPlayStart {

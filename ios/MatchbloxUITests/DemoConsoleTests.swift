@@ -75,7 +75,7 @@ final class DemoConsoleTests: XCTestCase {
         let raw = app.descendants(matching: .any)["raw-console"]
         XCTAssertTrue(raw.waitForExistence(timeout: 10), app.debugDescription)
         raw.tap()
-        app.buttons["Needs you"].tap()
+        app.buttons["settings-back"].tap()
 
         row(app, "pocket").tap()
         expectTheConsole(in: app)
