@@ -7,10 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -208,32 +206,15 @@ func mergedInto(out []byte, branch, head string) (bool, error) {
 	return false, nil
 }
 
-// githubPart is one part of a GitHub repository's name.
-var githubPart = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
-
-// githubRepo is the owner/name of a github.com remote url.
+// githubRepo is the owner/name, in lower case, of a GitHub remote url:
+// https, ssh:// (port 443 of ssh.github.com too) or scp form. A host alias
+// of the owner's ssh config is not read, so it names no repository here.
 func githubRepo(remote string) (string, error) {
-	path := ""
-	if u, err := url.Parse(remote); err == nil && strings.Contains(remote, "://") {
-		if !strings.EqualFold(u.Hostname(), "github.com") || u.Scheme != "https" && u.Scheme != "ssh" {
-			return "", errors.New("not github.com")
-		}
-		path = u.Path
-	} else if rest, ok := strings.CutPrefix(remote, "git@github.com:"); ok {
-		path = rest
-	} else {
-		return "", errors.New("not github.com")
+	repo, ok := review.GitHubRepo(remote)
+	if !ok {
+		return "", errors.New("not a github.com repository")
 	}
-	parts := strings.Split(strings.TrimSuffix(strings.Trim(path, "/"), ".git"), "/")
-	if len(parts) != 2 {
-		return "", errors.New("not owner/name")
-	}
-	for _, p := range parts {
-		if !githubPart.MatchString(p) || p == "." || p == ".." {
-			return "", fmt.Errorf("%q is no part of a repository name", p)
-		}
-	}
-	return parts[0] + "/" + parts[1], nil
+	return repo, nil
 }
 
 // gh runs gh as the owner, from the service's records folder, with only

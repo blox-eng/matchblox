@@ -144,15 +144,18 @@ func TestAForgedPullRequestAnswerClearsNothing(t *testing.T) {
 // by owner and name.
 func TestGithubRepo(t *testing.T) {
 	for url, want := range map[string]string{
-		"https://github.com/acme/app.git":    "acme/app",
-		"git@github.com:acme/app.git":        "acme/app",
-		"ssh://git@github.com/acme/app":      "acme/app",
-		"https://github.com.evil.io/a/b.git": "",
-		"https://gitlab.com/acme/app.git":    "",
-		"git@github.com:acme/../x.git":       "",
-		"https://github.com/acme/app/extra":  "",
-		"file:///srv/github.com/acme/app":    "",
-		"/srv/acme/app.git":                  "",
+		"https://github.com/acme/app.git":           "acme/app",
+		"git@github.com:acme/app.git":               "acme/app",
+		"ssh://git@github.com/acme/app":             "acme/app",
+		"ssh://git@ssh.github.com:443/acme/app.git": "acme/app",
+		"https://GitHub.com/Acme/App/":              "acme/app",
+		"ssh://bob@github.com/acme/app":             "",
+		"https://github.com.evil.io/a/b.git":        "",
+		"https://gitlab.com/acme/app.git":           "",
+		"git@github.com:acme/../x.git":              "",
+		"https://github.com/acme/app/extra":         "",
+		"file:///srv/github.com/acme/app":           "",
+		"/srv/acme/app.git":                         "",
 	} {
 		if got, err := githubRepo(url); got != want || (want == "") != (err != nil) {
 			t.Errorf("githubRepo(%q) = %q, %v, want %q", url, got, err, want)

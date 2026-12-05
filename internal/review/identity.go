@@ -39,6 +39,10 @@ func Identity(raw string) string {
 	return u
 }
 
+// GitHubRepo is the owner/name, in lower case, of a URL of a GitHub
+// repository, as Identity reads it.
+func GitHubRepo(u string) (string, bool) { return githubIdentity(strings.TrimSpace(u)) }
+
 // githubIdentity is the owner/name, in lower case, of a URL of a GitHub
 // repository: https://github.com/o/n, ssh://git@github.com[:22]/o/n,
 // ssh://git@ssh.github.com:443/o/n or git@github.com:o/n, each with or
