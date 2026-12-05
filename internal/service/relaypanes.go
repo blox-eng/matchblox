@@ -218,7 +218,7 @@ func (s *Service) endParkedRelay(rs *relayStream, p *park) {
 }
 
 // relayOpen opens, for a phone, a session the desk listed on another
-// machine, through the desk's link to it.
+// machine, through the desk's link to it. ctx is the phone's link.
 func (s *Service) relayOpen(ctx context.Context, cl *client, envID, device string, req proto.PaneOpen) {
 	send := func(o proto.PaneOpened) { _ = cl.c.Send(proto.KindOpened, envID, o) }
 	host := req.Host
@@ -247,12 +247,26 @@ func (s *Service) relayOpen(ctx context.Context, cl *client, envID, device strin
 		return
 	}
 	s.streamMu.Lock()
-	n := s.streamsOfLocked(device)
+	full := s.streamsOfLocked(device) >= maxStreams
+	if !full {
+		if s.relayOpening == nil {
+			s.relayOpening = map[string]int{}
+		}
+		s.relayOpening[device]++
+	}
 	s.streamMu.Unlock()
-	if n >= maxStreams {
+	if full {
 		send(proto.PaneOpened{Code: proto.CodeFull, Err: fmt.Sprintf("a phone shows at most %d panes at once", maxStreams)})
 		return
 	}
+	opening := true
+	defer func() {
+		if opening {
+			s.streamMu.Lock()
+			s.openedLocked(device)
+			s.streamMu.Unlock()
+		}
+	}()
 	l := s.hostLinks()
 	if l == nil {
 		send(proto.PaneOpened{Code: proto.CodeNotListed})
@@ -272,6 +286,13 @@ func (s *Service) relayOpen(ctx context.Context, cl *client, envID, device strin
 		return
 	}
 	s.streamMu.Lock()
+	s.openedLocked(device)
+	opening = false
+	if ctx.Err() != nil { // the phone's link ended and parked its streams
+		s.streamMu.Unlock()
+		l.unstream(host, o.Stream, true)
+		return
+	}
 	s.relayed[rs.id] = rs
 	cl.relays[rs.id] = rs
 	rs.mu.Lock()
@@ -288,6 +309,13 @@ func (s *Service) relayOpen(ctx context.Context, cl *client, envID, device strin
 	}
 	rs.mu.Unlock()
 	rs.wake()
+}
+
+// openedLocked ends one of device's relayed opens that wait on their host.
+func (s *Service) openedLocked(device string) {
+	if s.relayOpening[device]--; s.relayOpening[device] <= 0 {
+		delete(s.relayOpening, device)
+	}
 }
 
 // relayResume gives cl the parked relayed stream req names, when device

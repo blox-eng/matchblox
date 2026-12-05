@@ -342,3 +342,24 @@ func devices(ev []push.Event) []push.Event {
 	}
 	return out
 }
+
+// A hold "on" over a snooze keeps the session held: the snooze's end no
+// longer lifts it.
+func TestHoldOnOverASnoozeStaysHeld(t *testing.T) {
+	s, c := snoozeTest(t, flint())
+	if res := s.act(t.Context(), proto.Act{Console: true, RecID: "snooze:%3", Text: "15m"}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if res := s.act(t.Context(), proto.Act{Console: true, RecID: "park:%3", Text: "on"}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	h := s.State().Holds
+	if len(h) != 1 || !h[0].Until.IsZero() || h[0].UntilAsks {
+		t.Fatalf("holds %+v, want one with no end", h)
+	}
+	c.add(15 * time.Minute)
+	s.publish(sample.Snapshot{At: c.now(), Sessions: []sample.Session{flint()}}, func(state.Doc) {})
+	if h := s.State().Holds; len(h) != 1 {
+		t.Fatalf("held with on after a snooze, and the hold lifted at the snooze's end: %+v", h)
+	}
+}

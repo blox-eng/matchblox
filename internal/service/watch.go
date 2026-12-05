@@ -100,6 +100,17 @@ func (s *Service) watchAct(cl *client, clientKind string, a proto.Act, pane stri
 	return proto.Result{}
 }
 
+// watchFrom runs a watch act that came over cl. A viewer the act started
+// and could not watch goes again: the desk never ends a refused watch, and
+// refusals must not fill the link's views.
+func (s *Service) watchFrom(ctx context.Context, cl *client, clientKind string, a proto.Act, pane string) proto.Result {
+	res := s.watchAct(s.viewerOf(ctx, cl, a.Viewer, pane == ""), clientKind, a, pane)
+	if res.Err != "" {
+		dropUnwatched(cl, a.Viewer)
+	}
+	return res
+}
+
 // watchLoop sends cl the screen of its watched pane when the text changes,
 // once when the pane is gone, and once for each watch act. A wait that the
 // last screen does not show sends it again, newer, once the wait has
@@ -226,6 +237,16 @@ func (s *Service) viewerOf(ctx context.Context, cl *client, name string, ending 
 	cl.viewers[name] = v
 	go s.watchLoop(vctx, v.cl)
 	return v.cl
+}
+
+// dropUnwatched ends cl's viewer name if it never watched a pane.
+func dropUnwatched(cl *client, name string) {
+	cl.viewMu.Lock()
+	defer cl.viewMu.Unlock()
+	if v, ok := cl.viewers[name]; ok && v.cl.watch.Load() == nil {
+		delete(cl.viewers, name)
+		v.stop()
+	}
 }
 
 // viewerConn names its viewer on each screen it sends.

@@ -77,6 +77,7 @@ type Sender struct {
 	n      *Numbers
 	dir    string // where starts.v2.json keeps the good starts across restarts
 	hostFP string
+	tagKey []byte // keys MachineTag, kept in dir
 	now    func() time.Time
 
 	in chan state.Doc
@@ -117,7 +118,7 @@ type Sender struct {
 func NewSender(r Relay, p Phones, n *Numbers, dir, hostFP string, now func() time.Time) *Sender {
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // Close calls cancel
 	started, err := loadStarts(dir)
-	s := &Sender{relay: r, phones: p, n: n, dir: dir, hostFP: hostFP, now: now,
+	s := &Sender{relay: r, phones: p, n: n, dir: dir, hostFP: hostFP, tagKey: loadTagKey(dir), now: now,
 		in: make(chan state.Doc, 1), hostIn: map[string]hostDoc{}, host8s: map[string]string{}, hostKick: make(chan struct{}, 1), hostPace: map[string]*buzzPace{}, ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		started: started, starts: err, tried: map[string]time.Time{}, dead: map[string]bool{}, follows: map[string]string{}}
 	go s.run()
@@ -273,7 +274,7 @@ func (s *Sender) Tag(name string) string {
 	s.hostMu.Lock()
 	host8 := s.host8s[name]
 	s.hostMu.Unlock()
-	return MachineTag(name, host8, s.hostFP)
+	return MachineTag(name, host8, s.tagKey)
 }
 
 // handleHost buzzes the new waits of host name's doc; the worker calls it.
@@ -381,8 +382,8 @@ type origin struct {
 // its turn, at most each 30 s per machine; one held back by the 30 s goes
 // with the next doc after it. An approval's or a plan's buzz waits up to
 // 5 s for its menu to draw, and seals the answer to it for each phone that
-// registered Answers. Its collapse id is o's Host8 and the pane, so the
-// same wait buzzed by the machine itself shows once.
+// registered Answers. Its collapse id is o's Host8 and the pane's hash, so
+// the same wait buzzed by the machine itself shows once.
 func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time.Time) {
 	set := map[string]bool{}
 	var fresh *queue.Item
@@ -451,18 +452,17 @@ func (s *Sender) sendBuzz(r Registration, b Buzz, collapse string, plain []byte)
 	_ = s.send(r, Event{Target: r.DeviceToken, Kind: "device", PushType: "alert", Priority: 10, Payload: pl, CollapseID: collapse})
 }
 
-// collapseID is the collapse id of a buzz on pane of the machine host8,
-// as APNs takes it: at most 64 bytes. A machine with no Host8 the desk
-// trusts gets none: a bare pane would fold two machines' waits into one.
+// collapseID is the collapse id of a buzz on pane of the machine host8:
+// host8 and 16 hex characters of the pane's SHA-256, as a pane id names
+// its tmux server, which the relay and Apple must not read. A machine with
+// no Host8 the desk trusts gets none: a bare pane would fold two machines'
+// waits into one.
 func collapseID(host8, pane string) string {
 	if host8 == "" {
 		return ""
 	}
-	id := host8 + pane
-	if len(id) > 64 {
-		return id[:64]
-	}
-	return id
+	sum := sha256.Sum256([]byte(pane))
+	return host8 + hex.EncodeToString(sum[:8])
 }
 
 // ReviewBuzz is the sealed plaintext of a review's buzz: the session by

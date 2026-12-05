@@ -198,6 +198,13 @@ func TestHostLinksRedialFromTheStartAfterALiveLink(t *testing.T) {
 		return nil, errors.New("Connection timed out")
 	}}
 	l := &HostLinks{Self: "desk", Dial: d.Dial, Hosts: func() []string { return []string{"build-box"} }}
+	var clock time.Time
+	l.now = func() time.Time { // each reading a minute on: the link stays live long enough
+		mu.Lock()
+		defer mu.Unlock()
+		clock = clock.Add(time.Minute)
+		return clock
+	}
 	l.after = func(w time.Duration) <-chan time.Time {
 		mu.Lock()
 		waits = append(waits, w)
@@ -214,6 +221,40 @@ func TestHostLinksRedialFromTheStartAfterALiveLink(t *testing.T) {
 	want := []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, 250 * time.Millisecond, 500 * time.Millisecond}
 	if !slices.Equal(got, want) {
 		t.Fatalf("waits %v, want %v: a link that was live starts its backoff again", got, want)
+	}
+}
+
+func TestALinkThatDropsAtOnceBacksOff(t *testing.T) {
+	var mu sync.Mutex
+	var waits []time.Duration
+	d := &dialer{dial: func(host string, _ int) (transport.Conn, error) {
+		a, b := net.Pipe()
+		far := transport.NewConn(b)
+		go func() {
+			defer far.Close()
+			if far.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: host}) == nil {
+				_, _ = far.Recv()
+			}
+		}()
+		return transport.NewConn(a), nil
+	}}
+	l := &HostLinks{Self: "desk", Dial: d.Dial, Hosts: func() []string { return []string{"build-box"} }}
+	l.after = func(w time.Duration) <-chan time.Time {
+		mu.Lock()
+		waits = append(waits, w)
+		mu.Unlock()
+		ch := make(chan time.Time, 1)
+		ch <- time.Now()
+		return ch
+	}
+	startLinks(t, l)
+	eventually(t, "five dials", func() bool { return d.count("build-box") >= 5 })
+	mu.Lock()
+	got := slices.Clone(waits[:4])
+	mu.Unlock()
+	want := []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second, 2 * time.Second}
+	if !slices.Equal(got, want) {
+		t.Fatalf("waits %v, want %v: a link that drops right after its hello backs off", got, want)
 	}
 }
 

@@ -526,6 +526,9 @@ type Service struct {
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
 	relayed  map[string]*relayStream
+	// relayOpening counts each phone's relayed opens that wait on their
+	// host: each holds a slot of its cap.
+	relayOpening map[string]int
 	// afterFunc runs f after d, until its stop: a phone's silence and a
 	// parked stream's grace (tests move their own clock).
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -1249,6 +1252,25 @@ func (s *Service) broadcast() {
 // in its first snapshot; what the scan found, then and when it changes.
 // false: there is none yet, or it is the one the console last got.
 func (s *Service) stateFor(cl *client) (proto.State, bool) {
+	st, ok := s.stateOf(cl)
+	if !ok {
+		return proto.State{}, false
+	}
+	// A kick from a phone's act or a link's change sent every console and
+	// link the same state again. The parts that go once, on a change, go
+	// whenever they come; the rest is compared whole, out of s.mu: the doc
+	// is a value no one changes in place.
+	once := st.History != nil || st.Found != nil || st.Used != nil
+	rest := st
+	rest.History, rest.Found, rest.Used = nil, nil, nil
+	if !cl.changed(rest) && !once {
+		return proto.State{}, false
+	}
+	return st, true
+}
+
+// stateOf is the state for cl now, with the parts it has not had yet.
+func (s *Service) stateOf(cl *client) (proto.State, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
@@ -1271,15 +1293,6 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	st.Refreshes = s.refreshList()
 	if !cl.reviews {
 		st.Reviews, st.ReviewNote, st.Proposals, st.Unheld = nil, "", nil, nil // an older console
-	}
-	// A kick from a phone's act or a link's change sent every console and
-	// link the same state again. The parts that go once, on a change, go
-	// whenever they come; the rest is compared whole.
-	once := st.History != nil || st.Found != nil || st.Used != nil
-	rest := st
-	rest.History, rest.Found, rest.Used = nil, nil, nil
-	if !cl.changed(rest) && !once {
-		return proto.State{}, false
 	}
 	return st, true
 }
@@ -1499,7 +1512,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch env.Kind {
 		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
-			s.paneKind(ctx, cl, h, pid, env)
+			s.paneKind(ctx, connCtx, cl, h, pid, env)
 			continue
 		}
 		if env.Kind != proto.KindAct {
@@ -1559,13 +1572,15 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			continue
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {
-			res := s.watchAct(s.viewerOf(connCtx, cl, a.Viewer, pane == ""), h.Client, a, pane)
+			res := s.watchFrom(connCtx, cl, h.Client, a, pane)
 			res.ActID = env.ID
 			_ = c.Send(proto.KindResult, env.ID, res)
 			continue
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.KeysPrefix); ok {
-			if res, handled := s.scrollKey(s.viewerOf(connCtx, cl, a.Viewer, false), h.Client, a, pane); handled {
+			res, handled := s.scrollKey(s.viewerOf(connCtx, cl, a.Viewer, false), h.Client, a, pane)
+			dropUnwatched(cl, a.Viewer)
+			if handled {
 				res.ActID = env.ID
 				_ = c.Send(proto.KindResult, env.ID, res)
 				continue

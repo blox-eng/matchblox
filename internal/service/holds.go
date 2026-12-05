@@ -107,7 +107,11 @@ func (s *Service) park(pane, text string) proto.Result {
 			return proto.Result{Err: h.Name + " is held by the stoker: z lets it go"}
 		}
 		if text == "on" {
-			return proto.Result{}
+			if h.Until.IsZero() && !h.UntilAsks {
+				return proto.Result{}
+			}
+			h.Until, h.UntilAsks = time.Time{}, false // a snooze held on lifts no more
+			return s.setHold(h)
 		}
 		if _, _, err := s.Holds.Release(h.SessionID); err != nil {
 			return proto.Result{Err: err.Error()}

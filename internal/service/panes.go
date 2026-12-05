@@ -83,8 +83,10 @@ type paneStream struct {
 }
 
 // paneKind serves a pane stream's message; they go only to a phone. A
-// stream works under ctx, the service's, since it outlives a dropped link.
-func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
+// stream works under ctx, the service's, since it outlives a dropped link;
+// a relayed open waits on its host under connCtx, the link's, apart from
+// the link's reads.
+func (s *Service) paneKind(ctx, connCtx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
 	if env.Kind != proto.KindOpen {
 		if cl.phone && env.Kind != proto.KindPing && s.relayedKind(cl, env) {
 			return
@@ -127,7 +129,7 @@ func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid i
 			_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Code: proto.CodeRefused})
 			return
 		}
-		s.relayOpen(ctx, cl, env.ID, device, req)
+		go s.relayOpen(connCtx, cl, env.ID, device, req)
 		return
 	}
 	if req.Resume != nil && s.resume(cl, env.ID, device, req) {
@@ -201,7 +203,7 @@ func (s *Service) streamsOfLocked(device string) int {
 			n++
 		}
 	}
-	return n
+	return n + s.relayOpening[device]
 }
 
 // paneOpen opens the listed session the phone names by its phone id; the

@@ -2,6 +2,8 @@ package push
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,8 +16,15 @@ import (
 // boxFP is build-box's own host key: its Host8 tags build-box's pushes.
 const boxFP = "SHA256:Zb3PqQx8kq0y3yT0n5v2y1VbZ3lK0c9pZb7G1h2J3k4"
 
+// paneHash is how a collapse id names a pane: 16 hex characters of its
+// SHA-256.
+func paneHash(pane string) string {
+	sum := sha256.Sum256([]byte(pane))
+	return hex.EncodeToString(sum[:8])
+}
+
 // TestRelayedWaitBuzzesWithTheHostsCollapseID: the desk buzzes a new wait
-// on build-box, named build-box inside the seal, with build-box's Host8 and pane as the
+// on build-box, named build-box inside the seal, with build-box's Host8 and pane's hash as the
 // collapse id, and the ticket the desk minted. build-box's own buzz of the
 // same wait, to a phone paired with it, collapses into it.
 func TestRelayedWaitBuzzesWithTheHostsCollapseID(t *testing.T) {
@@ -42,8 +51,8 @@ func TestRelayedWaitBuzzesWithTheHostsCollapseID(t *testing.T) {
 	if len(ev) != 1 {
 		t.Fatalf("buzz events %+v", ev)
 	}
-	if ev[0].CollapseID != box8+"%x" {
-		t.Fatalf("collapse id %q, want %q", ev[0].CollapseID, box8+"%x")
+	if want := box8 + paneHash("%x"); ev[0].CollapseID != want {
+		t.Fatalf("collapse id %q, want %q", ev[0].CollapseID, want)
 	}
 	var body buzzBody
 	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
@@ -68,7 +77,7 @@ func TestRelayedWaitBuzzesWithTheHostsCollapseID(t *testing.T) {
 
 	// The desk's own wait carries the desk's Host8.
 	s.handle(waiting("y"))
-	if ev := ofKind(r.take(), "device"); len(ev) != 1 || ev[0].CollapseID != Host8(fp)+"%y" {
+	if ev := ofKind(r.take(), "device"); len(ev) != 1 || ev[0].CollapseID != Host8(fp)+paneHash("%y") {
 		t.Fatalf("the desk's own buzz: %+v", ev)
 	}
 
@@ -76,7 +85,7 @@ func TestRelayedWaitBuzzesWithTheHostsCollapseID(t *testing.T) {
 	direct := NewSender(r, phones{p}, openNumbers(t, t.TempDir()), t.TempDir(), boxFP, c.now)
 	t.Cleanup(direct.Close)
 	direct.handle(d)
-	if ev := ofKind(r.take(), "device"); len(ev) != 1 || ev[0].CollapseID != box8+"%x" {
+	if ev := ofKind(r.take(), "device"); len(ev) != 1 || ev[0].CollapseID != box8+paneHash("%x") {
 		t.Fatalf("build-box's own buzz: %+v", ev)
 	}
 }
