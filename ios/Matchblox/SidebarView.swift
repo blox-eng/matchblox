@@ -5,7 +5,8 @@ import SwiftUI
 /// Pocket's own settings.
 struct SidebarView: View {
     let model: NeedsYouModel
-    let onConsole: (Host) -> Void
+    /// Nil unless `Raw console` is on: no computer opens its console then.
+    let onConsole: ((Host) -> Void)?
     let onSpace: (String) -> Void
     let onSettings: () -> Void
     let onPair: () -> Void
@@ -18,22 +19,29 @@ struct SidebarView: View {
                     .frame(minHeight: 44)
                 section("Computers") {
                     ForEach(model.links) { link in
-                        Button { onConsole(link.host) } label: {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(NeedsYouView.dot(link.phase))
-                                    .frame(width: 8, height: 8)
-                                Text(link.label)
-                                    .foregroundStyle(Theme.fg)
-                                Spacer(minLength: 8)
-                                Text(status(link))
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.muted)
+                        let row = HStack(spacing: 8) {
+                            Circle()
+                                .fill(NeedsYouView.dot(link.phase))
+                                .frame(width: 8, height: 8)
+                            Text(link.label)
+                                .foregroundStyle(Theme.fg)
+                            Spacer(minLength: 8)
+                            Text(status(link))
+                                .font(.caption)
+                                .foregroundStyle(Theme.muted)
+                        }
+                        .row()
+                        Group {
+                            if let onConsole {
+                                Button { onConsole(link.host) } label: { row }
+                                    .accessibilityHint("Opens the console of \(link.label)")
+                            } else {
+                                row
+                                    .accessibilityElement(children: .ignore)
+                                    .accessibilityAddTraits(.isStaticText)
                             }
-                            .row()
                         }
                         .accessibilityLabel("\(link.label), \(status(link))")
-                        .accessibilityHint("Opens the console of \(link.label)")
                         .accessibilityIdentifier("sidebar-computer-\(link.label)")
                     }
                 }
@@ -131,7 +139,7 @@ struct SidebarView: View {
         case .live: "live"
         case .connecting, .reaching(_, says: false): "connecting"
         case .reaching(let since, says: true): "can't reach yet · seen \(CardText.ago(since, now: model.now))"
-        case .fallback: "needs an update"
+        case .outdated: "needs an update"
         }
     }
 }

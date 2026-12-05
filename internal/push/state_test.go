@@ -1,6 +1,7 @@
 package push
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -345,24 +346,12 @@ func TestBuildMatchesTheFixture(t *testing.T) {
 		mk("b", 93, 71, &limits.Outlook{Out: time.Date(2026, 10, 21, 16, 15, 0, 0, time.UTC)}))
 	d.Stoker = &stoker.View{Mode: stoker.Mode{On: true}}
 	got, _ := json.Marshal(Build(d, "SHA256:"+"8Q94EmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE", n, now))
-	// The fixture is also the state of a host from before the needs list and the
-	// phone ids, which the phone's tests decode as such; this host adds what needs
-	// the person and the phone ids on top of it.
-	var cs ContentState
-	if err := json.Unmarshal(want, &cs); err != nil {
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, want); err != nil {
 		t.Fatal(err)
 	}
-	if cs.Need != 0 || cs.Needs != nil {
-		t.Fatal("the fixture names needs: it is no longer the state of an older host")
-	}
-	if cs.Top.ID != "" {
-		t.Fatal("the fixture names a phone id: it is no longer the state of an older host")
-	}
-	cs.Top.ID = sample.PhoneID(s3)
-	cs.Needs, cs.Need = []Need{{N: 3, Kind: "command", ID: sample.PhoneID(s3)}}, 1
-	wantNow, _ := json.Marshal(cs)
-	if string(wantNow) != string(got) {
-		t.Fatalf("\n got %s\nwant %s", got, wantNow)
+	if compact.String() != string(got) {
+		t.Fatalf("\n got %s\nwant %s", got, compact.String())
 	}
 }
 

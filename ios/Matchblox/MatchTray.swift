@@ -10,6 +10,8 @@ final class TrayModel {
     private(set) var flaring: BeltLayout?
     var agent: String?
     var mineEditable = true
+    /// The layouts the tray holds: all five, or a session's three.
+    var offered = BeltLayout.allCases
     @ObservationIgnored var onPick: (BeltLayout) -> Void = { _ in }
     @ObservationIgnored var onEdit: () -> Void = {}
     @ObservationIgnored var onBox: () -> Void = {}
@@ -57,7 +59,7 @@ struct MatchTrayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 6) {
-                ForEach(BeltLayout.allCases, id: \.self) { layout in
+                ForEach(model.offered, id: \.self) { layout in
                     TrayMatch(
                         layout: layout,
                         match: model.tray.match(layout),

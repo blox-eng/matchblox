@@ -1,5 +1,4 @@
 import Foundation
-import LocalAuthentication
 import MatchbloxKit
 import Observation
 
@@ -23,7 +22,7 @@ final class NeedsYouModel {
         /// The stream dropped, last seen at `since`, and the feed tries again. `says`: past
         /// `QuietRetry.window`, so the screen says it; before it the screen stays quiet.
         case reaching(since: Date, says: Bool)
-        case fallback(PhoneStream.Outdated)
+        case outdated(PhoneStream.Outdated)
     }
 
     /// One computer: the paired host that opens its sessions, and what its feed said last.
@@ -47,6 +46,9 @@ final class NeedsYouModel {
     private(set) var now = Date()
     /// The card whose sheet is up.
     var sheet: Card?
+    /// The session to open once the sheet is gone: a push under a sheet still on screen leaves
+    /// the session screen blank.
+    var opening: SessionTarget?
     /// The repo the screen shows alone, picked in the sidebar.
     var space: String?
     /// The match head's stop.
@@ -71,16 +73,8 @@ final class NeedsYouModel {
 
     /// Every session is claimed under the name of the link it came on, and routed by it.
     @ObservationIgnored private var names = PhoneLinks()
-    /// One Face ID prompt opens the keys of every computer, and keeps the console's grace.
-    @ObservationIgnored private let unlock = SharedUnlock<LAContext>(
-        evaluate: {
-            let context = LAContext()
-            context.touchIDAuthenticationAllowableReuseDuration = 10
-            _ = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Show what your agents need.")
-            return context
-        },
-        invalidate: { $0.invalidate() }
-    )
+    /// One link per paired computer, which the sessions it opens share.
+    @ObservationIgnored private let hostLinks = Links()
     /// A host whose matchblox speaks no phone mode, when no other computer feeds the screen:
     /// the app opens its console with the line.
     @ObservationIgnored var onFallback: (Host, String) -> Void = { _, _ in }
@@ -141,17 +135,14 @@ final class NeedsYouModel {
             names.remove(id: link.id)
         }
         links.removeAll { !paired.contains($0.host.fingerprint) }
-        if !hosts.contains(where: { !$0.isDemo }) {
-            let unlock = unlock
-            Task { await unlock.drop() }
-        }
+        hostLinks.keep(hosts)
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
                 for feed in DemoPhoneStream.load(now: now) {
                     add(host: host, label: feed.label, feed: feed)
                 }
             } else {
-                add(host: host, label: host.label, feed: HostPhoneFeed(host: host, unlock: unlock))
+                add(host: host, label: host.label, feed: hostLinks.link(host))
             }
         }
         if clock == nil {
@@ -166,10 +157,7 @@ final class NeedsYouModel {
 
     /// Pocket left or came back to the screen: the unlock keeps the console's grace.
     func scene(active: Bool) {
-        let unlock = unlock
-        Task {
-            if active { await unlock.returned() } else { await unlock.backgrounded() }
-        }
+        hostLinks.scene(active: active)
     }
 
     /// Why feeds stopped, once each: one cancelled Face ID stops every computer with one line.
@@ -207,7 +195,7 @@ final class NeedsYouModel {
                     : "Can't reach \(link.label) yet · seen \(CardText.ago(since, now: now))"
             case .connecting where link.state == nil, .reaching(_, says: false) where link.state == nil:
                 return "Connecting to \(link.label)…"
-            case .connecting, .reaching, .live, .fallback:
+            case .connecting, .reaching, .live, .outdated:
                 return nil
             }
         }
@@ -216,6 +204,21 @@ final class NeedsYouModel {
     /// The paired host whose feed sent this session.
     func host(of session: PhoneSession) -> Host? {
         link(of: session)?.host
+    }
+
+    /// The sessions the feeds of `host` list now: the demo's two computers share one host.
+    func sessions(of host: Host) -> [PhoneSession] {
+        links.filter { $0.host.fingerprint == host.fingerprint }.compactMap(\.state).flatMap(\.sessions)
+    }
+
+    /// The link a session opens on, and the name of its computer: the computer whose feed lists
+    /// it, else the host's first. Nil before the host has a feed.
+    func link(for target: SessionTarget) -> (core: HostLinkCore, computer: String)? {
+        let ofHost = links.filter { $0.host.fingerprint == target.host.fingerprint }
+        let listing = ofHost.first { $0.state?.sessions.contains { $0.id == target.id } == true }
+        guard let link = listing ?? ofHost.first,
+              let core = hostLinks.core(target.host, computer: link.label) else { return nil }
+        return (core, link.label)
     }
 
     /// Hides the cards for 15 minutes; nothing reaches the host.
@@ -366,14 +369,16 @@ final class NeedsYouModel {
             }
         case .error(let why):
             links[id].problem = why
-        case .fallback(let outdated):
-            links[id].phase = .fallback(outdated)
+        case .outdated(let outdated):
+            links[id].phase = .outdated(outdated)
             if links.allSatisfy({ $0.state == nil }) {
                 onFallback(links[id].host, Opening.fallbackLine(host: links[id].label, update: outdated))
             }
         case .reaching(let since, let says):
             links[id].phase = .reaching(since: since, says: says)
             finishAll(link: link, "Can't reach \(links[id].label) yet; the answer was not sent")
+        case .opened, .output, .ended, .pong:
+            break
         }
     }
 }

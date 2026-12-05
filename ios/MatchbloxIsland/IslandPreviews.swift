@@ -17,7 +17,8 @@ enum IslandPreview {
             now: now)
     }
 
-    /// testdata/push/content-state.json, verbatim.
+    /// testdata/push/content-state.json without its needs and phone ids, so only the previews
+    /// that ask for a need show one.
     static let fixtureJSON = """
     {
       "host": "f10f7812",

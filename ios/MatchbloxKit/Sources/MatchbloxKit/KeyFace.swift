@@ -76,6 +76,13 @@ extension BeltLayout {
         store.set(rawValue, forKey: Self.storeKey)
     }
 
+    /// A session is the agent's own terminal: Board and tmux are the console's layouts, and
+    /// their keys mean nothing there.
+    public static let inSession: [BeltLayout] = [.steer, .commands, .mine]
+
+    /// The layout a session shows: this one, or Steer for a console's layout.
+    public var forSession: BeltLayout { Self.inSession.contains(self) ? self : .steer }
+
     /// A pick on a real host is the person's setting. A pick in the demo lasts for that console,
     /// so a real host's belt opens as it did before the demo.
     public func savePick(inDemo: Bool, to store: UserDefaults) {

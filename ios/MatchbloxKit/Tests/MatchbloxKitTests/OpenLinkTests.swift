@@ -2,21 +2,46 @@ import XCTest
 @testable import MatchbloxKit
 
 final class OpenLinkTests: XCTestCase {
+    /// A link is anyone's text: only 12 lowercase hex digits name a session, and only alone.
+    func testOpenLinkReadsOnlyAPhoneID() throws {
+        let link = try XCTUnwrap(OpenLink(url: URL(string: "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6")!))
+        XCTAssertEqual(link.host, "f10f7812")
+        XCTAssertEqual(link.id, "a1b2c3d4e5f6")
+        XCTAssertNil(link.session)
+        XCTAssertEqual(link.url.absoluteString, "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6")
+        XCTAssertEqual(OpenLink(url: link.url), link)
+        for s in [
+            "matchblox://open?host=f10f7812&id=A1B2C3D4E5F6",
+            "matchblox://open?host=f10f7812&id=%3",
+            "matchblox://open?host=f10f7812&id=../../etc/pa",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f60",
+            "matchblox://open?host=f10f7812&id=",
+            "matchblox://open?host=f10f7812&id",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&id=a1b2c3d4e5f6",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&session=3",
+            "matchblox://open?host=f10f7812&id=a1b2c3d4e5f6&x=y",
+            "matchblox://open?host=f10f7812&x=y",
+        ] {
+            XCTAssertNil(OpenLink(url: try XCTUnwrap(URL(string: s), s)), s)
+        }
+        XCTAssertNil(OpenLink(host: "f10f7812", id: "A1B2C3D4E5F6"))
+        XCTAssertNil(OpenLink(host: "f10f7812", id: "a1b2c3d4e5f6", session: 3))
+    }
+
     func testTheOpenLinkRoundTrips() throws {
         let link = try XCTUnwrap(OpenLink(host: "f10f7812", session: 12))
         XCTAssertEqual(link.url.absoluteString, "matchblox://open?host=f10f7812&session=12")
         let back = try XCTUnwrap(OpenLink(url: link.url))
         XCTAssertEqual(back, link)
-        XCTAssertEqual(back.command, "matchblox console --open 12")
     }
 
-    /// A link without a session opens the host's console on Sessions.
+    /// A link with a host alone still reads: it opens Needs you, or the console in raw mode.
     func testAHostLinkRoundTrips() throws {
         let link = try XCTUnwrap(OpenLink(host: "f10f7812"))
         XCTAssertEqual(link.url.absoluteString, "matchblox://open?host=f10f7812")
         XCTAssertEqual(OpenLink(url: link.url), link)
         XCTAssertNil(link.session)
-        XCTAssertEqual(link.command, "matchblox console")
     }
 
     func testAnOpenLinkWithABadNumberIsRefused() {

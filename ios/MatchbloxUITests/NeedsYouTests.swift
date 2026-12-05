@@ -238,7 +238,7 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(head.value as? String, "ios-native-list")
         head.press(forDuration: 1.0)
-        XCTAssertTrue(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 30), app.debugDescription)
     }
 
     /// `‹` in a session opened from a card's sheet comes back to Needs you, still connected.
@@ -247,7 +247,7 @@ final class NeedsYouTests: XCTestCase {
         let app = launched()
         openSheet(app, "rate-limits")
         app.buttons["Open session"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 30), app.debugDescription)
         let back = app.buttons["back-needs-you"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(back.label, "Back to Needs you")
@@ -260,6 +260,22 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertTrue(app.buttons["pile-ios-native-list"].exists, "the cards did not come back: \(app.debugDescription)")
         let connecting = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Connecting to")).firstMatch
         XCTAssertFalse(connecting.exists, "Needs you connected again")
+    }
+
+    /// A buzz for billing-fix tapped while rate-limits' sheet is up: the sheet goes first, then
+    /// billing-fix's pane opens. `-demoBuzzOverSheet` hands the link's session to the app's link
+    /// handling a moment after a sheet comes up.
+    @MainActor
+    func testABuzzWhileTheSheetIsUpOpensTheSession() {
+        let app = launched(extra: ["-uiTestTerminalText", "-demoBuzzOverSheet", "8aaf2a20f33d"])
+        openSheet(app, "rate-limits")
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForNonExistence(timeout: 10), "the sheet stayed: \(app.debugDescription)")
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "billing-fix · billing · desk"), object: terminal)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed,
+                       "the terminal does not show billing-fix: \(terminal.value ?? "nil")")
+        XCTAssertTrue(app.buttons["back-needs-you"].exists, app.debugDescription)
     }
 
     @MainActor
@@ -283,8 +299,8 @@ final class NeedsYouTests: XCTestCase {
         for heading in ["Computers", "Spaces", "Chains", "Usage", "Pocket"] {
             XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5), "no \(heading): \(app.debugDescription)")
         }
-        XCTAssertTrue(app.buttons["sidebar-computer-desk"].label.contains("live"), app.debugDescription)
-        XCTAssertTrue(app.buttons["sidebar-computer-build-box"].exists)
+        XCTAssertTrue(app.staticTexts["sidebar-computer-desk"].label.contains("live"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["sidebar-computer-build-box"].exists)
         XCTAssertTrue(app.buttons["space-matchblox"].label.contains("4"), app.buttons["space-matchblox"].label)
         XCTAssertTrue(app.buttons["space-billing"].label.contains("3"), app.buttons["space-billing"].label)
         XCTAssertTrue(app.buttons["space-site"].label.contains("2"))
@@ -302,9 +318,9 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     func testAnUnreachableHostDimsAndRefuses() {
         let app = launched(extra: ["-demoAsleep", "-demoActLog"])
-        let desk = app.buttons["computer-desk"]
+        let desk = app.staticTexts["computer-desk"]
         XCTAssertTrue(desk.label.contains("can't reach yet"), desk.label)
-        XCTAssertTrue(app.buttons["computer-build-box"].label.contains("live"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["computer-build-box"].label.contains("live"), app.debugDescription)
         let card = app.buttons["card-rate-limits"]
         XCTAssertTrue(card.label.contains("Can't reach desk yet · seen"), card.label)
         XCTAssertFalse(app.buttons["card-invoice-pdf"].label.contains("reach"), "a live computer's card looks unreachable")
@@ -329,7 +345,7 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     func testAnUnreachedComputerIsNotNothingNeedsYou() {
         let app = launched(extra: ["-demoSilent"], title: "Needs you · 2")
-        XCTAssertTrue(app.buttons["computer-desk"].label.contains("can't reach yet"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["computer-desk"].label.contains("can't reach yet"), app.debugDescription)
         app.buttons["clear-all"].tap()
         let clearAll = app.buttons["Clear all"]
         XCTAssertTrue(clearAll.waitForExistence(timeout: 5), app.debugDescription)

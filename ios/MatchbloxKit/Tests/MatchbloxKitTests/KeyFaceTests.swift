@@ -14,8 +14,8 @@ final class KeyFaceTests: XCTestCase {
     func testFixedKeysShowTheirId() throws {
         let c = try catalog()
         let faces = c.keys(.steer, agent: nil, mine: []).map { KeyFace($0, in: c) }
-        XCTAssertEqual(faces.map(\.label), ["◂", "↑", "↓", "⏎", "Esc", "^C", "⇞", "⇟"])
-        XCTAssertEqual(faces.map(\.size), [.glyph, .big, .big, .big, .word, .word, .glyph, .glyph])
+        XCTAssertEqual(faces.map(\.label), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
+        XCTAssertEqual(faces.map(\.size), [.glyph, .big, .big, .big, .word, .word, .word, .word, .glyph, .glyph])
         XCTAssertTrue(faces.allSatisfy { $0.mark == nil && !$0.isCommand })
     }
 

@@ -49,8 +49,15 @@ actor DemoPhoneStream: PhoneFeed {
             self.out = nil
             return
         }
+        // The UI test's computer whose matchblox is too old to open sessions in Pocket.
+        if state.host == "desk", ProcessInfo.processInfo.arguments.contains("-demoOldHost") {
+            out.yield(.outdated(.host))
+            out.finish()
+            self.out = nil
+            return
+        }
         #endif
-        out.yield(.live(host: state.host))
+        out.yield(.live(host: state.host, panes: true))
         out.yield(.state(state))
         #if DEBUG
         // The UI test's dropped stream: desk was last seen 4 minutes ago, past the quiet tries.
@@ -125,6 +132,40 @@ final class DemoActs {
     static let shared = DemoActs()
     var sent: [PhoneAct] = []
 }
+
+#if DEBUG
+/// The UI tests' `ui-test-log`, with `-uiTestCoverLog`, `-uiTestScanContainer` or
+/// `-uiTestFrameLog`: `cover` each time the session's privacy cover shows, `sent` for each key a
+/// session sends, `selected` when its text is selected, `clean` or `found` for each scan of the
+/// data container, and with `-uiTestFrameLog` `frame` or `empty` (the terminal's text is blank)
+/// after each feed of a session's terminal.
+@MainActor
+@Observable
+final class UITestLog {
+    static let shared = UITestLog()
+    static let logsFrames = ProcessInfo.processInfo.arguments.contains("-uiTestFrameLog")
+    static let shows = logsFrames || ["-uiTestCoverLog", "-uiTestScanContainer"].contains { ProcessInfo.processInfo.arguments.contains($0) }
+    private(set) var words: [String] = []
+
+    func add(_ word: String) {
+        guard Self.shows else { return }
+        words.append(word)
+    }
+
+    /// With `-uiTestScanContainer`: does any file of the app's data container (Documents,
+    /// Library, tmp; not the bundle) hold the demo pane's marker?
+    func scanContainer() {
+        guard ProcessInfo.processInfo.arguments.contains("-uiTestScanContainer") else { return }
+        let marker = Data("PANE-MARKER-7f3a".utf8)
+        let files = FileManager.default.enumerator(at: URL(fileURLWithPath: NSHomeDirectory()), includingPropertiesForKeys: nil)
+        var found = false
+        while !found, let file = files?.nextObject() as? URL {
+            found = (try? Data(contentsOf: file, options: .mappedIfSafe))?.range(of: marker) != nil
+        }
+        add(found ? "found" : "clean")
+    }
+}
+#endif
 
 private extension PhoneState {
     /// The same state with every time moved by one shift, so its `at` is `now`.

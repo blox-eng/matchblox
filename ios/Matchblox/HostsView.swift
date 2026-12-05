@@ -8,6 +8,8 @@ struct HostsView: View {
     var backHost: Host? = nil
     let onOpen: (Host) -> Void
     let onBack: () -> Void
+    /// The `Raw console` setting changed: on or off.
+    let onRawConsole: (Bool) -> Void
     /// Back to the first screen, when it shows a paired host.
     var onNeedsYou: (() -> Void)? = nil
     let onPair: () -> Void
@@ -22,6 +24,7 @@ struct HostsView: View {
     @State private var pendingRemove: Host?
     @State private var textSize = TextSize.load(from: .standard)
     @State private var prefs = IslandSettings.prefs
+    @State private var raw = RawConsole().on
     /// First-run mark play start; nil after it finishes or when skipped.
     @State private var firstRunPlayStart: Date?
     @State private var flags = HomeFlags()
@@ -69,7 +72,7 @@ struct HostsView: View {
 
                 region("HOSTS" + (hosts.isEmpty ? "" : " · \(hosts.count)")) {
                     if firstRun {
-                        Text("Pair a host to open its console on this phone.")
+                        Text(HomeCopy.firstRun)
                             .foregroundStyle(Theme.muted)
                         Button(action: onPair) { tall("pair a host") }
                             .foregroundStyle(Theme.accent)
@@ -101,6 +104,10 @@ struct HostsView: View {
                     }
                 }
 
+                if !firstRun {
+                    rawConsoleRow
+                }
+
                 HStack(spacing: 16) {
                     Text("text")
                         .foregroundStyle(Theme.faint)
@@ -127,6 +134,7 @@ struct HostsView: View {
         .onAppear {
             hosts = store.all()
             prefs = IslandSettings.prefs
+            raw = RawConsole().on
             textSize = TextSize.load(from: .standard)
             maybeStartFirstRunPlay()
         }
@@ -228,6 +236,32 @@ struct HostsView: View {
         .buttonStyle(.borderless)
     }
 
+    /// The old way, by choice: a tap opens the computer's console on its list.
+    private var rawConsoleRow: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                raw.toggle()
+                onRawConsole(raw)
+            } label: {
+                HStack {
+                    Text("Raw console")
+                    Spacer()
+                    Text(raw ? "on" : "off")
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .foregroundStyle(raw ? Theme.accent : Theme.muted)
+            .accessibilityLabel("Raw console")
+            .accessibilityValue(raw ? "on" : "off")
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityIdentifier("raw-console")
+            Text("A tap opens the computer's console on its list, the old way.")
+                .font(.footnote)
+                .foregroundStyle(Theme.faint)
+        }
+    }
+
     private func pickShow(_ choice: Show) {
         var saved = IslandSettings.prefs
         guard saved.show != choice else { return }
@@ -240,11 +274,6 @@ struct HostsView: View {
     private var footer: some View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         return HStack(spacing: 8) {
-            if HomeCopy.showDemoInFooter(hosts: hosts) {
-                Button(action: onDemo) { tall("demo") }
-                    .accessibilityLabel("Try the demo")
-                Text("·").foregroundStyle(Theme.faint)
-            }
             Link(destination: URL(string: "https://docs.matchblox.com/privacy")!) { tall("privacy ↗") }
                 .accessibilityLabel("Privacy policy")
             Text("·").foregroundStyle(Theme.faint)

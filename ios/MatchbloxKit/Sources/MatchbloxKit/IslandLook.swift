@@ -90,9 +90,10 @@ public enum IslandLook {
         return end
     }
 
-    /// Where a tap and the button go: the top session of this host, else (idle or quiet) its console.
+    /// Where a tap and the button go: the top session of this host by its id, else (idle, quiet
+    /// or no id) the host, which opens Needs you.
     public static func link(_ s: IslandState) -> URL? {
-        OpenLink(host: s.host, session: state(s.top) == .idle ? nil : s.top?.n)?.url
+        OpenLink.pushed(host: s.host, id: state(s.top) == .idle ? nil : s.top?.id)?.url
     }
 
     /// The link of one render: none for a face that shows nothing, so a tap there opens nothing.
@@ -227,7 +228,7 @@ public enum NotifyKeyItem {
 }
 
 /// A buzz as the Notification Service Extension gets it (internal/push/sender.go buzzBody):
-/// `{"aps":{...,"mutable-content":1},"buzz":{"host":"f10f7812","n":3,"sealed":"<base64>"}}`.
+/// `{"aps":{...,"mutable-content":1},"buzz":{"host":"f10f7812","n":3,"id":"<12 hex>","sealed":"<base64>"}}`.
 public enum BuzzPayload {
     /// The category of an opened buzz. A locked phone that hides previews shows
     /// `hiddenBody` in place of the line.
@@ -247,7 +248,13 @@ public enum BuzzPayload {
               let n = b["n"] as? Int,
               let s = b["sealed"] as? String, let sealed = Data(base64Encoded: s)
         else { return nil }
-        return BuzzEvent(host: host, n: n, sealed: sealed)
+        return BuzzEvent(host: host, n: n, id: b["id"] as? String, sealed: sealed)
+    }
+
+    /// The link a tap on the buzz opens, from its plain id: it needs no opened seal. A buzz
+    /// with no phone id gives the host's link, which opens Needs you.
+    public static func link(_ userInfo: [AnyHashable: Any]) -> URL? {
+        event(userInfo).flatMap { OpenLink.pushed(host: $0.host, id: $0.id) }?.url
     }
 
     /// The line to show, the link a tap opens and the answer, if the buzz carries one; nil when
@@ -256,7 +263,7 @@ public enum BuzzPayload {
         _ userInfo: [AnyHashable: Any],
         open: (Data) throws -> String
     ) -> (body: String, link: URL, answer: BuzzAnswer?)? {
-        guard let e = event(userInfo), let link = OpenLink(host: e.host, session: e.n),
+        guard let e = event(userInfo), let link = OpenLink.pushed(host: e.host, id: e.id),
               let text = try? open(e.sealed)
         else { return nil }
         let (line, answer) = sealed(text)

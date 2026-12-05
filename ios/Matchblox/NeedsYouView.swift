@@ -5,10 +5,10 @@ import SwiftUI
 /// computer, and one line for every other session.
 struct NeedsYouView: View {
     @Bindable var model: NeedsYouModel
-    /// A computer's console, on its list of sessions.
-    let onConsole: (Host) -> Void
-    /// One session's pane: the console opened on that session.
-    let onSession: (Host, Int?) -> Void
+    /// A computer's console, on its list of sessions: nil unless `Raw console` is on.
+    let onConsole: ((Host) -> Void)?
+    /// One session's pane. With the sheet up, the app closes it first (`NeedsYouModel.opening`).
+    let onSession: (SessionTarget) -> Void
     /// Pocket's home, with its settings.
     let onSettings: () -> Void
     let onPair: () -> Void
@@ -164,11 +164,12 @@ struct NeedsYouView: View {
             }
         }
         .animation(move, value: model.toast)
-        .sheet(item: $model.sheet) { card in
-            AnswerSheet(card: card, model: model) {
-                model.sheet = nil
-                open(card.session)
-            }
+        .sheet(item: $model.sheet, onDismiss: {
+            guard let target = model.opening else { return }
+            model.opening = nil
+            onSession(target)
+        }) { card in
+            AnswerSheet(card: card, model: model) { open(card.session) }
         }
     }
 
@@ -226,21 +227,27 @@ struct NeedsYouView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             ForEach(model.links) { link in
-                Button { onConsole(link.host) } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(Self.dot(link.phase))
-                            .frame(width: 8, height: 8)
-                        Text(link.label)
-                            .font(.caption)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
+                let chip = HStack(spacing: 5) {
+                    Circle()
+                        .fill(Self.dot(link.phase))
+                        .frame(width: 8, height: 8)
+                    Text(link.label)
+                        .font(.caption)
+                        .foregroundStyle(Theme.muted)
+                        .lineLimit(1)
+                }
+                .frame(minHeight: 44)
+                Group {
+                    if let onConsole {
+                        Button { onConsole(link.host) } label: { chip.contentShape(Rectangle()) }
+                            .accessibilityHint("Opens the console of \(link.label)")
+                    } else {
+                        chip
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityAddTraits(.isStaticText)
                     }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel("\(link.label), \(Self.word(link.phase))")
-                .accessibilityHint("Opens the console of \(link.label)")
                 .accessibilityIdentifier("computer-\(link.label)")
             }
         }
@@ -389,14 +396,18 @@ struct NeedsYouView: View {
     @ViewBuilder
     private var notices: some View {
         ForEach(model.links) { link in
-            if case .fallback(let outdated) = link.phase {
-                Button { onConsole(link.host) } label: {
-                    Text(Opening.fallbackLine(host: link.label, update: outdated))
-                        .foregroundStyle(Theme.warn)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+            if case .outdated(let outdated) = link.phase {
+                let line = Text(Opening.fallbackLine(host: link.label, update: outdated))
+                    .foregroundStyle(Theme.warn)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                if let onConsole {
+                    Button { onConsole(link.host) } label: {
+                        line.contentShape(Rectangle())
+                    }
+                    .accessibilityHint("Opens the console of \(link.label)")
+                } else {
+                    line
                 }
-                .accessibilityHint("Opens the console of \(link.label)")
             }
         }
         ForEach(model.problems, id: \.self) { problem in
@@ -437,7 +448,7 @@ struct NeedsYouView: View {
     private func open(_ session: PhoneSession) {
         guard let host = model.host(of: session) else { return }
         model.opened(session)
-        onSession(host, session.number)
+        onSession(SessionTarget(host: host, id: session.id, name: session.name))
     }
 
     /// `✕`, which turns into its label; the second tap runs `clear`. Clearing answers nothing.
@@ -475,7 +486,7 @@ struct NeedsYouView: View {
         switch phase {
         case .live: Theme.accent
         case .connecting, .reaching(_, says: false): Theme.muted
-        case .reaching(_, says: true), .fallback: Theme.faint
+        case .reaching(_, says: true), .outdated: Theme.faint
         }
     }
 
@@ -484,7 +495,7 @@ struct NeedsYouView: View {
         case .live: "live"
         case .connecting, .reaching(_, says: false): "connecting"
         case .reaching(_, says: true): "can't reach yet"
-        case .fallback: "needs an update"
+        case .outdated: "needs an update"
         }
     }
 }

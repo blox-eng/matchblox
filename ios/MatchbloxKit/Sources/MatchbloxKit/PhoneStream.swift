@@ -24,13 +24,19 @@ public actor PhoneStream {
     }
 
     public enum Event: Equatable, Sendable {
-        /// The service has the phone mark, and the phone said its hello.
-        case live(host: String)
+        /// The service has the phone mark, and the phone said its hello. `panes`: it streams
+        /// an agent's pane; false: an older matchblox, which opens no session in Pocket.
+        case live(host: String, panes: Bool)
         case state(PhoneState)
         case result(actID: String, ActOutcome)
         case error(String)
-        /// The host speaks no phone mode: open the console instead. The stream ends.
-        case fallback(update: Outdated)
+        /// The host speaks no phone mode, or another version of it. The stream ends.
+        case outdated(Outdated)
+        /// The answer to the open sent with `requestID`.
+        case opened(requestID: String, PaneOpened)
+        case output(PaneOutput)
+        case ended(PaneEnded)
+        case pong
         /// The stream ended, last seen at `since`, and the feed tries again. `says`: the tries ran
         /// past `QuietRetry.window`, so the screen says it cannot reach the host. The events of
         /// one stream end after it.
@@ -65,7 +71,35 @@ public actor PhoneStream {
 
     /// Sends one act; false, and nothing sent, when the stream is not live.
     public func send(_ act: PhoneAct, id: String) async -> Bool {
-        guard live, let data = Self.line(OutEnvelope(kind: "act", id: id, body: act)) else { return false }
+        await say("act", act, id: id)
+    }
+
+    /// Opens a listed session by its phone id; its `opened` names the returned request id.
+    /// Nil, and nothing sent, when the stream is not live.
+    public func open(id: String, cols: Int, rows: Int, resume: PaneResume? = nil) async -> String? {
+        let request = UUID().uuidString
+        return await say("open", PaneOpen(id: id, cols: cols, rows: rows, resume: resume), id: request) ? request : nil
+    }
+
+    public func input(stream: String, data: Data) async -> Bool {
+        await say("input", PaneInput(stream: stream, data: data))
+    }
+
+    public func size(stream: String, cols: Int, rows: Int) async -> Bool {
+        await say("size", PaneSize(stream: stream, cols: cols, rows: rows))
+    }
+
+    public func close(stream: String) async -> Bool {
+        await say("close", PaneClose(stream: stream))
+    }
+
+    public func ping() async -> Bool {
+        await say("ping", Empty())
+    }
+
+    /// Writes one line; false, and nothing sent, when the stream is not live.
+    private func say<B: Encodable>(_ kind: String, _ body: B, id: String? = nil) async -> Bool {
+        guard live, let data = Self.line(OutEnvelope(kind: kind, id: id, body: body)) else { return false }
         await write(data)
         return true
     }
@@ -110,12 +144,12 @@ public actor PhoneStream {
             greeted = true
             let hello = (try? decoder.decode(EnvelopeBody<ServiceHello>.self, from: line))?.body ?? ServiceHello()
             guard hello.phone == true else {
-                out.yield(.fallback(update: .host))
+                out.yield(.outdated(.host))
                 return false
             }
             let version = hello.version ?? 0
             guard version == Self.version else {
-                out.yield(.fallback(update: version < Self.version ? .host : .pocket))
+                out.yield(.outdated(version < Self.version ? .host : .pocket))
                 return false
             }
             guard let data = Self.line(OutEnvelope(kind: "hello", id: nil, body: PhoneHello(version: Self.version, client: "phone"))) else {
@@ -123,7 +157,7 @@ public actor PhoneStream {
             }
             await write(data)
             live = true
-            out.yield(.live(host: hello.host ?? ""))
+            out.yield(.live(host: hello.host ?? "", panes: hello.panes ?? false))
             return true
         }
         switch head.kind {
@@ -139,6 +173,26 @@ public actor PhoneStream {
         case "error":
             let text = (try? decoder.decode(EnvelopeBody<ErrorBody>.self, from: line))?.body.text ?? ""
             out.yield(.error(text))
+        case "opened":
+            if let opened = try? decoder.decode(EnvelopeBody<PaneOpened>.self, from: line).body {
+                out.yield(.opened(requestID: head.id ?? "", opened))
+            } else {
+                out.yield(.error("an open from the host did not read"))
+            }
+        case "output":
+            if let output = try? decoder.decode(EnvelopeBody<PaneOutput>.self, from: line).body {
+                out.yield(.output(output))
+            } else {
+                out.yield(.error("an output from the host did not read"))
+            }
+        case "ended":
+            if let ended = try? decoder.decode(EnvelopeBody<PaneEnded>.self, from: line).body {
+                out.yield(.ended(ended))
+            } else {
+                out.yield(.error("an end from the host did not read"))
+            }
+        case "pong":
+            out.yield(.pong)
         default:
             break
         }
@@ -192,6 +246,7 @@ private struct ServiceHello: Decodable {
     var version: Int?
     var host: String?
     var phone: Bool?
+    var panes: Bool?
 
     init() {}
 }
@@ -214,6 +269,8 @@ private struct ResultBody: Decodable {
         case err, skipped, ran
     }
 }
+
+private struct Empty: Encodable {}
 
 private struct ErrorBody: Decodable {
     let text: String

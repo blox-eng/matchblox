@@ -25,8 +25,8 @@ final class BeltLayoutsTests: XCTestCase {
 
     func testSteerLayout() throws {
         let keys = try catalog().keys(.steer, agent: "claude", mine: [])
-        XCTAssertEqual(keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "⇞", "⇟"])
-        XCTAssertEqual(keys.map(\.cells), [1, 2, 2, 2, 1, 1, 1, 1])
+        XCTAssertEqual(keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
+        XCTAssertEqual(keys.map(\.cells), [1, 2, 2, 2, 1, 1, 1, 1, 1, 1])
     }
 
     func testTmuxLayout() throws {
@@ -61,7 +61,7 @@ final class BeltLayoutsTests: XCTestCase {
         let groups = try catalog().groups
         XCTAssertEqual(groups.map(\.name), ["Scroll", "Steer", "Edit", "Digits", "Ctrl", "Console", "Claude Code", "Codex", "OpenCode", "Cursor"])
         XCTAssertEqual(groups[0].keys, [BeltKey(id: "Wheel", cells: 1)])
-        XCTAssertEqual(groups[1].keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "⇞", "⇟"])
+        XCTAssertEqual(groups[1].keys.map(\.id), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
         XCTAssertEqual(groups[2].keys.map(\.id), ["Tab", "⇧Tab", "←", "→", "⌫"])
         XCTAssertEqual(groups[3].keys.map(\.id), (1...9).map(String.init))
         XCTAssertEqual(groups[4].keys.map(\.id), ["Ctrl", "^A", "^B", "^D", "^L", "^R"])
@@ -248,5 +248,30 @@ final class BeltLayoutsTests: XCTestCase {
         XCTAssertEqual(Mine.load(from: store), Mine.defaults)
         store.set(Data(#"{"keys":[]}"#.utf8), forKey: Mine.storeKey)
         XCTAssertEqual(Mine.load(from: store).keys.map(\.id), ["◂"])
+    }
+
+    /// A session offers Steer, Commands and Mine. A console's layout (Board, tmux) shows as Steer
+    /// there, whose Esc, Tab, ^C and arrows an agent needs; the pick itself is kept.
+    func testASessionShowsNoConsoleLayout() throws {
+        XCTAssertEqual(BeltLayout.inSession, [.steer, .commands, .mine])
+        XCTAssertEqual(BeltLayout.board.forSession, .steer)
+        XCTAssertEqual(BeltLayout.tmux.forSession, .steer)
+        for layout in BeltLayout.inSession { XCTAssertEqual(layout.forSession, layout) }
+        let steer = try catalog().keys(.steer, agent: nil, mine: []).map(\.id)
+        for key in ["◂", "Esc", "Tab", "^C"] { XCTAssertTrue(steer.contains(key), key) }
+    }
+
+    /// The home row fills a phone's screen at rest, so Steer's Esc and ^C wait past ⏎: one page
+    /// of the belt brings both on.
+    func testSteersEscAndInterruptAreOnePageFromHome() throws {
+        let keys = try catalog().keys(BeltLayout.board.forSession, agent: nil, mine: [])
+        var belt = BeltMotion(keys: keys, geometry: BeltGeometry(width: 402))
+        func shown() -> [String] { belt.onScreen.map { keys[belt.layoutIndex(ofKeyAt: $0)].id } }
+        XCTAssertTrue(shown().contains("◂"), "\(shown())")
+        XCTAssertFalse(shown().contains("Esc") || shown().contains("^C"), "\(shown())")
+        _ = belt.page(forward: true)
+        for _ in 0..<2000 where !belt.atRest { _ = belt.step(dt: 1.0 / 60) }
+        XCTAssertTrue(belt.atRest)
+        XCTAssertTrue(shown().contains("Esc") && shown().contains("^C"), "\(shown())")
     }
 }

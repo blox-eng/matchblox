@@ -83,6 +83,16 @@ final class IslandStateTests: XCTestCase {
         XCTAssertEqual(b.sealed.count, 32)
     }
 
+    /// The island and the buzz name their session by its phone id in the plain, so a tap opens
+    /// it even when the seal does not open.
+    func testIslandAndBuzzVectorsCarryTheID() throws {
+        let s: IslandState = try PushFixture.load("content-state")
+        XCTAssertEqual(s.top?.id, "11a43da8125d")
+        XCTAssertEqual(s.needs.first?.id, "11a43da8125d")
+        let b: BuzzEvent = try PushFixture.load("buzz")
+        XCTAssertEqual(b.id, "6acdd60b1d88")
+    }
+
     func testHost8MatchesGo() throws {
         struct Row: Decodable { let fingerprint: String; let host8: String }
         let rows: [Row] = try PushFixture.load("host8")

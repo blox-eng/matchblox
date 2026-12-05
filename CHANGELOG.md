@@ -6,6 +6,37 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Tap a session, land on its pane.** A tap on a card, a buzz or the
+  island opens that agent's own screen in Pocket, with up to 2000 lines of
+  its history drawn. Scroll it with your finger, hold to select and copy,
+  and type with the keyboard up. `‹` or a swipe in from the left edge goes
+  back to Needs you. Lock the phone and come back to the same session,
+  caught up. A dropped link dims the screen with
+  `Can't reach desk · trying again` until the link is back. The computer
+  needs matchblox 0.74.0 or later and tmux 3.2 or later.
+- **Raw console keeps the old way.** Turn on `Raw console` on home, and a
+  computer, a card, a buzz or the island opens that computer's console on
+  its list. Off, the default, Pocket never shows the console.
+
+### Fixed
+
+- **A tap opens the session it names.** In Pocket 0.9.4 a tapped session
+  showed a striking match, then nothing, or the console's list. Now it
+  opens on the session's pane, sessions past 9 and with no number too.
+- **The keyboard leaves the input line visible.** The keyboard hid the
+  agent's input line. Now the pane shrinks above it, in the raw console
+  too, and what you type shows.
+- **`BOX` opens home.** It closed the drawer, and home never opened.
+- **The console keeps its header after resizing.** When Pocket's
+  console changed size while it drew, its top rows could keep old text:
+  "reading your matches…" in place of the header, and a lone count. Now
+  each full redraw starts from the whole screen.
+- **The demo leaves once you pair.** Pocket offered the demo beside a real
+  computer and listed it as a machine. Only a phone with no computer offers
+  it now.
+
 ## [0.75.1] - 2026-12-05
 
 ### Changed

@@ -40,7 +40,7 @@ final class DemoConsoleTests: XCTestCase {
     @MainActor
     func testTryADemoOpensTheConsole() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetHosts"]
+        app.launchArguments = ["-resetHosts", "-rawConsole"]
         app.launch()
 
         let tryADemo = app.buttons["Try the demo"]
@@ -58,10 +58,71 @@ final class DemoConsoleTests: XCTestCase {
 
         // The demo is saved: a new launch opens it straight away.
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = ["-rawConsole"]
         app.launch()
         toTheConsole(app)
         expectTheConsole(in: app)
+    }
+
+    /// `Raw console` on at home: a card's Open session opens the computer's console on its
+    /// list, the old way, and no session screen.
+    @MainActor
+    func testRawConsoleOnOpensTheConsoleOnItsList() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost", "-demoSlowInvite"]
+        app.launch()
+        openHome(app)
+        let raw = app.descendants(matching: .any)["raw-console"]
+        XCTAssertTrue(raw.waitForExistence(timeout: 10), app.debugDescription)
+        raw.tap()
+        app.buttons["Needs you"].tap()
+
+        openSheet(app, "rate-limits")
+        app.buttons["Open session"].tap()
+        expectTheConsole(in: app)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
+    }
+
+    /// `Raw console` off, as it starts: a card, a hold on the head, a computer in Needs you's
+    /// header and a computer on home end on the session screen or on Needs you, never the console.
+    @MainActor
+    func testRawConsoleOffShowsNoConsole() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost"]
+        app.launch()
+        let console = app.descendants(matching: .any)["demo-terminal"]
+        let session = app.descendants(matching: .any)["session-terminal"]
+
+        openSheet(app, "rate-limits")
+        app.buttons["Open session"].tap()
+        XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(console.exists, "a card opened the console")
+        app.buttons["back-needs-you"].tap()
+        XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
+        expectNeedsYou(app)
+
+        let head = app.descendants(matching: .any)["match-head"]
+        XCTAssertTrue(head.waitForExistence(timeout: 5), app.debugDescription)
+        head.press(forDuration: 1.0)
+        XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(console.exists, "a hold on the head opened the console")
+        app.buttons["back-needs-you"].tap()
+        XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
+        expectNeedsYou(app)
+
+        XCTAssertFalse(app.buttons["computer-desk"].exists, "desk in Needs you's header looks tappable")
+        let desk = app.staticTexts["computer-desk"]
+        XCTAssertTrue(desk.exists, app.debugDescription)
+        desk.tap()
+        XCTAssertFalse(console.waitForExistence(timeout: 3), "desk in Needs you's header opened the console")
+        expectNeedsYou(app)
+
+        openHome(app)
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        row.tap()
+        expectNeedsYou(app)
+        XCTAssertFalse(console.waitForExistence(timeout: 3), "a computer on home opened the console")
     }
 
     /// BOX opens home over the live console, and `‹ demo` returns to it as it was: the chat the
@@ -160,7 +221,7 @@ final class DemoConsoleTests: XCTestCase {
         // keyboard on the demo; the belt's key does, and a letter types in the line.
         openTheChat(app, row: "spark-docs")
         app.buttons["Show keyboard"].firstMatch.tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         terminal.typeText("hi")
         expect(in: app, step: "the typed text in the chat's line", "label CONTAINS %@", "› hi")
@@ -195,7 +256,7 @@ final class DemoConsoleTests: XCTestCase {
         keep(app, "7 chat with no keyboard")
 
         app.buttons["Show keyboard"].firstMatch.tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         let hide = app.buttons["Hide keyboard"].firstMatch
         XCTAssertTrue(hide.waitForExistence(timeout: 10), "the belt's key did not raise the keyboard")
         hide.tap()
@@ -298,7 +359,7 @@ final class DemoConsoleTests: XCTestCase {
         let before = presses(on: terminal)
         tapRow(in: app, containing: "flint-auth")
         expect(in: app, step: "the chat after the tap on flint-auth", "label CONTAINS %@", "send to flint-auth")
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), "the tap did not raise the keyboard. " + app.debugDescription)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue((terminal.value as? String ?? "").hasPrefix("press=\(before + 1) release=\(before + 1) "), "the tap on the row did not click exactly once: \(terminal.value ?? "")")
@@ -320,7 +381,7 @@ final class DemoConsoleTests: XCTestCase {
         }
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: (Double(row) + 0.5) / Double(rows.count))).tap()
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         Thread.sleep(forTimeInterval: 2)
         let counts = terminal.value as? String ?? ""
         let presses = Int(counts.components(separatedBy: " ").first?.dropFirst("press=".count) ?? "") ?? -1
@@ -471,13 +532,6 @@ final class DemoConsoleTests: XCTestCase {
         return nil
     }
 
-    /// The system's one-time "slide to type" tip covers the screen the first time the keyboard rises.
-    @MainActor
-    private func dismissKeyboardTip(in app: XCUIApplication) {
-        let next = app.buttons["Continue"]
-        if next.waitForExistence(timeout: 2) { next.tap() }
-    }
-
     @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -491,7 +545,7 @@ final class DemoConsoleTests: XCTestCase {
         let app = XCUIApplication()
         // The invite waits 20 s, not 2, after the turn ends: this runner reads the screen about
         // once a second, and the closing text must be seen before the invite covers it.
-        app.launchArguments = ["-openDemoHost", "-demoSlowInvite"] + extra
+        app.launchArguments = ["-openDemoHost", "-demoSlowInvite", "-rawConsole"] + extra
         app.launch()
         toTheConsole(app)
         return app
@@ -503,6 +557,39 @@ final class DemoConsoleTests: XCTestCase {
         let desk = app.buttons["computer-desk"]
         XCTAssertTrue(desk.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
         desk.tap()
+    }
+
+    /// Home, through the sidebar's Settings.
+    @MainActor
+    private func openHome(_ app: XCUIApplication) {
+        let sidebar = app.buttons["Sidebar"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
+        sidebar.tap()
+        let settings = app.buttons["Settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), app.debugDescription)
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["▰ matchblox"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// The sheet of a session's card, its pile opened first when the card is under it.
+    @MainActor
+    private func openSheet(_ app: XCUIApplication, _ name: String) {
+        let card = app.buttons["card-\(name)"]
+        XCTAssertTrue(app.buttons["pile-ios-native-list"].waitForExistence(timeout: 30), app.debugDescription)
+        if !card.exists {
+            let pile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "pile-", name)).firstMatch
+            XCTAssertTrue(pile.exists, "no card or pile holds \(name): \(app.debugDescription)")
+            pile.tap()
+        }
+        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+        card.tap()
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    @MainActor
+    private func expectNeedsYou(_ app: XCUIApplication) {
+        let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Needs you · ")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 10), app.debugDescription)
     }
 
     @MainActor

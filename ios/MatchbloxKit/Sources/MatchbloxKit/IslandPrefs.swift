@@ -186,21 +186,6 @@ extension RegisterReply {
 }
 
 extension Opening {
-    /// A tapped `matchblox://open` link: that host's console on that session; a host this
-    /// device does not know opens the hosts list.
-    public static func route(for link: OpenLink, hosts: [Host]) -> Route {
-        if let host = hosts.first(where: { host8($0.fingerprint) == link.host }) {
-            return .console(host, open: link.session)
-        }
-        return hosts.isEmpty ? .scan : .hosts
-    }
-
-    /// The command a console runs: one session when the route came from a link.
-    public static func consoleCommand(host: Host, open: Int?) -> String {
-        guard let open, let link = OpenLink(host: host8(host.fingerprint), session: open) else { return "matchblox console" }
-        return link.command
-    }
-
     public static func notReachable(host: String) -> String {
         "\(host) is not reachable: it changes at the next connect"
     }

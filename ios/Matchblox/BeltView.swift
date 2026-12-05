@@ -1066,6 +1066,18 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         }
     }
 
+    /// On a session the belt offers Steer, Commands and Mine only: a console's layout (Board,
+    /// tmux) shows as Steer, and the person's pick for the console stays saved.
+    var inSession = false {
+        didSet {
+            trayModel.offered = inSession ? BeltLayout.inSession : BeltLayout.allCases
+            if inSession {
+                turn(to: layout.forSession)
+                trayModel.freshBox(inUse: layout)
+            }
+        }
+    }
+
     /// Turns to `layout` as the console's board asks, and keeps the person's pick saved.
     func turn(to layout: BeltLayout) {
         savesLayout = false

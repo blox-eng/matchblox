@@ -51,25 +51,6 @@ final class InputMarkTests: XCTestCase {
         XCTAssertNil(p.agent)
     }
 
-    /// T15: a session the app opened, from the island or a buzz, is this app's jump, though the
-    /// console's comes seconds later, once the phone is attached.
-    func testAnOpenedSessionsJumpKeepsItsAgent() {
-        var p = PaneAgent()
-        let t0 = ContinuousClock.now
-        p.opened(at: t0)
-        p.marked(at: t0 + .seconds(1))
-        p.signal(ConsoleSignal("claude;pane=%12"), at: t0 + .seconds(9))
-        XCTAssertEqual(p.agent, "claude")
-    }
-
-    func testAnOpeningLongAgoIsNotAMark() {
-        var p = PaneAgent()
-        let t0 = ContinuousClock.now
-        p.opened(at: t0)
-        p.signal(ConsoleSignal("claude;pane=%12"), at: t0 + PaneAgent.openWindow + .milliseconds(1))
-        XCTAssertNil(p.agent)
-    }
-
     func testASignalWithNoPaneKeepsTheMark() {
         var p = PaneAgent()
         let t0 = ContinuousClock.now
