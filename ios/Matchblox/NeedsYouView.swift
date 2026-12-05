@@ -207,51 +207,20 @@ struct NeedsYouView: View {
         .accessibilityIdentifier("group-\(name)")
     }
 
-    /// A session: its name and machine, and what it says or asks.
+    /// A session: its name and machine, and what it says or asks. The row is drawn again only
+    /// when its own words change: a state or a clock tick that leaves it as it was must not lay
+    /// it out again while a swipe holds it open, or it twitches up and down.
     private func rowView(_ row: NeedsYouModel.Row) -> some View {
-        let s = row.session
-        let line = RowText.line(s)
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(RowText.mark(s.agent))
-                .font(.footnote)
-                .foregroundStyle(s.asks ? Theme.accent : Theme.faint)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(s.name)
-                        .foregroundStyle(Theme.fg)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Text(RowText.place(s, now: model.now))
-                        .font(.caption)
-                        .foregroundStyle(Theme.faint)
-                        .lineLimit(1)
+        SessionRow(row: row, place: RowText.place(row.session, now: model.now), away: model.away(row),
+                   onTap: { tap(row) }, onOpen: { open(row) })
+            .equatable()
+            .plainRow()
+            .rowSwipes(row, model: model) { result in
+                switch result {
+                case .undo(let line, let row): undo = Undo(line: line, row: row)
+                case .refused(let why): notice = why
                 }
-                Text(line)
-                    .font(.subheadline)
-                    .foregroundStyle(s.asks ? Theme.fg : Theme.muted)
-                    .lineLimit(1)
             }
-        }
-        .padding(.vertical, 6)
-        .opacity(model.away(row) ? 0.55 : 1)
-        .contentShape(Rectangle())
-        .onTapGesture { tap(row) }
-        .onLongPressGesture(minimumDuration: 0.5) { open(row) }
-        .plainRow()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(s.name), \(s.host), \(line)")
-        .accessibilityHint(s.headless ? "Runs without a pane" : (s.asks ? "Opens the answer" : "Opens the session"))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { tap(row) }
-        .accessibilityAction(named: "Open session") { open(row) }
-        .accessibilityIdentifier("row-\(s.host)-\(s.name)")
-        .rowSwipes(row, model: model) { result in
-            switch result {
-            case .undo(let line, let row): undo = Undo(line: line, row: row)
-            case .refused(let why): notice = why
-            }
-        }
     }
 
     /// A change that waits for the owner's review: a tap opens the review.
@@ -519,6 +488,58 @@ private extension View {
             .listRowBackground(Theme.bg)
             .listRowSeparatorTint(Theme.hair)
             .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+    }
+}
+
+/// One session row of home. Equal words draw nothing new: the closures do not count.
+struct SessionRow: View, Equatable {
+    let row: NeedsYouModel.Row
+    let place: String
+    let away: Bool
+    let onTap: () -> Void
+    let onOpen: () -> Void
+
+    static func == (a: SessionRow, b: SessionRow) -> Bool {
+        a.row == b.row && a.place == b.place && a.away == b.away
+    }
+
+    var body: some View {
+        let s = row.session
+        let line = RowText.line(s)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(RowText.mark(s.agent))
+                .font(.footnote)
+                .foregroundStyle(s.asks ? Theme.accent : Theme.faint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(s.name)
+                        .foregroundStyle(Theme.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(place)
+                        .font(.caption)
+                        .foregroundStyle(Theme.faint)
+                        .lineLimit(1)
+                }
+                Text(line)
+                    .font(.subheadline)
+                    .foregroundStyle(s.asks ? Theme.fg : Theme.muted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 6)
+        .opacity(away ? 0.55 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+        .onLongPressGesture(minimumDuration: 0.5, perform: onOpen)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(s.name), \(s.host), \(line)")
+        .accessibilityHint(s.headless ? "Runs without a pane" : (s.asks ? "Opens the answer" : "Opens the session"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onTap() }
+        .accessibilityAction(named: "Open session", onOpen)
+        .accessibilityIdentifier("row-\(s.host)-\(s.name)")
     }
 }
 
