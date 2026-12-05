@@ -50,9 +50,9 @@ All notable changes to matchblox are in this file. The format follows
 
 - **The dots are matchblox's mark.** Four red match heads in a square
   take the matchbox's place on the site, in the README, in the docs and
-  as the app's icon. In Pocket, Settings › App icon makes any of 16
-  colour sets the icon on your home screen, from Three red, one dark to
-  Halloween. Every set is in `www/assets/mark/` as SVG, PNG in each size,
+  as the app's icon. In Pocket, Settings › App icon opens a drawer of 16
+  colour sets, from Three red, one dark to Halloween, and a tap makes one
+  the icon on your home screen. Every set is in `www/assets/mark/` as SVG, PNG in each size,
   app icons and a favicon.
 - **Pocket reviews the card you opened.** A session with a card for each
   branch it pushed shows the one you tapped: Pocket names its branch and

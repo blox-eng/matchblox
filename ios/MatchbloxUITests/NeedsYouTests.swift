@@ -595,18 +595,29 @@ final class NeedsYouTests: XCTestCase {
         add(shot)
     }
 
-    /// Settings offers every colour set of the mark as the app icon; the mark itself is chosen.
+    /// Settings shows the app icon as one row; it opens a drawer of every colour set of the mark,
+    /// the mark itself chosen, and Done closes it (the owner, 2026-12-05: "a second level option
+    /// from a drawer").
     @MainActor
     func testSettingsListsEveryAppIcon() {
         let app = launched()
         app.buttons["settings"].tap()
+        let row = app.buttons["app-icon-row"]
+        if !row.waitForExistence(timeout: 5) { app.swipeUp() }
+        XCTAssertTrue(row.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(row.value as? String, "Four red")
         let mark = app.buttons["app-icon-four-red"]
-        if !mark.waitForExistence(timeout: 5) { app.swipeUp() }
+        XCTAssertFalse(mark.exists, "the icons show before the row's tap")
+
+        row.tap()
         XCTAssertTrue(mark.waitForExistence(timeout: 5), app.debugDescription)
-        let icons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "app-icon-"))
+        let icons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier != %@", "app-icon-", "app-icon-row"))
         XCTAssertEqual(icons.count, 16, app.debugDescription)
         XCTAssertEqual(mark.label, "Four red")
         XCTAssertTrue(mark.isSelected, "the mark is not the chosen icon")
+
+        app.buttons["Done"].tap()
+        XCTAssertTrue(mark.waitForNonExistence(timeout: 5), "Done left the drawer open")
     }
 
 }

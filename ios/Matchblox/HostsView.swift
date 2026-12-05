@@ -34,6 +34,7 @@ struct HostsView: View {
     @State private var raw = RawConsole().on
     @State private var icon = AppIconChoice.current(UIApplication.shared.alternateIconName)
     @State private var iconProblem: String?
+    @State private var choosingIcon = false
     /// First-run mark play start; nil after it finishes or when skipped.
     @State private var firstRunPlayStart: Date?
     @State private var flags = HomeFlags()
@@ -144,7 +145,7 @@ struct HostsView: View {
                 }
 
                 if UIApplication.shared.supportsAlternateIcons {
-                    region("APP ICON") { iconPicker }
+                    iconRow
                 }
 
                 HStack(spacing: 16) {
@@ -336,7 +337,47 @@ struct HostsView: View {
         }
     }
 
-    /// Every colour set of the mark, four to a row; a tap makes it the app's icon.
+    /// The icon in use, by its look and name; a tap opens the drawer of every colour set.
+    private var iconRow: some View {
+        Button { choosingIcon = true } label: {
+            HStack(spacing: 12) {
+                Image(icon.preview)
+                    .resizable()
+                    .frame(width: 29, height: 29)
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                Text("App icon")
+                Spacer()
+                Text(icon.name).foregroundStyle(Theme.faint)
+                Text("›").foregroundStyle(Theme.faint)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .foregroundStyle(Theme.muted)
+        .accessibilityLabel("App icon")
+        .accessibilityValue(icon.name)
+        .accessibilityIdentifier("app-icon-row")
+        .sheet(isPresented: $choosingIcon) { iconDrawer }
+    }
+
+    /// Every colour set of the mark, four to a row. A tap makes it the app's icon and the drawer
+    /// stays, so the ring shows the change; Done or a pull down closes it.
+    private var iconDrawer: some View {
+        NavigationStack {
+            ScrollView { iconPicker.padding(24) }
+                .navigationTitle("App icon")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { choosingIcon = false }
+                    }
+                }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(Theme.bg)
+    }
+
     private var iconPicker: some View {
         let all = AppIconChoice.all
         return VStack(alignment: .leading, spacing: 12) {
@@ -352,6 +393,7 @@ struct HostsView: View {
                 Text(iconProblem).foregroundStyle(Theme.neg)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func iconButton(_ choice: AppIconChoice) -> some View {
