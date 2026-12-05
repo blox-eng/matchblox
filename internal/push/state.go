@@ -62,11 +62,8 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	}
 	// A review that needs the owner leads, as on the desk, even of a
 	// parked session.
-	reviewed := map[string]bool{}
-	for _, r := range doc.Reviews {
-		if review.NeedsOwner(r.State) {
-			reviewed[r.Session] = true
-		}
+	reviewed := func(s sample.Session) bool {
+		return slices.ContainsFunc(doc.Reviews, func(r review.Summary) bool { return review.NeedsOwner(r.State) && r.Of(s.Pane, s.Name) })
 	}
 	items := map[string]queue.Item{}
 	for _, it := range doc.Queue {
@@ -86,8 +83,8 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	var cands []cand
 	for _, s := range doc.Sessions {
 		if s.SessionID == "" {
-			if s.Name != "" && reviewed[s.Name] {
-				cs.Need++ // counted by its name, as on the desk; with no number it cannot lead
+			if reviewed(s) {
+				cs.Need++ // counted as on the desk; with no number it cannot lead
 			}
 			continue
 		}
@@ -107,7 +104,7 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		if parked[s.SessionID] {
 			c.state = "parked"
 		}
-		if s.Name != "" && reviewed[s.Name] {
+		if reviewed(s) {
 			c.state, c.since = "review", time.Time{} // the need wins over the burn, as on the desk
 		}
 		if c.state == "burns" {

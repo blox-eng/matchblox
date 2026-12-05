@@ -68,6 +68,8 @@ var ErrReplaced = errors.New("service: replaced by a newer binary")
 // that cannot find this service starts another, so this one stops.
 var ErrSocketGone = errors.New("service: the socket file is gone")
 
+var errRequestPanicked = errors.New("service: a request stopped on an error")
+
 type Service struct {
 	// Actions runs confirmed steps. New sets Check and Idle.
 	Actions actions.Runner
@@ -138,10 +140,23 @@ type Service struct {
 	ConfigPath string
 	// LearnRun runs the agent CLI headless, with stdin, for the rules a
 	// sent review proposes (RunHeadless). Nil: no rule is learned.
-	LearnRun func(ctx context.Context, argv []string, stdin []byte) ([]byte, error)
-	learnLog io.Writer      // where a failed learn is logged. Nil: stderr
-	learner  learner        // when each repository last asked the model
-	learning sync.WaitGroup // the asks in flight
+	LearnRun    func(ctx context.Context, argv []string, stdin []byte) ([]byte, error)
+	learnLog    io.Writer                                                 // where a failed learn is logged. Nil: stderr
+	reviewLog   io.Writer                                                 // where a review card that appears or clears is logged. Nil: stderr
+	reviewGone  func(dir string) bool                                     // whether no checkout is at dir. Nil: the folder is not on disk
+	procStart   func(pid int) (uint64, bool)                              // when pid started. Nil: startOf
+	procCwd     func(pid int) (string, bool)                              // the folder pid works in. Nil: cwdOf
+	ttyInTmux   func(pid int) bool                                        // whether tmux started pid's terminal's session. Nil: tmuxLeads on /proc
+	reviewRecs  recordsOpen                                               // the signed records of passes and pushes
+	remotes     remoteHeads                                               // what each remote had when the service last asked it
+	remoteEvery time.Duration                                             // how often a remote is asked. 0: remoteEvery
+	forgeRun    func(ctx context.Context, args ...string) ([]byte, error) // runs gh for the review. nil: gh itself
+	forgeRepo   func(url string) (string, error)                          // the GitHub owner/name of a remote url. nil: githubRepo
+	forge       forgeAsks                                                 // when each head's pull requests are asked again
+	pushAsks    askSlots                                                  // a slot per push the service judges at once
+	remoteWait  time.Duration                                             // how long a push's ask of its remote may take. 0: remoteAskTimeout
+	learner     learner                                                   // when each repository last asked the model
+	learning    sync.WaitGroup                                            // the asks in flight
 	// Ways is the builder's ways file: every brief names it, and its
 	// recipes are the launch sheet's chips. Empty: none.
 	Ways string
@@ -201,6 +216,9 @@ type Service struct {
 	// ReviewGit answers the review scan's read-only git commands, whose
 	// diff can be long. Nil: git.
 	ReviewGit gitscan.Runner
+	// remoteFileOK lets the service ask a remote that is a local
+	// repository: only a test's, whose remotes are folders.
+	remoteFileOK bool
 	// Activity is the builder's last key in any tmux client: it keeps a
 	// stoker that rests resting while they work in a pane.
 	Activity func() time.Time
@@ -585,7 +603,10 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 				cancel(err)
 				return
 			}
-			pid, _ := transport.PeerPID(nc)
+			pid, ok := transport.PeerPID(nc)
+			if !ok || pid <= 0 {
+				pid = unknownPeer
+			}
 			go s.HandlePeer(ctx, transport.NewConn(nc), pid) //nolint:errcheck // a console that leaves is not an error
 		}
 	}()
@@ -1232,11 +1253,26 @@ func (s *Service) Handle(ctx context.Context, c transport.Conn) error {
 	return s.HandlePeer(ctx, c, 0)
 }
 
-// HandlePeer serves one console or command whose process is pid (0: not
-// known). With pid known, the pane of each act is the one pid runs in,
-// whatever the act says.
-func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) error {
+// unknownPeer is the pid of a caller on the socket whose process the
+// kernel did not name: never the person.
+const unknownPeer = -1
+
+// HandlePeer serves one console or command whose process is pid: 0 for a
+// console in this process, unknownPeer for one the kernel did not name. With pid known, the pane of each act is the one pid runs in,
+// whatever the act says. A request that panics closes only its own
+// connection; the log names no part of it.
+func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (err error) {
 	defer c.Close()
+	defer func() {
+		if p := recover(); p != nil {
+			why := "an error"
+			if re, ok := p.(runtime.Error); ok { // its words are matchblox's own
+				why = re.Error()
+			}
+			_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: a request stopped on", why, "· its connection is closed")
+			err = errRequestPanicked
+		}
+	}()
 	closeConn := c.Close // c becomes a phoneConn below
 	stop := context.AfterFunc(ctx, func() { _ = closeConn() })
 	defer stop()
@@ -1261,8 +1297,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 		return nil
 	}
 	if env.Kind == proto.KindRetry {
-		// Keys go to the pane only for its own agent: a pid the service
-		// cannot place gets no retry.
+		// Only the pane's own agent gets a retry: a pid the service cannot
+		// place gets none.
 		// The record keeps the pane as its hook names it: the hook takes it
 		// by that name.
 		var ev hooks.Event
@@ -1273,6 +1309,14 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			}
 		}
 		return c.Send(proto.KindRetry, "", r)
+	}
+	if env.Kind == proto.KindPush {
+		reply := proto.PushReply{Why: "push waits: matchblox cannot read the push"}
+		var ask proto.PushAsk
+		if json.Unmarshal(env.Body, &ask) == nil {
+			reply = s.pushAct(ctx, pid, ask)
+		}
+		return c.Send(proto.KindPush, "", reply)
 	}
 	if env.Kind == proto.KindNews {
 		var n proto.News
@@ -1379,9 +1423,10 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: "bad act"})
 			continue
 		}
+		placed := pid == 0 // a console in this process: no other caller reaches it
 		if pid > 0 {
 			a.From, a.FromPlaced = s.callerPane(pid)
-			a.FromKnown = true
+			a.FromKnown, placed = true, a.FromPlaced
 		}
 		if phone {
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
@@ -1415,6 +1460,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) err
 			// A console in a pane the stoker drove, or in the stoker's own,
 			// is an agent that says it is one.
 			a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
+			if a.Console && ownersAct(a.RecID) && !placed {
+				a.Console = false // a review or a rule: only a caller with a pane or a terminal of no agent's
+			}
 			a.Phone = s.phoneOf(h, pid, a)
 			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""
 			res := s.act(actCtx, a)

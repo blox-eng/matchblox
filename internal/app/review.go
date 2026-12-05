@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -21,10 +22,13 @@ import (
 
 // reviewSpec is what the list tells the review pane about the session it
 // reviews: its name for the head, the host and pane the send goes to, the
-// folder git runs in, and the branch it started from. host is "" for this
-// machine.
+// folder git runs in, the branch it started from, and the branch of its
+// card. host is "" for this machine.
 type reviewSpec struct {
-	name, host, pane, dir, base string
+	name, host, pane, dir, base, branch string
+	head                                string // the card's head: read it, not the checkout. "": the checkout as it is
+	from                                string // the card's base, as the remote had it: read head from it. "": from base
+	held                                bool   // the card is a held push's: the owner may dismiss it
 }
 
 // reviewOn is the review the list opened in the agent seat. host and pane
@@ -53,6 +57,18 @@ func reviewArgv(self string, spec reviewSpec) []string {
 	}
 	if spec.base != "" {
 		argv = append(argv, "--base", spec.base)
+	}
+	if spec.branch != "" {
+		argv = append(argv, "--branch", spec.branch)
+	}
+	if spec.head != "" {
+		argv = append(argv, "--head", spec.head)
+	}
+	if spec.from != "" {
+		argv = append(argv, "--from", spec.from)
+	}
+	if spec.held {
+		argv = append(argv, "--held")
 	}
 	return argv
 }
@@ -87,13 +103,68 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 	if r := m.reviewing; r != nil && r.host == host && r.pane == s.Pane {
 		return m, m.reviewFocus() // already open: the keys go back to it
 	}
+	r, carded := m.reviewOf(s)
+	list := m.readyOf(s)
+	if carded && r.State != "ready" {
+		list = append([]review.Summary{r}, list...)
+	}
+	if carded && len(list) > 1 {
+		return m.listReady(s, list), nil
+	}
+	return m, m.openReview(s, host, r, carded)
+}
+
+// readyOf are s's branches ready for review, one card each.
+func (m Model) readyOf(s sample.Session) []review.Summary {
+	sums := m.homeReviews
+	if s.Host != "" && s.Host != m.opt.Host {
+		sums = m.stateOf(s.Host).Reviews
+	}
+	var out []review.Summary
+	for _, r := range sums {
+		if r.State == "ready" && r.Of(s.Pane, s.Name) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// listReady opens the list of s's cards under its row, a card that needs
+// the owner first, then the branches ready for review: ⏎ opens the chosen
+// card's review.
+func (m Model) listReady(s sample.Session, cards []review.Summary) Model {
+	host := cmp.Or(s.Host, m.opt.Host)
+	items := make([]menuItem, len(cards))
+	for i, r := range cards {
+		label := reviewVisible(r.Branch)
+		if r.State != "ready" {
+			label += " · " + reviewVisible(r.State)
+		}
+		items[i] = menuItem{label: label + " · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file"),
+			run: func(m *Model) tea.Cmd { return m.openReview(s, host, r, true) }}
+	}
+	m = m.openMenuOnChosen()
+	if m.menu != nil {
+		m.menu.items = items
+	}
+	return m
+}
+
+// openReview puts the review of s in the agent seat: of card r when
+// carded, else of s's folder as it is.
+func (m *Model) openReview(s sample.Session, host string, r review.Summary, carded bool) tea.Cmd {
+	run := m.tmuxRun()
 	spec := reviewSpec{name: m.cardName(s), pane: s.Pane, dir: s.Cwd, base: m.startBranch(s)}
+	if carded && r.Dir != "" {
+		spec.dir, spec.branch, spec.head, spec.from = r.Dir, r.Branch, r.Head, r.Base // the card, where the service acts too
+		spec.held = r.State == "waits"
+	}
 	if host != m.opt.Host {
 		spec.host = host
 	}
 	m.reviewing = &reviewOn{host: host, pane: s.Pane, name: spec.name}
 	argv, agent, console := reviewArgv(m.opt.Self, spec), m.beside, m.opt.Pane
-	return m, func() tea.Msg {
+	return func() tea.Msg {
 		if _, err := run(append([]string{"respawn-pane", "-k", "-t", agent, "--"}, argv...)...); err != nil {
 			return reviewMsg{err}
 		}

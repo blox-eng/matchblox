@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/gitread"
 )
 
 func run(t *testing.T, dir string, args ...string) string {
@@ -58,7 +60,7 @@ func TestScan(t *testing.T) {
 		ProcessCwds: []string{filepath.Join(root, "wt", "busy")},
 	}
 	os.MkdirAll(filepath.Join(root, "wt", "open", "sub"), 0o755)
-	rep := Scan(context.Background(), in, Git, merged)
+	rep := Scan(context.Background(), in, gitread.Run, merged)
 	if len(rep.Errors) > 0 || len(rep.Repos) != 1 {
 		t.Fatalf("report = %+v", rep)
 	}
@@ -70,7 +72,7 @@ func TestScan(t *testing.T) {
 	for _, wt := range r.Worktrees {
 		got[filepath.Base(wt.Path)] = wt
 	}
-	if wt := got["done"]; !wt.Safe || wt.Dirty != 0 || strings.Join(wt.Remove, " ") != "git -C "+repo+" worktree remove "+wt.Path {
+	if wt := got["done"]; !wt.Safe || wt.Dirty != 0 || strings.Join(wt.Remove, " ") != "git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "+repo+" worktree remove "+wt.Path {
 		t.Errorf("done = %+v", wt)
 	}
 	if wt := got["untracked"]; wt.Safe || wt.Dirty != 1 {
@@ -91,7 +93,7 @@ func TestScanFallsBackToGitMerged(t *testing.T) {
 	root, repo := newRepo(t)
 	// No PR data: only branches git itself sees merged count. All four
 	// branches point at main's commit, which origin/main contains.
-	rep := Scan(context.Background(), Input{SessionCwds: []string{repo}}, Git, func(context.Context, string) map[string]bool { return nil })
+	rep := Scan(context.Background(), Input{SessionCwds: []string{repo}}, gitread.Run, func(context.Context, string) map[string]bool { return nil })
 	n := 0
 	for _, wt := range rep.Repos[0].Worktrees {
 		if wt.Merged {
@@ -125,7 +127,7 @@ func TestScannerCachesIdleWorktrees(t *testing.T) {
 		if args[0] == "status" {
 			calls[filepath.Base(dir)]++
 		}
-		return Git(ctx, dir, args...)
+		return gitread.Run(ctx, dir, args...)
 	}
 	merged := func(context.Context, string) map[string]bool { return map[string]bool{"done": true} }
 	s := &Scanner{Git: counting, Merged: merged, RecheckIdle: 30 * time.Minute}
@@ -154,7 +156,7 @@ func TestScanFindsTheRemotesDefaultBranch(t *testing.T) {
 	run(t, repo, "reset", "-q", "--hard", "HEAD~1")
 	run(t, repo, "worktree", "add", "-q", "-b", "done", filepath.Join(root, "wt", "done"))
 
-	rep := Scan(context.Background(), Input{SessionCwds: []string{repo}}, Git, func(context.Context, string) map[string]bool { return nil })
+	rep := Scan(context.Background(), Input{SessionCwds: []string{repo}}, gitread.Run, func(context.Context, string) map[string]bool { return nil })
 	r := rep.Repos[0]
 	if r.Main != "trunk" || r.Behind != 1 {
 		t.Fatalf("want trunk 1 behind, got %s %d behind", r.Main, r.Behind)
@@ -169,7 +171,7 @@ func TestScanFindsTheRemotesDefaultBranch(t *testing.T) {
 // takes one.
 func TestAnOpenPullRequestIsOnItsWorktree(t *testing.T) {
 	root, repo := newRepo(t)
-	s := &Scanner{Git: Git, Open: func(context.Context, string) map[string]PR {
+	s := &Scanner{Git: gitread.Run, Open: func(context.Context, string) map[string]PR {
 		return map[string]PR{"open": {Number: 42, Title: "Add the cache", URL: "https://example.com/pr/42"}, "main": {Number: 7}}
 	}}
 	rep := s.Scan(context.Background(), Input{SessionCwds: []string{filepath.Join(root, "wt", "open"), repo}})
@@ -206,7 +208,7 @@ func TestThePrimaryCheckoutOnABranchShowsItsPR(t *testing.T) {
 	root, repo := newRepo(t)
 	run(t, repo, "checkout", "-q", "-b", "feat")
 	asked := 0
-	s := &Scanner{Git: Git, Open: func(context.Context, string) map[string]PR {
+	s := &Scanner{Git: gitread.Run, Open: func(context.Context, string) map[string]PR {
 		asked++
 		return map[string]PR{"feat": {Number: 42}}
 	}}
@@ -231,11 +233,11 @@ func TestReportResolvesConfigRepos(t *testing.T) {
 	cfg := filepath.Join(link, "app")
 	merged := func(context.Context, string) map[string]bool { return nil }
 
-	rep := Scan(context.Background(), Input{Extra: []string{cfg}}, Git, merged)
+	rep := Scan(context.Background(), Input{Extra: []string{cfg}}, gitread.Run, merged)
 	if len(rep.Watching) != 1 || rep.Watching[0] != repo {
 		t.Fatalf("watching = %v, want [%s]", rep.Watching, repo)
 	}
-	rep = Scan(context.Background(), Input{SessionCwds: []string{repo}, Extra: []string{cfg}}, Git, merged)
+	rep = Scan(context.Background(), Input{SessionCwds: []string{repo}, Extra: []string{cfg}}, gitread.Run, merged)
 	if len(rep.Watching) != 1 || rep.Watching[0] != repo {
 		t.Fatalf("watching with a session = %v, want [%s]", rep.Watching, repo)
 	}

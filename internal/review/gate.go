@@ -23,12 +23,14 @@ type Facts struct {
 	ToDefault bool     // the push goes to the default branch
 	Commented []string // paths the owner commented on lately
 	NoHistory bool     // the history that names those paths cannot be read
+	Drops     int      // of a rewrite: the commits origin had that the push lacks
 }
 
 // Verdict says if a push waits for the owner, and why.
 type Verdict struct {
 	Waits bool
 	Why   []Reason
+	Drops int // the commits a rewrite takes off the remote
 }
 
 // Reason is one trigger: a lower-case label and the path that tripped it,
@@ -39,14 +41,24 @@ type Reason struct {
 
 // Decide is the gate's verdict at stop ("off", "sensitive", "careful" or
 // "every") for a change r. surfaces are path globs by label.
+//
+// A change with no file and no commit has nothing to read: off the
+// default branch it waits only for a history rewrite, which takes commits
+// off the remote.
 func Decide(stop string, r Review, f Facts, surfaces map[string][]string) Verdict {
+	level := map[string]int{"sensitive": 1, "careful": 2, "every": 3}[stop]
+	if len(r.Files) == 0 && len(r.Commits) == 0 && !f.ToDefault {
+		if level >= 1 && f.Rewrites {
+			return Verdict{Waits: true, Why: []Reason{{"history", ""}}, Drops: f.Drops}
+		}
+		return Verdict{}
+	}
 	var why []Reason
 	add := func(label, p string) {
 		if !slices.ContainsFunc(why, func(r Reason) bool { return r.Label == label }) {
 			why = append(why, Reason{label, p})
 		}
 	}
-	level := map[string]int{"sensitive": 1, "careful": 2, "every": 3}[stop]
 	if level >= 1 {
 		labels := make([]string, 0, len(surfaces))
 		for label := range surfaces {
@@ -92,7 +104,11 @@ func Decide(stop string, r Review, f Facts, surfaces map[string][]string) Verdic
 	if level >= 3 && len(why) == 0 {
 		add("every", "")
 	}
-	return Verdict{Waits: len(why) > 0, Why: why}
+	v := Verdict{Waits: len(why) > 0, Why: why}
+	if f.Rewrites && v.Waits {
+		v.Drops = f.Drops
+	}
+	return v
 }
 
 // FactsFor reads the facts of a push of r.Head to r.Branch on origin: if it

@@ -49,6 +49,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/demo"
 	"github.com/blox-eng/matchblox/internal/doors"
 	"github.com/blox-eng/matchblox/internal/filestamp"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/guard"
 	"github.com/blox-eng/matchblox/internal/history"
@@ -149,6 +150,8 @@ func run(args []string) error {
 			return gateMain(args[1:])
 		case "prepush":
 			os.Exit(prepush(args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
+		case "gitread":
+			os.Exit(gitreadMain(args[1:], os.Stdout, os.Stderr))
 		case "authorize":
 			return authorize(args[1:])
 		case "pair":
@@ -1366,7 +1369,7 @@ func serviceCmd() (*exec.Cmd, func(), error) {
 const staleAfter = 15 * time.Second
 
 func gitSource(cfg config.Config) service.GitSource {
-	scanner := &gitscan.Scanner{Git: gitscan.Git, Merged: gitscan.GHMerged, Open: gitscan.GHOpen, RecheckIdle: 2 * time.Hour}
+	scanner := &gitscan.Scanner{Git: gitread.Run, Merged: gitscan.GHMerged, Open: gitscan.GHOpen, RecheckIdle: 2 * time.Hour}
 	return func(sessionCwds []string) gitscan.Report {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -1381,7 +1384,7 @@ func gitSource(cfg config.Config) service.GitSource {
 	}
 }
 func shipsSource(cfg config.Config, dir string) service.ShipsSource {
-	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitscan.Git, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy}
+	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitread.Run, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy}
 	return func(ctx context.Context, sessions []sample.Session, git *gitscan.Report) ships.Report {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
@@ -1525,7 +1528,7 @@ func fromService(path string, maxAge time.Duration) (state.Doc, bool) {
 	defer c.Close()
 	timer := time.AfterFunc(3*time.Second, func() { c.Close() })
 	defer timer.Stop()
-	if c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: version}) != nil {
+	if c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: version, Reads: []string{proto.ReadReview}}) != nil {
 		return state.Doc{}, false
 	}
 	for {

@@ -1681,6 +1681,33 @@ func TestCommentsOutliveThePane(t *testing.T) {
 	}
 }
 
+// Two branches ready at one head: every act of the review of the one
+// chosen names its branch, so the service acts on that card.
+func TestReviewActsNameTheCardsBranch(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	for _, b := range []string{"shared-1", "shared-2"} {
+		d.m.homeReviews = append(d.m.homeReviews, review.Summary{Session: "ux-pass", Pane: "%7", Branch: b, Head: head, Commits: 1, Files: 2, State: "ready", Dir: dir})
+	}
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	d.press(t, "down")
+	d.press(t, "enter")
+	f := d.answerLast(t, d.frame(t), proto.ReviewCommentsPrefix, proto.Result{Body: []byte("{}")})
+	f = frameKey(t, f, "y")
+	_ = f
+	acts := append(d.actsOn(proto.ReviewCommentsPrefix), d.actsOn(proto.ReviewOKPrefix)...)
+	if len(acts) != 2 {
+		t.Fatalf("acts %+v, want the read and the ok", acts)
+	}
+	for _, a := range acts {
+		if in := reviewOf(t, a); in.Branch != "shared-2" || in.Head != head {
+			t.Errorf("%s names %q at %s, want shared-2 at %s", a.RecID, in.Branch, in.Head, head[:7])
+		}
+	}
+}
+
 func TestYWithNoCommentApproves(t *testing.T) {
 	dir := reviewRepo(t)
 	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
@@ -1922,5 +1949,159 @@ func TestLargeDiffReturnsToFileList(t *testing.T) {
 	f = frameKey(t, f, "f")
 	if !f.rev.filesView || f.rev.at != 1 {
 		t.Fatalf("f did not go back to the file list on the same file: filesView %v at %d", f.rev.filesView, f.rev.at)
+	}
+}
+
+// The review of a card reads the card's head, which need not be checked
+// out: the diff of base..head, never the checkout's HEAD or its files.
+func TestTheDeskReadsTheCardAtItsHead(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	reviewGitIn(t, dir, "checkout", "-q", "main")
+	reviewWrite(t, dir, "loose.txt", "not the card's\n")
+	spec := reviewSpec{name: "ux-pass", dir: dir, base: "main", branch: "ux-pass", head: head}
+	if argv := reviewArgv("/bin/matchblox", spec); !slices.Contains(argv, "--head") || !slices.Contains(argv, head) {
+		t.Fatalf("the review pane's argv %q names no head", argv)
+	}
+	got := loadReview(spec)
+	if got.why != "" || got.diff == nil || got.diff.head != head {
+		t.Fatalf("the review %+v, want ux-pass at %s", got, head[:7])
+	}
+	var names []string
+	for _, f := range got.diff.files {
+		names = append(names, f.path)
+	}
+	if !slices.Equal(names, []string{"a.go", "b.go"}) || got.diff.dirty != 0 {
+		t.Fatalf("files %q, dirty %d: want a.go and b.go of the card alone", names, got.diff.dirty)
+	}
+}
+
+// D on a session with several branches ready for review lists them; ⏎
+// opens the chosen branch's review.
+func TestDListsTheBranchesReadyForReview(t *testing.T) {
+	repo := reviewRepo(t)
+	d := newReviewDesk(t, repo, "main")
+	for _, b := range []string{"ux-pass", "fix-1"} {
+		d.m.homeReviews = append(d.m.homeReviews, review.Summary{Session: "ux-pass", Pane: "%7", Branch: b, Head: "3f9a2c1e5b", Commits: 1, Files: 1, State: "ready", Dir: repo})
+	}
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	if d.m.menu == nil || len(d.m.menu.items) != 2 || !strings.Contains(d.m.menu.items[1].label, "fix-1") {
+		t.Fatalf("D opened %+v, want a list of ux-pass and fix-1", d.m.menu)
+	}
+	d.press(t, "down")
+	d.press(t, "enter")
+	rs := d.tm.respawns()
+	if len(rs) != 1 || !slices.Contains(rs[0], "fix-1") {
+		t.Fatalf("respawns %q, want the review of fix-1", rs)
+	}
+}
+
+// D on a session whose card waits, with a branch ready for review too,
+// lists the card first, then the ready branch.
+func TestDListsTheReadyBranchesUnderAWaitingCard(t *testing.T) {
+	repo := reviewRepo(t)
+	d := newReviewDesk(t, repo, "main")
+	d.m.homeReviews = append(d.m.homeReviews,
+		review.Summary{Session: "ux-pass", Pane: "%7", Branch: "fix-1", Head: "3f9a2c1e5b", Commits: 1, Files: 1, State: "ready", Dir: repo},
+		review.Summary{Session: "ux-pass", Pane: "%7", Branch: "risky", Head: "9e8d7c6b5a", Commits: 2, Files: 1, State: "waits", Dir: repo})
+	d.choose(t, "ux-pass")
+	d.press(t, "D")
+	if d.m.menu == nil || len(d.m.menu.items) != 2 || !strings.Contains(d.m.menu.items[0].label, "risky") || !strings.Contains(d.m.menu.items[1].label, "fix-1") {
+		t.Fatalf("D opened %+v, want a list of risky, then fix-1", d.m.menu)
+	}
+	d.press(t, "down")
+	d.press(t, "enter")
+	rs := d.tm.respawns()
+	if len(rs) != 1 || !slices.Contains(rs[0], "fix-1") {
+		t.Fatalf("respawns %q, want the review of fix-1", rs)
+	}
+}
+
+// Hostile: the agent replaces the card's commit, in its clone, with an
+// innocent one. The desk shows the commit itself.
+func TestTheDeskShowsTheCommitNotItsReplacement(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	reviewGitIn(t, dir, "checkout", "-q", "-b", "cover", "main")
+	reviewWrite(t, dir, "notes.txt", "one\ntwo\nfour\n")
+	reviewGitIn(t, dir, "commit", "-q", "-am", "cover")
+	reviewGitIn(t, dir, "replace", head, reviewGitIn(t, dir, "rev-parse", "HEAD"))
+	got := loadReview(reviewSpec{name: "ux-pass", dir: dir, base: "main", branch: "ux-pass", head: head})
+	if got.diff == nil {
+		t.Fatalf("the review %+v, want ux-pass at %s", got, head[:7])
+	}
+	var names []string
+	for _, f := range got.diff.files {
+		names = append(names, f.path)
+	}
+	if !slices.Equal(names, []string{"a.go", "b.go"}) {
+		t.Fatalf("files %q: want a.go and b.go of the card's own commit", names)
+	}
+}
+
+// Hostile: the agent moves its clone's main onto the card's head, so a read
+// from main shows nothing. The desk reads from the card's base, the
+// remote's, and passes it to the review pane.
+func TestTheDeskReadsFromTheCardsBase(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	base := reviewGitIn(t, dir, "rev-parse", "main")
+	reviewGitIn(t, dir, "update-ref", "refs/heads/main", head)
+	got := loadReview(reviewSpec{name: "ux-pass", dir: dir, base: "main", branch: "ux-pass", head: head, from: base})
+	if got.diff == nil || got.diff.mergeBase != base || len(got.diff.files) != 2 {
+		t.Fatalf("the review %+v, want ux-pass's two files from %s", got, base[:7])
+	}
+	if argv := reviewArgv("matchblox", reviewSpec{name: "ux-pass", pane: "%7", dir: dir, head: head, from: base}); !slices.Contains(argv, "--from") || !slices.Contains(argv, base) {
+		t.Fatalf("argv %q, want --from %s", argv, base[:7])
+	}
+	missing := strings.Repeat("e", 40)
+	if got := loadReview(reviewSpec{name: "ux-pass", dir: dir, branch: "ux-pass", head: head, from: missing}); got.diff != nil || !strings.Contains(got.why, "fetch first") {
+		t.Fatalf("the review %+v, want fetch first for a base the clone lacks", got)
+	}
+}
+
+// d dismisses the card of a held push, and only one: on a ready line it
+// sends nothing and its hint is not shown.
+func TestDDismissesOnlyAHeldCard(t *testing.T) {
+	for _, state := range []string{"waits", "ready"} {
+		t.Run(state, func(t *testing.T) {
+			dir := reviewRepo(t)
+			head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+			d := newReviewDesk(t, dir, "main")
+			d.m.homeReviews = append(d.m.homeReviews, review.Summary{Session: "ux-pass", Pane: "%7", Branch: "main", Head: head, Commits: 1, Files: 2, State: state, Dir: dir})
+			d.choose(t, "ux-pass")
+			d.press(t, "D")
+			f := d.answerLast(t, d.frame(t), proto.ReviewCommentsPrefix, proto.Result{Body: []byte("{}")})
+			held := strings.Contains(lastLine(frameText(f)), "d dismiss")
+			_ = frameKey(t, f, "d")
+			acts := d.actsOn(proto.ReviewDismissPrefix)
+			if state == "ready" {
+				if len(acts) != 0 || held {
+					t.Fatalf("a ready line: acts %+v, hint %v, want none", acts, held)
+				}
+				return
+			}
+			if !held || len(acts) != 1 || acts[0].RecID != proto.ReviewDismissPrefix+"%7" || reviewOf(t, acts[0]).Head != head || reviewOf(t, acts[0]).Branch != "main" {
+				t.Fatalf("a held card: acts %+v, hint %v, want one dismiss of main at %s", acts, held, head[:7])
+			}
+		})
+	}
+}
+
+// d on a peer's held card asks this machine's service nothing: the pane
+// reaches only it, and a pane id names another session here.
+func TestDOnAPeersCardStaysHere(t *testing.T) {
+	dir := reviewRepo(t)
+	head := reviewGitIn(t, dir, "rev-parse", "HEAD")
+	d := newReviewDesk(t, dir, "main")
+	pane := New(Options{NoMotion: true, Now: func() time.Time { return demoAt }, Pane: "%9", Tmux: d.tm.run, Conn: d.pane})
+	f, err := reviewFrameFromArgv(pane, []string{"--kind=review", "--session", "ux-pass", "--pane", "%7", "--dir", dir, "--host", "box", "--head", head, "--held"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = frameKey(t, f, "d")
+	if acts := d.actsOn(proto.ReviewDismissPrefix); len(acts) != 0 || !strings.Contains(f.rev.note, "another machine") {
+		t.Fatalf("acts %+v, note %q, want none and the reason", acts, f.rev.note)
 	}
 }

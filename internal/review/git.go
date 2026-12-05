@@ -184,6 +184,10 @@ func RepoKey(ctx context.Context, run gitscan.Runner, dir string) string {
 	return filepath.Base(dir)
 }
 
+// RepoKeyOf names the repository at the remote URL as RepoKey does: ""
+// for a URL it cannot name.
+func RepoKeyOf(remote string) string { return repoKeyOf(remote) }
+
 // repoKeyOf is the last two parts of a remote URL's path, without .git:
 // scheme://host/owner/name or user@host:owner/name. A local remote, a path
 // or file://, has no owner: its key is the folder's name.

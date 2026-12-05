@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/remote"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
@@ -928,7 +929,7 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 	}
 	res.Skipped = append(res.Skipped, notes...)
 	s.recordStartBranch(ctx, name, dir, startBranch)
-	s.recordRemoteDefaults(ctx, dir, defaults)
+	s.recordRemoteDefaults(defaults)
 	var pane string
 	var listErr error
 	if s.agentsPane(a) || (acct != nil && acct.fresh) {
@@ -1435,7 +1436,7 @@ func (s *Service) account(n proto.NewSession) (*onAccount, error) {
 // origin.
 func worktreeStep(ctx context.Context, dir, branch string) ([]string, string, error) {
 	git := func(args ...string) (string, error) {
-		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...).Output() //nolint:gosec // argv, never a shell string
+		out, err := gitread.Run(ctx, dir, args...)
 		return strings.TrimSpace(string(out)), err
 	}
 	root, err := git("rev-parse", "--show-toplevel")
@@ -1452,11 +1453,15 @@ func worktreeStep(ctx context.Context, dir, branch string) ([]string, string, er
 	if _, err := os.Stat(wt); err == nil {
 		return nil, "", fmt.Errorf("%s is there already", wt)
 	}
+	if err := gitread.Programs(ctx, root, false); err != nil {
+		return nil, "", fmt.Errorf("git could run a program the config of %s names: add the worktree yourself (%w)", root, err)
+	}
 	base := "HEAD"
 	if _, err := git("rev-parse", "--verify", "-q", "refs/remotes/origin/HEAD"); err == nil {
 		base = "origin/HEAD"
 	}
-	return []string{"git", "-C", root, "worktree", "add", "--no-track", "-b", branch, wt, base}, wt, nil
+	// The repository's hooks and file monitor are the agent's: off.
+	return []string{"git", "-c", "core.hooksPath=" + os.DevNull, "-c", "core.fsmonitor=false", "-C", root, "worktree", "add", "--no-track", "-b", branch, wt, base}, wt, nil
 }
 
 // recordNew keeps a session unit u's stoker started in the run: it counts
