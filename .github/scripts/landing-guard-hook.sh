@@ -16,7 +16,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 if ! title="$(gh pr view "$pr" --json title,body --jq .title 2>"$tmp/err")" ||
   ! gh pr view "$pr" --json title,body --jq .body >"$tmp/body" 2>>"$tmp/err" ||
-  ! gh pr diff "$pr" --name-only >"$tmp/files" 2>>"$tmp/err"; then
+  ! gh api --paginate "repos/{owner}/{repo}/pulls/$pr/files" --jq '.[].filename' >"$tmp/files" 2>>"$tmp/err"; then
+  # The file list, not `gh pr diff`: GitHub refuses a diff over 300 files (#612).
   echo "the landing check could not read PR $pr: $(head -n 1 "$tmp/err")" >&2
   exit 2
 fi

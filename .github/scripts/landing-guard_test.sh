@@ -71,8 +71,13 @@ cat >"$tmp/bin/gh" <<'STUB'
 case "$*" in
   "pr view 7 --json title,body --jq .title") echo "feat: the room" ;;
   "pr view 7 --json title,body --jq .body") echo "no escape here" ;;
-  "pr diff 7 --name-only") echo "internal/app/room.go" ;;
-  "pr view 8 "*|"pr diff 8 "*) echo "HTTP 502" >&2; exit 1 ;;
+  "api --paginate repos/{owner}/{repo}/pulls/7/files --jq .[].filename") echo "internal/app/room.go" ;;
+  "pr view 8 "*|"api --paginate repos/{owner}/{repo}/pulls/8/"*) echo "HTTP 502" >&2; exit 1 ;;
+  # PR 9 is too large for a diff (over 300 files): GitHub refuses it, as it did #610 and #614.
+  "pr view 9 --json title,body --jq .title") echo "feat: the mark" ;;
+  "pr view 9 --json title,body --jq .body") echo "a large change" ;;
+  "pr diff 9 "*) echo "HTTP 406: the diff exceeded the maximum number of files (300)" >&2; exit 1 ;;
+  "api --paginate repos/{owner}/{repo}/pulls/9/files --jq .[].filename") for i in $(seq 1 540); do echo "ios/f$i.swift"; done; echo "www/index.html" ;;
   *) echo "unexpected gh $*" >&2; exit 1 ;;
 esac
 STUB
@@ -91,6 +96,7 @@ expect "hook blocks a merge without www" test "$(hookrun 'gh pr merge 7 --squash
 expect "hook blocks ready without www" test "$(hookrun 'gh pr ready 7')" = 2
 expect "hook fails closed when gh errors" test "$(hookrun 'gh pr merge 8')" = 2
 expect "hook names the PR it could not read" grep -qF "the landing check could not read PR 8" "$tmp/err"
+expect "hook reads a PR too large for a diff" test "$(hookrun 'gh pr merge 9 --squash')" = 0
 expect "hook passes other commands" test "$(hookrun 'go test ./...')" = 0
 
 if [ "$fails" -gt 0 ]; then echo "$fails failed"; exit 1; fi
