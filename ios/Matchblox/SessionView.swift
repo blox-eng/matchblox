@@ -38,6 +38,10 @@ final class SessionStream {
     @ObservationIgnored private var closed = false
     @ObservationIgnored private let keys: AsyncStream<PaneInput>.Continuation
     @ObservationIgnored private weak var terminal: AgentTerminalView?
+    /// True while the terminal parses output. tmux has answered the agent's queries (cursor
+    /// position, terminal identity, colours) already; the terminal answers them again while it
+    /// parses, and those answers must not reach the agent as typed keys.
+    @ObservationIgnored private var feeding = false
     /// The session ended on its computer: the line says so.
     @ObservationIgnored var onEnded: (String) -> Void = { _ in }
 
@@ -118,7 +122,7 @@ final class SessionStream {
     }
 
     func send(_ bytes: [UInt8]) {
-        guard let input = screen.input(bytes) else { return }
+        guard !feeding, let input = screen.input(bytes) else { return }
         #if DEBUG
         UITestLog.shared.add("sent")
         #endif
@@ -146,7 +150,10 @@ final class SessionStream {
     /// new one is whole.
     private func feed(_ bytes: [UInt8]) {
         guard let terminal else { return }
+        // SwiftTerm 1.20 sends its answers during feed, on this thread: see `feeding`.
+        feeding = true
         terminal.feed(byteArray: bytes[...])
+        feeding = false
         #if DEBUG
         if UITestLog.logsFrames {
             UITestLog.shared.add(terminal.screenText.allSatisfy(\.isWhitespace) ? "empty" : "frame")
