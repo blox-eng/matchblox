@@ -529,3 +529,49 @@ func TestAPushThatWaitsAddsNoBranchToTheRemote(t *testing.T) {
 		t.Fatalf("the remote's kept answer has feat at %s from a push that waits", got[:7])
 	}
 }
+
+// Hostile: session m3's checkout a has a .git file naming the git folder
+// of b, which another session works in, or a push was recorded from.
+// Both read as one repository; m3's push from a is not recorded. While
+// b is known to no one, a's push is m3's.
+func TestACheckoutOnAnotherCheckoutsGitFolderRecordsNothing(t *testing.T) {
+	for how, mine := range map[string]bool{"live session": false, "recorded push": false, "b not known": true} {
+		t.Run(how, func(t *testing.T) {
+			w := newScanWorld(t, "main")
+			root := t.TempDir()
+			b, a := filepath.Join(root, "b"), filepath.Join(root, "a")
+			sep := filepath.Join(a, "g")
+			if err := os.MkdirAll(a, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			w.git(root, "clone", "-q", "--separate-git-dir", sep, w.remote, b)
+			if err := os.WriteFile(filepath.Join(a, ".git"), []byte("gitdir: "+sep+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			w.s.mu.Lock()
+			w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m3", Pane: "%3", Cwd: a})
+			if how == "live session" {
+				w.s.cur.Sessions = append(w.s.cur.Sessions, sample.Session{Name: "m1", Pane: "%1", Cwd: b})
+			}
+			w.s.mu.Unlock()
+			onTestServer(w.s)
+			if how == "recorded push" {
+				if err := recordPushTo(w.s, withDir(pushBy("%1"), b, "main")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.s.procCwd = func(int) (string, bool) { return a, true }
+			w.s.PeerPane = func(int) string { return "%3" }
+			head := w.git(b, "rev-parse", "HEAD")
+			why := pushOver(t, w.s, 4242, proto.PushAsk{Dir: a, Remote: "origin", URL: w.remote,
+				Refs: "refs/heads/side " + head + " refs/heads/side " + strings.Repeat("0", 40) + "\n"})
+			if why != "" {
+				t.Fatalf("m3's work branch push waits: %s", why)
+			}
+			ps, _ := kept(w.s)
+			if got := slices.ContainsFunc(ps, func(p review.PushRecord) bool { return p.Dir == a && p.Owner.Pane == "%3" }); got != mine {
+				t.Fatalf("m3's push recorded: %v, want %v (pushes %+v)", got, mine, ps)
+			}
+		})
+	}
+}

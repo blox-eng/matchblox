@@ -301,6 +301,9 @@ func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, owner rev
 	if mine < 0 {
 		return false
 	}
+	if s.sharesGitFolder(ctx, run, sessions, dir) {
+		return false
+	}
 	start := sessions[mine].Cwd
 	startTop, ok := top(start)
 	switch {
@@ -322,6 +325,46 @@ func (s *Service) ownCheckout(ctx context.Context, run gitscan.Runner, owner rev
 		}
 	}
 	return true
+}
+
+// sharesGitFolder: dir's git folder is that of another checkout the
+// service knows, a live session's or one a push was recorded from. A .git
+// file can name any git folder that is no checkout's own .git, so two
+// checkouts can read as one repository: neither owns it. A git folder
+// that cannot be read is shared.
+func (s *Service) sharesGitFolder(ctx context.Context, run gitscan.Runner, sessions []sample.Session, dir string) bool {
+	gitDir := func(d string) string {
+		out, err := run(ctx, d, "rev-parse", "--path-format=absolute", "--git-dir")
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	mine := gitDir(dir)
+	if mine == "" {
+		return true
+	}
+	var others []string
+	for _, x := range sessions {
+		others = append(others, x.Cwd)
+	}
+	if records, err := s.reviewRecords(); err == nil {
+		if ps, err := records.Pushes(); err == nil {
+			for _, p := range ps {
+				others = append(others, p.Dir)
+			}
+		}
+	}
+	slices.Sort(others)
+	for _, d := range slices.Compact(others) {
+		if d == "" || d == dir {
+			continue
+		}
+		if top, err := run(ctx, d, "rev-parse", "--show-toplevel"); err == nil && strings.TrimSpace(string(top)) != dir && gitDir(d) == mine {
+			return true
+		}
+	}
+	return false
 }
 
 // inside tells if path is dir or inside it.
