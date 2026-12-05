@@ -605,10 +605,10 @@ hand" on the line of a new account matchblox gave up signing in.
 ## How an agent tells that it waits
 
 Claude Code tells its waits through hooks: the setup step "Add the queue
-hooks" adds them. One of them, `PreToolUse` for the question tool
+hooks" adds them. One of them, `PreToolUse`, runs for every tool. For the question tool
 (`AskUserQuestion`), hands the console the question and its options before
 the menu draws: in auto mode Claude Code writes the question to its
-transcript only once it is answered, so the hook is how the console and `matchblox peek` know the question. A second, `PreToolUse` for `Bash`, is the stoker's merge
+transcript only once it is answered, so the hook is how the console and `matchblox peek` know the question. For `Bash`, it is the stoker's merge
 guard: in a session the stoker drove, it stops `gh pr merge`, `gh release`
 and `gh workflow run` unless the chip on the launch sheet gave the go, or
 you gave it with `y` on the card or on the stoker's view. The same step adds permission rules
@@ -642,54 +642,26 @@ runs.
 
 In auto mode, Claude Code's classifier can block a tool call: a write
 outside the working folder, or a command. Claude Code then sends the
-`PermissionDenied` hook, and matchblox gives the step one more try, as a
-question for you:
+`PermissionDenied` hook, and matchblox turns the block into one question
+for you:
 
-1. matchblox presses Shift+Tab in the agent's pane until the footer reads
-   `manual mode on`, and tells the agent it may make the call again.
-2. In manual mode the call shows a normal permission prompt. It waits in
-   Needs you, and you answer it there or in the pane.
-3. When the call ends, or the turn ends, matchblox presses Shift+Tab until
-   the footer reads `auto mode on` again.
+1. matchblox records the blocked call (its tool and a hash of its input)
+   and tells the agent it may make the call again.
+2. When the agent makes the same call, matchblox's `PreToolUse` hook
+   answers `ask`. Claude Code shows a Yes/No prompt with the reason
+   "matchblox: auto mode blocked this step; you decide". It waits in Needs
+   you, and you answer it there or in the pane.
 
-One block gets one retry in its turn. A second block while the retry is
-open gets none, and the pane goes back to auto mode. matchblox never
-switches to bypass permissions, and never answers a prompt itself.
+The session stays in auto mode the whole time: matchblox presses no key
+and changes no permission mode. The prompt offers no "always allow", and
+an allow rule in your settings does not skip it. One block gets one retry
+in its turn. A second block while the retry is open gets none. A call the
+agent changes is not the recorded one, so auto mode judges it as usual. A
+record nobody takes ends after 5 minutes. Only the agent that runs in the
+pane can ask for its retry.
 
-matchblox sends the keys only to a pane of your default tmux server, only
-for the agent that runs in it, and never while you type in the pane, while
-it is in copy mode, or while it shows a prompt or a question: there
-Shift+Tab picks an answer. If it cannot press, the agent sees the block as
-it did before.
-
-When the footer does not come back to auto mode, the session waits in
-Needs you as `mode`: "Auto mode did not come back after a retry: the
-footer reads manual mode on. Press Shift+Tab in this pane until it reads
-auto mode on." matchblox reads the footer again at the pane's next hook
-event and every 10 seconds. Between turns it presses back to auto mode
-itself. A mode you pick yourself stays: the item then goes.
-
-The setup step "Add the queue hooks" adds `PermissionDenied` and
-`PostToolUseFailure`. An install from before them shows the step again.
+The setup step "Add the queue hooks" adds `PermissionDenied`, and makes the
+`PreToolUse` hook run for every tool. An install from before shows the step
+again: it folds the question-tool and Bash entries into the one entry.
 Cursor's auto-review asks instead of blocking, so it needs none of this.
 Codex and OpenCode are not covered yet.
-
-An approval menu (Codex, OpenCode, Cursor) shows as `asks`. Answer it in its pane,
-where `Enter` takes the selected choice.
-
-Each day, CI runs the latest release of Claude Code, Codex and OpenCode
-against a stand-in model. The stand-in asks for one shell command, so each
-agent draws its own approval menu, and CI reads that screen with matchblox's
-own rules: Claude Code's as a menu whose options run 1 to n, Yes first and
-No last, because matchblox answers it with a digit; Codex's and OpenCode's
-as a session that waits (`asks`). A screen that does not read opens an
-issue labelled `canary`, with the agent's version and its screen. Such an
-issue means that matchblox cannot read that version yet: until the release
-with the fix, a builder on that Claude Code version sees `unknown screen` on
-a waiting session, and one on that Codex or OpenCode version sees the
-session not as `asks`; either answers it in its pane. The issue closes
-when a later run reads that screen again. GitHub stops a scheduled run
-after 60 days with no activity in the repository. Cursor is not in the
-canary, because its agent needs a signed-in account.
-
-See [Limits](limits.md) for what is not measured yet.
