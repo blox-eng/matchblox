@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"os"
@@ -69,8 +71,9 @@ func TestRelayedWaitPushesOnceWithCollapseID(t *testing.T) {
 	run(t, desk)
 
 	ev := r.waitFor(t, 1)
-	if ev[0].Kind != "device" || ev[0].CollapseID != box8+"%3" {
-		t.Fatalf("the relayed buzz %+v, want collapse id %q", ev[0], box8+"%3")
+	sum := sha256.Sum256([]byte("%3"))
+	if want := box8 + hex.EncodeToString(sum[:8]); ev[0].Kind != "device" || ev[0].CollapseID != want {
+		t.Fatalf("the relayed buzz %+v, want collapse id %q", ev[0], want)
 	}
 	var body struct {
 		Buzz push.Buzz `json:"buzz"`

@@ -114,3 +114,24 @@ func TestMachineTagKeyIsTheDesksSecret(t *testing.T) {
 		t.Fatalf("tag.key: mode %v, %d bytes; want 0600 and 32", fi.Mode().Perm(), fi.Size())
 	}
 }
+
+// A pane id names its tmux server, which the builder chose: a buzz's
+// collapse id, which the relay and Apple read, carries the pane only as a
+// hash.
+func TestCollapseIDCarriesNoServerName(t *testing.T) {
+	r := &fakeRelay{}
+	p, _ := phone(t, "a", true, false)
+	s := newSender(t, r, &clock{t: t0}, p)
+	s.handle(waiting("3@alice-server"))
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 1 {
+		t.Fatalf("buzz events %+v", ev)
+	}
+	id := ev[0].CollapseID
+	if !strings.HasPrefix(id, Host8(fp)) || len(id) > 64 {
+		t.Fatalf("collapse id %q, want this machine's Host8 first, at most 64 bytes", id)
+	}
+	if strings.Contains(id, "@") || strings.Contains(id, "alice-server") {
+		t.Fatalf("collapse id %q carries the pane's server", id)
+	}
+}
