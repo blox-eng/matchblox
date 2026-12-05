@@ -23,6 +23,8 @@ struct NeedsYouView: View {
     @State private var notice: String?
     /// `Held · Undo` at the bottom for 5 s after a hold or a snooze.
     @State private var undo: Undo?
+    /// The row a Snooze or Kill dialog asks about.
+    @State private var asks = RowAsks()
 
     struct Undo: Equatable {
         let line: String
@@ -183,6 +185,7 @@ struct NeedsYouView: View {
         .background(Theme.bg)
         .environment(\.defaultMinListRowHeight, 44)
         .refreshable { await model.refresh() }
+        .rowAskDialogs(asks, model: model, onResult: swiped)
     }
 
     /// A group's name and count. An empty group is never sent, so it draws nothing.
@@ -229,12 +232,14 @@ struct NeedsYouView: View {
             .accessibilityAction { tap(row) }
             .accessibilityAction(named: "Open session") { open(row) }
             .accessibilityIdentifier("row-\(s.host)-\(s.name)")
-            .rowSwipes(row, model: model) { result in
-                switch result {
-                case .undo(let line, let row): undo = Undo(line: line, row: row)
-                case .refused(let why): notice = why
-                }
-            }
+            .rowSwipes(row, model: model, asks: asks, onResult: swiped)
+    }
+
+    private func swiped(_ result: SwipeResult) {
+        switch result {
+        case .undo(let line, let row): undo = Undo(line: line, row: row)
+        case .refused(let why): notice = why
+        }
     }
 
     /// A change that waits for the owner's review: a tap opens the review.

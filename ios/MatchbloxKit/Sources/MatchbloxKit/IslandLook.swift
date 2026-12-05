@@ -265,8 +265,6 @@ public enum IslandLook {
         Line(name: stopped(s) ? back(s, zone: zone) : "All quiet")
     }
 
-    /// The machine tag: none for the desk's own.
-
     // MARK: usage
 
     /// The bar of the console's dock: 8 cells, `▰` filled and `▱` empty.
