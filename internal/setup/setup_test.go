@@ -879,3 +879,23 @@ func TestFoldKeepsTheBuildersCommandInAMixedEntry(t *testing.T) {
 		t.Fatalf("matchblox PreToolUse entries %q, want one with no matcher", got)
 	}
 }
+
+// TestFoldKeepsEachFieldOfTheBuildersHooks: the fold takes only
+// matchblox's hook out of a mixed entry; the builder's hooks keep every
+// field (#609 review).
+func TestFoldKeepsEachFieldOfTheBuildersHooks(t *testing.T) {
+	e := env(t)
+	p := settings(t, e, `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [`+
+		`{"type": "command", "command": "`+exe+` hook PreToolUse"}, {"type": "command", "command": "my-check", "timeout": 30}, `+
+		`{"type": "prompt", "prompt": "Is this command safe?"}]}]}}`+"\n")
+	open(t, e, doors.Hooks)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"timeout":30`, `"prompt":"Is this command safe?"`, `"type":"prompt"`, `"matcher":"Bash"`} {
+		if !strings.Contains(strings.ReplaceAll(string(b), ": ", ":"), want) {
+			t.Errorf("the fold lost %s:\n%s", want, b)
+		}
+	}
+}

@@ -282,7 +282,6 @@ func hookCommand(exe, ev string) string {
 type hookEntry struct {
 	Matcher string `json:"matcher,omitempty"`
 	Hooks   []struct {
-		Type    string `json:"type"`
 		Command string `json:"command"`
 	} `json:"hooks"`
 }
@@ -325,13 +324,21 @@ func foldNarrow(entries []json.RawMessage, ev string) ([]json.RawMessage, bool) 
 			out = append(out, raw)
 			continue
 		}
-		kept := g.Hooks[:0]
-		for _, h := range g.Hooks {
+		// Each field of the entry and of the builder's hooks stays as it is:
+		// only matchblox's hook goes.
+		var fields map[string]json.RawMessage
+		var hooks []json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(fields["hooks"], &hooks) != nil || len(hooks) != len(g.Hooks) {
+			out = append(out, raw)
+			continue
+		}
+		var kept []json.RawMessage
+		for i, h := range g.Hooks {
 			if !isMatchbloxHook(h.Command, ev) {
-				kept = append(kept, h)
+				kept = append(kept, hooks[i])
 			}
 		}
-		if len(kept) == len(g.Hooks) {
+		if len(kept) == len(hooks) {
 			out = append(out, raw)
 			continue
 		}
@@ -339,8 +346,8 @@ func foldNarrow(entries []json.RawMessage, ev string) ([]json.RawMessage, bool) 
 		if len(kept) == 0 {
 			continue
 		}
-		g.Hooks = kept
-		b, err := json.Marshal(g)
+		fields["hooks"] = array(kept, 0)
+		b, err := json.Marshal(fields)
 		if err != nil {
 			out = append(out, raw)
 			continue
