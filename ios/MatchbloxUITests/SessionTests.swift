@@ -476,6 +476,26 @@ final class SessionTests: XCTestCase {
                                     "a band stands between the belt \(belt) and the keyboard at \(keyboard.frame.minY)")
     }
 
+    /// A held delete on the phone's keyboard repeats over the agent's own text, with nothing typed
+    /// (the owner, 2026-12-05: "holding the belt delete key works but not my keyboard key"). The
+    /// keyboard repeats only while the view's text document holds text before the cursor.
+    @MainActor
+    func testAHeldKeyboardDeleteRepeats() {
+        let app = launched(extra: ["-uiTestCoverLog"])
+        _ = openSession(app, "pocket")
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        let delete = app.keys["delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), app.debugDescription)
+
+        delete.press(forDuration: 3)
+
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        let sent = (log.value as? String ?? "").split(separator: " ").filter { $0 == "sent" }.count
+        XCTAssertGreaterThanOrEqual(sent, 5, "a held delete sent \(sent) keys: \(log.value ?? "nil")")
+    }
+
     // MARK: Helpers
 
     /// The terminal's lines once a swipe's momentum has stopped: two reads alike.
