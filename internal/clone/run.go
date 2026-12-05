@@ -163,7 +163,7 @@ func Run(ctx context.Context, r gitremote.Remote, target string, progress func(p
 	}
 	defer func() { _ = os.Remove(OwnerFile(target)) }() // after the sibling is gone or renamed
 
-	cmd := exec.CommandContext(ctx, "git", "-c", "core.askPass=", "clone", "--progress", "--", r.URL, sibling) //nolint:gosec // argv, never a shell string
+	cmd := exec.CommandContext(ctx, "git", "-c", "core.askPass=", "-c", "core.hooksPath="+os.DevNull, "clone", "--progress", "--", r.URL, sibling) //nolint:gosec // argv, never a shell string
 	// git and its ssh have no terminal to ask on (ownGroup) and no askpass:
 	// they fail instead of asking for a password, a passphrase or a host
 	// key. GIT_TERMINAL_PROMPT=0 does not stop an askpass, and an ssh

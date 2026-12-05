@@ -60,8 +60,9 @@ func PhoneProposals(doc state.Doc) []PhoneProposal {
 }
 
 // PhoneReview is a session's review card: its push waits ("waits"), a
-// remote has a head of it no one reviewed ("pushed-unreviewed"), or its
-// checkout cannot be read ("cannot-read"). Why are the gate's labels.
+// remote has a head of it no one reviewed ("pushed-unreviewed"), its
+// checkout cannot be read ("cannot-read"), or a branch it pushed is ready
+// for review and blocks nothing ("ready"). Why are the gate's labels.
 type PhoneReview struct {
 	ID      string   `json:"id"`
 	Number  int      `json:"number,omitempty"`
@@ -69,29 +70,31 @@ type PhoneReview struct {
 	Name    string   `json:"name"`
 	Branch  string   `json:"branch,omitempty"`
 	Head    string   `json:"head,omitempty"`
+	Base    string   `json:"base,omitempty"` // the commit the change is read from: base..head
 	State   string   `json:"state"`
 	Commits int      `json:"commits"`
 	Files   int      `json:"files"`
 	Added   int      `json:"added"`
 	Removed int      `json:"removed"`
 	Why     []string `json:"why,omitempty"`
+	Drops   int      `json:"drops,omitempty"` // of a rewrite: the commits it takes off the remote
 }
 
 // PhoneReviews are the review cards of doc's sessions: no path, note or
-// repository leaves the host in them.
+// repository leaves the host in them, nor a review no session owns.
 func PhoneReviews(doc state.Doc) []PhoneReview {
 	var out []PhoneReview
 	for _, r := range doc.Reviews {
-		if !review.NeedsOwner(r.State) {
+		if !review.NeedsOwner(r.State) || r.Session == "" {
 			continue
 		}
-		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return s.Name != "" && s.Name == r.Session })
+		i := slices.IndexFunc(doc.Sessions, func(s sample.Session) bool { return r.Of(s.Pane, s.Name) })
 		if i < 0 {
 			continue
 		}
 		s := doc.Sessions[i]
-		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head,
-			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
+		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head, Base: r.Base,
+			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed, Drops: r.Drops}
 		for _, w := range r.Why {
 			pr.Why = append(pr.Why, w.Label)
 		}
@@ -233,9 +236,12 @@ func phoneChain(doc state.Doc, s sample.Session) string {
 	return ""
 }
 
-// chainName names c as the service and the desk do: by its first member
-// that has a session name, else by its id.
+// chainName names c as the service and the desk do: by its own name, else
+// by its first member that has a session name, else by its id.
 func chainName(doc state.Doc, c chains.Chain) string {
+	if c.Name != "" {
+		return c.Name
+	}
 	for _, m := range c.Members {
 		for _, s := range doc.Sessions {
 			if s.Name != "" && memberOf(s).Same(m) {

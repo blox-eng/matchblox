@@ -53,9 +53,13 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 		says = word
 	}
 	var why, tight, full string
+	ready := false // a branch ready for review shows on any row
 	if r, ok := m.reviewOf(s); ok && !m.asksNow(s) && !m.goWaitsOn(s) {
 		says, why = m.reviewLines(r)
-		full, tight = says, m.reviewTight(r)
+		full, tight, ready = says, m.reviewTight(r), r.State == "ready"
+		if n := len(m.readyOf(s)); ready && n > 1 { // one quiet line, D lists them
+			says, full, tight = strconv.Itoa(n)+" branches ready for review", "", ""
+		}
 	}
 	pending, isPending := m.pendingOf(s)
 	switch {
@@ -67,7 +71,7 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	case pending.kind == actPark:
 		says = "letting go"
 	}
-	if h != sideNeed && h != sideDone && !chosen && !isPending {
+	if h != sideNeed && h != sideDone && !chosen && !isPending && !ready {
 		says = ""
 	}
 	if why := m.unheldOf(s); why != "" && (says == "" || chosen && h != sideNeed) {
@@ -135,18 +139,31 @@ func (m Model) reviewLines(r review.Summary) (says, why string) {
 		says = "pushed without review · " + m.keys.desk.Diff.Help().Key + " review it now · head " + reviewVisible(shortHead(r.Head))
 	case "cannot-read":
 		return "the review cannot read · " + reviewVisible(r.Note), ""
+	case "ready":
+		if r.Note != "" { // a work branch the scan cannot read: quiet, as it blocks nothing
+			return "ready for review · the review cannot read · " + reviewVisible(r.Note), ""
+		}
+		return "ready for review · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
+			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed), ""
 	default:
+		if r.Commits == 0 && r.Files == 0 && r.Note != "" { // a rewrite that says what it drops
+			says = "review waits · " + reviewVisible(r.Note)
+			break
+		}
 		says = "review waits · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
 			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed)
 	}
-	if len(r.Why) == 0 {
-		return says, ""
+	if len(r.Why) > 0 {
+		reasons := make([]string, len(r.Why))
+		for i, w := range r.Why {
+			reasons[i] = strings.TrimSpace(reviewVisible(strings.ToLower(w.Label) + " " + w.Path))
+		}
+		why = "why  " + strings.Join(reasons, " · ")
 	}
-	reasons := make([]string, len(r.Why))
-	for i, w := range r.Why {
-		reasons[i] = strings.TrimSpace(reviewVisible(strings.ToLower(w.Label) + " " + w.Path))
+	if r.State == "pushed-unreviewed" && r.Note != "" { // to fetch, or GitHub being asked: before the reasons
+		why = strings.TrimSuffix(reviewVisible(r.Note)+" · "+why, " · ")
 	}
-	return says, "why  " + strings.Join(reasons, " · ")
+	return says, why
 }
 
 // reviewTight is the review card's line for a narrow list, "" when the

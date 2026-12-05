@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/host"
 	"github.com/blox-eng/matchblox/internal/procfs"
@@ -21,10 +22,20 @@ func CheckGuard(g advice.Guard) error {
 			return fmt.Errorf("pid %d is no longer the process that was flagged", g.PID)
 		}
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
 	if g.Worktree != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		return gitscan.VerifyRemovable(ctx, gitscan.Git, g.Worktree, ProcessCwds())
+		if err := gitscan.VerifyRemovable(ctx, gitread.Run, g.Worktree, ProcessCwds()); err != nil {
+			return err
+		}
+		if err := gitread.Programs(ctx, g.Worktree, false); err != nil {
+			return fmt.Errorf("%s is not removed here, git could run a program of its config: remove it yourself (%w)", g.Worktree, err)
+		}
+	}
+	if g.Checkout != "" {
+		if err := gitread.Programs(ctx, g.Checkout, true); err != nil {
+			return fmt.Errorf("%s is not changed here, git could run a program of its config: do it yourself (%w)", g.Checkout, err)
+		}
 	}
 	return nil
 }

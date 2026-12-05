@@ -34,7 +34,7 @@ func chainBoard(t *testing.T, w int, st proto.State, name string) (Model, *fakeC
 // at night it says the night is sealed and sends nothing.
 func TestFOnACardOfABareChainOpensTheSheet(t *testing.T) {
 	m, _ := chainBoard(t, 160, fuseState(t, mockupChain), "hearth-api")
-	if s := plainFrame(sendKey(m, "F").(Model)); !strings.Contains(s, "Stoke the chain kindle-web (3 matches)?") {
+	if s := plainFrame(sendKey(m, "F").(Model)); !strings.Contains(s, "Stoke the chain hearth (3 matches)?") {
 		t.Fatalf("F on a card of a bare chain opened no sheet:\n%s", s)
 	}
 	m, _ = chainBoard(t, 160, fuseState(t, mockupChain), "flint-auth")

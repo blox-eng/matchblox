@@ -83,8 +83,8 @@ type Sender struct {
 	// Only the worker touches what follows.
 	buzzSet     map[string]bool // the waits and finishes the last buzz saw, by session and kind
 	buzzAt      time.Time
-	reviewHeads map[string]string // the head each session's review buzzed at, by session name
-	last        *ContentState     // the last state sent to the island
+	reviewHeads map[reviewOf]string // the head each review buzzed at
+	last        *ContentState       // the last state sent to the island
 	pctAt       time.Time
 	usageAt     time.Time
 	started     map[string]time.Time // push-to-start token -> last good start, kept in starts.v2.json
@@ -375,7 +375,11 @@ type ReviewBuzz struct {
 	Added   int      `json:"added"`
 	Removed int      `json:"removed"`
 	Why     []string `json:"why,omitempty"`
+	Drops   int      `json:"drops,omitempty"` // of a rewrite: the commits it takes off the remote
 }
+
+// reviewOf is a review a buzz went for: its session and its branch.
+type reviewOf struct{ session, branch string }
 
 // reviewBuzz buzzes for a new head whose push waits for a review, to each
 // phone that reads reviews, at most each buzzEvery with every other buzz:
@@ -384,17 +388,15 @@ type ReviewBuzz struct {
 // cannot be read does not either: it waits in NEEDS YOU.
 func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 	if s.reviewHeads == nil {
-		s.reviewHeads = map[string]string{}
+		s.reviewHeads = map[reviewOf]string{}
 	}
-	ids := map[string]string{}
+	live := map[string]bool{}
 	for _, x := range doc.Sessions {
-		if x.Name != "" && x.SessionID != "" {
-			ids[x.Name] = x.SessionID
-		}
+		live[x.SessionID] = x.SessionID != ""
 	}
-	for name := range s.reviewHeads {
-		if ids[name] == "" {
-			delete(s.reviewHeads, name)
+	for k := range s.reviewHeads {
+		if !live[k.session] {
+			delete(s.reviewHeads, k)
 		}
 	}
 	parked := map[string]bool{}
@@ -408,12 +410,16 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 		}
 	}
 	for _, r := range doc.Reviews {
-		id := ids[r.Session]
-		if r.State != "waits" || r.Head == "" || id == "" || parked[id] || s.reviewHeads[r.Session] == r.Head {
+		id := ""
+		if i := slices.IndexFunc(doc.Sessions, func(x sample.Session) bool { return x.SessionID != "" && r.Of(x.Pane, x.Name) }); i >= 0 {
+			id = doc.Sessions[i].SessionID
+		}
+		k := reviewOf{id, r.Branch} // two reviews of one session never take turns
+		if r.State != "waits" || r.Head == "" || id == "" || parked[id] || s.reviewHeads[k] == r.Head {
 			continue
 		}
 		if len(phones) == 0 {
-			s.reviewHeads[r.Session] = r.Head // no phone reads it: nothing to send, now or later
+			s.reviewHeads[k] = r.Head // no phone reads it: nothing to send, now or later
 			continue
 		}
 		if !s.buzzAt.IsZero() && now.Sub(s.buzzAt) < buzzEvery {
@@ -423,8 +429,8 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 		if num == 0 {
 			continue // no number kept for it yet: it goes with a later doc
 		}
-		s.reviewHeads[r.Session], s.buzzAt = r.Head, now
-		b := ReviewBuzz{Kind: "review", N: num, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed}
+		s.reviewHeads[k], s.buzzAt = r.Head, now
+		b := ReviewBuzz{Kind: "review", N: num, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed, Drops: r.Drops}
 		for _, w := range r.Why {
 			b.Why = append(b.Why, w.Label)
 		}

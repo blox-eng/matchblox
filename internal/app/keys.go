@@ -64,7 +64,7 @@ var shadowsMain = map[string]map[string]bool{
 	"ask":      {"esc": true, "enter": true, "c": true},
 	"board":    {"c": true, "s": true, "a": true, "n": true},
 	"side":     {"enter": true, "esc": true, "up": true, "down": true},
-	"review":   {"n": true, "s": true, "y": true, "f": true},
+	"review":   {"n": true, "s": true, "y": true, "f": true, "d": true},
 }
 
 func defaultKeys() keymaps {
@@ -196,6 +196,7 @@ func defaultKeys() keymaps {
 			Side:     bind(ks("s"), "s", "side by side"),
 			OK:       bind(ks("y"), "y", "ok to push"),
 			Files:    bind(ks("f"), "f", "file list"),
+			Dismiss:  bind(ks("d"), "d", "dismiss a held push's card"),
 		},
 		// desk names the keys the sheet lists that no other layer owns.
 		// bindings() is the four the belt and the docs name. The shell's
@@ -348,11 +349,12 @@ type sideKeys struct{ Enter, Erase, Leave, Up, Down, Unhide, List, HideList, Jum
 
 // reviewKeys are the review pane's own: n and p go from hunk to hunk, v
 // marks the file viewed, s draws old and new side by side, y says the head
-// is ok to push, and f goes back to a large diff's file list.
-type reviewKeys struct{ NextHunk, PrevHunk, Viewed, Side, OK, Files bkey.Binding }
+// is ok to push, f goes back to a large diff's file list, and d dismisses
+// the card of a held push.
+type reviewKeys struct{ NextHunk, PrevHunk, Viewed, Side, OK, Files, Dismiss bkey.Binding }
 
 func (k reviewKeys) bindings() []bkey.Binding {
-	return []bkey.Binding{k.NextHunk, k.PrevHunk, k.Viewed, k.Side, k.OK, k.Files}
+	return []bkey.Binding{k.NextHunk, k.PrevHunk, k.Viewed, k.Side, k.OK, k.Files, k.Dismiss}
 }
 
 type ruleKeys struct{ Place, Yes, No bkey.Binding }

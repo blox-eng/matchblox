@@ -67,6 +67,9 @@ func Summary(s state.Doc) string {
 	for _, line := range s.Off {
 		fmt.Fprintln(&b, line)
 	}
+	for _, r := range s.Reviews {
+		fmt.Fprintf(&b, "review: %s\n", r.Line())
+	}
 	for _, a := range s.Alerts {
 		fmt.Fprintf(&b, "alert %s: %s (%s)\n", a.Level, a.Title, a.Evidence)
 	}
