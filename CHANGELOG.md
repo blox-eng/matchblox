@@ -6,15 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
-### Added
+### Fixed
 
-- **Ready branches reach Pocket quietly.** A branch an agent pushed and
-  you did not approve yet now reaches the phone in a quiet list, on the
-  session that pushed it: one entry per branch, never a buzz, never in
-  Needs you. Open it to read the branch's change, comment, send, or `y`
-  to approve, as on the desk. Each review on the phone now opens exactly
-  its own change: an older Pocket could open another review of the same
-  session, and a review the agent pushed past opened the newer change.
+- **Each Pocket review opens its own change.** A session with two
+  reviews could open the other one on the phone, and a review the agent
+  had pushed past opened the newer change. Now a review opens exactly the
+  change it shows. One the agent pushed past says so, and one that left
+  the list says it is done.
 
 ## [0.75.1] - 2026-12-05
 
