@@ -129,10 +129,11 @@ func TestLiveActivityCountsReviews(t *testing.T) {
 			t.Errorf("%s: top %+v", st, got.Top)
 		}
 	}
-	n := openNumbers(t, t.TempDir())
-	d := reviewDoc("aaa", "ok")
-	if got := Build(d, fp, n, t0); got.Need != 0 {
-		t.Errorf("a review in another state counts: %+v", got.Needs)
+	for _, st := range []string{"ok", "ready"} { // a branch ready for review blocks nothing
+		n := openNumbers(t, t.TempDir())
+		if got := Build(reviewDoc("aaa", st), fp, n, t0); got.Need != 0 {
+			t.Errorf("a review that is %s counts: %+v", st, got.Needs)
+		}
 	}
 }
 
@@ -249,5 +250,76 @@ func TestReviewBuzzRespectsBuzzEvery(t *testing.T) {
 	s.handle(parked)
 	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
 		t.Fatalf("a parked session buzzed: %+v", ev)
+	}
+}
+
+// Two sessions share a name: the review leads, and buzzes, as the one in
+// its pane only.
+func TestReviewFollowsThePane(t *testing.T) {
+	a, b := sess("a", false, t0), sess("b", false, t0)
+	a.Name, b.Name = "api-fix", "api-fix"
+	d := doc([]sample.Session{a, b}, nil)
+	d.Reviews = []review.Summary{{Session: "api-fix", Pane: b.Pane, Head: "3f9a2c1e", Commits: 1, Files: 1, State: "waits"}}
+	r := &fakeRelay{}
+	p, _ := reviewPhone(t, "a")
+	s := newSender(t, r, &clock{t: t0}, p)
+	got := Build(d, fp, s.n, t0)
+	if got.Top == nil || got.Top.N != s.n.Session("b") || got.Need != 1 {
+		t.Fatalf("top %+v, need %d: want b's review alone", got.Top, got.Need)
+	}
+	s.handle(d)
+	ev := ofKind(r.take(), "device")
+	var body buzzBody
+	if len(ev) != 1 || json.Unmarshal(ev[0].Payload, &body) != nil || body.Buzz.ID != idOf("b") {
+		t.Fatalf("buzz events %+v, want one for b", ev)
+	}
+}
+
+// One session with two waiting reviews, on two branches: each head buzzes
+// once, however many docs come after, and they never take turns.
+func TestTwoReviewsOneSessionBuzzOnce(t *testing.T) {
+	r := &fakeRelay{}
+	p, _ := reviewPhone(t, "a")
+	c := &clock{t: t0}
+	s := newSender(t, r, c, p)
+	d := reviewDoc("aaa", "waits")
+	second := d.Reviews[0]
+	second.Branch, second.Head = "other", "bbb"
+	d.Reviews = append(d.Reviews, second)
+	buzzes := 0
+	for range 6 {
+		c.add(31 * time.Second)
+		s.handle(d)
+		buzzes += len(ofKind(r.take(), "device"))
+	}
+	if buzzes != 2 {
+		t.Fatalf("%d buzzes over 6 identical docs, want 2: one per head", buzzes)
+	}
+}
+
+// A push that changes no file but rewrites history buzzes with the
+// commits it drops, not as a bare 0 commits and 0 files.
+func TestARewriteBuzzSaysWhatItDrops(t *testing.T) {
+	r := &fakeRelay{}
+	p, key := reviewPhone(t, "a")
+	s := newSender(t, r, &clock{t: t0}, p)
+	d := reviewDoc("3f9a2c1e", "waits")
+	d.Reviews[0].Commits, d.Reviews[0].Files, d.Reviews[0].Added, d.Reviews[0].Removed, d.Reviews[0].Drops = 0, 0, 0, 0, 2
+	d.Reviews[0].Why = []review.Reason{{Label: "history"}}
+	s.handle(d)
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 1 {
+		t.Fatalf("buzz events %+v, want one", ev)
+	}
+	var body buzzBody
+	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := openWith(t, key, body.Buzz.Sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"kind":"review","n":` + itoa(s.n.Session("ux")) + `,"commits":0,"files":0,"added":0,"removed":0,"why":["history"],"drops":2}`; string(plain) != want {
+		t.Fatalf("sealed %s\nwant   %s", plain, want)
 	}
 }

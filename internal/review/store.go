@@ -2,10 +2,12 @@ package review
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -49,28 +51,34 @@ type Entry struct {
 type Store struct {
 	repo, branch string
 	dir, file    string
+	seal         *Records // nil: every approval is read
 }
 
 type kept struct {
 	Base      string              `json:"base,omitempty"`
 	Approvals map[string]approval `json:"approvals,omitempty"`
-	Passes    map[string][]pass   `json:"passes,omitempty"` // by passKey, oldest first
 	Comments  []Comment           `json:"comments,omitempty"`
 }
-
-// pass is a head the hold let go to a remote.
-type pass struct {
-	Head string    `json:"head"`
-	At   time.Time `json:"at"`
-}
-
-// maxPasses is how many passes a store keeps per remote.
-const maxPasses = 100
 
 type approval struct {
 	From string    `json:"from"`
 	For  Target    `json:"for"`
 	At   time.Time `json:"at"`
+	MAC  string    `json:"mac,omitempty"` // the seal's, of the approval in its store
+	// PreBase: an ok with no base that the upgrade signed, given before
+	// oks carried one; on the default branch only such an ok counts over
+	// any base
+	PreBase bool `json:"prebase,omitempty"`
+}
+
+// sealOf is a's MAC under s's seal: of the repository, the branch and the
+// head it is kept at too, so no copy of it counts anywhere else.
+func (s *Store) sealOf(head string, a approval) string {
+	a.MAC = ""
+	return s.seal.mac(struct {
+		Repo, Branch, Head string
+		Approval           approval
+	}{s.repo, s.branch, head, a})
 }
 
 // Open opens the store of repo and branch under root, the service's
@@ -221,12 +229,15 @@ func (s *Store) Sent(head string) error {
 }
 
 // Target is the remote ref an ok is given for: the remote's url, the ref
-// and the head the ref had then, Over, "" none. An ok counts for that
-// remote and ref only.
+// and the head the ref had then, Over, "" none, and the commit the change
+// was read from, Base. An ok counts for that remote and ref only, and for
+// the head measured from Base only; one with no Base, from v0.75 or
+// before, from any.
 type Target struct {
 	URL  string `json:"url"`
 	Ref  string `json:"ref"`
 	Over string `json:"over,omitempty"`
+	Base string `json:"base,omitempty"`
 }
 
 // Approve says head is ok to push to target. from is "desk" or "pocket".
@@ -245,7 +256,11 @@ func (s *Store) Approve(head, from string, target Target) error {
 		if k.Approvals == nil {
 			k.Approvals = map[string]approval{}
 		}
-		k.Approvals[head] = approval{From: from, For: target, At: time.Now().UTC()}
+		a := approval{From: from, For: target, At: time.Now().UTC()}
+		if s.seal != nil {
+			a.MAC = s.sealOf(head, a)
+		}
+		k.Approvals[head] = a
 		return true, &Entry{Head: head, Kind: "ok"}, nil
 	})
 }
@@ -256,53 +271,23 @@ func (s *Store) ApprovedBy(head string) string {
 	return k.Approvals[head].From
 }
 
+// ApprovedFor: the owner approved head for target.
+func (s *Store) ApprovedFor(head string, target Target) bool {
+	k, _ := s.locked()
+	a, ok := k.Approvals[head]
+	return ok && a.For == target
+}
+
 func (s *Store) Approved(head string) bool {
 	k, _ := s.locked()
 	_, ok := k.Approvals[head]
 	return ok
 }
 
-// Empty: the store has no pass, no approval and no comment.
+// Empty: the store has no approval and no comment.
 func (s *Store) Empty() (bool, error) {
 	k, err := s.locked()
-	return len(k.Passes) == 0 && len(k.Approvals) == 0 && len(k.Comments) == 0, err
-}
-
-// Pass keeps that the hold let head go to ref on the remote at url. A pass
-// is no approval: it is where the next push to that ref is measured from.
-func (s *Store) Pass(url, ref, head string) error {
-	if url == "" || ref == "" || head == "" {
-		return errors.New("review: a pass needs its remote, ref and head")
-	}
-	key := passKey(url, ref)
-	return s.update(func(k *kept) (bool, *Entry, error) {
-		if k.Passes == nil {
-			k.Passes = map[string][]pass{}
-		}
-		passes := slices.DeleteFunc(k.Passes[key], func(p pass) bool { return p.Head == head })
-		passes = append(passes, pass{Head: head, At: time.Now().UTC()})
-		k.Passes[key] = passes[max(0, len(passes)-maxPasses):]
-		return true, nil, nil
-	})
-}
-
-func passKey(url, ref string) string { return url + " " + ref }
-
-// Passed: the hold let head go to ref on the remote at url.
-func (s *Store) Passed(url, ref, head string) bool {
-	k, _ := s.locked()
-	return slices.ContainsFunc(k.Passes[passKey(url, ref)], func(p pass) bool { return p.Head == head })
-}
-
-// LastPass is the head the hold last let go to ref on the remote at url,
-// "" none.
-func (s *Store) LastPass(url, ref string) string {
-	k, _ := s.locked()
-	passes := k.Passes[passKey(url, ref)]
-	if len(passes) == 0 {
-		return ""
-	}
-	return passes[len(passes)-1].Head
+	return len(k.Approvals) == 0 && len(k.Comments) == 0, err
 }
 
 // Discard drops the unsent comments, at every head. typed is what the
@@ -386,6 +371,11 @@ func (s *Store) read() (kept, error) {
 	if err := json.Unmarshal(b, &k); err != nil {
 		return kept{}, fmt.Errorf("review: %s does not parse: %w", s.file, err)
 	}
+	if s.seal != nil {
+		maps.DeleteFunc(k.Approvals, func(head string, a approval) bool {
+			return !hmac.Equal([]byte(a.MAC), []byte(s.sealOf(head, a)))
+		})
+	}
 	return k, nil
 }
 
@@ -448,4 +438,25 @@ func (s *Store) appendHistory(e Entry) error {
 	}
 	_, err = f.Write(append(b, '\n'))
 	return errors.Join(err, f.Close())
+}
+
+// SealedBy makes r the seal of s: s reads only the approvals r signed,
+// and signs each one it keeps.
+func (s *Store) SealedBy(r *Records) *Store {
+	s.seal = r
+	return s
+}
+
+// sealAll signs each approval s keeps with r, as they are: what a service
+// of v0.74 or before approved counts after the upgrade.
+func (s *Store) sealAll(r *Records) error {
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		s.seal = r
+		for head, a := range k.Approvals {
+			a.PreBase = a.For.Base == ""
+			a.MAC = s.sealOf(head, a)
+			k.Approvals[head] = a
+		}
+		return len(k.Approvals) > 0, nil, nil
+	})
 }

@@ -201,26 +201,6 @@ func TestStoreRefusesEscapingNames(t *testing.T) {
 	}
 }
 
-// Hostile: a record of a remote's default is kept once; a later launch,
-// from a checkout the agent may have moved, does not overwrite it.
-func TestRecordedDefaultIsNeverOverwritten(t *testing.T) {
-	root := t.TempDir()
-	first := map[string]RemoteDefault{"u": {Branch: "main", SHA: "aaa"}}
-	if err := RecordDefaults(root, "acme/app", first); err != nil {
-		t.Fatal(err)
-	}
-	if err := RecordDefaults(root, "acme/app", map[string]RemoteDefault{"u": {Branch: "trunk", SHA: "bbb"}, "v": {Branch: "main", SHA: "ccc"}}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := Defaults(root, "acme/app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got["u"].Branch != "main" || got["u"].SHA != "aaa" || got["v"].SHA != "ccc" {
-		t.Fatalf("Defaults = %+v, want u kept at main aaa and v added", got)
-	}
-}
-
 // A second comment on a line takes the first one's place, and a comment
 // with no text takes the line's comment away, as in the review pane.
 func TestACommentReplacesItsLine(t *testing.T) {

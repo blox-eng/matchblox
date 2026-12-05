@@ -158,3 +158,17 @@ func TestFactsUnknownRewrite(t *testing.T) {
 		}
 	}
 }
+
+// A push to the default branch with nothing to read still meets its stop:
+// at careful and every it waits for going to the default branch.
+func TestNothingToReadOnTheDefaultBranchStillMeetsItsLevel(t *testing.T) {
+	for stop, want := range map[string]Verdict{
+		"sensitive": {},
+		"careful":   {Waits: true, Why: []Reason{{"default-branch", ""}}},
+		"every":     {Waits: true, Why: []Reason{{"default-branch", ""}}},
+	} {
+		if got := Decide(stop, Review{}, Facts{ToDefault: true}, nil); !reflect.DeepEqual(got, want) {
+			t.Errorf("at %s: %+v, want %+v", stop, got, want)
+		}
+	}
+}

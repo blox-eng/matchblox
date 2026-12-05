@@ -53,6 +53,11 @@ const (
 	// holds a NewsReply. A hook that printed the news sends one more, with
 	// no body, to say it heard it.
 	KindNews Kind = "news"
+	// KindPush is the message of a match's pre-push hook, after the
+	// service hello: one PushAsk. The service judges the push as the
+	// hook's process, which the kernel names, and answers with one
+	// KindPush that holds a PushReply.
+	KindPush Kind = "push"
 	// KindCopy is a copy made in the service's tmux (a new paste buffer),
 	// sent to each console: one Copy. A console that does not know the kind
 	// skips it.
@@ -280,7 +285,8 @@ const (
 // approves the head for a push and tells the agent; discard drops the
 // unsent comments; send pastes the unsent comments to the agent and moves
 // them to the history; sent moves them to the history after the desk's
-// own paste went.
+// own paste went; dismiss drops the card of a held push for good, and the
+// push still waits.
 const (
 	ReviewPrefix         = "review:"
 	ReviewSendPrefix     = "review-send:"
@@ -289,6 +295,7 @@ const (
 	ReviewOKPrefix       = "review-ok:"
 	ReviewDiscardPrefix  = "review-discard:"
 	ReviewSentPrefix     = "review-sent:"
+	ReviewDismissPrefix  = "review-dismiss:"
 )
 
 // The proposal acts answer a rule proposal, named after the colon, as the
@@ -316,14 +323,16 @@ type ReviewAct struct {
 }
 
 // ReviewFor is the push an ok is for: the branch checked out, its push
-// remote and that remote's url, and the remote head the push goes over,
-// "" none. Fetch: the remote has the branch, by the clone's upstream, and
-// the clone knows no head of it to go over.
+// remote and that remote's url, the remote head the push goes over, ""
+// none, and the commit the read measured the change from, Base. Fetch: the
+// remote has the branch, by the clone's upstream, and the clone knows no
+// head of it to go over.
 type ReviewFor struct {
 	Branch string `json:"branch,omitempty"`
 	Remote string `json:"remote,omitempty"`
 	URL    string `json:"url,omitempty"`
 	Over   string `json:"over,omitempty"`
+	Base   string `json:"base,omitempty"`
 	Fetch  bool   `json:"fetch,omitempty"`
 }
 
@@ -571,6 +580,21 @@ type News struct {
 // NewsReply is the text the hook prints. Empty: nothing new.
 type NewsReply struct {
 	Text string `json:"text,omitempty"`
+}
+
+// PushAsk is a push a match's pre-push hook asks about: the checkout it
+// runs in, the remote's name and url, and git's pre-push lines (local ref
+// and commit, remote ref and commit).
+type PushAsk struct {
+	Dir    string `json:"dir"`
+	Remote string `json:"remote"`
+	URL    string `json:"url"`
+	Refs   string `json:"refs"`
+}
+
+// PushReply is why the push waits, "" when it goes.
+type PushReply struct {
+	Why string `json:"why,omitempty"`
 }
 
 type Error struct {
