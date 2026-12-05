@@ -19,8 +19,12 @@ All notable changes to matchblox are in this file. The format follows
   remote itself, at most once in 30 seconds, and trusts no ref of the
   clone: a change on the default branch that no pass, no ok and no
   merged pull request covers shows as pushed without review, and a head
-  the clone lacks says `fetch first`. GitHub is asked with your `gh` once
-  per head; a card that could not ask says why. A card's diff, on the desk and on the phone,
+  the clone lacks says `fetch to review`. It keeps asking every remote a
+  checkout named in the last 14 days, so pointing `origin` elsewhere
+  hides nothing. GitHub is asked with your `gh` in the background; a
+  merged answer is kept, any other is asked again later, and a card that
+  could not ask says why. Each head the gate lets stand becomes the base
+  the next change is measured from. A card's diff, on the desk and on the phone,
   runs from the base the service measured, and `y` binds that base. A
   ready branch clears once the remote's default branch has its files, by
   a merge, a squash or a rebase, or once the remote deletes it; a branch
@@ -42,7 +46,12 @@ All notable changes to matchblox are in this file. The format follows
   The service answers pushes only from a match's checkout and asks only
   that checkout's remotes. An ok, a dismissal, a remote's recorded
   default branch and the start of a review count only when the service
-  signed them. One session's asks never drop another session's records.
+  signed them. One session's asks never drop another session's records,
+  and a push from another session's checkout records nothing. Only a
+  console the service can place in a pane or a terminal no agent owns,
+  or a paired phone, reviews. The reader checks every object against its
+  name, reads a `.git` file as git does, and bounds what one read takes:
+  a big file shows as binary, and a FIFO is never read.
 
 ### Fixed
 

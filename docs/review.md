@@ -135,7 +135,7 @@ The service judges the push. The agent's hook only asks it, over the
 service's socket, and prints the answer. The service reads who pushed
 from the kernel, never from what the agent says, and keeps what it lets
 go in a signed record of its own (see
-[what the gate is for](#what-the-gate-is-for)). It answers only a push
+[what the gate guards](#what-the-gate-guards)). It answers only a push
 from a checkout a session works in, and asks only a remote of that
 checkout: a push to another URL waits when it goes to the default
 branch, and goes otherwise. It waits at most 10 seconds for a remote's
@@ -225,7 +225,14 @@ A push can go around the hold: `git push --no-verify`, or a push from
 outside matchblox. The service asks each match's remote itself, with its
 own `git ls-remote`, at most once every 30 seconds per remote URL, and
 keeps the answer. The clone's remote-tracking refs and reflogs, which the
-agent writes, decide nothing. When the remote's default branch has a head
+agent writes, decide nothing. It asks every remote the checkout names,
+and every one it named in the last 14 days: pointing `origin` elsewhere,
+or removing it, does not stop the service asking the remote it knew.
+Spellings of one GitHub repository (https, ssh, with or without `.git`,
+any case) are one remote; any other URL is itself. When another spelling
+answers otherwise than the one the service first knew, or a remote that
+answered once stops answering, its default branch shows `the review
+cannot read`. When the remote's default branch has a head
 that no pass of the hold and no ok of yours covers, and the gate would
 hold it, `NEEDS YOU` shows:
 
@@ -240,22 +247,28 @@ pushed that way shows its `ready for review` card, as any other.
 A head that came through a merged pull request into the default branch
 was reviewed there, and shows no card. Before a card shows, the service
 asks GitHub with `gh api repos/<owner>/<name>/commits/<head>/pulls`, run
-as you, from its own records folder, for at most 10 seconds. It keeps
-the answer, signed, so each head is asked once, and measures later pushes
-from a merged head. When it cannot ask (gh is not installed or not
-signed in, the remote is not on GitHub, the API fails), the card shows
-and its note says why, such as `gh is not signed in: the pull request
-was not checked`. Otherwise the remote does not say who pushed: a change
+as you, from its own records folder, in the background, for at most 10
+seconds; meanwhile the card says `checking GitHub…`. It keeps a merged
+answer, signed, and measures later pushes from that head. Any other
+answer is asked again after a minute, then two, doubling to an hour; a
+rate-limit answer waits a quarter of an hour at least. When it cannot
+ask (gh is not installed or not signed in, the remote is not on GitHub,
+the API fails), the card shows and its note says why, such as `gh is not
+signed in: the pull request was not checked`. Otherwise the remote does not say who pushed: a change
 that someone else pushed straight to the default branch shows the same
 card when the gate would hold it. The diff is measured from the last head
-the hold let go or you approved, else from what the remote had when the
-service first knew it. A head the clone does not have shows `fetch
-first`: the service never fetches into an agent's clone. A remote that
+the hold let go, you approved, or the gate let stand, else from what the
+remote had when the service first knew it. A head the clone does not
+have shows the card with `fetch to review: this clone lacks 3f9a2c1`,
+unless it came through a merged pull request or the gate is off: the
+service never fetches into an agent's clone. Once the clone has it, it
+is judged as any other, and the gate may clear it. A remote that
 does not answer is read from its last answer; one that never answered
 shows nothing new, and a held push keeps its card.
 
 `y` binds the remote, the branch, the base the diff was read from and the
-head. The same head measured from another base waits again.
+head. The same head measured from another base waits again. A dismissed
+held card comes back when the agent asks the same push again.
 
 ## Which session gets the card
 
@@ -298,7 +311,15 @@ no card. The record of a checkout that was deleted is forgotten, and so
 is a record 14 days old. The service keeps 100 records per session and
 500 in all; past that, the session that keeps the most gives way, so one
 session's pushes never push out another's. A push is recorded only of a
-commit the checkout has on a branch or a tag.
+commit the checkout has on a branch or a tag, and only from the pushing
+session's own checkout: the one it started in, or a worktree of that
+repository no other live session started in. A push from another
+session's checkout gets its answer, and records nothing.
+
+Only you act on a card: from a console the service can place, in a tmux
+pane or a terminal that is no agent's, or from a paired phone. A process
+with neither, such as one an agent started and detached, cannot review,
+approve, dismiss or answer a rule.
 
 ## The review cannot read
 
@@ -347,10 +368,16 @@ learn = "off"                 # auto (the default) | off
 
 With `off`, matchblox sends your comments nowhere.
 
-## What the gate is for
+## What the gate guards
 
-The gate guards against honest mistakes. It stops a careless push, and it
-makes every skip visible. Only the service writes the passes it lets go,
+The gate keeps honest mistakes, and agents in a sandbox, from landing
+changes on the default branch that you did not review. It is not a
+security boundary against an agent that runs as you, outside a sandbox:
+such an agent can push with `--no-verify`, or change files on your
+machine directly. Then the gate only makes the change visible, as
+[pushed without review](#pushed-without-review).
+
+It stops a careless push, and it makes every skip visible. Only the service writes the passes it lets go,
 the records of who pushed, the remotes' default branches it saw at a
 match's launch and the mark that a review started: in a folder of its
 own state, outside the reviews folder, each with a check that only its
