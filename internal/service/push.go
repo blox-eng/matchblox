@@ -87,6 +87,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 	} else if remote, err = s.askRemote(ctx, ask); err != nil && fault == "" {
 		fault = review.RemoteUnseen(remote)
 	}
+	remote.URL = s.canonURL(ask.URL) // every spelling of the repository is one in the records
 	if err == nil {
 		s.remotes.keep(remote.URL, remote, ask.Refs, s.now())
 	}
@@ -116,7 +117,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 		case local == zeroSHA && slices.Contains(guard, branch) && why == "" && !h.deleteApproved(branch, remoteRef, remoteSHA):
 			why = "push waits: deleting " + branch + " on " + ask.Remote + " waits for you, as a rewrite does"
 			if checkout {
-				if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, URL: ask.URL, Branch: branch, Head: zeroSHA, Held: true, Over: remoteSHA}); err != nil {
+				if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, URL: remote.URL, Branch: branch, Head: zeroSHA, Held: true, Over: remoteSHA}); err != nil {
 					_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
 				}
 			}
@@ -140,7 +141,7 @@ func (s *Service) pushAct(ctx context.Context, pid int, ask proto.PushAsk) proto
 			}
 		}
 		if checkout && onBranch(ctx, run, ask.Dir, local) {
-			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, URL: ask.URL, Branch: branch, Head: local, Held: held, Over: remoteSHA, Base: base}); err != nil {
+			if err := records.RecordPush(review.PushRecord{Owner: owner, Dir: ask.Dir, URL: remote.URL, Branch: branch, Head: local, Held: held, Over: remoteSHA, Base: base}); err != nil {
 				_, _ = fmt.Fprintln(s.reviewLogger(), "matchblox: review: a push is not recorded:", err)
 			}
 		}
@@ -432,27 +433,33 @@ const remoteHeldKept = 100
 
 // remoteView is what the remote called name at url has: the answer kept,
 // while it is younger than remoteEvery, else a new ask. false: the remote
-// never answered.
+// never answered. The view, and the answer kept, are under the URL the
+// records keep url's repository under.
 func (s *Service) remoteView(ctx context.Context, dir, name, url string) (review.RemoteView, bool) {
 	every := s.remoteEvery
 	if every == 0 {
 		every = remoteEvery
 	}
+	key := s.canonURL(url)
 	r := &s.remotes
 	r.mu.Lock()
-	a, ok := r.by[url]
+	a, ok := r.by[key]
 	r.mu.Unlock()
 	if !ok || s.now().Sub(a.asked) >= every {
 		v, err := s.askRemote(ctx, proto.PushAsk{Dir: dir, Remote: name, URL: url})
 		if err == nil {
-			r.keep(url, v, "", s.now())
+			v.URL = key
+			r.keep(key, v, "", s.now())
+			if records, err := s.reviewRecords(); err == nil {
+				_ = records.MarkAnswered(key) // without it, only a remote that stops answering goes unsaid
+			}
 			return v, true
 		}
 		r.mu.Lock()
 		r.init()
-		a = r.by[url]
+		a = r.by[key]
 		a.asked = s.now()
-		r.by[url] = a
+		r.by[key] = a
 		r.mu.Unlock()
 	}
 	v := a.view

@@ -62,7 +62,8 @@ type reviewSeen struct {
 	gitStamp, stamp        string // stamp "": decide again next scan
 	repo                   string
 	remotes                map[string][]string          // push urls by remote name
-	views                  map[string]review.RemoteView // what each push url answered
+	views                  map[string]review.RemoteView // what each remote answered, by its records' url
+	silent                 []string                     // the records' urls of remotes that never answered
 	sums                   []review.Summary
 	quiet                  []string // remote refs this read kept as they were
 }
@@ -531,25 +532,32 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 		}
 		next.remotes = remotes
 	}
-	if len(next.remotes) == 0 {
-		return next // no remote: nothing to push to
+	records, err := s.reviewRecords()
+	if err != nil {
+		if len(next.remotes) == 0 {
+			return next
+		}
+		return cannot(fmt.Errorf("the review cannot open its records: %w", err))
+	}
+	asks, err := s.remoteAsks(records, next.commonDir, next.remotes)
+	if err != nil {
+		return cannot(err)
+	}
+	if len(asks) == 0 {
+		return next // no remote, nor one it named before: nothing to push to
 	}
 	if err := s.reviewScan.cfgErr; err != nil {
 		return cannot(fmt.Errorf("config.toml does not parse: %w", err))
 	}
-	records, err := s.reviewRecords()
-	if err != nil {
-		return cannot(fmt.Errorf("the review cannot open its records: %w", err))
-	}
 	next.views = map[string]review.RemoteView{}
-	for _, name := range sortedKeys(next.remotes) {
-		for _, url := range next.remotes[name] {
-			if v, ok := s.remoteView(ctx, dir, name, url); ok {
-				next.views[url] = v
-			}
+	for _, key := range sortedKeys(asks) {
+		if v, ok := s.remoteView(ctx, dir, asks[key].name, asks[key].url); ok {
+			next.views[key] = v
+		} else {
+			next.silent = append(next.silent, key)
 		}
 	}
-	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + viewsStamp(next.views) + s.reviewScan.cfgStamp
+	next.stamp = next.gitStamp + review.StoresStamp(s.reviewsRoot(), next.repo) + records.Stamp() + viewsStamp(next.views) + strings.Join(next.silent, " ") + s.reviewScan.cfgStamp
 	if next.stamp == last.stamp {
 		next.sums = last.sums
 		return next
@@ -563,6 +571,47 @@ func (s *Service) reviewOf(ctx context.Context, run gitscan.Runner, dir string, 
 		next.stamp = "" // read it again next scan
 	}
 	return next
+}
+
+// remoteAsk is a remote the scan asks: its name, and the URL asked.
+type remoteAsk struct{ name, url string }
+
+// remoteAsks are the remotes the scan asks for the checkout of common, by
+// the URL the records keep each under: every push URL its config names
+// now, and each it named before, which an agent may have pointed
+// elsewhere or removed. Spellings of one repository are asked once, at
+// the config's URL.
+func (s *Service) remoteAsks(records *review.Records, common string, remotes map[string][]string) (map[string]remoteAsk, error) {
+	var now []string
+	for _, name := range sortedKeys(remotes) {
+		now = append(now, remotes[name]...)
+	}
+	if err := records.SeeRemotes(common, now, s.now()); err != nil {
+		return nil, fmt.Errorf("the review cannot keep the checkout's remotes: %w", err)
+	}
+	asks := map[string]remoteAsk{}
+	for _, name := range sortedKeys(remotes) {
+		for _, url := range remotes[name] {
+			if key := records.Canonical(url); asks[key].url == "" {
+				asks[key] = remoteAsk{name, url}
+			}
+		}
+	}
+	for _, url := range records.KnownRemotes(common, s.now()) {
+		if key := records.Canonical(url); asks[key].url == "" {
+			asks[key] = remoteAsk{"the remote", url}
+		}
+	}
+	return asks, nil
+}
+
+// canonURL is the URL the records keep url's repository under.
+func (s *Service) canonURL(url string) string {
+	records, err := s.reviewRecords()
+	if err != nil {
+		return url
+	}
+	return records.Canonical(url)
 }
 
 // viewsStamp changes when what a remote of views has does.
@@ -669,6 +718,14 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 		views[url] = v
 	}
 	cfg := s.reviewScan.cfg
+	nameOf := func(key string) string { // the remote of the config the records keep under key
+		for _, name := range sortedKeys(m.remotes) {
+			if slices.ContainsFunc(m.remotes[name], func(u string) bool { return records.Canonical(u) == key }) {
+				return name
+			}
+		}
+		return "the remote"
+	}
 	// lacks is why the clone cannot read sha, which the service never
 	// fetches: "" when it has it.
 	lacks := func(sha string) string {
@@ -770,16 +827,29 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	// A review starts once per checkout and per repository a remote is: a
 	// remote the agent adds or points elsewhere starts nothing quiet again.
 	checkoutStarted := records.Started(m.commonDir)
-	var urls []string // origin's first: a branch on two remotes is one line
+	var urls []string // origin's first: a branch on two remotes is one line; then those the config dropped
 	for _, name := range sortedKeys(m.remotes) {
 		for _, url := range m.remotes[name] {
-			if _, ok := views[url]; ok && !slices.Contains(urls, url) {
+			if key := records.Canonical(url); views[key].URL != "" && !slices.Contains(urls, key) {
 				if name == "origin" {
-					urls = append([]string{url}, urls...)
+					urls = append([]string{key}, urls...)
 				} else {
-					urls = append(urls, url)
+					urls = append(urls, key)
 				}
 			}
+		}
+	}
+	for _, key := range sortedKeys(views) {
+		if !slices.Contains(urls, key) {
+			urls = append(urls, key)
+		}
+	}
+	// A remote that answered before and answers no more could hide what
+	// reached its default branch: its card says it cannot be read.
+	for _, key := range m.silent {
+		if d := defaults[key]; d.Branch != "" && records.Answered(key) {
+			sums = append(sums, review.Summary{Repo: repoOf(key, m.repo), Branch: d.Branch, State: "cannot-read", URL: key,
+				Note: "matchblox cannot read " + nameOf(key) + ", which answered before · check the remote"})
 		}
 	}
 	readied := map[string]bool{} // by branch and head
@@ -831,15 +901,12 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	}
 	ownURL := ""
 	if us := m.remotes[ownRemote]; len(us) > 0 {
-		ownURL = us[0]
-	}
-	nameOf := func(url string) string {
-		return cmp.Or(remoteOfURL(m.remotes, url), "the remote")
+		ownURL = records.Canonical(us[0])
 	}
 	shown := map[string]bool{} // by branch and url
 	for i := len(pushes) - 1; i >= 0; i-- {
 		p := pushes[i]
-		url := cmp.Or(p.URL, ownURL) // v0.75 and before kept no url
+		url := records.Canonical(cmp.Or(p.URL, ownURL)) // v0.75 and before kept no url
 		if p.Dir != dir || p.Head == "" || shown[p.Branch+" "+url] {
 			continue
 		}
@@ -1020,7 +1087,11 @@ func (s *Service) recordRemoteDefaults(d map[string]review.RemoteDefault) {
 	}
 	records, err := s.reviewRecords()
 	if err == nil {
-		err = records.RecordDefaults(d)
+		canon := make(map[string]review.RemoteDefault, len(d))
+		for url, rd := range d {
+			canon[records.Canonical(url)] = rd
+		}
+		err = records.RecordDefaults(canon)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: review: cannot keep the remotes' default branches:", err)
@@ -1540,6 +1611,7 @@ func (s *Service) reviewFor(ctx context.Context, git func(...string) (string, er
 	if url == "" {
 		return proto.ReviewFor{}, errors.New(x.Name + " has no remote to push " + branch + " to")
 	}
+	url = s.canonURL(url)
 	ref := "refs/heads/" + branch
 	to := proto.ReviewFor{Branch: branch, Remote: remote, URL: url}
 	_, to.Base, _ = s.reviewBase(git, x)
@@ -1629,8 +1701,10 @@ func (s *Service) pushedTo(dir, branch string, urls map[string][]string, url, re
 	ps, _ := records.Pushes()
 	for i := len(ps) - 1; i >= 0; i-- {
 		if p := ps[i]; p.Dir == dir && p.Branch == branch && p.URL != "" {
-			if name := remoteOfURL(urls, p.URL); name != "" {
-				return p.URL, name
+			for _, name := range sortedKeys(urls) {
+				if slices.ContainsFunc(urls[name], func(u string) bool { return records.Canonical(u) == records.Canonical(p.URL) }) {
+					return p.URL, name
+				}
 			}
 		}
 	}
