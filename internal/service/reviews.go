@@ -758,7 +758,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	// through a merged pull request is none.
 	add := func(sum review.Summary, in review.JudgeInput, state string) {
 		if state == "pushed-unreviewed" {
-			merged, why := s.mergedPR(ctx, records, in.Remote.URL, in.Branch, in.SHA)
+			merged, why := s.mergedPR(records, in.Remote.URL, in.Branch, in.SHA)
 			if merged {
 				return
 			}

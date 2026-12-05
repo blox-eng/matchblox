@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/review"
 )
 
 // githubWorld is a main world on main whose origin the service takes for
@@ -58,7 +59,7 @@ func TestAMergedPullRequestIsNoCard(t *testing.T) {
 	})
 	head = w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
-	if got := w.scan(); len(got) != 0 {
+	if got := w.scanSettled(); len(got) != 0 {
 		t.Fatalf("Reviews = %+v, want none for a merged pull request", got)
 	}
 	if !w.passed("refs/heads/main", head) {
@@ -67,7 +68,7 @@ func TestAMergedPullRequestIsNoCard(t *testing.T) {
 	w.restart()
 	w.s.forgeRepo = func(string) (string, error) { return "acme/app", nil }
 	w.s.forgeRun = func(context.Context, ...string) ([]byte, error) { asks.Add(1); return nil, errors.New("asked again") }
-	if got := w.scan(); len(got) != 0 || asks.Load() != 1 {
+	if got := w.scanSettled(); len(got) != 0 || asks.Load() != 1 {
 		t.Fatalf("Reviews = %+v after %d asks, want none after one", got, asks.Load())
 	}
 }
@@ -77,7 +78,7 @@ func TestADirectPushIsACard(t *testing.T) {
 	w, _ := githubWorld(t, func([]string) ([]byte, error) { return []byte("[]\n"), nil })
 	head := w.commit(".github/workflows/x.yml")
 	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
-	if got := w.scan(); !pushedUnreviewed(got, "main", head) || got[0].Note != "" {
+	if got := w.scanSettled(); !pushedUnreviewed(got, "main", head) || got[0].Note != "" {
 		t.Fatalf("Reviews = %+v, want main pushed without review at %s", got, head[:7])
 	}
 }
@@ -98,7 +99,7 @@ func TestAForgeThatCannotBeAskedSaysWhy(t *testing.T) {
 			w, _ := githubWorld(t, func([]string) ([]byte, error) { return nil, c.err })
 			head := w.commit(".github/workflows/x.yml")
 			w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
-			if got := w.scan(); !pushedUnreviewed(got, "main", head) || !strings.Contains(got[0].Note, c.note) {
+			if got := w.scanSettled(); !pushedUnreviewed(got, "main", head) || !strings.Contains(got[0].Note, c.note) {
 				t.Fatalf("Reviews = %+v, want main's card, its note saying %q", got, c.note)
 			}
 		})
@@ -132,7 +133,7 @@ func TestAForgedPullRequestAnswerClearsNothing(t *testing.T) {
 			w, _ := githubWorld(t, func([]string) ([]byte, error) { return c.answer(head), nil })
 			head = w.commit(".github/workflows/x.yml")
 			w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
-			if got := w.scan(); !pushedUnreviewed(got, "main", head) {
+			if got := w.scanSettled(); !pushedUnreviewed(got, "main", head) {
 				t.Fatalf("Reviews = %+v, want main's card to stay", got)
 			}
 		})
@@ -211,7 +212,7 @@ func TestANotMergedAnswerIsAskedAgainLater(t *testing.T) {
 		asks  int32
 	}{{0, 1}, {30 * time.Second, 1}, {31 * time.Second, 2}, {time.Minute, 2}, {time.Minute + time.Second, 3}} {
 		now = now.Add(step.after)
-		if got := w.scan(); !pushedUnreviewed(got, "main", head) || asks.Load() != step.asks {
+		if got := w.scanSettled(); !pushedUnreviewed(got, "main", head) || asks.Load() != step.asks {
 			t.Fatalf("+%v: Reviews = %+v after %d asks, want the card after %d", step.after, got, asks.Load(), step.asks)
 		}
 	}
@@ -220,7 +221,80 @@ func TestANotMergedAnswerIsAskedAgainLater(t *testing.T) {
 	}
 	merged.Store(true)
 	now = now.Add(4*time.Minute + time.Second)
-	if got := w.scan(); len(got) != 0 {
+	if got := w.scanSettled(); len(got) != 0 {
 		t.Fatalf("Reviews = %+v once the pull request merged, want none", got)
 	}
+}
+
+// settle waits until no ask of the forge runs.
+func (w *scanWorld) settle() {
+	w.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for w.s.forge.busy() {
+		if time.Now().After(deadline) {
+			w.t.Fatal("an ask of the forge never ended")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// gh that answers slowly holds no scan: the card shows at once, saying
+// GitHub is being asked, and clears at the scan after the answer.
+func TestASlowForgeHoldsNoScan(t *testing.T) {
+	release := make(chan struct{})
+	var head string
+	w, _ := githubWorld(t, func([]string) ([]byte, error) {
+		<-release
+		return pulls("main", "2026-12-04T10:00:00Z", head, head), nil
+	})
+	head = w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	start := time.Now()
+	got := w.scan()
+	if took := time.Since(start); took > 5*time.Second || !pushedUnreviewed(got, "main", head) || !strings.Contains(got[0].Note, "checking GitHub") {
+		t.Fatalf("Reviews = %+v after %v, want the card at once, checking GitHub", got, took)
+	}
+	close(release)
+	w.settle()
+	if got := w.scan(); len(got) != 0 {
+		t.Fatalf("Reviews = %+v after GitHub answered merged, want none", got)
+	}
+}
+
+// GitHub's rate limit is respected: no ask for a quarter of an hour.
+func TestARateLimitedForgeWaits(t *testing.T) {
+	w, asks := githubWorld(t, func([]string) ([]byte, error) {
+		return nil, errors.New("HTTP 403: API rate limit exceeded for user ID 1")
+	})
+	now := time.Now()
+	w.s.Now = func() time.Time { return now }
+	head := w.commit(".github/workflows/x.yml")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	w.scan()
+	w.settle()
+	got := w.scan()
+	if !pushedUnreviewed(got, "main", head) || !strings.Contains(got[0].Note, "rate limit") {
+		t.Fatalf("Reviews = %+v, want the card, saying GitHub's rate limit", got)
+	}
+	now = now.Add(10 * time.Minute)
+	w.scan()
+	w.settle()
+	if asks.Load() != 1 {
+		t.Fatalf("asked %d times in 10 minutes of a rate limit, want 1", asks.Load())
+	}
+	now = now.Add(6 * time.Minute)
+	w.scan()
+	w.settle()
+	if asks.Load() != 2 {
+		t.Fatalf("asked %d times after 16 minutes, want 2", asks.Load())
+	}
+}
+
+// scanSettled scans, lets the asks of the forge it started end, and scans
+// again: what the card says once GitHub answered.
+func (w *scanWorld) scanSettled() []review.Summary {
+	w.t.Helper()
+	w.scan()
+	w.settle()
+	return w.scan()
 }
