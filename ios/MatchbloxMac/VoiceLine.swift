@@ -12,15 +12,17 @@ struct VoiceLine: View {
                 .foregroundStyle(tint)
             Text(text)
                 .lineLimit(2)
-                .foregroundStyle(draftIsIdle ? .secondary : .primary)
+                .foregroundStyle(draftIsIdle ? Tokens.faint : Tokens.fg)
             Spacer()
             if case .preview = draft.state {
-                Text("Return sends · Esc drops").font(.caption).foregroundStyle(.secondary)
+                Text("Return sends · Esc drops").foregroundStyle(Tokens.faint)
             }
         }
+        .font(MacListView.mono)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(.bar)
+        .background(Tokens.bg)
+        .overlay(alignment: .top) { Tokens.hair.frame(height: 1) }
     }
 
     private var draftIsIdle: Bool { draft.state == .idle }
@@ -45,9 +47,9 @@ struct VoiceLine: View {
 
     private var tint: Color {
         switch draft.state {
-        case .listening: Theme.accent
-        case .refused: Theme.neg
-        default: .secondary
+        case .listening: Tokens.matchHead
+        case .refused: Tokens.neg
+        default: Tokens.faint
         }
     }
 }

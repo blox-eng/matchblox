@@ -16,6 +16,8 @@ struct MacRoot: View {
             }
         }
         .frame(minWidth: 720, minHeight: 440)
+        .background(Tokens.bg)
+        .preferredColorScheme(.dark)
         .onAppear { hosts = store.real() }
         .onChange(of: hosts, initial: true) { model.connect(hosts: hosts) }
     }

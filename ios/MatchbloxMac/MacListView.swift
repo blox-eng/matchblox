@@ -13,30 +13,43 @@ struct MacListView: View {
             List(selection: $selection) {
                 ForEach(model.problems, id: \.self) { problem in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(problem).foregroundStyle(Theme.neg)
+                        Text(problem).foregroundStyle(Tokens.neg)
                         Button("Try again") { model.retry(problem) }
                     }
                 }
                 ForEach(model.reachLines, id: \.self) { line in
-                    Text(line).foregroundStyle(.secondary)
+                    Text(line).foregroundStyle(Tokens.muted)
                 }
                 ForEach(model.unreachable) { machine in
                     Text(machine.why.isEmpty ? "\(machine.name) can't be reached" : "\(machine.name): \(machine.why)")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.muted)
                 }
                 ForEach(model.sections) { section in
                     if !section.rows.isEmpty {
-                        Section("\(section.name) \(section.count)") {
+                        Section {
                             ForEach(section.rows) { row in
                                 rowView(row).tag(row.id)
+                                    .listRowBackground(selection == row.id ? Tokens.wash : Color.clear)
                             }
+                        } header: {
+                            Text("\(section.name) \(section.count)")
+                                .font(Self.mono)
+                                .foregroundStyle(Tokens.faint)
                         }
                     }
                 }
             }
-            .listStyle(.sidebar)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
+        .font(Self.mono)
+        .foregroundStyle(Tokens.fg)
+        .background(Tokens.bg)
+        .tint(Tokens.wash)
     }
+
+    /// The console's type: one monospaced size, weight for names only.
+    static let mono = Font.system(size: 13, design: .monospaced)
 
     /// `all` and one chip per machine; shown only when there is more than one machine.
     @ViewBuilder private var chips: some View {
@@ -56,8 +69,9 @@ struct MacListView: View {
 
     private func chip(_ label: String, _ pick: NeedsYouModel.Pick) -> some View {
         Button(label) { model.chip = pick }
-            .buttonStyle(.bordered)
-            .tint(model.chip == pick ? Theme.accent : nil)
+            .buttonStyle(.plain)
+            .font(Self.mono)
+            .foregroundStyle(model.chip == pick ? Tokens.accent : Tokens.muted)
     }
 
     private func rowView(_ row: NeedsYouModel.Row) -> some View {
@@ -69,15 +83,13 @@ struct MacListView: View {
             RowText.mark(s.agent)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(s.name).fontWeight(.medium)
+                    Text(s.name).fontWeight(.semibold)
                     Spacer()
                     Text(RowText.place(s, now: model.now))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Tokens.faint)
                 }
                 Text(RowText.line(s))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Tokens.muted)
                     .lineLimit(2)
             }
         }
@@ -88,9 +100,9 @@ struct MacListView: View {
     /// The island's colours: red waits for you, amber works, grey is quiet.
     private static func colour(dot: String) -> Color {
         switch dot {
-        case "w": Theme.accent
-        case "b": .yellow
-        default: .secondary
+        case "w": Tokens.matchHead
+        case "b": Tokens.flameAmber
+        default: Tokens.faint
         }
     }
 }

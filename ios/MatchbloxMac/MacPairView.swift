@@ -14,16 +14,17 @@ struct MacPairView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Pair with a machine")
-                .font(.title2.weight(.semibold))
+                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Tokens.fg)
             Text("On the machine, run `matchblox pair` and paste its link here.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Tokens.muted)
             TextField("matchblox://pair?…", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .font(.system(.body, design: .monospaced))
                 .onSubmit { Task { await pair() } }
                 .onChange(of: text) { read() }
             if let payload, let hint = PairHint.remoteLogin(linkHost: payload.host, localNames: Self.localNames) {
-                Text(hint).foregroundStyle(.secondary)
+                Text(hint).foregroundStyle(Tokens.muted)
             }
             if let line {
                 Text(line).foregroundStyle(Theme.neg)
@@ -35,6 +36,7 @@ struct MacPairView: View {
                     .disabled(payload == nil || pairing)
             }
         }
+        .font(MacListView.mono)
         .padding(28)
         .frame(maxWidth: 560)
     }

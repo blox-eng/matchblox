@@ -53,8 +53,10 @@ struct MacWindow: View {
                         .overlay(alignment: .top) { line(pane) }
                 } else {
                     Text("Select a session")
-                        .foregroundStyle(.secondary)
+                        .font(MacListView.mono)
+                        .foregroundStyle(Tokens.faint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Tokens.bg)
                 }
                 VoiceLine(draft: voice.draft, name: selected?.session.name)
             }
@@ -75,7 +77,9 @@ struct MacWindow: View {
         Text(text)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(.regularMaterial, in: Capsule())
+            .font(MacListView.mono)
+            .foregroundStyle(Tokens.muted)
+            .background(Tokens.wash, in: Capsule())
             .padding(.top, 8)
     }
 
