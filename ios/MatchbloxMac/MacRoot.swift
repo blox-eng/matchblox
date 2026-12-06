@@ -5,7 +5,7 @@ import SwiftUI
 struct MacRoot: View {
     let store: HostStore
     @State private var hosts: [Host] = []
-    @State private var model = NeedsYouModel()
+    let model: NeedsYouModel
 
     var body: some View {
         Group {

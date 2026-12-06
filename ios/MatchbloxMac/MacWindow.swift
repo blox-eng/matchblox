@@ -1,3 +1,4 @@
+import AppKit
 import MatchbloxKit
 import SwiftUI
 
@@ -21,7 +22,12 @@ struct MacWindow: View {
                 voice.onSend = { text, target in speak(text, to: target) }
                 voice.start()
             }
-            .onDisappear { voice.stop() }
+            .background(WindowReader { voice.window = $0 })
+            .onDisappear {
+                voice.stop()
+                pane?.close()
+                pane = nil
+            }
     }
 
     /// Spoken words for the row they were spoken for: typed into its pane, then Return. A row
@@ -97,5 +103,20 @@ struct MacWindow: View {
     private var selected: NeedsYouModel.Row? {
         guard let selection else { return nil }
         return model.sections.lazy.flatMap(\.rows).first { $0.id == selection }
+    }
+}
+
+/// Hands the view's window to `found`, once it has one.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in found(view?.window) }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { [weak view] in found(view?.window) }
     }
 }
