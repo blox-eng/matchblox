@@ -7,6 +7,8 @@ struct MacWindow: View {
     @State private var selection: NeedsYouModel.Row.ID?
     @State private var pane: MacPane?
     @State private var voice = MacVoice()
+    /// The selected row asks a question: its answer shows until the person opens the session.
+    @State private var answering: NeedsYouModel.Row?
 
     var body: some View {
         split
@@ -22,10 +24,12 @@ struct MacWindow: View {
             .onDisappear { voice.stop() }
     }
 
-    /// Spoken words for the row they were spoken for: typed into its pane, then Return.
+    /// Spoken words for the row they were spoken for: typed into its pane, then Return. A row
+    /// that shows its answer opens its session for them.
     private func speak(_ text: String, to target: String) {
-        guard target == selection, let pane else { return }
-        pane.send(Array((text + "\r").utf8))
+        guard target == selection else { return }
+        if pane == nil, let row = answering { open(row) }
+        pane?.say(Array((text + "\r").utf8))
     }
 
     private var split: some View {
@@ -34,7 +38,10 @@ struct MacWindow: View {
                 .navigationSplitViewColumnWidth(min: 260, ideal: 320)
         } detail: {
             VStack(spacing: 0) {
-                if let pane {
+                if let row = answering {
+                    AnswerSheet(row: row, model: model) { open(row) }
+                        .id(row.id)
+                } else if let pane {
                     MacTerminalView(pane: pane)
                         .id(pane.target.id)
                         .overlay(alignment: .top) { line(pane) }
@@ -66,11 +73,24 @@ struct MacWindow: View {
             .padding(.top, 8)
     }
 
-    /// A new selection closes the open pane and opens the new row's.
+    /// A new selection closes the open pane. A row that asks a question shows its answer; any
+    /// other row opens its session.
     private func select(_ row: NeedsYouModel.Row?) {
         pane?.close()
         pane = nil
-        guard let row, let target = model.target(of: row) else { return }
+        answering = nil
+        guard let row else { return }
+        if row.session.ask?.questions.first != nil {
+            answering = row
+        } else {
+            open(row)
+        }
+    }
+
+    private func open(_ row: NeedsYouModel.Row) {
+        answering = nil
+        pane?.close()
+        guard let target = model.target(of: row) else { return }
         pane = MacPane(target: target, link: model.link(for: target), machine: model.machine(of: target))
     }
 

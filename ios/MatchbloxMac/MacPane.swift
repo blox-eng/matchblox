@@ -20,6 +20,8 @@ final class MacPane {
     /// SwiftTerm answers some sequences while it is fed; those answers are not the person's keys.
     @ObservationIgnored private var feeding = false
     @ObservationIgnored weak var terminal: TerminalView?
+    /// Spoken words for a pane still opening: they go once it is live.
+    @ObservationIgnored private var pendingWords: [UInt8]?
 
     init(target: SessionTarget, link: (core: HostLinkCore, computer: String)?, machine: String?) {
         self.target = target
@@ -69,6 +71,12 @@ final class MacPane {
         keys.yield(input)
     }
 
+    /// A voice draft's words and its Return: now when live, else once the pane is live.
+    func say(_ bytes: [UInt8]) {
+        guard !closed else { return }
+        if phase == .live { send(bytes) } else { pendingWords = bytes }
+    }
+
     func close() {
         closed = true
         reading?.cancel()
@@ -85,5 +93,9 @@ final class MacPane {
             feeding = false
         }
         if screen.phase != phase { phase = screen.phase }
+        if phase == .live, let words = pendingWords {
+            pendingWords = nil
+            send(words)
+        }
     }
 }
