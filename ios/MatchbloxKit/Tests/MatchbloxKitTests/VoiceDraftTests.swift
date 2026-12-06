@@ -154,4 +154,24 @@ final class VoiceDraftTests: XCTestCase {
         draft.heard("something else", for: 1)
         XCTAssertEqual(draft.state, .preview(text: "run the tests", target: "%1"))
     }
+
+    // The owner's first run: the key "let go at once". A start that fails says why, and stays.
+    func testAFailedStartSaysWhy() {
+        var draft = VoiceDraft()
+        let hold = draft.press(target: "%1")!
+        _ = draft.permit(true, for: hold)
+        draft.failed("this Mac has no speech model for bg-BG", for: hold)
+        XCTAssertEqual(draft.state, .refused("Voice could not start: this Mac has no speech model for bg-BG"))
+        XCTAssertFalse(draft.isLive(hold))
+    }
+
+    func testAnOldFailureChangesNothing() {
+        var draft = VoiceDraft()
+        let first = draft.press(target: "%1")!
+        _ = draft.permit(true, for: first)
+        let second = draft.press(target: "%1")!
+        _ = draft.permit(true, for: second)
+        draft.failed("late", for: first)
+        XCTAssertEqual(draft.state, .listening(target: "%1"))
+    }
 }
