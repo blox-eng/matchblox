@@ -14,9 +14,10 @@ struct MacTerminalView: NSViewRepresentable {
         let view = TerminalView(frame: .zero)
         view.terminalDelegate = context.coordinator
         view.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        view.nativeBackgroundColor = NSColor(Tokens.bg)
+        view.nativeForegroundColor = NSColor(Tokens.fg)
+        view.caretColor = NSColor(Tokens.accent)
         pane.terminal = view
-        // A first layout may not call sizeChanged: the pane opens at the size the view has then.
-        DispatchQueue.main.async { context.coordinator.openIfSized(view) }
         return view
     }
 
@@ -35,8 +36,11 @@ struct MacTerminalView: NSViewRepresentable {
             pane.send(Array(data))
         }
 
+        /// The pane opens at the first real size the window lays out. A view still at zero
+        /// size reports a cell or two: a pane opened at that size drew nothing (the owner's
+        /// dark pane, 0.1.0).
         func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-            guard newCols > 0, newRows > 0 else { return }
+            guard newCols >= Self.minCols, newRows >= Self.minRows else { return }
             if opened {
                 pane.resize(cols: newCols, rows: newRows)
             } else {
@@ -45,12 +49,8 @@ struct MacTerminalView: NSViewRepresentable {
             }
         }
 
-        func openIfSized(_ view: TerminalView) {
-            let terminal = view.getTerminal()
-            guard !opened, terminal.cols > 0, terminal.rows > 0 else { return }
-            opened = true
-            pane.open(cols: terminal.cols, rows: terminal.rows)
-        }
+        static let minCols = 20
+        static let minRows = 5
 
         func scrolled(source: TerminalView, position: Double) {}
         func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
