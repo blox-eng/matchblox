@@ -2,18 +2,23 @@ import XCTest
 @testable import MatchbloxKit
 
 final class VoiceDraftTests: XCTestCase {
+    /// A hold that was allowed, heard `text` and was let go, finished.
     private func previewing(_ text: String, on target: String) -> VoiceDraft {
         var draft = VoiceDraft()
-        draft.press(target: target, allowed: true)
-        draft.heard(text)
-        draft.release()
+        let hold = draft.press(target: target)!
+        XCTAssertTrue(draft.permit(true, for: hold))
+        draft.heard(text, for: hold)
+        XCTAssertEqual(draft.release(), hold)
+        draft.finished(hold)
         return draft
     }
 
     func testPressListensToTheTarget() {
         var draft = VoiceDraft()
-        draft.press(target: "%1", allowed: true)
+        let hold = draft.press(target: "%1")!
+        XCTAssertTrue(draft.permit(true, for: hold))
         XCTAssertEqual(draft.state, .listening(target: "%1"))
+        XCTAssertTrue(draft.isLive(hold))
     }
 
     func testReleaseShowsThePreview() {
@@ -22,11 +27,53 @@ final class VoiceDraftTests: XCTestCase {
 
     func testTheLastHeardTextWins() {
         var draft = VoiceDraft()
-        draft.press(target: "%1", allowed: true)
-        draft.heard("run the")
-        draft.heard("run the tests")
-        draft.release()
+        let hold = draft.press(target: "%1")!
+        _ = draft.permit(true, for: hold)
+        draft.heard("run the", for: hold)
+        draft.heard("run the tests", for: hold)
+        _ = draft.release()
+        draft.finished(hold)
         XCTAssertEqual(draft.state, .preview(text: "run the tests", target: "%1"))
+    }
+
+    func testWordsHeardAfterTheKeyIsLetGoStillCount() {
+        var draft = VoiceDraft()
+        let hold = draft.press(target: "%1")!
+        _ = draft.permit(true, for: hold)
+        _ = draft.release()
+        XCTAssertEqual(draft.state, .finishing(target: "%1"))
+        draft.heard("run the tests", for: hold)
+        draft.finished(hold)
+        XCTAssertEqual(draft.state, .preview(text: "run the tests", target: "%1"))
+    }
+
+    // The review's Critical: a key let go while macOS asks for the microphone must never record.
+    func testReleaseBeforePermissionNeverRecords() {
+        var draft = VoiceDraft()
+        let hold = draft.press(target: "%1")!
+        XCTAssertNil(draft.release())
+        XCTAssertEqual(draft.state, .idle)
+        XCTAssertFalse(draft.permit(true, for: hold))
+        XCTAssertFalse(draft.isLive(hold))
+        XCTAssertEqual(draft.state, .idle)
+    }
+
+    func testAnOldFinishNeverEndsANewerHold() {
+        var draft = VoiceDraft()
+        let first = draft.press(target: "%1")!
+        _ = draft.permit(true, for: first)
+        draft.heard("old", for: first)
+        _ = draft.release()
+        let second = draft.press(target: "%1")!
+        _ = draft.permit(true, for: second)
+        draft.finished(first)
+        draft.heard("stale", for: first)
+        XCTAssertEqual(draft.state, .listening(target: "%1"))
+        XCTAssertFalse(draft.isLive(first))
+        draft.heard("new", for: second)
+        _ = draft.release()
+        draft.finished(second)
+        XCTAssertEqual(draft.state, .preview(text: "new", target: "%1"))
     }
 
     func testSendReturnsCleanTextOnce() {
@@ -54,11 +101,14 @@ final class VoiceDraftTests: XCTestCase {
 
     func testChangingTargetWhileListeningStops() {
         var draft = VoiceDraft()
-        draft.press(target: "%1", allowed: true)
-        draft.heard("run")
+        let hold = draft.press(target: "%1")!
+        _ = draft.permit(true, for: hold)
+        draft.heard("run", for: hold)
         draft.targetChanged(to: nil)
         XCTAssertEqual(draft.state, .idle)
-        draft.release()
+        XCTAssertFalse(draft.isLive(hold))
+        XCTAssertNil(draft.release())
+        draft.finished(hold)
         XCTAssertEqual(draft.state, .idle)
     }
 
@@ -73,15 +123,16 @@ final class VoiceDraftTests: XCTestCase {
         XCTAssertEqual(draft.send()?.text, "yes rm")
     }
 
-    func testNoTargetRefuses() {
+    func testNoTargetRefusesBeforeAskingForTheMicrophone() {
         var draft = VoiceDraft()
-        draft.press(target: nil, allowed: true)
+        XCTAssertNil(draft.press(target: nil))
         XCTAssertEqual(draft.state, .refused("Select a session first"))
     }
 
     func testDeniedNamesTheFix() {
         var draft = VoiceDraft()
-        draft.press(target: "%1", allowed: false)
+        let hold = draft.press(target: "%1")!
+        XCTAssertFalse(draft.permit(false, for: hold))
         XCTAssertEqual(
             draft.state,
             .refused("Turn on Microphone and Speech Recognition for matchblox in System Settings › Privacy & Security")
@@ -90,15 +141,17 @@ final class VoiceDraftTests: XCTestCase {
 
     func testEmptySpeechReturnsToIdle() {
         var draft = VoiceDraft()
-        draft.press(target: "%1", allowed: true)
-        draft.heard(" \n ")
-        draft.release()
+        let hold = draft.press(target: "%1")!
+        _ = draft.permit(true, for: hold)
+        draft.heard(" \n ", for: hold)
+        _ = draft.release()
+        draft.finished(hold)
         XCTAssertEqual(draft.state, .idle)
     }
 
-    func testHeardOutsideListeningIsIgnored() {
+    func testHeardOutsideAHoldIsIgnored() {
         var draft = previewing("run the tests", on: "%1")
-        draft.heard("something else")
+        draft.heard("something else", for: 1)
         XCTAssertEqual(draft.state, .preview(text: "run the tests", target: "%1"))
     }
 }
