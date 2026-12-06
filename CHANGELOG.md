@@ -6,6 +6,14 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Each Pocket review opens its own change.** A session with two
+  reviews could open the other one on the phone, and a review the agent
+  had pushed past opened the newer change. Now a review opens exactly the
+  change it shows. One the agent pushed past says so, and one that left
+  the list says it is done.
+
 ## [0.78.0] - 2026-12-06
 
 ### Added

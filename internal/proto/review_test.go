@@ -77,14 +77,28 @@ func TestPhoneReviewSaysWhatARewriteDrops(t *testing.T) {
 	}
 }
 
-// The owner's ruling, 2026-12-04: the phone gets only what needs the
-// owner. A work branch ready for review is no card on it.
-func TestThePhoneGetsNoReadyCard(t *testing.T) {
+// The owner's ruling, 2026-12-05: a work branch ready for review goes to
+// the phone as a quiet card of its session, with what the desk's card
+// counts, so Pocket opens its diff base..head. Its why stays empty.
+func TestThePhoneGetsTheReadyCard(t *testing.T) {
 	var doc state.Doc
-	doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", PID: 9}}
-	doc.Reviews = []review.Summary{{Session: "ux-pass", Pane: "%3", Branch: "feat", Head: "3f9a2c1", Commits: 2, Files: 3, State: "ready"}}
-	if got := PhoneReviews(doc); len(got) != 0 {
-		t.Fatalf("cards %+v, want none", got)
+	doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", PID: 9, Number: 2}}
+	doc.Reviews = []review.Summary{
+		{Session: "ux-pass", Pane: "%3", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3", Commits: 2, Files: 3, Added: 40, Removed: 7,
+			State: "ready", Dir: "/srv/work/ux", URL: "/srv/origin.git"},
+		{Folder: "/srv/other", Branch: "side", Head: "4e5f6a7", State: "ready"}, // no session's
+	}
+	got := PhoneReviews(doc)
+	want := PhoneReview{ID: sample.PhoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3",
+		State: "ready", Commits: 2, Files: 3, Added: 40, Removed: 7}
+	if len(got) != 1 || !equalReview(got[0], want) {
+		t.Fatalf("cards %+v\nwant %+v", got, want)
+	}
+	b, _ := json.Marshal(got)
+	for _, secret := range []string{"/srv", "acme", "origin.git"} {
+		if strings.Contains(string(b), secret) {
+			t.Errorf("the phone's ready card names %q: %s", secret, b)
+		}
 	}
 }
 
@@ -97,5 +111,27 @@ func TestASessionOutsideTmuxGetsItsCardOnThePhone(t *testing.T) {
 	got := PhoneReviews(doc)
 	if len(got) != 1 || got[0].Name != "bare" || got[0].Head != "3f9a2c1" {
 		t.Fatalf("cards %+v, want bare's alone", got)
+	}
+}
+
+// A session's cards go in the order review.CardOf takes them, which a read
+// that names no card opens: an older Pocket draws the first that waits or
+// went out unreviewed, and opens that one.
+func TestPhoneCardsGoInTheOrderAReadOpensThem(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Name: "api-fix", Pane: "%1"}}
+	doc.Reviews = []review.Summary{
+		{Session: "api-fix", Pane: "%1", Branch: "feat", Head: "1111111", State: "ready"},
+		{Session: "api-fix", Pane: "%1", Branch: "main", Head: "2222222", State: "waits"},
+		{Session: "api-fix", Pane: "%1", Branch: "main", Head: "3333333", State: "pushed-unreviewed"},
+	}
+	want, _ := review.CardOf(doc.Reviews, "%1", "api-fix")
+	got := PhoneReviews(doc)
+	var heads []string
+	for _, c := range got {
+		heads = append(heads, c.Head)
+	}
+	if !slices.Equal(heads, []string{"3333333", "2222222", "1111111"}) || got[0].Head != want.Head {
+		t.Fatalf("heads %v, want CardOf's %s first, then waits, then ready", heads, want.Head)
 	}
 }

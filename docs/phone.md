@@ -34,6 +34,10 @@ screen.
   but rewrites history also counts the commits it drops: the review's
   `drops` field, which an older Pocket ignores. A tap opens the review. See
   [Review before the push](review.md).
+- Each review opens exactly its own change, also when two sessions share a
+  checkout or an agent pushed from a worktree. A review the agent pushed
+  past says so, and one that left the list says it is done: neither opens
+  another change.
 - A branch the agent pushed and you did not approve yet is no row and no
   buzz: it waits for you on the desk as `ready for review`, and blocks
   nothing. A review of a checkout no live session is in sends no row: it

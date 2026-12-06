@@ -74,12 +74,25 @@ func (s Summary) Of(pane, name string) bool {
 	return name != "" && s.Session == name
 }
 
+// cardOrder is the order of a session's cards by state: what needs the
+// owner first.
+var cardOrder = []string{"pushed-unreviewed", "waits", "cannot-read", "ready"}
+
+// CardRank is where a card in state goes among its session's cards, as
+// CardOf takes them: lower first.
+func CardRank(state string) int {
+	if i := slices.Index(cardOrder, state); i >= 0 {
+		return i
+	}
+	return len(cardOrder)
+}
+
 // CardOf is the card of the session in pane, named name, that needs the
 // owner first: a head pushed without review, then one that waits, then
 // one the scan cannot read, then a branch ready for review. The desk
 // opens it and the service acts on it.
 func CardOf(sums []Summary, pane, name string) (Summary, bool) {
-	for _, state := range []string{"pushed-unreviewed", "waits", "cannot-read", "ready"} {
+	for _, state := range cardOrder {
 		if i := slices.IndexFunc(sums, func(r Summary) bool { return r.Of(pane, name) && r.State == state }); i >= 0 {
 			return sums[i], true
 		}

@@ -76,7 +76,8 @@ func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 // A new waiting head buzzes once; later docs of the same head do not; a
 // newer head buzzes again. A review that went out unreviewed or cannot be
-// read does not buzz: it waits in NEEDS YOU.
+// read does not buzz: it waits in NEEDS YOU. A branch ready for review
+// never buzzes.
 func TestOneBuzzPerHead(t *testing.T) {
 	r := &fakeRelay{}
 	p, _ := reviewPhone(t, "a")
@@ -92,6 +93,7 @@ func TestOneBuzzPerHead(t *testing.T) {
 		{"aaa", "waits", 0},
 		{"bbb", "waits", 1},
 		{"ccc", "pushed-unreviewed", 0},
+		{"ddd", "ready", 0}, // a quiet card on the phone, never a buzz
 	} {
 		c.add(time.Minute)
 		s.handle(reviewDoc(step.head, step.state))
