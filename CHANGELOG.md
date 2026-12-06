@@ -6,9 +6,11 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-06
+
 ### Added
 
-- **A step that auto mode blocks comes to you as one question.** Claude
+- **A blocked step asks you.** Claude
   Code's auto mode could block a write or a command, and the agent gave up
   on the step or worked around it. matchblox now lets the agent make the
   same call once more, and that one call shows a Yes/No prompt in Needs
@@ -2495,7 +2497,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.76.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.77.0...HEAD
+[0.77.0]: https://github.com/blox-eng/matchblox/compare/v0.76.0...v0.77.0
 [0.76.0]: https://github.com/blox-eng/matchblox/compare/v0.75.1...v0.76.0
 [0.75.1]: https://github.com/blox-eng/matchblox/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
