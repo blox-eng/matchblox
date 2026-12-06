@@ -143,6 +143,11 @@ func TestAForgedPullRequestAnswerClearsNothing(t *testing.T) {
 // Only a github.com remote names a repository gh is asked about, and only
 // by owner and name.
 func TestGithubRepo(t *testing.T) {
+	cfg := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(cfg, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &sshAliases{config: cfg}
 	for url, want := range map[string]string{
 		"https://github.com/acme/app.git":           "acme/app",
 		"git@github.com:acme/app.git":               "acme/app",
@@ -157,7 +162,7 @@ func TestGithubRepo(t *testing.T) {
 		"file:///srv/github.com/acme/app":           "",
 		"/srv/acme/app.git":                         "",
 	} {
-		if got, err := githubRepo(url); got != want || (want == "") != (err != nil) {
+		if got, err := a.repo(url); got != want || (want == "") != (err != nil) {
 			t.Errorf("githubRepo(%q) = %q, %v, want %q", url, got, err, want)
 		}
 	}
@@ -300,4 +305,41 @@ func (w *scanWorld) scanSettled() []review.Summary {
 	w.scan()
 	w.settle()
 	return w.scan()
+}
+
+// An ssh host alias of the owner's ssh config that reaches GitHub names
+// the repository behind it: a change merged there is no card.
+func TestAnSSHAliasOfGitHubNamesItsRepository(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("no ssh")
+	}
+	cfg := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(cfg, []byte("Host gh-work\n  HostName github.com\n  User git\n"+
+		"Host gh443\n  HostName ssh.github.com\n  Port 443\n  User git\n"+
+		"Host elsewhere\n  HostName git.example.com\n  User git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &sshAliases{config: cfg}
+	for _, c := range []struct{ url, want string }{
+		{"git@github.com:Acme/App.git", "acme/app"},
+		{"gh-work:Acme/App.git", "acme/app"},
+		{"git@gh-work:acme/app", "acme/app"},
+		{"ssh://gh-work/acme/app.git", "acme/app"},
+		{"ssh://git@gh443/acme/app.git", "acme/app"},
+		{"elsewhere:acme/app.git", ""},
+		{"nosuchalias:acme/app.git", ""},
+		{"https://gh-work/acme/app.git", ""},
+		{"/srv/git/app.git", ""},
+		// Hostile: what would reach ssh as an option is never asked.
+		{"-oProxyCommand=touch$IFS/tmp/x:acme/app", ""},
+		{"-Fgh-work:acme/app", ""},
+		{"ssh://-oProxyCommand=x/acme/app", ""},
+		{"-lgit@gh-work:acme/app", ""},
+		{"ssh://gh-work:-1/acme/app", ""},
+	} {
+		got, err := a.repo(c.url)
+		if got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("repo(%q) = %q, %v, want %q", c.url, got, err, c.want)
+		}
+	}
 }
