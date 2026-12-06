@@ -326,7 +326,8 @@ func newService(root string, started time.Time) (*script, *service.Service, erro
 	s := service.New(cfg, smp, w.Git)
 	s.Binary, s.Host, s.Now = binary, Host(root), now
 	s.Home, s.StatePath = smp.Home, filepath.Join(stateDir(root), "state.json")
-	s.Capture, s.Activity = smp.Capture, nil // the fixture's panes, never a tmux on this machine
+	s.Capture, s.Activity = smp.Capture, nil        // the fixture's panes, never a tmux on this machine
+	s.HostKeyFiles = func() []string { return nil } // the demo is no machine: its hello names none of this one's keys
 	w.Wire(s)
 	s.Ships = demoShips
 	seed := filepath.Join(stateDir(root), "history.csv")

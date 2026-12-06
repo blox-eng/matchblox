@@ -683,8 +683,10 @@ func envelopeOf(t *testing.T, envs <-chan proto.Envelope, kind proto.Kind, envID
 }
 
 // phoneOpen says a phone's hello, checks the service's, and opens id as
-// envelope o1; it gives the reply and how long it took.
-func phoneOpen(t *testing.T, conn transport.Conn, envs <-chan proto.Envelope, id string) (proto.PaneOpened, int, time.Duration) {
+// envelope o1; it gives the reply and how long it took. With listed, it
+// first reads the snapshot that lists id: the service opens only what it
+// listed to the phone.
+func phoneOpen(t *testing.T, conn transport.Conn, envs <-chan proto.Envelope, id string, listed bool) (proto.PaneOpened, int, time.Duration) {
 	t.Helper()
 	if err := conn.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Client: proto.ClientPhone, Device: "ffffffffffff"}); err != nil {
 		t.Fatal(err)
@@ -692,6 +694,9 @@ func phoneOpen(t *testing.T, conn transport.Conn, envs <-chan proto.Envelope, id
 	var h proto.Hello
 	if err := json.Unmarshal(envelopeOf(t, envs, proto.KindHello, "").Body, &h); err != nil || !h.Panes {
 		t.Fatalf("the service's hello %+v, %v: want panes", h, err)
+	}
+	if listed {
+		envelopeOf(t, envs, proto.KindSnapshot, "")
 	}
 	at := time.Now()
 	if err := conn.Send(proto.KindOpen, "o1", proto.PaneOpen{ID: id, Cols: 60, Rows: 20}); err != nil {
@@ -713,7 +718,7 @@ func TestALaptopKeyCannotOpenAPane(t *testing.T) {
 	h := startPaneHost(t)
 	laptop := h.key(t, "laptop", "ed25519", `restrict,command="'`+h.exe+`' gate"`)
 	conn, envs := h.serveOver(t, laptop)
-	got, _, _ := phoneOpen(t, conn, envs, h.id)
+	got, _, _ := phoneOpen(t, conn, envs, h.id, false)
 	if got.Code != proto.CodeRefused || got.Snapshot != nil || got.Stream != "" {
 		t.Fatalf("a laptop key's open: %+v", got)
 	}
@@ -739,7 +744,7 @@ func TestAPhoneKeyOpensAPaneOnARealSSHD(t *testing.T) {
 	phone := h.key(t, "phone", "ecdsa", `restrict,pty,command="'`+h.exe+`' gate phone 0123456789ab"`)
 	conn, envs := h.serveOver(t, phone)
 
-	got, size, took := phoneOpen(t, conn, envs, h.id)
+	got, size, took := phoneOpen(t, conn, envs, h.id, true)
 	if got.Code != "" || got.Err != "" || got.Snapshot == nil || got.Stream == "" {
 		t.Fatalf("opened %+v", got)
 	}

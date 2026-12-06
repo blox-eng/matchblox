@@ -24,11 +24,11 @@ func footTexts(m Model) []string {
 // console cannot read, is a part of the list's foot, in all hosts and on
 // that host. All hosts leaves a hidden host out; s on it shows it.
 func TestAHostsTroubleIsAFootPart(t *testing.T) {
-	m, now, conns := hostsConsole(t)
+	m, now, _ := hostsConsole(t)
 	if got := strings.Join(footTexts(m), " · "); strings.Contains(got, "ws-2") {
 		t.Fatalf("a host that answers is in the foot: %q", got)
 	}
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: lostMsg{err: io.EOF, conn: conns["ws-2"]}})
+	m = upd(t, m, linkLost("ws-2", io.EOF))
 	*now = now.Add(2 * time.Minute)
 	if got := strings.Join(footTexts(m), " · "); !strings.Contains(got, "! ws-2 not reached") {
 		t.Fatalf("all hosts: foot %q", got)
@@ -60,8 +60,8 @@ func TestAHostsTroubleIsAFootPart(t *testing.T) {
 // its fix in the chat's place; ⏎ there dials a host that is not reached
 // again, and a blocked host's fix waits for its y.
 func TestTheHostPartOpensItsFix(t *testing.T) {
-	m, now, conns := hostsConsole(t)
-	m = upd(t, m, peerMsg{host: "ws-2", conn: conns["ws-2"], msg: lostMsg{err: io.EOF, conn: conns["ws-2"]}})
+	m, now, _ := hostsConsole(t)
+	m = upd(t, m, linkLost("ws-2", io.EOF))
 	*now = now.Add(2 * time.Minute)
 	m.footAt = len(m.footParts())
 	m = pressOn(m, "enter")

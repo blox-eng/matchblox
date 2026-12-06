@@ -40,7 +40,7 @@ final class DemoConsoleTests: XCTestCase {
     @MainActor
     func testTryADemoOpensTheConsole() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetHosts"]
+        app.launchArguments = ["-resetHosts", "-rawConsole"]
         app.launch()
 
         let tryADemo = app.buttons["Try the demo"]
@@ -58,10 +58,64 @@ final class DemoConsoleTests: XCTestCase {
 
         // The demo is saved: a new launch opens it straight away.
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = ["-rawConsole"]
         app.launch()
         toTheConsole(app)
         expectTheConsole(in: app)
+    }
+
+    /// `Raw console` on at home: a row opens the computer's console on its list, the old way,
+    /// and no session screen.
+    @MainActor
+    func testRawConsoleOnOpensTheConsoleOnItsList() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost", "-demoSlowInvite"]
+        app.launch()
+        openHome(app)
+        let raw = app.descendants(matching: .any)["raw-console"]
+        XCTAssertTrue(raw.waitForExistence(timeout: 10), app.debugDescription)
+        raw.tap()
+        app.buttons["settings-back"].tap()
+
+        row(app, "pocket").tap()
+        expectTheConsole(in: app)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
+    }
+
+    /// `Raw console` off, as it starts: a tap on a row, a long press on a row, a machine chip and a
+    /// computer on home end on the session screen or on home, never the console.
+    @MainActor
+    func testRawConsoleOffShowsNoConsole() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost"]
+        app.launch()
+        let console = app.descendants(matching: .any)["demo-terminal"]
+        let session = app.descendants(matching: .any)["session-terminal"]
+
+        row(app, "migrate").tap()
+        XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(console.exists, "a row opened the console")
+        app.buttons["back-needs-you"].tap()
+        XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
+        expectNeedsYou(app)
+
+        row(app, "api-fix").press(forDuration: 1.0)
+        XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(console.exists, "a long press on a row opened the console")
+        app.buttons["back-needs-you"].tap()
+        XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
+        expectNeedsYou(app)
+
+        app.buttons["chip-desk"].tap()
+        XCTAssertFalse(console.waitForExistence(timeout: 3), "desk's chip opened the console")
+        expectNeedsYou(app)
+
+        openHome(app)
+        let demo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), app.debugDescription)
+        demo.tap()
+        expectNeedsYou(app)
+        XCTAssertFalse(console.waitForExistence(timeout: 3), "a computer on home opened the console")
     }
 
     /// BOX opens home over the live console, and `‹ demo` returns to it as it was: the chat the
@@ -160,7 +214,7 @@ final class DemoConsoleTests: XCTestCase {
         // keyboard on the demo; the belt's key does, and a letter types in the line.
         openTheChat(app, row: "spark-docs")
         app.buttons["Show keyboard"].firstMatch.tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         terminal.typeText("hi")
         expect(in: app, step: "the typed text in the chat's line", "label CONTAINS %@", "› hi")
@@ -195,7 +249,7 @@ final class DemoConsoleTests: XCTestCase {
         keep(app, "7 chat with no keyboard")
 
         app.buttons["Show keyboard"].firstMatch.tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         let hide = app.buttons["Hide keyboard"].firstMatch
         XCTAssertTrue(hide.waitForExistence(timeout: 10), "the belt's key did not raise the keyboard")
         hide.tap()
@@ -298,7 +352,7 @@ final class DemoConsoleTests: XCTestCase {
         let before = presses(on: terminal)
         tapRow(in: app, containing: "flint-auth")
         expect(in: app, step: "the chat after the tap on flint-auth", "label CONTAINS %@", "send to flint-auth")
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), "the tap did not raise the keyboard. " + app.debugDescription)
         Thread.sleep(forTimeInterval: 1)
         XCTAssertTrue((terminal.value as? String ?? "").hasPrefix("press=\(before + 1) release=\(before + 1) "), "the tap on the row did not click exactly once: \(terminal.value ?? "")")
@@ -320,7 +374,7 @@ final class DemoConsoleTests: XCTestCase {
         }
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: (Double(row) + 0.5) / Double(rows.count))).tap()
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3)).tap()
-        dismissKeyboardTip(in: app)
+        app.dismissKeyboardTip()
         Thread.sleep(forTimeInterval: 2)
         let counts = terminal.value as? String ?? ""
         let presses = Int(counts.components(separatedBy: " ").first?.dropFirst("press=".count) ?? "") ?? -1
@@ -471,13 +525,6 @@ final class DemoConsoleTests: XCTestCase {
         return nil
     }
 
-    /// The system's one-time "slide to type" tip covers the screen the first time the keyboard rises.
-    @MainActor
-    private func dismissKeyboardTip(in app: XCUIApplication) {
-        let next = app.buttons["Continue"]
-        if next.waitForExistence(timeout: 2) { next.tap() }
-    }
-
     @MainActor
     private func keep(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -491,18 +538,45 @@ final class DemoConsoleTests: XCTestCase {
         let app = XCUIApplication()
         // The invite waits 20 s, not 2, after the turn ends: this runner reads the screen about
         // once a second, and the closing text must be seen before the invite covers it.
-        app.launchArguments = ["-openDemoHost", "-demoSlowInvite"] + extra
+        app.launchArguments = ["-openDemoHost", "-demoSlowInvite", "-rawConsole"] + extra
         app.launch()
         toTheConsole(app)
         return app
     }
 
-    /// The demo opens on Needs you; a computer's name in its header opens the console.
+    /// The demo opens on home; ⚙, then the demo computer, opens its console.
     @MainActor
     private func toTheConsole(_ app: XCUIApplication) {
-        let desk = app.buttons["computer-desk"]
-        XCTAssertTrue(desk.waitForExistence(timeout: 30), "Needs you did not show: " + app.debugDescription)
-        desk.tap()
+        openHome(app)
+        let demo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), app.debugDescription)
+        demo.tap()
+    }
+
+    /// Home, through ⚙.
+    @MainActor
+    private func openHome(_ app: XCUIApplication) {
+        let settings = app.buttons["settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "home did not show: " + app.debugDescription)
+        settings.tap()
+        XCTAssertTrue(app.staticTexts["▰ matchblox"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// A row of desk by its name, scrolled into view.
+    @MainActor
+    private func row(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        let row = app.descendants(matching: .any)["row-desk-\(name)"]
+        for _ in 0..<10 {
+            if row.waitForExistence(timeout: 3), row.isHittable { return row }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTFail("no row \(name) on desk: \(app.debugDescription)")
+        return row
+    }
+
+    @MainActor
+    private func expectNeedsYou(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     @MainActor

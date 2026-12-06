@@ -66,7 +66,28 @@ const (
 	// sent to each console: one Copy. A console that does not know the kind
 	// skips it.
 	KindCopy Kind = "copy"
+	// KindHosts is the service's link to each other machine, sent to each
+	// console whose hello asks for the List: one HostsState.
+	KindHosts Kind = "hosts"
 )
+
+type HostsState struct {
+	Hosts []HostLink `json:"hosts"`
+}
+
+// HostLink is the desk service's link to one machine of the hosts file.
+// Hello is the machine's own hello; Lost, Redialing and Backoff say where
+// a dropped link is in its redial.
+type HostLink struct {
+	Name      string        `json:"name"`
+	Status    string        `json:"status"`
+	Why       string        `json:"why,omitempty"`
+	State     *State        `json:"state,omitempty"`
+	Hello     *Hello        `json:"hello,omitempty"`
+	Lost      bool          `json:"lost,omitempty"`
+	Redialing bool          `json:"redialing,omitempty"`
+	Backoff   time.Duration `json:"backoff,omitempty"`
+}
 
 // CopyBuffer names the paste buffer a console loads to put a copy on its
 // screen, and starts each name it uses: a service sends no copy of it on.
@@ -75,6 +96,9 @@ const CopyBuffer = "matchblox-copy"
 // Copy is the text of one tmux copy.
 type Copy struct {
 	Text string `json:"text"`
+	// Host is the machine the copy was made on, on a copy the desk
+	// relays; "": the service's own.
+	Host string `json:"host,omitempty"`
 }
 
 type Envelope struct {
@@ -107,6 +131,17 @@ type Hello struct {
 	// for a console or a phone that draws the review card in NEEDS YOU.
 	// A client that does not name it gets no review in its snapshots.
 	Reads []string `json:"reads,omitempty"`
+	// List, in a console's hello: it reads every machine from the
+	// service's KindHosts and dials none itself. In the service's hello:
+	// a phone's snapshot is the desk's own list of every machine.
+	List bool `json:"list,omitempty"`
+	// HostKeys are the SHA256 fingerprints of the service's own SSH host
+	// keys, and Host8 the id its pushes carry.
+	HostKeys []string `json:"host_keys,omitempty"`
+	Host8    string   `json:"host8,omitempty"`
+	// Relay, in a console's hello: the desk's service links to this one
+	// for its list.
+	Relay bool `json:"relay,omitempty"`
 }
 
 // ReadReview, in a hello's Reads: the client shows reviews.
@@ -187,6 +222,16 @@ type Act struct {
 	Start uint64 `json:"start,omitempty"`
 	// Ticket is the one-use answer ticket a phone's choose: act carries.
 	Ticket string `json:"ticket,omitempty"`
+	// Host is the machine the desk relays the act to; "": the desk.
+	Host string `json:"host,omitempty"`
+	// ID is the phone id (PhoneSession.ID) of the row a phone's park:,
+	// snooze: or kill: acts on: the act goes only while that session is
+	// the one in the pane.
+	ID string `json:"id,omitempty"`
+	// Viewer, on an act the desk relays, names the desk's console it came
+	// for: a desk's link holds one watch per console, and each screen
+	// says whose it is.
+	Viewer string `json:"viewer,omitempty"`
 	// Phone is the paired device the act came from. The service sets it
 	// from the hello; it never comes over the wire.
 	Phone string `json:"-"`
@@ -382,6 +427,11 @@ type Screen struct {
 	// Back is how many lines back in the pane's history the screen is, for
 	// an agent that does not read the mouse; 0 is the live screen.
 	Back int `json:"back,omitempty"`
+	// Host is the machine whose pane it is, on a screen the desk relays;
+	// "": the service's own.
+	Host string `json:"host,omitempty"`
+	// Viewer is the desk's console a relay link's screen is for.
+	Viewer string `json:"viewer,omitempty"`
 }
 
 type Result struct {
@@ -504,6 +554,8 @@ type Names struct {
 	Sessions map[int]string `json:"sessions"`
 	Accounts map[int]string `json:"accounts"`
 	Chains   map[int]string `json:"chains,omitempty"`
+	// Machines map the tag a push names each other machine by to its name.
+	Machines map[string]string `json:"machines,omitempty"`
 }
 
 // The notes of a start or a switch that ran: each is one skip of its

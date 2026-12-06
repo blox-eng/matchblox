@@ -1,402 +1,361 @@
 import MatchbloxKit
 import SwiftUI
 
-/// Pocket's first screen: the agents that need the owner, as cards piled by chain, repo or
-/// computer, and one line for every other session.
+/// Pocket's home: one list, the desk's own, with a chip per machine, the chosen machine's
+/// limits, and the desk's groups in its order. A tap answers a row that asks and opens any
+/// other; a long press always opens the session.
 struct NeedsYouView: View {
     @Bindable var model: NeedsYouModel
-    /// A computer's console, on its list of sessions.
-    let onConsole: (Host) -> Void
-    /// One session's pane: the console opened on that session.
-    let onSession: (Host, Int?) -> Void
-    /// Pocket's home, with its settings.
+    /// A computer's console, from the line of a computer too old for the list: nil unless
+    /// `Raw console` is on.
+    let onConsole: ((Host) -> Void)?
+    /// One session's pane. With the sheet up, the app closes it first (`NeedsYouModel.opening`).
+    let onSession: (SessionTarget) -> Void
+    /// ⚙: Pocket's settings, pairing and the raw console.
     let onSettings: () -> Void
-    let onPair: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Counts the groups that scrolled past the top, for a soft tick each.
-    @State private var passed = 0
-    /// The id of the ✕ tapped once. The second tap clears.
-    @State private var armed: String?
-    @State private var sidebar = false
+    /// The review over home.
+    @State private var review: NeedsYouModel.Review?
+    /// The chat a review opens, once its cover is gone.
+    @State private var chat: SessionTarget?
+    /// One line at the bottom for a moment, such as a head with no pane.
+    @State private var notice: String?
+    /// `Held · Undo` at the bottom for 5 s after a hold or a snooze.
+    @State private var undo: Undo?
+    /// The row a Snooze or Kill dialog asks about.
+    @State private var asks = RowAsks()
+
+    struct Undo: Equatable {
+        let line: String
+        let row: NeedsYouModel.Row
+    }
 
     var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width * 0.78
-            ZStack(alignment: .leading) {
-                if sidebar {
-                    SidebarView(
-                        model: model,
-                        onConsole: onConsole,
-                        onSpace: { space in
-                            withAnimation(move) {
-                                model.space = model.space == space ? nil : space
-                                sidebar = false
-                            }
-                        },
-                        onSettings: onSettings,
-                        onPair: onPair
-                    )
-                    .frame(width: width)
-                    .transition(.move(edge: .leading))
-                }
-                main
-                    .scaleEffect(sidebar && !reduceMotion ? 0.94 : 1)
-                    .offset(x: sidebar ? width : 0)
-                    .allowsHitTesting(!sidebar)
-                    .accessibilityHidden(sidebar)
-                    .overlay {
-                        if sidebar {
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .offset(x: width)
-                                .onTapGesture { withAnimation(move) { sidebar = false } }
-                                .accessibilityLabel("Close the sidebar")
-                                .accessibilityAddTraits(.isButton)
-                        }
-                    }
-                // A swipe in from the left edge opens the sidebar.
-                if !sidebar {
-                    Color.clear
-                        .frame(width: 16)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 12).onEnded { value in
-                                if value.translation.width > 60 { withAnimation(move) { sidebar = true } }
-                            }
-                        )
-                        .accessibilityHidden(true)
-                }
-            }
+        VStack(spacing: 0) {
+            topBar
+            limits
+            Rectangle()
+                .fill(Theme.hair)
+                .frame(height: 1)
+            list
+                .overlay { loadingDots }
+                .animation(.easeOut(duration: 0.35), value: model.loading)
         }
         .background(Theme.bg.ignoresSafeArea())
-    }
-
-    private var main: some View {
-        let cards = model.cards
-        let groups = cards.groups(by: model.grouping)
-        let stops = HeadStops(groups: groups, open: model.open, other: cards.other, index: model.head)
-        let lit = Self.lit(stops.current)
-        return VStack(alignment: .leading, spacing: 0) {
-            header(count: cards.cards.count)
-            switcher
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        notices
-                        if groups.isEmpty {
-                            empty(cards)
-                        }
-                        ForEach(groups) { group in
-                            groupView(group, lit: lit)
-                                .id("group " + group.name)
-                        }
-                        if !cards.other.isEmpty {
-                            other(cards.other, lit: lit)
-                        }
-                        #if DEBUG
-                        if ProcessInfo.processInfo.arguments.contains("-demoActLog") {
-                            Text("\(DemoActs.shared.sent.count) acts sent")
-                                .font(.caption2)
-                                .foregroundStyle(Theme.faint)
-                                .accessibilityIdentifier("demo-acts")
-                        }
-                        #endif
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 32)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .onChange(of: stops.index) { _, _ in
-                    guard let target = Self.anchor(stops.current, groups: groups) else { return }
-                    withAnimation(move) { proxy.scrollTo(target, anchor: .center) }
-                }
-                // Back from a session, the highlight is where it was.
-                .onAppear {
-                    guard stops.index > 0, let target = Self.anchor(stops.current, groups: groups) else { return }
-                    proxy.scrollTo(target, anchor: .center)
-                }
-            }
-            HeadControl(
-                highlighted: Self.name(stops.current),
-                onStep: { by in
-                    var next = stops
-                    next.step(by)
-                    model.head = next.index
-                },
-                onTap: { run(stops.tap()) },
-                onHold: { run(stops.hold()) }
-            )
+        .overlay(alignment: .top) { bannerView }
+        .overlay(alignment: .bottom) { noticeView }
+        .overlay(alignment: .bottom) { undoView }
+        #if DEBUG
+        .overlay(alignment: .bottomLeading) { demoActs }
+        #endif
+        .animation(move, value: model.banner?.id)
+        .animation(move, value: notice)
+        .animation(move, value: undo)
+        // A refusal or any other line replaces Undo for good: it never comes back after it.
+        .onChange(of: notice) { _, now in
+            if now != nil { undo = nil }
         }
-        .background(Theme.bg.ignoresSafeArea())
-        .sensoryFeedback(.impact(weight: .light), trigger: model.open) { old, new in new.count > old.count }
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.5), trigger: passed)
-        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.5), trigger: model.head)
+        .sensoryFeedback(.selection, trigger: model.chip)
         .sensoryFeedback(.impact(weight: .light), trigger: model.sheet?.id) { _, new in new != nil }
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.sends)
-        .sensoryFeedback(.impact(weight: .heavy), trigger: model.clears)
+        .sensoryFeedback(.impact(weight: .light), trigger: model.rowActs)
         .sensoryFeedback(.impact(weight: .heavy), trigger: model.banner?.id) { _, new in new != nil }
-        .overlay(alignment: .top) {
-            if let banner = model.banner {
-                CardView(card: banner, now: model.now)
-                    .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
-                    .padding(.horizontal, 12)
-                    .onTapGesture { model.sheet = banner }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("banner")
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+        .sheet(item: $model.sheet, onDismiss: {
+            guard let target = model.opening else { return }
+            model.opening = nil
+            onSession(target)
+        }) { row in
+            AnswerSheet(row: row, model: model) { open(row) }
+        }
+        .fullScreenCover(item: $review, onDismiss: {
+            guard let target = chat else { return }
+            chat = nil
+            onSession(target)
+        }) { review in
+            reviewEntry(review)
+        }
+    }
+
+    // MARK: Top
+
+    /// The machine chips, then `All`, and ⚙.
+    private var topBar: some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(model.machines) { machine in
+                        chip(machine.label, reach: machine.reachable, id: "chip-\(machine.label)", to: .machine(machine.source))
+                    }
+                    chip("All", reach: nil, id: "chip-all", to: .all)
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 8)
             }
-        }
-        .animation(move, value: model.banner?.id)
-        .overlay(alignment: .bottom) {
-            if let toast = model.toast {
-                Text(toast)
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.fg)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
-                    .padding(.bottom, 96)
-                    .transition(.opacity)
-            }
-        }
-        .animation(move, value: model.toast)
-        .sheet(item: $model.sheet) { card in
-            AnswerSheet(card: card, model: model) {
-                model.sheet = nil
-                open(card.session)
-            }
-        }
-    }
-
-    private func run(_ action: HeadAction) {
-        switch action {
-        case .none: break
-        case .openPile(let name): withAnimation(move) { _ = model.open.insert(name) }
-        case .sheet(let card): model.sheet = card
-        case .openSession(let session): open(session)
-        }
-    }
-
-    /// The key of what the head highlights: a pile, a card or a line of Other sessions.
-    static func lit(_ stop: HeadStops.Stop?) -> String? {
-        guard let stop else { return nil }
-        return switch stop {
-        case .pile(let group): "pile " + group.name
-        case .card(let card): card.id
-        case .other(let line): "other " + line.id
-        }
-    }
-
-    static func name(_ stop: HeadStops.Stop?) -> String {
-        guard let stop else { return "" }
-        return switch stop {
-        case .pile(let group): group.cards.first?.session.name ?? group.name
-        case .card(let card): card.session.name
-        case .other(let line): line.session.name
-        }
-    }
-
-    /// Where the list scrolls to keep the highlight in view.
-    static func anchor(_ stop: HeadStops.Stop?, groups: [Cards.Group]) -> String? {
-        guard let stop else { return nil }
-        return switch stop {
-        case .pile(let group): "group " + group.name
-        case .card(let card): groups.first(where: { $0.cards.contains(card) }).map { "group " + $0.name }
-        case .other(let line): "other " + line.id
-        }
-    }
-
-    private func header(count: Int) -> some View {
-        HStack(spacing: 10) {
-            Button { withAnimation(move) { sidebar = true } } label: {
-                Text("☰")
-                    .font(.title3)
-                    .foregroundStyle(Theme.fg)
+            .scrollIndicators(.hidden)
+            Button(action: onSettings) {
+                Image(systemName: "gearshape")
+                    .font(.body)
+                    .foregroundStyle(Theme.muted)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Sidebar")
-            Text("Needs you · \(count)")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.fg)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            ForEach(model.links) { link in
-                Button { onConsole(link.host) } label: {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(Self.dot(link.phase))
-                            .frame(width: 8, height: 8)
-                        Text(link.label)
-                            .font(.caption)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel("\(link.label), \(Self.word(link.phase))")
-                .accessibilityHint("Opens the console of \(link.label)")
-                .accessibilityIdentifier("computer-\(link.label)")
-            }
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("settings")
+            .padding(.trailing, 8)
         }
-        .padding(.horizontal, 16)
+        .padding(.top, 4)
     }
 
-    private var switcher: some View {
-        HStack(spacing: 6) {
-            ForEach(Cards.Grouping.allCases, id: \.self) { grouping in
-                let on = model.grouping == grouping
-                Button {
-                    withAnimation(move) { model.grouping = grouping }
-                } label: {
-                    Text(grouping.rawValue)
-                        .font(.subheadline)
-                        .foregroundStyle(on ? Theme.bg : Theme.muted)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 32)
-                        .background(on ? Theme.accent : Theme.wash, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+    /// A chip: a machine with its reach dot, or `All`. The chosen one stands out.
+    private func chip(_ name: String, reach: Bool?, id: String, to chip: NeedsYouModel.Pick) -> some View {
+        let on = model.chip == chip
+        return Button {
+            withAnimation(move) { model.chip = chip }
+        } label: {
+            HStack(spacing: 6) {
+                if let reach {
+                    Circle()
+                        .fill(reach ? Theme.accent : Theme.faint)
+                        .frame(width: 7, height: 7)
                 }
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-            if let space = model.space {
-                Button { withAnimation(move) { model.space = nil } } label: {
-                    Text("\(space) ✕")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.accent)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Every space")
-                .accessibilityHint("Shows the sessions of every repo")
-            }
-            Spacer(minLength: 0)
-            if !model.cards.cards.isEmpty {
-                clearButton(label: "Clear all", spoken: "Clear the cards", id: "clear-all") {
-                    model.clear(model.cards.cards)
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 4)
-    }
-
-    private func groupView(_ group: Cards.Group, lit: String?) -> some View {
-        let isOpen = model.open.contains(group.name)
-        let still = reduceMotion
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(group.name)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.fg)
-                    .accessibilityIdentifier("group-\(group.name)")
-                Text("\(group.cards.count)")
-                    .font(.caption)
-                    .foregroundStyle(Theme.muted)
-                    .accessibilityLabel(group.cards.count == 1 ? "1 card" : "\(group.cards.count) cards")
-                Spacer(minLength: 8)
-                if isOpen && group.cards.count > 1 {
-                    Button("Show less") {
-                        withAnimation(move) { _ = model.open.remove(group.name) }
-                    }
+                Text(name)
                     .font(.subheadline)
-                    .foregroundStyle(Theme.accent)
-                    .frame(minHeight: 44)
-                }
-                clearButton(label: "Clear", spoken: "Clear the group \(group.name)", id: "clear-group-\(group.name)") {
-                    model.clear(group.cards)
-                }
+                    .lineLimit(1)
             }
+            .foregroundStyle(on ? Theme.fg : Theme.muted)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(on ? Theme.wash : Color.clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? Theme.accent.opacity(0.6) : Theme.hair, lineWidth: 1))
             .frame(minHeight: 44)
-            PileView(
-                group: group,
-                open: isOpen,
-                now: model.now,
-                lit: lit,
-                away: { model.reachLine($0.session) },
-                onOpenPile: { withAnimation(move) { _ = model.open.insert(group.name) } },
-                onCard: { model.sheet = $0 },
-                onOpenSession: { open($0.session) },
-                onSnooze: { cards in withAnimation(move) { model.snooze(cards) } },
-                onClear: { cards in withAnimation(move) { model.clear(cards) } }
-            )
+            .contentShape(Rectangle())
         }
-        .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < 0 } action: { above in
-            if above { passed += 1 }
-        }
-        .scrollTransition(axis: .vertical) { content, phase in
-            let shrinks = !still && phase == .topLeading
-            return content
-                .scaleEffect(shrinks ? 0.93 : 1, anchor: .bottom)
-                .opacity(shrinks ? 0.4 : 1)
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue(reach.map { $0 ? "reachable" : "not reachable" } ?? "")
+        .accessibilityHint(reach == nil ? "Shows every machine" : "Shows only \(name)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
+
+    /// The chosen machine's limits, or under `All` the paired machine's. The line keeps its
+    /// height with none, so the list does not jump between chips.
+    private var limits: some View {
+        let line = RowText.limits(model.meters)
+        return Text(line.isEmpty ? " " : line)
+            .font(.footnote.monospacedDigit())
+            .foregroundStyle(Theme.muted)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .accessibilityLabel(line.isEmpty ? "" : "Limits: " + line)
+            .accessibilityHidden(line.isEmpty)
+            .accessibilityIdentifier("limits")
+    }
+
+    // MARK: The list
+
+    /// The island's dots while the first list comes; the list fades in once they took its states.
+    @ViewBuilder private var loadingDots: some View {
+        switch model.loading {
+        case .waiting where !model.links.isEmpty:
+            LoadingDots(line: model.reachLines.first ?? "Loading sessions…", arrived: nil)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        case .arrived(let dots):
+            LoadingDots(line: LoadingDots.counts(dots), arrived: dots)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        case .waiting, .done:
+            EmptyView()
         }
     }
 
-    private func other(_ lines: [OtherLine], lit: String?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("Other sessions")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.fg)
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(lines.count)")
-                    .font(.caption)
-                    .foregroundStyle(Theme.muted)
-            }
-            .frame(minHeight: 44)
-            ForEach(lines) { line in
-                Button { open(line.session) } label: {
-                    HStack(spacing: 8) {
-                        Text(line.session.name)
-                            .foregroundStyle(Theme.fg)
-                            .lineLimit(1)
-                        Text(line.word)
-                            .foregroundStyle(Theme.muted)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text(line.session.host)
-                            .font(.caption)
-                            .foregroundStyle(Theme.faint)
-                    }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .background(lit == "other " + line.id ? Theme.wash : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(alignment: .leading) {
-                        if lit == "other " + line.id {
-                            Capsule().fill(Theme.accent).frame(width: 3, height: 22)
+    private var list: some View {
+        List {
+            notices
+            ForEach(model.sections) { section in
+                Section {
+                    ForEach(section.items) { item in
+                        switch item {
+                        case .session(let row): rowView(row)
+                        case .review(let review): reviewRow(review)
                         }
                     }
-                    .contentShape(Rectangle())
+                } header: {
+                    if !section.name.isEmpty {
+                        header(section.name, count: section.count)
+                    }
                 }
-                .id("other " + line.id)
-                .accessibilityLabel("\(line.session.name), \(line.word), \(line.session.host)")
-                .accessibilityHint("Opens the session")
-                .accessibilityIdentifier("other-\(line.session.name)")
-                Divider().overlay(Theme.hair)
             }
+            if model.sections.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty,
+               model.links.contains(where: { $0.state != nil }) {
+                Text("No sessions")
+                    .foregroundStyle(Theme.muted)
+                    .plainRow()
+                    .accessibilityIdentifier("empty")
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Theme.bg)
+        .environment(\.defaultMinListRowHeight, 44)
+        .refreshable { await model.refresh() }
+        .rowAskDialogs(asks, model: model, onResult: swiped)
+    }
+
+    /// A group's dot, name and count. An empty group is never sent, so it draws nothing.
+    private func header(_ name: String, count: Int) -> some View {
+        HStack(spacing: 8) {
+            if let dot = IslandLook.dot(ofGroup: name) {
+                DotView(dot: dot, size: 8)
+                    .accessibilityHidden(true)
+            }
+            Text(name)
+                .font(.caption.weight(.semibold))
+                .tracking(0.8)
+                .foregroundStyle(Theme.muted)
+            Text("\(count)")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(Theme.faint)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.bg)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), \(count)")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("group-\(name)")
+    }
+
+    /// A session: its name and machine, and what it says or asks. Its words are drawn again only
+    /// when they change: a state or a clock tick that leaves them as they were must not lay the
+    /// row out again while a swipe holds it open, or it twitches up and down. The tap, the hold,
+    /// VoiceOver's acts and the swipes sit on the list row itself, outside the words, as when
+    /// the swipes worked on a phone (0.9.13): inside the words, a swipe went nowhere on a phone.
+    private func rowView(_ row: NeedsYouModel.Row) -> some View {
+        let s = row.session
+        let line = RowText.line(s)
+        return SessionRow(row: row, place: RowText.place(s, now: model.now), away: model.away(row))
+            .equatable()
+            .contentShape(Rectangle())
+            .onTapGesture { tap(row) }
+            .onLongPressGesture(minimumDuration: 0.5) { open(row) }
+            .plainRow()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(s.name), \(s.host), \(line)")
+            .accessibilityHint(s.headless ? "Runs without a pane" : (s.asks ? "Opens the answer" : "Opens the session"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { tap(row) }
+            .accessibilityAction(named: "Open session") { open(row) }
+            .accessibilityIdentifier("row-\(s.host)-\(s.name)")
+            .rowSwipes(row, model: model, asks: asks, onResult: swiped)
+    }
+
+    private func swiped(_ result: SwipeResult) {
+        switch result {
+        case .undo(let line, let row): undo = Undo(line: line, row: row)
+        case .refused(let why): notice = why
         }
     }
 
-    /// A computer that needs an update, or a feed that stopped: one line each, and a way on. A
-    /// cancelled Face ID stops every computer with one line and one Try again.
+    /// A change that waits for the owner's review: a tap opens the review.
+    private func reviewRow(_ review: NeedsYouModel.Review) -> some View {
+        let card = review.card
+        let line = RowText.review(card)
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("±")
+                .font(.footnote)
+                .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(card.name)
+                        .foregroundStyle(Theme.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(card.branch)
+                        .font(.caption)
+                        .foregroundStyle(Theme.faint)
+                        .lineLimit(1)
+                }
+                Text(line)
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.muted)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { self.review = review }
+        .plainRow()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(card.name), \(line)")
+        .accessibilityHint("Opens the review")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { self.review = review }
+        .accessibilityIdentifier("review-\(card.name)")
+    }
+
+    @ViewBuilder
+    private func reviewEntry(_ review: NeedsYouModel.Review) -> some View {
+        if let found = model.reviewHost(review) {
+            ReviewEntry(
+                review: review.card,
+                host: found.core,
+                onChat: { id in
+                    chat = SessionTarget(host: found.host, id: id, name: review.card.name)
+                    self.review = nil
+                },
+                onClose: { self.review = nil }
+            )
+        } else {
+            Theme.bg
+                .ignoresSafeArea()
+                .onAppear { self.review = nil }
+        }
+    }
+
+    /// A desk too old for the list, a machine the desk cannot reach, a computer that needs an
+    /// update, a feed that stopped, a computer not reached yet: one line each, over the list.
     @ViewBuilder
     private var notices: some View {
-        ForEach(model.links) { link in
-            if case .fallback(let outdated) = link.phase {
-                Button { onConsole(link.host) } label: {
-                    Text(Opening.fallbackLine(host: link.label, update: outdated))
-                        .foregroundStyle(Theme.warn)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+        ForEach(model.outdatedDesks, id: \.self) { desk in
+            Text("Update matchblox on \(desk) to see every machine")
+                .foregroundStyle(Theme.warn)
+                .plainRow()
+        }
+        ForEach(model.unreachable) { machine in
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(machine.name): not reachable — \(machine.via) tries again")
+                    .foregroundStyle(Theme.muted)
+                if model.chip == .machine(machine.source), !machine.why.isEmpty {
+                    Text(machine.why)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.faint)
                 }
-                .accessibilityHint("Opens the console of \(link.label)")
+            }
+            .plainRow()
+        }
+        ForEach(model.links.filter { !model.pairing.hidden.contains(.own($0.id)) }) { link in
+            if case .outdated(let outdated) = link.phase {
+                let line = Text(Opening.fallbackLine(host: link.label, update: outdated))
+                    .foregroundStyle(Theme.warn)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                Group {
+                    if let onConsole {
+                        Button { onConsole(link.host) } label: { line.contentShape(Rectangle()) }
+                            .accessibilityHint("Opens the console of \(link.label)")
+                    } else {
+                        line
+                    }
+                }
+                .plainRow()
             }
         }
         ForEach(model.problems, id: \.self) { problem in
@@ -404,87 +363,270 @@ struct NeedsYouView: View {
                 Text(problem)
                     .foregroundStyle(Theme.neg)
                 Button("Try again") { model.retry(problem) }
+                    .buttonStyle(.plain)
                     .foregroundStyle(Theme.accent)
                     .frame(minHeight: 44)
             }
+            .plainRow()
+        }
+        ForEach(model.reachLines, id: \.self) { line in
+            Text(line)
+                .foregroundStyle(Theme.muted)
+                .plainRow()
+        }
+    }
+
+    // MARK: Overlays
+
+    @ViewBuilder
+    private var bannerView: some View {
+        if let row = model.banner {
+            Button { model.sheet = row } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    RowText.mark(row.session.agent)
+                        .foregroundStyle(Theme.accent)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.session.name)
+                            .font(.headline)
+                            .foregroundStyle(Theme.fg)
+                        Text(RowText.line(row.session))
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.muted)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    Text(row.session.host)
+                        .font(.caption)
+                        .foregroundStyle(Theme.faint)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.wash, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hair, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 12)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("banner")
+            .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
         }
     }
 
     @ViewBuilder
-    private func empty(_ cards: Cards) -> some View {
-        if model.links.allSatisfy({ $0.state == nil }) {
-            Text("Connecting to \(model.links.map(\.label).joined(separator: ", "))…")
-                .foregroundStyle(Theme.muted)
-                .frame(minHeight: 44)
-        } else {
-            let working = cards.other.filter { $0.word == "Working" }.count
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Nothing needs you")
-                    .font(.title3)
+    private var noticeView: some View {
+        if let notice {
+            Text(notice)
+                .font(.subheadline)
+                .foregroundStyle(Theme.fg)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Theme.wash, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
+                .padding(.bottom, 24)
+                .transition(.opacity)
+                .onTapGesture { self.notice = nil }
+                .task(id: notice) {
+                    try? await Task.sleep(for: .seconds(3))
+                    guard !Task.isCancelled else { return }
+                    self.notice = nil
+                }
+        }
+    }
+
+    /// The line after a hold or a snooze, and Undo, which lets the row go. A notice replaces it.
+    @ViewBuilder
+    private var undoView: some View {
+        if let undo {
+            HStack(spacing: 16) {
+                Text(undo.line)
+                    .font(.subheadline)
                     .foregroundStyle(Theme.fg)
-                Text(working == 1 ? "1 session works." : "\(working) sessions work.")
-                    .foregroundStyle(Theme.muted)
-                ForEach(model.reachLines, id: \.self) { line in
-                    Text(line)
-                        .foregroundStyle(Theme.muted)
+                    .accessibilityIdentifier("undo-line")
+                Button("Undo") {
+                    self.undo = nil
+                    let row = undo.row
+                    Task {
+                        if case .refused(let why) = await model.send(.park(row.session, on: false), for: row, what: "undo") {
+                            notice = why
+                        }
+                    }
                 }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("undo")
             }
-            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .background(Theme.wash, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
+            .padding(.bottom, 24)
+            .transition(.opacity)
+            .task(id: undo) {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                self.undo = nil
+            }
         }
     }
 
-    /// The session's pane: its finished turn is seen.
-    private func open(_ session: PhoneSession) {
-        guard let host = model.host(of: session) else { return }
-        model.opened(session)
-        onSession(host, session.number)
+    #if DEBUG
+    /// The UI tests' count of the acts the demo received, and the last one with its machine.
+    @ViewBuilder
+    private var demoActs: some View {
+        if ProcessInfo.processInfo.arguments.contains("-demoActLog") {
+            let sent = DemoActs.shared.sent
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(sent.count) acts sent")
+                    .accessibilityIdentifier("demo-acts")
+                    .accessibilityValue(sent.last.map { $0.recID + " " + $0.host } ?? "")
+                // Every field of the last act, as the desk reads it.
+                Text(" ")
+                    .accessibilityIdentifier("demo-act-last")
+                    .accessibilityValue(sent.last.map {
+                        "\($0.recID) host=\($0.host) text=\($0.text) confirm=\($0.confirm) id=\($0.id)"
+                    } ?? "")
+            }
+            .font(.caption2)
+            .foregroundStyle(Theme.faint)
+            .padding(.leading, 16)
+        }
+    }
+    #endif
+
+    // MARK: Taps
+
+    /// A row that asks opens its answer; a head with no pane says so; any other row opens.
+    private func tap(_ row: NeedsYouModel.Row) {
+        if row.session.headless {
+            notice = "This chain runs without a pane"
+        } else if row.session.asks {
+            model.sheet = row
+        } else {
+            open(row)
+        }
     }
 
-    /// `✕`, which turns into its label; the second tap runs `clear`. Clearing answers nothing.
-    private func clearButton(label: String, spoken: String, id: String, clear: @escaping () -> Void) -> some View {
-        let key = id
-        let on = armed == key
-        return Button {
-            if on {
-                armed = nil
-                withAnimation(move) { clear() }
-            } else {
-                withAnimation(move) { armed = key }
-                Task {
-                    try? await Task.sleep(for: .seconds(4))
-                    if armed == key { withAnimation(move) { armed = nil } }
-                }
-            }
-        } label: {
-            Text(on ? label : "✕")
-                .font(.subheadline.weight(on ? .semibold : .regular))
-                .foregroundStyle(on ? Theme.neg : Theme.muted)
-                .padding(.horizontal, on ? 12 : 0)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+    private func open(_ row: NeedsYouModel.Row) {
+        guard !row.session.headless else {
+            notice = "This chain runs without a pane"
+            return
         }
-        .accessibilityLabel(on ? label : spoken)
-        .accessibilityIdentifier(id)
+        guard let target = model.target(of: row) else { return }
+        onSession(target)
     }
 
     private var move: Animation {
-        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.5, dampingFraction: 0.85)
+        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.9)
+    }
+}
+
+private extension View {
+    /// A list row on the console's ground: no row colour, a hairline between rows.
+    func plainRow() -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .listRowBackground(Theme.bg)
+            .listRowSeparatorTint(Theme.hair)
+            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+    }
+}
+
+/// The words of one session row of home. Equal words draw nothing new.
+struct SessionRow: View, Equatable {
+    let row: NeedsYouModel.Row
+    let place: String
+    let away: Bool
+
+    nonisolated static func == (a: SessionRow, b: SessionRow) -> Bool {
+        a.row == b.row && a.place == b.place && a.away == b.away
     }
 
-    static func dot(_ phase: NeedsYouModel.Phase) -> Color {
-        switch phase {
-        case .live: Theme.accent
-        case .connecting, .reaching(_, says: false): Theme.muted
-        case .reaching(_, says: true), .fallback: Theme.faint
+    var body: some View {
+        let s = row.session
+        let line = RowText.line(s)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            RowText.mark(s.agent)
+                .font(.footnote)
+                .foregroundStyle(s.asks ? Theme.accent : Theme.faint)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(s.name)
+                        .foregroundStyle(Theme.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(place)
+                        .font(.caption)
+                        .foregroundStyle(Theme.faint)
+                        .lineLimit(1)
+                }
+                Text(line)
+                    .font(.subheadline)
+                    .foregroundStyle(s.asks ? Theme.fg : Theme.muted)
+                    .lineLimit(1)
+            }
         }
+        .padding(.vertical, 6)
+        .opacity(away ? 0.55 : 1)
+    }
+}
+
+/// The words a row shows.
+enum RowText {
+    /// The agent's mark, its maker's, in the row's colour; a dot for an agent with none.
+    static func mark(_ agent: String) -> Text {
+        guard let asset = AgentMark.asset(agent) else { return Text("●") }
+        return Text(Image(asset))
     }
 
-    static func word(_ phase: NeedsYouModel.Phase) -> String {
-        switch phase {
-        case .live: "live"
-        case .connecting, .reaching(_, says: false): "connecting"
-        case .reaching(_, says: true): "can't reach yet"
-        case .fallback: "needs an update"
+    static func source(_ s: PhoneSession) -> String {
+        [s.repo, s.host].filter { !$0.isEmpty }.joined(separator: " · ").uppercased()
+    }
+
+    /// The question it asks, else the last line it said.
+    static func line(_ s: PhoneSession) -> String {
+        if s.headless { return "Runs without a pane" }
+        if let q = s.ask?.questions.first?.question, !q.isEmpty { return q }
+        if let until = s.heldUntil { return "Held until \(until.formatted(date: .omitted, time: .shortened))" }
+        return s.said.last ?? s.word
+    }
+
+    /// `build-box · 4 min`.
+    static func place(_ s: PhoneSession, now: Date) -> String {
+        [s.host, age(s.statusAt, now: now)].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// `Waits for your review · 3 files · +40 −2`, and `· drops 2 commits` for a rewrite.
+    static func review(_ card: ReviewCard) -> String {
+        let state = card.state == "pushed-unreviewed" ? "Pushed with no review" : "Waits for your review"
+        let files = card.files == 1 ? "1 file" : "\(card.files) files"
+        let drops = card.drops == 0 ? "" : card.drops == 1 ? " · drops 1 commit" : " · drops \(card.drops) commits"
+        return "\(state) · \(files) · +\(card.added) −\(card.removed)" + drops
+    }
+
+    /// `5h 42% · week 18%`.
+    static func limits(_ meters: [PhoneMeter]) -> String {
+        meters.map { meter in
+            let window = meter.window == "wk" ? "week" : meter.window
+            return "\(window) \(Int(meter.percent.rounded()))%"
+        }.joined(separator: " · ")
+    }
+
+    /// `4 min ago`, or `just now`.
+    static func ago(_ at: Date, now: Date) -> String {
+        let age = age(at, now: now)
+        return age == "now" ? "just now" : age + " ago"
+    }
+
+    static func age(_ at: Date?, now: Date) -> String {
+        guard let at else { return "" }
+        let minutes = Int(now.timeIntervalSince(at) / 60)
+        switch minutes {
+        case ..<1: return "now"
+        case ..<60: return "\(minutes) min"
+        case ..<1440: return "\(minutes / 60) h"
+        default: return "\(minutes / 1440) d"
         }
     }
 }

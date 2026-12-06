@@ -6,6 +6,122 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Every machine's sessions on your phone.** Pocket pairs with one
+  computer, your desk, and shows the sessions of every machine in its
+  hosts file, one hop deep, in the desk's own list and order. A chip for
+  each machine, then `All`, picks whose rows and limits show. A machine
+  out of reach says so in one line, never as an empty list. A
+  `build-box` session opens, answers and buzzes like a desk one, through
+  the desk. A machine you also paired directly shows once, and Settings
+  offers to remove that pairing. Two computers that list each other show
+  each session once, with one chip each. A desk on an older matchblox says
+  `Update matchblox on desk to see every machine`.
+- **Swipe to hold, snooze or kill.** Swipe a row right to hold it, left
+  to snooze it for 15 min, 1 h or until it asks again, or to kill it. A
+  kill always asks first. Each swipe acts on the session's own machine, so
+  the console shows it too.
+- **Esc and ^C one tap away.** In a session, Pocket's key row rests on
+  `◂ ↑ ↓ ⏎ Esc ^C`.
+- **The island shows every session as dots.** The Dynamic Island, the
+  lock screen, the Watch Smart Stack and CarPlay show one dot for each
+  session on every machine, and one match for the 5 h limit: its wood is
+  what the window has left, it burns while agents work, smoulders under
+  smoke while one waits, and turns cold blue when a limit stops them. A
+  tap goes to the next session that needs you.
+- **Pocket loads as the island.** While Pocket waits for its first
+  list, home shows the island's dots flashing at random through red,
+  yellow and grey, and a line that says what it waits for. When the list
+  comes, each dot takes its session's state, then the list fades in. With
+  Reduce Motion on, no dot blinks.
+- **Dots name the state at a glance.** Each group on home has its dot:
+  red for NEEDS YOU, yellow for WORKING, grey for QUIET. In a session,
+  the top bar shows the session's own dot beside its name, and it
+  changes as the session does.
+- **Tap a session, land on its pane.** A tap on a row, a buzz or the
+  island opens that agent's own screen in Pocket, with up to 2000 lines of
+  its history drawn. Scroll it with your finger, hold to select and copy,
+  and type with the keyboard up. `‹` or a swipe in from the left edge goes
+  back to Needs you. Lock the phone and come back to the same session,
+  caught up. A dropped link dims the screen with
+  `Can't reach desk · trying again` until the link is back. The computer
+  needs matchblox 0.74.0 or later and tmux 3.2 or later.
+- **Raw console keeps the old way.** Turn on `Raw console` in Settings,
+  and a computer, a row, a buzz or the island opens that computer's
+  console on its list. Off, the default, Pocket never shows the console.
+- **Each agent shows its own mark.** Pocket's rows, answer sheet, key
+  belt and tray show each agent's own mark, in the theme's ink: Claude
+  Code, Codex, OpenCode and Grok Build (formerly Cursor), which Pocket
+  and the console now name Grok Build.
+
+### Changed
+
+- **The app icon opens a drawer.** Settings › App icon in Pocket shows
+  the icon in use, and a tap opens a drawer of all 16 colour sets. A tap
+  on a set makes it the icon, and the drawer stays open to show it.
+- **Pocket reviews the card you opened.** A session with a card for each
+  branch it pushed shows the one you tapped: Pocket names its branch and
+  head to the desk. The review names the change it shows as
+  `base..head`, a rewrite's row counts the commits it drops, and a held
+  push's card can be dismissed from the review; the push still waits on
+  the desk.
+- **One NEEDS YOU, on every screen.** The console's list, its sidebar and
+  Pocket show the same four groups, in this order: `NEEDS YOU`, `WORKING`,
+  `QUIET` and `HELD`. A finished turn sits in `QUIET` with its `✓`. In
+  Pocket a change that waits for your review is a row of `NEEDS YOU`, right
+  after its session, not a `REVIEW` group above the list.
+- **Pocket's home is one plain list.** The cards, piles, sidebar,
+  grouping switch and match head on home are gone. A tap opens the answer
+  sheet only when the agent asks; otherwise it opens the session, and a
+  long press always does. Pocket keeps no snooze or clear of its own:
+  holds and snoozes live on the desk.
+- **Your machine's service dials every host.** The console dials no host
+  itself. The service links to each host in the hosts file once, and the
+  console and the phone read every host from it. A jump still uses your
+  own ssh.
+
+### Fixed
+
+- **`BOX` shows the way back.** Home over a session
+  showed a plain `‹ name` line beside settings' `‹ Needs you`, which left
+  the session. Now the way back is iOS's back, alone at the top left.
+- **Pull down to refresh home.** A pull did nothing. Now each computer out
+  of reach dials again at once, and the pull lets go when every one is
+  live, or after 5 s.
+- **Swipe to snooze works again.** In Pocket 0.9.14 a row's swipes could
+  stop answering on a phone. The row's tap, hold and swipes sit on the
+  list row again, as before.
+- **A held belt key repeats.** Holding ⌫ or an arrow on the key belt
+  sent one press. Now it repeats as a keyboard does: after half a second,
+  ten times a second.
+- **The phone keyboard's delete repeats.** Holding delete on the phone's
+  keyboard over an agent's text sent one backspace, in Pocket 0.9.15 too.
+  Now it keeps deleting until you let go.
+- **`/` reaches the agent from the belt.** In a session the belt's `/`
+  showed as off. Now a session's Steer ends with `/`, and the console's
+  `/` in your own layout types a slash into the agent's pane too.
+- **Phone answers no longer lag.** Each answer, hold or snooze from
+  Pocket, and each change on a linked machine, sent every console and every
+  desk link the whole state again, changed or not, and the phone the
+  desk's whole list more than once a second. Now a console, a link or a
+  phone hears the state only when it changed, and Pocket draws its list
+  again only when a state changes it.
+- **A tap opens the session it names.** In Pocket 0.9.4 a tapped session
+  showed a striking match, then nothing, or the console's list. Now it
+  opens on the session's pane, sessions past 9 and with no number too.
+- **The keyboard leaves the input line visible.** The keyboard hid the
+  agent's input line. Now the pane shrinks above it, in the raw console
+  too, and what you type shows.
+- **`BOX` opens home.** It closed the drawer, and home never opened.
+- **The console keeps its header after resizing.** When Pocket's
+  console changed size while it drew, its top rows could keep old text:
+  "reading your matches…" in place of the header, and a lone count. Now
+  each full redraw starts from the whole screen.
+- **The demo leaves once you pair.** Pocket offered the demo beside a real
+  computer and listed it as a machine. Only a phone with no computer offers
+  it now.
+
 ## [0.77.0] - 2026-12-06
 
 ### Added

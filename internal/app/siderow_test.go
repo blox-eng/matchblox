@@ -180,7 +180,7 @@ func TestSideMatchHasAGlyphForEachState(t *testing.T) {
 	want := map[sideState]string{sideNeed: "╿", sideDone: "✓", sideWork: "✦", sideHeld: "╽", sideIdle: "╵"}
 	for h, g := range want {
 		if got := ansi.Strip(m.sideMatch(sample.Session{}, h)); got != g {
-			t.Errorf("%s: %q, want %q", h.head(), got, g)
+			t.Errorf("%s: %q, want %q", h, got, g)
 		}
 	}
 }

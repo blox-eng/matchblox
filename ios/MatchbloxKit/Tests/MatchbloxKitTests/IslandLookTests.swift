@@ -1,10 +1,11 @@
 import CryptoKit
 import XCTest
 @testable import MatchbloxKit
+import struct MatchbloxKit.Host
 
 final class IslandLookTests: XCTestCase {
     let utc = TimeZone(identifier: "UTC")!
-    let names = IslandNames(sessions: [3: "api"], accounts: [1: "Max"])
+    let names = IslandNames(sessions: [3: "api"], accounts: [1: "Max"], machines: ["0badc0de": "build-box"])
 
     func fixture() throws -> IslandState { try PushFixture.load("content-state") }
 
@@ -12,64 +13,230 @@ final class IslandLookTests: XCTestCase {
         IslandState.Top(n: 3, state: state, pct: pct, out: out)
     }
 
-    func testEachStateHasItsWordsAndMatch() {
-        let out = Date(timeIntervalSince1970: 1_792_600_800)  // 2026-10-21 16:40 UTC
-        XCTAssertEqual(IslandLook.word(top("burns"), zone: utc), "✦ burns")
-        XCTAssertEqual(IslandLook.word(top("waits"), zone: utc), "╿ waits")
-        XCTAssertEqual(IslandLook.word(top("done"), zone: utc), "╿ done")
-        XCTAssertEqual(IslandLook.word(top("out", out: out), zone: utc), "out until 16:40")
-        XCTAssertEqual(IslandLook.word(nil, zone: utc), "")
-        XCTAssertEqual(IslandLook.compact(top("burns"), names: names), "api")
-        XCTAssertEqual(IslandLook.compact(top("out", out: out), names: names, zone: utc), "out 16:40")
-        XCTAssertEqual(IslandLook.compact(nil, names: names), "quiet")
-        XCTAssertEqual(IslandLook.match(top("burns", pct: 62)), .init(state: .burns, front: 0.62))
-        XCTAssertEqual(IslandLook.match(top("burns", pct: 0)), .init(state: .burns, front: 0.03))
-        XCTAssertEqual(IslandLook.match(top("done", pct: 40)).front, 1)
-        XCTAssertEqual(IslandLook.match(top("sleeps")).state, .quiet)
-        XCTAssertEqual(IslandLook.match(nil).state, .quiet)
-    }
-
-    // MARK: what needs you (2026-11-27)
-
-    func needing(_ need: Int, _ kinds: [String]) -> IslandState {
-        var s = IslandState(host: "f10f7812", burn: 1, wait: 0, top: top("waits"), accounts: [], stoker: false)
-        s.need = need
-        s.needs = kinds.enumerated().map { IslandState.Need(n: $0.offset + 3, kind: $0.element) }
+    func state(_ dots: String, wait: Int = 0, burn: Int = 0, top: IslandState.Top? = nil, more: Int = 0) -> IslandState {
+        var s = IslandState(host: "f10f7812", burn: burn, wait: wait, top: top, accounts: [], stoker: false)
+        s.dots = dots
+        s.more = more
         return s
     }
+
+    // MARK: the dots (owner, 2026-12-05)
+
+    func testEachLetterIsADotAndAnUnknownOneIsIdle() {
+        XCTAssertEqual(IslandLook.dots(state("wbidoz")), [.waits, .works, .idle, .done, .out, .idle])
+    }
+
+    /// An older desk sends no dots: its counts give them, the waits first.
+    func testAnOldDeskDotsItsCounts() throws {
+        let old = #"{"host":"f10f7812","burn":2,"wait":1,"accounts":[],"stoker":false}"#
+        let s = try JSONDecoder().decode(IslandState.self, from: Data(old.utf8))
+        XCTAssertEqual(s.dots, "")
+        XCTAssertEqual(s.more, 0)
+        XCTAssertNil(s.back)
+        XCTAssertEqual(IslandLook.dots(s), [.waits, .works, .works])
+    }
+
+    func testTheDotsRoundTrip() throws {
+        var s = state("wwbi", more: 3)
+        s.back = Date(timeIntervalSince1970: 1_792_600_800)
+        let again = try JSONDecoder().decode(IslandState.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(again, s)
+        let go = #"{"host":"f10f7812","burn":0,"wait":0,"accounts":[],"stoker":false,"dots":"oo","back":"2026-10-21T16:40:00Z"}"#
+        let read = try JSONDecoder().decode(IslandState.self, from: Data(go.utf8))
+        XCTAssertEqual(read.dots, "oo")
+        XCTAssertEqual(read.back, Date(timeIntervalSince1970: 1_792_600_800))
+    }
+
+    /// The compact shows ten in the desk's order, every wait among them, and the rest as `+N`
+    /// with the sessions past the desk's 24.
+    func testTheCompactShowsTenWithEveryWaitAndCountsTheRest() {
+        let few = IslandLook.dotsShown(state("wbid"), max: IslandLook.compactDots)
+        XCTAssertEqual(few.dots, [.waits, .works, .idle, .done])
+        XCTAssertEqual(few.more, 0)
+        XCTAssertNil(IslandLook.moreText(few.more))
+
+        let many = IslandLook.dotsShown(state(String(repeating: "b", count: 12) + "w" + "ii", more: 2), max: 10)
+        XCTAssertEqual(many.dots.count, 10)
+        XCTAssertEqual(many.dots.last, .waits, "the wait is shown, in its place")
+        XCTAssertEqual(Array(many.dots.prefix(9)), Array(repeating: .works, count: 9))
+        XCTAssertEqual(many.more, 7)
+        XCTAssertEqual(IslandLook.moreText(many.more), "+7")
+
+        let waits = IslandLook.dotsShown(state(String(repeating: "w", count: 12)), max: 10)
+        XCTAssertEqual(waits.dots, Array(repeating: .waits, count: 10))
+        XCTAssertEqual(waits.more, 2)
+    }
+
+    /// The compact fills from the camera outward: two dots a column, the first column nearest it.
+    func testTheCompactFillsFromTheCameraOutward() {
+        let slots = (0..<10).map { IslandLook.compactSlot($0) }
+        XCTAssertEqual(slots.map { $0.column }, [0, 0, 1, 1, 2, 2, 3, 3, 4, 4])
+        XCTAssertEqual(slots.map { $0.row }, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1])
+    }
+
+    func testTheWideFacesReadTwoRowsOfTwelve() {
+        let rows = IslandLook.dotRows(Array(repeating: .idle, count: 14))
+        XCTAssertEqual(rows.map(\.count), [12, 2])
+        XCTAssertEqual(IslandLook.dotRows([.waits]).count, 1)
+        XCTAssertEqual(IslandLook.dotRows([]).count, 0)
+        XCTAssertEqual(IslandLook.dotRows(Array(repeating: .idle, count: 12), perRow: 6).map(\.count), [6, 6], "the Smart Stack's")
+    }
+
+    // MARK: the limit match
+
+    func account(_ n: Int, _ pct: Int, idle: Bool = false, name: String = "5h", resets: Date? = nil) -> AccountUse {
+        AccountUse(n: n, windows: [WindowUse(name: name, pct: pct, resets: resets), WindowUse(name: "wk", pct: 95)], lasts: true, idle: idle)
+    }
+
+    /// The wood is what is left of the fullest unspent 5 h window of the working accounts.
+    func testTheMatchIsWhatIsLeftOfTheFiveHours() {
+        var s = state("bi", burn: 1)
+        s.accounts = [account(1, 40), account(2, 70), account(3, 90, idle: true)]
+        XCTAssertEqual(IslandLook.limitMatch(s), .init(left: 0.3, head: .lit))
+        var spent = WindowUse(name: "5h", pct: 100)
+        spent.spent = true
+        s.accounts[1].windows[0] = spent
+        XCTAssertEqual(IslandLook.limitMatch(s).left, 0.6, "a spent window stops nothing")
+        s.accounts = []
+        XCTAssertEqual(IslandLook.limitMatch(s).left, 1, "no window known: the wood is whole")
+    }
+
+    func testTheHeadIsLitWhileWorkRunsUnlitWhenQuietAndBlueWhenALimitStops() {
+        XCTAssertEqual(IslandLook.limitMatch(state("wib")).head, .lit)
+        XCTAssertEqual(IslandLook.limitMatch(state("wid")).head, .unlit)
+        XCTAssertEqual(IslandLook.limitMatch(state("")).head, .unlit)
+        var stopped = state("oowi")
+        stopped.accounts = [account(1, 100, idle: true), account(2, 20, idle: true)]
+        XCTAssertTrue(IslandLook.stopped(stopped))
+        XCTAssertEqual(IslandLook.limitMatch(stopped), .init(left: 0, head: .stopped), "with none working, every account's 5 h")
+        XCTAssertFalse(IslandLook.stopped(state("ob", burn: 1)), "work still runs")
+    }
+
+    /// The old match's looks: work burns it, a wait without work smoulders under smoke, quiet
+    /// leaves it unlit, a limit makes it cold; smoke rises over a flame too while something waits.
+    func testTheMatchBurnsAsTheOldOneDid() {
+        XCTAssertEqual(IslandLook.limitBurn(state("bi", burn: 1)), .flame)
+        XCTAssertEqual(IslandLook.limitBurn(state("wib")), .flame)
+        XCTAssertTrue(IslandLook.limitSmokes(state("wib")))
+        XCTAssertFalse(IslandLook.limitSmokes(state("bi", burn: 1)))
+        XCTAssertEqual(IslandLook.limitBurn(state("wid")), .smoulders)
+        XCTAssertTrue(IslandLook.limitSmokes(state("wid")))
+        XCTAssertEqual(IslandLook.limitBurn(state("id")), .unlit)
+        XCTAssertEqual(IslandLook.limitBurn(state("")), .unlit)
+        var stopped = state("oowi")
+        stopped.accounts = [account(1, 100, idle: true)]
+        XCTAssertEqual(IslandLook.limitBurn(stopped), .cold)
+        XCTAssertFalse(IslandLook.limitSmokes(stopped), "a cold match does not smoke")
+    }
+
+    /// The flame flickers, a smouldering head drifts smoke, unlit and cold are still; Reduce
+    /// Motion stills every one.
+    func testEachLookMovesItsOwnWayAndReduceMotionStillsIt() {
+        let burns: [IslandLook.LimitBurn] = [.flame, .smoulders, .unlit, .cold]
+        XCTAssertEqual(burns.map { IslandLook.limitMotion($0, reduceMotion: false) }, [.flicker, .drift, .still, .still])
+        XCTAssertEqual(burns.map { IslandLook.limitMotion($0, reduceMotion: true) }, [.still, .still, .still, .still])
+    }
+
+    func testALimitSaysWhenTheAgentsComeBack() {
+        let at = Date(timeIntervalSince1970: 1_792_600_800)  // 16:40 UTC
+        var s = state("oo")
+        s.back = at
+        XCTAssertEqual(IslandLook.back(s, zone: utc), "Back at 16:40")
+        XCTAssertEqual(IslandLook.beside(s, zone: utc), .back("16:40"))
+        s.back = nil
+        s.accounts = [account(1, 100, idle: true, resets: at.addingTimeInterval(600))]
+        XCTAssertEqual(IslandLook.back(s, zone: utc), "Back at 16:50", "the window the limit filled resets")
+        s.accounts = []
+        XCTAssertEqual(IslandLook.back(s, zone: utc), "Back soon")
+    }
+
+    // MARK: beside the camera
+
+    func testBesideTheCameraWaitsThenWorkThenTheReturn() {
+        XCTAssertEqual(IslandLook.beside(state("wwbo", wait: 2, burn: 1)), .waits(2))
+        XCTAssertEqual(IslandLook.beside(state("wwbo", wait: 2, burn: 1))?.text, "╿ 2")
+        XCTAssertEqual(IslandLook.beside(state("bbid", burn: 2)), .works(2))
+        XCTAssertEqual(IslandLook.beside(state("bbid", burn: 2))?.text, "✦ 2")
+        XCTAssertNil(IslandLook.beside(state("iid")))
+        XCTAssertEqual(IslandLook.beside(state("", wait: 1)), .waits(1), "an older desk's count")
+    }
+
+    // MARK: who needs you
 
     func testWhatNeedsYouIsWorded() {
         XCTAssertEqual(IslandLook.ask("command"), "asks to run a command")
         XCTAssertEqual(IslandLook.ask("question"), "asks you a question")
+        XCTAssertEqual(IslandLook.ask("review"), "waits for your review")
         XCTAssertEqual(IslandLook.ask("done"), "finished its turn")
     }
 
-    func testTheCompactNamesOneAndCountsMore() {
-        XCTAssertEqual(IslandLook.attention(needing(1, ["question"]), names: names), "api")
-        XCTAssertEqual(IslandLook.attention(needing(4, ["question", "command", "done"]), names: names), "╿ 4")
-        XCTAssertNil(IslandLook.attention(needing(0, []), names: names))
+    /// The expanded island names the next session that needs the owner, its machine when it is
+    /// not the desk's own, what it asks and `Answer`; a finished turn opens.
+    func testTheExpandedIslandNamesTheNextSessionAndItsMachine() {
+        var t = top("waits")
+        t.host = "0badc0de"
+        t.asks = true
+        var s = state("wb", wait: 1, burn: 1, top: t)
+        s.needs = [.init(n: 3, kind: "question", host: "0badc0de")]
+        XCTAssertEqual(IslandLook.next(s, names: names), .init(name: "api", machine: "build-box", detail: "asks you a question", button: "Answer"))
+        s.top = top("done")
+        s.needs = [.init(n: 3, kind: "done")]
+        XCTAssertEqual(IslandLook.next(s, names: names), .init(name: "api", detail: "finished its turn", button: "Open"))
     }
 
-    func testThreeRowsThenMore() {
-        let r = IslandLook.rows(needing(4, ["question", "command", "done"]), names: names)
-        XCTAssertEqual(r.rows.map(\.name), ["api", "session 4", "session 5"])
-        XCTAssertEqual(r.rows.map(\.ask), ["asks you a question", "asks to run a command", "finished its turn"])
-        XCTAssertEqual(r.more, "+ 1 more")
-        XCTAssertNil(IslandLook.rows(needing(2, ["done", "done"]), names: names).more)
+    func testTheExpandedIslandSaysWorkLimitOrQuiet() {
+        XCTAssertEqual(IslandLook.next(state("bbb", burn: 3, top: top("burns")), names: names), .init(name: "api and 2 more", button: "Open"))
+        XCTAssertEqual(IslandLook.next(state("b", burn: 1, top: top("burns")), names: names).name, "api")
+        var stopped = state("oo", top: top("out"))
+        stopped.back = Date(timeIntervalSince1970: 1_792_600_800)
+        XCTAssertEqual(IslandLook.next(stopped, names: names, zone: utc), .init(name: "Back at 16:40"))
+        XCTAssertEqual(IslandLook.next(state("ii", top: top("idle")), names: names), .init(name: "All quiet"))
+        XCTAssertEqual(IslandLook.next(state(""), names: names), .init(name: "All quiet"))
     }
 
-    func testTheLimitsLineLeavesOutIdleAndSpent() {
-        var s = needing(0, [])
-        var spent = WindowUse(name: "mo", pct: 100)
-        spent.spent = true
-        s.accounts = [
-            AccountUse(n: 1, windows: [WindowUse(name: "5h", pct: 62), WindowUse(name: "wk", pct: 30)], lasts: true),
-            AccountUse(n: 2, windows: [spent], lasts: true),
-            AccountUse(n: 3, windows: [WindowUse(name: "wk", pct: 90)], lasts: true, idle: true),
-        ]
-        XCTAssertEqual(IslandLook.limitsLine(s), "5h 62%")
-        s.accounts[0].idle = true
-        XCTAssertNil(IslandLook.limitsLine(s))
+    /// The lock screen: up to three sessions that need the owner, each on its machine; else one line.
+    func testTheLockScreenListsThreeThatNeedYouElseOneLine() {
+        var s = state("wwwwb", wait: 4, burn: 1, top: top("waits"))
+        s.need = 4
+        s.needs = [.init(n: 3, kind: "question"), .init(n: 4, kind: "command", host: "0badc0de"), .init(n: 5, kind: "done")]
+        XCTAssertEqual(IslandLook.lockLines(s, names: names), [
+            .init(name: "api", detail: "asks you a question"),
+            .init(name: "session 4", machine: "build-box", detail: "asks to run a command"),
+            .init(name: "session 5", detail: "finished its turn"),
+        ])
+        XCTAssertEqual(IslandLook.lockLines(state("bbb", burn: 3, top: top("burns")), names: names), [.init(name: "api and 2 more work")])
+        XCTAssertEqual(IslandLook.lockLines(state("b", burn: 1, top: top("burns")), names: names), [.init(name: "api works")])
+        XCTAssertEqual(IslandLook.lockLines(state("i"), names: names), [.init(name: "All quiet")])
+        XCTAssertEqual(IslandLook.smallLine(s, names: names), .init(name: "api", detail: "asks you a question"))
+    }
+
+    /// The desk names another machine by its tag, never by name: the phone maps the tag back
+    /// from the names the desk sent. A tag it does not know shows no machine, never the tag.
+    func testAMachineTagShowsItsNameAndAnUnknownOneShowsNothing() {
+        XCTAssertEqual(names.machine("0badc0de"), "build-box")
+        XCTAssertNil(names.machine("12345678"))
+        XCTAssertNil(names.machine(""))
+        var s = state("w", wait: 1, top: top("waits"))
+        s.top?.host = "12345678"
+        s.top?.id = "11a43da8125d"
+        s.needs = [.init(n: 3, kind: "question", host: "12345678")]
+        XCTAssertEqual(IslandLook.next(s, names: names), .init(name: "api", detail: "asks you a question", button: "Open"))
+        XCTAssertEqual(IslandLook.lockLines(s, names: names), [.init(name: "api", detail: "asks you a question")])
+        let url = IslandLook.link(s, names: names)?.absoluteString ?? ""
+        XCTAssertEqual(url, "matchblox://open?host=f10f7812", "an unknown machine opens Needs you, not a session on the desk")
+        XCTAssertFalse(url.contains("12345678"))
+    }
+
+    /// The names the desk sends on registering carry the machines by tag; an older desk sends none.
+    func testTheRegisterReplyCarriesTheMachines() throws {
+        let reply = try JSONDecoder().decode(RegisterReply.self, from: Data(#"{"ok":true,"sessions":{},"accounts":{},"machines":{"0badc0de":"build-box"}}"#.utf8))
+        XCTAssertEqual(reply.machines, ["0badc0de": "build-box"])
+        let old = try JSONDecoder().decode(RegisterReply.self, from: Data(#"{"ok":true,"sessions":{},"accounts":{}}"#.utf8))
+        XCTAssertEqual(old.machines, [:])
+        let kept = try JSONDecoder().decode(IslandNames.self, from: JSONEncoder().encode(names))
+        XCTAssertEqual(kept, names)
+        let older = try JSONDecoder().decode(IslandNames.self, from: Data(#"{"sessions":{},"accounts":{}}"#.utf8))
+        XCTAssertEqual(older.machines, [:])
     }
 
     func testAnOldStateHasNoNeeds() throws {
@@ -79,16 +246,8 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(s.needs, [])
     }
 
-    func testTheLockScreenHasNoPercentButTheExpandedHas() {
-        XCTAssertNil(IslandLook.who(top("burns", pct: 62), names: names).detail)
-        XCTAssertEqual(IslandLook.expandedWho(top("burns", pct: 62), names: names).detail, "62%")
-        XCTAssertEqual(IslandLook.who(top("waits"), names: names).detail, "waits for you")
-        XCTAssertEqual(IslandLook.who(nil, names: names).name, "All quiet")
-    }
-
     func testAnUnknownNumberShowsItsNumber() {
-        let t = IslandState.Top(n: 12, state: "waits", pct: 0)
-        XCTAssertEqual(IslandLook.who(t, names: names).name, "session 12")
+        XCTAssertEqual(IslandLook.next(state("w", wait: 1, top: IslandState.Top(n: 12, state: "waits", pct: 0)), names: names).name, "session 12")
         XCTAssertEqual(names.account(3), "account 3")
     }
 
@@ -102,19 +261,39 @@ final class IslandLookTests: XCTestCase {
         XCTAssertNil(IslandLook.staleDate(none, now: at))
     }
 
-    func testAWaitingSessionIsAnswered() {
-        XCTAssertEqual(IslandLook.button(top("waits")), "Answer")
-        XCTAssertEqual(IslandLook.button(top("burns")), "Open")
-        XCTAssertEqual(IslandLook.button(nil), "Open")
-    }
-
-    /// The link opens the top session, and the host's console when nothing is on top.
+    /// The link opens the top session by its id, and Needs you when nothing is on top.
     func testTheLinkOpensTheTopSession() throws {
         let s = try fixture()
-        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&session=3")
+        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
         var none = s
         none.top = nil
         XCTAssertEqual(IslandLook.link(none)?.absoluteString, "matchblox://open?host=f10f7812")
+    }
+
+    /// The island's top on another machine: the tap names it through the desk, and an asking top
+    /// opens its answer sheet; one that asks nothing opens the session.
+    func testIslandLinkOpensTheTopRowOnItsMachine() throws {
+        var s = try fixture()
+        s.top?.host = "0badc0de"
+        s.top?.asks = true
+        let url = try XCTUnwrap(IslandLook.link(s, names: names))
+        XCTAssertEqual(url.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d&machine=build-box&ask=1")
+        let link = try XCTUnwrap(OpenLink(url: url))
+        XCTAssertEqual(link.machine, "build-box")
+        XCTAssertTrue(link.ask)
+        let desk = Host(label: "desk", address: "desk.local", port: 22, user: "dev",
+                        fingerprint: "SHA256:8Q94EgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        XCTAssertEqual(Router.target(of: link, hosts: [desk]),
+                       SessionTarget(host: desk, id: "11a43da8125d", name: "", machine: "build-box"))
+        var onBox = PhoneSession(id: "11a43da8125d", pane: "%3", name: "question", host: "build-box", word: "idle")
+        XCTAssertTrue(link.names(onBox))
+        onBox.host = "laptop"
+        XCTAssertFalse(link.names(onBox), "the same id on another machine is another session")
+
+        s.top?.asks = false
+        XCTAssertEqual(IslandLook.link(s, names: names)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d&machine=build-box")
+        s.top?.host = ""
+        XCTAssertEqual(IslandLook.link(s, names: names)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
     }
 
     /// A face that shows nothing (a host not followed) opens nothing on a tap.
@@ -130,11 +309,9 @@ final class IslandLookTests: XCTestCase {
         let c = try XCTUnwrap(IslandLook.usageCompact(s))
         XCTAssertTrue(c.waits)
         XCTAssertEqual(c.text, "5h 93%")
-        XCTAssertTrue(IslandLook.anythingOn(s))
         s.wait = 0
         s.top = nil
         XCTAssertEqual(IslandLook.usageCompact(s)?.waits, false)
-        XCTAssertFalse(IslandLook.anythingOn(s))
         s.accounts = []
         XCTAssertNil(IslandLook.usageCompact(s))
     }
@@ -213,7 +390,7 @@ final class IslandLookTests: XCTestCase {
         let userInfo: [AnyHashable: Any] = ["buzz": ["host": "f10f7812", "n": 3, "sealed": v.sealed.base64EncodedString()]]
         let got = try XCTUnwrap(BuzzPayload.open(userInfo) { try openBuzz($0, key: key) })
         XCTAssertEqual(got.body, v.plain)
-        XCTAssertEqual(got.link.absoluteString, "matchblox://open?host=f10f7812&session=3")
+        XCTAssertEqual(got.link.absoluteString, "matchblox://open?host=f10f7812")
     }
 
     func testALockedPhoneShowsThePlaceholderNotTheLine() {
@@ -231,20 +408,41 @@ final class IslandLookTests: XCTestCase {
         XCTAssertNil(BuzzPayload.open(badHost) { try openBuzz($0, key: key) })
     }
 
-    /// The match is lit while a session lives (owner, 2026-11-27): out only when a limit
-    /// stops it or no session runs.
+    /// The tray's match is lit while it burns: out only when it went out or nothing runs. An idle
+    /// top needs nothing: a tap opens Needs you.
     func testTheMatchIsLitWhileASessionLives() {
         XCTAssertEqual(IslandLook.state(top("idle")), .idle)
         for s in ["burns", "waits", "done", "idle"] { XCTAssertTrue(IslandLook.lit(IslandLook.state(top(s))), s) }
         XCTAssertFalse(IslandLook.lit(IslandLook.state(top("out"))))
         XCTAssertFalse(IslandLook.lit(IslandLook.state(nil)))
-        // Nothing needs you: no name on the compact (that is the sign of one need),
-        // "idle" said once on the lock screen, and a tap opens the console (review).
-        XCTAssertEqual(IslandLook.word(top("idle")), "")
-        XCTAssertEqual(IslandLook.compact(top("idle"), names: names), "")
         let s = IslandState(host: "f10f7812", burn: 0, wait: 0, top: top("idle"), accounts: [], stoker: false)
         XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812")
-        XCTAssertEqual(IslandLook.who(top("idle"), names: names).name, "api")
-        XCTAssertEqual(IslandLook.who(top("idle"), names: names).detail, "idle")
+    }
+
+    /// The loading screen's dots are the rows' dots as the desk names them, in its order; past
+    /// the cap every wait stays, as on the island.
+    func testTheLoadingDotsAreTheRowsDots() {
+        let rows = ["w", "b", "i", "d", "o", "", "x"].map { PhoneSession(pane: "%1", name: "s", host: "desk", word: "idle", dot: $0) }
+        XCTAssertEqual(IslandLook.dots(of: rows), [.waits, .works, .idle, .done, .out, .idle, .idle])
+
+        let many = (0..<30).map { PhoneSession(pane: "%\($0)", name: "s", host: "desk", word: "idle", dot: $0 == 29 ? "w" : "b") }
+        let shown = IslandLook.dots(of: many)
+        XCTAssertEqual(shown.count, IslandLook.wideDots)
+        XCTAssertEqual(shown.last, .waits, "the wait past the cap stays")
+    }
+
+    /// The shared vector carries each row's dot: the desk's island letters for the same list.
+    func testTheVectorsRowsCarryTheIslandsDots() throws {
+        let desk = try PhoneState.decodeList(testdata("phone/demo.json"))[0]
+        XCTAssertEqual(String(desk.sessions.map(\.dot).joined()), "wwbidwdbibibbiiii")
+    }
+
+    /// Each group's name has its dot, in the island's colours; an older desk's names have none.
+    func testEachGroupHasItsDot() {
+        XCTAssertEqual(IslandLook.dot(ofGroup: "NEEDS YOU"), .waits)
+        XCTAssertEqual(IslandLook.dot(ofGroup: "WORKING"), .works)
+        XCTAssertEqual(IslandLook.dot(ofGroup: "QUIET"), .idle)
+        XCTAssertEqual(IslandLook.dot(ofGroup: "HELD"), .done)
+        XCTAssertNil(IslandLook.dot(ofGroup: "READY"))
     }
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -103,7 +104,7 @@ func (m Model) members(k chainKey) ([]sample.Session, []chains.Member) {
 		return s.Host == k.host && !m.isStoker(s) && mb.Same(memberOf(s))
 	}
 	for _, mb := range c.Members {
-		i := m.chainIx.spots.spot(k.host, mb)
+		i := m.chainIx.Spots.Spot(k.host, mb)
 		if i < 0 || i >= len(m.all.sessions) || !same(m.all.sessions[i], mb) { // gone, or the index is of other sessions
 			i = slices.IndexFunc(m.all.sessions, func(s sample.Session) bool { return same(s, mb) })
 		}
@@ -224,7 +225,7 @@ func (m Model) cardState(k chainKey, v proto.StokerView) []roomRow {
 		switch {
 		case r.failed != "":
 			return []roomRow{{kind: roomCard, text: "the stoker did not start: " + r.failed, tone: "neg"}}
-		case r.woke && (!ok || !chainAlive(u)):
+		case r.woke && (!ok || !desklist.Alive(u)):
 			return []roomRow{{kind: roomCard, text: "≋ waking…"}}
 		}
 	}
@@ -267,7 +268,7 @@ func (m Model) talkText(k chainKey) string {
 		return "› tell the stoker…"
 	}
 	name := m.roomName(k)
-	if u, ok := m.unitOf(k); ok && chainAlive(u) {
+	if u, ok := m.unitOf(k); ok && desklist.Alive(u) {
 		return "› tell " + name + "'s stoker…"
 	}
 	return "› what should " + name + "'s stoker do?"

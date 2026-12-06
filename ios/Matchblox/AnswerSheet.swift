@@ -1,10 +1,11 @@
 import MatchbloxKit
 import SwiftUI
 
-/// The half-height sheet of one card: its header, the question or said line, the last lines
-/// of output and Open session. A question's options take two taps on the same option to send.
+/// The half-height sheet of a row that asks: its header, the question or said line, the last
+/// lines of output and Open session. A question's options take two taps on the same option to
+/// send.
 struct AnswerSheet: View {
-    let card: Card
+    let row: NeedsYouModel.Row
     let model: NeedsYouModel
     let onOpenSession: () -> Void
 
@@ -14,28 +15,35 @@ struct AnswerSheet: View {
     /// Counts the marks, for a light tick each.
     @State private var marks = 0
 
-    init(card: Card, model: NeedsYouModel, onOpenSession: @escaping () -> Void) {
-        self.card = card
+    init(row: NeedsYouModel.Row, model: NeedsYouModel, onOpenSession: @escaping () -> Void) {
+        self.row = row
         self.model = model
         self.onOpenSession = onOpenSession
-        _mark = State(initialValue: PickMark(session: card.session))
+        _mark = State(initialValue: PickMark(session: row.session))
     }
 
-    /// The session as the latest state has it; the card's own when it is gone.
-    private var session: PhoneSession { model.session(of: card) ?? card.session }
+    /// The session as the latest state has it; the row's own when it is gone.
+    private var session: PhoneSession { model.session(of: row) ?? row.session }
+
+    /// A question the sheet can show; else an approval or a menu, answered in the session.
+    private var asksQuestion: Bool { row.session.ask?.questions.first != nil }
+
+    /// What the sheet says of an approval or a menu, and the word beside its name.
+    private var inSession: (line: String, word: String) {
+        row.session.permits
+            ? ("Approvals are answered in the session, where the full command shows.", "Allow?")
+            : ("Menus are picked in the session, where every option shows.", "Pick?")
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
-                switch card.kind {
-                case .asks:
+                if asksQuestion {
                     question
-                case .allow:
-                    Text("Approvals are answered in the session, where the full command shows.")
+                } else {
+                    Text(inSession.line)
                         .foregroundStyle(Theme.fg)
-                    output
-                case .done:
                     output
                 }
                 if let message {
@@ -64,24 +72,24 @@ struct AnswerSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(CardText.mark(card.session.agent))
+                RowText.mark(row.session.agent)
                     .foregroundStyle(Theme.accent)
                     .accessibilityHidden(true)
-                Text(CardText.source(card.session))
+                Text(RowText.source(row.session))
                     .font(.caption2)
                     .foregroundStyle(Theme.muted)
                 Spacer(minLength: 8)
-                Text(CardText.age(card.at, now: model.now))
+                Text(RowText.age(row.session.statusAt, now: model.now))
                     .font(.caption2)
                     .foregroundStyle(Theme.faint)
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(card.session.name)
+                Text(row.session.name)
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Theme.fg)
                     .accessibilityIdentifier("sheet-name")
                 Spacer(minLength: 8)
-                Text(CardText.chip(card.kind))
+                Text(asksQuestion ? "Asks" : inSession.word)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.muted)
             }
@@ -90,7 +98,7 @@ struct AnswerSheet: View {
 
     @ViewBuilder
     private var question: some View {
-        if let ask = card.session.ask, let q = ask.questions.first {
+        if let ask = row.session.ask, let q = ask.questions.first {
             Text(q.question)
                 .foregroundStyle(Theme.fg)
             if PickMark.answerable(ask) {
@@ -170,7 +178,7 @@ struct AnswerSheet: View {
             sending = true
             message = nil
             Task {
-                let outcome = await model.send(act, for: now)
+                let outcome = await model.send(act, for: row)
                 sending = false
                 switch outcome {
                 case .sent:

@@ -12,6 +12,46 @@ final class PickMarkTests: XCTestCase {
         )
     }
 
+    /// An act for a row on another machine names it, and the desk relays it there; an act for
+    /// the desk's own row names no host at all, as an older desk expects.
+    func testAnActForAnotherMachineNamesIt() throws {
+        let relayed = PhoneAct(recID: "pick:%3", text: "{}", confirm: "y", host: "build-box")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(relayed)) as? [String: Any])
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        XCTAssertEqual(try JSONDecoder().decode(PhoneAct.self, from: JSONEncoder().encode(relayed)), relayed)
+
+        let own = PhoneAct(recID: "pick:%3", text: "{}", confirm: "y")
+        let ownBody = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(own)) as? [String: Any])
+        XCTAssertNil(ownBody["host"])
+        XCTAssertEqual(Set(ownBody.keys), ["rec_id", "text", "confirm"])
+    }
+
+    /// A hold, a snooze and a kill name the row's session by its phone id, and its machine once
+    /// `send` sets it: the desk refuses a row act with no id. The text is what the desk takes
+    /// from a phone: `on`/`off`, `15m`/`1h`/`asks`, and a kill's `anyway` with its confirm.
+    func testARowActCarriesItsIDAndHost() throws {
+        let s = PhoneSession(id: "36a41287087d", pane: "%4", name: "api-fix", host: "build-box", word: "busy")
+        var hold = PhoneAct.park(s, on: true)
+        hold.host = s.answerHost
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(hold)) as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "park:%4")
+        XCTAssertEqual(body["text"] as? String, "on")
+        XCTAssertEqual(body["id"] as? String, "36a41287087d")
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        XCTAssertEqual(try JSONDecoder().decode(PhoneAct.self, from: JSONEncoder().encode(hold)), hold)
+
+        XCTAssertEqual(PhoneAct.park(s, on: false).text, "off")
+        XCTAssertEqual(Snooze.allCases.map { PhoneAct.snooze(s, $0).text }, ["15m", "1h", "asks"])
+        XCTAssertEqual(PhoneAct.snooze(s, .hour).recID, "snooze:%4")
+        XCTAssertEqual(Snooze.allCases.map(\.label), ["15 min", "1 h", "Until it asks again"])
+
+        let kill = PhoneAct.kill(s)
+        XCTAssertEqual(kill.recID, "kill:%4")
+        XCTAssertEqual(kill.confirm, "y")
+        XCTAssertEqual(kill.text, "anyway")
+        XCTAssertEqual(kill.id, "36a41287087d")
+    }
+
     func testOneTapSendsNothing() {
         let s = asking("toolu_1")
         var mark = PickMark(session: s)

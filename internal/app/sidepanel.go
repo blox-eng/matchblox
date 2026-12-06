@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
@@ -194,7 +195,7 @@ func (m Model) exitedRows(w int) []string {
 type sideHit struct {
 	k     paneKey
 	head  bool
-	state sideState
+	group int
 }
 
 // sidePanel is the list in h lines of w cells: each group under its head,
@@ -231,50 +232,50 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 	if !m.have {
 		groups = nil
 	}
-	if exited && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.state == sideIdle }) {
-		at := slices.IndexFunc(groups, func(g sideGroup) bool { return g.state > sideIdle })
+	if exited && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == desklist.Quiet }) {
+		at := slices.IndexFunc(groups, func(g sideGroup) bool { return g.group > desklist.Quiet })
 		if at < 0 {
 			at = len(groups)
 		}
-		groups = slices.Insert(groups, at, sideGroup{state: sideIdle}) // its head holds the exited agents
+		groups = slices.Insert(groups, at, sideGroup{group: desklist.Quiet}) // its head holds the exited agents
 	}
 	props, unowned := m.proposals(), m.unownedReviews()
-	if len(props)+len(unowned) > 0 && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.state == sideNeed }) {
-		groups = slices.Insert(groups, 0, sideGroup{state: sideNeed}) // its head holds the rule cards
+	if len(props)+len(unowned) > 0 && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == desklist.Waits }) {
+		groups = slices.Insert(groups, 0, sideGroup{group: desklist.Waits}) // its head holds the rule cards
 	}
 	for _, g := range groups {
 		units := m.sideShows(g)
 		rules, loose := 0, 0
-		if g.state == sideNeed {
+		if g.group == desklist.Waits {
 			rules, loose = len(props), len(unowned)
 		}
-		if len(units) == 0 && rules+loose == 0 && (!exited || g.state != sideIdle) {
+		if len(units) == 0 && rules+loose == 0 && (!exited || g.group != desklist.Quiet) {
 			continue
 		}
 		if len(lines) > 0 {
 			add(st.hair.Render(strings.Repeat("─", w)), sideHit{}, false)
 		}
 		fold := "  −"
-		if m.sideFold[g.state] {
+		if m.sideFold[g.group] {
 			fold = "  +"
 		}
-		head := g.state.head()
+		head := desklist.GroupNames[g.group]
 		if n := m.sideCount(g, units) + rules; n > 0 || loose == 0 { // no-session rows count nowhere
 			head += " · " + strconv.Itoa(n)
 		}
-		add(fit(" "+st.label.Render(head)+st.faint.Render(fold), w), sideHit{head: true, state: g.state}, false)
-		if m.sideFold[g.state] {
+		add(fit(" "+st.label.Render(head)+st.faint.Render(fold), w), sideHit{head: true, group: g.group}, false)
+		if m.sideFold[g.group] {
 			continue
 		}
 		for _, p := range props[:rules] {
 			k := proposalKey(p.host, p.ID)
 			for _, l := range m.proposalCard(p, w, k == chosen) {
-				add(l, sideHit{k: k, state: g.state}, k == chosen)
+				add(l, sideHit{k: k, group: g.group}, k == chosen)
 			}
 		}
 		for _, r := range unowned[:loose] {
 			for _, l := range m.unownedRow(r, w) {
-				add(l, sideHit{state: g.state}, false)
+				add(l, sideHit{group: g.group}, false)
 			}
 		}
 		for _, u := range units {
@@ -290,17 +291,17 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 					link = sideLink{i: i, n: n, lit: lit}
 				}
 				for _, l := range m.sideRow(s, w, paneOf(s) == chosen, link) {
-					add(l, sideHit{k: paneOf(s), state: g.state}, paneOf(s) == chosen)
+					add(l, sideHit{k: paneOf(s), group: g.group}, paneOf(s) == chosen)
 				}
 			}
 			for j, v := range u.waiting {
 				k := waitKey(u.chain, v)
 				for _, l := range m.waitRow(v, w, sideLink{i: len(u.members) + j, n: n, lit: lit}, k == chosen) {
-					add(l, sideHit{k: k, state: g.state}, k == chosen)
+					add(l, sideHit{k: k, group: g.group}, k == chosen)
 				}
 			}
 		}
-		if exited && g.state == sideIdle {
+		if exited && g.group == desklist.Quiet {
 			for _, l := range m.exitedRows(w) {
 				add(l, sideHit{}, false)
 			}
@@ -358,7 +359,7 @@ func (m Model) cutMark(arrow string, hidden []sideHit, w int) string {
 			continue
 		}
 		seen[h.k] = true
-		if h.state == sideNeed {
+		if h.group == desklist.Waits {
 			need++
 		}
 	}
@@ -399,7 +400,7 @@ func (m Model) sideWords(w int) []string {
 	return nil
 }
 
-// sideCount is the sessions of units in the state of g: all of g.count
+// sideCount is the sessions of units in the group of g: all of g.count
 // while no search or space narrows the list.
 func (m Model) sideCount(g sideGroup, units []sideUnit) int {
 	if m.filter == "" && m.space == "" {
@@ -408,7 +409,7 @@ func (m Model) sideCount(g sideGroup, units []sideUnit) int {
 	n := 0
 	for _, u := range units {
 		for _, s := range u.members {
-			if m.inBoard(s) && m.sideStateOf(s) == g.state {
+			if m.inBoard(s) && m.sideStateOf(s).group() == g.group {
 				n++
 			}
 		}

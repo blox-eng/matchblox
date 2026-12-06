@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -14,6 +15,11 @@ func listed(t *testing.T, sessions ...sample.Session) *Service {
 	s.mu.Lock()
 	s.cur.Sessions = sessions
 	s.mu.Unlock()
+	var p proto.PhoneState
+	for _, x := range sessions {
+		p.Sessions = append(p.Sessions, proto.PhoneSession{ID: sample.PhoneID(x)})
+	}
+	s.noteListed(p) // a phone was sent them
 	return s
 }
 

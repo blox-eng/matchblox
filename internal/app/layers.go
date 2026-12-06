@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -16,7 +15,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/keycmd"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/remote"
-	"github.com/blox-eng/matchblox/internal/transport"
 )
 
 // The layers of the console, as in k9s: Hosts above the console of one
@@ -37,8 +35,9 @@ type ShellOptions struct {
 	Hosts func() []string
 	// SSHHosts are the hosts of ~/.ssh/config, to add one.
 	SSHHosts func() []string
-	// Open dials a host, "" for this machine, and returns its console's
-	// options: the connection, the redial, the key.
+	// Open opens this machine's service, the only one a console dials:
+	// the shell calls it with "" alone. It returns the console's options:
+	// the connection, the redial, the key.
 	Open func(host string) Options
 	// Remove takes a host out of the list.
 	Remove func(host string) error
@@ -159,8 +158,8 @@ func (s Shell) linked() []string {
 // live: a console is open, on screen or under Hosts.
 func (s Shell) live() bool { return s.cur.opt.Gen != 0 && !s.cur.quitting }
 
-// openTicked opens one console over the linked hosts: home is the first,
-// the rest are its peers. Nothing ticked opens nothing.
+// openTicked opens one console over the linked hosts: the first is the
+// one shown first, the rest are its peers. Nothing ticked opens nothing.
 func (s Shell) openTicked(first bool) (Shell, tea.Cmd) {
 	l := s.linked()
 	if len(l) == 0 {
@@ -171,48 +170,31 @@ func (s Shell) openTicked(first bool) (Shell, tea.Cmd) {
 	return s, cmd
 }
 
+// peersOf are the peers of a console shown first on host, with others:
+// every host but this machine, whose service is the console's home, host
+// first.
+func peersOf(host string, others []string) []string {
+	return slices.DeleteFunc(append([]string{host}, others...), func(h string) bool { return h == "" })
+}
+
 // keep gives the open console the peers of the linked hosts (R12): it
-// keeps the streams of the hosts that stay and dials only the new ones.
+// keeps what it knows of the hosts that stay.
 func (s Shell) keep(peerHosts []string) (Shell, tea.Cmd) {
 	var peers []Peer
 	var added []string
-	for _, h := range peerHosts {
-		if s.cur.peerAt(h) >= 0 {
-			peers = append(peers, Peer{Host: h})
-			continue
+	for _, h := range peersOf(s.curHost, peerHosts) {
+		peers = append(peers, Peer{Host: h})
+		if s.cur.peerAt(h) < 0 {
+			added = append(added, h)
 		}
-		peers = append(peers, s.peer(h))
-		added = append(added, h)
 	}
 	m, cmd := s.cur.reconcile(peers)
 	for _, h := range added {
 		m.editLogin(h, func(l *hostLogin) { l.tailscale = s.tailscale[h] }) // until its check says
 	}
-	m.hiddenHosts = s.hiddenNames(s.curHost)
+	m.hiddenHosts, m.homeHiddenByOpen = s.hiddenNames(s.curHost), false
 	s.cur, s.layer = m, layerConsole
 	return s, cmd
-}
-
-// peer is host for the console as a peer, not dialed yet: the console
-// dials it in the background, so a slow host never holds the screen or
-// the other hosts. The first dial is Open's; the next ones its Redial.
-func (s Shell) peer(host string) Peer {
-	open := s.opt.Open
-	var mu sync.Mutex
-	var redial func() (transport.Conn, error)
-	return Peer{Host: host, Redial: func() (transport.Conn, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if redial != nil {
-			return redial()
-		}
-		o := open(host)
-		redial = o.Redial
-		if redial == nil {
-			redial = func() (transport.Conn, error) { o := open(host); return o.Conn, o.DialErr }
-		}
-		return o.Conn, o.DialErr
-	}}
 }
 
 // closeConsole ends the open console: its streams, its prompts, its
@@ -231,25 +213,34 @@ func (s Shell) readHosts() []string {
 	return s.opt.Hosts()
 }
 
-// open starts the console of a host alone. The start screen plays only for
-// the first console of a run.
+// open starts the console of a host alone: another host than this machine
+// shows with this machine hidden. The start screen plays only for the
+// first console of a run.
 func (s Shell) open(host string, first bool) (Shell, tea.Cmd) {
-	return s.openOn(host, nil, first)
+	s, cmd := s.openOn(host, nil, first)
+	s.cur.hiddenHosts = s.hiddenNames(host)
+	if here := hostName(""); host != "" && !slices.Contains(s.cur.hiddenHosts, here) {
+		s.cur.hiddenHosts = append([]string{here}, s.cur.hiddenHosts...)
+		s.cur.homeHiddenByOpen = true
+	}
+	return s, cmd
 }
 
-// openOn starts the console of home with peers, in place of the open one.
+// openOn starts a console shown first on host, with peers, in place of
+// the open one. It opens only this machine's service, which reaches every
+// other host: host is its first peer unless it is this machine.
 func (s Shell) openOn(host string, peers []string, first bool) (Shell, tea.Cmd) {
 	s = s.closeConsole()
-	o := s.opt.Open(host)
-	for _, h := range peers {
-		o.Peers = append(o.Peers, s.peer(h))
+	o := s.opt.Open("")
+	for _, h := range peersOf(host, peers) {
+		o.Peers = append(o.Peers, Peer{Host: h})
 	}
 	b := s.opt.Base
 	o.Binary, o.CompactAt, o.CompactTokens, o.NoMotion, o.Now, o.Self, o.SelfAt, o.StateDir = b.Binary, b.CompactAt, b.CompactTokens, b.NoMotion, b.Now, b.Self, b.SelfAt, b.StateDir
 	o.Clip = b.Clip
+	o.Restart = b.Restart // the home is this machine's service
 	if host == "" {
-		o.Restart = b.Restart // a remote host's update leaves this console's binary as it is
-		o.Beside = b.Beside   // the agent pane is this desk's; a host's console keeps the drawn chat
+		o.Beside = b.Beside // the agent pane shows this machine's sessions; a console shown first on a host keeps the drawn chat
 	}
 	o.Socket = b.Socket // a view is a client of this machine's tmux, whatever the host
 	// A jump starts from this machine's tmux, whatever the host.
@@ -262,7 +253,7 @@ func (s Shell) openOn(host string, peers []string, first bool) (Shell, tea.Cmd) 
 	o.Keys = b.Keys                 // the builder's keys are on this machine
 	o.Graphics = b.Graphics         // the logos draw in this terminal, whatever the host
 	if host == "" {
-		o.Pair = b.Pair // the key goes in this machine's authorized_keys
+		o.Pair = b.Pair // the key goes in this machine's authorized_keys; a console shown first on a host offers no pairing
 	}
 	if o.Run == nil {
 		o.Run = b.Run
@@ -322,12 +313,14 @@ func (s Shell) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return s, nil
 		}
 		s.hosts, s.hidden, s.adding = s.readHosts(), s.readHidden(), false
+		var cmd tea.Cmd
 		if len(s.ticked()) == 0 {
-			s, cmd := s.open(msg.host, false)
-			s.cur.hiddenHosts = s.hiddenNames(msg.host)
-			return s, cmd
+			s, cmd = s.open(msg.host, false)
+		} else {
+			s, cmd = s.openTicked(false) // an added host is ticked: it joins the others
 		}
-		return s.openTicked(false) // an added host is ticked: it joins the others
+		// The service dials the host again: the connect fixed what blocked it.
+		return s, tea.Batch(cmd, s.cur.redialHost(msg.host))
 	}
 	if s.layer == layerConsole {
 		next, cmd := s.cur.Update(msg)
@@ -550,7 +543,6 @@ func (s Shell) enterTicked(host string) (Shell, tea.Cmd) {
 	switch t := s.ticked(); {
 	case len(t) == 0:
 		s, cmd := s.open(host, false)
-		s.cur.hiddenHosts = s.hiddenNames(host)
 		said := s.cur.say("No host is ticked: " + s.cur.nameOf(host) + " opens alone.")
 		return s, tea.Batch(cmd, said)
 	case s.live() && t[0] == s.curHost:

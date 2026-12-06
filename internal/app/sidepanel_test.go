@@ -20,7 +20,7 @@ func panelText(m Model, w, h int) string {
 
 func TestNothingNeedsYouTakesNoRow(t *testing.T) {
 	m := boardModel(t, boardState(boardMatch("hearth-api", time.Hour)))
-	if got := panelText(m, 40, 10); strings.Contains(got, "NEEDS YOU") || !strings.Contains(got, "DONE · 1") {
+	if got := panelText(m, 40, 10); strings.Contains(got, "NEEDS YOU") || !strings.Contains(got, "QUIET · 1") {
 		t.Fatalf("panel:\n%s", got)
 	}
 	head, _, _ := m.header(100)
@@ -34,7 +34,7 @@ func TestPanelDrawsHeadsAndALineBetweenGroups(t *testing.T) {
 	st := boardState(a, b)
 	st.Queue = append(st.Queue, waitFor(a, queue.StatePermission, time.Minute))
 	got := panelText(boardModel(t, st), 40, 12)
-	i, j := strings.Index(got, "NEEDS YOU · 1  −"), strings.Index(got, "DONE · 1  −")
+	i, j := strings.Index(got, "NEEDS YOU · 1  −"), strings.Index(got, "QUIET · 1  −")
 	if i < 0 || j < i || !strings.Contains(got[i:j], "────") {
 		t.Fatalf("panel:\n%s", got)
 	}
@@ -103,7 +103,7 @@ func TestHeadCountsWhatTheSearchShows(t *testing.T) {
 	ss[3].Name = "kindle-web"
 	m := boardModel(t, boardState(ss...))
 	m.filter = "kindle"
-	if got := panelText(m, 50, 10); !strings.Contains(got, "DONE · 1") {
+	if got := panelText(m, 50, 10); !strings.Contains(got, "QUIET · 1") {
 		t.Fatalf("panel:\n%s", got)
 	}
 }
@@ -214,15 +214,15 @@ func TestAWaitingMateDrawsInItsTeam(t *testing.T) {
 }
 
 // TestATeamOfWaitingMatesStillDraws: a chain whose members all wait still
-// draws its head and its rows, in the IDLE group.
+// draws its head and its rows, in the QUIET group.
 func TestATeamOfWaitingMatesStillDraws(t *testing.T) {
 	m := waitingLogin(t, "kindle-web", "flint-auth", "wick-mobile")
 	plain := plainLines(m.sidePanel(60, 20))
 	text := strings.Join(plain, "\n")
-	idle := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, "IDLE") })
+	idle := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, "QUIET") })
 	head := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, "≋ login") })
 	if idle < 0 || head < idle || strings.Count(text, "◌ ") != 3 || strings.Contains(text, "NEEDS YOU") {
-		t.Fatalf("the waiting team does not draw in IDLE:\n%s", text)
+		t.Fatalf("the waiting team does not draw in QUIET:\n%s", text)
 	}
 	// No live row is drawn: the list chooses the first waiting row, and it
 	// takes its second line.

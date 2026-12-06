@@ -938,16 +938,16 @@ func TestReviewGitRunsOnThePeer(t *testing.T) {
 }
 
 func TestReviewNotReachedHostDoesNotOpen(t *testing.T) {
-	home, gpu := newFake(), newFake()
+	home := newFake()
 	tm := &reviewTmux{}
 	var next tea.Model = New(Options{
 		NoMotion: true, Conn: home, Now: func() time.Time { return demoAt },
-		Peers: []Peer{{Host: "gpu-1", Conn: gpu}}, Beside: true, Pane: "%1", Tmux: tm.run, Self: "/bin/matchblox", Socket: "/tmp/tmux-1000/default",
+		Peers: []Peer{{Host: "gpu-1"}}, Beside: true, Pane: "%1", Tmux: tm.run, Self: "/bin/matchblox", Socket: "/tmp/tmux-1000/default",
 	})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	next, _ = next.Update(stateMsg(hostState()))
 	ux := hostState(sess(7, "ux-pass", "%7", func(s *sample.Session) { s.Cwd = "/wt/ux-pass" }))
-	next, _ = next.Update(peerMsg{host: "gpu-1", conn: gpu, msg: stateMsg(ux)})
+	next, _ = next.Update(linkState("gpu-1", ux))
 	m := next.(Model)
 	m.splashDone, m.deskFrame, m.beside = true, true, "%9"
 	m.toList()
@@ -967,16 +967,16 @@ func TestReviewNotReachedHostDoesNotOpen(t *testing.T) {
 }
 
 func TestReviewOnAReachedPeerNamesTheHostAndDoesNotOpen(t *testing.T) {
-	home, gpu := newFake(), newFake()
+	home := newFake()
 	tm := &reviewTmux{}
 	var next tea.Model = New(Options{
 		NoMotion: true, Conn: home, Now: func() time.Time { return demoAt },
-		Peers: []Peer{{Host: "gpu-1", Conn: gpu}}, Beside: true, Pane: "%1", Tmux: tm.run, Self: "/bin/matchblox", Socket: "/tmp/tmux-1000/default",
+		Peers: []Peer{{Host: "gpu-1"}}, Beside: true, Pane: "%1", Tmux: tm.run, Self: "/bin/matchblox", Socket: "/tmp/tmux-1000/default",
 	})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	next, _ = next.Update(stateMsg(hostState()))
 	ux := hostState(sess(7, "ux-pass", "%7", func(s *sample.Session) { s.Cwd = "/wt/ux-pass" }))
-	next, _ = next.Update(peerMsg{host: "gpu-1", conn: gpu, msg: stateMsg(ux)})
+	next, _ = next.Update(linkState("gpu-1", ux))
 	m := next.(Model)
 	m.splashDone, m.deskFrame, m.beside = true, true, "%9"
 	m.toList()

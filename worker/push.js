@@ -209,6 +209,7 @@ export async function apnsRequest(env, event, now = Date.now) {
     url = apple(env).push + APPLE.devicePath(event.target);
     headers["apns-topic"] = event.kind === "start" ? APPLE.liveActivityTopic(bundle) : bundle;
   }
+  if (event.collapse_id !== undefined) headers["apns-collapse-id"] = event.collapse_id;
   return { url, method: "POST", headers, body: JSON.stringify(event.payload) };
 }
 
@@ -289,6 +290,10 @@ async function send(request, env, deps) {
   if (e.push_type !== k.pushType) refuse(400, "bad push type for this kind");
   if (e.priority !== 10 && e.priority !== 5) refuse(400, "priority is 10 or 5");
   if (typeof e.payload !== "object" || e.payload === null || Array.isArray(e.payload)) refuse(400, "payload is a JSON object");
+  // One wait buzzed by its machine and by a desk that relays it shows once.
+  if (e.collapse_id !== undefined && (e.kind !== "device" || typeof e.collapse_id !== "string" || !/^[\x21-\x7e]{1,64}$/.test(e.collapse_id))) {
+    refuse(400, "a collapse id is up to 64 printable bytes, on a device alert");
+  }
   // Per target, after the grant: only a grant holder spends a target's
   // budget.
   if (await limited(env.RL_SEND, `${e.kind}:${e.target}`)) refuse(429, "rate limited");

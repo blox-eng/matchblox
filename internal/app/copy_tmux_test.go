@@ -54,10 +54,9 @@ func TestAHostCopyReachesTheDeskTerminal(t *testing.T) {
 		}
 	}
 
-	ws := newFake()
-	m := New(Options{NoMotion: true, Pane: strings.TrimSpace(pane), Tmux: tm, Peers: []Peer{{Host: "ws-1", Conn: ws}}})
+	m := New(Options{NoMotion: true, Pane: strings.TrimSpace(pane), Tmux: tm, Peers: []Peer{{Host: "ws-1"}}})
 	m.besideShows = paneKey{"ws-1", "%7"}
-	next, _ := m.Update(peerMsg{host: "ws-1", conn: ws, msg: copyMsg{Text: "from the host"}})
+	next, _ := m.Update(copyMsg{Text: "from the host", Host: "ws-1"})
 	if said := next.(Model).noticeText; !strings.HasPrefix(said, "copied: 13 characters from ws-1") {
 		t.Fatalf("said %q", said)
 	}

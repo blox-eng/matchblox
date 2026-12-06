@@ -46,7 +46,7 @@ final class PhoneStreamTests: XCTestCase {
 
         feed.yield(phoneHello())
         let live = await events.next()
-        XCTAssertEqual(live, .live(host: "desk"))
+        XCTAssertEqual(live, .live(host: "desk", panes: false))
 
         let lines = await written.lines
         XCTAssertEqual(lines.count, 1)
@@ -56,7 +56,8 @@ final class PhoneStreamTests: XCTestCase {
         let body = try XCTUnwrap(hello["body"] as? [String: Any])
         XCTAssertEqual(body["version"] as? Int, PhoneStream.version)
         XCTAssertEqual(body["client"] as? String, "phone")
-        XCTAssertEqual(body.count, 2)
+        XCTAssertEqual(body["reads"] as? [String], ["review"], "the phone draws review cards")
+        XCTAssertEqual(body.count, 3)
 
         let hosts = try XCTUnwrap(JSONSerialization.jsonObject(with: testdata("phone/demo.json")) as? [Any])
         var snapshot = Data(#"{"kind":"snapshot","body":"#.utf8)
@@ -71,13 +72,31 @@ final class PhoneStreamTests: XCTestCase {
         XCTAssertEqual(state, .state(expected))
     }
 
-    func testNoPhoneMarkMeansFallbackAndNoHello() async {
+    /// Names every event, with no default: a `fallback` case left in the stream's events
+    /// fails to compile here.
+    private func name(_ event: PhoneStream.Event) -> String {
+        switch event {
+        case .live: "live"
+        case .state: "state"
+        case .result: "result"
+        case .error: "error"
+        case .outdated: "outdated"
+        case .opened: "opened"
+        case .output: "output"
+        case .ended: "ended"
+        case .pong: "pong"
+        case .reaching: "reaching"
+        }
+    }
+
+    func testAnOldHostIsOutdatedNotFallback() async {
         let (stream, feed, written) = open()
         var events = stream.events().makeAsyncIterator()
 
         feed.yield(line(#"{"kind":"hello","body":{"version":1,"binary":"matchblox","host":"desk","os":"linux","arch":"arm64"}}"#))
         let first = await events.next()
-        XCTAssertEqual(first, .fallback(update: .host))
+        XCTAssertEqual(first, .outdated(.host))
+        XCTAssertEqual(first.map(name), "outdated")
         let end = await events.next()
         XCTAssertNil(end)
         let lines = await written.lines
@@ -89,12 +108,12 @@ final class PhoneStreamTests: XCTestCase {
         XCTAssertTrue(after.isEmpty)
     }
 
-    func testAnotherVersionMeansFallback() async {
+    func testAnotherVersionIsOutdated() async {
         let (newer, newerFeed, newerWritten) = open()
         var newerEvents = newer.events().makeAsyncIterator()
         newerFeed.yield(phoneHello(version: PhoneStream.version + 1))
         let pocket = await newerEvents.next()
-        XCTAssertEqual(pocket, .fallback(update: .pocket))
+        XCTAssertEqual(pocket, .outdated(.pocket))
         let newerEnd = await newerEvents.next()
         XCTAssertNil(newerEnd)
         let newerLines = await newerWritten.lines
@@ -104,11 +123,96 @@ final class PhoneStreamTests: XCTestCase {
         var olderEvents = older.events().makeAsyncIterator()
         olderFeed.yield(phoneHello(version: PhoneStream.version - 1))
         let host = await olderEvents.next()
-        XCTAssertEqual(host, .fallback(update: .host))
+        XCTAssertEqual(host, .outdated(.host))
         let olderEnd = await olderEvents.next()
         XCTAssertNil(olderEnd)
         let olderLines = await olderWritten.lines
         XCTAssertTrue(olderLines.isEmpty)
+    }
+
+    func testAHostWithoutPanesSaysUpdateMatchblox() async {
+        let (older, olderFeed, _) = open()
+        var olderEvents = older.events().makeAsyncIterator()
+        olderFeed.yield(line(#"{"kind":"hello","body":{"phone":true,"version":1,"host":"desk"}}"#))
+        let olderLive = await olderEvents.next()
+        XCTAssertEqual(olderLive, .live(host: "desk", panes: false))
+
+        let (newer, newerFeed, _) = open()
+        var newerEvents = newer.events().makeAsyncIterator()
+        newerFeed.yield(line(#"{"kind":"hello","body":{"phone":true,"panes":true,"version":1,"host":"desk"}}"#))
+        let newerLive = await newerEvents.next()
+        XCTAssertEqual(newerLive, .live(host: "desk", panes: true))
+    }
+
+    func testPaneKindsBecomeEvents() async {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(line(#"{"kind":"hello","body":{"phone":true,"panes":true,"version":1,"host":"desk"}}"#))
+        _ = await events.next()
+
+        feed.yield(line(#"{"kind":"opened","id":"r1","body":{"stream":"s-a","err":"","code":"","resumed":false,"snapshot":{"seq":5,"cols":80,"rows":24,"cursor_x":2,"cursor_y":1,"alt":false,"cursor_on":true,"keypad_cursor":false,"keypad":false,"scroll_upper":0,"scroll_lower":23,"text":"$ ls"}}}"#))
+        let opened = await events.next()
+        let snapshot = PaneSnapshot(
+            seq: 5, cols: 80, rows: 24, cursorX: 2, cursorY: 1, alt: false, cursorOn: true,
+            keypadCursor: false, keypad: false, scrollUpper: 0, scrollLower: 23, text: "$ ls"
+        )
+        XCTAssertEqual(opened, .opened(requestID: "r1", PaneOpened(stream: "s-a", snapshot: snapshot)))
+
+        feed.yield(line(#"{"kind":"output","body":{"stream":"s-a","seq":6,"data":"aGk="}}"#))
+        let output = await events.next()
+        XCTAssertEqual(output, .output(PaneOutput(stream: "s-a", seq: 6, data: Data("hi".utf8))))
+
+        feed.yield(line(#"{"kind":"ended","body":{"stream":"s-a","why":"gone"}}"#))
+        let ended = await events.next()
+        XCTAssertEqual(ended, .ended(PaneEnded(stream: "s-a", why: "gone")))
+
+        feed.yield(line(#"{"kind":"pong","body":{}}"#))
+        let pong = await events.next()
+        XCTAssertEqual(pong, .pong)
+    }
+
+    func testOpenAndInputWriteLines() async throws {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+
+        let early = await stream.open(id: "0826bd707857", cols: 80, rows: 24, resume: nil)
+        XCTAssertNil(early)
+        let earlyInput = await stream.input(stream: "s-a", data: Data([0x6c]))
+        XCTAssertFalse(earlyInput)
+        let none = await written.lines
+        XCTAssertTrue(none.isEmpty)
+
+        feed.yield(line(#"{"kind":"hello","body":{"phone":true,"panes":true,"version":1,"host":"desk"}}"#))
+        _ = await events.next()
+
+        let opened = await stream.open(id: "0826bd707857", cols: 80, rows: 24, resume: nil)
+        let request = try XCTUnwrap(opened)
+        var lines = await written.lines
+        XCTAssertEqual(lines.count, 2)
+        let sent = try object(lines[1])
+        XCTAssertEqual(sent["kind"] as? String, "open")
+        XCTAssertEqual(sent["id"] as? String, request)
+        let body = try XCTUnwrap(sent["body"] as? [String: Any])
+        XCTAssertEqual(body["id"] as? String, "0826bd707857")
+        XCTAssertEqual(body["cols"] as? Int, 80)
+        XCTAssertEqual(body["rows"] as? Int, 24)
+        XCTAssertEqual(body.count, 3)
+
+        let typed = await stream.input(stream: "s-a", data: Data([0x6c]))
+        XCTAssertTrue(typed)
+        lines = await written.lines
+        XCTAssertEqual(lines.count, 3)
+        let input = try object(lines[2])
+        XCTAssertEqual(input["kind"] as? String, "input")
+        let keys = try XCTUnwrap(input["body"] as? [String: Any])
+        XCTAssertEqual(keys["stream"] as? String, "s-a")
+        XCTAssertEqual(keys["data"] as? String, "bA==")
+
+        _ = await stream.size(stream: "s-a", cols: 60, rows: 20)
+        _ = await stream.close(stream: "s-a")
+        _ = await stream.ping()
+        lines = await written.lines
+        XCTAssertEqual(try lines.dropFirst(3).map { try object($0)["kind"] as? String }, ["size", "close", "ping"])
     }
 
     func testAResultErrorReachesTheCaller() async throws {
@@ -141,6 +245,103 @@ final class PhoneStreamTests: XCTestCase {
         feed.yield(line(#"{"kind":"error","body":{"text":"bad act"}}"#))
         let error = await events.next()
         XCTAssertEqual(error, .error("bad act"))
+    }
+
+    func testAnAskGetsItsResultsBodyAndTheFeedDoesNot() async throws {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        let asked = Task { await stream.ask(PhoneAct(recID: "review:%3", text: "", confirm: ""), id: "r1") }
+        while await written.lines.count < 2 { await Task.yield() }
+        let sentLines = await written.lines
+        let envelope = try object(sentLines[1])
+        XCTAssertEqual(envelope["kind"] as? String, "act")
+        XCTAssertEqual(envelope["id"] as? String, "r1")
+
+        feed.yield(line(#"{"kind":"result","id":"r1","body":{"act_id":"r1","body":{"dir":"t:9f","against":"main"}}}"#))
+        let answered = await asked.value
+        let reply = try XCTUnwrap(answered)
+        XCTAssertNil(reply.err)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(reply.body)) as? [String: Any])
+        XCTAssertEqual(body["against"] as? String, "main")
+
+        feed.yield(line(#"{"kind":"error","body":{"text":"bad act"}}"#))
+        let next = await events.next()
+        XCTAssertEqual(next, .error("bad act"), "the asked result is the asker's alone")
+
+        let refused = Task { await stream.ask(PhoneAct(recID: "review-ok:%3", text: "{}", confirm: "y"), id: "r2") }
+        while await written.lines.count < 3 { await Task.yield() }
+        feed.yield(result("r2", err: "api-fix has a newer commit · review it first"))
+        let no = await refused.value
+        XCTAssertEqual(no?.err, "api-fix has a newer commit · review it first")
+        XCTAssertNil(no?.body)
+    }
+
+    func testAnAskEndsWithTheStream() async {
+        let (stream, feed, written) = open()
+        var events = stream.events().makeAsyncIterator()
+        let early = await stream.ask(PhoneAct(recID: "review:%3", text: "", confirm: ""), id: "r0")
+        XCTAssertNil(early, "nothing is asked before the hello")
+
+        feed.yield(phoneHello())
+        _ = await events.next()
+        let asked = Task { await stream.ask(PhoneAct(recID: "review:%3", text: "", confirm: ""), id: "r1") }
+        while await written.lines.count < 2 { await Task.yield() }
+        feed.finish()
+        let reply = await asked.value
+        XCTAssertNil(reply)
+    }
+
+    func testASnapshotsReviewCardsAreKept() async throws {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(phoneHello())
+        _ = await events.next()
+
+        var snapshot = Data(#"{"kind":"snapshot","body":"#.utf8)
+        snapshot.append(try XCTUnwrap(ReviewWireTests.vector()["snapshot"]))
+        snapshot.append(Data("}\n".utf8))
+        feed.yield(snapshot)
+        guard case .state(let state)? = await events.next() else { return XCTFail("no state") }
+        XCTAssertEqual(state.host, "build-box")
+        let reviews = await stream.reviews
+        XCTAssertEqual(reviews.reviews.map(\.name), ["api-fix"])
+    }
+
+    /// An older desk (no `list` in its hello, no group on its rows) judges each session's clone
+    /// whole: every branch pushed from it comes as a review card of every session there, under the
+    /// session's one phone id.
+    func testAnOlderDeskListsEachSessionsReviewOnce() async throws {
+        let (stream, feed, _) = open()
+        var events = stream.events().makeAsyncIterator()
+        feed.yield(line(#"{"kind":"hello","body":{"version":\#(PhoneStream.version),"binary":"matchblox","host":"desk","os":"linux","arch":"amd64","tmux":"3.4","phone":true,"panes":true}}"#))
+        guard case .live(_, _, let list)? = await events.next() else { return XCTFail("no hello") }
+        XCTAssertFalse(list)
+
+        func card(_ id: String, _ pane: String, _ name: String, _ branch: String, _ state: String) -> String {
+            #"{"id":"\#(id)","number":1,"pane":"\#(pane)","name":"\#(name)","branch":"\#(branch)","head":"9f3c1d2","state":"\#(state)","commits":2,"files":3,"added":40,"removed":5}"#
+        }
+        let api = "a1b2c3d4e5f6", billing = "0826bd707857"
+        let reviews = [
+            card(api, "%3", "api-fix", "feat-a", "pushed-unreviewed"),
+            card(api, "%3", "api-fix", "feat-b", "pushed-unreviewed"),
+            card(api, "%3", "api-fix", "api-fix", "waits"),
+            card(billing, "%4", "billing", "feat-a", "pushed-unreviewed"),
+            card(billing, "%4", "billing", "feat-b", "pushed-unreviewed"),
+            card(billing, "%4", "billing", "billing", "cannot-read"),
+        ].joined(separator: ",")
+        let sessions = #"{"id":"\#(api)","number":1,"pane":"%3","name":"api-fix","agent":"claude","host":"desk","repo":"shop","word":"idle","busy":false,"status_at":"2026-11-29T09:40:00Z","turn_end":"2026-11-29T09:40:00Z"},{"id":"\#(billing)","number":2,"pane":"%4","name":"billing","agent":"claude","host":"desk","repo":"shop","word":"busy","busy":true,"status_at":"2026-11-29T09:44:00Z"}"#
+        let snapshot = line(#"{"kind":"snapshot","body":{"host":"desk","at":"2026-11-29T09:45:00Z","sessions":[\#(sessions)],"reviews":[\#(reviews)]}}"#)
+        for _ in 0..<3 {
+            feed.yield(snapshot)
+            guard case .state(let state)? = await events.next() else { return XCTFail("no state") }
+            XCTAssertEqual(state.sessions.map(\.id), [api, billing])
+        }
+        let waiting = await stream.reviews.waiting
+        XCTAssertEqual(waiting.map(\.id), [api, billing], "one review row per session, in the desk's order")
+        XCTAssertEqual(waiting.map(\.branch), ["feat-a", "feat-a"], "a head pushed without review first, as the desk shows it")
     }
 
     func testAStreamEndSaysTheFeedReachesAgain() async {
@@ -219,7 +420,7 @@ final class PhoneStreamTests: XCTestCase {
         feed.yield(line(#"{"kind":"snapshot","body":{"host":"desk","sessions":[]}}"#))
         feed.yield(phoneHello())
         let first = await events.next()
-        XCTAssertEqual(first, .live(host: "desk"))
+        XCTAssertEqual(first, .live(host: "desk", panes: false))
         let lines = await written.lines
         XCTAssertEqual(lines.count, 1)
     }

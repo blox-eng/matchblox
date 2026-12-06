@@ -1,12 +1,15 @@
 // Package push holds what the host sends the phone through the relay: the
 // content state of the Live Activity, the buzz, and the phone's registration.
-// A payload holds only numbers, states, times, percents and phone ids. It
-// names a session by its number (a label) and its phone id (a hash), never by
-// name; no account name, provider, path or text. The testdata/push fixtures
-// are read by the Swift tests too.
+// A payload holds only numbers, states, times, percents, phone ids and
+// machine tags. It names a session by its number (a label) and its phone id
+// (a hash), and a machine by its tag (MachineTag), never by name; no machine
+// or account name, provider, path or text. The testdata/push fixtures are
+// read by the Swift tests too.
 package push
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"strings"
@@ -30,7 +33,19 @@ type ContentState struct {
 	// Chain is the chain that needs the owner most, by number; nil when
 	// the neediest session is in no chain, and the island shows it alone.
 	Chain *TopChain `json:"chain,omitempty"`
+	// Dots are the sessions of the desk's list in its order, one letter
+	// each: w waits, b works, i idle, d done, o out (a limit stopped it).
+	// At most MaxDots, every wait among them; More counts the rest.
+	Dots string `json:"dots,omitempty"`
+	More int    `json:"more,omitempty"`
+	// Back is when the first session a limit stopped comes back; zero
+	// when none is stopped.
+	Back time.Time `json:"back,omitzero"`
 }
+
+// MaxDots is how many sessions the island's dots carry, which keeps the
+// content state well under the 4 KB of a Live Activity.
+const MaxDots = 24
 
 // MaxNeeds is how many sessions that need the person the lock screen names.
 const MaxNeeds = 3
@@ -43,6 +58,9 @@ type Need struct {
 	N    int    `json:"n"`
 	Kind string `json:"kind"`
 	ID   string `json:"id,omitempty"`
+	// Host is the tag of the machine the desk lists it on; "" for the
+	// desk's own.
+	Host string `json:"host,omitempty"`
 }
 
 // Top is the session the island leads with, by number and phone id.
@@ -63,6 +81,12 @@ type Top struct {
 	Pct   int       `json:"pct"`   // 0..100, in steps of 5
 	Out   time.Time `json:"out,omitzero"`
 	ID    string    `json:"id,omitempty"`
+	// Host is the tag of the machine the desk lists it on; "" for the
+	// desk's own.
+	Host string `json:"host,omitempty"`
+	// Asks: a drawn menu, a permit or a question, which the phone's
+	// answer sheet takes; a tap on any other opens the session.
+	Asks bool `json:"asks,omitempty"`
 }
 
 // AccountUse is one account's windows, by number.
@@ -85,12 +109,16 @@ type WindowUse struct {
 }
 
 // Buzz is the event that makes the phone buzz. Sealed is the HPKE enc followed
-// by the ciphertext, so the relay cannot read it.
+// by the ciphertext, so the relay cannot read it; a wait the desk relays
+// names its machine only in there.
 type Buzz struct {
 	Host   string `json:"host"`
 	N      int    `json:"n"`
 	ID     string `json:"id,omitempty"`
 	Sealed []byte `json:"sealed"`
+	// Via is the desk's own Host8 on a wait it relays: the phone opens and
+	// answers it through Via. "" for the machine's own.
+	Via string `json:"via,omitempty"`
 }
 
 // RegisterRequest is what the phone sends a host to be pushed to. Grants maps
@@ -136,6 +164,9 @@ type RegisterReply struct {
 	Sessions map[int]string `json:"sessions"`
 	Accounts map[int]string `json:"accounts"`
 	Chains   map[int]string `json:"chains,omitempty"`
+	// Machines are the machines the island and a buzz name by tag, tag to
+	// name.
+	Machines map[string]string `json:"machines,omitempty"`
 }
 
 // Host8 is the first 8 hex characters of the SHA-256 in a fingerprint
@@ -150,6 +181,22 @@ func Host8(fingerprint string) string {
 		return ""
 	}
 	return hex.EncodeToString(sum[:4])
+}
+
+// MachineTag is how a payload names a machine the desk reaches: its trusted
+// Host8, or, for an older matchblox that names none, 8 hex characters of
+// the HMAC-SHA256 of its name keyed by key, a secret the desk alone keeps:
+// its host key fingerprint is public, so a short tag keyed by it gives a
+// name away to a dictionary. A hosts-file name may be user@address: the
+// relay and Apple see only the tag. The desk's names reply maps each tag
+// back to its name for the phone.
+func MachineTag(name, host8 string, key []byte) string {
+	if host8 != "" {
+		return host8
+	}
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(name))
+	return hex.EncodeToString(m.Sum(nil)[:4])
 }
 
 // Answer is what the phone needs to answer the menu a buzz names: the

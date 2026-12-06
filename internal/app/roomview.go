@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/blox-eng/matchblox/internal/desklist"
 )
 
 // roomLine is one row's line. lit: the row is selected.
@@ -56,5 +57,5 @@ func (m Model) roomLine(r roomRow, w int, lit bool) []string {
 // inCharge tells if the room's chain stoker runs its order now.
 func (m Model) inCharge() bool {
 	u, ok := m.unitOf(m.room.k)
-	return ok && !m.room.k.isOne() && chainAlive(u) && u.View.On && u.View.Rests.IsZero()
+	return ok && !m.room.k.isOne() && desklist.Alive(u) && u.View.On && u.View.Rests.IsZero()
 }

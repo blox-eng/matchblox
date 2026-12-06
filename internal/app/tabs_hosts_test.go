@@ -79,11 +79,11 @@ func TestPeerRowActsGoToItsHost(t *testing.T) {
 	safe := proto.Worktree{Path: "/src/api/wt/done", Branch: "done", Merged: true, Safe: true, Remove: []string{"git", "worktree", "remove", "/src/api/wt/done"}}
 	home.Git = &proto.GitReport{Repos: []gitscan.Repo{{Path: "/src/api", Worktrees: []proto.Worktree{{Path: "/src/api"}, safe}}}}
 	peer.Git = &proto.GitReport{Repos: []gitscan.Repo{{Path: "/src/api", Worktrees: []proto.Worktree{{Path: "/src/api"}, safe}}}}
-	m, homeConn, wsConn := peered(nil)
+	m, homeConn, wsConn := peered()
 	var next tea.Model = m
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, _ = next.Update(stateMsg(home))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: wsConn, msg: stateMsg(peer)})
+	next, _ = next.Update(linkState("ws-1", peer))
 	m = next.(Model)
 
 	onPeer := m
@@ -187,15 +187,15 @@ func TestUsageCellOfAStaleHost(t *testing.T) {
 func machineHosts(t *testing.T, after time.Duration, w, h int) Model {
 	t.Helper()
 	now := lostAt
-	m, _, conns := hostsAt(t, &now, "", w, h, "gpu-1", "ws-1")
+	m, _, _ := hostsAt(t, &now, "", w, h, "gpu-1", "ws-1")
 	cpu := func(st proto.State, v float64) proto.State {
 		st.Machine.CPU = v
 		return st
 	}
 	m = upd(t, m, stateMsg(stateAt(cpu(hostState(sess(1, "api-auth", "%1", nil)), 12), now)))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(cpu(hostState(sess(3, "docs", "%3", nil)), 55))})
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: stateMsg(cpu(hostState(sess(2, "train", "%2", nil)), 87))})
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: lostMsg{err: io.EOF, conn: conns["gpu-1"]}})
+	m = upd(t, m, linkState("ws-1", cpu(hostState(sess(3, "docs", "%3", nil)), 55)))
+	m = upd(t, m, linkState("gpu-1", cpu(hostState(sess(2, "train", "%2", nil)), 87)))
+	m = upd(t, m, linkLost("gpu-1", io.EOF))
 	now = lostAt.Add(after)
 	return upd(t, m, stateMsg(stateAt(cpu(hostState(sess(1, "api-auth", "%1", nil)), 12), now)))
 }
@@ -315,10 +315,10 @@ func gitHosts(t *testing.T) (Model, *fakeConn, *fakeConn) {
 	for _, st := range []*proto.State{&home, &peer} {
 		st.Git = &proto.GitReport{Repos: []gitscan.Repo{{Path: "/src/api", Worktrees: []proto.Worktree{{Path: "/src/api"}, safe}}}}
 	}
-	m, homeConn, wsConn := peered(nil)
+	m, homeConn, wsConn := peered()
 	m = upd(t, m, tea.WindowSizeMsg{Width: 132, Height: 30})
 	m = upd(t, m, stateMsg(home))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: wsConn, msg: stateMsg(peer)})
+	m = upd(t, m, linkState("ws-1", peer))
 	m.setTab(tabGit)
 	return m, homeConn, wsConn
 }
@@ -340,7 +340,7 @@ func TestLostPeerEndsItsBatch(t *testing.T) {
 	if len(wsConn.acts()) != 1 || m.batch == nil {
 		t.Fatalf("the peer got %v, batch %+v", wsConn.acts(), m.batch)
 	}
-	m = upd(t, m, peerMsg{host: "ws-1", conn: wsConn, msg: lostMsg{err: io.EOF, conn: wsConn}})
+	m = upd(t, m, linkLost("ws-1", io.EOF))
 	if m.batch != nil || m.flash != "removed 0, failed 1: ws-1: connection lost" {
 		t.Fatalf("batch %+v, flash %q", m.batch, m.flash)
 	}
@@ -363,7 +363,7 @@ func TestMixedBatchEndsByResultAndLoss(t *testing.T) {
 	if m.batch == nil || len(m.batch.ids) != 1 {
 		t.Fatalf("one result ended the batch: %+v, flash %q", m.batch, m.flash)
 	}
-	m = upd(t, m, peerMsg{host: "ws-1", conn: wsConn, msg: lostMsg{err: io.EOF, conn: wsConn}})
+	m = upd(t, m, linkLost("ws-1", io.EOF))
 	if m.batch != nil || m.flash != "removed 1, failed 1: ws-1: connection lost" {
 		t.Fatalf("batch %+v, flash %q", m.batch, m.flash)
 	}
@@ -383,23 +383,24 @@ func TestRescanOnThePeersRow(t *testing.T) {
 	}
 }
 
-// TestHomeLossKeepsThePeersPartOfABatch: the home host's loss counts only
-// its own removals; the peer's result still ends the batch.
-func TestHomeLossKeepsThePeersPartOfABatch(t *testing.T) {
-	m, homeConn, wsConn := gitHosts(t)
+// TestHomeLossFailsTheWholeBatch: the home host's loss ends the
+// batch: the peer's removal went through the same service, so it has no
+// answer either, and a late word of it changes nothing.
+func TestHomeLossFailsTheWholeBatch(t *testing.T) {
+	m, homeConn, _ := gitHosts(t)
 	m = pressAll(selectWorktree(t, m, ""), "space").(Model)
 	m = pressAll(selectWorktree(t, m, "ws-1"), "space", "x", "y").(Model)
 	if m.batch == nil || len(m.batch.ids) != 2 {
 		t.Fatalf("batch %+v", m.batch)
 	}
-	m = upd(t, m, lostMsg{err: io.EOF, conn: homeConn})
-	if m.batch == nil || len(m.batch.ids) != 1 {
-		t.Fatalf("the home host's loss ended the peer's part: batch %+v, flash %q", m.batch, m.flash)
-	}
 	wsID := m.peers[0].acts[0]
-	m = upd(t, m, peerMsg{host: "ws-1", conn: wsConn, msg: resultMsg(proto.Result{ActID: wsID, Ran: [][]string{{"git", "worktree", "remove", "/src/api/wt/done"}}})})
-	if want := "removed 1, failed 1: this machine: connection lost"; m.batch != nil || m.flash != want {
-		t.Fatalf("batch %+v, flash %q, want %q", m.batch, m.flash, want)
+	m = upd(t, m, lostMsg{err: io.EOF, conn: homeConn})
+	if want := "removed 0, failed 2: ws-1: connection lost"; m.batch != nil || saidNow(m) != want {
+		t.Fatalf("batch %+v, toast %q, want %q", m.batch, saidNow(m), want)
+	}
+	m = upd(t, m, resultMsg(proto.Result{ActID: wsID, Ran: [][]string{{"git", "worktree", "remove", "/src/api/wt/done"}}}))
+	if want := "removed 0, failed 2: ws-1: connection lost"; m.batch != nil || saidNow(m) != want {
+		t.Fatalf("a late result: batch %+v, toast %q", m.batch, saidNow(m))
 	}
 }
 

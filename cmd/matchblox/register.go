@@ -35,7 +35,7 @@ func pushCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	return registerMain(home, os.Stdin, os.Stdout, args[1], func() (map[int]string, map[int]string, map[int]string) {
+	return registerMain(home, os.Stdin, os.Stdout, args[1], func() proto.Names {
 		return serviceNames(transport.SocketPath())
 	})
 }
@@ -44,7 +44,7 @@ func pushCmd(args []string) error {
 // line has the id id, keeps it as that phone's one registration on this host,
 // and replies the names of the numbers. A request without the island takes
 // this phone's island off this host. It never echoes the request.
-func registerMain(home string, in io.Reader, out io.Writer, id string, names func() (map[int]string, map[int]string, map[int]string)) error {
+func registerMain(home string, in io.Reader, out io.Writer, id string, names func() proto.Names) error {
 	reply := func(r any) error { return replyLine(out, r) }
 	refuse := func(msg string) error { return refuseLine(out, msg) }
 	line, ok := requestLine(in)
@@ -70,14 +70,14 @@ func registerMain(home string, in io.Reader, out io.Writer, id string, names fun
 		fmt.Fprintln(os.Stderr, "matchblox push register:", err)
 		return refuse("write failed")
 	}
-	ss, as, cs := names()
-	if ss == nil {
-		ss = map[int]string{}
+	n := names()
+	if n.Sessions == nil {
+		n.Sessions = map[int]string{}
 	}
-	if as == nil {
-		as = map[int]string{}
+	if n.Accounts == nil {
+		n.Accounts = map[int]string{}
 	}
-	return reply(push.RegisterReply{OK: true, Sessions: ss, Accounts: as, Chains: cs})
+	return reply(push.RegisterReply{OK: true, Sessions: n.Sessions, Accounts: n.Accounts, Chains: n.Chains, Machines: n.Machines})
 }
 
 // requestLine reads the phone's one request line, at most one byte over
@@ -119,7 +119,7 @@ const namesWait = 5 * time.Second
 
 // serviceNames asks the running service what each number is called now. No
 // service, or one that does not answer within namesWait, names nothing.
-func serviceNames(path string) (ss, as, cs map[int]string) {
+func serviceNames(path string) proto.Names {
 	got := make(chan *proto.Names, 1)
 	go func() {
 		res, err := doAct(path, proto.Act{RecID: service.NamesAct})
@@ -133,9 +133,9 @@ func serviceNames(path string) (ss, as, cs map[int]string) {
 	select {
 	case n := <-got:
 		if n != nil {
-			return n.Sessions, n.Accounts, n.Chains
+			return *n
 		}
 	case <-timer.C:
 	}
-	return map[int]string{}, map[int]string{}, nil
+	return proto.Names{Sessions: map[int]string{}, Accounts: map[int]string{}}
 }

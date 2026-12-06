@@ -24,6 +24,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/doors"
 	"github.com/blox-eng/matchblox/internal/filestamp"
 	"github.com/blox-eng/matchblox/internal/history"
@@ -326,10 +327,13 @@ type Model struct {
 	opt       Options
 	conn      transport.Conn
 	peers     []link // the other hosts, hidden ones too, in Hosts order; copied on write
-	linked    int    // the links reconcile opened: the id of the last
-	// hiddenHosts are the hosts the builder hid, by name, never the home
-	// host: all hosts leaves them out, and the header counts them (R6).
+	// hiddenHosts are the hosts the builder hid, by name: all hosts leaves
+	// them out, and the header counts them (R6). This machine, the home,
+	// is among them only while the console shows another host first.
 	hiddenHosts []string
+	// homeHiddenByOpen: this machine is in hiddenHosts only because the
+	// console opened alone on another host; the person hid nothing there.
+	homeHiddenByOpen bool
 	// reopening names the rows the last reopen asked for, by conversation:
 	// the reopened agent may show live before recover answers.
 	reopening   map[string]string
@@ -402,13 +406,19 @@ type Model struct {
 	// the host it acts on, whose stoker the question is about (R14).
 	// touched is the last key that kept each host's stoker resting; it is
 	// copied on write.
-	held         func(Model) (tea.Model, tea.Cmd)
-	heldOn       string
-	keysOut      keysOut   // the keys the stand-in sends, one at a time
-	standIn      bool      // the demo's stand-in for a pane: it forwards the keys to the demo's world
-	backArmed    time.Time // when ctrl+a, the first key of the stand-in's way back, was pressed; zero: not armed
-	touched      map[string]time.Time
-	all          lists  // what every host sent, merged; queue, recs and snap hold the drawn copies
+	held      func(Model) (tea.Model, tea.Cmd)
+	heldOn    string
+	keysOut   keysOut   // the keys the stand-in sends, one at a time
+	standIn   bool      // the demo's stand-in for a pane: it forwards the keys to the demo's world
+	backArmed time.Time // when ctrl+a, the first key of the stand-in's way back, was pressed; zero: not armed
+	touched   map[string]time.Time
+	all       lists // what every host sent, merged; queue, recs and snap hold the drawn copies
+	// known is the last link the service sent of each other host, with
+	// its last state: a peer added later starts from it.
+	known map[string]proto.HostLink
+	// goneActs are the act ids lost with their host's link: each already
+	// said it has no answer, so the service's late word of it is dropped.
+	goneActs     map[string]bool
 	homeAll      lists  // what the home host sent
 	filter       string // the search of the open tab
 	searching    bool   // the search line takes the keys
@@ -424,8 +434,8 @@ type Model struct {
 	homeRules    []review.Proposal     // this host's rules the owner's like comments ask for
 	rulePlace    map[string]int        // the place picked on each rule card, by its id; copied on write
 	chains       *state.ChainsView
-	chainIx      chainIndex // worked out in refresh
-	room         *room      // the chain room on screen; nil when none
+	chainIx      desklist.Index // worked out in refresh
+	room         *room          // the chain room on screen; nil when none
 	reasons      map[string]proto.IdleReason
 	agents       []string                          // the agents a new session can start on the host
 	renames      map[string]string                 // the names sessions take at their next rest, by pane
@@ -630,7 +640,7 @@ type Model struct {
 	// session ctrl+o went into.
 	listOff, listSet, listOne bool
 	footAt                    int
-	sideFold                  map[sideState]bool
+	sideFold                  map[int]bool // by desklist group
 	sidePlace                 sidePlace
 	sideTip                   int
 	sideHost                  string // the host whose trouble the host place shows
@@ -695,12 +705,7 @@ func run(argv []string) error {
 const silentAfter = 3 * time.Second
 
 func (m Model) Init() tea.Cmd {
-	var start []tea.Cmd
-	for i := range m.peers {
-		start = append(start, m.peerStart(i))
-	}
-	peers := tea.Batch(start...)
-	peers = tea.Batch(peers, m.besideCmd())
+	peers := m.besideCmd()
 	if err := m.opt.DialErr; err != nil && m.conn == nil {
 		return tea.Batch(tea.RequestBackgroundColor, func() tea.Msg { return lostMsg{err: err} }, m.splashCmd(), m.waitAsk(), peers, m.modePollLoop())
 	}
@@ -719,7 +724,7 @@ func helloOn(c transport.Conn, bin string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: bin, Client: proto.ClientConsole, Reads: []string{"review"}}); err != nil {
+		if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Binary: bin, Client: proto.ClientConsole, Reads: []string{"review"}, List: true}); err != nil {
 			return lostMsg{err, c}
 		}
 		return nil
@@ -766,6 +771,11 @@ func recvOn(c transport.Conn) tea.Cmd {
 				if json.Unmarshal(env.Body, &cp) == nil {
 					return fromConn{c, copyMsg(cp)}
 				}
+			case proto.KindHosts:
+				var hs proto.HostsState
+				if json.Unmarshal(env.Body, &hs) == nil {
+					return fromConn{c, hostsMsg(hs)}
+				}
 			}
 		}
 	}
@@ -789,7 +799,7 @@ func (m *Model) sendToID(host string, a proto.Act) (string, tea.Cmd) {
 		return m.sendOn(m.conn, a)
 	}
 	i := m.peerAt(host)
-	if i < 0 || m.peers[i].conn == nil {
+	if i < 0 || m.conn == nil {
 		return "", nil
 	}
 	return m.sendPeerID(i, a)
@@ -908,7 +918,10 @@ func (m Model) scanShows() Model {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case copyMsg:
-		next, cmd := m.tookCopy(msg.Text, "")
+		next, cmd := m.tookCopy(msg.Text, msg.Host)
+		return next, tea.Batch(cmd, next.recv())
+	case hostsMsg:
+		next, cmd := m.hostsFrom(msg)
 		return next, tea.Batch(cmd, next.recv())
 	case tea.BackgroundColorMsg:
 		m.dark = msg.IsDark()
@@ -1028,11 +1041,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case noticeMsg:
 		return m, m.noticeEnded() // the frame drops it, or the next one shows
 	case screenMsg:
-		return m.screenFrom(m.opt.Host, msg), m.recv()
+		return m.screenFrom(cmp.Or(msg.Host, m.opt.Host), msg), m.recv()
 	case peerMsg:
 		return m.peerUpdate(msg)
-	case peerRedialMsg:
-		return m.peerRedial(msg)
 	case staleMsg:
 		return m, nil // a lost host turns stale: the frame draws it
 	case helloMsg:
@@ -1222,8 +1233,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			next := m.nextKey()
 			return m, tea.Batch(m.recv(), next, note)
 		}
-		if mm, ok := m.watchRefused(m.opt.Host, proto.Result(msg)); ok {
+		if mm, ok := m.watchRefused(m.watchHost, proto.Result(msg)); ok {
 			return mm, mm.recv()
+		}
+		if m.goneActs[msg.ActID] {
+			m.goneActs = maps.Clone(m.goneActs)
+			delete(m.goneActs, msg.ActID)
+			return m, m.recv()
+		}
+		if i := m.peerOfAct(msg.ActID); i >= 0 {
+			mm, cmd := m.peerResult(i, proto.Result(msg))
+			return mm, tea.Batch(mm.recv(), cmd)
 		}
 		mm, cmd := m.result(proto.Result(msg))
 		return mm, tea.Batch(mm.recv(), cmd)
@@ -1241,11 +1261,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if blocking(msg.err) {
 			// Trying again cannot help: connecting the host can.
 			m.blocked, m.flash = msg.err, ""
+			m, peersLost := m.peersLost(msg.err)
 			if notConfirmed != "" { // its screen says how to connect; the act's fate is said too
 				said := m.sayError(notConfirmed)
-				return m, said
+				return m, tea.Batch(said, peersLost)
 			}
-			return m, nil
+			return m, peersLost
 		}
 		// Two or more hosts: a short loss shows nothing, as a peer's;
 		// from staleAfter the rows and the key line say so.
@@ -1271,9 +1292,12 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.batchLost(m.nameOf(m.opt.Host), home)
 			}
 		}
-		var stale tea.Cmd
+		// The other hosts came through the service: their acts in flight
+		// went with it too.
+		m, peersLost := m.peersLost(errors.New("the service ended"))
+		stale := peersLost
 		if first {
-			stale = m.staleTick(m.at)
+			stale = tea.Batch(peersLost, m.staleTick(m.at))
 		}
 		said := strings.Join(lost, "; ")
 		if m.opt.Redial == nil {
@@ -1882,7 +1906,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		if m.filter != "" {
 			m.filter = ""
 			m.refresh()
-		} else if m.opt.Layered && !m.have { // a host that never answered: the way back; else esc stays
+		} else if m.opt.Layered && !m.shows() { // no host answered: the way back; else esc stays
 			return m, func() tea.Msg { return layerMsg{} }
 		} else {
 			m = m.backToMachine() // a view of Machine: back to its row

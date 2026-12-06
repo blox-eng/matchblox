@@ -15,17 +15,17 @@
   │   copy the question                  │
   │   copy its name                      │
 ──│   show only the chain login        g │
- D│   rename                           r │
+ W│   rename                           r │
   │   stoke the chain login            F │
   │   go in                       ctrl+o │
-  ╰─ ⏎ do ─ esc close ───────────────────╯
-     said Merged. The deploy ru…│
-   ✓ hearth-notes@gpu-1     1h ✻│
-     said Done.                 │
+──╰─ ⏎ do ─ esc close ───────────────────╯
+ QUIET · 6  −                   │
    ✓ hearth-limits #4551 ci 4m ✻│
-     said Pushed. CI runs.      │ Which way do we fix the login?
-────────────────────────────────│  1. Patch the token check
- ↓ 5 more                       │  2. Move to the new session store
+     said Pushed. CI runs.      │
+   ╵ wick-mobile         23:50 ▣│
+   ✓ hearth-notes@gpu-1     1h ✻│ Which way do we fix the login?
+     said Done.                 │  1. Patch the token check
+ ↓ 4 more                       │  2. Move to the new session store
  + new · ✧ 7 tips               │ ›                        ⏎ send to flint-auth
 ────────────────────────────────────────────────────────────────────────────────
  in the menu · ↑↓ move · ⏎ do · esc close

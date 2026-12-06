@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
@@ -23,10 +24,11 @@ type sideUnit struct {
 	ahead   []int
 }
 
-// sideGroup is the units of one state. count is the sessions of its units
-// that are in that state: a chain's members in other states do not count.
+// sideGroup is the units of one of the desk list's groups. count is the
+// sessions of its units that are in that group: a chain's members in other
+// groups do not count.
 type sideGroup struct {
-	state sideState
+	group int // desklist.Waits … desklist.Held
 	count int
 	units []sideUnit
 }
@@ -94,16 +96,16 @@ func (m Model) sideTime(h sideState, s sample.Session) time.Time {
 	return s.Started
 }
 
-// sideBefore orders two sessions of state h: the oldest first, the quiet
+// sideBefore orders two sessions of group g: the oldest first, the quiet
 // ones newest first, and a session with no time last.
-func (m Model) sideBefore(h sideState, a, b sample.Session) int {
-	at, bt := m.sideTime(h, a), m.sideTime(h, b)
+func (m Model) sideBefore(g int, a, b sample.Session) int {
+	at, bt := m.sideTime(m.sideStateOf(a), a), m.sideTime(m.sideStateOf(b), b)
 	switch {
 	case at.IsZero() && !bt.IsZero():
 		return 1
 	case !at.IsZero() && bt.IsZero():
 		return -1
-	case h == sideIdle:
+	case g == desklist.Quiet:
 		return bt.Compare(at)
 	}
 	return at.Compare(bt)
@@ -118,8 +120,8 @@ func (m Model) sideSessions() []sample.Session {
 	})
 }
 
-// sideGroups are the groups that hold a session of the hosts in view, in
-// state rank. A chain is one unit, in the group of its most urgent member,
+// sideGroups are the desk list's groups that hold a session of the hosts
+// in view, in their order. A chain is one unit, in the group of its most urgent member,
 // and counts only the members in that state.
 func (m Model) sideGroups() []sideGroup {
 	if m.side != nil && m.side.built {
@@ -221,11 +223,11 @@ func (m Model) buildSideGroups() []sideGroup {
 		}
 	}
 	var out []sideGroup
-	for h := sideNeed; h <= sideHeld; h++ {
-		g := sideGroup{state: h}
+	for h := range len(desklist.GroupNames) {
+		g := sideGroup{group: h}
 		for i, u := range units {
-			if len(u.members) == 0 { // all its members wait: the team sits in IDLE
-				if h == sideIdle {
+			if len(u.members) == 0 { // all its members wait: the team sits in QUIET
+				if h == desklist.Quiet {
 					g.count += len(u.waiting)
 					g.units = append(g.units, u)
 				}
@@ -233,7 +235,7 @@ func (m Model) buildSideGroups() []sideGroup {
 			}
 			lead, n := -1, 0
 			for j, o := range u.members {
-				if states[i][j] != h {
+				if states[i][j].group() != h {
 					continue
 				}
 				n++
@@ -241,7 +243,7 @@ func (m Model) buildSideGroups() []sideGroup {
 					lead = j
 				}
 			}
-			if lead < 0 || slices.ContainsFunc(states[i], func(o sideState) bool { return o < h }) {
+			if lead < 0 || slices.ContainsFunc(states[i], func(o sideState) bool { return o.group() < h }) {
 				continue // a more urgent member holds the unit in an earlier group
 			}
 			u.lead = lead
@@ -286,13 +288,13 @@ func (m Model) sidePanes(folded bool) []paneKey {
 
 func (m Model) buildSidePanes(folded bool) []paneKey {
 	var out []paneKey
-	if folded || !m.sideFold[sideNeed] {
+	if folded || !m.sideFold[desklist.Waits] {
 		for _, p := range m.proposals() {
 			out = append(out, proposalKey(p.host, p.ID))
 		}
 	}
 	for _, g := range m.sideGroups() {
-		if !folded && m.sideFold[g.state] {
+		if !folded && m.sideFold[g.group] {
 			continue
 		}
 		for _, u := range m.sideShows(g) {

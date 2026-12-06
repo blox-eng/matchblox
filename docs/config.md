@@ -95,7 +95,7 @@ scan off` keeps it.
 `[stoker] agent` is the command of the stoker agent. matchblox starts it
 itself, on a tmux server of its own (`tmux -L matchblox`, session
 `stoker`), the first time you press `f` or `n`. It is `claude` by default.
-`codex`, `opencode` and `cursor-agent` (Cursor, also installed as `agent`)
+`codex`, `opencode` and `cursor-agent` (Grok Build, formerly Cursor, also installed as `agent`)
 work too. The command must be on the service's `PATH`.
 
 `[stoker] max_chains` is the most chain stokers that run at once, one for

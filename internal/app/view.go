@@ -366,7 +366,9 @@ func (m Model) headerOf(w int) (string, span, span, headNamed) {
 	if host == "" {
 		host = m.host.Host
 	}
-	if n := m.hostCount(); n > 1 && m.boardShown() {
+	if shown := m.shownHosts(); m.hostHidden(m.opt.Host) && len(shown) == 1 {
+		host = m.nameOf(shown[0]) // this machine hidden: the one host shown is the console's, as when it was home
+	} else if n := m.hostCount(); n > 1 && m.boardShown() {
 		host = m.hostWord()
 	} else if n > 1 {
 		host = fmt.Sprintf("%d hosts", n)
@@ -390,7 +392,7 @@ func (m Model) headerOf(w int) (string, span, span, headNamed) {
 		// One host: what shows is the last state it sent.
 		lost = st.faint.Render(" · ") + st.warn.Render("stale")
 	}
-	if n := len(m.hiddenHosts); n > 0 {
+	if n := m.hiddenByThePerson(); n > 0 {
 		// All hosts leaves a hidden host out, so no count of its waits (R6).
 		lost += st.faint.Render(" · ") + st.muted.Render(fmt.Sprintf("%d hidden", n))
 	}

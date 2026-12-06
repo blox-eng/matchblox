@@ -7,9 +7,11 @@ public enum TopState: String, Equatable, Sendable {
     case idle
 }
 
-/// The words and numbers the two faces show, as plain values; the widget only draws them.
+/// What the island shows, as plain values; the widget only draws them. Two things only
+/// (owner, 2026-12-05): one dot per session in the desk's order, and one match lying down
+/// for the 5 h limit; the expanded island and the lock screen add who needs the owner next.
 public enum IslandLook {
-    /// What the match draws: its state and where the front of the burn sits (0...1).
+    /// What the app's tray match draws: its state and where the front of the burn sits (0...1).
     public struct Match: Equatable, Sendable {
         public var state: TopState
         public var front: Double
@@ -22,66 +24,8 @@ public enum IslandLook {
         return TopState(rawValue: top.state) ?? .quiet
     }
 
-    /// The match of the top session. Done is burnt to the end; a session with no progress
-    /// keeps the flame near the head and the wood whole.
-    public static func match(_ top: IslandState.Top?) -> Match {
-        let s = state(top)
-        let pct = Double(min(max(top?.pct ?? 0, 0), 100)) / 100
-        return Match(state: s, front: s == .done ? 1 : max(0.03, pct))
-    }
-
-    /// Whether the match burns: while any session lives (owner, 2026-11-27). A limit that
-    /// stops the top session, or no session at all, puts it out.
+    /// Whether a match burns: not when a limit stopped it or nothing runs.
     public static func lit(_ s: TopState) -> Bool { s != .out && s != .quiet }
-
-    /// Whether anything is on: a top session that is not quiet. Nothing on, the Usage
-    /// compact shows the host mark `▰` where the match would be.
-    public static func anythingOn(_ s: IslandState) -> Bool { state(s.top) != .quiet }
-
-    /// The word at the right of the lock screen's last line.
-    public static func word(_ top: IslandState.Top?, zone: TimeZone = .current) -> String {
-        switch state(top) {
-        case .burns: "✦ burns"
-        case .idle: ""
-        case .waits: "╿ waits"
-        case .done: "╿ done"
-        case .out: top?.out.map { "out until \(clock($0, zone: zone))" } ?? "out"
-        case .quiet: ""
-        }
-    }
-
-    /// The right of the Sessions compact island.
-    public static func compact(_ top: IslandState.Top?, names: IslandNames, zone: TimeZone = .current) -> String {
-        switch state(top) {
-        case .burns: names.session(top!.n)
-        case .idle: "" // a name here is the sign of one need
-        case .waits: "╿ waits"
-        case .done: "╿ done"
-        case .out: top?.out.map { "out \(clock($0, zone: zone))" } ?? "out"
-        case .quiet: "quiet"
-        }
-    }
-
-    /// The name and what it does, for the lock screen. No percent on the lock screen: the match is the number.
-    public static func who(_ top: IslandState.Top?, names: IslandNames) -> (name: String, detail: String?) {
-        switch state(top) {
-        case .burns: (names.session(top!.n), nil)
-        case .idle: (names.session(top!.n), "idle")
-        case .waits: (names.session(top!.n), "waits for you")
-        case .done: (names.session(top!.n), "finished its turn")
-        case .out: (names.session(top!.n), "the limit stopped it")
-        case .quiet: ("All quiet", nil)
-        }
-    }
-
-    /// The same for the expanded island, which shows the percent of a burning session.
-    public static func expandedWho(_ top: IslandState.Top?, names: IslandNames) -> (name: String, detail: String?) {
-        if state(top) == .burns, let top { return (names.session(top.n), "\(top.pct)%") }
-        return who(top, names: names)
-    }
-
-    /// `Answer` for a session that waits, `Open` for the rest.
-    public static func button(_ top: IslandState.Top?) -> String { state(top) == .waits ? "Answer" : "Open" }
 
     /// When a content state goes stale: the end of a wait's break-through, while it is
     /// still ahead. The system draws the activity again then, and the Usage face comes back.
@@ -90,51 +34,256 @@ public enum IslandLook {
         return end
     }
 
-    /// Where a tap and the button go: the top session of this host, else (idle or quiet) its console.
-    public static func link(_ s: IslandState) -> URL? {
-        OpenLink(host: s.host, session: state(s.top) == .idle ? nil : s.top?.n)?.url
+    /// Where a tap and the button go: the top session by its id, on the machine the desk lists it
+    /// on, to its answer sheet when it asks; else (idle, quiet, no id, or a machine tag `names`
+    /// does not know) the host, which opens Needs you.
+    public static func link(_ s: IslandState, names: IslandNames = IslandNames()) -> URL? {
+        let home = OpenLink.pushed(host: s.host, id: nil)?.url
+        guard let top = s.top, state(top) != .idle else { return home }
+        if top.host.isEmpty { return OpenLink.pushed(host: s.host, id: top.id, ask: top.asks)?.url }
+        guard let machine = names.machine(top.host) else { return home }
+        return OpenLink.pushed(host: s.host, id: top.id, machine: machine, ask: top.asks)?.url
     }
 
     /// The link of one render: none for a face that shows nothing, so a tap there opens nothing.
-    public static func link(_ s: IslandState, face: Face) -> URL? {
-        face == .nothing ? nil : link(s)
+    public static func link(_ s: IslandState, face: Face, names: IslandNames = IslandNames()) -> URL? {
+        face == .nothing ? nil : link(s, names: names)
     }
 
-    // MARK: what needs you
+    // MARK: the dots
 
-    /// What a session that needs the person wants, for the lock screen.
+    /// One session's dot: it waits for you, works, is idle, finished its turn, or a limit stopped it.
+    public enum Dot: Character, Equatable, Sendable {
+        case waits = "w", works = "b", idle = "i", done = "d", out = "o"
+    }
+
+    /// The compact island's dots, two rows beside the camera.
+    public static let compactDots = 10
+    /// The other faces' dots: two rows of `dotsPerRow`, all the desk sends.
+    public static let wideDots = 24
+    public static let dotsPerRow = 12
+
+    /// Every session's dot in the desk's order; a letter the phone does not know is idle. An older
+    /// desk sends no dots: its counts give them, the waits first.
+    public static func dots(_ s: IslandState) -> [Dot] {
+        guard !s.dots.isEmpty else {
+            return Array(repeating: .waits, count: s.wait) + Array(repeating: .works, count: s.burn)
+        }
+        return s.dots.map { Dot(rawValue: $0) ?? .idle }
+    }
+
+    /// At most `max` dots in the desk's order, every wait among them first, and how many
+    /// sessions are left out (the muted `+N`).
+    public static func dotsShown(_ s: IslandState, max: Int) -> (dots: [Dot], more: Int) {
+        let shown = capped(dots(s), max: max)
+        return (shown.dots, shown.more + (s.dots.isEmpty ? 0 : s.more))
+    }
+
+    /// The home list's rows as the island's dots, by the letter the desk gives each row, and at
+    /// most `max` as the island keeps them: the loading screen is the island it turns into.
+    public static func dots(of sessions: [PhoneSession], max: Int = wideDots) -> [Dot] {
+        capped(sessions.map { $0.dot.first.flatMap(Dot.init(rawValue:)) ?? .idle }, max: max).dots
+    }
+
+    /// The dot beside a group's name on home, in the island's colours: red for NEEDS YOU, yellow
+    /// for WORKING, grey for QUIET, unlit for HELD; none for a group an older desk names.
+    public static func dot(ofGroup name: String) -> Dot? {
+        switch name {
+        case "NEEDS YOU": .waits
+        case "WORKING": .works
+        case "QUIET": .idle
+        case "HELD": .done
+        default: nil
+        }
+    }
+
+    private static func capped(_ all: [Dot], max: Int) -> (dots: [Dot], more: Int) {
+        guard all.count > max else { return (all, 0) }
+        var keep = Set<Int>()
+        for waits in [true, false] {
+            for (i, d) in all.enumerated() where keep.count < max && (d == .waits) == waits {
+                keep.insert(i)
+            }
+        }
+        let shown = all.indices.filter(keep.contains).map { all[$0] }
+        return (shown, all.count - shown.count)
+    }
+
+    /// Where the compact island puts its dot `i`: the column counted from the camera, so the
+    /// first two sit nearest it, and the row, top first.
+    public static func compactSlot(_ i: Int) -> (column: Int, row: Int) { (i / 2, i % 2) }
+
+    /// The other faces' rows of dots, in reading order.
+    public static func dotRows(_ dots: [Dot], perRow: Int = dotsPerRow) -> [[Dot]] {
+        stride(from: 0, to: dots.count, by: perRow).map { Array(dots[$0..<min($0 + perRow, dots.count)]) }
+    }
+
+    /// The muted count past the dots shown; nil for none.
+    public static func moreText(_ n: Int) -> String? { n > 0 ? "+\(n)" : nil }
+
+    // MARK: the limit match
+
+    /// The match lying down for the 5 h limit: its wood is what is left of the window (0...1),
+    /// burning from the right; the head is lit while any agent works, unlit when all is quiet,
+    /// and blue when a limit stopped the agents.
+    public struct LimitMatch: Equatable, Sendable {
+        public enum Head: Equatable, Sendable { case lit, unlit, stopped }
+        public var left: Double
+        public var head: Head
+        public init(left: Double, head: Head) { self.left = left; self.head = head }
+    }
+
+    /// A limit stopped the agents: a session is out and none works.
+    public static func stopped(_ s: IslandState) -> Bool {
+        let d = dots(s)
+        return (d.contains(.out) || state(s.top) == .out) && s.burn == 0 && !d.contains(.works)
+    }
+
+    /// The 5 h window the match shows: the fullest unspent one of the accounts that work now,
+    /// as the limits line picks; with none working, of every account.
+    public static func fiveHours(_ s: IslandState) -> WindowUse? {
+        func fullest(_ accounts: [AccountUse]) -> WindowUse? {
+            accounts.flatMap(\.windows).filter { $0.name == "5h" && !$0.spent }.max { $0.pct < $1.pct }
+        }
+        return fullest(s.accounts.filter { !$0.idle }) ?? fullest(s.accounts)
+    }
+
+    /// The match of a state; no 5 h window known leaves the wood whole.
+    public static func limitMatch(_ s: IslandState) -> LimitMatch {
+        let pct = min(max(fiveHours(s)?.pct ?? 0, 0), 100)
+        let head: LimitMatch.Head = stopped(s) ? .stopped : s.burn > 0 || dots(s).contains(.works) ? .lit : .unlit
+        return LimitMatch(left: Double(100 - pct) / 100, head: head)
+    }
+
+    /// How the limit match burns, as the old match drew it: a full flame while any agent works,
+    /// a smouldering head under smoke while something waits and none works, unlit when all is
+    /// quiet, cold and blue when a limit stopped the agents.
+    public enum LimitBurn: Equatable, Sendable { case flame, smoulders, unlit, cold }
+
+    public static func limitBurn(_ s: IslandState) -> LimitBurn {
+        switch limitMatch(s).head {
+        case .stopped: return .cold
+        case .lit: return .flame
+        case .unlit: return dots(s).contains(.waits) || s.wait > 0 ? .smoulders : .unlit
+        }
+    }
+
+    /// Smoke rises over the match while something waits, whether or not work burns it.
+    public static func limitSmokes(_ s: IslandState) -> Bool {
+        limitBurn(s) != .cold && (dots(s).contains(.waits) || s.wait > 0)
+    }
+
+    /// What moves: the flame flickers, a smouldering head breathes under drifting smoke, and an
+    /// unlit or cold match is still; with Reduce Motion nothing moves.
+    public enum LimitMotion: Equatable, Sendable { case flicker, drift, still }
+
+    public static func limitMotion(_ burn: LimitBurn, reduceMotion: Bool) -> LimitMotion {
+        guard !reduceMotion else { return .still }
+        switch burn {
+        case .flame: return .flicker
+        case .smoulders: return .drift
+        case .unlit, .cold: return .still
+        }
+    }
+
+    /// When the agents a limit stopped come back: the first stopped session's return, else the
+    /// top's, else the first reset of a window the limit filled.
+    public static func backAt(_ s: IslandState) -> Date? {
+        s.back ?? (state(s.top) == .out ? s.top?.out : nil)
+            ?? s.accounts.flatMap(\.windows).filter { $0.pct >= 100 && !$0.spent }.compactMap(\.resets).min()
+    }
+
+    /// `Back at 17:00`, the line of a face a limit stopped.
+    public static func back(_ s: IslandState, zone: TimeZone = .current) -> String {
+        backAt(s).map { "Back at \(clock($0, zone: zone))" } ?? "Back soon"
+    }
+
+    // MARK: beside the camera
+
+    /// The compact island's right: `╿ N` while anything waits, else `✦ N` while work runs,
+    /// else, when a limit stopped everything, the time it comes back.
+    public enum Beside: Equatable, Sendable {
+        case waits(Int), works(Int), back(String)
+
+        public var text: String {
+            switch self {
+            case .waits(let n): "╿ \(n)"
+            case .works(let n): "✦ \(n)"
+            case .back(let at): at
+            }
+        }
+    }
+
+    public static func beside(_ s: IslandState, zone: TimeZone = .current) -> Beside? {
+        let waits = max(s.wait, dots(s).filter { $0 == .waits }.count)
+        if waits > 0 { return .waits(waits) }
+        if s.burn > 0 { return .works(s.burn) }
+        if stopped(s) { return .back(backAt(s).map { clock($0, zone: zone) } ?? "soon") }
+        return nil
+    }
+
+    // MARK: who needs you
+
+    /// One line under the dots: a session (with its machine when it is not the desk's own and
+    /// what it asks, muted) or the state of all of them; the button only on the expanded island.
+    public struct Line: Equatable, Sendable {
+        public var name: String
+        public var machine: String?
+        public var detail: String?
+        public var button: String?
+        public init(name: String, machine: String? = nil, detail: String? = nil, button: String? = nil) {
+            self.name = name; self.machine = machine; self.detail = detail; self.button = button
+        }
+    }
+
+    /// What a session that needs the person wants.
     public static func ask(_ kind: String) -> String {
         switch kind {
         case "command": "asks to run a command"
         case "question": "asks you a question"
+        case "review": "waits for your review"
         default: "finished its turn"
         }
     }
 
-    /// The right of the compact island while something needs the person: the name of the
-    /// one, `╿ N` for more; nil when nothing does.
-    public static func attention(_ s: IslandState, names: IslandNames) -> String? {
-        switch s.need {
-        case 0: nil
-        case 1: s.needs.first.map { names.session($0.n) } ?? "╿ 1"
-        default: "╿ \(s.need)"
+    /// The expanded island's line: the next session that needs the owner, with `Answer` when it
+    /// asks and `Open` else; else `api and 2 more` that work; else `Back at 17:00`; else `All quiet`.
+    public static func next(_ s: IslandState, names: IslandNames, zone: TimeZone = .current) -> Line {
+        guard let top = s.top else { return calm(s, zone: zone) }
+        switch state(top) {
+        case .waits, .done:
+            let need = s.needs.first { $0.n == top.n && $0.host == top.host }
+            let detail = need.map { ask($0.kind) } ?? (state(top) == .done ? ask("done") : "waits for you")
+            return Line(name: names.session(top.n), machine: names.machine(top.host), detail: detail, button: top.asks ? "Answer" : "Open")
+        case .burns:
+            let more = s.burn - 1
+            return Line(name: more > 0 ? "\(names.session(top.n)) and \(more) more" : names.session(top.n), button: "Open")
+        default:
+            return calm(s, zone: zone)
         }
     }
 
-    /// The lock screen's rows: each session that needs the person and what it wants, then
-    /// `+ N more` past the rows the state carries.
-    public static func rows(_ s: IslandState, names: IslandNames) -> (rows: [(name: String, ask: String)], more: String?) {
-        let rows = s.needs.map { (name: names.session($0.n), ask: ask($0.kind)) }
-        let rest = s.need - rows.count
-        return (rows, rest > 0 ? "+ \(rest) more" : nil)
+    /// The lock screen's lines: up to three sessions that need the owner, each with its machine
+    /// and what it asks; else `api and 2 more work`, `Back at 17:00` or `All quiet`.
+    public static func lockLines(_ s: IslandState, names: IslandNames, zone: TimeZone = .current) -> [Line] {
+        if !s.needs.isEmpty {
+            return s.needs.prefix(3).map { Line(name: names.session($0.n), machine: names.machine($0.host), detail: ask($0.kind)) }
+        }
+        var line = next(s, names: names, zone: zone)
+        line.button = nil
+        if let top = s.top, state(top) == .burns {
+            line.name = s.burn > 1 ? "\(names.session(top.n)) and \(s.burn - 1) more work" : "\(names.session(top.n)) works"
+        }
+        return [line]
     }
 
-    /// One line of limits: the fullest unspent window of each working account.
-    public static func limitsLine(_ s: IslandState) -> String? {
-        let parts = s.accounts.filter { !$0.idle }.compactMap { a in
-            a.windows.filter { !$0.spent }.max { $0.pct < $1.pct }.map { "\($0.name) \($0.pct)%" }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// The one line of the Smart Stack and CarPlay: the lock screen's first.
+    public static func smallLine(_ s: IslandState, names: IslandNames, zone: TimeZone = .current) -> Line {
+        lockLines(s, names: names, zone: zone)[0]
+    }
+
+    private static func calm(_ s: IslandState, zone: TimeZone) -> Line {
+        Line(name: stopped(s) ? back(s, zone: zone) : "All quiet")
     }
 
     // MARK: usage
@@ -227,7 +376,7 @@ public enum NotifyKeyItem {
 }
 
 /// A buzz as the Notification Service Extension gets it (internal/push/sender.go buzzBody):
-/// `{"aps":{...,"mutable-content":1},"buzz":{"host":"f10f7812","n":3,"sealed":"<base64>"}}`.
+/// `{"aps":{...,"mutable-content":1},"buzz":{"host":"f10f7812","n":3,"id":"<12 hex>","sealed":"<base64>"}}`.
 public enum BuzzPayload {
     /// The category of an opened buzz. A locked phone that hides previews shows
     /// `hiddenBody` in place of the line.
@@ -247,40 +396,64 @@ public enum BuzzPayload {
               let n = b["n"] as? Int,
               let s = b["sealed"] as? String, let sealed = Data(base64Encoded: s)
         else { return nil }
-        return BuzzEvent(host: host, n: n, sealed: sealed)
+        return BuzzEvent(host: host, n: n, id: b["id"] as? String, sealed: sealed, via: b["via"] as? String)
+    }
+
+    /// The link a tap on the buzz opens, from its plain id: it needs no opened seal. A buzz
+    /// with no phone id gives the host's link, which opens Needs you; so does a relayed buzz,
+    /// whose machine only the seal names.
+    public static func link(_ userInfo: [AnyHashable: Any]) -> URL? {
+        event(userInfo).flatMap { OpenLink.pushed(host: $0.target, id: $0.relayed ? nil : $0.id) }?.url
     }
 
     /// The line to show, the link a tap opens and the answer, if the buzz carries one; nil when
-    /// anything fails, and the placeholder alert goes as it came (never the ciphertext).
+    /// anything fails, and the placeholder alert goes as it came (never the ciphertext). A relayed
+    /// buzz opens through its desk on the machine its seal names; one whose seal names none
+    /// opens Needs you and carries no answer, which would go to the desk's own pane.
     public static func open(
         _ userInfo: [AnyHashable: Any],
         open: (Data) throws -> String
     ) -> (body: String, link: URL, answer: BuzzAnswer?)? {
-        guard let e = event(userInfo), let link = OpenLink(host: e.host, session: e.n),
-              let text = try? open(e.sealed)
+        guard let e = event(userInfo), let text = try? open(e.sealed) else { return nil }
+        let s = sealed(text)
+        guard !s.line.isEmpty else { return nil }
+        let lost = e.relayed && s.machine.isEmpty
+        guard let link = OpenLink.pushed(host: e.target, id: lost ? nil : e.id, machine: e.relayed ? s.machine : "")
         else { return nil }
-        let (line, answer) = sealed(text)
-        guard !line.isEmpty else { return nil }
-        return (line, link.url, answer)
+        return (s.line, link.url, lost ? nil : s.answer)
+    }
+
+    /// The machine an answer names to the desk: "" for the paired computer's own wait, the
+    /// machine the opened seal named (kept in `userInfo["open"]`) for a relayed one, and nil
+    /// when a relayed buzz names none: no answer goes then.
+    public static func answerMachine(_ userInfo: [AnyHashable: Any]) -> String? {
+        guard let e = event(userInfo) else { return nil }
+        guard e.relayed else { return "" }
+        let link = (userInfo["open"] as? String).flatMap(URL.init(string:)).flatMap(OpenLink.init(url:))
+        guard let machine = link?.machine, !machine.isEmpty else { return nil }
+        return machine
     }
 
     /// The opened text of a buzz (internal/push/seal.go sealedLine): the line alone, or
-    /// `{"line":…,"answer":{…}}`. An answer that does not read leaves the line with no answer.
-    static func sealed(_ text: String) -> (line: String, answer: BuzzAnswer?) {
+    /// `{"line":…,"machine":…,"answer":{…}}`. An answer that does not read leaves the line with
+    /// no answer.
+    static func sealed(_ text: String) -> (line: String, machine: String, answer: BuzzAnswer?) {
         guard text.hasPrefix("{"), let s = try? JSONDecoder().decode(SealedBuzz.self, from: Data(text.utf8))
-        else { return (text, nil) }
-        return (s.line, s.answer)
+        else { return (text, "", nil) }
+        return (s.line, s.machine, s.answer)
     }
 
     private struct SealedBuzz: Decodable {
         let line: String
+        let machine: String
         let answer: BuzzAnswer?
 
-        enum CodingKeys: String, CodingKey { case line, answer }
+        enum CodingKeys: String, CodingKey { case line, machine, answer }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             line = try c.decode(String.self, forKey: .line)
+            machine = (try? c.decodeIfPresent(String.self, forKey: .machine)) ?? ""
             answer = try? c.decodeIfPresent(BuzzAnswer.self, forKey: .answer)
         }
     }

@@ -14,7 +14,7 @@ struct IslandModel {
     let now: Date
 
     /// Nil on the face `nothing`: the widget URL and the buttons open nothing there.
-    var link: URL? { IslandLook.link(state, face: face) }
+    var link: URL? { IslandLook.link(state, face: face, names: names) }
 }
 
 /// Reads the Island setting and the names from the App Group, where the app keeps them.
@@ -63,15 +63,12 @@ struct MatchbloxIslandActivity: Widget {
         } dynamicIsland: { context in
             let m = IslandStore.model(context.state)
             return DynamicIsland {
+                // The Sessions face has no host line and no counts: its dots say it.
                 DynamicIslandExpandedRegion(.leading) {
-                    if m.face != .nothing { HostLine(label: m.label).padding(.leading, 6) }
+                    if m.face == .usage { HostLine(label: m.label).padding(.leading, 6) }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    switch m.face {
-                    case .sessions: Counts(burn: m.state.burn, wait: m.state.wait).padding(.trailing, 6)
-                    case .usage: UsageCounts(state: m.state).padding(.trailing, 6)
-                    case .nothing: EmptyView()
-                    }
+                    if m.face == .usage { UsageCounts(state: m.state).padding(.trailing, 6) }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     switch m.face {
@@ -81,11 +78,8 @@ struct MatchbloxIslandActivity: Widget {
                     }
                 }
             } compactLeading: {
-                switch m.face {
-                case .sessions: SessionsCompactLeading(m)
-                case .usage: UsageCompactLeading(m)
-                case .nothing: EmptyView()
-                }
+                // The dots on both faces.
+                if m.face != .nothing { SessionsCompactLeading(m) }
             } compactTrailing: {
                 switch m.face {
                 case .sessions: SessionsCompactTrailing(m)
@@ -102,19 +96,24 @@ struct MatchbloxIslandActivity: Widget {
             .widgetURL(m.link)
             .keylineTint(Tokens.accent)
         }
+        // The Watch Smart Stack and CarPlay show the same activity, small.
+        .supplementalActivityFamilies([.small])
     }
 }
 
-/// The lock screen: one face or the other; nothing for a host that is not followed.
+/// The lock screen: one face or the other; nothing for a host that is not followed. The Watch
+/// Smart Stack and CarPlay draw the small Sessions face whatever the setting.
 struct LockFace: View {
     let m: IslandModel
+    @Environment(\.activityFamily) private var family
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
         switch m.face {
+        case .nothing: EmptyView()
+        case _ where family == .small: SessionsSmall(m)
         case .sessions: SessionsLock(m)
         case .usage: UsageLock(m)
-        case .nothing: EmptyView()
         }
     }
 }
@@ -135,19 +134,6 @@ struct HostLine: View {
         (Text("▰ ").foregroundColor(Tokens.accent) + Text(label).foregroundColor(Tokens.fg))
             .font(IslandFont.mono)
             .lineLimit(1)
-    }
-}
-
-/// `✦ 4  ╿ 1`: the burning and the waiting sessions; a zero shows nothing.
-struct Counts: View {
-    let burn: Int
-    let wait: Int
-    var body: some View {
-        HStack(spacing: 10) {
-            if burn > 0 { Text("✦ \(burn)").foregroundStyle(Tokens.flameAmber) }
-            if wait > 0 { Text("╿ \(wait)").foregroundStyle(Tokens.accent) }
-        }
-        .font(IslandFont.mono)
     }
 }
 

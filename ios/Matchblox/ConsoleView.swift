@@ -21,10 +21,7 @@ extension SSHSession: ConsoleSource {}
 /// A failed connect goes to `onFailure`; the router shows the screen that fixes it.
 struct ConsoleView: View {
     let host: Host
-    let jump: SessionJump?
     let onHosts: (() -> Void)?
-    /// `‹` back to Needs you, for a session opened from it.
-    let onNeedsYou: (() -> Void)?
     let onScanAgain: () -> Void
 
     @State private var connection: ConsoleConnection
@@ -32,37 +29,28 @@ struct ConsoleView: View {
 
     init(
         host: Host,
-        open: Int? = nil,
-        jump: SessionJump? = nil,
         onFailure: @escaping (ConnectFailure) -> Void,
         onHosts: (() -> Void)?,
-        onNeedsYou: (() -> Void)? = nil,
         onScanAgain: @escaping () -> Void
     ) {
         self.host = host
-        self.jump = jump
         self.onHosts = onHosts
-        self.onNeedsYou = onNeedsYou
         self.onScanAgain = onScanAgain
-        _connection = State(initialValue: ConsoleConnection(host: host, open: open, onFailure: onFailure))
+        _connection = State(initialValue: ConsoleConnection(host: host, onFailure: onFailure))
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if let onNeedsYou {
-                backBar(onNeedsYou)
-            }
-            ZStack {
-                TerminalRepresentable(connection: connection, onHosts: onHosts)
-                if connection.showsCover {
-                    cover
-                } else if let failure = connection.keptFailure {
-                    keptFailure(failure)
-                } else if connection.reconnecting {
-                    BreathingLine()
-                }
+        ZStack {
+            TerminalRepresentable(connection: connection, onHosts: onHosts)
+            if connection.showsCover {
+                cover
+            } else if let failure = connection.keptFailure {
+                keptFailure(failure)
+            } else if connection.reconnecting {
+                BreathingLine()
             }
         }
+        .ignoresSafeArea(.keyboard)
         .sheet(isPresented: Binding(get: { connection.invite }, set: { connection.invite = $0 })) {
             InviteSheet(
                 onPair: {
@@ -74,9 +62,6 @@ struct ConsoleView: View {
         }
         .onAppear { connection.start() }
         .onDisappear { connection.stop() }
-        .onChange(of: jump) { _, jump in
-            if let jump { connection.jump(to: jump.session) }
-        }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background: connection.paused()
@@ -84,25 +69,6 @@ struct ConsoleView: View {
             default: break
             }
         }
-    }
-
-    /// A strip over the terminal, so the `‹` hides none of its rows.
-    private func backBar(_ back: @escaping () -> Void) -> some View {
-        HStack(spacing: 0) {
-            Button(action: back) {
-                Text("‹")
-                    .font(.title2)
-                    .foregroundStyle(Theme.accent)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Back to Needs you")
-            .accessibilityIdentifier("back-needs-you")
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 4)
-        .background(Theme.bg)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.hair).frame(height: 1) }
     }
 
     private var cover: some View {
@@ -225,7 +191,7 @@ private struct TerminalRepresentable: UIViewRepresentable {
     let connection: ConsoleConnection
     var onHosts: (() -> Void)?
 
-    func makeUIView(context: Context) -> UIStackView {
+    func makeUIView(context: Context) -> UIView {
         let terminal = ConsoleTerminalView(textSize: TextSize.load(from: .standard))
         terminal.onHome = { [weak connection] in connection?.goHome() }
         let bg = UIColor(Theme.bg)
@@ -285,15 +251,27 @@ private struct TerminalRepresentable: UIViewRepresentable {
         #endif
         let stack = UIStackView(arrangedSubviews: [screen, belts.dock])
         stack.axis = .vertical
-        return stack
+        // The stack ends on the keyboard's top edge, belt included, so the keyboard never
+        // covers the input line. SwiftUI's own keyboard inset is off for this screen.
+        let view = UIView()
+        view.backgroundColor = bg
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: view.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        return view
     }
 
-    func updateUIView(_ stack: UIStackView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 
 /// A tapped link asks first: `Open in Safari` (http and https only), `Copy link`, `Cancel`.
 @MainActor
-private enum LinkSheet {
+enum LinkSheet {
     static func present(_ link: String, from view: UIView, at spot: CGRect) {
         guard var top = view.window?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
@@ -632,23 +610,8 @@ private final class Belts {
 
     /// The Mine editor, as a sheet over the console.
     private func editMine() {
-        guard editor?.presentingViewController == nil, var top = terminal?.window?.rootViewController else { return }
-        while let next = top.presentedViewController { top = next }
-        let editor = UIHostingController(rootView: BeltEditor(
-            catalog: BeltView.catalog,
-            dismiss: { [weak top] in top?.dismiss(animated: true) },
-            closed: { [weak self] done in self?.mineEdited(show: done) }
-        ))
-        editor.view.backgroundColor = BeltLook.sheet
-        if let sheet = editor.sheetPresentationController {
-            let part = UISheetPresentationController.Detent.Identifier("mine")
-            sheet.detents = [.custom(identifier: part) { $0.maximumDetentValue * 0.7 }, .large()]
-            // The console stays bright under the sheet at its first detent, as the mockup shows.
-            sheet.largestUndimmedDetentIdentifier = part
-            sheet.preferredCornerRadius = 16
-        }
-        self.editor = editor
-        top.present(editor, animated: true)
+        guard editor?.presentingViewController == nil, let terminal else { return }
+        editor = BeltEditor.present(over: terminal) { [weak self] done in self?.mineEdited(show: done) }
     }
 
     private func mineEdited(show: Bool) {
@@ -678,6 +641,8 @@ final class ConsoleConnection {
         case failed(ConnectFailure)
         /// `exited`: the host sent an exit status. With none, the network dropped the session.
         case ended(sawOutput: Bool, exited: Bool)
+        /// The session opened and the console drew nothing within `Opening.firstDrawWait`.
+        case silent
     }
 
     private struct UnlockFailed: Error {
@@ -685,6 +650,8 @@ final class ConsoleConnection {
     }
 
     private(set) var phase = Phase.connecting
+    /// The session open now drew nothing in time: it was closed, so a blank screen never stays.
+    @ObservationIgnored private var silent = false
     /// When this connect began: the match on the cover strikes once for each one.
     private(set) var strike = Date()
     /// The tries ran past `QuietRetry.window`: the console says it is still trying.
@@ -725,8 +692,6 @@ final class ConsoleConnection {
     @ObservationIgnored private var registered = false
     /// Cancelled with the console: nothing registers from the background.
     @ObservationIgnored private var registration: Task<Void, Never>?
-    /// The session a tapped link opens; the console opens plainly once it has been live.
-    @ObservationIgnored private var openSession: Int?
     private let host: Host
     private let onFailure: (ConnectFailure) -> Void
     #if DEBUG
@@ -744,9 +709,8 @@ final class ConsoleConnection {
         ProcessInfo.processInfo.arguments.contains("-demoSlowInvite") ? .seconds(20) : .seconds(2)
     }
 
-    init(host: Host, open: Int?, onFailure: @escaping (ConnectFailure) -> Void) {
+    init(host: Host, onFailure: @escaping (ConnectFailure) -> Void) {
         self.host = host
-        self.openSession = open
         self.onFailure = onFailure
     }
 
@@ -784,15 +748,6 @@ final class ConsoleConnection {
             wasLive = false
         }
         away = false
-        start()
-    }
-
-    /// A tap on the island for a session of this host: the console connects again on it, with
-    /// its screen and its unlock. Away from the screen, `resumed()` connects on it.
-    func jump(to session: Int) {
-        openSession = session
-        guard !away else { return }
-        cancel()
         start()
     }
 
@@ -909,6 +864,10 @@ final class ConsoleConnection {
             case .failed(let failed):
                 consoleLog.error("connect failed: \(String(describing: failed), privacy: .public)")
                 failure = failed
+            case .silent:
+                consoleLog.error("console drew nothing")
+                phase = .failed(Opening.silentMessage(host: host.label), scanAgain: false)
+                return
             case .ended(sawOutput: _, exited: false):
                 consoleLog.error("session dropped with no exit status")
                 // The session opened, so the address is right. One that lasted starts its tries
@@ -1012,12 +971,13 @@ final class ConsoleConnection {
         let size = terminalSize
         let output: AsyncStream<Data>
         do {
-            output = try await session.open(command: Opening.consoleCommand(host: host, open: openSession), pty: size)
+            output = try await session.open(command: "matchblox console", pty: size)
         } catch {
             return .failed(error)
         }
         guard !Task.isCancelled else { return .ended(sawOutput: false, exited: false) }
         let sawOutput = await serve(session, output: output, openedAt: size)
+        if silent { return .silent }
         return .ended(sawOutput: sawOutput, exited: await session.exitStatus != nil)
     }
 
@@ -1047,16 +1007,18 @@ final class ConsoleConnection {
             terminal?.getTerminal().resetToInitialState()
             terminal?.forgetScrollBack()
         }
-        phase = .live
-        stillTrying = false
-        // The demo starts over each time it opens: it keeps no screen.
-        wasLive = !host.isDemo
         var sight = HostSight()
         sight.markSeen(host.fingerprint)
-        // Teach BOX once after the first console land (pair or demo) on the visible belt.
-        onBecameLive()
-        let opened = openSession != nil
-        openSession = nil
+        // The console is live once it draws: until then the cover says it connects. One that
+        // draws nothing in time is closed and says so, never a blank screen.
+        silent = false
+        let watch = Task { [weak self] in
+            try? await Task.sleep(for: Opening.firstDrawWait)
+            guard let self, !Task.isCancelled else { return }
+            self.silent = true
+            await source.close()
+        }
+        defer { watch.cancel() }
         let now = terminalSize
         if now != size {
             sink.yield(.resize(cols: now.cols, rows: now.rows))
@@ -1067,16 +1029,27 @@ final class ConsoleConnection {
         var sawOutput = false
         // The agent signal comes out before SwiftTerm sees the bytes: the terminal never draws it.
         var signal = AgentSignalFilter()
+        // A resize can leave a region the console ended at its old rows: each full redraw resets it.
+        var margins = RedrawMargins()
         consoleMarks = false
         paneAgent = PaneAgent()
-        if opened { paneAgent.opened(at: ContinuousClock.now) }
         settling?.cancel()
         settling = nil
         onAgent(nil)
         onBoard("")
         for await chunk in output {
+            if !sawOutput {
+                watch.cancel()
+                phase = .live
+                stillTrying = false
+                // The demo starts over each time it opens: it keeps no screen.
+                wasLive = !host.isDemo
+                // Teach BOX once after the first console land (pair or demo) on the visible belt.
+                onBecameLive()
+            }
             sawOutput = true
-            let (pass, raw, board) = signal.feed(ArraySlice(chunk))
+            let (signalled, raw, board) = signal.feed(ArraySlice(chunk))
+            let pass = margins.feed(signalled[...])
             if !pass.isEmpty {
                 terminal?.feed(byteArray: pass[...])
             }

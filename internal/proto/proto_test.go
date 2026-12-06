@@ -172,3 +172,65 @@ func TestStateCarriesRefreshes(t *testing.T) {
 		t.Fatalf("got %+v, want %+v", got.Refreshes, want.Refreshes)
 	}
 }
+
+// TestHostsAndRelayFieldsRoundTrip: a console reads every machine's link
+// from the service, and an act, an open and a hello name the machine; an
+// old message carries none of the new keys.
+func TestHostsAndRelayFieldsRoundTrip(t *testing.T) {
+	at := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	cases := []struct {
+		kind Kind
+		body any
+		into any
+	}{
+		{KindHosts, HostsState{Hosts: []HostLink{
+			{Name: "build-box", Status: "up", State: &State{Doc: state.Doc{Snapshot: sample.Snapshot{At: at}}},
+				Hello: &Hello{Version: Version, Host: "build-box", HostKeys: []string{"SHA256:bb"}, Host8: "b0x00001"}},
+			{Name: "ws-2", Status: "down", Why: "ssh: connect timed out", Lost: true, Redialing: true, Backoff: 4 * time.Second},
+		}}, &HostsState{}},
+		{KindAct, Act{RecID: "park:%3", Which: "primary", Text: "on", Host: "build-box"}, &Act{}},
+		{KindHello, Hello{Version: Version, Host: "desk", Client: ClientConsole, List: true, Relay: true,
+			HostKeys: []string{"SHA256:desk"}, Host8: "d35k0001"}, &Hello{}},
+	}
+	var buf bytes.Buffer
+	for _, c := range cases {
+		if err := Encode(&buf, c.kind, "", c.body); err != nil {
+			t.Fatalf("%s: encode: %v", c.kind, err)
+		}
+	}
+	r := bufio.NewReader(&buf)
+	for _, c := range cases {
+		env, err := Decode(r)
+		if err != nil {
+			t.Fatalf("%s: decode: %v", c.kind, err)
+		}
+		if env.Kind != c.kind {
+			t.Fatalf("got kind %q, want %q", env.Kind, c.kind)
+		}
+		if err := json.Unmarshal(env.Body, c.into); err != nil {
+			t.Fatalf("%s: body: %v", c.kind, err)
+		}
+		if got := reflect.ValueOf(c.into).Elem().Interface(); !reflect.DeepEqual(got, c.body) {
+			t.Errorf("%s: got %#v, want %#v", c.kind, got, c.body)
+		}
+	}
+
+	old := []struct {
+		body any
+		keys []string
+	}{
+		{Act{RecID: "r1"}, []string{"host"}},
+		{Hello{Version: Version, Host: "desk"}, []string{"list", "relay", "host_keys", "host8"}},
+	}
+	for _, o := range old {
+		b, err := json.Marshal(o.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range o.keys {
+			if bytes.Contains(b, []byte(`"`+k+`"`)) {
+				t.Errorf("an old %T carries %q: %s", o.body, k, b)
+			}
+		}
+	}
+}

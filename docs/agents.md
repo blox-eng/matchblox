@@ -38,7 +38,7 @@ Each OpenCode then writes its state to
 permission or a question waits for your answer. Without the plugin, matchblox reads
 its pane. Delete the file to stop it.
 
-**Cursor**
+**Grok Build (formerly Cursor)**
 
 ```sh
 tmux new -s app agent
@@ -49,10 +49,10 @@ tmux new -s app agent
 
 Cursor's CLI counts whether you start it as `agent` or `cursor-agent`.
 matchblox starts it with `--trust`, so its first turn does not wait on
-the trust prompt; Cursor
+the trust prompt; Grok Build
 then trusts the workspace's own config (its rules and MCP servers)
 without asking. A folder just cloned from a git URL is not one you
-chose: there Cursor asks first. A checkout already there is trusted.
+chose: there Grok Build asks first. A checkout already there is trusted.
 
 **Any other agent**, for example aider
 
@@ -86,7 +86,7 @@ still apply.
 `MATCHBLOX_CONTEXT` points to the brief. A `handover.md` task record sits
 beside it. The match receives instructions to keep that record current at
 meaningful milestones. After compaction, it can read the same files again.
-Claude Code, Codex and Cursor receive access to their own context directory.
+Claude Code, Codex and Grok Build receive access to their own context directory.
 OpenCode uses its configured external-directory permissions for record edits.
 An empty task or a sign-in-only launch starts no model task.
 
@@ -98,7 +98,7 @@ matchblox retains these files across restarts and does not delete them
 automatically. Repository and account-wide instruction files stay unchanged.
 
 Launch adapters use Claude Code's appended system instructions, Codex's
-additional developer instructions, a Cursor plugin rule, and OpenCode's
+additional developer instructions, a Grok Build plugin rule, and OpenCode's
 inline instruction-file configuration. Existing user task text stays intact.
 Existing OpenCode inline settings and Codex developer instructions remain
 part of the launch configuration.
@@ -256,7 +256,7 @@ What each agent gets:
 - **OpenCode** can chain and shows on the fuse, but takes no typed line: a
   typed line can send its draft. A send to it is kept: `kept for oc:
   OpenCode takes no typed lines. It shows in matchblox peek oc.`
-- **Cursor** hears the news when its session starts and after each tool
+- **Grok Build** hears the news when its session starts and after each tool
   call. It hears nothing when a prompt is sent: that hook cannot add text to
   the turn. matchblox types nothing into it, so a message to it waits for its
   next tool call: `queued for <who>: it takes no typed lines. It hears the
@@ -269,7 +269,7 @@ set `projects.<workspace>.trust_level="trusted"` and
 `sandbox_workspace_write.network_access=true` for that invocation.
 The workspace path resolves through symlinks. New worktrees use their own
 path. A folder that `new` just cloned gets no trust setting: Codex asks, as
-Cursor does. The selected account supplies its configuration and credentials.
+Grok Build does. The selected account supplies its configuration and credentials.
 
 matchblox preserves the sandbox mode and command approval policy. Network
 access applies when the selected sandbox is `workspace-write`.
@@ -292,7 +292,7 @@ to the account's configuration or bypasses hook trust.
 A switch that continues captures the outgoing match's task record,
 the conversation from a verified Claude Code or Codex transcript, the last
 sampled reply, pending question, available pane text, and Git status, recent
-commits and diff statistics. Cursor and OpenCode use their managed task
+commits and diff statistics. Grok Build and OpenCode use their managed task
 records and pane evidence when no verified transcript path is available.
 
 The conversation excerpt keeps your first prompt, which usually states the
@@ -349,7 +349,7 @@ evidence. `--no-refresh` skips the request.
 The capture says which record it carries: `written for this switch`, or
 `not refreshed: <reason>`. The reasons are `<name> works` or `<name> waits
 for you` (only with `--anyway`), `out of usage until <HH:MM>`, `<agent> gives
-no turn end` (Cursor, OpenCode, or Claude Code and Codex without a verified
+no turn end` (Grok Build, OpenCode, or Claude Code and Codex without a verified
 transcript), `no managed task record`, `skipped with --no-refresh`,
 `the request did not reach <name>: <why>`, `switched now` (esc or Ctrl-C),
 `the refresh timed out after 3:00`, and `it ended its turn without writing
@@ -368,10 +368,10 @@ the client selected it needs a new switch confirmation.
 
 Claude Code, Codex and OpenCode show their context use, read from the
 agent's own files: the transcript, the rollout, the session storage.
-Cursor gives it to its status line: open the setup step "Show Cursor's
-context" from the list's foot, or run `matchblox setup`, and each Cursor session shows its
+Grok Build gives it to its status line: open the setup step "Show Grok Build's
+context" from the list's foot, or run `matchblox setup`, and each Grok Build session shows its
 context, model and window from its first turn. A status line of your own
-keeps running inside it; without one, the line shows what Cursor's bar
+keeps running inside it; without one, the line shows what Grok Build's bar
 showed (`Auto · 5.7%`). Before the first turn a session is "fresh".
 
 Codex writes its context and limits to its rollout, a file under
@@ -421,24 +421,24 @@ only, never at a percentage.
 matchblox reads the account of each session: the provider's mark, then
 the email and plan, or "API key". Only those two fields are read from the
 agent's auth files; no token reaches the console.
-Cursor's is the email and team its CLI keeps in `~/.cursor/cli-config.json`
+Grok Build's is the email and team its CLI keeps in `~/.cursor/cli-config.json`
 (`⬢ you@example.com · Acme`), or in `<folder>/cfg/cli-config.json` for an
 account, and USAGE lists the account. Its plan usage,
-the share of the month's included usage as Cursor's `/usage` shows it,
-needs `cursor_usage = true` under `[limits]`: matchblox then asks Cursor's
+the share of the month's included usage as Grok Build's `/usage` shows it,
+needs `cursor_usage = true` under `[limits]`: matchblox then asks Grok Build's
 API with the default login's token from
 `$XDG_CONFIG_HOME/cursor/auth.json` or `~/.config/cursor/auth.json`, then
 `~/.cursor/auth.json`, then on macOS only the Keychain item
-`cursor-access-token` (see [Safety](safety.md)). Each Cursor account's
+`cursor-access-token` (see [Safety](safety.md)). Each Grok Build account's
 usage reads that account's `<folder>/home/.cursor/auth.json` only (see
 [Limits](limits.md)). This is not tested yet with a second real sign-in.
 
 ## Accounts
 
-Claude Code, Codex and Cursor can run on more than one sign-in at a time.
+Claude Code, Codex and Grok Build can run on more than one sign-in at a time.
 Each extra sign-in is an account. The sign-in you already have is the
 account `default`. matchblox never writes it. OpenCode has no accounts.
-Cursor accounts run on macOS only for now: on Linux, Cursor keeps its
+Grok Build accounts run on macOS only for now: on Linux, Grok Build keeps its
 sign-in under `~/.config`, which the account's `HOME` links.
 
 Start a session on an account with `N` (the account line) or
@@ -477,7 +477,7 @@ Where an account lives:
 - A Claude Code or Codex folder you made by hand, such as
   `~/.claude-work`, is listed while a session of that agent runs on it.
   matchblox never makes such a folder, and its row never says
-  `signing in`. A Cursor folder counts as an
+  `signing in`. A Grok Build folder counts as an
   account only under `~/.matchblox/accounts/cursor-agent`.
 - On a Codex folder you made by hand, matchblox does not add
   `-c cli_auth_credentials_store="file"`: the folder can keep its sign-in
@@ -513,7 +513,7 @@ matchblox shares only these entries of the default:
   `mcp-oauth-locks`, `models_cache.json`, `shell_snapshots`,
   `thread-writer-locks`, `tmp`, `tui-thread-reference-capabilities` and
   `version.json`.
-- Cursor, in `home/.cursor`: `hooks.json`, `mcp.json`, `plugins` and
+- Grok Build, in `home/.cursor`: `hooks.json`, `mcp.json`, `plugins` and
   `skills-cursor`.
 
 Every other entry stays per account: sign-ins and their backups,
@@ -536,10 +536,10 @@ User scope MCP servers sit in `~/.claude.json`, which matchblox does not
 share, as it can hold tokens. In an account, use a plugin or a project
 `.mcp.json` instead.
 
-Cursor runs an account with a `HOME` of its own. That `HOME` links the
+Grok Build runs an account with a `HOME` of its own. That `HOME` links the
 entries of your real `HOME`, except `.cursor` and `.matchblox`, so git,
 ssh, gh and your shell work as usual. matchblox starts an account with
-`AGENT_CLI_CREDENTIAL_STORE=file`, so Cursor keeps the sign-in in a file
+`AGENT_CLI_CREDENTIAL_STORE=file`, so Grok Build keeps the sign-in in a file
 and not in the Keychain entry of your default login. This is not tested
 yet with a second real sign-in. Never set `CURSOR_API_KEY` for an account:
 it replaces the account's sign-in with the key's.
@@ -550,7 +550,7 @@ tmux server can pass on, so the account's own sign-in is used:
 - Claude Code: `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY` and
   `ANTHROPIC_AUTH_TOKEN`.
 - Codex: `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN` and `OPENAI_API_KEY`.
-- Cursor: `CURSOR_API_KEY` and `CURSOR_AUTH_TOKEN`.
+- Grok Build: `CURSOR_API_KEY` and `CURSOR_AUTH_TOKEN`.
 
 A start on `default` keeps them.
 
@@ -573,7 +573,7 @@ changed meanwhile, the switch is refused and nothing moves.
 A new account starts in a session where you sign in. matchblox presses
 through the first screens of the agent to its sign-in link: for Claude
 Code, the theme and the login method; for Codex, the device code; for
-Cursor, any key. It presses a key only when the option the key picks is
+Grok Build, any key. It presses a key only when the option the key picks is
 the highlighted one, looks at the screen again right before the key, and
 sends it only to the agent it first saw in the pane. It stops for good when
 you type in the pane, and when the screen changes in any other way: a
@@ -582,7 +582,7 @@ sign-in in the session. Until then the row says `signing in`. If matchblox
 waits 20 seconds on a screen without a next screen it knows, cannot find
 the pane, or stopped because you typed, the row says `sign in by hand`.
 These screens were checked on codex-cli 0.163.0 and Claude Code 2.1.308
-up to the login choice; Cursor's screen and the sign-in after the choice
+up to the login choice; Grok Build's screen and the sign-in after the choice
 are not tested yet. A key you type between its last look and its key can
 still be answered: tmux cannot close that gap. An ask or a wait of the
 session shows over both words. matchblox never reads a sign-in code from the pane and never types a password. If a
@@ -626,19 +626,19 @@ plugin reports its own state. Every other agent is read from its pane: busy
 while the pane changes, waiting when it is idle and its last lines ask.
 Only the last lines count, never the older lines above them.
 
-Cursor tells its turns through its own hooks: the setup step "Add the
-Cursor hooks" adds `matchblox hook --cursor` to `~/.cursor/hooks.json`, for
+Grok Build tells its turns through its own hooks: the setup step "Add the
+Grok Build hooks" adds `matchblox hook --cursor` to `~/.cursor/hooks.json`, for
 `sessionStart`, `sessionEnd`, `beforeSubmitPrompt`, `stop`,
-`afterAgentResponse` and `postToolUse`, and for nothing else: Cursor
+`afterAgentResponse` and `postToolUse`, and for nothing else: Grok Build
 ignores the whole file, without a word, when one event in it is one it
 does not take. A turn that ends needs you as `done`, or `asks` when its
 reply (from `afterAgentResponse`) ends on a question; one you stop with Esc
-does not. No Cursor hook fires when its approval menu
+does not. No Grok Build hook fires when its approval menu
 (`Run this command?`) draws, so that wait is read from its pane. The hooks
-are global, so an `agent -p` you run counts only in a pane where Cursor
+are global, so an `agent -p` you run counts only in a pane where Grok Build
 runs.
 
-An approval menu (Codex, OpenCode, Cursor) shows as `asks`. Answer it in its pane,
+An approval menu (Codex, OpenCode, Grok Build) shows as `asks`. Answer it in its pane,
 where `Enter` takes the selected choice.
 
 Each day, CI runs the latest release of Claude Code, Codex and OpenCode
@@ -653,7 +653,7 @@ with the fix, a builder on that Claude Code version sees `unknown screen` on
 a waiting session, and one on that Codex or OpenCode version sees the
 session not as `asks`; either answers it in its pane. The issue closes
 when a later run reads that screen again. GitHub stops a scheduled run
-after 60 days with no activity in the repository. Cursor is not in the
+after 60 days with no activity in the repository. Grok Build is not in the
 canary, because its agent needs a signed-in account.
 
 ## A step auto mode blocks

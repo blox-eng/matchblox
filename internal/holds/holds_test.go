@@ -174,3 +174,66 @@ func TestABrokenHoldsFileTurnsParkingOff(t *testing.T) {
 		t.Fatalf("holds.v2.json = %s", b)
 	}
 }
+
+func TestExpireLiftsAHoldPastItsEnd(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := Open(dir)
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	for _, h := range []Hold{
+		{SessionID: "past", By: ByYou, Until: now.Add(-time.Second)},
+		{SessionID: "ahead", By: ByYou, Until: now.Add(time.Minute)},
+		{SessionID: "parked", By: ByYou},
+	} {
+		if err := s.Set(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lifted, err := s.Expire(now, func(Hold) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lifted) != 1 || lifted[0].SessionID != "past" {
+		t.Fatalf("lifted %+v, want past only", lifted)
+	}
+	re, _ := Open(dir)
+	got := re.List()
+	if len(got) != 2 {
+		t.Fatalf("kept %+v, want ahead and parked", got)
+	}
+	for _, h := range got {
+		if h.SessionID == "ahead" && !h.Until.Equal(now.Add(time.Minute)) {
+			t.Fatalf("ahead lost its end: %+v", h)
+		}
+	}
+}
+
+func TestExpireLiftsUntilAsksWhenItAsks(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	if err := s.Set(Hold{SessionID: "quiet", By: ByYou, UntilAsks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Set(Hold{SessionID: "asking", By: ByYou, UntilAsks: true}); err != nil {
+		t.Fatal(err)
+	}
+	asks := map[string]bool{"asking": true}
+	of := func(h Hold) bool { return asks[h.SessionID] }
+	if lifted, _ := s.Expire(now, of); len(lifted) != 0 {
+		t.Fatalf("lifted %+v before anything asked again", lifted)
+	}
+	asks["quiet"] = true
+	lifted, err := s.Expire(now, of)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lifted) != 1 || lifted[0].SessionID != "quiet" {
+		t.Fatalf("lifted %+v, want quiet: it asks now", lifted)
+	}
+	// "asking" was snoozed on the ask it still shows: it lifts on the next one.
+	asks["asking"] = false
+	s.Expire(now, of)
+	asks["asking"] = true
+	if lifted, _ := s.Expire(now, of); len(lifted) != 1 || lifted[0].SessionID != "asking" {
+		t.Fatalf("lifted %+v, want asking once it asked again", lifted)
+	}
+}

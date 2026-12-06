@@ -27,16 +27,16 @@ command.
 - It sends no pane text to a model.
 - It reads no agent's login token, with one exception you turn on:
   `[limits] cursor_usage = true` reads a Cursor login token every 5
-  minutes while a Cursor session runs. Only a missing login is read again
+  minutes while a Grok Build (formerly Cursor) session runs. Only a missing login is read again
   every 30 seconds: no Keychain item, no `auth.json` (or one half written), or no token in it. A
   read that is denied or fails otherwise waits the normal 5 minutes. For
   the default login, that is the first usable `accessToken` from
   `$XDG_CONFIG_HOME/cursor/auth.json` or `~/.config/cursor/auth.json`, then
   `~/.cursor/auth.json`, then on macOS only the Keychain item
-  `cursor-access-token`. For a Cursor account, that is `accessToken` in
+  `cursor-access-token`. For a Grok Build account, that is `accessToken` in
   `<folder>/home/.cursor/auth.json` only: this is not tested yet with a second
   real sign-in. matchblox reads the token when a call is due and sends it
-  to Cursor's API only, for the plan usage Cursor's own `/usage` shows. It
+  to Cursor's API only, for the plan usage Grok Build's own `/usage` shows. It
   drops the token after that call, and never writes or shows it.
 - It never types a password and never reads a sign-in code from a pane.
   On a new account it presses only the keys of the agent's first screens.

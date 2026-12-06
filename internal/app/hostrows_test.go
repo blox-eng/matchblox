@@ -12,7 +12,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/state"
-	"github.com/blox-eng/matchblox/internal/transport"
 )
 
 // lostAt is when a peer is lost in these tests: 14:02.
@@ -25,8 +24,8 @@ func hostsAt(t *testing.T, now *time.Time, home string, w, h int, peers ...strin
 	homeConn, conns := newFake(), map[string]*fakeConn{}
 	var ps []Peer
 	for _, p := range peers {
-		conns[p] = newFake()
-		ps = append(ps, Peer{Host: p, Conn: conns[p], Redial: func() (transport.Conn, error) { return newFake(), nil }})
+		conns[p] = homeConn.peerView(p)
+		ps = append(ps, Peer{Host: p})
 	}
 	m := (New(Options{NoMotion: true, Host: home, Conn: homeConn, Peers: ps, Now: func() time.Time { return *now }}))
 	next, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
@@ -64,9 +63,9 @@ const hosts1 = "this machine"
 func TestHeaderSaysThreeHosts(t *testing.T) {
 	t.Skip("board rule: TestANoticeNeverHidesTheCount")
 	now := lostAt
-	m, _, conns := hostsAt(t, &now, "", 196, 30, "gpu-1", "ws-1")
+	m, _, _ := hostsAt(t, &now, "", 196, 30, "gpu-1", "ws-1")
 	m = upd(t, m, stateMsg(hostState(sess(1, "api-auth", "%1", nil))))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(hostState(sess(2, "docs-sweep", "%2", nil)))})
+	m = upd(t, m, linkState("ws-1", hostState(sess(2, "docs-sweep", "%2", nil))))
 	if h := frameOf(m)[0]; !strings.HasPrefix(h, " ▰ matchblox · 3 hosts ") {
 		t.Fatalf("the header is %q, want it to say 3 hosts", h)
 	}
@@ -78,31 +77,31 @@ func TestHeaderSaysThreeHosts(t *testing.T) {
 func lostPeer(t *testing.T, after time.Duration) Model {
 	t.Helper()
 	now := lostAt
-	m, _, conns := hostsAt(t, &now, "", 196, 30, "ws-1")
+	m, _, _ := hostsAt(t, &now, "", 196, 30, "ws-1")
 	home := hostState(sess(1, "api-auth", "%1", nil))
 	m = upd(t, m, stateMsg(stateAt(home, now)))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(hostState(sess(2, "train-loop", "%2", nil)))})
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: lostMsg{err: io.EOF, conn: conns["ws-1"]}})
+	m = upd(t, m, linkState("ws-1", hostState(sess(2, "train-loop", "%2", nil))))
+	m = upd(t, m, linkLost("ws-1", io.EOF))
 	now = lostAt.Add(after)
 	return upd(t, m, stateMsg(stateAt(home, now)))
 }
 
 func TestTwoLostHostsLine(t *testing.T) {
 	now := lostAt
-	m, _, conns := hostsAt(t, &now, "", 196, 30, "gpu-1", "ws-1")
+	m, _, _ := hostsAt(t, &now, "", 196, 30, "gpu-1", "ws-1")
 	home := hostState(sess(1, "api-auth", "%1", nil))
 	m = upd(t, m, stateMsg(stateAt(home, now)))
 	for i, p := range []string{"gpu-1", "ws-1"} {
-		m = upd(t, m, peerMsg{host: p, conn: conns[p], msg: stateMsg(hostState(sess(2+i, p+"-job", "%2", nil)))})
+		m = upd(t, m, linkState(p, hostState(sess(2+i, p+"-job", "%2", nil))))
 	}
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: lostMsg{err: io.EOF, conn: conns["gpu-1"]}})
+	m = upd(t, m, linkLost("gpu-1", io.EOF))
 	now = lostAt.Add(40 * time.Second)
 	m.peers[0].backoff = 8 * time.Second
 	m = upd(t, m, stateMsg(stateAt(home, now)))
 	if got, want := m.lostLine(), "gpu-1: connection lost. Tries again in 8s."; got != want {
 		t.Fatalf("one lost host: %q, want %q", got, want)
 	}
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: lostMsg{err: io.EOF, conn: conns["ws-1"]}})
+	m = upd(t, m, linkLost("ws-1", io.EOF))
 	now = lostAt.Add(80 * time.Second)
 	m.peers[1].backoff = 10 * time.Second
 	m = upd(t, m, stateMsg(stateAt(home, now)))
@@ -155,9 +154,9 @@ func TestThreeHostFrames(t *testing.T) {
 func TestShortHomeLossStaysQuiet(t *testing.T) {
 	t.Skip("board rule: TestTheBoardsStates")
 	now := lostAt
-	m, home, conns := hostsAt(t, &now, "", 196, 12, "ws-1")
+	m, home, _ := hostsAt(t, &now, "", 196, 12, "ws-1")
 	m = upd(t, m, stateMsg(stateAt(hostState(sess(1, "api", "%1", nil)), now)))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(hostState(sess(2, "tl", "%2", nil)))})
+	m = upd(t, m, linkState("ws-1", hostState(sess(2, "tl", "%2", nil))))
 	before := strings.Join(frameOf(m), "\n")
 	m = upd(t, m, lostMsg{err: io.EOF, conn: home})
 	m = upd(t, m, connMsg{conn: newFake()})
@@ -166,36 +165,23 @@ func TestShortHomeLossStaysQuiet(t *testing.T) {
 	}
 }
 
-// TestPeerStartWatchesForSilence: a peer's start ticks once silentAfter
-// passes, with its conn.
+// TestPeerStartWatchesForSilence: a peer's link that comes up ticks once
+// silentAfter passes, with its epoch.
 func TestPeerStartWatchesForSilence(t *testing.T) {
 	now := lostAt
-	m, _, conns := hostsAt(t, &now, "", 196, 30, "ws-1")
-	defer conns["ws-1"].Close() // ends the read the start began
-	batch, ok := m.peerStart(0)().(tea.BatchMsg)
-	if !ok {
-		t.Fatal("the peer's start is not a batch")
-	}
-	got := make(chan tea.Msg, len(batch))
-	for _, c := range batch {
-		go func() { got <- c() }()
-	}
-	deadline := time.After(silentAfter + 2*time.Second)
-	for {
-		select {
-		case msg := <-got:
-			if pm, ok := msg.(peerMsg); ok {
-				if s, ok := pm.msg.(silentMsg); ok {
-					if pm.conn != conns["ws-1"] || s.conn != conns["ws-1"] {
-						t.Fatalf("the tick names conn %v", pm.conn)
-					}
-					return
+	m, _, _ := hostsAt(t, &now, "", 196, 30, "ws-1")
+	m, cmd := m.hostsFrom(hostsMsg{Hosts: []proto.HostLink{{Name: "ws-1", Status: "live"}}})
+	for _, msg := range msgsWithin(cmd, silentAfter+2*time.Second) {
+		if pm, ok := msg.(peerMsg); ok {
+			if _, ok := pm.msg.(silentMsg); ok {
+				if pm.host != "ws-1" || pm.epoch != m.peers[0].epoch {
+					t.Fatalf("the tick names %q, epoch %d", pm.host, pm.epoch)
 				}
+				return
 			}
-		case <-deadline:
-			t.Fatal("no silence tick for the peer")
 		}
 	}
+	t.Fatal("no silence tick for the peer")
 }
 
 // The lost host's line outranks the stand-in's key line: the keys may not go.
@@ -215,11 +201,10 @@ func releaseRig(t *testing.T, console, hostRel string, view *state.UpdateView) *
 	t.Helper()
 	r := newShell(t, []string{"ws-1"}, nil, "", false)
 	r.sh.opt.Base.Binary, r.sh.cur.opt.Binary, r.sh.cur.opt.Local = console, console, true
-	ws := r.conns["ws-1"]
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: helloMsg(proto.Hello{Version: proto.Version, Binary: hostRel})})
+	r.update(linkHello("ws-1", proto.Hello{Version: proto.Version, Binary: hostRel}))
 	st := hostState(sess(2, "api-auth", "%1", nil))
 	st.Update = view
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(st)})
+	r.update(linkState("ws-1", st))
 	r.toHosts(t)
 	r.key(t, "down")
 	return r
@@ -284,9 +269,9 @@ func TestHostUpdateKeySendsTheActToThatHost(t *testing.T) {
 		}
 	}
 	ws.mu.Lock()
-	id := ws.sent[len(ws.sent)-1].ID
+	id := ws.lastActID()
 	ws.mu.Unlock()
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: resultMsg(proto.Result{ActID: id, Skipped: []string{"v0.38.1 is the latest release"}})})
+	r.update(resultMsg(proto.Result{ActID: id, Skipped: []string{"v0.38.1 is the latest release"}}))
 	if out := r.view(); !strings.Contains(out, "v0.38.1 is the latest release") {
 		t.Fatalf("Hosts does not say how it went:\n%s", out)
 	}
@@ -424,13 +409,13 @@ func TestAHostUpdateSaysProvenanceWasNotChecked(t *testing.T) {
 		r.key(t, "u")
 		r.key(t, "y")
 		ws.mu.Lock()
-		id := ws.sent[len(ws.sent)-1].ID
+		id := ws.lastActID()
 		ws.mu.Unlock()
 		st := hostState(sess(2, "api-auth", "%1", nil))
 		st.Update = viewOn("v0.38.1")
 		st.Update.Last = &state.UpdateRecord{From: "v0.38.1", To: "v0.42.0", Checksum: true, Provenance: proven}
-		r.update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(st)})
-		r.update(peerMsg{host: "ws-1", conn: ws, msg: resultMsg(proto.Result{ActID: id, Ran: [][]string{{"install", "v0.42.0"}}})})
+		r.update(linkState("ws-1", st))
+		r.update(resultMsg(proto.Result{ActID: id, Ran: [][]string{{"install", "v0.42.0"}}}))
 		want := "ws-1 installed v0.42.0: its service starts again"
 		if !proven {
 			want += " · provenance not checked"
@@ -455,33 +440,29 @@ func TestClosedReleaseNoteStaysClosedForThatPair(t *testing.T) {
 	if p := loadRecPrefs(dir); len(p.Releases) != 1 || p.Releases[0] != "ws-1\x00v0.38.1\x00v0.42.0" {
 		t.Fatalf("kept %+v", p)
 	}
-	ws := r.conns["ws-1"]
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: helloMsg(proto.Hello{Version: proto.Version, Binary: "v0.39.0"})})
+	r.update(linkHello("ws-1", proto.Hello{Version: proto.Version, Binary: "v0.39.0"}))
 	if row := r.rowOf("ws-1"); !strings.Contains(row, "v0.39.0, behind this console (v0.42.0)") {
 		t.Fatalf("a new release of the host: %q", row)
 	}
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: helloMsg(proto.Hello{Version: proto.Version, Binary: "v0.38.1"})})
+	r.update(linkHello("ws-1", proto.Hello{Version: proto.Version, Binary: "v0.38.1"}))
 	r.sh.cur.opt.Binary = "v0.43.0"
 	if row := r.rowOf("ws-1"); !strings.Contains(row, "v0.38.1, behind this console (v0.43.0)") {
 		t.Fatalf("a new release of the console: %q", row)
 	}
 }
 
-// After its update the host's service starts again: the peer redials, and
-// the new hello takes the note away, with no stale row.
+// After its update the host's service starts again: the desk redials it,
+// and the new hello takes the note away, with no stale row.
 func TestAnUpdatedHostShowsItsNewRelease(t *testing.T) {
 	r := releaseRig(t, "v0.42.0", "v0.38.1", viewOn("v0.38.1"))
-	ws := r.conns["ws-1"]
-	r.update(peerMsg{host: "ws-1", conn: ws, msg: lostMsg{err: io.EOF, conn: ws}})
-	r.drain(r.update(peerRedialMsg{host: "ws-1", gen: r.sh.cur.opt.Gen, id: r.sh.cur.peers[0].id}))
-	again := r.sh.cur.peers[0].conn
-	if again == nil || again == transport.Conn(ws) {
-		t.Fatalf("no redial: %v", again)
+	r.update(linkLost("ws-1", io.EOF))
+	if !r.sh.cur.peers[0].lost {
+		t.Fatal("the update's restart did not show as a loss")
 	}
-	r.update(peerMsg{host: "ws-1", conn: again, msg: helloMsg(proto.Hello{Version: proto.Version, Binary: "v0.42.0"})})
+	r.update(linkHello("ws-1", proto.Hello{Version: proto.Version, Binary: "v0.42.0"}))
 	st := hostState(sess(2, "api-auth", "%1", nil))
 	st.Update = viewOn("v0.42.0")
-	r.update(peerMsg{host: "ws-1", conn: again, msg: stateMsg(st)})
+	r.update(linkState("ws-1", st))
 	if row := r.rowOf("ws-1"); !strings.HasSuffix(strings.TrimSpace(row), "1 sessions") {
 		t.Fatalf("the ws-1 row after its update: %q", row)
 	}
@@ -533,9 +514,9 @@ func TestHostsSaysHowAHostUpdateWent(t *testing.T) {
 		r.key(t, "u")
 		r.key(t, "y")
 		ws.mu.Lock()
-		c.result.ActID = ws.sent[len(ws.sent)-1].ID
+		c.result.ActID = ws.lastActID()
 		ws.mu.Unlock()
-		r.update(peerMsg{host: "ws-1", conn: ws, msg: resultMsg(c.result)})
+		r.update(resultMsg(c.result))
 		if got := r.sh.cur.flash; got != c.want {
 			t.Errorf("%+v: %q, want %q", c.result, got, c.want)
 		}

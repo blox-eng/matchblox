@@ -107,8 +107,8 @@ func TestConnectAsksInTheConsole(t *testing.T) {
 		!slices.Equal((*calls)[0].env, fakeAsk{}.Env("ws-2")) {
 		t.Fatalf("ssh calls %q", *calls)
 	}
-	if r.sh.connecting != nil || r.sh.layer != layerConsole || r.opened[len(r.opened)-1] != "ws-2" {
-		t.Fatalf("after the connect: field %v, layer %v, opened %q", r.sh.connecting != nil, r.sh.layer, r.opened)
+	if r.sh.connecting != nil || r.sh.layer != layerConsole || !r.openedThrough("ws-2") {
+		t.Fatalf("after the connect: field %v, layer %v, opened %q, shown first %q", r.sh.connecting != nil, r.sh.layer, r.opened, r.sh.curHost)
 	}
 }
 
@@ -120,8 +120,8 @@ func TestConnectByKeyAsksNothing(t *testing.T) {
 		t.Fatal("a field opened with no prompt")
 	}
 	r.finish(t, run)
-	if r.sh.layer != layerConsole || r.opened[len(r.opened)-1] != "ws-2" {
-		t.Fatalf("after the connect: layer %v, opened %q", r.sh.layer, r.opened)
+	if r.sh.layer != layerConsole || !r.openedThrough("ws-2") {
+		t.Fatalf("after the connect: layer %v, opened %q, shown first %q", r.sh.layer, r.opened, r.sh.curHost)
 	}
 }
 
@@ -146,4 +146,12 @@ func TestConnectFailureIsPlainText(t *testing.T) {
 	if want := "not connected: ssh ws-2: ]52;c;cHduZWQ=bad host"; r.sh.flash != want {
 		t.Fatalf("flash %q\nwant %q", r.sh.flash, want)
 	}
+}
+
+// openedThrough: the console opened last is this machine's service, with
+// host among its hosts, and it asked the service to dial host again: the
+// host opens through the desk.
+func (r *shellRig) openedThrough(host string) bool {
+	return r.opened[len(r.opened)-1] == "" && r.sh.cur.peerAt(host) >= 0 &&
+		slices.Contains(recIDs(r.conns[""].acts()), "redial:"+host)
 }

@@ -20,6 +20,7 @@ public enum KeyBar {
             "⇧Tab": [esc, 0x5b, 0x5a],
             "Esc": [esc],
             "⌫": [0x7f],
+            "/": [0x2f],
             "⇞": Array("\u{1b}[5~".utf8),
             "⇟": Array("\u{1b}[6~".utf8),
         ]
@@ -39,6 +40,7 @@ public enum KeyBar {
         if id == ctrl || id == wheel { return [] }
         if let bytes = fixed[id] { return bytes }
         if let bytes = BoardBelt.bytes(for: id) { return bytes }
+        if let bytes = ReviewBelt.bytes(for: id) { return bytes }
         guard isCommandID(id) else { return nil }
         return Array("\u{1b}_matchblox;cmd=\(id)\u{1b}\\".utf8)
     }

@@ -362,7 +362,7 @@ func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[str
 	path, checked := recovery.History(e.Agent, config, e.ConversationID)
 	switch {
 	case !checked:
-		row.Why = "history not checked: matchblox does not read Cursor's history"
+		row.Why = "history not checked: matchblox does not read Grok Build's history"
 	case path == "":
 		return cannot("no saved history of conversation %s in %s: run matchblox new --where %s for a new session", e.ConversationID, config, row.Dir)
 	}

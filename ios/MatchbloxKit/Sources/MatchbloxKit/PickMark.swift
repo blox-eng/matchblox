@@ -19,21 +19,78 @@ public struct PhoneChoice: Codable, Equatable, Sendable {
     }
 }
 
-/// An act the phone sends (`proto.Act`). The service runs only `pick:` acts from a phone.
+/// An act the phone sends (`proto.Act`). `host` names the machine of a row the desk relays;
+/// empty for the desk itself, and then left out of the wire. `id` is the phone id of the row a
+/// hold, a snooze or a kill acts on: the desk acts only while that session is the one in the
+/// pane. Empty for an answer, and then left out too.
 public struct PhoneAct: Codable, Equatable, Sendable {
     public var recID: String
     public var text: String
     public var confirm: String
+    public var host: String
+    public var id: String
 
-    public init(recID: String, text: String, confirm: String) {
+    public init(recID: String, text: String, confirm: String, host: String = "", id: String = "") {
         self.recID = recID
         self.text = text
         self.confirm = confirm
+        self.host = host
+        self.id = id
     }
 
     enum CodingKeys: String, CodingKey {
         case recID = "rec_id"
-        case text, confirm
+        case text, confirm, host, id
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        recID = try c.decode(String.self, forKey: .recID)
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        confirm = try c.decodeIfPresent(String.self, forKey: .confirm) ?? ""
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(recID, forKey: .recID)
+        try c.encode(text, forKey: .text)
+        try c.encode(confirm, forKey: .confirm)
+        if !host.isEmpty { try c.encode(host, forKey: .host) }
+        if !id.isEmpty { try c.encode(id, forKey: .id) }
+    }
+
+    /// Holds the row's session (`on`) or lets it go (`off`): a phone never toggles, so a hold
+    /// sent twice stays one.
+    public static func park(_ s: PhoneSession, on: Bool) -> PhoneAct {
+        PhoneAct(recID: "park:" + s.pane, text: on ? "on" : "off", confirm: "", id: s.id)
+    }
+
+    /// Holds the row's session until the snooze ends.
+    public static func snooze(_ s: PhoneSession, _ end: Snooze) -> PhoneAct {
+        PhoneAct(recID: "snooze:" + s.pane, text: end.rawValue, confirm: "", id: s.id)
+    }
+
+    /// Ends the row's agent, sent only from the phone's own confirmation: `anyway` because the
+    /// owner saw the name and machine and chose Kill, whatever the agent does now.
+    public static func kill(_ s: PhoneSession) -> PhoneAct {
+        PhoneAct(recID: "kill:" + s.pane, text: "anyway", confirm: "y", id: s.id)
+    }
+}
+
+/// When a snooze lifts: the three ends the desk takes.
+public enum Snooze: String, CaseIterable, Sendable {
+    case quarter = "15m"
+    case hour = "1h"
+    case asks
+
+    public var label: String {
+        switch self {
+        case .quarter: "15 min"
+        case .hour: "1 h"
+        case .asks: "Until it asks again"
+        }
     }
 }
 

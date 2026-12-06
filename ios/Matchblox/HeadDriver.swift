@@ -7,6 +7,9 @@ import UIKit
 final class HeadDriver: NSObject {
     /// The head rolled `lines` lines (positive: older). The answer says where they went.
     var onLines: (Int) -> HeadRoute = { _ in .nothing }
+    /// The head rolled `notches` detents, before any speed: a screen that moves one step a
+    /// detent (a review's hunks) answers here; nil sends the roll to `onLines`.
+    var onNotches: (Int) -> HeadRoute? = { _ in nil }
     /// Draw the head: its turn in radians, its heat, and whether it is alight.
     var draw: (_ turn: CGPoint, _ heat: CGFloat, _ struck: Bool) -> Void = { _, _, _ in }
     /// A short message for the person: nothing to scroll here.
@@ -117,7 +120,7 @@ final class HeadDriver: NSObject {
         if dx != 0 || dy != 0 { lastRoll = time }
         var moved = false
         if rolled.lines != 0 {
-            switch onLines(rolled.lines) {
+            switch onNotches(rolled.notches) ?? onLines(rolled.lines) {
             case .wheel, .scrollback:
                 moved = true
             case .end:

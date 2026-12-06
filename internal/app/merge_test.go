@@ -43,10 +43,10 @@ func sess(pid int, name, pane string, f func(*sample.Session)) func(sample.Sessi
 // twoHosts is a console whose home host sent home and whose peer ws-1 sent peer.
 func twoHosts(t *testing.T, home, peer proto.State) (Model, *fakeConn) {
 	t.Helper()
-	m, _, ws := peered(nil)
+	m, _, ws := peered()
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, _ = next.Update(stateMsg(home))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(peer)})
+	next, _ = next.Update(linkState("ws-1", peer))
 	return next.(Model), ws
 }
 
@@ -147,12 +147,13 @@ func TestMachineAndLimitsAreTheHosts(t *testing.T) {
 // an ask shows.
 func movingHosts(t *testing.T, home, peer proto.State) (Model, *fakeConn) {
 	t.Helper()
-	ws := newFake()
+	hc := newFake()
+	ws := hc.peerView("ws-1")
 	at := time.UnixMilli(1000*breathFor.Milliseconds() + breathFor.Milliseconds()/2)
-	m := New(Options{Conn: newFake(), Now: func() time.Time { return at }, Peers: []Peer{{Host: "ws-1", Conn: ws}}})
+	m := New(Options{Conn: hc, Now: func() time.Time { return at }, Peers: []Peer{{Host: "ws-1"}}})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, _ = next.Update(stateMsg(home))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(peer)})
+	next, _ = next.Update(linkState("ws-1", peer))
 	return next.(Model), ws
 }
 
@@ -173,9 +174,9 @@ func TestAPeerQuestionBreathesOnItsOwnRow(t *testing.T) {
 func TestMatchChangesPlayOnTheirOwnHost(t *testing.T) {
 	busy := func(s *sample.Session) { s.Busy, s.Status = true, "busy" }
 	home := hostState(sess(1, "home-12", "%12", busy)) // it works: the peer's quiet row comes after it
-	m, ws := movingHosts(t, home, hostState(sess(2, "peer-12", "%12", nil)))
+	m, _ := movingHosts(t, home, hostState(sess(2, "peer-12", "%12", nil)))
 	next, _ := m.Update(stateMsg(home))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(hostState(sess(2, "peer-12", "%12", busy)))})
+	next, _ = next.Update(linkState("ws-1", hostState(sess(2, "peer-12", "%12", busy))))
 	got := map[paneKey]changeKind{}
 	for k, c := range next.(Model).changes {
 		got[k] = c.kind

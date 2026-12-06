@@ -1,7 +1,8 @@
 # Remote hosts
 
 Your agents can run on another machine. matchblox runs there as a service.
-Your console connects to it over SSH.
+The matchblox service on your own machine connects to it over SSH, and
+your console and your phone read every host through that one link.
 
 ## Connect a host once
 
@@ -27,7 +28,10 @@ nothing. `matchblox connect` typed in a shell asks in that terminal.
 matchblox
 ```
 
-With hosts added, this opens one console over the ticked hosts. The list
+With hosts added, this opens one console over the ticked hosts. Your
+machine's service dials each host in its hosts file
+(`~/.config/matchblox/hosts`, where `matchblox connect` adds it) and
+builds one list over all of them; the console dials none itself. The list
 is one list over all of them: a wait on any host is in `NEEDS YOU`, and
 the header counts it. `s` shows one host, then the next, then all again.
 `matchblox ws-1` opens `ws-1` alone.
@@ -83,7 +87,7 @@ stop the others.
   `! ws-2 not reached`, or `! ws-2 blocked`. All hosts leaves a hidden
   host out; `s` on that host shows it.
 - `Enter` on the part shows why and the fix in the chat's place.
-  `Enter` there runs the fix, or dials the host again.
+  `Enter` there runs the fix, or asks the service to dial the host again.
 - A host that connects and sends no state in 3 seconds has a part too,
   with the command that shows why. The console cannot fix the service. The
   part goes when the host sends its first state.
@@ -91,14 +95,15 @@ stop the others.
 
 ### Acts go to the session's host
 
-- Each act on a session goes to the host of that session. This holds for
-  a message, `Ctrl+O`, `x`, `p`, `r`, park and pick.
+- Each act on a session goes to the host of that session, through your
+  machine's service. This holds for a message, `Ctrl+O`, `x`, `p`, `r`,
+  park and pick. The host checks it as its own console's act.
 - On a session of another host `Ctrl+O` goes into its pane, and a digit
   answers through its host.
 - Two hosts can have the same pane id. The console never mixes them.
 - The console refuses an act on a lost host: `ws-2 is not connected. It
   tries again in 8s.`
-- While the console dials a host for the first time, the text is
+- While the service dials a host for the first time, the text is
   `ws-2 is not connected.`
 - If acts to a lost host get no answer, the console says `ws-1: 1 act has
   no answer`.
@@ -141,8 +146,8 @@ host. They are not per host in this version.
 
 ### The ssh login of each host
 
-- Each host keeps its own ssh login: its connection, its background check,
-  its key and its Tailscale link.
+- Each host keeps its own ssh login: the service's connection, the
+  console's background check, its key and its Tailscale link.
 - The checks run at open and never ask.
 - A question comes only at a jump.
 - The field shows one question at a time and names its host.
@@ -345,6 +350,15 @@ you of this. Keep the gate on every path with
 Tailscale ACLs can limit Tailscale SSH; they do not restore the gate.
 See [The phone](phone.md) for the pair preflight and the same warning on
 `serve`, `status`, and `setup`.
+
+## Your phone sees every host
+
+A phone paired with this machine shows the sessions of every host in its
+hosts file, through this machine's service, one hop deep: not the hosts
+those hosts reach. The phone holds no key to a host, and this machine's
+ssh key never reaches it. Two machines that list each other show each
+session once. See
+[Every machine through the desk](phone.md#every-machine-through-the-desk).
 
 ## For scripts
 

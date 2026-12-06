@@ -44,7 +44,7 @@ func TestSideStateOf(t *testing.T) {
 			st.Ships.Ships = append(st.Ships.Ships, shipFor(*s, 4556, shipRunning, "CI · 2 of 5 jobs", 1, time.Hour))
 		}}, sideDone, ""},
 	} {
-		t.Run(c.name+"/"+c.want.head(), func(t *testing.T) {
+		t.Run(c.name+"/"+c.want.String(), func(t *testing.T) {
 			s := boardMatch(c.name, time.Hour)
 			st := boardState()
 			for _, f := range c.set {
@@ -54,7 +54,7 @@ func TestSideStateOf(t *testing.T) {
 			m := boardModel(t, st)
 			got := m.all.sessions[0]
 			if state := m.sideStateOf(got); state != c.want {
-				t.Fatalf("state %s, want %s", state.head(), c.want.head())
+				t.Fatalf("state %s, want %s", state, c.want)
 			}
 			if why := m.heldWhy(got); why != c.why {
 				t.Fatalf("heldWhy %q, want %q", why, c.why)
@@ -68,7 +68,7 @@ func TestSideHeads(t *testing.T) {
 	for h := sideNeed; h <= sideHeld; h++ {
 		got = append(got, h.head())
 	}
-	want := []string{"NEEDS YOU", "DONE", "WORKING", "IDLE", "HELD"}
+	want := []string{"NEEDS YOU", "QUIET", "WORKING", "QUIET", "HELD"} // DONE and IDLE fold into QUIET
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("heads %v, want %v", got, want)
@@ -86,8 +86,8 @@ func TestTheListEndsInHeld(t *testing.T) {
 	st.Holds = []proto.Hold{{SessionID: parked.SessionID, Pane: parked.Pane, Name: parked.Name, By: holdByYou}}
 	lines, _, _ := boardModel(t, st).sideList(80, 30)
 	text := strings.Join(lines, "\n")
-	i, h := strings.Index(text, "DONE"), strings.Index(text, "HELD")
+	i, h := strings.Index(text, "QUIET"), strings.Index(text, "HELD")
 	if i < 0 || h < 0 || h < i {
-		t.Fatalf("DONE at %d, HELD at %d, want HELD last:\n%s", i, h, text)
+		t.Fatalf("QUIET at %d, HELD at %d, want HELD last:\n%s", i, h, text)
 	}
 }

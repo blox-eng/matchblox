@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -286,6 +288,21 @@ type Service struct {
 	// UpdatePath keeps the latest release found and when it was first seen.
 	// Empty: kept in memory only.
 	UpdatePath string
+	// HostsPath is the hosts file: Run links each machine in it through
+	// DialHost. Either empty: no links.
+	HostsPath string
+	DialHost  func(ctx context.Context, host string) (transport.Conn, error)
+	// KnownKeys are the host key fingerprints ssh accepts for host: of
+	// what a host's hello claims, a phone is sent only these. Nil: none.
+	KnownKeys func(ctx context.Context, host string) []string
+	// HostKeyFiles are this machine's SSH host public keys: the hello
+	// names their fingerprints, and Host8 is the ed25519 key's. Nil:
+	// /etc/ssh/ssh_host_*_key.pub.
+	HostKeyFiles func() []string
+	// links are the HostLinks Run started, under mu. Nil: none.
+	links *HostLinks
+	// viewers numbers the consoles, for the host links.
+	viewers atomic.Uint64
 
 	// alone is when the last console closed; zero while one is open. A new
 	// service starts alone.
@@ -329,6 +346,10 @@ type Service struct {
 	// tickets are the phone's answer tickets, by id: memory only.
 	ticketMu sync.Mutex
 	tickets  map[string]ticket
+	// listed are the phone ids the phones were listed, by host ("": this
+	// machine), and when last: a phone opens and acts on these only.
+	listedMu sync.Mutex
+	listed   map[string]map[string]time.Time
 	ticketN  uint64
 
 	mu  sync.Mutex
@@ -483,6 +504,9 @@ type Service struct {
 	updates     state.UpdateFile
 	updateMu    sync.Mutex
 	updateTicks <-chan time.Time
+	// expireTicks wakes the loop that lifts snoozes (tests). Nil: a
+	// ticker of expireEvery.
+	expireTicks <-chan time.Time
 	// loadedAt is when loadUpdate read the file: an install recorded
 	// before it is one an earlier service made. Under updateMu.
 	loadedAt time.Time
@@ -502,6 +526,10 @@ type Service struct {
 	// streams are the open pane streams of every phone, by id.
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
+	relayed  map[string]*relayStream
+	// relayOpening counts each phone's relayed opens that wait on their
+	// host: each holds a slot of its cap.
+	relayOpening map[string]int
 	// afterFunc runs f after d, until its stop: a phone's silence and a
 	// parked stream's grace (tests move their own clock).
 	afterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -529,6 +557,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		resizeWindow: sizer.Resize,
 		openCtl:      panestream.Open,
 		streams:      map[string]*paneStream{},
+		relayed:      map[string]*relayStream{},
 		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
@@ -730,6 +759,8 @@ func (s *Service) Run(ctx context.Context) {
 	go s.copyLoop(ctx)
 	go s.workLoop(ctx)
 	go s.reviewsLoop(ctx)
+	go s.expireLoop(ctx)
+	s.startLinks(ctx)
 	s.loadHistory()
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
@@ -822,6 +853,9 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 			}
 		}
 		if err := s.Holds.Prune(present, s.now()); err != nil {
+			s.cur.Errors = append(s.cur.Errors, "holds: "+err.Error())
+		}
+		if _, err := s.Holds.Expire(s.now(), asksOf(s.cur.Sessions)); err != nil {
 			s.cur.Errors = append(s.cur.Errors, "holds: "+err.Error())
 		}
 		s.cur.Holds = s.Holds.List()
@@ -1157,24 +1191,50 @@ type client struct {
 	histSent   bool
 	foundGen   uint64
 	usedGen    uint64
-	// streams are the pane streams this connection opened, by id.
+	// sent is the hash of the last state it was sent: a kick that
+	// changes nothing it would get sends it nothing.
+	sent [sha256.Size]byte
+	// streams are the pane streams this connection opened, by id, and
+	// relays the ones of other machines it shows through the desk.
 	streams map[string]*paneStream
+	relays  map[string]*relayStream
+	// list: the console reads every machine from KindHosts; hostsSeen is
+	// what it was sent of them.
+	list      bool
+	hostsSeen hostsSeen
+	// viewer names this console on the desk's host links, and out sends
+	// it what they show.
+	viewer string
+	out    *outbox
+	// relay: the client is a desk's link. Each of the desk's consoles
+	// that watches here is one of its viewers, with its own watch.
+	relay   bool
+	viewMu  sync.Mutex
+	viewers map[string]view
 }
 
 func (s *Service) join(cl *client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clients[cl] = struct{}{}
-	s.alone = time.Time{}
+	if !cl.relay {
+		s.alone = time.Time{}
+	}
 }
 
 // leave notes when the last console closed: a stoker that rests goes on
-// a little after.
+// a little after. A desk's link is no person here: it leaves the machine
+// alone.
 func (s *Service) leave(cl *client) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.clients, cl)
-	if len(s.clients) == 0 {
+	for c := range s.clients {
+		if !c.relay {
+			return
+		}
+	}
+	if s.alone.IsZero() {
 		s.alone = s.now()
 	}
 }
@@ -1192,7 +1252,27 @@ func (s *Service) broadcast() {
 
 // stateFor is the next snapshot for one console. The history goes once,
 // in its first snapshot; what the scan found, then and when it changes.
+// false: there is none yet, or it is the one the console last got.
 func (s *Service) stateFor(cl *client) (proto.State, bool) {
+	st, ok := s.stateOf(cl)
+	if !ok {
+		return proto.State{}, false
+	}
+	// A kick from a phone's act or a link's change sent every console and
+	// link the same state again. The parts that go once, on a change, go
+	// whenever they come; the rest is compared whole, out of s.mu: the doc
+	// is a value no one changes in place.
+	once := st.History != nil || st.Found != nil || st.Used != nil
+	rest := st
+	rest.History, rest.Found, rest.Used = nil, nil, nil
+	if !cl.changed(rest) && !once {
+		return proto.State{}, false
+	}
+	return st, true
+}
+
+// stateOf is the state for cl now, with the parts it has not had yet.
+func (s *Service) stateOf(cl *client) (proto.State, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
@@ -1219,19 +1299,37 @@ func (s *Service) stateFor(cl *client) (proto.State, bool) {
 	return st, true
 }
 
+// changed says whether v differs from the state cl was last sent, and
+// marks it sent: a phone on cellular hears only a change, as a console does
+// in stateFor. Only cl's own send loop calls it.
+func (cl *client) changed(v any) bool {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return true
+	}
+	sum := sha256.Sum256(b)
+	if sum == cl.sent {
+		return false
+	}
+	cl.sent = sum
+	return true
+}
+
 // phoneOnlyPicks refuses every act of a phone but pick:, choose: with the
 // ticket its notification carried, the review acts and the proposal acts.
 const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
-// phoneStateFor is the next snapshot for a phone: only what its cards show,
-// and the review cards when it reads them.
-func (s *Service) phoneStateFor(reviews bool) (proto.PhoneState, bool) {
+// phoneStateFor is the next snapshot for a phone: the desk's own list of
+// every machine, and the review cards when it reads them. keys and host8
+// name this machine, as its hello does.
+func (s *Service) phoneStateFor(reviews bool, keys []string, host8 string) (proto.PhoneState, bool) {
+	links := s.hostsState().Hosts
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
 		return proto.PhoneState{}, false
 	}
-	p := proto.Phone(s.cur, s.hostName())
+	p := phoneList(proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, s.cur, links)
 	if reviews {
 		p.Reviews = proto.PhoneReviews(s.cur)
 		p.Proposals = proto.PhoneProposals(s.cur)
@@ -1277,9 +1375,10 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	stop := context.AfterFunc(ctx, func() { _ = closeConn() })
 	defer stop()
 
+	keys, host8 := s.hostKeys()
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true, Panes: true,
+		Phone: true, Panes: true, List: true, HostKeys: keys, Host8: host8,
 	}); err != nil {
 		return err
 	}
@@ -1364,13 +1463,24 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	if phone {
 		c = phoneConn{Conn: c, afterFunc: s.afterFunc}
 	}
+	connCtx, connDone := context.WithCancel(ctx)
+	defer connDone() // a clone for this connection's act stops with it
+	actCtx := context.WithValue(ctx, connKey{}, connCtx)
+	console := h.Client == proto.ClientConsole
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: h.Client == proto.ClientConsole, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
-		streams: map[string]*paneStream{}}
+		console: console, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
+		streams: map[string]*paneStream{}, relays: map[string]*relayStream{}, list: console && h.List, relay: console && h.Relay && !s.inAgentsPane(pid, from)}
+	if console {
+		cl.viewer, cl.out = "v"+strconv.FormatUint(s.viewers.Add(1), 10), newOutbox(connCtx, c)
+	}
 	cl.kick <- struct{}{}
 	s.join(cl)
 	defer s.leave(cl)
 	defer s.parkStreams(cl)
+	defer s.parkRelayed(cl)
+	// Its watches end after its connection: a watch a host takes as it
+	// leaves is then kept by no one.
+	defer func() { connDone(); s.forgetWatcher(cl) }()
 
 	done := make(chan struct{})
 	defer close(done)
@@ -1382,7 +1492,12 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			case <-cl.kick:
 			}
 			if phone {
-				if st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device)); ok && c.Send(proto.KindSnapshot, "", st) != nil {
+				st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device), keys, host8)
+				if !ok || !cl.changed(st) {
+					continue
+				}
+				s.noteListed(st)
+				if c.Send(proto.KindSnapshot, "", st) != nil {
 					c.Close()
 					return
 				}
@@ -1394,12 +1509,13 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 					return
 				}
 			}
+			if hs, ok := s.hostsFor(cl); ok && c.Send(proto.KindHosts, "", hs) != nil {
+				c.Close()
+				return
+			}
 		}
 	}()
 
-	connCtx, connDone := context.WithCancel(ctx)
-	defer connDone() // a clone for this connection's act stops with it
-	actCtx := context.WithValue(ctx, connKey{}, connCtx)
 	if h.Client == proto.ClientConsole {
 		go s.watchLoop(connCtx, cl)
 	}
@@ -1412,7 +1528,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch env.Kind {
 		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
-			s.paneKind(ctx, cl, h, pid, env)
+			s.paneKind(ctx, connCtx, cl, h, pid, env)
 			continue
 		}
 		if env.Kind != proto.KindAct {
@@ -1429,6 +1545,19 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.FromKnown, placed = true, a.FromPlaced
 		}
 		if phone {
+			a.Host = s.hostOf(a.Host) // the phone's rows name this machine too
+			if _, _, listed := phonePaneActOf(a); listed {
+				go func(id string) {
+					res, _ := s.phoneListedAct(connCtx, s.phoneOf(h, pid, a), a)
+					res.ActID = id
+					_ = c.Send(proto.KindResult, id, res)
+				}(env.ID)
+				continue
+			}
+			if a.Host != "" {
+				_ = c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Err: phoneOnlyPicks})
+				continue
+			}
 			ticketed := strings.HasPrefix(a.RecID, proto.ChoosePrefix) && a.Ticket != ""
 			_, _, reviews := reviewActOf(a.RecID)
 			_, _, rules := proposalActOf(a.RecID)
@@ -1443,14 +1572,31 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			}
 			a.FromPlaced = true
 		}
+		if a.Host != "" {
+			go func(id string) {
+				a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
+				res := s.relay(connCtx, cl, a)
+				res.ActID = id
+				_ = c.Send(proto.KindResult, id, res)
+			}(env.ID)
+			continue
+		}
+		if pane, ok := strings.CutPrefix(a.RecID, menuPrefix); ok {
+			res := s.menuAct(cl, pane)
+			res.ActID = env.ID
+			_ = c.Send(proto.KindResult, env.ID, res)
+			continue
+		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.WatchPrefix); ok {
-			res := s.watchAct(cl, h.Client, a, pane)
+			res := s.watchFrom(connCtx, cl, h.Client, a, pane)
 			res.ActID = env.ID
 			_ = c.Send(proto.KindResult, env.ID, res)
 			continue
 		}
 		if pane, ok := strings.CutPrefix(a.RecID, proto.KeysPrefix); ok {
-			if res, handled := s.scrollKey(cl, h.Client, a, pane); handled {
+			res, handled := s.scrollKey(s.viewerOf(connCtx, cl, a.Viewer, false), h.Client, a, pane)
+			dropUnwatched(cl, a.Viewer)
+			if handled {
 				res.ActID = env.ID
 				_ = c.Send(proto.KindResult, env.ID, res)
 				continue

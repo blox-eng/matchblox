@@ -29,8 +29,8 @@ func cursorConfigPath(e Env) string {
 
 func cursorLimitsDoor(e Env) doors.Door {
 	path := cursorConfigPath(e)
-	d := doors.Door{ID: doors.CursorLimits, Title: "Show Cursor's context", Path: path,
-		Why: "See the context use, model and window of each Cursor session. Cursor's bar stays as it is, and a status line of your own keeps running."}
+	d := doors.Door{ID: doors.CursorLimits, Title: "Show Grok Build's context", Path: path,
+		Why: "See the context use, model and window of each Grok Build session. Grok Build's bar stays as it is, and a status line of your own keeps running."}
 	_, old, _, err := read(path)
 	if err != nil {
 		d.Problem = err.Error()
@@ -79,8 +79,8 @@ func usesCursor(e Env) bool {
 
 func cursorHooksDoor(e Env) doors.Door {
 	path := cursorHooksPath(e)
-	d := doors.Door{ID: doors.CursorHooks, Title: "Add the Cursor hooks", Path: path,
-		Why: "Cursor tells matchblox when a session starts, ends and finishes its turn. Without the hooks its queue is read from its pane."}
+	d := doors.Door{ID: doors.CursorHooks, Title: "Add the Grok Build hooks", Path: path,
+		Why: "Grok Build tells matchblox when a session starts, ends and finishes its turn. Without the hooks its queue is read from its pane."}
 	_, old, _, err := read(path)
 	if err != nil {
 		d.Problem = err.Error()
