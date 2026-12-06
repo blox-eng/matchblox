@@ -53,6 +53,10 @@ const (
 	// holds a NewsReply. A hook that printed the news sends one more, with
 	// no body, to say it heard it.
 	KindNews Kind = "news"
+	// KindRetry is the message of a PermissionDenied hook: one hooks.Event of
+	// a call auto mode blocked, after the service hello. The service answers
+	// with one KindRetry that holds a RetryReply (#609).
+	KindRetry Kind = "retry"
 	// KindPush is the message of a match's pre-push hook, after the
 	// service hello: one PushAsk. The service judges the push as the
 	// hook's process, which the kernel names, and answers with one
@@ -630,6 +634,12 @@ type News struct {
 }
 
 // NewsReply is the text the hook prints. Empty: nothing new.
+// RetryReply says if the agent may make a blocked call again: the service
+// has switched its pane to manual mode, where the call asks the builder.
+type RetryReply struct {
+	Retry bool `json:"retry,omitempty"`
+}
+
 type NewsReply struct {
 	Text string `json:"text,omitempty"`
 }

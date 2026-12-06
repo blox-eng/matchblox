@@ -3,7 +3,6 @@ package setup
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -737,49 +736,22 @@ const installed = `{
     "SessionStart": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook SessionStart"}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook SessionEnd"}]}],
     "PostToolUse": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PostToolUse"}]}],
+    "PermissionDenied": [{"hooks": [{"type": "command", "command": "/opt/mb/matchblox hook PermissionDenied"}]}],
     "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard-bash"}]}]
   }
 }
 `
 
-// TestAnInstallGainsTheQuestionHook: the hooks door of an earlier install
-// asks to be opened again, and its diff adds only the PreToolUse hooks of
-// the question tool and of Bash, beside the person's own.
-func TestAnInstallGainsTheQuestionHook(t *testing.T) {
-	e := env(t)
-	p := settings(t, e, installed)
-	d := door(t, e, doors.Hooks)
-	if d.Done || d.Problem != "" {
-		t.Fatalf("door = %+v, want one to open", d)
-	}
-	want := `+      {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "` + exe + ` hook PreToolUse"}]}`
-	if !strings.Contains(d.Preview, want) || !strings.Contains(d.Preview, strings.Replace(want, "AskUserQuestion", "Bash", 1)) {
-		t.Fatalf("the diff has no question or Bash hook:\n%s", d.Preview)
-	}
-	for line := range strings.SplitSeq(d.Preview, "\n") {
-		if strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "++") && strings.Contains(line, " hook ") && !strings.Contains(line, "hook PreToolUse") {
-			t.Errorf("the diff adds another hook: %q", line)
-		}
-	}
-	open(t, e, doors.Hooks)
-	got := commands(t, p)
-	if fmt.Sprint(got["PreToolUse"]) != "[guard-bash "+exe+" hook PreToolUse "+exe+" hook PreToolUse]" {
-		t.Fatalf("PreToolUse = %q", got["PreToolUse"])
-	}
-	if d := door(t, e, doors.Hooks); !d.Done {
-		t.Fatalf("door not done after open: %+v", d)
-	}
-}
-
-// TestTheQuestionHookNeedsItsTool: a matchblox PreToolUse hook counts only
-// for the tools its matcher takes: the question tool and Bash.
-func TestTheQuestionHookNeedsItsTool(t *testing.T) {
+// TestThePreToolUseHookNeedsEveryTool: a matchblox PreToolUse hook counts
+// only when its matcher takes every tool: the question tool, Bash, and the
+// call auto mode blocked, whatever its tool (#609).
+func TestThePreToolUseHookNeedsEveryTool(t *testing.T) {
 	for matcher, done := range map[string]bool{
 		"":                     true,
 		"*":                    true,
 		"AskUserQuestion":      false,
-		"Bash|AskUserQuestion": true,
-		"Ask.*|Bash":           true,
+		"Bash|AskUserQuestion": false,
+		"Ask.*|Bash":           false,
 		"Bash":                 false,
 		"AskUserQuestionX":     false,
 		"(":                    false,
@@ -823,5 +795,107 @@ func TestPairDoorCloses(t *testing.T) {
 	}
 	if !door(t, e, doors.Pair).Closed {
 		t.Fatal("the door stayed open")
+	}
+}
+
+// matchbloxPreToolUse are the PreToolUse entries of the settings at p that
+// run matchblox, as their matchers ("" for none).
+func matchbloxPreToolUse(t *testing.T, p string) []string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range doc.Hooks["PreToolUse"] {
+		for _, h := range e.Hooks {
+			if h.Command == exe+" hook PreToolUse" {
+				out = append(out, e.Matcher)
+			}
+		}
+	}
+	return out
+}
+
+// TestPreToolUseCoversEveryTool: the classifier retry's ask needs the
+// PreToolUse hook on every tool (#609). A new install, and installs from
+// before with matchers for the question tool and Bash, end with one
+// matchblox entry and no matcher; the builder's own entries stay, and a
+// second run changes nothing.
+func TestPreToolUseCoversEveryTool(t *testing.T) {
+	for name, before := range map[string]string{
+		"new":                   "{}\n",
+		"question tool only":    askInstalled,
+		"own guard, no matcher": installed,
+		"both tools in one":     strings.Replace(askInstalled, `"matcher": "AskUserQuestion"`, `"matcher": "AskUserQuestion|Bash"`, 1),
+	} {
+		e := env(t)
+		p := settings(t, e, before)
+		open(t, e, doors.Hooks)
+		if got := matchbloxPreToolUse(t, p); len(got) != 1 || got[0] != "" {
+			t.Errorf("%s: matchblox PreToolUse entries %q, want one with no matcher", name, got)
+		}
+		if got := commands(t, p); !slices.Contains(got["PermissionDenied"], exe+" hook PermissionDenied") {
+			t.Errorf("%s: no PermissionDenied hook: %q", name, got["PermissionDenied"])
+		}
+		if name == "own guard, no matcher" && !slices.Contains(commands(t, p)["PreToolUse"], "guard-bash") {
+			t.Errorf("%s: the builder's own PreToolUse hook is gone", name)
+		}
+		first, _ := os.ReadFile(p)
+		if d := door(t, e, doors.Hooks); !d.Done {
+			t.Errorf("%s: door not done after open: %+v", name, d)
+		}
+		if _, err := AddHooks(p, exe, Sum(first)); err != nil {
+			t.Fatal(err)
+		}
+		if second, _ := os.ReadFile(p); string(first) != string(second) {
+			t.Errorf("%s: a second run changed the file:\n%s", name, second)
+		}
+	}
+}
+
+// TestFoldKeepsTheBuildersCommandInAMixedEntry: an entry that runs both
+// matchblox and the builder's own command keeps the builder's command.
+func TestFoldKeepsTheBuildersCommandInAMixedEntry(t *testing.T) {
+	e := env(t)
+	p := settings(t, e, `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [`+
+		`{"type": "command", "command": "`+exe+` hook PreToolUse"}, {"type": "command", "command": "my-check"}]}]}}`+"\n")
+	open(t, e, doors.Hooks)
+	if got := commands(t, p)["PreToolUse"]; !slices.Contains(got, "my-check") {
+		t.Fatalf("PreToolUse %q lost my-check", got)
+	}
+	if got := matchbloxPreToolUse(t, p); len(got) != 1 || got[0] != "" {
+		t.Fatalf("matchblox PreToolUse entries %q, want one with no matcher", got)
+	}
+}
+
+// TestFoldKeepsEachFieldOfTheBuildersHooks: the fold takes only
+// matchblox's hook out of a mixed entry; the builder's hooks keep every
+// field (#609 review).
+func TestFoldKeepsEachFieldOfTheBuildersHooks(t *testing.T) {
+	e := env(t)
+	p := settings(t, e, `{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [`+
+		`{"type": "command", "command": "`+exe+` hook PreToolUse"}, {"type": "command", "command": "my-check", "timeout": 30}, `+
+		`{"type": "prompt", "prompt": "Is this command safe?"}]}]}}`+"\n")
+	open(t, e, doors.Hooks)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"timeout":30`, `"prompt":"Is this command safe?"`, `"type":"prompt"`, `"matcher":"Bash"`} {
+		if !strings.Contains(strings.ReplaceAll(string(b), ": ", ":"), want) {
+			t.Errorf("the fold lost %s:\n%s", want, b)
+		}
 	}
 }

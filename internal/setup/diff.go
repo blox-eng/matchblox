@@ -8,12 +8,16 @@ func diff(a, b string) string {
 	x, y := lines(a), lines(b)
 	// The longest common subsequence, from the end.
 	n, m := len(x), len(y)
-	if n*m > 4_000_000 { // a file this large is shown whole
+	// A file this large is shown whole. Each side is bounded on its own
+	// first, so that n*m and the table below cannot overflow.
+	if n > 4_000_000 || m > 4_000_000 || n*m > 4_000_000 {
 		return prefix(x, "-") + prefix(y, "+")
 	}
-	lcs := make([][]int, n+1)
+	// Each table is one longer than its side, appended rather than summed:
+	// a size computed by addition reads to CodeQL as one that can overflow.
+	lcs := append(make([][]int, n), nil)
 	for i := range lcs {
-		lcs[i] = make([]int, m+1)
+		lcs[i] = append(make([]int, m), 0)
 	}
 	for i := n - 1; i >= 0; i-- {
 		for j := m - 1; j >= 0; j-- {

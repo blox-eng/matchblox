@@ -605,10 +605,10 @@ hand" on the line of a new account matchblox gave up signing in.
 ## How an agent tells that it waits
 
 Claude Code tells its waits through hooks: the setup step "Add the queue
-hooks" adds them. One of them, `PreToolUse` for the question tool
+hooks" adds them. One of them, `PreToolUse`, runs for every tool. For the question tool
 (`AskUserQuestion`), hands the console the question and its options before
 the menu draws: in auto mode Claude Code writes the question to its
-transcript only once it is answered, so the hook is how the console and `matchblox peek` know the question. A second, `PreToolUse` for `Bash`, is the stoker's merge
+transcript only once it is answered, so the hook is how the console and `matchblox peek` know the question. For `Bash`, it is the stoker's merge
 guard: in a session the stoker drove, it stops `gh pr merge`, `gh release`
 and `gh workflow run` unless the chip on the launch sheet gave the go, or
 you gave it with `y` on the card or on the stoker's view. The same step adds permission rules
@@ -655,5 +655,33 @@ session not as `asks`; either answers it in its pane. The issue closes
 when a later run reads that screen again. GitHub stops a scheduled run
 after 60 days with no activity in the repository. Grok Build is not in the
 canary, because its agent needs a signed-in account.
+
+## A step auto mode blocks
+
+In auto mode, Claude Code's classifier can block a tool call: a write
+outside the working folder, or a command. Claude Code then sends the
+`PermissionDenied` hook, and matchblox turns the block into one question
+for you:
+
+1. matchblox records the blocked call (its tool and a hash of its input)
+   and tells the agent it may make the call again.
+2. When the agent makes the same call, matchblox's `PreToolUse` hook
+   answers `ask`. Claude Code shows a Yes/No prompt with the reason
+   "matchblox: auto mode blocked this step; you decide". It waits in Needs
+   you, and you answer it there or in the pane.
+
+The session stays in auto mode the whole time: matchblox presses no key
+and changes no permission mode. The prompt offers no "always allow", and
+an allow rule in your settings does not skip it. One block gets one retry
+in its turn. A second block while the retry is open gets none. A call the
+agent changes is not the recorded one, so auto mode judges it as usual. A
+record nobody takes ends after 5 minutes. Only the agent that runs in the
+pane can ask for its retry.
+
+The setup step "Add the queue hooks" adds `PermissionDenied`, and makes the
+`PreToolUse` hook run for every tool. An install from before shows the step
+again: it folds the question-tool and Bash entries into the one entry.
+Cursor's auto-review asks instead of blocking, so it needs none of this.
+Codex and OpenCode are not covered yet.
 
 See [Limits](limits.md) for what is not measured yet.

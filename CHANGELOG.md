@@ -83,7 +83,7 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
-- **`BOX` shows the way back to the session.** Home over a session
+- **`BOX` shows the way back.** Home over a session
   showed a plain `‹ name` line beside settings' `‹ Needs you`, which left
   the session. Now the way back is iOS's back, alone at the top left.
 - **Pull down to refresh home.** A pull did nothing. Now each computer out
@@ -98,10 +98,10 @@ All notable changes to matchblox are in this file. The format follows
 - **The phone keyboard's delete repeats.** Holding delete on the phone's
   keyboard over an agent's text sent one backspace, in Pocket 0.9.15 too.
   Now it keeps deleting until you let go.
-- **`/` reaches the agent from the key belt.** In a session the belt's `/`
+- **`/` reaches the agent from the belt.** In a session the belt's `/`
   showed as off. Now a session's Steer ends with `/`, and the console's
   `/` in your own layout types a slash into the agent's pane too.
-- **An answer on the phone lags no more.** Each answer, hold or snooze from
+- **Phone answers no longer lag.** Each answer, hold or snooze from
   Pocket, and each change on a linked machine, sent every console and every
   desk link the whole state again, changed or not, and the phone the
   desk's whole list more than once a second. Now a console, a link or a
@@ -121,6 +121,17 @@ All notable changes to matchblox are in this file. The format follows
 - **The demo leaves once you pair.** Pocket offered the demo beside a real
   computer and listed it as a machine. Only a phone with no computer offers
   it now.
+
+## [0.77.0] - 2026-12-06
+
+### Added
+
+- **A blocked step asks you.** Claude
+  Code's auto mode could block a write or a command, and the agent gave up
+  on the step or worked around it. matchblox now lets the agent make the
+  same call once more, and that one call shows a Yes/No prompt in Needs
+  you. The session stays in auto mode, and matchblox presses no key. Run
+  `matchblox setup` again: the PreToolUse hook now covers every tool (#609).
 
 ## [0.76.0] - 2026-12-06
 
@@ -2602,7 +2613,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.76.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.77.0...HEAD
+[0.77.0]: https://github.com/blox-eng/matchblox/compare/v0.76.0...v0.77.0
 [0.76.0]: https://github.com/blox-eng/matchblox/compare/v0.75.1...v0.76.0
 [0.75.1]: https://github.com/blox-eng/matchblox/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
