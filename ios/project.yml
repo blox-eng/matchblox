@@ -116,6 +116,17 @@ targets:
       - path: MatchbloxMac
         excludes:
           - Info.plist
+      # Pocket's link, pairing keys and list model, shared as they are.
+      - path: Matchblox/HostLink.swift
+      - path: Matchblox/DeviceKey.swift
+      - path: Matchblox/Attest.swift
+      - path: Matchblox/NeedsYouModel.swift
+      - path: Matchblox/RowText.swift
+      - path: Matchblox/PairFlow.swift
+      - path: Matchblox/LoadingDots.swift
+      - path: Matchblox/AnswerSheet.swift
+      - path: Matchblox/Theme.swift
+      - path: Matchblox/Tokens.swift
     info:
       path: MatchbloxMac/Info.plist
       properties:
