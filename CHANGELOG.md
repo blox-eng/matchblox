@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-06
+
 ### Changed
 
 - **The dots are matchblox's mark.** Four red match heads in a square
@@ -2484,7 +2486,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.75.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.76.0...HEAD
+[0.76.0]: https://github.com/blox-eng/matchblox/compare/v0.75.1...v0.76.0
 [0.75.1]: https://github.com/blox-eng/matchblox/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
 [0.74.4]: https://github.com/blox-eng/matchblox/compare/v0.74.3...v0.74.4
