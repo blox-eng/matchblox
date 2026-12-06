@@ -123,7 +123,6 @@ targets:
       - path: Matchblox/NeedsYouModel.swift
       - path: Matchblox/RowText.swift
       - path: Matchblox/PairFlow.swift
-      - path: Matchblox/LoadingDots.swift
       - path: Matchblox/AnswerSheet.swift
       - path: Matchblox/Theme.swift
       - path: Matchblox/Tokens.swift
