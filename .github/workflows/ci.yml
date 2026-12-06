@@ -92,7 +92,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # macOS runners vary, so macOS gets room that a slow runner does not use
     # up. Its tests ran under -race for 14m to 26m (#414) and passed the cap.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 10 }}
+    # Linux ran 9m57s on main and passed every step of #619 at 10m, then was
+    # cancelled in cleanup: 15 leaves room.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
