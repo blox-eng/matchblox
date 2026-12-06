@@ -88,6 +88,18 @@ public struct VoiceDraft: Equatable, Sendable {
         state = text.isEmpty ? .idle : .preview(text: text, target: target)
     }
 
+    /// The recorder of `hold` could not start: the line says why, and nothing records.
+    public mutating func failed(_ why: String, for hold: Hold) {
+        guard hold == self.hold else { return }
+        switch state {
+        case .listening, .finishing:
+            next()
+            state = .refused("Voice could not start: " + why)
+        default:
+            break
+        }
+    }
+
     public mutating func targetChanged(to target: String?) {
         next()
         state = .idle

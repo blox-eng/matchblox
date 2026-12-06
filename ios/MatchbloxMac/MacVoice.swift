@@ -91,7 +91,7 @@ final class MacVoice {
             } catch {
                 listening.cancel()
                 if self.listening === listening { self.listening = nil }
-                draft.drop()
+                draft.failed(Self.why(error), for: hold)
             }
         }
     }
@@ -104,6 +104,10 @@ final class MacVoice {
             await listening?.finish()
             draft.finished(hold)
         }
+    }
+
+    private static func why(_ error: Error) -> String {
+        (error as? VoiceError)?.line ?? error.localizedDescription
     }
 
     nonisolated private static func allowed() async -> Bool {
@@ -136,13 +140,20 @@ private final class Listening {
     private var mayRecord: Bool { !cancelled && live() }
 
     func start() async throws {
-        let transcriber = SpeechTranscriber(locale: Locale.current, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
+        // The Mac's own language when the transcriber has it, else English: a region such as
+        // en_BG has no model of its own.
+        var found = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current)
+        if found == nil { found = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) }
+        guard let locale = found else { throw VoiceError.noLanguage(Locale.current.identifier) }
+        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await request.downloadAndInstall()
         }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         self.analyzer = analyzer
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else { return }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw VoiceError.noFormat
+        }
         let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
         self.input = input
         results = Task { [weak self] in
@@ -156,7 +167,9 @@ private final class Listening {
 
         let node = engine.inputNode
         let from = node.outputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: from, to: format) else { return }
+        guard from.sampleRate > 0, let converter = AVAudioConverter(from: from, to: format) else {
+            throw VoiceError.noMicrophone
+        }
         // The model download or the analyzer may have taken a while: a hold let go or replaced
         // since then turns nothing on.
         guard mayRecord else {
@@ -213,6 +226,21 @@ private final class Listening {
             heard(done)
         } else {
             heard(done.isEmpty ? text : done + " " + text)
+        }
+    }
+}
+
+/// Why voice did not start, in the words the voice line shows.
+enum VoiceError: Error {
+    case noLanguage(String)
+    case noFormat
+    case noMicrophone
+
+    var line: String {
+        switch self {
+        case .noLanguage(let id): "this Mac has no speech model for \(id)"
+        case .noFormat: "the speech model takes no audio this Mac gives"
+        case .noMicrophone: "no microphone answers"
         }
     }
 }
