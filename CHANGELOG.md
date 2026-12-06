@@ -12,6 +12,10 @@ All notable changes to matchblox are in this file. The format follows
   take one retried step on macOS, and the same question could reach you
   twice. Now the hooks take it in turn, and only the first one asks (#609).
 
+## [0.79.0] - 2026-12-06
+
+### Fixed
+
 - **Each Pocket review opens its own change.** A session with two
   reviews could open the other one on the phone, and a review the agent
   had pushed past opened the newer change. Now a review opens exactly the
@@ -2627,7 +2631,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.78.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.0...HEAD
+[0.79.0]: https://github.com/blox-eng/matchblox/compare/v0.78.0...v0.79.0
 [0.78.0]: https://github.com/blox-eng/matchblox/compare/v0.77.0...v0.78.0
 [0.77.0]: https://github.com/blox-eng/matchblox/compare/v0.76.0...v0.77.0
 [0.76.0]: https://github.com/blox-eng/matchblox/compare/v0.75.1...v0.76.0
