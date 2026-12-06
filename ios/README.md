@@ -45,8 +45,9 @@ xcodebuild -scheme Matchblox -destination 'id=<device id>' \
 
 `xcrun devicectl list devices` shows the device id.
 
-`make icon` makes the app icon from `AppIcon.svg`, the mark of DESIGN.md §3.
-It needs `rsvg-convert` (`brew install librsvg`).
+`make icon` makes the app icons, the mark of DESIGN.md §3 in each of its
+colour sets: the default is the app's icon, the others are the alternates
+that Settings offers under App icon. It runs `go generate ./internal/mark`.
 
 `make test` runs the tests of the MatchbloxKit package.
 `make uitest DESTINATION=id=<simulator udid>` runs the UI tests. The `ios-demo` workflow runs them on each pull request and each push to main.
