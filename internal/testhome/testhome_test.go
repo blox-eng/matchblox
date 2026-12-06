@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -161,4 +162,112 @@ func TestLeaveAServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("server pid %s", out)
+}
+
+// TestARunEndsWhatAKilledRunLeft: a run that is killed, times out or
+// panics skips its own cleanup, so its tmux servers stay on and hold a pty
+// each (#587: 2400 servers used 4095 ptys). The next run ends them. A run
+// holds a lock in its folder until it ends, so a live run in another pid
+// namespace (a sandbox) keeps its folder.
+func TestARunEndsWhatAKilledRunLeft(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	root := shortDir(t)
+	mk := func(name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	unheld := func(dir string) { // the lock of a run that has ended
+		if err := os.WriteFile(filepath.Join(dir, runLock), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	killed := mk("mbt1")
+	unheld(killed)
+	sock := filepath.Join(killed, fmt.Sprintf("tmux-%d", os.Getuid()), "matchblox-test-1-1")
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("tmux", "-S", sock, "-f", os.DevNull, "new-session", "-d", "sleep", "600").CombinedOutput(); err != nil { //nolint:gosec // the test's own socket
+		t.Fatalf("start the left server: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("tmux", "-S", sock, "kill-server").Run() }) //nolint:gosec // the test's own socket
+	killedHome := mk("matchblox-home-1")
+	unheld(killedHome)
+	readOnly(t, filepath.Join(killedHome, "go", "pkg", "mod", "m@v1"))
+	running := mk("mbt2")
+	if err := hold(running); err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC() // a lock that only a finalizer keeps would go here
+	runtime.GC()
+	starting := mk("mbt3") // made its lock file, not yet renamed it to runLock
+	if err := os.WriteFile(filepath.Join(starting, runLock+".new"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	day := 24 * time.Hour
+	old, young, other := mk("mbt100"), mk("matchblox-home-200"), mk("mbtools")
+	back := func(dir string, by time.Duration) {
+		if err := os.Chtimes(dir, time.Now().Add(-by), time.Now().Add(-by)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	back(old, 2*day)
+	back(other, 2*day)
+
+	sweep(root, time.Now())
+
+	if exec.Command("tmux", "-S", sock, "has-session").Run() == nil { //nolint:gosec // the test's own socket
+		t.Error("the killed run's tmux server is still on")
+	}
+	for _, gone := range []string{killed, killedHome, old} {
+		if _, err := os.Stat(gone); err == nil {
+			t.Errorf("%s is left", filepath.Base(gone))
+		}
+	}
+	for _, kept := range []string{running, starting, young, other} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("%s is gone: %v", filepath.Base(kept), err)
+		}
+	}
+}
+
+// readOnly makes dir with a file, read-only as the go tool leaves its
+// module cache: a plain os.RemoveAll fails on it.
+func readOnly(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.go"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+// TestGoKeepsTheBuildersCaches: tests run the go tool (go list -m all,
+// go build). Under the test HOME it filled a module cache and a build
+// cache of its own each run, and its read-only files kept the test HOME
+// from being removed: 27761 were left in /tmp.
+func TestGoKeepsTheBuildersCaches(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not installed")
+	}
+	home := os.Getenv("HOME")
+	for _, v := range []string{"GOMODCACHE", "GOCACHE"} {
+		out, err := exec.Command("go", "env", v).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(string(out)); got == "" || strings.HasPrefix(got, home+string(os.PathSeparator)) {
+			t.Errorf("go env %s = %q, inside the test HOME %s", v, got, home)
+		}
+	}
 }
