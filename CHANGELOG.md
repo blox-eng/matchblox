@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A GitHub ssh alias counts as GitHub.** A remote through a host
+  alias of your ssh config, such as `gh-work:acme/app`, read as "not on
+  GitHub". A change merged there showed as pushed without review. Now the
+  service resolves the alias as ssh does, and asks GitHub about it.
+
 ## [0.79.1] - 2026-12-06
 
 ### Fixed
@@ -13,10 +20,6 @@ All notable changes to matchblox are in this file. The format follows
 - **A blocked step asks you once.** Two hooks could both
   take one retried step on macOS, and the same question could reach you
   twice. Now the hooks take it in turn, and only the first one asks (#609).
-- **A GitHub ssh alias counts as GitHub.** A remote through a host
-  alias of your ssh config, such as `gh-work:acme/app`, read as "not on
-  GitHub". A change merged there showed as pushed without review. Now the
-  service resolves the alias as ssh does, and asks GitHub about it.
 
 ## [0.79.0] - 2026-12-06
 
