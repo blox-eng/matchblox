@@ -29,6 +29,7 @@ struct VoiceLine: View {
         switch draft.state {
         case .idle: name.map { "Hold ⌥Space to speak to \($0)" } ?? "Select a session, then hold ⌥Space to speak"
         case .listening: "Listening…"
+        case .finishing: "…"
         case .preview(let words, _): words
         case .refused(let why): why
         }
