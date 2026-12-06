@@ -45,12 +45,14 @@ final class MacVoice {
         draft.targetChanged(to: target)
     }
 
-    /// Returns nil for a key the voice line takes, so the pane never sees it.
+    /// Returns nil for a key the voice line takes, so the pane never sees it. Only keys for this
+    /// window count.
     private func handle(_ event: NSEvent) -> NSEvent? {
+        guard let window, event.window === window else { return event }
         let voiceKey = event.keyCode == Self.space && event.modifierFlags.contains(.option)
         switch (event.type, draft.state) {
         case (.keyDown, _) where voiceKey:
-            if !event.isARepeat { Task { await press() } }
+            if !event.isARepeat { press() }
             return nil
         case (.keyUp, .listening) where event.keyCode == Self.space:
             release()
@@ -67,26 +69,40 @@ final class MacVoice {
         }
     }
 
-    private func press() async {
-        let allowed = await Self.allowed()
-        draft.press(target: target(), allowed: allowed)
-        guard case .listening = draft.state else { return }
-        let listening = Listening { [weak self] text in self?.draft.heard(text) }
-        self.listening = listening
-        do {
-            try await listening.start()
-        } catch {
-            self.listening = nil
-            draft.drop()
+    /// The window whose keys this voice takes.
+    @ObservationIgnored weak var window: NSWindow?
+
+    /// The key is down now; the microphone, the model and the transcriber answer later, each for
+    /// this hold only. A hold let go or replaced before they answer never turns the microphone on.
+    private func press() {
+        listening?.cancel()
+        listening = nil
+        guard let hold = draft.press(target: target()) else { return }
+        Task {
+            let allowed = await Self.allowed()
+            guard draft.permit(allowed, for: hold) else { return }
+            let listening = Listening(
+                live: { [weak self] in self?.draft.isLive(hold) ?? false },
+                heard: { [weak self] text in self?.draft.heard(text, for: hold) }
+            )
+            self.listening = listening
+            do {
+                try await listening.start()
+            } catch {
+                listening.cancel()
+                if self.listening === listening { self.listening = nil }
+                draft.drop()
+            }
         }
     }
 
     private func release() {
+        guard let hold = draft.release() else { return }
         let listening = self.listening
         self.listening = nil
         Task {
             await listening?.finish()
-            draft.release()
+            draft.finished(hold)
         }
     }
 
@@ -102,14 +118,22 @@ final class MacVoice {
 /// One hold of the key: the microphone into an on-device transcriber.
 @MainActor
 private final class Listening {
+    private let live: () -> Bool
     private let heard: (String) -> Void
     private let engine = AVAudioEngine()
+    private var cancelled = false
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var results: Task<Void, Never>?
     private var done = ""
 
-    init(heard: @escaping (String) -> Void) { self.heard = heard }
+    init(live: @escaping () -> Bool, heard: @escaping (String) -> Void) {
+        self.live = live
+        self.heard = heard
+    }
+
+    /// The hold may still record: not cancelled here, and still the draft's live hold.
+    private var mayRecord: Bool { !cancelled && live() }
 
     func start() async throws {
         let transcriber = SpeechTranscriber(locale: Locale.current, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
@@ -133,9 +157,17 @@ private final class Listening {
         let node = engine.inputNode
         let from = node.outputFormat(forBus: 0)
         guard let converter = AVAudioConverter(from: from, to: format) else { return }
+        // The model download or the analyzer may have taken a while: a hold let go or replaced
+        // since then turns nothing on.
+        guard mayRecord else {
+            input.finish()
+            await analyzer.cancelAndFinishNow()
+            return
+        }
         node.installTap(onBus: 0, bufferSize: 4096, format: from, block: Self.tap(converter: converter, to: format, input: input))
         engine.prepare()
         try engine.start()
+        if !mayRecord { cancel() }
     }
 
     /// The tap runs on the audio thread, so it is made outside the main actor.
@@ -158,6 +190,7 @@ private final class Listening {
     }
 
     func finish() async {
+        cancelled = true
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         input?.finish()
@@ -166,6 +199,7 @@ private final class Listening {
     }
 
     func cancel() {
+        cancelled = true
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         input?.finish()
