@@ -8,6 +8,10 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **A blocked step asks you once, also on a Mac.** Two hooks could both
+  take one retried step on macOS, and the same question could reach you
+  twice. Now the hooks take it in turn, and only the first one asks (#609).
+
 - **Each Pocket review opens its own change.** A session with two
   reviews could open the other one on the phone, and a review the agent
   had pushed past opened the newer change. Now a review opens exactly the
