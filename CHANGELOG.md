@@ -31,9 +31,9 @@ All notable changes to matchblox are in this file. The format follows
   smoke while one waits, and turns cold blue when a limit stops them. A
   tap goes to the next session that needs you.
 - **Pocket loads as the island.** While Pocket waits for its first
-  list, home shows the island's dots, unlit, with a light running along
-  them and a line that says what it waits for. When the list comes,
-  each dot takes its session's state, then the list fades in. With
+  list, home shows the island's dots flashing at random through red,
+  yellow and grey, and a line that says what it waits for. When the list
+  comes, each dot takes its session's state, then the list fades in. With
   Reduce Motion on, no dot blinks.
 - **Dots name the state at a glance.** Each group on home has its dot:
   red for NEEDS YOU, yellow for WORKING, grey for QUIET. In a session,
@@ -57,12 +57,9 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Changed
 
-- **The dots are matchblox's mark.** Four red match heads in a square
-  take the matchbox's place on the site, in the README, in the docs and
-  as the app's icon. In Pocket, Settings › App icon opens a drawer of 16
-  colour sets, from Three red, one dark to Halloween, and a tap makes one
-  the icon on your home screen. Every set is in `www/assets/mark/` as SVG, PNG in each size,
-  app icons and a favicon.
+- **The app icon opens a drawer.** Settings › App icon in Pocket shows
+  the icon in use, and a tap opens a drawer of all 16 colour sets. A tap
+  on a set makes it the icon, and the drawer stays open to show it.
 - **Pocket reviews the card you opened.** A session with a card for each
   branch it pushed shows the one you tapped: Pocket names its branch and
   head to the desk. The review names the change it shows as
@@ -124,6 +121,17 @@ All notable changes to matchblox are in this file. The format follows
 - **The demo leaves once you pair.** Pocket offered the demo beside a real
   computer and listed it as a machine. Only a phone with no computer offers
   it now.
+
+## [0.76.0] - 2026-12-06
+
+### Changed
+
+- **The dots are matchblox's mark.** Four red match heads in a square
+  take the matchbox's place on the site, in the README, in the docs and
+  as the app's icon. In Pocket, Settings › App icon makes any of 16
+  colour sets the icon on your home screen, from Three red, one dark to
+  Halloween. Every set is in `www/assets/mark/` as SVG, PNG in each size,
+  app icons and a favicon.
 
 ## [0.75.1] - 2026-12-05
 
@@ -2594,7 +2602,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.75.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.76.0...HEAD
+[0.76.0]: https://github.com/blox-eng/matchblox/compare/v0.75.1...v0.76.0
 [0.75.1]: https://github.com/blox-eng/matchblox/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
 [0.74.4]: https://github.com/blox-eng/matchblox/compare/v0.74.3...v0.74.4
