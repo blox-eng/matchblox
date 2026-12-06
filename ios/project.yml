@@ -27,6 +27,8 @@ targets:
       - path: MatchbloxIsland/IslandAttributes.swift
       - path: Shared/Match.swift
       - path: Shared/Dots.swift
+      # The harnesses' marks, one catalog for Pocket and the Mac (AgentIcons-SOURCES.md).
+      - path: Shared/Agents.xcassets
       # The console's command table. testdata/keys/commands.json links to this file.
       - path: ../internal/keycmd/commands.json
         buildPhase: resources
@@ -126,6 +128,10 @@ targets:
       - path: Matchblox/AnswerSheet.swift
       - path: Matchblox/Theme.swift
       - path: Matchblox/Tokens.swift
+      # The island's dots and the loading screen, drawn as Pocket draws them.
+      - path: Shared/Dots.swift
+      - path: Matchblox/LoadingDots.swift
+      - path: Shared/Agents.xcassets
     info:
       path: MatchbloxMac/Info.plist
       properties:

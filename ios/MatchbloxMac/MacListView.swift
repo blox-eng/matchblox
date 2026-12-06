@@ -32,20 +32,52 @@ struct MacListView: View {
                                     .listRowBackground(selection == row.id ? Tokens.wash : Color.clear)
                             }
                         } header: {
-                            Text("\(section.name) \(section.count)")
-                                .font(Self.mono)
-                                .foregroundStyle(Tokens.faint)
+                            header(section.name, count: section.count)
                         }
                     }
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.sections.flatMap(\.rows).map(\.id))
+            .overlay { loadingDots }
+            .animation(.easeOut(duration: 0.35), value: model.loading)
         }
         .font(Self.mono)
         .foregroundStyle(Tokens.fg)
         .background(Tokens.bg)
         .tint(Tokens.wash)
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The island's dots while the first list comes, as on Pocket; the list fades in under them.
+    @ViewBuilder private var loadingDots: some View {
+        switch model.loading {
+        case .waiting where !model.links.isEmpty:
+            LoadingDots(line: model.reachLines.first ?? "Loading sessions…", arrived: nil)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        case .arrived(let dots):
+            LoadingDots(line: LoadingDots.counts(dots), arrived: dots)
+                .transition(.opacity)
+                .allowsHitTesting(false)
+        case .waiting, .done:
+            EmptyView()
+        }
+    }
+
+    /// A group's dot, name and count, as Pocket and the console draw them.
+    private func header(_ name: String, count: Int) -> some View {
+        HStack(spacing: 8) {
+            if let dot = IslandLook.dot(ofGroup: name) {
+                DotView(dot: dot, size: 7)
+                    .accessibilityHidden(true)
+            }
+            Text("\(name) \(count)")
+        }
+        .font(Self.mono)
+        .foregroundStyle(Tokens.faint)
     }
 
     /// The console's type: one monospaced size, weight for names only.
@@ -77,10 +109,10 @@ struct MacListView: View {
     private func rowView(_ row: NeedsYouModel.Row) -> some View {
         let s = row.session
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle()
-                .fill(Self.colour(dot: s.dot))
-                .frame(width: 8, height: 8)
+            // The harness's mark: accent when the session asks, faint otherwise, as on Pocket.
             RowText.mark(s.agent)
+                .foregroundStyle(s.asks ? Tokens.accent : Tokens.faint)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(s.name).fontWeight(.semibold)
@@ -95,14 +127,5 @@ struct MacListView: View {
         }
         .opacity(model.away(row) ? 0.55 : 1)
         .accessibilityElement(children: .combine)
-    }
-
-    /// The island's colours: red waits for you, amber works, grey is quiet.
-    private static func colour(dot: String) -> Color {
-        switch dot {
-        case "w": Tokens.matchHead
-        case "b": Tokens.flameAmber
-        default: Tokens.faint
-        }
     }
 }

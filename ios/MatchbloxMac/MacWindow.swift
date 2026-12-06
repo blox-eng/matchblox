@@ -44,23 +44,48 @@ struct MacWindow: View {
                 .navigationSplitViewColumnWidth(min: 260, ideal: 320)
         } detail: {
             VStack(spacing: 0) {
-                if let row = answering {
-                    AnswerSheet(row: row, model: model) { open(row) }
-                        .id(row.id)
-                } else if let pane {
-                    MacTerminalView(pane: pane)
-                        .id(pane.target.id)
-                        .overlay(alignment: .top) { line(pane) }
-                } else {
-                    Text("Select a session")
-                        .font(MacListView.mono)
-                        .foregroundStyle(Tokens.faint)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Tokens.bg)
+                ZStack {
+                    if let row = answering {
+                        AnswerSheet(row: row, model: model) { open(row) }
+                            .id(row.id)
+                            .transition(.opacity)
+                    } else if let pane {
+                        MacTerminalView(pane: pane)
+                            .id(pane.target.id)
+                            .overlay(alignment: .top) { line(pane) }
+                            .transition(.opacity)
+                    } else {
+                        empty.transition(.opacity)
+                    }
                 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
                 VoiceLine(draft: voice.draft, name: selected?.session.name)
             }
         }
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// What the detail shows, for its fade: the answer, a session, or nothing.
+    private var shown: String {
+        if let answering { return "a:" + answering.id }
+        if let pane { return "p:" + pane.target.id }
+        return ""
+    }
+
+    /// No selection: the mark, and what to do.
+    private var empty: some View {
+        VStack(spacing: 14) {
+            Image("mark")
+                .resizable()
+                .frame(width: 56, height: 56)
+                .accessibilityHidden(true)
+            Text("Select a session")
+                .font(MacListView.mono)
+                .foregroundStyle(Tokens.faint)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Tokens.bg)
     }
 
     /// What the pane says when it is not live: opening, dropped or ended.
@@ -81,6 +106,7 @@ struct MacWindow: View {
             .foregroundStyle(Tokens.muted)
             .background(Tokens.wash, in: Capsule())
             .padding(.top, 8)
+            .transition(.opacity)
     }
 
     /// A new selection closes the open pane. A row that asks a question shows its answer; any
