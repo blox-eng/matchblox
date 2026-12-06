@@ -170,13 +170,16 @@ func TestHostileFilter(t *testing.T) {
 	for _, k := range []string{"filter.x.clean", "filter.x.smudge", "filter.x.process"} {
 		f.git(dir, "config", k, script)
 	}
-	write(t, filepath.Join(dir, "a.txt"), "three\n")
+	// The same size as "two\n": git status then reads the file, so it runs
+	// the clean filter. A new size reads as changed from stat alone, and the
+	// filter ran only when the index was racily clean (flaked on macOS CI).
+	write(t, filepath.Join(dir, "a.txt"), "six\n")
 	proveRuns(t, f, dir, marker, "status")
 	outs := readAll(t, dir, marker, base, head)
 	if got := outs["status --porcelain=v1 -z --no-renames"]; got != " M a.txt\x00" {
 		t.Errorf("status = %q, want the changed file", got)
 	}
-	if got := outs["diff -U3 --no-color --no-ext-diff --no-textconv -M --end-of-options "+base]; !strings.Contains(got, "-one\n+three\n") {
+	if got := outs["diff -U3 --no-color --no-ext-diff --no-textconv -M --end-of-options "+base]; !strings.Contains(got, "-one\n+six\n") {
 		t.Errorf("diff against the working tree:\n%s", got)
 	}
 }
