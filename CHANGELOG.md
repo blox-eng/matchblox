@@ -10,7 +10,7 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
-- **A blocked step asks you once, also on a Mac.** Two hooks could both
+- **A blocked step asks you once.** Two hooks could both
   take one retried step on macOS, and the same question could reach you
   twice. Now the hooks take it in turn, and only the first one asks (#609).
 
