@@ -90,7 +90,7 @@ func Take(dir, socket, pane, hash string, now time.Time) bool {
 		return false
 	}
 	if lock != nil {
-		defer lock.Close()
+		defer func() { _ = lock.Close() }() // closing drops the lock
 	}
 	return matches(dir, socket, pane, hash, now) && remove(path(dir, socket, pane)) == nil
 }
