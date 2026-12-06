@@ -6,9 +6,11 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.79.1] - 2026-12-06
+
 ### Fixed
 
-- **A blocked step asks you once, also on a Mac.** Two hooks could both
+- **A blocked step asks you once.** Two hooks could both
   take one retried step on macOS, and the same question could reach you
   twice. Now the hooks take it in turn, and only the first one asks (#609).
 - **A GitHub ssh alias counts as GitHub.** A remote through a host
@@ -2635,7 +2637,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.1...HEAD
+[0.79.1]: https://github.com/blox-eng/matchblox/compare/v0.79.0...v0.79.1
 [0.79.0]: https://github.com/blox-eng/matchblox/compare/v0.78.0...v0.79.0
 [0.78.0]: https://github.com/blox-eng/matchblox/compare/v0.77.0...v0.78.0
 [0.77.0]: https://github.com/blox-eng/matchblox/compare/v0.76.0...v0.77.0
