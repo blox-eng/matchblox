@@ -4,6 +4,8 @@
 package hooks
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -24,7 +26,7 @@ const (
 const BashTool = "Bash"
 
 type Event struct {
-	Name string `json:"name"` // Notification | Stop | UserPromptSubmit | SessionStart | SessionEnd | PreToolUse | PostToolUse
+	Name string `json:"name"` // Notification | Stop | UserPromptSubmit | SessionStart | SessionEnd | PreToolUse | PostToolUse | PermissionDenied
 	// Agent is the agent of an event of another agent's hooks (CursorAgent);
 	// "" is Claude Code's.
 	Agent string `json:"agent,omitempty"`
@@ -41,8 +43,13 @@ type Event struct {
 	// Socket is the tmux server the pane is on ($TMUX's socket): pane ids
 	// repeat across servers, and the stoker's is matchblox's own.
 	Socket string `json:"socket,omitempty"`
-	// ToolUseID is the tool call of a PreToolUse or PostToolUse.
+	// ToolUseID is the tool call of a tool event. Tool is its tool, and
+	// InputHash a hash of the tool and its whole input: a retried call has a
+	// new ToolUseID but the same hash. The input itself never leaves the
+	// hook's process.
 	ToolUseID string `json:"tool_use_id,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+	InputHash string `json:"input_hash,omitempty"`
 	// AgentID is the subagent a tool call ran in; "": the session's own.
 	AgentID string `json:"agent_id,omitempty"`
 	// Ask is the question tool's call a PreToolUse announces: its menu
@@ -121,8 +128,9 @@ func Parse(stdin io.Reader, name string, env func(string) string) (Event, error)
 	case "Stop":
 		line, asks := said.Reply(in.LastAssistant)
 		ev.Message, ev.Asks = cut(line), asks
-	case "PreToolUse", "PostToolUse":
+	case "PreToolUse", "PostToolUse", "PermissionDenied":
 		ev.ToolUseID, ev.AgentID = in.ToolUseID, in.AgentID
+		ev.Tool, ev.InputHash = in.ToolName, inputHash(in.ToolName, in.ToolInput)
 		if in.ToolName == BashTool {
 			var bash struct {
 				Command string `json:"command"`
@@ -144,6 +152,30 @@ func Parse(stdin io.Reader, name string, env func(string) string) (Event, error)
 		}
 	}
 	return ev, nil
+}
+
+// inputHash is the hex sha256 of a tool name and its input, the input
+// read and written again so that the order of its keys does not count.
+// For Bash it is the command alone: an agent that retries a command can
+// reword its description or change its timeout. "" when the input is not
+// JSON.
+func inputHash(tool string, input json.RawMessage) string {
+	var v any
+	if json.Unmarshal(input, &v) != nil {
+		return ""
+	}
+	if m, ok := v.(map[string]any); ok && tool == BashTool {
+		v = m["command"]
+	}
+	canon, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	h := sha256.New()
+	h.Write([]byte(tool))
+	h.Write([]byte{0})
+	h.Write(canon)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // assignment is a shell word that sets a variable: NAME=value, with the

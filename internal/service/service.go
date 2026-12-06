@@ -73,6 +73,7 @@ var errRequestPanicked = errors.New("service: a request stopped on an error")
 type Service struct {
 	// Actions runs confirmed steps. New sets Check and Idle.
 	Actions actions.Runner
+	retry   retryState // the retries of blocked calls (#609)
 	// StatePath gets the state file for `status` without a socket. Empty: none.
 	StatePath string
 	// HistoryLog gets one row every history.Every. Empty: none.
@@ -897,6 +898,7 @@ func (s *Service) readSpool() {
 // Hook takes one event from an agent hook and updates the queue at once,
 // without waiting for the next sample.
 func (s *Service) Hook(ev hooks.Event) {
+	s.retryEvent(ev)
 	s.useGrants(ev)
 	s.askGo(ev)
 	s.mu.Lock()
@@ -1293,6 +1295,20 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			}
 		}
 		return nil
+	}
+	if env.Kind == proto.KindRetry {
+		// Only the pane's own agent gets a retry: a pid the service cannot
+		// place gets none.
+		// The record keeps the pane as its hook names it: the hook takes it
+		// by that name.
+		var ev hooks.Event
+		var r proto.RetryReply
+		if json.Unmarshal(env.Body, &ev) == nil {
+			if on := s.onServer(ev, s.stokerSocket()); pid > 0 && s.hookFrom(pid, on) {
+				r.Retry = s.PermissionDenied(ctx, ev)
+			}
+		}
+		return c.Send(proto.KindRetry, "", r)
 	}
 	if env.Kind == proto.KindPush {
 		reply := proto.PushReply{Why: "push waits: matchblox cannot read the push"}

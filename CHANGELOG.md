@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A step that auto mode blocks comes to you as one question.** Claude
+  Code's auto mode could block a write or a command, and the agent gave up
+  on the step or worked around it. matchblox now lets the agent make the
+  same call once more, and that one call shows a Yes/No prompt in Needs
+  you. The session stays in auto mode, and matchblox presses no key. Run
+  `matchblox setup` again: the PreToolUse hook now covers every tool (#609).
+
 ## [0.76.0] - 2026-12-06
 
 ### Changed
