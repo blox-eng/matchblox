@@ -219,15 +219,16 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 	if n >= maxStreams {
 		return tooMany, nil
 	}
-	if !panestream.Streams(s.tmuxVersion()) {
-		return proto.PaneOpened{Code: proto.CodeTmux}, nil
-	}
+	// The session first: an ended one is gone whatever this tmux can do.
 	x, err := s.paneOfPhoneID(req.ID)
 	switch {
 	case errors.Is(err, errNotListed):
 		return proto.PaneOpened{Code: proto.CodeGone}, nil
 	case errors.Is(err, errOutsideTmux):
 		return proto.PaneOpened{Code: proto.CodeNoTmux}, nil
+	}
+	if !panestream.Streams(s.tmuxVersion()) {
+		return proto.PaneOpened{Code: proto.CodeTmux}, nil
 	}
 	server, pane := mux.SplitPane(x.Pane)
 	openCtx, cancel := context.WithTimeout(ctx, keysWait)

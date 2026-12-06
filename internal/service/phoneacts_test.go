@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -796,5 +797,23 @@ func TestPhoneOpensOnlyListedSessionsHere(t *testing.T) {
 	})
 	if got := p.open(t, "gone", proto.PaneOpen{ID: aid, Cols: 40, Rows: 20}); got.Code != proto.CodeGone {
 		t.Fatalf("a listed id that ended: %+v, want gone", got)
+	}
+}
+
+// A listed session that ended is gone on a desk with no tmux too: the open
+// names the ended session before it asks about tmux (macOS CI, 2026-12-06).
+func TestAnEndedSessionIsGoneWithoutTmux(t *testing.T) {
+	r := newPhoneRig(t, []sample.Session{ash(), ember()})
+	r.desk.LookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	p := phoneOn(t, r.desk)
+	aid := sample.PhoneID(ash())
+	p.sees(t, "desk", aid)
+	r.desk.publish(sample.Snapshot{At: time.Now(), Sessions: []sample.Session{ember()}}, func(state.Doc) {})
+	eventually(t, "the desk sees ash end", func() bool {
+		_, ok := r.desk.sessionAt("%7")
+		return !ok
+	})
+	if got := p.open(t, "gone", proto.PaneOpen{ID: aid, Cols: 40, Rows: 20}); got.Code != proto.CodeGone {
+		t.Fatalf("an ended session on a desk with no tmux: %+v, want gone", got)
 	}
 }
