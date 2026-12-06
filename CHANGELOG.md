@@ -14,6 +14,17 @@ All notable changes to matchblox are in this file. The format follows
   change it shows. One the agent pushed past says so, and one that left
   the list says it is done.
 
+## [0.76.0] - 2026-12-06
+
+### Changed
+
+- **The dots are matchblox's mark.** Four red match heads in a square
+  take the matchbox's place on the site, in the README, in the docs and
+  as the app's icon. In Pocket, Settings › App icon makes any of 16
+  colour sets the icon on your home screen, from Three red, one dark to
+  Halloween. Every set is in `www/assets/mark/` as SVG, PNG in each size,
+  app icons and a favicon.
+
 ## [0.75.1] - 2026-12-05
 
 ### Changed
@@ -2483,7 +2494,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.75.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.76.0...HEAD
+[0.76.0]: https://github.com/blox-eng/matchblox/compare/v0.75.1...v0.76.0
 [0.75.1]: https://github.com/blox-eng/matchblox/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/blox-eng/matchblox/compare/v0.74.4...v0.75.0
 [0.74.4]: https://github.com/blox-eng/matchblox/compare/v0.74.3...v0.74.4
