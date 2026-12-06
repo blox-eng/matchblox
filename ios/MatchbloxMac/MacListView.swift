@@ -12,7 +12,10 @@ struct MacListView: View {
             chips
             List(selection: $selection) {
                 ForEach(model.problems, id: \.self) { problem in
-                    Text(problem).foregroundStyle(Theme.neg)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(problem).foregroundStyle(Theme.neg)
+                        Button("Try again") { model.retry(problem) }
+                    }
                 }
                 ForEach(model.reachLines, id: \.self) { line in
                     Text(line).foregroundStyle(.secondary)
