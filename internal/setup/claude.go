@@ -8,24 +8,19 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/blox-eng/matchblox/internal/doors"
-	"github.com/blox-eng/matchblox/internal/hooks"
-	"github.com/blox-eng/matchblox/internal/said"
 )
 
-// Events are the Claude Code hooks the queue reads.
-var Events = []string{"Notification", "Stop", "UserPromptSubmit", "SessionStart", "SessionEnd", "PostToolUse", "PreToolUse"}
-
-// matchers narrow an event to the tools it is for, one entry each.
-// PreToolUse is for the question tool, the one sign of a waiting menu
-// that Claude Code sends before the menu draws, and for Bash, where the
-// merge guard stops a merge, release or deploy the stoker's order did not
-// give.
-var matchers = map[string][]string{"PreToolUse": {said.AskTool, hooks.BashTool}}
+// Events are the Claude Code hooks the queue reads. PreToolUse runs for
+// every tool: it carries the question tool's menu, the stoker's merge
+// guard for Bash, and the ask of a call auto mode blocked and matchblox let
+// the agent retry, whatever its tool (#609). PermissionDenied is that
+// block.
+var Events = []string{"Notification", "Stop", "UserPromptSubmit", "SessionStart", "SessionEnd", "PostToolUse", "PreToolUse",
+	"PermissionDenied"}
 
 // HandRules are the permission rules that let the stoker's hands run
 // without a prompt in Claude Code: the service refuses their acts from any
@@ -36,15 +31,6 @@ var HandRules = []string{"Bash(matchblox sessions:*)", "Bash(matchblox ships:*)"
 	"Bash(matchblox send:*)", "Bash(matchblox compact:*)", "Bash(matchblox hold:*)",
 	"Bash(matchblox release:*)", "Bash(matchblox stoker:*)", "Bash(matchblox peek:*)",
 	"Bash(matchblox chain:*)", "Bash(matchblox unchain:*)"}
-
-// tools are the tools an event's entries are for; "" is an entry with no
-// matcher.
-func tools(ev string) []string {
-	if m, ok := matchers[ev]; ok {
-		return m
-	}
-	return []string{""}
-}
 
 // settingsPath is Claude Code's user settings: $CLAUDE_CONFIG_DIR, else
 // ~/.claude.
@@ -129,11 +115,9 @@ func withHooks(old []byte, exe string) ([]byte, error) {
 				return nil, fmt.Errorf("hooks.%s: %w", ev, err)
 			}
 		}
-		added := false
-		for _, tool := range tools(ev) {
-			if !runsMatchblox(entries, ev, tool) {
-				entries, added = append(entries, entry(exe, ev, tool)), true
-			}
+		entries, added := foldNarrow(entries, ev)
+		if !runsMatchblox(entries, ev) {
+			entries, added = append(entries, entry(exe, ev)), true
 		}
 		if !added {
 			continue
@@ -283,12 +267,8 @@ func array(vs []json.RawMessage, depth int) json.RawMessage {
 }
 
 // entry is one hook group on one line, so the diff stays short.
-func entry(exe, ev, tool string) json.RawMessage {
-	match := ""
-	if tool != "" {
-		match = `"matcher": ` + quote(tool) + `, `
-	}
-	return json.RawMessage(`{` + match + `"hooks": [{"type": "command", "command": ` + quote(hookCommand(exe, ev)) + `}]}`)
+func entry(exe, ev string) json.RawMessage {
+	return json.RawMessage(`{"hooks": [{"type": "command", "command": ` + quote(hookCommand(exe, ev)) + `}]}`)
 }
 
 func hookCommand(exe, ev string) string {
@@ -298,25 +278,26 @@ func hookCommand(exe, ev string) string {
 	return shellQuote(exe) + " hook " + ev
 }
 
-// runsMatchblox: an entry of the event already runs `matchblox hook <ev>`,
-// from any path, for the tool ("" for any).
-func runsMatchblox(entries []json.RawMessage, ev, tool string) bool {
+// hookEntry is a hook entry, as far as setup reads it.
+type hookEntry struct {
+	Matcher string `json:"matcher,omitempty"`
+	Hooks   []struct {
+		Command string `json:"command"`
+	} `json:"hooks"`
+}
+
+// allTools tells if a matcher takes every tool.
+func allTools(matcher string) bool { return matcher == "" || matcher == "*" }
+
+// runsMatchblox tells if an entry for every tool runs matchblox's hook of ev.
+func runsMatchblox(entries []json.RawMessage, ev string) bool {
 	for _, raw := range entries {
-		var g struct {
-			Matcher string `json:"matcher"`
-			Hooks   []struct {
-				Command string `json:"command"`
-			} `json:"hooks"`
-		}
-		if json.Unmarshal(raw, &g) != nil {
-			continue
-		}
-		if tool != "" && !matches(g.Matcher, tool) {
+		var g hookEntry
+		if json.Unmarshal(raw, &g) != nil || !allTools(g.Matcher) {
 			continue
 		}
 		for _, h := range g.Hooks {
-			f := shellWords(h.Command)
-			if len(f) >= 3 && filepath.Base(f[0]) == "matchblox" && f[1] == "hook" && f[2] == ev {
+			if isMatchbloxHook(h.Command, ev) {
 				return true
 			}
 		}
@@ -324,14 +305,56 @@ func runsMatchblox(entries []json.RawMessage, ev, tool string) bool {
 	return false
 }
 
-// matches reads a hook matcher as Claude Code does: empty or "*" is every
-// tool, else a pattern the whole tool name matches.
-func matches(matcher, tool string) bool {
-	if matcher == "" || matcher == "*" {
-		return true
+func isMatchbloxHook(command, ev string) bool {
+	f := shellWords(command)
+	return len(f) >= 3 && filepath.Base(f[0]) == "matchblox" && f[1] == "hook" && f[2] == ev
+}
+
+// foldNarrow takes matchblox's hook of ev out of each entry with a matcher
+// that does not take every tool: an install from before #609 had one for
+// the question tool and one for Bash, and the entry for every tool replaces
+// them. The builder's own hooks stay; an entry left with none goes. It
+// tells if it changed anything.
+func foldNarrow(entries []json.RawMessage, ev string) ([]json.RawMessage, bool) {
+	var out []json.RawMessage
+	changed := false
+	for _, raw := range entries {
+		var g hookEntry
+		if json.Unmarshal(raw, &g) != nil || allTools(g.Matcher) {
+			out = append(out, raw)
+			continue
+		}
+		// Each field of the entry and of the builder's hooks stays as it is:
+		// only matchblox's hook goes.
+		var fields map[string]json.RawMessage
+		var hooks []json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(fields["hooks"], &hooks) != nil || len(hooks) != len(g.Hooks) {
+			out = append(out, raw)
+			continue
+		}
+		var kept []json.RawMessage
+		for i, h := range g.Hooks {
+			if !isMatchbloxHook(h.Command, ev) {
+				kept = append(kept, hooks[i])
+			}
+		}
+		if len(kept) == len(hooks) {
+			out = append(out, raw)
+			continue
+		}
+		changed = true
+		if len(kept) == 0 {
+			continue
+		}
+		fields["hooks"] = array(kept, 0)
+		b, err := json.Marshal(fields)
+		if err != nil {
+			out = append(out, raw)
+			continue
+		}
+		out = append(out, b)
 	}
-	re, err := regexp.Compile(`^(?:` + matcher + `)$`)
-	return err == nil && re.MatchString(tool)
+	return out, changed
 }
 
 // shellWords splits a command as sh does for plain words and quotes; it is

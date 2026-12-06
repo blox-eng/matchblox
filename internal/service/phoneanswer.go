@@ -19,6 +19,7 @@ const maxTickets = 64
 // the agent pid started at start, with approve or reject and nothing else.
 // It lives in memory and dies when shown.
 type ticket struct {
+	host            string // "": this machine
 	pane            string
 	pid             int
 	start           uint64
@@ -34,10 +35,17 @@ func (s *Service) phoneOf(h proto.Hello, pid int, a proto.Act) string {
 	if h.Client != proto.ClientPhone || !setup.ValidPairID(h.Device) {
 		return ""
 	}
-	if _, inAgent := s.sessionAt(a.From); inAgent || pid > 0 && s.agentsPane(a) {
+	if s.inAgentsPane(pid, a) {
 		return ""
 	}
 	return h.Device
+}
+
+// inAgentsPane: the caller, process pid at a's pane, runs in an agent's
+// pane: it is no phone and no desk's link, whatever its hello says.
+func (s *Service) inAgentsPane(pid int, a proto.Act) bool {
+	_, inAgent := s.sessionAt(a.From)
+	return inAgent || pid > 0 && s.agentsPane(a)
 }
 
 // mintTicket reads the menu in pane as choose will, and gives device a
@@ -47,6 +55,16 @@ func (s *Service) mintTicket(pane, device string) (push.Answer, bool) {
 	if !setup.ValidPairID(device) {
 		return push.Answer{}, false
 	}
+	ans, ok := s.menuAnswer(pane)
+	if !ok {
+		return push.Answer{}, false
+	}
+	return s.keepTicket("", ans, device), true
+}
+
+// menuAnswer is the approve and reject picks of the menu in pane, as
+// choose will read it, with no ticket.
+func (s *Service) menuAnswer(pane string) (push.Answer, bool) {
 	x, ok := s.sessionAt(pane)
 	if !ok {
 		return push.Answer{}, false
@@ -59,10 +77,18 @@ func (s *Service) mintTicket(pane, device string) (push.Answer, bool) {
 	if !ok {
 		return push.Answer{}, false
 	}
+	return push.Answer{Pane: pane, PID: x.PID, Start: x.Start, Sign: menu.Sign(screen),
+		Approve: push.Pick(approve), Reject: push.Pick(reject)}, true
+}
+
+// keepTicket gives device a one-use ticket for ans, a menu on host ("":
+// this machine).
+func (s *Service) keepTicket(host string, ans push.Answer, device string) push.Answer {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
 	id := hex.EncodeToString(b)
-	t := ticket{pane: pane, pid: x.PID, start: x.Start, sign: menu.Sign(screen), approve: approve, reject: reject, device: device}
+	t := ticket{host: host, pane: ans.Pane, pid: ans.PID, start: ans.Start, sign: ans.Sign,
+		approve: menu.Pick(ans.Approve), reject: menu.Pick(ans.Reject), device: device}
 
 	s.ticketMu.Lock()
 	defer s.ticketMu.Unlock()
@@ -81,13 +107,14 @@ func (s *Service) mintTicket(pane, device string) (push.Answer, bool) {
 	s.ticketN++
 	t.n = s.ticketN
 	s.tickets[id] = t
-	return push.Answer{Pane: pane, PID: x.PID, Start: x.Start, Sign: t.sign,
-		Approve: push.Pick(approve), Reject: push.Pick(reject), Ticket: id}, true
+	ans.Ticket = id
+	return ans
 }
 
 // takeTicket uses up a's ticket, and tells if it lets a's device answer
-// pane with a's pick. A ticket shown once is gone, whatever the answer.
-func (s *Service) takeTicket(pane string, a proto.Act) bool {
+// pane on host ("": this machine) with a's pick. A ticket shown once is
+// gone, whatever the answer.
+func (s *Service) takeTicket(host, pane string, a proto.Act) bool {
 	if a.Phone == "" || a.Ticket == "" {
 		return false
 	}
@@ -95,7 +122,7 @@ func (s *Service) takeTicket(pane string, a proto.Act) bool {
 	t, ok := s.tickets[a.Ticket]
 	delete(s.tickets, a.Ticket)
 	s.ticketMu.Unlock()
-	if !ok || t.device != a.Phone || t.pane != pane || t.pid != a.PID || t.start != a.Start {
+	if !ok || t.host != host || t.device != a.Phone || t.pane != pane || t.pid != a.PID || t.start != a.Start {
 		return false
 	}
 	parts := strings.Split(a.Text, "\x00")

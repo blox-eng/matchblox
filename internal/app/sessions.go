@@ -1,7 +1,6 @@
 package app
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -11,88 +10,45 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/doors"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
-// Sessions is one list in three groups, by what each session needs from
-// the person (design/0006 §5.1). The doors, the stoker's card and the
+// Sessions is one list in groups, by what each session needs from the
+// person; desklist holds the rules. The doors, the stoker's card and the
 // recommendations sit above them.
 const (
-	groupWaits = iota
-	groupWorking
-	groupQuiet
-	groupHeld
+	groupWaits   = desklist.Waits
+	groupWorking = desklist.Working
+	groupQuiet   = desklist.Quiet
+	groupHeld    = desklist.Held
 )
 
-var groupNames = [...]string{"WAITS FOR YOU", "WORKING", "QUIET", "HELD"}
+var groupNames = desklist.GroupNames
 
 // holdByYou is the hold of the builder; the stoker's are the others.
 const holdByYou = "you"
 
-// waitOf is the queue row of a session that waits: by its pane, or by its
-// id outside tmux, where no pane tells sessions apart.
-func (m Model) waitOf(s sample.Session) (queue.Item, bool) {
-	for _, it := range m.queue {
-		if it.Host != s.Host {
-			continue
-		}
-		if s.Pane != "" && it.Pane == s.Pane || s.Pane == "" && s.SessionID != "" && it.SessionID == s.SessionID {
-			return it, true
-		}
-	}
-	return queue.Item{}, false
-}
+func (m Model) waitOf(s sample.Session) (queue.Item, bool) { return desklist.WaitOf(m.queue, s) }
 
-// groupOf is the group of a session. One that waits since yesterday is
-// cold, not waiting; one the plan's limit stops can do nothing now.
 func (m Model) groupOf(s sample.Session) int {
-	if _, held := m.holdOf(s); held {
-		return groupHeld
-	}
-	if _, head := m.headRow(s); s.AtMenu() || head && (s.Asks || s.Permits) { // a drawn menu, or a chain stoker's agent at one
-		return groupWaits
-	}
-	switch _, waits := m.waitOf(s); {
-	case s.Works():
-		return groupWorking
-	case s.Age() != "idle" || s.Stopped():
-		return groupQuiet
-	case waits || s.ReportsWait():
-		return groupWaits
-	case len(s.Shells) > 0:
-		return groupWorking
-	}
-	return groupQuiet
+	_, held := m.holdOf(s)
+	_, head := m.headRow(s)
+	_, waits := m.waitOf(s)
+	return desklist.GroupOf(s, held, head, waits)
 }
 
-// holdOf is the hold on a session: by its id, or by its pane outside
-// tmux's reach of ids.
 func (m Model) holdOf(s sample.Session) (proto.Hold, bool) {
-	for _, h := range m.stateOf(s.Host).Holds {
-		if s.SessionID != "" && h.SessionID == s.SessionID || s.SessionID == "" && s.Pane != "" && h.Pane == s.Pane {
-			return h, true
-		}
-	}
-	return proto.Hold{}, false
+	return desklist.HoldOf(m.stateOf(s.Host).Holds, s)
 }
 
 // groupLabel is the group a session is listed under: its need.
 func (m Model) groupLabel(s sample.Session) string { return groupNames[m.needGroup(s)] }
 
-// repoOf is the repository a session works in: the checkout its directory
-// is in, else the directory's own name.
-func (m Model) repoOf(s sample.Session) string {
-	if repo, _, ok := proto.RepoOf(m.git, s.Cwd); ok {
-		return filepath.Base(repo)
-	}
-	if s.Cwd == "" {
-		return "no directory"
-	}
-	return filepath.Base(s.Cwd)
-}
+func (m Model) repoOf(s sample.Session) string { return desklist.RepoOf(m.git, s) }
 
 // rowWord is the state cell of a session row. merged: the cell is a hold
 // or a reason, long enough to take the wait column's cells too.

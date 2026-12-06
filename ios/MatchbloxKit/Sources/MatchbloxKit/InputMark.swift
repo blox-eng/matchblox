@@ -13,14 +13,10 @@ public enum InputMark {
 
 /// The agent of the pane this app jumped into. The console and the desk share one tmux, so a
 /// pane signal may answer another screen's jump: only one that comes within `window` of this
-/// app's own mark counts, once for each mark. A session the app opened (a tap on the island or
-/// a buzz) counts as a mark for `openWindow`: the console jumps once the phone is attached. The
-/// agent goes once the terminal is back on the console for `settle`: a redraw split across
-/// reads may hide a pane's way back for a moment.
+/// app's own mark counts, once for each mark. The agent goes once the terminal is back on the
+/// console for `settle`: a redraw split across reads may hide a pane's way back for a moment.
 public struct PaneAgent: Sendable {
     public static let window: Duration = .seconds(1)
-    /// The console's wait for the phone's client (`focusWait`, 10 s), and its start.
-    public static let openWindow: Duration = .seconds(15)
     public static let settle: Duration = .milliseconds(300)
 
     /// Until when a pane signal answers this app's own mark.
@@ -36,11 +32,6 @@ public struct PaneAgent: Sendable {
 
     public mutating func marked(at now: ContinuousClock.Instant) {
         answersUntil = max(answersUntil ?? now, now + Self.window)
-    }
-
-    /// The app opened one session: the console's jump into its pane is this app's.
-    public mutating func opened(at now: ContinuousClock.Instant) {
-        answersUntil = max(answersUntil ?? now, now + Self.openWindow)
     }
 
     public mutating func signal(_ s: ConsoleSignal, at now: ContinuousClock.Instant) {

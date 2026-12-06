@@ -1,0 +1,643 @@
+import XCTest
+
+/// The terminal an agent's pane shows in, on the console and on the native session screen, and
+/// the way into and out of that screen on the demo.
+final class SessionTests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    /// With `-uiTestTerminalText` the terminal's value is the lines it shows, and `ui-test-rows`
+    /// lists each with its row's frame. The raw console's title row shows in both.
+    @MainActor
+    func testTheConsoleTerminalShowsItsLines() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost", "-rawConsole", "-uiTestTerminalText"]
+        app.launch()
+        toTheConsole(app)
+
+        let title = "matchblox · demo"
+        let terminal = app.descendants(matching: .any)["demo-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 30), app.debugDescription)
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", title), object: terminal)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 30), .completed,
+                       "the terminal's value holds no lines: \(terminal.value ?? "nil")")
+
+        let rows = app.descendants(matching: .any)["ui-test-rows"]
+        XCTAssertTrue(rows.exists, app.debugDescription)
+        let lines = (rows.value as? String ?? "").components(separatedBy: "\n")
+        guard let row = lines.first(where: { $0.contains(title) }),
+              let tab = row.firstIndex(of: "\t") else {
+            return XCTFail("no row holds the title: \(lines)")
+        }
+        let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
+        XCTAssertEqual(numbers.count, 4, row)
+        guard numbers.count == 4 else { return }
+        let frame = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        XCTAssertGreaterThan(frame.height, 0, row)
+        XCTAssertTrue(terminal.frame.insetBy(dx: -1, dy: -1).contains(frame),
+                      "the title's row \(frame) is outside the terminal \(terminal.frame)")
+    }
+
+    /// The raw console, too, shrinks above the keyboard: its last row, where the agent's input
+    /// line is, ends above the keyboard and the belt on it.
+    @MainActor
+    func testTheRawConsoleShowsAboveTheKeyboard() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost", "-rawConsole", "-uiTestTerminalText"]
+        app.launch()
+        toTheConsole(app)
+        let terminal = app.descendants(matching: .any)["demo-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 30), app.debugDescription)
+
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        let hide = app.buttons["Hide keyboard"].firstMatch
+        XCTAssertTrue(hide.waitForExistence(timeout: 10), app.debugDescription)
+
+        let rows = app.descendants(matching: .any)["ui-test-rows"]
+        var last = CGRect.null
+        let top = min(keyboard.frame.minY, hide.frame.minY)
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            last = (rows.value as? String ?? "").components(separatedBy: "\n").compactMap { row -> CGRect? in
+                guard let tab = row.firstIndex(of: "\t") else { return nil }
+                let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
+                guard numbers.count == 4 else { return nil }
+                return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+            }.max { $0.maxY < $1.maxY } ?? .null
+            if !last.isNull, last.maxY <= top, terminal.frame.maxY <= top { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        XCTAssertFalse(last.isNull, "the console shows no rows: \(rows.value ?? "nil")")
+        XCTAssertLessThanOrEqual(last.maxY, top, "the console's last row \(last) is under the keyboard and its belt, from \(top)")
+        XCTAssertLessThanOrEqual(terminal.frame.maxY, top, "the console \(terminal.frame) runs under the keyboard and its belt, from \(top)")
+    }
+
+    /// The app switcher keeps a snapshot of the screen: away from it, the privacy cover hides the
+    /// pane, and back on it the pane shows again.
+    @MainActor
+    func testTheAppSwitcherSeesNoPane() {
+        let app = launched(extra: ["-uiTestCoverLog"])
+        let terminal = openSession(app, "api-fix")
+        sendToTheBackground(app)
+        app.activate()
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        XCTAssertTrue(log.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue((log.value as? String ?? "").contains("cover"), "the cover never showed: \(log.value ?? "nil")")
+        XCTAssertTrue(app.descendants(matching: .any)["privacy-cover"].waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// A tap on a working row opens the session screen on that agent's pane: no console.
+    @MainActor
+    func testATapOpensTheSessionScreen() {
+        let app = launched()
+        row(app, "pocket").tap()
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "pocket · matchblox · desk")
+        XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
+    }
+
+    /// The top bar shows the session's dot, as the desk names its state: pocket works.
+    @MainActor
+    func testTheTopBarShowsTheSessionsDot() {
+        let app = launched()
+        row(app, "pocket").tap()
+        let dot = app.descendants(matching: .any)["session-dot"]
+        XCTAssertTrue(dot.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(dot.label, "working")
+    }
+
+    @MainActor
+    func testBackReturnsToNeedsYou() {
+        let app = launched()
+        let terminal = openSession(app, "api-fix")
+        let back = app.buttons["back-needs-you"]
+        XCTAssertEqual(back.label, "Back to Needs you")
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
+        back.tap()
+        expectNeedsYou(app)
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// A session's belt is the agent's: with Board picked for the console, it shows Steer, whose
+    /// Escape and Interrupt the agent needs, and no console key. Escape and Interrupt rest beside
+    /// the home row, so neither needs a turn of the belt. Its ◂ goes back to Needs you, and types
+    /// nothing into the agent.
+    @MainActor
+    func testTheSessionBeltIsTheAgents() {
+        let app = launched(extra: ["-belt.layout", "board"])
+        let terminal = openSession(app, "pocket")
+        XCTAssertTrue(app.buttons["Layouts, steer"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        for key in ["Back to matchblox", "Up", "Down", "Return", "Escape", "Interrupt"] {
+            let button = app.buttons[key].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "no \(key) key at rest on a session's belt: \(app.debugDescription)")
+            XCTAssertTrue(button.isHittable, "\(key) is not on the screen at rest")
+        }
+        XCTAssertFalse(app.buttons["Tab"].exists, "Tab rests on the screen: it waits one page on")
+        XCTAssertFalse(app.buttons["menu"].exists, "a console key shows on a session's belt")
+        app.buttons["Back to matchblox"].firstMatch.tap()
+        expectNeedsYou(app)
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    @MainActor
+    func testSwipeBackReturnsToNeedsYou() {
+        let app = launched()
+        let terminal = openSession(app, "api-fix")
+        swipeInFromTheLeftEdge(app)
+        expectNeedsYou(app)
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// BOX on the belt opens home over the session, and `‹` goes back to the session as it was.
+    @MainActor
+    func testBoxFromASessionGoesBackToIt() {
+        let app = launched()
+        let terminal = openSession(app, "pocket")
+        let box = app.buttons["Home, the box"]
+        let layouts = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Layouts")).firstMatch
+        XCTAssertTrue(layouts.waitForExistence(timeout: 10), app.debugDescription)
+        // The one-time BOX teach may hold the drawer open for a moment; a tap on the grip toggles
+        // it. The Layouts element ends at the grip's right edge, and its middle takes no tap.
+        let deadline = Date().addingTimeInterval(20)
+        while !box.isHittable, Date() < deadline {
+            let width = layouts.frame.width
+            layouts.coordinate(withNormalizedOffset: CGVector(dx: (width - 18) / width, dy: 0.5)).tap()
+            _ = box.waitForExistence(timeout: 2)
+        }
+        box.tap()
+        XCTAssertTrue(app.staticTexts["▰ matchblox"].waitForExistence(timeout: 10), app.debugDescription)
+        let back = app.buttons["back-session"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(back.label, "Back to pocket")
+        XCTAssertTrue(back.isHittable, "the way back is off screen")
+        XCTAssertFalse(app.buttons["settings-back"].exists, "a second back, to Needs you, sits beside the way back to the session")
+        back.tap()
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), "‹ did not go back to the session: \(app.debugDescription)")
+        expect(terminal, holds: "pocket · ")
+        XCTAssertTrue(app.buttons["back-needs-you"].exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts["▰ matchblox"].exists, "home stayed over the session")
+    }
+
+    /// A computer whose matchblox is too old stays on Needs you, its row says so, and no
+    /// console opens in its place.
+    @MainActor
+    func testAnOutdatedHostStaysOnNeedsYou() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost", "-demoOldHost"]
+        app.launch()
+        let line = app.staticTexts["Update matchblox on desk for the native list"]
+        XCTAssertTrue(line.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].waitForExistence(timeout: 3), "the console opened")
+        XCTAssertTrue(app.buttons["chip-all"].exists, app.debugDescription)
+    }
+
+    /// A session that ended before the tap goes back to Needs you, which says so.
+    @MainActor
+    func testAGoneSessionGoesBackWithItsLine() {
+        let app = launched(extra: ["-demoGone"])
+        row(app, "migrate").tap()
+        XCTAssertTrue(app.staticTexts["migrate ended on desk"].waitForExistence(timeout: 10), app.debugDescription)
+        expectNeedsYou(app)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
+    }
+
+    /// The demo drops its link 3 s after the open and takes no dial for 2 s: the last screen
+    /// stays, dimmed, under a line and Try again, and once the link is back it is live with no tap.
+    @MainActor
+    func testADropDimsAndComesBack() {
+        let app = launched(extra: ["-demoLinkDrop"])
+        let terminal = openSession(app, "api-fix")
+        let line = app.staticTexts["Can't reach desk · trying again"]
+        XCTAssertTrue(line.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.buttons["Try again"].exists, app.debugDescription)
+        XCTAssertTrue((terminal.value as? String ?? "").contains("api-fix · "),
+                      "the dimmed screen lost its lines: \(terminal.value ?? "nil")")
+
+        XCTAssertTrue(line.waitForNonExistence(timeout: 7), "the line stayed: \(app.debugDescription)")
+        XCTAssertFalse(app.buttons["Try again"].exists, app.debugDescription)
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("live-again")
+        expect(terminal, holds: "live-again")
+    }
+
+    /// A tap on a build-box row that asks nothing opens its session through desk, as a desk
+    /// row does: the pane is build-box's, it types, it scrolls back into its history, and ◂
+    /// goes home.
+    @MainActor
+    func testRemoteSessionOpensAndGoesBack() {
+        let app = launched()
+        row(app, "api-fix", on: "build-box").tap()
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "api-fix · billing · build-box")
+
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("over-desk")
+        expect(terminal, holds: "over-desk")
+        app.buttons["Hide keyboard"].firstMatch.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
+
+        var shown = settled(terminal).compactMap(lineNumber)
+        for _ in 0..<15 where (shown.min() ?? Int.max) > 280 {
+            terminal.swipeDown()
+            shown = settled(terminal).compactMap(lineNumber)
+        }
+        XCTAssertLessThanOrEqual(shown.min() ?? Int.max, 280, "the session did not scroll back: \(terminal.value ?? "nil")")
+
+        app.buttons["back-needs-you"].tap()
+        expectNeedsYou(app)
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["row-build-box-api-fix"].exists, app.debugDescription)
+    }
+
+    /// The demo desk loses build-box 3 s after its session opens, for 5 s: the last screen
+    /// stays, dimmed, under "build-box dropped — reconnecting" with no Try again, and once desk
+    /// reaches build-box again it is live with no tap.
+    @MainActor
+    func testDroppedLinkSaysReconnecting() {
+        let app = launched(extra: ["-demoDropPane"])
+        let terminal = openSession(app, "api-fix", on: "build-box")
+        let line = app.staticTexts["build-box dropped — reconnecting"]
+        XCTAssertTrue(line.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(app.buttons["Try again"].exists, "Try again redials desk, which is not what dropped")
+        XCTAssertTrue((terminal.value as? String ?? "").contains("api-fix · "),
+                      "the dimmed screen lost its lines: \(terminal.value ?? "nil")")
+
+        XCTAssertTrue(line.waitForNonExistence(timeout: 15), "the line stayed: \(app.debugDescription)")
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("back-again")
+        expect(terminal, holds: "back-again")
+    }
+
+    /// A session that ends while open goes back to Needs you, which says so. Task 30 built this;
+    /// it stays as the guard of the screen's ended phase.
+    @MainActor
+    func testAnEndedSessionGoesBackWithItsLine() {
+        let app = launched(extra: ["-demoEnd"])
+        _ = openSession(app, "pocket")
+        XCTAssertTrue(app.staticTexts["pocket ended on desk"].waitForExistence(timeout: 5), app.debugDescription)
+        expectNeedsYou(app)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, app.debugDescription)
+    }
+
+    /// Back on the screen past the link's 30 s background grace: the same session shows, caught
+    /// up with what the demo pane printed meanwhile, and no feed in between left it blank.
+    @MainActor
+    func testReturnShowsTheSameSessionCurrent() {
+        let app = launched(extra: ["-uiTestFrameLog"])
+        let terminal = openSession(app, "api-fix")
+        let seen = newestTick(in: terminal, after: 0, timeout: 20)
+        XCTAssertGreaterThan(seen, 0, "the pane never ticked: \(terminal.value ?? "nil")")
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        XCTAssertTrue(log.waitForExistence(timeout: 10), app.debugDescription)
+        let before = (log.value as? String ?? "").split(separator: " ").count
+
+        sendToTheBackground(app)
+        Thread.sleep(forTimeInterval: 40)
+        app.activate()
+
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "api-fix · ")
+        let now = newestTick(in: terminal, after: seen, timeout: 30)
+        XCTAssertGreaterThan(now, seen, "the screen is not current: \(terminal.value ?? "nil")")
+        let between = (log.value as? String ?? "").split(separator: " ").dropFirst(before)
+        XCTAssertTrue(between.contains("frame"), "no feed since the return: \(log.value ?? "nil")")
+        XCTAssertFalse(between.contains("empty"), "a blank frame showed: \(log.value ?? "nil")")
+    }
+
+    /// A computer whose matchblox streams no panes: the session screen says to update it in place
+    /// of the pane, `‹` stays, and no console opens.
+    @MainActor
+    func testAnOldComputerSaysUpdate() {
+        let app = launched(extra: ["-demoNoPanes"])
+        row(app, "api-fix").press(forDuration: 1.0)
+        let line = app.staticTexts["Update matchblox on desk to open sessions in Pocket"]
+        XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["back-needs-you"].isHittable, app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, "the pane still shows")
+    }
+
+    /// The phone keeps no pane text on disk: after a session was open and closed, no file of the
+    /// app's data container holds the demo pane's marker.
+    @MainActor
+    func testNoPaneTextOnDisk() {
+        let app = launched(extra: ["-uiTestScanContainer"])
+        let terminal = openSession(app, "api-fix")
+        expect(terminal, holds: "PANE-MARKER-7f3a")
+        app.buttons["back-needs-you"].tap()
+        expectNeedsYou(app)
+        sendToTheBackground(app)
+        app.activate()
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        XCTAssertTrue(log.waitForExistence(timeout: 10), app.debugDescription)
+        let words = log.value as? String ?? ""
+        XCTAssertTrue(words.contains("clean"), "no scan ran: \(words)")
+        XCTAssertFalse(words.contains("found"), "a file holds pane text: \(words)")
+    }
+
+    /// A swipe in from the left edge goes back: it selects no text and sends nothing.
+    @MainActor
+    func testSwipeBackFromTheLeftEdgeIsNotASelection() {
+        let app = launched(extra: ["-uiTestCoverLog"])
+        let terminal = openSession(app, "api-fix")
+        swipeInFromTheLeftEdge(app)
+        expectNeedsYou(app)
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        let words = app.descendants(matching: .any)["ui-test-log"].value as? String ?? ""
+        XCTAssertFalse(words.contains("selected"), "the swipe selected text: \(words)")
+        XCTAssertFalse(words.contains("sent"), "the swipe sent keys: \(words)")
+    }
+
+    /// An open that takes a moment says what it opens, and the line goes once the pane draws.
+    @MainActor
+    func testOpeningSaysItsNameAfterAMoment() {
+        let app = launched(extra: ["-demoSlowOpen"])
+        row(app, "migrate").tap()
+        let line = app.staticTexts["Opening migrate on desk…"]
+        XCTAssertTrue(line.waitForExistence(timeout: 2), app.debugDescription)
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        expect(terminal, holds: "migrate · billing · desk")
+        XCTAssertTrue(line.waitForNonExistence(timeout: 5), "the line stayed over the pane")
+    }
+
+    /// A snapshot past the cap, as a broken host might send, keeps 2000 lines of history over
+    /// the screen and no more. migrate sends 2620 lines: `line 1` … `line 2600` and its
+    /// 20-line screen. The demo's pane takes the phone's rows, so a terminal of N rows keeps the
+    /// last 2000 + N of them, and the count is checked against the phone's rows.
+    @MainActor
+    func testScrollbackStopsAtTheCap() {
+        let app = launched()
+        let terminal = openSession(app, "migrate")
+        var shown = settled(terminal)
+        var still = 0
+        for _ in 0..<80 where still < 2 {
+            terminal.swipeDown(velocity: .fast)
+            let now = settled(terminal)
+            still = now.first == shown.first ? still + 1 : 0
+            shown = now
+        }
+        guard let top = shown.first, let oldest = lineNumber(top) else {
+            return XCTFail("the top shows no history line: \(shown)")
+        }
+        let held = 2620 - oldest + 1
+        let cap = 2000 + shown.count
+        XCTAssertLessThanOrEqual(held, cap, "the terminal holds more than the cap: its top is \(top), \(shown.count) rows")
+        XCTAssertGreaterThan(held, 2000, "the terminal holds less than the cap: its top is \(top), \(shown.count) rows")
+    }
+
+    /// Native gestures through the history: swipes with momentum reach `line 1000` of 1500. A hold
+    /// on `1000`, clear of the left edge where the swipe back wins, selects the word; its start
+    /// handle drags to the line's first letter, and Copy puts `line 1000` on the pasteboard.
+    @MainActor
+    func testScrollBack500LinesAndCopy() {
+        let app = launched(extra: ["-uiTestPasteboard"])
+        let terminal = openSession(app, "api-fix")
+        let target = "line 1000"
+        var shown = settled(terminal)
+        for _ in 0..<40 where !shown.contains(where: { $0.trimmingCharacters(in: .whitespaces) == target }) {
+            if let last = shown.compactMap(lineNumber).last, last < 1000 {
+                terminal.swipeUp()
+            } else {
+                terminal.swipeDown()
+            }
+            shown = settled(terminal)
+        }
+        XCTAssertTrue(shown.contains { $0.trimmingCharacters(in: .whitespaces) == target },
+                      "40 swipes did not reach \(target): \(shown)")
+
+        let rows = (app.descendants(matching: .any)["ui-test-rows"].value as? String ?? "").components(separatedBy: "\n")
+        guard let row = rows.first(where: { $0.components(separatedBy: "\t").last?.trimmingCharacters(in: .whitespaces) == target }),
+              let tab = row.firstIndex(of: "\t") else {
+            return XCTFail("no row holds \(target): \(rows)")
+        }
+        let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
+        guard numbers.count == 4 else { return XCTFail("the row has no frame: \(row)") }
+        let frame = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        let text = row[row.index(after: tab)...]
+        let cell = frame.width / Double(text.count)
+        guard let number = text.range(of: "1000") else { return XCTFail("the row has no 1000: \(row)") }
+        let word = Double(text.distance(from: text.startIndex, to: number.lowerBound))
+        let held = frame.minX + cell * (word + 1.5)
+        XCTAssertGreaterThan(held, 30, "the hold is in the left edge, where the swipe back wins")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: held, dy: frame.midY)).press(forDuration: 1.2)
+        XCTAssertNotNil(copyItem(in: app), "no Copy after the hold: \(app.debugDescription)")
+        let rowsAfterHold = (app.descendants(matching: .any)["ui-test-rows"].value as? String ?? "")
+            .components(separatedBy: "\n")
+            .filter { ["line 999", "line 1000"].contains(($0.components(separatedBy: "\t").last ?? "").trimmingCharacters(in: .whitespaces)) }
+
+        // The start handle stands on the word's first letter, at the row's top; the lower half of
+        // the row is clear of the menu over it.
+        let handle = origin.withOffset(CGVector(dx: frame.minX + cell * word, dy: frame.minY + frame.height * 0.75))
+        handle.press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: frame.minX, dy: frame.minY + frame.height * 0.75)))
+
+        guard let copy = copyItem(in: app) else { return XCTFail("no Copy after the handle's drag: \(app.debugDescription)") }
+        copy.tap()
+        let pasteboard = app.descendants(matching: .any)["ui-test-pasteboard"]
+        XCTAssertTrue(pasteboard.waitForExistence(timeout: 5), app.debugDescription)
+        let copied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", target), object: pasteboard)
+        XCTAssertEqual(XCTWaiter().wait(for: [copied], timeout: 5), .completed,
+                       "the pasteboard does not hold exactly \(target): \(pasteboard.value ?? "nil"); held \(row), then \(rowsAfterHold)")
+    }
+
+    /// The keyboard rises over the bottom of the screen: the pane shrinks above it and the belt,
+    /// and the agent's input line, where typed text shows, stays in view under the top bar.
+    @MainActor
+    func testTypedTextShowsAboveTheKeyboard() {
+        let app = launched()
+        _ = openSession(app, "pocket")
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.buttons["Hide keyboard"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        app.typeText("hello")
+
+        let bar = app.buttons["back-needs-you"].frame.maxY
+        let rows = app.descendants(matching: .any)["ui-test-rows"]
+        var shown = CGRect.null
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            shown = helloRow(in: rows.value as? String ?? "")
+            if !shown.isNull, shown.minY >= bar - 1, shown.maxY <= keyboard.frame.minY { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        XCTAssertFalse(shown.isNull, "no row holds hello: \(rows.value ?? "nil")")
+        XCTAssertGreaterThanOrEqual(shown.minY, bar - 1, "hello's row \(shown) is under the top bar, which ends at \(bar)")
+        XCTAssertLessThanOrEqual(shown.maxY, keyboard.frame.minY,
+                                 "hello's row \(shown) is under the keyboard, which starts at \(keyboard.frame.minY)")
+        // One band only: the belt stands on the keyboard, with no key bar of SwiftTerm's between.
+        let belt = app.otherElements["session-belt"].frame
+        XCTAssertGreaterThanOrEqual(belt.maxY, keyboard.frame.minY - 2,
+                                    "a band stands between the belt \(belt) and the keyboard at \(keyboard.frame.minY)")
+    }
+
+    /// A held delete on the phone's keyboard repeats over the agent's own text, with nothing typed
+    /// (the owner, 2026-12-05: "holding the belt delete key works but not my keyboard key"). The
+    /// keyboard repeats only while the view's text document holds text before the cursor.
+    @MainActor
+    func testAHeldKeyboardDeleteRepeats() {
+        let app = launched(extra: ["-uiTestCoverLog"])
+        _ = openSession(app, "pocket")
+        app.buttons["Show keyboard"].firstMatch.tap()
+        app.dismissKeyboardTip()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "no keyboard rose: \(app.debugDescription)")
+        let delete = app.keys["delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), app.debugDescription)
+
+        delete.press(forDuration: 3)
+
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        let sent = (log.value as? String ?? "").split(separator: " ").filter { $0 == "sent" }.count
+        XCTAssertGreaterThanOrEqual(sent, 5, "a held delete sent \(sent) keys: \(log.value ?? "nil")")
+    }
+
+    // MARK: Helpers
+
+    /// The terminal's lines once a swipe's momentum has stopped: two reads alike.
+    @MainActor
+    private func settled(_ terminal: XCUIElement) -> [String] {
+        var last = terminal.value as? String ?? ""
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            Thread.sleep(forTimeInterval: 0.4)
+            let now = terminal.value as? String ?? ""
+            if now == last { break }
+            last = now
+        } while Date() < deadline
+        return last.components(separatedBy: "\n")
+    }
+
+    /// The frame of the row that holds `hello`, from `ui-test-rows`; null when none does.
+    private func helloRow(in rows: String) -> CGRect {
+        guard let row = rows.components(separatedBy: "\n").first(where: { $0.contains("hello") }),
+              let tab = row.firstIndex(of: "\t") else { return .null }
+        let numbers = row[..<tab].split(separator: " ").compactMap { Double($0) }
+        guard numbers.count == 4 else { return .null }
+        return CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+    }
+
+    /// The newest `tick N` the terminal shows once it is past `after`, or the newest at `timeout`.
+    @MainActor
+    private func newestTick(in terminal: XCUIElement, after: Int, timeout: TimeInterval) -> Int {
+        let deadline = Date().addingTimeInterval(timeout)
+        var newest = 0
+        repeat {
+            newest = (terminal.value as? String ?? "").components(separatedBy: "\n").compactMap { line -> Int? in
+                let text = line.trimmingCharacters(in: .whitespaces)
+                guard text.hasPrefix("tick ") else { return nil }
+                return Int(text.dropFirst("tick ".count))
+            }.max() ?? 0
+            if newest > after { return newest }
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < deadline
+        return newest
+    }
+
+    /// N of a history line `line N`.
+    private func lineNumber(_ line: String) -> Int? {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        guard text.hasPrefix("line ") else { return nil }
+        return Int(text.dropFirst("line ".count))
+    }
+
+    /// The edit menu's Copy within 5 seconds, as a menu item or a button: the item's type in the
+    /// accessibility tree differs between iOS versions.
+    @MainActor
+    private func copyItem(in app: XCUIApplication) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            for copy in [app.menuItems["Copy"].firstMatch, app.buttons["Copy"].firstMatch] where copy.exists { return copy }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// The demo on home once its list came, its terminal's lines readable.
+    @MainActor
+    private func launched(extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-openDemoHost", "-uiTestTerminalText"] + extra
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["row-desk-api-fix"].waitForExistence(timeout: 30), app.debugDescription)
+        return app
+    }
+
+    /// A row by its machine and name, scrolled into view.
+    @MainActor
+    private func row(_ app: XCUIApplication, _ name: String, on machine: String = "desk") -> XCUIElement {
+        let row = app.descendants(matching: .any)["row-\(machine)-\(name)"]
+        for _ in 0..<10 {
+            if row.waitForExistence(timeout: 2), row.isHittable { return row }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTFail("no row \(name) on \(machine): \(app.debugDescription)")
+        return row
+    }
+
+    /// Opens the session with a long press on its row, which opens a row that asks too, and
+    /// waits for its pane's first line.
+    @MainActor
+    private func openSession(_ app: XCUIApplication, _ name: String, on machine: String = "desk") -> XCUIElement {
+        row(app, name, on: machine).press(forDuration: 1.0)
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        expect(terminal, holds: "\(name) · ")
+        return terminal
+    }
+
+    /// Raw console on: home's ⚙, then the demo computer, opens its console.
+    @MainActor
+    private func toTheConsole(_ app: XCUIApplication) {
+        let settings = app.buttons["settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 30), "home did not show: " + app.debugDescription)
+        settings.tap()
+        let demo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "demo, ")).firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), app.debugDescription)
+        demo.tap()
+    }
+
+    @MainActor
+    private func expect(_ terminal: XCUIElement, holds text: String) {
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", text), object: terminal)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 10), .completed,
+                       "the terminal does not show \(text): \(terminal.value ?? "nil")")
+    }
+
+    @MainActor
+    private func expectNeedsYou(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    @MainActor
+    private func swipeInFromTheLeftEdge(_ app: XCUIApplication) {
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+    }
+
+    /// The home button sometimes leaves the app in front on a busy runner, so it is pressed again
+    /// until the app is out of the foreground.
+    @MainActor
+    private func sendToTheBackground(_ app: XCUIApplication) {
+        let deadline = Date().addingTimeInterval(30)
+        while app.state == .runningForeground, Date() < deadline {
+            XCUIDevice.shared.press(.home)
+            _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
+        }
+        XCTAssertNotEqual(app.state, .runningForeground, "The app never left the foreground. " + app.debugDescription)
+    }
+}

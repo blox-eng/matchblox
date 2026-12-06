@@ -11,11 +11,12 @@ The header is one row. It shows the mark, the host, one chip for each
 repo, and `● N need you`. A chip shows that repo's matches. The count
 is every wait, on every host and in every chain.
 
-The list draws `NEEDS YOU`, then `DONE`, then `WORKING`, `IDLE` and
-`HELD`. `DONE` is a turn that ended after you last gave the keys. The
-row's time is `now` for the first minute, then its age. `⏎` on that row
-gives the keys, and the row leaves `DONE`. `↑` and `↓` do not. An agent
-that the list first sees at rest, with no turn end seen, is `IDLE`.
+The list draws `NEEDS YOU`, then `WORKING`, `QUIET` and `HELD`: the same
+four groups as the full list and the phone. A turn that ended after you
+last gave the keys is `QUIET` with a `✓`. The row's time is `now` for
+the first minute, then its age. `⏎` on that row gives the keys, and the
+`✓` goes. `↑` and `↓` do not. An agent that the list first sees at rest,
+with no turn end seen, is `QUIET` with a `╵`.
 
 The agent's pane is the agent's own tmux pane. Typing there is typing
 into the agent. `g` in the list tiles that chain's agents in the agent
@@ -64,14 +65,13 @@ search. See [Keys](keys.md).
 
 The console opens on Sessions: the list of every match at the left, and
 the chat of the chosen match at the right. The list puts each match in
-one of five groups:
+one of four groups:
 
 | Group | A match is here when |
 |---|---|
 | `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. A pull request it drives waits for your merge, and it does not work. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`) and it does not work. Or its turn ended today and it waits for input (`waits`, `paused`). Or its change has a review card: see [Review before the push](review.md). |
-| `DONE` | Its last turn ended after you last gave the keys. The row's time is `now` for the first minute, then its age. `⏎` gives the keys and the row leaves `DONE`. `↑` and `↓` leave it there. An agent first seen at rest is `IDLE`. |
 | `WORKING` | It is `busy`, `agents`, `tests` or `shell`. |
-| `IDLE` | Everything else: `idle`, `cold`, `stale` and `out`. |
+| `QUIET` | Everything else: a turn that ended (`✓`), `idle`, `cold`, `stale` and `out`. A finished turn's time is `now` for the first minute, then its age; `⏎` gives the keys and its `✓` goes. |
 | `HELD` | You parked it (`z`), or the stoker holds it and it asks nothing. |
 
 A match you parked is in `HELD`, and the header does not count it.
@@ -79,11 +79,11 @@ A review card is the exception: when a review waits, a push went out
 without review, or the review cannot read, the match shows in
 `NEEDS YOU`, parked or not, and the header counts it. See
 [Review before the push](review.md). A wait from before today is cold,
-and cold is `IDLE`.
+and cold is `QUIET`.
 Otherwise a match is in the first group whose rule holds. So a match the
 stoker holds is in `NEEDS YOU` while it asks, and the header counts it.
 
-Inside a group the oldest wait or the oldest start is first. `IDLE` puts
+Inside a group the oldest wait or the oldest start is first. `QUIET` puts
 the newest first. A phone and a desk show the same order. A group with
 no match takes no row: the header's count says it.
 
@@ -94,7 +94,7 @@ that the screen cuts says what it hides, and how many of those need you:
 A row is one line: the match, the name (with `@ws-1` for a match of
 another host while the list shows more than one host), the wait or the
 pull request's badge (`#4551 ci`) at the right, then the agent's mark
-(`✻` Claude Code, `❋` Codex, `⬢` Cursor, `▣` OpenCode, `·` any other). A
+(`✻` Claude Code, `❋` Codex, `⬢` Grok Build (formerly Cursor), `▣` OpenCode, `·` any other). A
 row has a second line only when its match needs you, with what it asks,
 or when it is the chosen row, with what it does. A held row says why:
 `held by the stoker · not the priority`, or `parked by you · z lets it
@@ -114,7 +114,7 @@ A member whose tmux server stopped waits for `matchblox recover`. It
 stays in its team, after the live members: `└ ◌ kindle-web    waits for
 recover`, in its own lavender color. The head counts it apart: `step 2
 of 3 · 2 + 1 wait`. A team whose members all wait reads `3 wait` and
-sits last in `IDLE`. A match that waits in two teams is one row, in the
+sits last in `QUIET`. A match that waits in two teams is one row, in the
 first team. `↑` `↓` choose a waiting row too. Its second line says when
 its server stopped and what the keys do: `its server stopped 22:14 · ⏎
 reopen · m menu` (a day, `19 Nov`, when it was not today). `⏎` reopens
@@ -268,8 +268,11 @@ After an answer, a merge or a go, the list keeps the session chosen.
 - A host that matchblox cannot reach is a part of the list's foot:
   `! ws-1 not reached`. `Enter` on it shows
   `ws-1: not reached since 14:02.` in the chat's place, and `Enter` there
-  dials it again. Its rows stay, faint, and the header does not count
-  them.
+  asks this machine's service to dial it again. Its rows stay, faint, and
+  the header does not count them.
+- The console dials no host itself. This machine's service dials each host
+  in the hosts file, and the console and a paired phone read
+  them all from it. See [Remote hosts](remote.md).
 
 ### Notices
 
@@ -316,7 +319,7 @@ and run on a typed `y`.
 
 A drag over an agent's words selects them in tmux and copies them when you
 let go. A double-click copies a word, and a triple-click copies a line.
-This works in every agent: Claude Code, Codex, OpenCode, Cursor and any
+This works in every agent: Claude Code, Codex, OpenCode, Grok Build and any
 other. The selection stays inside the agent's pane, so a paste never holds
 the list beside it. tmux drops the padding spaces at the line ends, and a
 line that only wrapped on the screen pastes as one line.
@@ -480,11 +483,11 @@ or more is named at the right of `USAGE`, for example
   its plan or email. A Claude Code account that is not signed in yet says
   `not measured · signing in: the limits show once the account is signed
   in`.
-- With `cursor_usage` on, a Cursor line with no figures yet says why:
-  `signing in: …` (a new account), `no Cursor login token read yet` (no
-  login; matchblox reads it again every 30 s), `Cursor's login token could
+- With `cursor_usage` on, a Grok Build line with no figures yet says why:
+  `signing in: …` (a new account), `no Grok Build login token read yet` (no
+  login; matchblox reads it again every 30 s), `Grok Build's login token could
   not be read` (the read was denied or failed; read again after 5
-  minutes), or `Cursor's API has not answered yet` (the token is read, or
+  minutes), or `Grok Build's API has not answered yet` (the token is read, or
   the call gave no figures yet).
 - `disk` is the file system that holds your home directory, and `/` beside
   it when that is another one.
@@ -498,7 +501,7 @@ Where the figures come from:
 | Claude Code | Open the setup step "Show your limits" from the list's foot. It adds matchblox to your status line; a status line you have keeps showing what it showed. |
 | Codex | Nothing: Codex reports its limits after each turn, on Linux and macOS. A plan with a monthly limit shows `mo`. |
 | OpenCode | It shows "not measured": OpenCode keeps no limits. |
-| Cursor | Set `cursor_usage = true` under `[limits]` in the [config](config.md). The default login reads `$XDG_CONFIG_HOME/cursor/auth.json` or `~/.config/cursor/auth.json`, then `~/.cursor/auth.json`, then on macOS only the Keychain item `cursor-access-token`. Cursor shows `mo`, the share of the month's included usage. See [Agents](agents.md#the-account). |
+| Grok Build | Set `cursor_usage = true` under `[limits]` in the [config](config.md). The default login reads `$XDG_CONFIG_HOME/cursor/auth.json` or `~/.config/cursor/auth.json`, then `~/.cursor/auth.json`, then on macOS only the Keychain item `cursor-access-token`. Grok Build shows `mo`, the share of the month's included usage. See [Agents](agents.md#the-account). |
 
 A line that says `as of 14:02` has not changed for an hour: the account's
 agents have not worked since. Each reading is kept for five weeks in
@@ -548,7 +551,7 @@ them show `unknown screen` now.
 ```
 AGENT        VERSION   SESSIONS  UNKNOWN SCREEN
 Claude Code  2.3.1     4         1
-Cursor       2025.11   1         0
+Grok Build   2025.11   1         0
 Codex        0.9.0     1         no hooks: screen only
 ```
 
@@ -672,7 +675,7 @@ took it and the answer never came.
 | `matchblox merge api` | Merges the pull request of the session's leading ship, the same as `p` and a typed `y` on the board. It runs only while that ship waits for your merge and the last read gave its merge words (`gh pr merge <n> --squash --match-head-commit <sha>`); the service checks both again when it runs. Otherwise it is refused: `no ship of api waits for a merge`. The stoker cannot run it: `the stoker does not merge: p is yours`. |
 | `matchblox switch api --agent codex` | Saves handover evidence, then replaces the agent in the same pane: same name, directory, park, ship and chain. The new agent starts on its last account, else `default`, with match awareness and a prompt to continue from the saved evidence. Codex starts with workspace trust and workspace-write network access. `--extra "<words>"` adds your instructions for this switch after that prompt, and they win over the handover; `--extra` with `--handoff` or `--preview` is refused before the service is asked. `--handoff "<line>"` replaces the prompt with your exact task; `--handoff ''` starts no task and captures no handover. While the match works or waits, `--anyway` switches it mid-turn. Inside tmux, your client jumps after the switch runs. An idle Claude Code or Codex agent is first asked to write its task record, and the switch waits up to 3 minutes for it, with a line on stderr; `Ctrl-C` switches now from the evidence, and `--no-refresh` skips the wait. |
 | `matchblox switch api --agent codex --preview` | Reads the current handover evidence. It sends no agent input, writes no context files, and replaces no process. |
-| `matchblox recover` | Lists the agents your tmux server ran, from the recovery record: each with its tmux session, agent, folder and state. **live**: an agent runs that conversation now. **can reopen**: its folder is there, on the branch it had, and its saved history is on disk. **cannot reopen**: the line says why and the fix (a folder that is gone, another branch or another repository, no saved history, an agent that is not installed, a conversation that another Claude Code process has open, or a session that ran on Bedrock, Vertex or an API key set in your shell: that sign-in came from your shell, so the line gives the command to run there instead of reopening it on your default sign-in). It changes nothing. The service keeps the record in `recover.v2.json` in its state folder while your agents run: the agent, its conversation (it follows `/clear` and `/resume`), its tmux session, folder, checkout and tmux server. An agent you quit leaves the record. The agents of a server that died stay in it for 14 days. The record holds no transcript, prompt or environment value. Claude Code, Codex and Cursor are recorded; a Cursor line says its history is not checked, as matchblox does not read Cursor's history. `--json` prints the lines as JSON. |
+| `matchblox recover` | Lists the agents your tmux server ran, from the recovery record: each with its tmux session, agent, folder and state. **live**: an agent runs that conversation now. **can reopen**: its folder is there, on the branch it had, and its saved history is on disk. **cannot reopen**: the line says why and the fix (a folder that is gone, another branch or another repository, no saved history, an agent that is not installed, a conversation that another Claude Code process has open, or a session that ran on Bedrock, Vertex or an API key set in your shell: that sign-in came from your shell, so the line gives the command to run there instead of reopening it on your default sign-in). It changes nothing. The service keeps the record in `recover.v2.json` in its state folder while your agents run: the agent, its conversation (it follows `/clear` and `/resume`), its tmux session, folder, checkout and tmux server. An agent you quit leaves the record. The agents of a server that died stay in it for 14 days. The record holds no transcript, prompt or environment value. Claude Code, Codex and Grok Build are recorded; a Grok Build line says its history is not checked, as matchblox does not read Grok Build's history. `--json` prints the lines as JSON. |
 | `matchblox recover --all` | Reopens each conversation that can reopen, each in a tmux session of its name on your server (`api-2` when `api` is taken), in its folder and on its account: `claude --resume <id>`, `codex resume <id>` or `cursor-agent --resume <id>`. It sends no prompt and replays no command: each agent waits for your next prompt. It says reopened only for an agent that still runs a moment later, `remain-on-exit` or not; one that exited at once is a cannot line with the command to run to see why, and its session is closed. It runs no git command that changes anything. A conversation that runs is left alone, so a second `recover --all` starts nothing. A line that could not reopen fails the command, with its fix. `matchblox recover api web` reopens those sessions only. `matchblox recover api --dir ~/src/api-moved` reopens a session whose folder moved, when the new folder is a checkout of the same repository (the same `origin`, or the same first commit) on the same branch; a relative `--dir` is read from the folder you run it in. An agent's pane may list them, but only you reopen them. |
 | `matchblox scan` | Finds the Git repositories in your home folder (the folder itself, `~/dev`, `~/src`, `~/code`, `~/projects`, `~/work`, and `[git] repos` and `scan_roots`), four folders deep, so N's `where` offers them. They never show in Machine's git view. Running it is your yes: the service scans again every 30 minutes. `matchblox scan ~/w ~/oss` scans those folders instead of the usual ones; `matchblox scan off` stops the scans and forgets the list. It reads files only, runs no git and calls nothing on the network; the list stays on this host and the devices paired with it. On a Mac it skips the folders macOS guards unless you name them, and it skips network folders below a root; it waits as long as a scan can take, then prints what it found, each folder it skipped with its reason, and any error. An agent's pane cannot say yes for you. |
 
@@ -706,7 +709,7 @@ Each row starts with a match:
 | Mark | Word | It means |
 |---|---|---|
 | `╿` | asks, waits, paused | The agent needs you. The match is struck, and its head breathes while it asks. |
-| `✓` | done | The last turn ended after you last gave the keys. The row is in `DONE`. |
+| `✓` | done | The last turn ended after you last gave the keys. The row is in `QUIET`. |
 | `✦` | busy, agents, tests, shell | The agent works. The match burns. `agents`: its turn ended and its subagents still work, and their results start its next turn. It does not need you. |
 | `╽` | held | The stoker holds it, or you parked it. |
 | `╵` | idle, cold, stale, out | The agent rests. `out`: the plan's limit stops it, and the row says when it can work again: `19:50`, or the weekday when that is more than a day away. A session left a day or more keeps its word: `cold`, `stale`. |

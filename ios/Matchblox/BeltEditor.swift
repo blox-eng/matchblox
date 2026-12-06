@@ -1,5 +1,6 @@
 import MatchbloxKit
 import SwiftUI
+import UIKit
 
 /// The Mine editor, a sheet: Mine's keys in their order, then the catalog in groups, each a
 /// strict 6-column grid of equal cells. A tap adds a key to the end of Mine or takes it off;
@@ -129,10 +130,12 @@ struct BeltEditor: View {
                 .overlay(shape.strokeBorder(edge, lineWidth: 1))
                 .overlay(alignment: .topTrailing) {
                     if let mark = face.mark {
-                        Image("mark-\(mark)")
+                        Image(mark)
+                            .renderingMode(.template)
                             .resizable()
                             .scaledToFit()
                             .frame(width: 9, height: 9)
+                            .foregroundStyle(Theme.faint)
                             .padding(3)
                     }
                 }
@@ -213,5 +216,29 @@ private struct Cells: Layout {
 
     private func spots(_ subviews: Subviews) -> [CellGrid.Spot] {
         CellGrid.place(subviews.map { $0[CellSpan.self] })
+    }
+}
+
+extension BeltEditor {
+    /// The editor as a sheet over `view`'s screen, which stays bright under its first detent, as
+    /// the mockup shows. `closed` gets whether Done closed it.
+    @MainActor
+    static func present(over view: UIView, closed: @escaping (_ done: Bool) -> Void) -> UIViewController? {
+        guard var top = view.window?.rootViewController else { return nil }
+        while let next = top.presentedViewController { top = next }
+        let editor = UIHostingController(rootView: BeltEditor(
+            catalog: BeltView.catalog,
+            dismiss: { [weak top] in top?.dismiss(animated: true) },
+            closed: closed
+        ))
+        editor.view.backgroundColor = BeltLook.sheet
+        if let sheet = editor.sheetPresentationController {
+            let part = UISheetPresentationController.Detent.Identifier("mine")
+            sheet.detents = [.custom(identifier: part) { $0.maximumDetentValue * 0.7 }, .large()]
+            sheet.largestUndimmedDetentIdentifier = part
+            sheet.preferredCornerRadius = 16
+        }
+        top.present(editor, animated: true)
+        return editor
     }
 }

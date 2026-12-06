@@ -190,7 +190,7 @@ func TestAnswerVector(t *testing.T) {
 		v.Input.Answer = Answer{Pane: "%3", PID: 4242, Start: 917, Sign: "5f0c2d9a7e31b864",
 			Approve: Pick{N: 1, Text: "Yes"}, Reject: Pick{N: 3, Text: "No, and tell the agent what to do differently"},
 			Ticket: "c0ffee00c0ffee00c0ffee00c0ffee00"}
-		plain := sealedLine(v.Input.Line, &v.Input.Answer)
+		plain := sealedLine(v.Input.Line, "", &v.Input.Answer)
 		sealed, err := Seal(k.PublicKey().Bytes(), plain)
 		if err != nil {
 			t.Fatal(err)
@@ -214,7 +214,7 @@ func TestAnswerVector(t *testing.T) {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
-	if got := sealedLine(v.Input.Line, &v.Input.Answer); string(got) != v.Plain {
+	if got := sealedLine(v.Input.Line, "", &v.Input.Answer); string(got) != v.Plain {
 		t.Fatalf("sealedLine = %s, want %s", got, v.Plain)
 	}
 	priv, err := b64.DecodeString(v.PrivateKey)
@@ -238,7 +238,7 @@ func TestAnswerVector(t *testing.T) {
 // TestASealedLineWithNoAnswerIsTheLine: an old phone reads the plaintext as
 // the line it shows.
 func TestASealedLineWithNoAnswerIsTheLine(t *testing.T) {
-	if got := sealedLine(`work-1 · desk waits`, nil); string(got) != `work-1 · desk waits` {
+	if got := sealedLine(`work-1 · desk waits`, "", nil); string(got) != `work-1 · desk waits` {
 		t.Fatalf("sealedLine = %q", got)
 	}
 }

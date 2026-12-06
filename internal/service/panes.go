@@ -83,12 +83,17 @@ type paneStream struct {
 }
 
 // paneKind serves a pane stream's message; they go only to a phone. A
-// stream works under ctx, the service's, since it outlives a dropped link.
-func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
+// stream works under ctx, the service's, since it outlives a dropped link;
+// a relayed open waits on its host under connCtx, the link's, apart from
+// the link's reads.
+func (s *Service) paneKind(ctx, connCtx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
 	if env.Kind != proto.KindOpen {
+		if cl.phone && env.Kind != proto.KindPing && s.relayedKind(cl, env) {
+			return
+		}
 		var err error
 		switch {
-		case !cl.phone:
+		case !cl.phone && !cl.relay:
 			err = errors.New("pane streams go only to a phone")
 		case env.Kind == proto.KindPing:
 			_ = cl.c.Send(proto.KindPong, env.ID, struct{}{})
@@ -110,7 +115,28 @@ func (s *Service) paneKind(ctx context.Context, cl *client, h proto.Hello, pid i
 		return
 	}
 	device := s.phoneOf(h, pid, cl.from)
+	if cl.relay {
+		// A desk's link opens for the desk's phones: the desk checked
+		// that it listed the session, and the session is this machine's.
+		device = relayDevice + h.Host
+		if req.Host != "" {
+			_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Code: proto.CodeNotListed})
+			return
+		}
+	}
+	if req.Host = s.hostOf(req.Host); req.Host != "" {
+		if !cl.phone {
+			_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Code: proto.CodeRefused})
+			return
+		}
+		go s.relayOpen(connCtx, cl, env.ID, device, req)
+		return
+	}
 	if req.Resume != nil && s.resume(cl, env.ID, device, req) {
+		return
+	}
+	if !cl.relay && device != "" && !s.wasListed("", req.ID) {
+		_ = cl.c.Send(proto.KindOpened, env.ID, proto.PaneOpened{Code: proto.CodeNotListed})
 		return
 	}
 	opened, st := s.paneOpen(ctx, cl, device, req)
@@ -163,7 +189,8 @@ func (s *Service) resume(cl *client, envID, device string, req proto.PaneOpen) b
 // runs a tmux client.
 const maxStreams = 8
 
-// streamsOfLocked counts device's streams, live or parked.
+// streamsOfLocked counts device's streams, live or parked, of this
+// machine and relayed.
 func (s *Service) streamsOfLocked(device string) int {
 	n := 0
 	for _, st := range s.streams {
@@ -171,7 +198,12 @@ func (s *Service) streamsOfLocked(device string) int {
 			n++
 		}
 	}
-	return n
+	for _, rs := range s.relayed {
+		if rs.device == device {
+			n++
+		}
+	}
+	return n + s.relayOpening[device]
 }
 
 // paneOpen opens the listed session the phone names by its phone id; the
@@ -187,15 +219,16 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 	if n >= maxStreams {
 		return tooMany, nil
 	}
-	if !panestream.Streams(s.tmuxVersion()) {
-		return proto.PaneOpened{Code: proto.CodeTmux}, nil
-	}
+	// The session first: an ended one is gone whatever this tmux can do.
 	x, err := s.paneOfPhoneID(req.ID)
 	switch {
 	case errors.Is(err, errNotListed):
 		return proto.PaneOpened{Code: proto.CodeGone}, nil
 	case errors.Is(err, errOutsideTmux):
 		return proto.PaneOpened{Code: proto.CodeNoTmux}, nil
+	}
+	if !panestream.Streams(s.tmuxVersion()) {
+		return proto.PaneOpened{Code: proto.CodeTmux}, nil
 	}
 	server, pane := mux.SplitPane(x.Pane)
 	openCtx, cancel := context.WithTimeout(ctx, keysWait)
@@ -528,7 +561,7 @@ func (s *Service) dropIfSilent(cl *client) (stop func() bool) {
 	}
 	return s.afterFunc(proto.PaneSilence, func() {
 		s.streamMu.Lock()
-		n := len(cl.streams)
+		n := len(cl.streams) + len(cl.relays)
 		s.streamMu.Unlock()
 		if n > 0 {
 			cl.c.Close()

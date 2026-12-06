@@ -33,6 +33,21 @@ type PhoneState struct {
 	// Proposals are the rule cards, only to a phone whose hello reads
 	// ReadReview.
 	Proposals []PhoneProposal `json:"proposals,omitempty"`
+	// Hosts are the desk's machines in its host order, home first.
+	Hosts []PhoneHost `json:"hosts,omitempty"`
+}
+
+// PhoneHost is one machine of the desk's list. HostKeys are the SHA256
+// fingerprints of its SSH host keys, so a phone paired to it directly
+// shows it once; Host8 is the id its pushes carry. Why says what keeps an
+// unreachable machine off the list.
+type PhoneHost struct {
+	Name      string       `json:"name"`
+	HostKeys  []string     `json:"host_keys,omitempty"`
+	Host8     string       `json:"host8,omitempty"`
+	Reachable bool         `json:"reachable"`
+	Why       string       `json:"why,omitempty"`
+	Meters    []PhoneMeter `json:"meters,omitempty"`
 }
 
 // PhoneProposal is a rule card: the rule and the words of the three
@@ -138,6 +153,18 @@ type PhoneSession struct {
 	Said     []string  `json:"said,omitempty"`
 	StatusAt time.Time `json:"status_at,omitzero"`
 	TurnEnd  time.Time `json:"turn_end,omitzero"`
+	// Group is the desk's group of the row. The desk sends rows in group
+	// order; the phone starts a group where it changes.
+	Group string `json:"group,omitempty"`
+	// Asks: a menu, a permit or a question waits for the owner.
+	Asks     bool `json:"asks,omitempty"`
+	Headless bool `json:"headless,omitempty"`
+	// Dot is the row's island dot: w waits for the owner, d finished its
+	// turn, b works, i quiet or held, o stopped by a limit.
+	Dot string `json:"dot,omitempty"`
+	// HeldUntil is when a snoozed hold lifts itself; zero: held until
+	// released, or not held.
+	HeldUntil time.Time `json:"held_until,omitzero"`
 }
 
 type PhoneChain struct {

@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/remote"
@@ -93,7 +94,7 @@ func (m Model) openUnit(u state.ChainStoker) (tea.Model, tea.Cmd) {
 // session and its run, and no other stoker's, waits for a typed y. A run
 // that is on with no agent quits too.
 func (m Model) quitUnit(u state.ChainStoker) (tea.Model, tea.Cmd) {
-	if !chainAlive(u) {
+	if !desklist.Alive(u) {
 		said := m.sayError("the stoker of chain " + u.Name + " is not running")
 		return m, said
 	}
@@ -104,8 +105,7 @@ func (m Model) quitUnit(u state.ChainStoker) (tea.Model, tea.Cmd) {
 
 // isStoker tells a session of the stoker's own tmux server.
 func (m Model) isStoker(s sample.Session) bool {
-	server := m.stateOf(s.Host).StokerServer
-	return server != "" && s.Server() == server
+	return desklist.IsStoker(m.stateOf(s.Host).StokerServer, s)
 }
 
 // stokerAsks tells if the home host's stoker agent waits for you: a question or

@@ -8,7 +8,8 @@ import UserNotifications
 private let answerLog = Logger(subsystem: "matchblox", category: "answer")
 
 /// Sends a notification's Approve or Decline to its host by the phone's paired key, as
-/// `matchblox push answer`, with the app left in the background. iOS asked for the unlock
+/// `matchblox push answer`, with the app left in the background. A wait the desk relays goes to
+/// the desk, naming its machine. iOS asked for the unlock
 /// before the action ran (`.authenticationRequired`); the key opens with that unlock, never
 /// with a prompt of its own. The result comes back as a local notification. Nothing here
 /// logs the ticket or the answer.
@@ -20,11 +21,11 @@ enum NotificationAnswer {
 
     private static let replyDeadline: Duration = .seconds(15)
 
-    static func send(_ choice: BuzzAnswer.Choice, answer: BuzzAnswer, host here: String, name: String) async {
+    static func send(_ choice: BuzzAnswer.Choice, answer: BuzzAnswer, host here: String, machine: String, name: String) async {
         let task = UIApplication.shared.beginBackgroundTask(withName: "answer", expirationHandler: nil)
         let words: String
         do {
-            try await exchange(choice, answer: answer, host: here)
+            try await exchange(choice, answer: answer, host: here, machine: machine)
             words = BuzzAnswer.result(choice, name: name)
         } catch {
             answerLog.error("no answer: \(String(describing: kind(of: error)), privacy: .public)")
@@ -34,7 +35,7 @@ enum NotificationAnswer {
         UIApplication.shared.endBackgroundTask(task)
     }
 
-    private static func exchange(_ choice: BuzzAnswer.Choice, answer: BuzzAnswer, host here: String) async throws {
+    private static func exchange(_ choice: BuzzAnswer.Choice, answer: BuzzAnswer, host here: String, machine: String) async throws {
         guard let host = HostStore.standard.real().first(where: { host8($0.fingerprint) == here }) else {
             throw Failure.noHost
         }
@@ -58,7 +59,7 @@ enum NotificationAnswer {
             deadline.cancel()
             Task { await session.close() }
         }
-        await session.write(answer.requestLine(pick: choice))
+        await session.write(answer.requestLine(pick: choice, host: machine))
         let reply = try await read(output)
         guard reply.ok else { throw Failure.refused(reply.error ?? "The host refused the answer.") }
     }

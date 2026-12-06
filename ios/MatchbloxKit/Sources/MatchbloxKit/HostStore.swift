@@ -31,19 +31,25 @@ public final class HostStore: Sendable {
     private var damagedFile: URL { file.appendingPathExtension("damaged") }
 
     /// A missing or damaged file gives no hosts. The next write moves a damaged file aside to `hosts.json.damaged`.
+    /// The demo is for a phone with no computer: beside a real host it is not listed.
     public func all() -> [Host] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
-        return (try? JSONDecoder().decode([Host].self, from: data)) ?? []
+        guard let data = try? Data(contentsOf: file),
+              let hosts = try? JSONDecoder().decode([Host].self, from: data) else { return [] }
+        return hosts.contains(where: { !$0.isDemo }) ? hosts.filter { !$0.isDemo } : hosts
     }
+
+    /// Only an empty phone offers the demo.
+    public var offersDemo: Bool { all().isEmpty }
 
     /// The hosts with a key on this device and on the host: all but the demo. Push and the Island see only these.
     public func real() -> [Host] {
         all().filter { !$0.isDemo }
     }
 
-    /// Adds the host, or updates the entry with its fingerprint. An entry with the same label, address, port and user but another fingerprint is the host before its host key changed: the host replaces it. Returns those stale entries, so their keys can go too. Pairing a real host removes the demo, which has no key to return.
+    /// Adds the host, or updates the entry with its fingerprint. An entry with the same label, address, port and user but another fingerprint is the host before its host key changed: the host replaces it. Returns those stale entries, so their keys can go too. Pairing a real host removes the demo, which has no key to return; the demo does not join a real host.
     @discardableResult
     public func upsert(_ host: Host) throws -> [Host] {
+        if host.isDemo && !real().isEmpty { return [] }
         var hosts = all().filter { host.isDemo || !$0.isDemo }
         let stale = hosts.filter {
             !$0.isDemo && $0.fingerprint != host.fingerprint && $0.label == host.label && $0.address == host.address

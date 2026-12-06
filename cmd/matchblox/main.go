@@ -65,6 +65,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/remote"
+	"github.com/blox-eng/matchblox/internal/retry"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/setup"
@@ -616,6 +617,10 @@ var consoleRuns = func(session string) bool {
 // up, down or stuck.
 var hookTimeout = 30 * time.Millisecond // a var: a test scales it above a runner's jitter
 
+// retryTimeout bounds a PermissionDenied hook's wait for the service's
+// answer: the agent waits on the hook, not the builder (#609).
+const retryTimeout = 3 * time.Second
+
 // hookDeny is Claude Code's PreToolUse answer that refuses the tool call,
 // with why: one of the stoker's Deny reasons.
 func hookDeny(reason string) map[string]any {
@@ -623,6 +628,13 @@ func hookDeny(reason string) map[string]any {
 		"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason,
 	}}
 }
+
+// hookAsk is Claude Code's PreToolUse answer that makes a call ask the
+// builder, even in auto mode and over an allow rule.
+var hookAsk = map[string]any{"hookSpecificOutput": map[string]string{
+	"hookEventName": "PreToolUse", "permissionDecision": "ask",
+	"permissionDecisionReason": "matchblox: auto mode blocked this step; you decide",
+}}
 
 // hook delivers one agent hook event to the service, or to the spool when
 // no service answers. It returns nil on every path: a hook that fails must
@@ -637,17 +649,25 @@ func hook(args []string, stdin io.Reader, out io.Writer, sock, spool string, pro
 	if err != nil {
 		return nil
 	}
+	if ev.Name == "PermissionDenied" {
+		// Never spooled: a block the service does not hear gets no retry.
+		askRetry(out, sock, ev)
+		return nil
+	}
 	if ev.Name == "PreToolUse" && ev.Ask == nil {
 		// The guard reads the line the shell runs: the scrubbed one is for
 		// the spool and the service only.
 		ev.Guards = stoker.Guards(ev.Raw)
-		if len(ev.Guards) == 0 {
-			return nil // a tool call the service has no use for
-		}
 		// The spool lives in the state dir, beside driven.json.
 		if why := stoker.DenyFamily(filepath.Dir(spool), ev.Socket, ev.Pane, ev.Guards); why != "" {
 			ev.Denied = true
 			_ = json.NewEncoder(out).Encode(hookDeny(why))
+		} else if ev.Pane != "" && retry.Take(filepath.Dir(spool), ev.Socket, ev.Pane, ev.InputHash, time.Now()) {
+			// The call auto mode blocked comes back: it asks the builder (#609).
+			encode(out, hookAsk)
+		}
+		if len(ev.Guards) == 0 {
+			return nil // a tool call the service has no use for
 		}
 	}
 	up := transport.Notify(sock, hookTimeout, proto.KindHook, ev) == nil
@@ -663,6 +683,20 @@ func hook(args []string, stdin io.Reader, out io.Writer, sock, spool string, pro
 		printNews(out, sock, ev, hookTimeout-time.Since(start))
 	}
 	return nil
+}
+
+// askRetry asks the service for the retry of a blocked call, and prints
+// Claude Code's PermissionDenied answer when it gives one.
+func askRetry(out io.Writer, sock string, ev hooks.Event) {
+	var r proto.RetryReply
+	if transport.Ask(sock, retryTimeout, proto.KindRetry, ev, &r) != nil || !r.Retry {
+		return
+	}
+	type retry struct {
+		HookEventName string `json:"hookEventName"`
+		Retry         bool   `json:"retry"`
+	}
+	encode(out, map[string]retry{"hookSpecificOutput": {HookEventName: "PermissionDenied", Retry: true}})
 }
 
 // printNews asks the service for the news of ev's match and prints it the
@@ -826,7 +860,7 @@ func runConsole(path string, cfg config.Config, root string, noMotion bool, host
 		Base:          base,
 		Hosts:         func() []string { return hosts.Read(list) },
 		SSHHosts:      func() []string { return hosts.SSHHosts(home) },
-		Open:          func(h string) app.Options { return openHost(path, home, h) },
+		Open:          func(string) app.Options { return openHost(path) },
 		Remove:        func(h string) error { return hosts.Remove(list, h) },
 		Hidden:        func() []string { return hosts.Hidden(hidden) },
 		Hide:          func(h string) error { return hosts.Hide(hidden, h) },
@@ -900,21 +934,15 @@ func consoleKeys(home string) *app.Keys {
 	return k
 }
 
-// openHost dials a host for the shell: "" is this machine's service,
-// started when needed; another host goes over ssh with the matchblox key.
-// A host that cannot be reached yet still opens: the console says why and
-// offers the fix.
-func openHost(path, home, host string) app.Options {
-	if host == "" {
-		c, err := ensureService(path)
-		return app.Options{Conn: c, DialErr: err, Local: true,
-			Redial: func() (transport.Conn, error) { return ensureService(path) },
-			Owner:  func() int { return transport.Owner(path) }}
-	}
-	t := remote.Target{Host: host, Key: remote.KeyPath(home)}
-	dial := func() (transport.Conn, error) { return remote.Connect(context.Background(), t) }
-	c, err := dial()
-	return app.Options{Conn: c, DialErr: err, Redial: dial, Host: host}
+// openHost opens this machine's service for the shell, started when
+// needed. It dials no other host: the service reaches each one and sends
+// the console what it knows of them. A service that cannot be reached yet
+// still opens: the console says why and offers the fix.
+func openHost(path string) app.Options {
+	c, err := ensureService(path)
+	return app.Options{Conn: c, DialErr: err, Local: true,
+		Redial: func() (transport.Conn, error) { return ensureService(path) },
+		Owner:  func() int { return transport.Owner(path) }}
 }
 
 // paneRE is a tmux pane id, as tmux sets TMUX_PANE.
@@ -1026,6 +1054,12 @@ func newService(cfg config.Config, root string) *service.Service {
 	}
 	s.GitRemote = cfg.Git.Remote
 	wirePush(s, cfg.Push, home(), filepath.Dir(s.StatePath), defaultHostKey)
+	key := remote.KeyPath(home())
+	s.HostsPath = hosts.Path()
+	s.DialHost = func(ctx context.Context, host string) (transport.Conn, error) {
+		return remote.Connect(ctx, remote.Target{Host: host, Key: key})
+	}
+	s.KnownKeys = remote.KnownKeys
 	return s
 }
 

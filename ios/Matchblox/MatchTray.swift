@@ -10,6 +10,8 @@ final class TrayModel {
     private(set) var flaring: BeltLayout?
     var agent: String?
     var mineEditable = true
+    /// The layouts the tray holds: all five, a session's three, or the six of a review.
+    var offered = BeltLayout.picked
     @ObservationIgnored var onPick: (BeltLayout) -> Void = { _ in }
     @ObservationIgnored var onEdit: () -> Void = {}
     @ObservationIgnored var onBox: () -> Void = {}
@@ -57,7 +59,7 @@ struct MatchTrayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 6) {
-                ForEach(BeltLayout.allCases, id: \.self) { layout in
+                ForEach(model.offered, id: \.self) { layout in
                     TrayMatch(
                         layout: layout,
                         match: model.tray.match(layout),
@@ -152,7 +154,7 @@ private struct GoingOut: View {
 
     var body: some View {
         GeometryReader { geo in
-            let g = MatchGeometry(size: geo.size, th: thickness, front: front, minimal: false)
+            let g = MatchGeometry(size: geo.size, th: thickness, front: front)
             // The mockup's puffs: three, at twice the island's full strength, on the dark floor.
             SmokeView(x: g.front, y: g.y - g.th * 0.4, th: g.th, puffs: 3, gain: 2 / 0.6)
                 .opacity(gone ? 0 : 1)
@@ -173,13 +175,15 @@ private struct AgentTag: View {
     let agent: String?
 
     var body: some View {
-        if let agent, let name = KeyCatalog.agentNames[agent] {
+        if let agent, let name = AgentMark.name(agent) {
             HStack(spacing: 4) {
-                if let mark = BeltView.catalog.mark(of: agent) {
-                    Image("mark-\(mark)")
+                if let mark = AgentMark.asset(agent) {
+                    Image(mark)
+                        .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
                         .frame(width: Self.markSide, height: Self.markSide)
+                        .foregroundStyle(Theme.faint)
                         .accessibilityHidden(true)
                 }
                 Text(name)

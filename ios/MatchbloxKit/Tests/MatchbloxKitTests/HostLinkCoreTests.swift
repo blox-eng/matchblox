@@ -1,0 +1,675 @@
+import XCTest
+import MatchbloxKit
+
+/// A computer the test plays: each dial is a new connection, each line the link writes is kept.
+private actor FakeLink: LinkTransport {
+    private(set) var dials = 0
+    private(set) var written: [Data] = []
+    private var failures: [ConnectFailure]
+    private var host: AsyncStream<Data>.Continuation?
+    /// The line a refused open stops with, as the app's transport says for a key Face ID did not unlock.
+    private let locked: String?
+
+    init(failures: [ConnectFailure] = [], locked: String? = nil) {
+        self.failures = failures
+        self.locked = locked
+    }
+
+    func stopLine(for failure: ConnectFailure) -> String? {
+        failure == .refused ? locked : nil
+    }
+
+    func open() async throws(ConnectFailure) -> AsyncStream<Data> {
+        dials += 1
+        if !failures.isEmpty { throw failures.removeFirst() }
+        let (stream, host) = AsyncStream<Data>.makeStream()
+        self.host = host
+        return stream
+    }
+
+    /// The next open line waits in `write` until `releaseOpen`, as a write does on a dying link.
+    private var holdNextOpen = false
+    private var heldOpen: CheckedContinuation<Void, Never>?
+
+    func holdTheNextOpen() { holdNextOpen = true }
+
+    func releaseOpen() {
+        heldOpen?.resume()
+        heldOpen = nil
+    }
+
+    func write(_ data: Data) async {
+        written.append(data)
+        guard holdNextOpen, String(decoding: data, as: UTF8.self).contains(#""kind":"open""#) else { return }
+        holdNextOpen = false
+        await withCheckedContinuation { heldOpen = $0 }
+    }
+
+    func close() {
+        host?.finish()
+        host = nil
+    }
+
+    func say(_ line: String) {
+        host?.yield(Data((line + "\n").utf8))
+    }
+
+    /// The next open fails so.
+    func fail(_ failure: ConnectFailure) {
+        failures.append(failure)
+    }
+
+}
+
+/// The lines of one kind the link wrote, as JSON objects.
+private func sent(_ kind: String, on link: FakeLink) async -> [[String: Any]] {
+    await link.written.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        .filter { $0["kind"] as? String == kind }
+}
+
+/// The link's clock, which a test moves past a wait at once.
+private final class LinkClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var shift = Duration.zero
+
+    func advance(_ by: Duration) {
+        lock.lock()
+        shift += by
+        lock.unlock()
+    }
+
+    var now: ContinuousClock.Instant {
+        lock.lock()
+        defer { lock.unlock() }
+        return ContinuousClock.now + shift
+    }
+}
+
+private final class Seen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+
+    func add(_ item: String) {
+        lock.lock()
+        items.append(item)
+        lock.unlock()
+    }
+
+    var all: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
+final class HostLinkCoreTests: XCTestCase {
+    private let id = "a1b2c3d4e5f6"
+
+    private func hello(panes: Bool = true) -> String {
+        #"{"kind":"hello","body":{"version":\#(PhoneStream.version),"host":"desk","phone":true,"panes":\#(panes)}}"#
+    }
+
+    private func snapshot(seq: UInt64, text: String = "ready") -> PaneSnapshot {
+        PaneSnapshot(seq: seq, cols: 80, rows: 24, cursorX: 0, cursorY: 0, alt: false, cursorOn: true,
+                     keypadCursor: false, keypad: false, scrollUpper: 0, scrollLower: 23, text: text)
+    }
+
+    private func envelope<B: Encodable>(_ kind: String, id: String? = nil, _ body: B) throws -> String {
+        let json = try XCTUnwrap(String(data: JSONEncoder().encode(body), encoding: .utf8))
+        let head = id.map { #","id":"\#($0)""# } ?? ""
+        return #"{"kind":"\#(kind)"\#(head),"body":\#(json)}"#
+    }
+
+    private func until(_ what: String, tries: Int = 500, _ check: () async -> Bool) async {
+        for _ in 0..<tries {
+            if await check() { return }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("timed out waiting for \(what)")
+    }
+
+    /// Waits for the link's open of `id` and answers it with a fresh screen on `stream`.
+    private func answerOpen(_ link: FakeLink, count: Int, stream: String, seq: UInt64) async throws {
+        await until("open \(count)") { await sent("open", on: link).count >= count }
+        let opens = await sent("open", on: link)
+        let request = try XCTUnwrap(opens[count - 1]["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: stream, snapshot: snapshot(seq: seq))))
+    }
+
+    func testTheReviewFeedHasTheCardsOfEachSnapshot() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "build-box")
+        var feed = core.feed().makeAsyncIterator()
+        let seen = Seen()
+        let reading = Task {
+            for await cards in core.reviewFeed() {
+                seen.add(cards.reviews.map(\.name).joined(separator: ","))
+            }
+        }
+        defer { reading.cancel() }
+
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        let body = try XCTUnwrap(String(data: ReviewWireTests.vector()["snapshot"] ?? Data(), encoding: .utf8))
+        await link.say(#"{"kind":"snapshot","body":\#(body)}"#)
+        _ = await feed.next()
+
+        await until("the card") { seen.all.last == "api-fix" }
+    }
+
+    func testAChangedHostKeyNeverRedials() async throws {
+        let link = FakeLink(failures: [.hostKeyChanged, .hostKeyChanged])
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+
+        let first = await feed.next()
+        XCTAssertEqual(first, .error(Opening.feedStopLine(.hostKeyChanged, host: "desk")))
+
+        _ = await core.openPane(id: id, cols: 80, rows: 24)
+        await core.input(PaneInput(stream: "s-a", data: Data("y\r".utf8)))
+        try await Task.sleep(for: .milliseconds(1500))
+        let dials = await link.dials
+        XCTAssertEqual(dials, 1)
+        let written = await link.written
+        XCTAssertEqual(written, [])
+    }
+
+    func testAnOpeningSessionHearsWhenTheLinkStops() async throws {
+        let link = FakeLink(failures: [.hostKeyChanged])
+        let core = HostLinkCore(transport: link, label: "desk")
+        let fix = Opening.feedStopLine(.hostKeyChanged, host: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+
+        let stop = await pane.next()
+        XCTAssertEqual(stop, .stopped(line: fix))
+        let after = await pane.next()
+        XCTAssertNil(after, "the stream ends after the stop")
+
+        var screen = PaneScreen(name: "api", host: "desk")
+        _ = screen.apply(.stopped(line: fix))
+        XCTAssertEqual(screen.phase, .refused(fix))
+
+        var late = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        let lateStop = await late.next()
+        XCTAssertEqual(lateStop, .stopped(line: fix))
+        let dials = await link.dials
+        XCTAssertEqual(dials, 1)
+    }
+
+    func testFaceIDStopsTheFeedAndSessionsWithOneLine() async throws {
+        let faceID = Opening.faceIDLine
+        let link = FakeLink(failures: [.refused], locked: faceID)
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the feed's dial") { await link.dials == 1 }
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+
+        let fed = await feed.next()
+        XCTAssertEqual(fed, .error(faceID))
+        let stop = await pane.next()
+        XCTAssertEqual(stop, .stopped(line: faceID))
+        XCTAssertNotEqual(faceID, Opening.feedStopLine(.refused, host: "desk"))
+    }
+
+    /// Try again on a stopped session dials again and sends its open, not the stop at once.
+    func testTryAgainReopensAStoppedSession() async throws {
+        let link = FakeLink(failures: [.hostKeyChanged])
+        let core = HostLinkCore(transport: link, label: "desk")
+        var first = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        let stop = await first.next()
+        XCTAssertEqual(stop, .stopped(line: Opening.feedStopLine(.hostKeyChanged, host: "desk")))
+
+        await core.tryAgain()
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("the redial") { await link.dials == 2 }
+        await link.say(hello())
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 1)
+        let opened = await pane.next()
+        guard case .opened? = opened else { return XCTFail("the reopen heard \(String(describing: opened))") }
+    }
+
+    func testOpenBeforeLiveWaitsForTheHello() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        let waiting = await core.openPane(id: id, cols: 80, rows: 24)
+        await until("a dial") { await link.dials == 1 }
+        let early = await link.written
+        XCTAssertEqual(early, [])
+
+        await link.say(hello(panes: true))
+        await until("the open") { await sent("open", on: link).count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        let opens = await sent("open", on: link)
+        XCTAssertEqual(opens.count, 1)
+        XCTAssertEqual((opens.first?["body"] as? [String: Any])?["id"] as? String, id)
+        withExtendedLifetime(waiting) {}
+
+        let old = FakeLink()
+        let oldCore = HostLinkCore(transport: old, label: "desk")
+        var pane = await oldCore.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await old.dials == 1 }
+        await old.say(hello(panes: false))
+        let refused = await pane.next()
+        XCTAssertEqual(refused, .refused(code: "matchblox"))
+        let none = await sent("open", on: old)
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    /// A desk's hello that says it sends its list of every machine.
+    private func listHello() -> String {
+        #"{"kind":"hello","body":{"version":\#(PhoneStream.version),"host":"desk","phone":true,"panes":true,"list":true}}"#
+    }
+
+    /// The desk's list: one session of its own and `id` on build-box.
+    private func list() -> String {
+        #"{"kind":"snapshot","body":{"host":"desk","sessions":[{"id":"0a0b0c0d0e0f","host":"desk","pane":"%1","name":"docs"},{"id":"\#(id)","host":"build-box","pane":"%4","name":"api"}]}}"#
+    }
+
+    /// A session of another machine opens through the desk: its open, and its resume after a
+    /// drop, name the machine. The desk's own session names none.
+    func testOpenCarriesTheHost() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50))
+        var feed = core.feed().makeAsyncIterator()
+        var remote = await core.openPane(id: id, host: "build-box", cols: 80, rows: 24).makeAsyncIterator()
+        let own = await core.openPane(id: "0a0b0c0d0e0f", host: "", cols: 80, rows: 24)
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        await until("two opens") { await sent("open", on: link).count == 2 }
+        let bodies = await sent("open", on: link).compactMap { $0["body"] as? [String: Any] }
+        let remoteOpen = try XCTUnwrap(bodies.first { $0["id"] as? String == id })
+        XCTAssertEqual(remoteOpen["host"] as? String, "build-box")
+        let ownOpen = try XCTUnwrap(bodies.first { $0["id"] as? String == "0a0b0c0d0e0f" })
+        XCTAssertNil(ownOpen["host"], "the desk's own session names a machine")
+
+        let opens = await sent("open", on: link)
+        let request = try XCTUnwrap(opens.first { ($0["body"] as? [String: Any])?["id"] as? String == id }?["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-a", snapshot: snapshot(seq: 5))))
+        _ = await remote.next()
+        await link.close()
+        _ = await feed.next()
+        await until("the second dial") { await link.dials == 2 }
+        await link.say(hello())
+        await until("the resume") {
+            await sent("open", on: link).contains { ($0["body"] as? [String: Any])?["resume"] != nil }
+        }
+        let reopens = await sent("open", on: link)
+        let resume = try XCTUnwrap(reopens.compactMap { $0["body"] as? [String: Any] }.first { $0["resume"] != nil })
+        XCTAssertEqual(resume["host"] as? String, "build-box")
+        withExtendedLifetime((remote, own)) {}
+    }
+
+    /// Cold start: a kept session, a buzz or a link opens before the desk sent this phone any
+    /// list, and the desk refuses an id it never listed to it. So the open waits for the first
+    /// list, shows no refusal meanwhile, and finds its machine there when the tap named none.
+    func testAnOpenBeforeTheFirstListWaitsForIt() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(listHello())
+        try await Task.sleep(for: .milliseconds(200))
+        let early = await sent("open", on: link)
+        XCTAssertEqual(early.count, 0, "the open went before the desk's first list")
+
+        await link.say(list())
+        await until("the open") { await sent("open", on: link).count == 1 }
+        let sentOpens = await sent("open", on: link)
+        let open = try XCTUnwrap(sentOpens.first)
+        let body = try XCTUnwrap(open["body"] as? [String: Any])
+        XCTAssertEqual(body["host"] as? String, "build-box", "the open did not find its machine in the list")
+        let request = try XCTUnwrap(open["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-a", snapshot: snapshot(seq: 1))))
+        let first = await pane.next()
+        guard case .opened(let opened)? = first, opened.snapshot != nil else {
+            return XCTFail("the first event was \(String(describing: first)), not the screen")
+        }
+
+        // The list came already: the next open goes at once, and the desk's own session names
+        // no machine.
+        let own = await core.openPane(id: "0a0b0c0d0e0f", cols: 80, rows: 24)
+        await until("the second open") { await sent("open", on: link).count == 2 }
+        let both = await sent("open", on: link)
+        let second = try XCTUnwrap(both.last?["body"] as? [String: Any])
+        XCTAssertNil(second["host"], "the desk's own session names a machine")
+        withExtendedLifetime(own) {}
+    }
+
+    @MainActor
+    func testDecodeIsOffTheMainThread() async throws {
+        let link = FakeLink()
+        let onMain = Seen()
+        let core = HostLinkCore(transport: link, label: "desk", snapshotRead: { onMain.add("\(Thread.isMainThread)") })
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 1)
+        _ = await pane.next()
+        XCTAssertEqual(onMain.all, ["false"])
+    }
+
+    func testFeedAndPaneShareOneDial() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        let pane = await core.openPane(id: id, cols: 80, rows: 24)
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        let live = await feed.next()
+        XCTAssertEqual(live, .live(host: "desk", panes: true))
+        await until("the open") { await sent("open", on: link).count == 1 }
+        let dials = await link.dials
+        XCTAssertEqual(dials, 1)
+        withExtendedLifetime(pane) {}
+    }
+
+    /// A failed dial waits a second before the next; Try again dials at once.
+    func testTryAgainDialsAtOnce() async throws {
+        let link = FakeLink(failures: [.unreachable])
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        let waiting = await feed.next()
+        guard case .reaching? = waiting else { return XCTFail("the feed heard \(String(describing: waiting)), not the wait") }
+
+        await core.tryAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        let dials = await link.dials
+        XCTAssertEqual(dials, 2)
+    }
+
+    /// While a session shows, a dropped link redials within 2 s each time, not after the
+    /// feed's longer waits.
+    func testRetryWhileASessionShowsWaitsAtMost2s() async throws {
+        let link = FakeLink(failures: Array(repeating: .unreachable, count: 5))
+        let clock = LinkClock()
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(20), now: { clock.now })
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        for dials in 1...5 {
+            let dimmed = await pane.next()
+            XCTAssertEqual(dimmed, .dimmed, "dial \(dials) failed")
+            clock.advance(.seconds(2))
+            await until("dial \(dials + 1) within 2 s", tries: 50) { await link.dials == dials + 1 }
+        }
+        withExtendedLifetime(core) {}
+    }
+
+    func testADropReachesBothAndResumes() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50))
+        var feed = core.feed().makeAsyncIterator()
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 5)
+        _ = await pane.next()
+        await link.say(try envelope("output", PaneOutput(stream: "s-a", seq: 6, data: Data("ok".utf8))))
+        _ = await pane.next()
+
+        await link.close()
+        let drop = await feed.next()
+        guard case .reaching? = drop else { return XCTFail("the feed heard \(String(describing: drop)), not the drop") }
+        let dimmed = await pane.next()
+        XCTAssertEqual(dimmed, .dimmed)
+
+        await until("the second dial") { await link.dials == 2 }
+        await link.say(hello())
+        await until("the second open") { await sent("open", on: link).count == 2 }
+        let opens = await sent("open", on: link)
+        let body = try XCTUnwrap(opens[1]["body"] as? [String: Any])
+        let resume = try XCTUnwrap(body["resume"] as? [String: Any])
+        XCTAssertEqual(resume["stream"] as? String, "s-a")
+        XCTAssertEqual(resume["seq"] as? Int, 6)
+        withExtendedLifetime(pane) {}
+    }
+
+    /// A link live on session `s-a`, the session's screen drawn by its events as the app draws it.
+    private func liveSession(_ link: FakeLink, clock: LinkClock) async throws -> (HostLinkCore, AsyncStream<PaneEvent>.Iterator, PaneScreen) {
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50), now: { clock.now })
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 5)
+        var screen = PaneScreen(name: id, host: "desk")
+        let opened = await pane.next()
+        _ = screen.apply(try XCTUnwrap(opened))
+        XCTAssertEqual(screen.phase, .live)
+        return (core, pane, screen)
+    }
+
+    /// Pocket hangs up on purpose past the background grace: nothing is wrong, so the session
+    /// keeps its frame with no line and takes no keys; back in front it redials and resumes.
+    func testAHangUpAfterTheGraceSaysNothingIsWrong() async throws {
+        let link = FakeLink()
+        let clock = LinkClock()
+        let (core, events, shown) = try await liveSession(link, clock: clock)
+        var pane = events
+        var screen = shown
+        let frame = screen.lastFeed
+
+        await core.scene(active: false)
+        clock.advance(LinkSchedule.backgroundGrace + .seconds(1))
+        let held = await pane.next()
+        XCTAssertEqual(held, .held)
+        _ = screen.apply(try XCTUnwrap(held))
+        XCTAssertEqual(screen.phase, .held)
+        XCTAssertNil(screen.reach)
+        XCTAssertEqual(screen.lastFeed, frame)
+        XCTAssertNil(screen.input([0x6c]), "a held screen takes no keys")
+
+        await core.scene(active: true)
+        await until("the redial") { await link.dials == 2 }
+        await link.say(hello())
+        await until("the second open") { await sent("open", on: link).count == 2 }
+        let opens = await sent("open", on: link)
+        let body = try XCTUnwrap(opens[1]["body"] as? [String: Any])
+        XCTAssertEqual((body["resume"] as? [String: Any])?["stream"] as? String, "s-a")
+        let request = try XCTUnwrap(opens[1]["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-a", resumed: true)))
+        let resumed = await pane.next()
+        _ = screen.apply(try XCTUnwrap(resumed))
+        XCTAssertEqual(screen.phase, .live)
+        XCTAssertNil(screen.reach)
+    }
+
+    /// A held session whose redial fails is out of reach: it dims and says so.
+    func testAFailedRedialAfterTheGraceDims() async throws {
+        let link = FakeLink()
+        let clock = LinkClock()
+        let (core, events, shown) = try await liveSession(link, clock: clock)
+        var pane = events
+        var screen = shown
+
+        await core.scene(active: false)
+        clock.advance(LinkSchedule.backgroundGrace + .seconds(1))
+        let held = await pane.next()
+        _ = screen.apply(try XCTUnwrap(held))
+        XCTAssertEqual(screen.phase, .held)
+
+        await link.fail(.unreachable)
+        await core.scene(active: true)
+        let dimmed = await pane.next()
+        XCTAssertEqual(dimmed, .dimmed)
+        _ = screen.apply(try XCTUnwrap(dimmed))
+        XCTAssertEqual(screen.phase, .dimmed)
+        XCTAssertEqual(screen.reach, "Can't reach desk · trying again")
+    }
+
+    /// Output past `PaneScreen.keptOutput` asks a fresh screen for the session at once: the link
+    /// closes the old stream, opens anew with no resume, and the fresh screen replaces the frame.
+    func testKeptOutputPastTheCapOpensAFreshScreen() async throws {
+        let link = FakeLink()
+        let (core, events, shown) = try await liveSession(link, clock: LinkClock())
+        var pane = events
+        var screen = shown
+
+        let long = PaneOutput(stream: "s-a", seq: 6, data: Data(repeating: 0x78, count: PaneScreen.keptOutput + 1))
+        await link.say(try envelope("output", long))
+        let past = await pane.next()
+        _ = screen.apply(try XCTUnwrap(past))
+        XCTAssertTrue(screen.needsSnapshot)
+
+        await until("the fresh open") { await sent("open", on: link).count == 2 }
+        let closes = await sent("close", on: link)
+        XCTAssertEqual((closes.first?["body"] as? [String: Any])?["stream"] as? String, "s-a")
+        let opens = await sent("open", on: link)
+        XCTAssertNil((opens[1]["body"] as? [String: Any])?["resume"], "a fresh open resumes nothing")
+
+        let request = try XCTUnwrap(opens[1]["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-b", snapshot: snapshot(seq: 1, text: "fresh"))))
+        let opened = await pane.next()
+        let fresh = screen.apply(try XCTUnwrap(opened))
+        XCTAssertEqual(screen.lastFeed, fresh)
+        XCTAssertFalse(screen.needsSnapshot)
+        XCTAssertEqual(screen.stream, "s-b")
+        XCTAssertTrue(String(decoding: screen.lastFeed, as: UTF8.self).contains("fresh"))
+        withExtendedLifetime(core) {}
+    }
+
+    /// The owner leaves a session before its first frame: the host opened it anyway, so its
+    /// answer's stream closes at once and the desk gets its window back.
+    func testLeavingWhileOpeningClosesTheStreamWhenItOpens() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        let leaving = await core.openPane(id: id, cols: 80, rows: 24)
+        let reading = Task { for await _ in leaving {} }
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("the open") { await sent("open", on: link).count == 1 }
+        reading.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+
+        try await answerOpen(link, count: 1, stream: "s-x", seq: 1)
+        await until("the close") { await sent("close", on: link).count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        let closes = await sent("close", on: link)
+        XCTAssertEqual(closes.count, 1)
+        XCTAssertEqual((closes.first?["body"] as? [String: Any])?["stream"] as? String, "s-x")
+
+        var again = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        try await answerOpen(link, count: 2, stream: "s-y", seq: 1)
+        let opened = await again.next()
+        guard case .opened(let answer)? = opened else { return XCTFail("the second open heard \(String(describing: opened))") }
+        XCTAssertEqual(answer.stream, "s-y")
+        let after = await sent("close", on: link)
+        XCTAssertEqual(after.count, 1, "the second open's stream stays open")
+    }
+
+    func testOutputGoesToItsStreamOnly() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var a = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        var b = await core.openPane(id: "0826bd707857", cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("two opens") { await sent("open", on: link).count == 2 }
+        let opens = await sent("open", on: link)
+        for open in opens {
+            let request = try XCTUnwrap(open["id"] as? String)
+            let pane = try XCTUnwrap((open["body"] as? [String: Any])?["id"] as? String)
+            let stream = pane == id ? "s-a" : "s-b"
+            await link.say(try envelope("opened", id: request, PaneOpened(stream: stream, snapshot: snapshot(seq: 1))))
+        }
+        _ = await a.next()
+        _ = await b.next()
+
+        let forA = PaneOutput(stream: "s-a", seq: 2, data: Data("for a".utf8))
+        let forB = PaneOutput(stream: "s-b", seq: 2, data: Data("for b".utf8))
+        await link.say(try envelope("output", forA))
+        await link.say(try envelope("output", forB))
+        let gotA = await a.next()
+        let gotB = await b.next()
+        XCTAssertEqual(gotA, .output(forA))
+        XCTAssertEqual(gotB, .output(forB))
+    }
+
+    /// The keyboard can change the terminal's rows before the session is live: the latest size
+    /// goes once it is, and none before.
+    func testTheLatestSizeAskedBeforeLiveGoesOnceLive() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("the open") { await sent("open", on: link).count == 1 }
+        await core.size(id: id, cols: 60, rows: 12)
+        await core.size(id: id, cols: 70, rows: 14)
+        let early = await sent("size", on: link)
+        XCTAssertTrue(early.isEmpty, "a size went before the session was live: \(early)")
+
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 1)
+        _ = await pane.next()
+        await until("the size") { await sent("size", on: link).count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        let sizes = await sent("size", on: link)
+        XCTAssertEqual(sizes.count, 1)
+        let body = try XCTUnwrap(sizes.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["stream"] as? String, "s-a")
+        XCTAssertEqual(body["cols"] as? Int, 70)
+        XCTAssertEqual(body["rows"] as? Int, 14)
+    }
+
+    func testOpenLogsTheTime() async throws {
+        let link = FakeLink()
+        let lines = Seen()
+        let core = HostLinkCore(transport: link, label: "desk", log: { lines.add($0) })
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("the open") { await sent("open", on: link).count == 1 }
+        let opens = await sent("open", on: link)
+        let request = try XCTUnwrap(opens[0]["id"] as? String)
+        await link.say(try envelope("opened", id: request, PaneOpened(stream: "s-a", snapshot: snapshot(seq: 1, text: "secret token"))))
+        _ = await pane.next()
+
+        XCTAssertEqual(lines.all.count, 1)
+        let line = try XCTUnwrap(lines.all.first)
+        XCTAssertNotNil(line.range(of: #"^pane open a1b2c3d4e5f6 first frame \d+ ms, \d+ bytes$"#, options: .regularExpression), line)
+        XCTAssertFalse(line.contains("secret"))
+    }
+
+    /// A paste longer than the host takes in one input (4096 bytes) goes in order, in pieces.
+    func testALongPasteGoesInPiecesTheHostTakes() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var pane = await core.openPane(id: id, cols: 80, rows: 24).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        try await answerOpen(link, count: 1, stream: "s-a", seq: 1)
+        _ = await pane.next()
+
+        let paste = Data((0..<10_000).map { UInt8(0x61 + $0 % 26) })
+        await core.input(PaneInput(stream: "s-a", data: paste))
+        await until("three inputs") { await sent("input", on: link).count == 3 }
+        let pieces = try await sent("input", on: link).map { line in
+            let body = try XCTUnwrap(line["body"] as? [String: Any])
+            return try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(body["data"] as? String)))
+        }
+        XCTAssertEqual(pieces.map(\.count), [4096, 4096, 1808])
+        XCTAssertEqual(pieces.reduce(Data(), +), paste)
+    }
+
+    /// An open still being written when the link drops belongs to the old connection: the new
+    /// one opens the session again, so it does not stay dimmed on a live link.
+    func testAnOpenWrittenAcrossADropOpensAgain() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        let pane = await core.openPane(id: id, cols: 80, rows: 24)
+        let draining = Task { for await _ in pane {} }
+        defer { draining.cancel() }
+        await until("a dial") { await link.dials == 1 }
+        await link.holdTheNextOpen()
+        await link.say(hello())
+        await until("the open") { await sent("open", on: link).count == 1 }
+
+        await link.close()
+        await core.tryAgain()
+        await until("a redial") { await link.dials == 2 }
+        await link.releaseOpen()
+        try await Task.sleep(for: .milliseconds(100))
+        await link.say(hello())
+        await until("a second open") { await sent("open", on: link).count == 2 }
+    }
+}

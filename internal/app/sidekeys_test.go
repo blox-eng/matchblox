@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,11 +117,12 @@ func TestEnterSendsTheLineToItsSession(t *testing.T) {
 		t.Fatalf("the line still holds %q", m.lines[m.chosenSide()])
 	}
 
-	home, ws := newFake(), newFake()
-	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2", Conn: ws}}})
+	home := newFake()
+	ws := home.peerView("ws-2")
+	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2"}}})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 38})
 	next, _ = next.Update(stateMsg(hostState()))
-	next, _ = next.Update(peerMsg{host: "ws-2", conn: ws, msg: stateMsg(hostState(sess(4242, "flint-auth", "%7", nil)))})
+	next, _ = next.Update(linkState("ws-2", hostState(sess(4242, "flint-auth", "%7", nil))))
 	p := next.(Model)
 	p.tab = tabSessions
 	p = pressOn(typeLine(p, "go on"), "enter")
@@ -427,11 +429,12 @@ func TestHeldByStokerOneReleases(t *testing.T) {
 // TestUnreachedHostKeepsTheText: the text stays, the line says why, and
 // nothing retries.
 func TestUnreachedHostKeepsTheText(t *testing.T) {
-	home, ws := newFake(), newFake()
-	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2", Conn: ws}}})
+	home := newFake()
+	ws := home.peerView("ws-2")
+	var next tea.Model = New(Options{NoMotion: true, Conn: home, Peers: []Peer{{Host: "ws-2"}}})
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 38})
 	next, _ = next.Update(stateMsg(hostState()))
-	next, _ = next.Update(peerMsg{host: "ws-2", conn: ws, msg: stateMsg(hostState(sess(4242, "flint-auth", "%7", nil)))})
+	next, _ = next.Update(linkState("ws-2", hostState(sess(4242, "flint-auth", "%7", nil))))
 	m := next.(Model)
 	m.tab = tabSessions
 	m.peers[m.peerAt("ws-2")].lost = true
@@ -492,15 +495,16 @@ func TestAQuestionInThePaneIsNotDrawnTwice(t *testing.T) {
 func peerSide(t *testing.T, home, peer proto.State) (Model, *fakeConn, *fakeConn) {
 	t.Helper()
 	clock := boardAt
-	hc, ws := newFake(), newFake()
-	m := New(Options{NoMotion: true, Conn: hc, Peers: []Peer{{Host: "ws-2", Conn: ws}}})
+	hc := newFake()
+	ws := hc.peerView("ws-2")
+	m := New(Options{NoMotion: true, Conn: hc, Peers: []Peer{{Host: "ws-2"}}})
 	m.opt.Now = func() time.Time { return clock }
 	m.tab = tabSessions
 	m.tell("digit")
 	var next tea.Model = m
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 160, Height: 38})
 	next, _ = next.Update(stateMsg(home))
-	next, _ = next.Update(peerMsg{host: "ws-2", conn: ws, msg: stateMsg(peer)})
+	next, _ = next.Update(linkState("ws-2", peer))
 	m = next.(Model)
 	for _, s := range m.all.sessions {
 		if s.Host == "ws-2" {
@@ -592,7 +596,7 @@ func TestRefusedPeerAnswerClearsAndSays(t *testing.T) {
 	if _, sent := m.chatMarks(s); sent != 1 {
 		t.Fatalf("sent %d, want 1", sent)
 	}
-	next, cmd := m.Update(peerMsg{host: "ws-2", conn: ws, msg: resultMsg{ActID: "a" + strconv.Itoa(m.acts), Err: "the pane moved"}})
+	next, cmd := m.Update(resultMsg{ActID: "a" + strconv.Itoa(m.acts), Err: "the pane moved"})
 	drain(cmd)
 	m = next.(Model)
 	if _, sent := m.chatMarks(s); sent != 0 || !strings.Contains(m.noticeText, "the pane moved") {
@@ -611,12 +615,14 @@ func TestPeerAnswerGoesToThePeerOnly(t *testing.T) {
 	}
 }
 
+// With this machine's service down, an answer to ws-2 has no way there:
+// the service carries it. It goes nowhere, and the console says why.
 func TestAnswerToAPeerWhileHomeIsDown(t *testing.T) {
 	m, home, ws := peerSide(t, hostState(), askingPeer())
 	m.lost = true
 	m = pressOn(m, "1", "1")
-	if got := answerActs(ws); len(got) != 1 || len(answerActs(home)) != 0 {
-		t.Fatalf("ws-2 got %+v, home %+v", got, answerActs(home))
+	if got := answerActs(ws); len(got) != 0 || len(answerActs(home)) != 0 || m.noticeText != "not sent: ws-2 is not reached" {
+		t.Fatalf("ws-2 got %+v, home %+v, flash %q, notice %q", got, answerActs(home), m.flash, m.noticeText)
 	}
 }
 
@@ -628,7 +634,7 @@ func TestLostConnPutsTheTextBack(t *testing.T) {
 	if len(messageActs(ws)) != 1 || m.lines[m.chosenSide()] != "" {
 		t.Fatalf("sent %+v, the line holds %q", messageActs(ws), m.lines[m.chosenSide()])
 	}
-	next, cmd := m.Update(peerMsg{host: "ws-2", conn: ws, msg: lostMsg{errors.New("eof"), ws}})
+	next, cmd := m.Update(linkLost("ws-2", io.EOF))
 	drain(cmd)
 	m = next.(Model)
 	if got := m.lines[m.chosenSide()]; got != "go on" {

@@ -6,7 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -208,120 +208,27 @@ func TestPhoneChainIsNamedByItsOwnName(t *testing.T) {
 
 var update = flag.Bool("update", false, "write the vectors in testdata/phone from the hand-built values")
 
+// phoneVector is what Pocket reads; internal/service writes it from the
+// desk list's fixture (TestPhoneGoldenMatchesTheVector).
 const phoneVector = "../../testdata/phone/demo.json"
 
-// TestPhoneGoldenMatchesTheVector pins the phone state Go sends and Pocket
-// reads: the mockup's two computers, 5 cards and 4 other sessions.
-func TestPhoneGoldenMatchesTheVector(t *testing.T) {
-	at := time.Date(2026, 11, 29, 9, 41, 0, 0, time.UTC)
-	ago := func(m int) time.Time { return at.Add(-time.Duration(m) * time.Minute) }
-
-	var desk state.Doc
-	desk.At = at
-	desk.Git = &gitscan.Report{Repos: []gitscan.Repo{{Path: "/srv/work/matchblox"}, {Path: "/srv/work/billing"}}}
-	desk.Sessions = []sample.Session{
-		{
-			Number: 1, Pane: "%1", Name: "ios-native-list", Agent: "claude", SessionID: "d1",
-			Cwd: "/srv/work/matchblox/ios", StatusAt: at,
-			Said: "The list can be fed three ways.\nEach keeps the phone free of paths.\nHow should the native list be fed?",
-			Ask: &said.Ask{ID: "toolu_1", Questions: []said.Question{{
-				Question: "How should the native list be fed?",
-				Header:   "Feed",
-				Options: []said.Option{
-					{Label: "Phone state", Description: "a trimmed snapshot from the service"},
-					{Label: "Drawn cells", Description: "parse the terminal as today"},
-					{Label: "Both", Description: "phone state first, cells as a fallback"},
-				},
-			}}},
-		},
-		{
-			Number: 2, Pane: "%2", Name: "rate-limits", Agent: "codex", SessionID: "d2",
-			Cwd: "/srv/work/billing", StatusAt: ago(1), Permits: true,
-			Said: "Run the limits migration on the test database?",
-		},
-		{
-			Number: 3, Pane: "%3", Name: "pocket-belt", Agent: "claude", SessionID: "d3",
-			Cwd: "/srv/work/matchblox", StatusAt: ago(2),
-			Said: "The belt scrolls with felt detents.\nTests pass.",
-		},
-		{
-			Number: 4, Pane: "%4", Name: "billing-fix", Agent: "claude", SessionID: "d4",
-			Cwd: "/srv/work/billing/api", StatusAt: ago(6), Busy: true,
-			Said: "Reading the invoice totals.",
-		},
-		{
-			Number: 5, Pane: "%5", Name: "desk-frame", Agent: "codex", SessionID: "d5",
-			Cwd: "/srv/work/matchblox/internal/app", StatusAt: ago(3), Busy: true,
-			Said: "Drawing the frame around the list.",
-		},
-		{
-			Number: 6, Pane: "%6", Name: "old-spike", Agent: "claude", SessionID: "d6",
-			Cwd: "/srv/work/matchblox", StatusAt: ago(90),
-			Said: "Parked until the spike is needed.",
-		},
-	}
-	desk.Holds = []Hold{{SessionID: "d6", Pane: "%6"}}
-	desk.Chains = &state.ChainsView{Chains: []chains.Chain{
-		{ID: "c1", Name: "ios-native-list", Members: []chains.Member{
-			{SessionID: "d1", Pane: "%1"}, {SessionID: "d3", Pane: "%3"}, {SessionID: "d5", Pane: "%5"},
-		}},
-		{ID: "c2", Name: "rate-limits", Members: []chains.Member{
-			{SessionID: "d2", Pane: "%2"}, {SessionID: "d4", Pane: "%4"},
-		}},
-	}}
-	desk.Limits = []limits.Account{{
-		Provider: "anthropic", Account: "Max",
-		Windows: []limits.Window{{UsedPct: 42, Minutes: 300, ResetsAt: at.Add(2 * time.Hour)}},
-	}}
-
-	var buildBox state.Doc
-	buildBox.At = at
-	buildBox.Git = &gitscan.Report{Repos: []gitscan.Repo{{Path: "/srv/build/site"}, {Path: "/srv/build/billing"}}}
-	buildBox.Sessions = []sample.Session{
-		{
-			Number: 1, Pane: "%1", Name: "docs-site", Agent: "codex", SessionID: "b1",
-			Cwd: "/srv/build/site/docs", StatusAt: ago(4),
-			Said: "The docs build is green.\nThree pages moved under Guides.",
-		},
-		{
-			Number: 2, Pane: "%2", Name: "invoice-pdf", Agent: "claude", SessionID: "b2",
-			Cwd: "/srv/build/billing", StatusAt: ago(1),
-			Said: "Which font should the invoice PDF use?",
-			Ask: &said.Ask{ID: "toolu_9", Questions: []said.Question{{
-				Question: "Which font should the invoice PDF use?",
-				Options:  []said.Option{{Label: "Inter"}, {Label: "Source Serif"}},
-			}}},
-		},
-		{
-			Number: 3, Pane: "%3", Name: "landing-copy", Agent: "claude", SessionID: "b3",
-			Cwd: "/srv/build/site", StatusAt: ago(2), Busy: true,
-			Said: "Rewriting the hero line.",
-		},
-	}
-	buildBox.Chains = &state.ChainsView{Chains: []chains.Chain{
-		{ID: "c3", Name: "invoice-pdf", Members: []chains.Member{{SessionID: "b2", Pane: "%2"}}},
-	}}
-
-	got, err := json.MarshalIndent([]PhoneState{Phone(desk, "desk"), Phone(buildBox, "build-box")}, "", "  ")
+// TestPhoneVectorIsWhatProtoWrites: every key and value of the vector is
+// one PhoneState writes, in its order and spelling.
+func TestPhoneVectorIsWhatProtoWrites(t *testing.T) {
+	want, err := os.ReadFile(phoneVector)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got = append(got, '\n')
-
-	if *update {
-		if err := os.MkdirAll(filepath.Dir(phoneVector), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(phoneVector, got, 0o644); err != nil {
-			t.Fatal(err)
-		}
+	var states []PhoneState
+	if err := json.Unmarshal(want, &states); err != nil {
+		t.Fatal(err)
 	}
-	want, err := os.ReadFile(phoneVector)
+	got, err := json.MarshalIndent(states, "", "  ")
 	if err != nil {
-		t.Fatalf("read the vector (run with -update to write it): %v", err)
+		t.Fatal(err)
 	}
-	if !bytes.Equal(got, want) {
-		t.Errorf("phone state differs from %s; run with -update if the change is meant:\n%s", phoneVector, got)
+	if got = append(got, '\n'); !bytes.Equal(got, want) {
+		t.Errorf("PhoneState writes %s otherwise:\n%s", phoneVector, got)
 	}
 }
 
@@ -356,6 +263,54 @@ func TestIsPhoneID(t *testing.T) {
 	for _, v := range []string{"A1B2C3D4E5F6", "a1b2c3d4e5f", "a1b2c3d4e5f60", "../../etc/pa", "%3", ""} {
 		if IsPhoneID(v) {
 			t.Errorf("%q is a phone id", v)
+		}
+	}
+}
+
+// TestPhoneStateNamesHostsAndGroups: the desk's list names each row's
+// machine, group and hold end, and each machine's reach, and an old list
+// that has none of them carries none of their keys.
+func TestPhoneStateNamesHostsAndGroups(t *testing.T) {
+	held := time.Date(2026, 12, 3, 10, 15, 0, 0, time.UTC)
+	want := PhoneState{
+		Host: "desk",
+		At:   time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+		Sessions: []PhoneSession{
+			{ID: "b2c3d4e5f6a1", Pane: "%4", Name: "api", Agent: "claude", Host: "build-box", Word: "waits", Group: "WAITS", Asks: true},
+			{ID: "c3d4e5f6a1b2", Pane: "%2", Name: "docs", Agent: "claude", Host: "desk", Word: "idle", Group: "HELD", HeldUntil: held},
+			{ID: "d4e5f6a1b2c3", Pane: "%5", Name: "chain", Agent: "claude", Host: "desk", Word: "idle", Group: "READY", Headless: true},
+		},
+		Hosts: []PhoneHost{
+			{Name: "desk", HostKeys: []string{"SHA256:desk"}, Host8: "d35k0001", Reachable: true,
+				Meters: []PhoneMeter{{Account: "work", Window: "5h", Percent: 40}}},
+			{Name: "build-box", HostKeys: []string{"SHA256:bb-ed", "SHA256:bb-rsa"}, Host8: "b0x00001", Why: "ssh: connect timed out"},
+		},
+	}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"group":"WAITS"`, `"asks":true`, `"held_until":"2026-12-03T10:15:00Z"`, `"headless":true`,
+		`"hosts":[`, `"host_keys":["SHA256:desk"]`, `"host8":"d35k0001"`, `"reachable":true`, `"why":"ssh: connect timed out"`} {
+		if !bytes.Contains(b, []byte(k)) {
+			t.Errorf("list lacks %s: %s", k, b)
+		}
+	}
+	var got PhoneState
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("round trip = %+v, want %+v", got, want)
+	}
+
+	old, err := json.Marshal(PhoneState{Sessions: []PhoneSession{{ID: "a1b2c3d4e5f6"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"group", "asks", "headless", "held_until", "hosts"} {
+		if bytes.Contains(old, []byte(`"`+k+`"`)) {
+			t.Errorf("an old list carries %q: %s", k, old)
 		}
 	}
 }

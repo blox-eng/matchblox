@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/remote"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -32,7 +34,7 @@ func twoHostBoard(t *testing.T, w int, name string) (Model, map[string]*fakeConn
 	now := lostAt
 	m, _, conns := hostsAt(t, &now, "", w, 30, "ws-1")
 	m = upd(t, m, stateMsg(hostState(sess(1, "hearth-api", "%1", busy))))
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(hostState(sess(2, name, "%2", busy)))})
+	m = upd(t, m, linkState("ws-1", hostState(sess(2, name, "%2", busy))))
 	return consoleOn(m), conns
 }
 
@@ -79,14 +81,14 @@ func TestACardNamesAnotherHost(t *testing.T) {
 // frame; from 30 s its rows are faint, and the list's foot names it.
 func TestAStaleHostsRowsSayTheirAge(t *testing.T) {
 	now := lostAt.Add(-time.Second)
-	m, _, conns := hostsAt(t, &now, "", 196, 30, "ws-1")
+	m, _, _ := hostsAt(t, &now, "", 196, 30, "ws-1")
 	home, peer := hostState(sess(1, "hearth-api", "%1", busy)), hostState(sess(2, "spark-docs", "%2", busy))
 	m = upd(t, m, stateMsg(stateAt(home, now)))
-	m = consoleOn(upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(peer)}))
+	m = consoleOn(upd(t, m, linkState("ws-1", peer)))
 	before := frameOf(m)
 	now = lostAt
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: stateMsg(peer)})
-	m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: lostMsg{err: io.EOF, conn: conns["ws-1"]}})
+	m = upd(t, m, linkState("ws-1", peer))
+	m = upd(t, m, linkLost("ws-1", io.EOF))
 	for _, at := range []time.Duration{0, 29 * time.Second} {
 		now = lostAt.Add(at)
 		m = upd(t, m, stateMsg(stateAt(home, now)))
@@ -113,24 +115,26 @@ func TestAStaleHostsRowsSayTheirAge(t *testing.T) {
 // the fix: matchblox connect, or for a host that does not answer, the
 // command to see why.
 func TestABlockedHostSaysWhyAndItsFix(t *testing.T) {
-	blocked := func(t *testing.T, msg func(*fakeConn) any) Model {
+	blocked := func(t *testing.T, msgs ...tea.Msg) Model {
 		t.Helper()
 		now := lostAt
-		m, _, conns := hostsAt(t, &now, "", 120, 30, "ws-1")
+		m, _, _ := hostsAt(t, &now, "", 120, 30, "ws-1")
 		m = upd(t, m, stateMsg(hostState(sess(1, "hearth-api", "%1", nil))))
-		m = upd(t, m, peerMsg{host: "ws-1", conn: conns["ws-1"], msg: msg(conns["ws-1"])})
+		for _, msg := range msgs {
+			m = upd(t, m, msg)
+		}
 		m = consoleOn(m)
 		m.toList()
 		return m
 	}
 	for _, c := range []struct {
 		name string
-		msg  func(*fakeConn) any
+		msg  tea.Msg
 		says string
 	}{
-		{"another version", func(*fakeConn) any { return helloMsg(proto.Hello{Version: proto.Version - 1}) },
+		{"another version", linkHello("ws-1", proto.Hello{Version: proto.Version - 1}),
 			fmt.Sprintf("ws-1: is version %d, the console is version %d.", proto.Version-1, proto.Version)},
-		{"not connected", func(c *fakeConn) any { return lostMsg{err: fmt.Errorf("ws-1: %w", remote.ErrNotConnected), conn: c} },
+		{"not connected", linkLost("ws-1", fmt.Errorf("ws-1: %w", remote.ErrNotConnected)),
 			"ws-1: is not connected."},
 	} {
 		m := blocked(t, c.msg)
@@ -147,7 +151,8 @@ func TestABlockedHostSaysWhyAndItsFix(t *testing.T) {
 		}
 	}
 
-	m := tapText(t, blocked(t, func(c *fakeConn) any { return silentMsg{c} }), "! ws-1 blocked")
+	live := hostsMsg{Hosts: []proto.HostLink{{Name: "ws-1", Status: "live"}}}
+	m := tapText(t, blocked(t, live, peerMsg{host: "ws-1", epoch: 1, msg: silentMsg{}}), "! ws-1 blocked")
 	if f := strings.Join(frameOf(m), "\n"); !strings.Contains(f, "ws-1: does not answer.") || !strings.Contains(f, "run ssh ws-1 matchblox status to see why") {
 		t.Fatalf("the silent host's place:\n%s", f)
 	}

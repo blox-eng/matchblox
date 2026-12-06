@@ -1030,16 +1030,16 @@ func (s *Sampler) sampleSessions(snap *Snapshot, panes []Pane, procs map[int]pro
 
 // cursorNotAnswered is the fix of Cursor's limits while its token is read,
 // or after a call to its API that gave no reading yet.
-const cursorNotAnswered = "Cursor's API has not answered yet"
+const cursorNotAnswered = "Grok Build's API has not answered yet"
 
 // cursorSignedOut is the fix of Cursor's limits once a read found no login token:
 // matchblox reads it again every 30 s.
-const cursorSignedOut = "no Cursor login token read yet"
+const cursorSignedOut = "no Grok Build login token read yet"
 
 // cursorUnreadable is the fix of Cursor's limits once a read of its login
 // token ended in an error other than a missing login (a denied Keychain): no
 // call was made, and the token is read again after the interval.
-const cursorUnreadable = "Cursor's login token could not be read"
+const cursorUnreadable = "Grok Build's login token could not be read"
 
 // agentName is the configured agent a process runs, or "". An agent looks
 // different in /proc depending on how it was installed: a native binary or

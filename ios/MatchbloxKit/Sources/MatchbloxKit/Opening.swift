@@ -4,7 +4,9 @@ public enum Route: Equatable, Sendable {
     case scan
     case demoScan
     case pair(PairDraft)
-    case console(Host, open: Int?)
+    case console(Host)
+    /// One session of a host, by its phone id. A link and the kept place carry no name: "".
+    case session(Host, id: String, name: String)
     /// The agents that need the owner, over every paired host.
     case needsYou
     case hosts
@@ -13,16 +15,22 @@ public enum Route: Equatable, Sendable {
 }
 
 public enum Opening {
-    /// No host opens home (pair or demo). The console Pocket left from opens again while its
-    /// host is paired. Any other paired host opens Needs you, over every host.
-    public static func first(hosts: [Host], last: LastPlace = LastPlace()) -> Route {
+    /// No host opens home (pair or demo). The place Pocket left from opens again while its host
+    /// is paired, in the mode `Raw console` is in now: a kept console opens Needs you with it
+    /// off, and a kept session its computer's console with it on. Else Needs you, over every host.
+    public static func first(hosts: [Host], last: LastPlace = LastPlace(), raw: Bool) -> Route {
         if hosts.isEmpty { return .hosts }
-        return last.route(hosts: hosts) ?? .needsYou
+        switch last.route(hosts: hosts) {
+        case .console(let host)?: return raw ? .console(host) : .needsYou
+        case .session(let host, _, _)? where raw: return .console(host)
+        case let kept?: return kept
+        case nil: return .needsYou
+        }
     }
 
     /// A host whose matchblox speaks no phone mode opens its console, as before Needs you.
     public static func fallback(host: Host) -> Route {
-        .console(host, open: nil)
+        .console(host)
     }
 
     /// Why a Needs you feed stopped trying: the console's words for a key the person must fix,
@@ -34,11 +42,35 @@ public enum Opening {
         }
     }
 
+    /// Face ID was cancelled or failed: every feed and session stops with this line, and one Try
+    /// again opens them all.
+    public static let faceIDLine = "Face ID did not unlock. Tap Try again."
+
+    /// The key would not load for a reason other than Face ID.
+    public static func keyLockedLine(host: String) -> String {
+        "The key of \(host) is still locked. Tap Try again to unlock it."
+    }
+
     /// The one line over that console: which side to update.
     public static func fallbackLine(host: String, update: PhoneStream.Outdated) -> String {
         switch update {
         case .host: "Update matchblox on \(host) for the native list"
         case .pocket: "Update Pocket for the native list of \(host)"
+        }
+    }
+
+    /// What is too old for Pocket to open sessions on a computer.
+    public enum Update: Equatable, Sendable {
+        case matchblox
+        case tmux
+        case pocket
+    }
+
+    public static func updateLine(host: String, need: Update) -> String {
+        switch need {
+        case .matchblox: "Update matchblox on \(host) to open sessions in Pocket"
+        case .tmux: "Update tmux on \(host) to 3.2 or later to open sessions in Pocket"
+        case .pocket: "Update Pocket to open sessions on \(host)"
         }
     }
 
@@ -63,6 +95,13 @@ public enum Opening {
 
     public static func stopsAtOnceMessage(host: String) -> String {
         "matchblox console on \(host) stops at once. Run matchblox console on the host to see why, then tap Try again."
+    }
+
+    /// How long an opened console may draw nothing before Pocket says so.
+    public static let firstDrawWait = Duration.seconds(15)
+
+    public static func silentMessage(host: String) -> String {
+        "matchblox console on \(host) opened but shows nothing. Tap Try again."
     }
 
     public static func endedMessage(host: String) -> String {

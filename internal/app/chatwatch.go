@@ -194,14 +194,10 @@ func (m Model) watchConn(host string) transport.Conn {
 		}
 		return m.conn
 	}
-	i := m.peerAt(host)
-	if i < 0 {
+	if m.refusal(host) != "" || m.peerAt(host) < 0 {
 		return nil
 	}
-	if l := m.peers[i]; l.conn != nil && !l.lost && !l.mismatch && !l.redialing {
-		return l.conn
-	}
-	return nil
+	return m.conn // the service carries it to the host
 }
 
 // watchOn asks host's service to send the screen of pane, or of none for
@@ -213,16 +209,15 @@ func (m Model) watchOn(host, pane string) tea.Cmd {
 		return nil
 	}
 	act := proto.Act{RecID: proto.WatchPrefix + pane}
-	send := func() tea.Msg {
+	if host != m.opt.Host {
+		act.Host = host
+	}
+	return func() tea.Msg {
 		if err := c.Send(proto.KindAct, watchActID+pane, act); err != nil {
 			return lostMsg{err, c}
 		}
 		return nil
 	}
-	if host == m.opt.Host {
-		return send
-	}
-	return toPeer(host, send)
 }
 
 // screenFrom keeps a screen host sent when it is of the watched pane: a
@@ -290,6 +285,9 @@ func (m *Model) sendKeySeen(s sample.Session, text string, seen time.Time) (cmd 
 		return nil, "not sent: no service · it redials"
 	}
 	act := proto.Act{RecID: proto.KeysPrefix + s.Pane, Text: text, PID: s.PID, Start: s.Start, Seen: seen}
+	if s.Host != m.opt.Host {
+		act.Host = s.Host
+	}
 	if m.keysOut.conn != m.conn { // a new connection: no answer comes for the old one's keys
 		m.keysOut = keysOut{conn: m.conn}
 	}

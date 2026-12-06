@@ -33,7 +33,7 @@ func homeWithPhoneID(t *testing.T) string {
 	return home
 }
 
-func noNames() (map[int]string, map[int]string, map[int]string) { return nil, nil, nil }
+func noNames() proto.Names { return proto.Names{} }
 
 func registerLine(t *testing.T, r push.RegisterRequest) string {
 	t.Helper()
@@ -44,7 +44,7 @@ func registerLine(t *testing.T, r push.RegisterRequest) string {
 	return string(b) + "\n"
 }
 
-func register(t *testing.T, home, id, in string, names func() (map[int]string, map[int]string, map[int]string)) string {
+func register(t *testing.T, home, id, in string, names func() proto.Names) string {
 	t.Helper()
 	var out bytes.Buffer
 	if err := registerMain(home, strings.NewReader(in), &out, id, names); err != nil {
@@ -55,14 +55,15 @@ func register(t *testing.T, home, id, in string, names func() (map[int]string, m
 
 func TestRegisterRepliesTheNames(t *testing.T) {
 	home := homeWithPhoneID(t)
-	names := func() (map[int]string, map[int]string, map[int]string) {
-		return map[int]string{1: "api", 3: "docs"}, map[int]string{2: "claude work"}, map[int]string{1: "hearth"}
+	names := func() proto.Names {
+		return proto.Names{Sessions: map[int]string{1: "api", 3: "docs"}, Accounts: map[int]string{2: "claude work"}, Chains: map[int]string{1: "hearth"},
+			Machines: map[string]string{"f12aa1c5": "build-box"}}
 	}
 	before := time.Now()
 	req := push.RegisterRequest{DeviceToken: "tok", Grants: map[string]string{"device:tok": "g"}, NotifyKey: make([]byte, 32), Buzz: true,
 		Island: &push.IslandReg{StartToken: "start", Channel: "chan"}}
 	got := register(t, home, regID, registerLine(t, req), names)
-	if want := `{"ok":true,"sessions":{"1":"api","3":"docs"},"accounts":{"2":"claude work"},"chains":{"1":"hearth"}}` + "\n"; got != want {
+	if want := `{"ok":true,"sessions":{"1":"api","3":"docs"},"accounts":{"2":"claude work"},"chains":{"1":"hearth"},"machines":{"f12aa1c5":"build-box"}}` + "\n"; got != want {
 		t.Fatalf("reply = %s, want %s", got, want)
 	}
 	rs, err := setup.Registrations(home)
@@ -156,17 +157,19 @@ func TestServiceNamesAsksTheService(t *testing.T) {
 			return
 		}
 		c.Send(proto.KindResult, env.ID, proto.Result{ActID: env.ID, Names: &proto.Names{
-			Sessions: map[int]string{4: "api"}, Accounts: map[int]string{1: "claude work"}, Chains: map[int]string{2: "hearth"}}})
+			Sessions: map[int]string{4: "api"}, Accounts: map[int]string{1: "claude work"}, Chains: map[int]string{2: "hearth"},
+			Machines: map[string]string{"f12aa1c5": "build-box"}}})
 	}()
-	ss, as, cs := serviceNames(sock)
-	if ss[4] != "api" || len(ss) != 1 || as[1] != "claude work" || len(as) != 1 || cs[2] != "hearth" || len(cs) != 1 {
-		t.Fatalf("names = %v, %v, %v", ss, as, cs)
+	n := serviceNames(sock)
+	if n.Sessions[4] != "api" || len(n.Sessions) != 1 || n.Accounts[1] != "claude work" || len(n.Accounts) != 1 ||
+		n.Chains[2] != "hearth" || len(n.Chains) != 1 || n.Machines["f12aa1c5"] != "build-box" || len(n.Machines) != 1 {
+		t.Fatalf("names = %+v", n)
 	}
 }
 
 func TestServiceNamesWithoutAServiceAreEmpty(t *testing.T) {
-	if ss, as, cs := serviceNames(isolate(t)); len(ss) != 0 || len(as) != 0 || len(cs) != 0 {
-		t.Fatalf("names = %v, %v", ss, as)
+	if n := serviceNames(isolate(t)); len(n.Sessions) != 0 || len(n.Accounts) != 0 || len(n.Chains) != 0 || len(n.Machines) != 0 {
+		t.Fatalf("names = %+v", n)
 	}
 }
 

@@ -2,11 +2,21 @@ package service
 
 import (
 	"context"
+	"time"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/stoker"
+)
+
+// expireEvery is how often a snooze's end is looked at between samples.
+const expireEvery = 30 * time.Second
+
+const (
+	snoozeRefused = "Snooze takes 15m, 1h or asks"
+	stokerHolds   = "The stoker holds this session"
 )
 
 // Text the stoker types to a session it holds and to one it lets go.
@@ -81,9 +91,14 @@ func (s *Service) holdAt(pane string) (holds.Hold, bool) {
 // yet. A later sample that sees an id Rebinds the hold onto it.
 func parkPendingID(pane string) string { return "pane:" + pane }
 
-// park toggles the builder's hold on the session in pane: nothing types
-// into a parked session, and the stoker leaves it alone.
-func (s *Service) park(pane string) proto.Result {
+// park sets the builder's hold on the session in pane: text "" toggles
+// it, as a console's z does; "on" holds and "off" lets go, whatever it was,
+// as a phone asks. Nothing types into a parked session, and the stoker
+// leaves it alone.
+func (s *Service) park(pane, text string) proto.Result {
+	if text != "" && text != "on" && text != "off" {
+		return proto.Result{Err: phoneParkText}
+	}
 	if s.Holds == nil {
 		return proto.Result{Err: "parking is off"}
 	}
@@ -91,15 +106,34 @@ func (s *Service) park(pane string) proto.Result {
 		if h.By == holds.ByStoker {
 			return proto.Result{Err: h.Name + " is held by the stoker: z lets it go"}
 		}
+		if text == "on" {
+			if h.Until.IsZero() && !h.UntilAsks {
+				return proto.Result{}
+			}
+			h.Until, h.UntilAsks = time.Time{}, false // a snooze held on lifts no more
+			return s.setHold(h)
+		}
 		if _, _, err := s.Holds.Release(h.SessionID); err != nil {
 			return proto.Result{Err: err.Error()}
 		}
 		s.republish()
 		return proto.Result{}
 	}
-	x, ok := s.sessionAt(pane)
+	if text == "off" {
+		return proto.Result{}
+	}
+	h, ok := s.newHold(pane)
 	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
+	}
+	return s.setHold(h)
+}
+
+// newHold is the builder's hold on the session in pane.
+func (s *Service) newHold(pane string) (holds.Hold, bool) {
+	x, ok := s.sessionAt(pane)
+	if !ok {
+		return holds.Hold{}, false
 	}
 	id, rebind := x.SessionID, false
 	if id == "" {
@@ -107,11 +141,99 @@ func (s *Service) park(pane string) proto.Result {
 		// Park the pane until a sample sees one, then Rebind moves the hold.
 		id, rebind = parkPendingID(pane), true
 	}
-	if err := s.Holds.Set(holds.Hold{SessionID: id, Pane: pane, Name: x.Name, By: holds.ByYou, Rebind: rebind, At: s.now()}); err != nil {
+	return holds.Hold{SessionID: id, Pane: pane, Name: x.Name, By: holds.ByYou, Rebind: rebind, At: s.now()}, true
+}
+
+func (s *Service) setHold(h holds.Hold) proto.Result {
+	if err := s.Holds.Set(h); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.republish()
 	return proto.Result{}
+}
+
+// snooze holds the session in pane until text's end: 15m, 1h, or asks,
+// its next ask. A hold of yours keeps on with the new end; the stoker's
+// stays the stoker's.
+func (s *Service) snooze(pane, text string) proto.Result {
+	var until time.Time
+	switch text {
+	case "15m":
+		until = s.now().Add(15 * time.Minute)
+	case "1h":
+		until = s.now().Add(time.Hour)
+	case "asks":
+	default:
+		return proto.Result{Err: snoozeRefused}
+	}
+	if s.Holds == nil {
+		return proto.Result{Err: "parking is off"}
+	}
+	h, ok := s.holdAt(pane)
+	if ok && h.By == holds.ByStoker {
+		return proto.Result{Err: stokerHolds}
+	}
+	if !ok {
+		if h, ok = s.newHold(pane); !ok {
+			return proto.Result{Err: "no agent session in " + pane + " any more"}
+		}
+	}
+	h.Until, h.UntilAsks = until, text == "asks"
+	return s.setHold(h)
+}
+
+// asksOf says if a hold's session asks in sessions, by the desk list's
+// rule. A pane's pending hold is its session's.
+func asksOf(sessions []sample.Session) func(holds.Hold) bool {
+	asking := map[string]bool{}
+	for _, x := range sessions {
+		id := x.SessionID
+		if id == "" && x.Pane != "" {
+			id = parkPendingID(x.Pane)
+		}
+		if id != "" && desklist.Asks(x) {
+			asking[id] = true
+		}
+	}
+	return func(h holds.Hold) bool { return asking[h.SessionID] }
+}
+
+// expireLoop lifts the snoozes that ended, every expireEvery, between the
+// samples that lift them too.
+func (s *Service) expireLoop(ctx context.Context) {
+	ticks := s.expireTicks
+	if ticks == nil {
+		t := time.NewTicker(expireEvery)
+		defer t.Stop()
+		ticks = t.C
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks:
+			s.expireHolds()
+		}
+	}
+}
+
+// expireHolds lifts the snoozes that ended and shows it at once. A lifted
+// session that asks goes to the phone as any new ask does. A hold file that
+// will not write is said by the next sample's own Expire.
+func (s *Service) expireHolds() {
+	if s.Holds == nil {
+		return
+	}
+	s.mu.Lock()
+	asks := asksOf(s.cur.Sessions)
+	s.mu.Unlock()
+	if lifted, err := s.Holds.Expire(s.now(), asks); err != nil || len(lifted) == 0 {
+		return
+	}
+	s.republish()
+	if s.Push != nil {
+		s.Push.OnDoc(s.State().Doc)
+	}
 }
 
 // hold is the stoker's: it queues one message to the session, then holds

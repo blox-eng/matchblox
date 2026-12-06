@@ -3,6 +3,7 @@ import Foundation
 /// Pocket home words: rows, VoiceOver, remove question, footer, Live Activity line.
 public enum HomeCopy {
     public static let voiceOverBox = "Home, the box"
+    public static let firstRun = "Pair a host to see its agents on this phone."
 
     public static func voiceOverBack(label: String) -> String {
         "Back to \(label)"
@@ -30,10 +31,6 @@ public enum HomeCopy {
         var q = "remove \(label)? the phone forgets its key; matchblox pair brings it back."
         if isLive { q += " its console closes." }
         return q
-    }
-
-    public static func showDemoInFooter(hosts: [Host]) -> Bool {
-        !hosts.isEmpty && !hosts.contains(where: \.isDemo)
     }
 
     /// One line for the Live Activity row: host · buzz. The show choice has its own line.

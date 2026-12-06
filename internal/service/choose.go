@@ -60,7 +60,7 @@ const badPick = "not sent: a pick is a number from 1 to 9 and its option's text,
 // wait, a rule must read the menu on that screen too.
 func (s *Service) choose(ctx context.Context, pane string, a proto.Act) proto.Result {
 	console := s.aConsole(a.Console, a)
-	if !console && !s.takeTicket(pane, a) {
+	if !console && !s.takeTicket("", pane, a) {
 		return proto.Result{Err: "not sent: only the console or your paired phone answers a menu"}
 	}
 	if console && a.Confirm != "y" {

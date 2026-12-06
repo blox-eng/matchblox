@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"io"
 	"slices"
 	"strings"
@@ -44,7 +43,7 @@ func fourHosts(t *testing.T, home, gpu, box, ws proto.State) (Model, map[string]
 	m, _, conns := hostsAt(t, &now, "", 104, 30, "gpu-1", "box-3", "ws-1")
 	m = upd(t, m, stateMsg(stateAt(home, now)))
 	for host, st := range map[string]proto.State{"gpu-1": gpu, "box-3": box, "ws-1": ws} {
-		m = upd(t, m, peerMsg{host: host, conn: conns[host], msg: stateMsg(stateAt(st, now))})
+		m = upd(t, m, linkState(host, stateAt(st, now)))
 	}
 	return m, conns
 }
@@ -52,7 +51,7 @@ func fourHosts(t *testing.T, home, gpu, box, ws proto.State) (Model, map[string]
 // lose drops host's connection with err.
 func lose(t *testing.T, m Model, conns map[string]*fakeConn, host string, err error) Model {
 	t.Helper()
-	return upd(t, m, peerMsg{host: host, conn: conns[host], msg: lostMsg{err: err, conn: conns[host]}})
+	return upd(t, m, linkLost(host, err))
 }
 
 // machinesText is the region at width 104, without its styles.
@@ -97,7 +96,7 @@ func TestMachineRowAccountsHideTheEmail(t *testing.T) {
 	m, _ := fourHosts(t, healthy(), healthy(), healthy(), ws)
 	lines := machinesText(m)
 	block := machineBlock(lines, "ws-1")
-	for _, want := range []string{"Claude Max", "OpenAI Pro", "Cursor", "newco", "Google"} {
+	for _, want := range []string{"Claude Max", "OpenAI Pro", "Grok Build", "newco", "Google"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("ws-1's row has no %q:\n%s", want, block)
 		}
@@ -209,7 +208,7 @@ func TestLostMachineShowsNoFigures(t *testing.T) {
 		m, conns := fourHosts(t, healthy(), healthy(), healthy(), healthy())
 		m = lose(t, m, conns, "gpu-1", c.err)
 		l := m.peers[m.peerAt("gpu-1")]
-		why, _ := m.blockedWords(blockedHost{host: "gpu-1", err: cmp.Or(l.blocked, l.dialErr)})
+		why, _ := m.blockedWords(blockedHost{host: "gpu-1", err: l.blocked})
 		if c.why != "" && why != c.why {
 			t.Fatalf("blockedWords says %q, want %q", why, c.why)
 		}
@@ -327,7 +326,7 @@ func TestAccountsFoldWhenTheRowIsFull(t *testing.T) {
 	if strings.Contains(row, "Claude") || !strings.Contains(row, "io wait 77") {
 		t.Errorf("the full row did not fold its accounts: %q", row)
 	}
-	if !strings.Contains(under, "Claude Max · OpenAI Pro · Cursor") {
+	if !strings.Contains(under, "Claude Max · OpenAI Pro · Grok Build") {
 		t.Errorf("the folded accounts are not whole:\n%s", block)
 	}
 	if row, _, _ := strings.Cut(machineBlock(lines, "ws-1"), "\n"); !strings.Contains(row, "Claude Max") {
@@ -362,7 +361,7 @@ func TestMachineRowShowsOnlyAPlanAsAPlan(t *testing.T) {
 	m, _ := fourHosts(t, healthy(), healthy(), healthy(), ws)
 	lines := machinesText(m)
 	block := machineBlock(lines, "ws-1")
-	for _, want := range []string{"Cursor · ", "Claude Max", "account Pro"} {
+	for _, want := range []string{"Grok Build · ", "Claude Max", "account Pro"} {
 		if !strings.Contains(block, want) {
 			t.Errorf("ws-1's row has no %q:\n%s", want, block)
 		}
@@ -375,9 +374,9 @@ func TestMachineRowShowsOnlyAPlanAsAPlan(t *testing.T) {
 
 func TestRemoteHomeLostShowsWhyAndFix(t *testing.T) {
 	now := lostAt
-	m, homeConn, conns := hostsAt(t, &now, "dev-1", 104, 30, "gpu-1")
+	m, homeConn, _ := hostsAt(t, &now, "dev-1", 104, 30, "gpu-1")
 	m = upd(t, m, stateMsg(stateAt(healthy(), now)))
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: stateMsg(stateAt(healthy(), now))})
+	m = upd(t, m, linkState("gpu-1", stateAt(healthy(), now)))
 	m = upd(t, m, lostMsg{err: io.EOF, conn: homeConn})
 	lines := machinesText(m)
 	if got := machineRows(m, lines); !slices.Equal(got, []string{"dev-1", "gpu-1"}) {
@@ -399,8 +398,8 @@ func TestRemoteHomeLostShowsWhyAndFix(t *testing.T) {
 
 func TestRemoteHomeSilentShowsWhyAndFix(t *testing.T) {
 	now := lostAt
-	m, homeConn, conns := hostsAt(t, &now, "dev-1", 104, 30, "gpu-1")
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: conns["gpu-1"], msg: stateMsg(stateAt(healthy(), now))})
+	m, homeConn, _ := hostsAt(t, &now, "dev-1", 104, 30, "gpu-1")
+	m = upd(t, m, linkState("gpu-1", stateAt(healthy(), now)))
 	m = upd(t, m, silentMsg{homeConn})
 	why, fix := m.blockedWords(blockedHost{host: "dev-1", silent: true})
 	lines := machinesText(m)
@@ -597,13 +596,13 @@ func TestDownFromTheViewsReachesTheMachines(t *testing.T) {
 func threeMachines(t *testing.T, stated ...string) Model {
 	t.Helper()
 	now := lostAt
-	m, _, conns := hostsAt(t, &now, "", 104, 25, "gpu-1", "ws-1")
+	m, _, _ := hostsAt(t, &now, "", 104, 25, "gpu-1", "ws-1")
 	for _, h := range stated {
 		if h == "" {
 			m = upd(t, m, stateMsg(stateAt(healthy(), now)))
 			continue
 		}
-		m = upd(t, m, peerMsg{host: h, conn: conns[h], msg: stateMsg(stateAt(healthy(), now))})
+		m = upd(t, m, linkState(h, stateAt(healthy(), now)))
 	}
 	m.setTab(tabMachine)
 	return m
@@ -745,13 +744,13 @@ func TestQuietPeerShowsNoFigures(t *testing.T) {
 		{"a remote home", "dev-1", "dev-1", []string{"gpu-1"}},
 	} {
 		now := lostAt
-		m, _, conns := hostsAt(t, &now, c.home, 104, 30, c.peers...)
+		m, _, _ := hostsAt(t, &now, c.home, 104, 30, c.peers...)
 		send := func(host string) {
 			if host == c.home {
 				m = upd(t, m, stateMsg(stateAt(healthy(), now)))
 				return
 			}
-			m = upd(t, m, peerMsg{host: host, conn: conns[host], msg: stateMsg(stateAt(healthy(), now))})
+			m = upd(t, m, linkState(host, stateAt(healthy(), now)))
 		}
 		all := append([]string{c.home}, c.peers...)
 		for _, h := range all {
@@ -805,13 +804,13 @@ func TestSlowSamplingPeerKeepsItsFigures(t *testing.T) {
 		{"a remote home", "dev-1", "dev-1", []string{"gpu-1"}},
 	} {
 		now := lostAt.Add(-gap)
-		m, _, conns := hostsAt(t, &now, c.home, 104, 30, c.peers...)
+		m, _, _ := hostsAt(t, &now, c.home, 104, 30, c.peers...)
 		send := func(host string) {
 			if host == c.home {
 				m = upd(t, m, stateMsg(stateAt(healthy(), now)))
 				return
 			}
-			m = upd(t, m, peerMsg{host: host, conn: conns[host], msg: stateMsg(stateAt(healthy(), now))})
+			m = upd(t, m, linkState(host, stateAt(healthy(), now)))
 		}
 		all := append([]string{c.home}, c.peers...)
 		last := lostAt.Add(gap) // the slow host's last state

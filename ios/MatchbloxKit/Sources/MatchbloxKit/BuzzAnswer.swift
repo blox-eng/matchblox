@@ -83,9 +83,11 @@ public struct BuzzAnswer: Codable, Equatable, Sendable {
     // MARK: The host
 
     /// The one JSON line `matchblox push answer` reads (cmd/matchblox/answer.go `answerRequest`).
-    public func requestLine(pick choice: Choice) -> Data {
+    /// `host` names the machine of a wait the desk relays; "" for the desk's own.
+    public func requestLine(pick choice: Choice, host: String = "") -> Data {
         let p = pick(choice)
-        let request = Request(ticket: ticket, pane: pane, pid: pid, start: start, n: p.n, text: p.text, sign: sign)
+        let request = Request(
+            ticket: ticket, pane: pane, pid: pid, start: start, n: p.n, text: p.text, sign: sign, host: host.isEmpty ? nil : host)
         var d = try! JSONEncoder().encode(request)
         d.append(UInt8(ascii: "\n"))
         return d
@@ -99,6 +101,7 @@ public struct BuzzAnswer: Codable, Equatable, Sendable {
         let n: Int
         let text: String
         let sign: String
+        let host: String?
     }
 
     /// What `matchblox push answer` replies: `{"ok":true}`, or `{"ok":false,"error":"<words>"}`.

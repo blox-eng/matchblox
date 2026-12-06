@@ -123,7 +123,7 @@ func TestAgentsListsEachAgent(t *testing.T) {
 	for _, want := range [][]string{
 		{"AGENT", "VERSION", "SESSIONS", "UNKNOWN SCREEN"},
 		{"Claude Code", "2.3.1", "2", "1"},
-		{"Cursor", "2025.11", "1", "0"},
+		{"Grok Build", "2025.11", "1", "0"},
 		{"OpenCode", "-", "0", "no hooks: screen only"},
 	} {
 		if !hasRow(out, want...) {

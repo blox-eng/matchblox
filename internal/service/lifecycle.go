@@ -1385,7 +1385,7 @@ func (s *Service) account(n proto.NewSession) (*onAccount, error) {
 	if n.Agent == sample.CursorAgent && goos != "darwin" {
 		// On Linux the account's HOME links ~/.config, where the default
 		// keeps its sign-in.
-		return nil, errors.New("Cursor accounts run on macOS only for now") //nolint:staticcheck // Cursor is a name
+		return nil, errors.New("Grok Build accounts run on macOS only for now") //nolint:staticcheck // Grok Build is a name
 	}
 	if handLabel(n.Account) {
 		// A hand-made folder is never made here: only one a live session runs on.

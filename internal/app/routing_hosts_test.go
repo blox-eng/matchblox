@@ -25,11 +25,11 @@ func samePane(t *testing.T, peer func(*proto.State)) (tea.Model, *fakeConn, *fak
 	if peer != nil {
 		peer(&ws)
 	}
-	m, homeConn, wsConn := peered(nil)
+	m, homeConn, wsConn := peered()
 	var next tea.Model = m
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 132, Height: 30})
 	next, _ = next.Update(stateMsg(home))
-	next, _ = next.Update(peerMsg{host: "ws-1", conn: wsConn, msg: stateMsg(ws)})
+	next, _ = next.Update(linkState("ws-1", ws))
 	nm := next.(Model)
 	for _, k := range nm.sideWalk() {
 		nm.sideAt = k

@@ -75,7 +75,7 @@ func TestAskBeatsDone(t *testing.T) {
 		t.Fatal("DONE hid a wait")
 	}
 	if h := m.sideStateOf(s); h != sideNeed {
-		t.Fatalf("group %s, want NEEDS YOU", h.head())
+		t.Fatalf("group %s, want NEEDS YOU", h)
 	}
 }
 
@@ -83,7 +83,7 @@ func TestBusyToIdleWithNoAskIsDone(t *testing.T) {
 	m := busyThenIdle(t, nil)
 	s := doneRow(m)
 	if h := m.sideStateOf(s); h != sideDone {
-		t.Fatalf("group %s, want DONE", h.head())
+		t.Fatalf("group %s, want DONE", h)
 	}
 	g, ok := groupOfState(m.sideGroups(), sideDone)
 	if !ok || g.count != 1 {
@@ -114,7 +114,7 @@ func TestEnterLeavesDone(t *testing.T) {
 	}
 	m = applyKeysAt(m, s, boardAt)
 	if h := m.sideStateOf(doneRow(m)); h != sideIdle {
-		t.Fatalf("after keys: group %s, want IDLE", h.head())
+		t.Fatalf("after keys: group %s, want IDLE", h)
 	}
 	if n := m.doneCount(); n != 0 {
 		t.Fatalf("✓ %d done, want 0", n)
@@ -129,7 +129,7 @@ func TestArrowsDoNotLeaveDone(t *testing.T) {
 		drain(cmd)
 		m = next.(Model)
 		if h := m.sideStateOf(s); h != sideDone {
-			t.Fatalf("%s: group %s, want DONE", k, h.head())
+			t.Fatalf("%s: group %s, want DONE", k, h)
 		}
 	}
 	if got := keysActs(m); len(got) != 0 {
@@ -143,7 +143,7 @@ func TestStuckPRStaysNeedsYou(t *testing.T) {
 			st.Ships.Ships = append(st.Ships.Ships, shipFor(*s, 4556, shipStuck, note, 1, time.Hour))
 		})
 		if h := m.sideStateOf(doneRow(m)); h != sideNeed {
-			t.Fatalf("%s: group %s, want NEEDS YOU", note, h.head())
+			t.Fatalf("%s: group %s, want NEEDS YOU", note, h)
 		}
 	}
 }
@@ -164,7 +164,7 @@ func TestChainDoneMarkDoesNotCount(t *testing.T) {
 		}
 	}
 	if m.sideStateOf(finished) != sideDone {
-		t.Fatalf("nested member %s, want DONE", m.sideStateOf(finished).head())
+		t.Fatalf("nested member %s, want DONE", m.sideStateOf(finished))
 	}
 	if n := m.doneCount(); n != 0 {
 		t.Fatalf("✓ %d done counted a nested finished member", n)
@@ -180,7 +180,7 @@ func TestParkedAskStaysHeld(t *testing.T) {
 		askingIdle(st, s)
 	})
 	if h := m.sideStateOf(doneRow(m)); h != sideHeld {
-		t.Fatalf("group %s, want HELD (park beats ask)", h.head())
+		t.Fatalf("group %s, want HELD (park beats ask)", h)
 	}
 }
 
@@ -205,34 +205,34 @@ func TestKeysAtFollowsTheSnapshot(t *testing.T) {
 	s := doneRow(m)
 	m = applyKeysAt(m, s, boardAt)
 	if h := m.sideStateOf(doneRow(m)); h != sideIdle {
-		t.Fatalf("KeysAt set: group %s, want IDLE", h.head())
+		t.Fatalf("KeysAt set: group %s, want IDLE", h)
 	}
 	st := boardState(doneRow(m))
 	st.KeysAt = nil
 	next, _ := m.Update(stateMsg(st))
 	m = next.(Model)
 	if h := m.sideStateOf(doneRow(m)); h != sideDone { // this console saw the turn end
-		t.Fatalf("KeysAt nil, turn end seen: group %s, want DONE", h.head())
+		t.Fatalf("KeysAt nil, turn end seen: group %s, want DONE", h)
 	}
 
 	home := hostState(sess(1, "home-api", "%1", namedIdle("home-api", "sid-home")))
 	peer := hostState(sess(2, "peer-api", "%2", namedIdle("peer-api", "sid-peer")))
 	peer.KeysAt = map[string]time.Time{"sid-peer": time.Now().Add(time.Hour)}
-	m, ws := twoHosts(t, home, peer)
+	m, _ = twoHosts(t, home, peer)
 	if h := m.sideStateOf(sessionNamed(m, "sid-peer")); h != sideIdle {
-		t.Fatalf("peer KeysAt set: group %s, want IDLE", h.head())
+		t.Fatalf("peer KeysAt set: group %s, want IDLE", h)
 	}
 	home.KeysAt = nil
 	next, _ = m.Update(stateMsg(home))
 	m = next.(Model)
 	if h := m.sideStateOf(sessionNamed(m, "sid-peer")); h != sideIdle {
-		t.Fatalf("home snapshot wiped the peer's KeysAt: group %s", h.head())
+		t.Fatalf("home snapshot wiped the peer's KeysAt: group %s", h)
 	}
 	peer.KeysAt = nil
-	next, _ = m.Update(peerMsg{host: "ws-1", conn: ws, msg: stateMsg(peer)})
+	next, _ = m.Update(linkState("ws-1", peer))
 	m = next.(Model)
 	if h := m.sideStateOf(sessionNamed(m, "sid-peer")); h != sideIdle {
-		t.Fatalf("peer KeysAt nil, no turn end seen: group %s, want IDLE", h.head())
+		t.Fatalf("peer KeysAt nil, no turn end seen: group %s, want IDLE", h)
 	}
 }
 
@@ -251,7 +251,7 @@ func TestIdleSeenFirstIsNotDone(t *testing.T) {
 	m := boardFirstSeen(t, boardState(boardMatch("hearth-api", time.Hour), boardMatch("kindle-web", time.Hour)))
 	for _, s := range m.all.sessions {
 		if h := m.sideStateOf(s); h != sideIdle {
-			t.Fatalf("%s first seen idle: group %s, want IDLE", s.Name, h.head())
+			t.Fatalf("%s first seen idle: group %s, want IDLE", s.Name, h)
 		}
 	}
 	if n := m.doneCount(); n != 0 {
@@ -267,7 +267,7 @@ func TestKeysAtThenFinishedIsDone(t *testing.T) {
 	st.KeysAt = map[string]time.Time{s.SessionID: boardAt.Add(-time.Hour)}
 	m := boardFirstSeen(t, st)
 	if h := m.sideStateOf(doneRow(m)); h != sideDone {
-		t.Fatalf("group %s, want DONE", h.head())
+		t.Fatalf("group %s, want DONE", h)
 	}
 }
 
@@ -276,7 +276,7 @@ func TestKeysAtThenFinishedIsDone(t *testing.T) {
 func TestNoSessionIDLeavesDone(t *testing.T) {
 	m := withBeside(busyThenIdle(t, func(_ *proto.State, s *sample.Session) { s.SessionID = "" }))
 	if h := m.sideStateOf(doneRow(m)); h != sideDone {
-		t.Fatalf("before ⏎: group %s, want DONE", h.head())
+		t.Fatalf("before ⏎: group %s, want DONE", h)
 	}
 	next, cmd := key(m, "enter")
 	drain(cmd)

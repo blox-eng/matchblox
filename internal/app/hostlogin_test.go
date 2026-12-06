@@ -33,7 +33,7 @@ type loginHosts struct {
 func twoLogins(t *testing.T, first string) loginHosts {
 	t.Helper()
 	h := loginHosts{gpu: newFake(), checks: &[][]string{}, opens: &[][]string{}}
-	m := New(Options{NoMotion: true, Host: "ws-1", Conn: newFake(), Peers: []Peer{{Host: "gpu-1", Conn: h.gpu}},
+	m := New(Options{NoMotion: true, Host: "ws-1", Conn: newFake(), Peers: []Peer{{Host: "gpu-1"}},
 		MasterBase: shortTemp(t), Ask: fakeAsk{}, JumpID: func() string { return "0a1b2c3d" },
 		Keys: &Keys{Step: func() login.Step { return login.Step{Source: login.FromAgent, Line: testKey, Fingerprint: "SHA256:k"} }, GOOS: "linux"},
 		Check: func(_ context.Context, argv []string, _ func(string)) (string, int) {
@@ -55,10 +55,10 @@ func twoLogins(t *testing.T, first string) loginHosts {
 	t.Cleanup(m.askStop)
 	m = upd(t, m, tea.WindowSizeMsg{Width: 132, Height: 30})
 	m = upd(t, m, stateMsg(hostState(sess(1, "home-1", "%1", nil))))
-	m = upd(t, m, peerMsg{host: "gpu-1", conn: h.gpu, msg: stateMsg(hostState(sess(2, "gpu-run", "%2", nil)))})
+	m = upd(t, m, linkState("gpu-1", hostState(sess(2, "gpu-run", "%2", nil))))
 	next, cmd := m.Update(helloMsg(proto.Hello{Version: proto.Version, Host: "ws-1", Tmux: "3.4"}))
 	checks := loginCheckOf(cmd)
-	next, cmd = next.Update(peerMsg{host: "gpu-1", conn: h.gpu, msg: helloMsg(proto.Hello{Version: proto.Version, Host: "gpu-1", Tmux: "3.4"})})
+	next, cmd = next.Update(linkHello("gpu-1", proto.Hello{Version: proto.Version, Host: "gpu-1", Tmux: "3.4"}))
 	checks = append(checks, loginCheckOf(cmd)...)
 	for _, c := range checks {
 		next, _ = next.Update(c)
@@ -104,7 +104,7 @@ func TestChecksAtOpenNeverPrompt(t *testing.T) {
 		t.Fatalf("a check prompted: asking %v, pending %+v, opens %q", h.m.asking(), h.m.pending, *h.opens)
 	}
 	// A hello after a reconnect checks nothing again.
-	_, cmd := h.m.Update(peerMsg{host: "gpu-1", conn: h.gpu, msg: helloMsg(proto.Hello{Version: proto.Version, Host: "gpu-1", Tmux: "3.4"})})
+	_, cmd := h.m.Update(linkHello("gpu-1", proto.Hello{Version: proto.Version, Host: "gpu-1", Tmux: "3.4"}))
 	if got := loginCheckOf(cmd); len(got) != 0 || len(*h.checks) != 2 {
 		t.Fatalf("checked again: %v", *h.checks)
 	}

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/transport"
 )
 
 const watchEvery = 150 * time.Millisecond
@@ -99,6 +100,17 @@ func (s *Service) watchAct(cl *client, clientKind string, a proto.Act, pane stri
 	return proto.Result{}
 }
 
+// watchFrom runs a watch act that came over cl. A viewer the act started
+// and could not watch goes again: the desk never ends a refused watch, and
+// refusals must not fill the link's views.
+func (s *Service) watchFrom(ctx context.Context, cl *client, clientKind string, a proto.Act, pane string) proto.Result {
+	res := s.watchAct(s.viewerOf(ctx, cl, a.Viewer, pane == ""), clientKind, a, pane)
+	if res.Err != "" {
+		dropUnwatched(cl, a.Viewer)
+	}
+	return res
+}
+
 // watchLoop sends cl the screen of its watched pane when the text changes,
 // once when the pane is gone, and once for each watch act. A wait that the
 // last screen does not show sends it again, newer, once the wait has
@@ -169,11 +181,84 @@ func (s *Service) kickScreens(pane string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for cl := range s.clients {
-		if w := cl.watch.Load(); w != nil && w.pane == pane {
-			select {
-			case cl.screenKick <- struct{}{}:
-			default:
-			}
+		kickIf(cl, pane)
+		cl.viewMu.Lock()
+		for _, v := range cl.viewers {
+			kickIf(v.cl, pane)
+		}
+		cl.viewMu.Unlock()
+	}
+}
+
+func kickIf(cl *client, pane string) {
+	if w := cl.watch.Load(); w != nil && w.pane == pane {
+		select {
+		case cl.screenKick <- struct{}{}:
+		default:
 		}
 	}
+}
+
+// view is one viewer of a desk's link: the watch of one of the desk's
+// consoles, streamed by its own loop until stop.
+type view struct {
+	cl   *client
+	stop context.CancelFunc
+}
+
+// maxViews bounds the watches one desk link keeps.
+const maxViews = 64
+
+// viewerOf is the client whose watch an act of cl names: cl itself, or on
+// a desk's link the viewer name, started at its first watch. ending: the
+// act ends that watch, and the viewer goes.
+func (s *Service) viewerOf(ctx context.Context, cl *client, name string, ending bool) *client {
+	if !cl.relay || name == "" {
+		return cl
+	}
+	cl.viewMu.Lock()
+	defer cl.viewMu.Unlock()
+	v, ok := cl.viewers[name]
+	switch {
+	case ending && ok:
+		delete(cl.viewers, name)
+		v.stop()
+		return v.cl
+	case ok:
+		return v.cl
+	case ending || len(cl.viewers) >= maxViews:
+		return &client{screenKick: make(chan struct{}, 1)} // a watch that streams nowhere
+	}
+	vctx, stop := context.WithCancel(ctx)
+	v = view{cl: &client{c: viewerConn{cl.c, name}, console: true, from: cl.from, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1)}, stop: stop}
+	if cl.viewers == nil {
+		cl.viewers = map[string]view{}
+	}
+	cl.viewers[name] = v
+	go s.watchLoop(vctx, v.cl)
+	return v.cl
+}
+
+// dropUnwatched ends cl's viewer name if it never watched a pane.
+func dropUnwatched(cl *client, name string) {
+	cl.viewMu.Lock()
+	defer cl.viewMu.Unlock()
+	if v, ok := cl.viewers[name]; ok && v.cl.watch.Load() == nil {
+		delete(cl.viewers, name)
+		v.stop()
+	}
+}
+
+// viewerConn names its viewer on each screen it sends.
+type viewerConn struct {
+	transport.Conn
+	viewer string
+}
+
+func (c viewerConn) Send(kind proto.Kind, id string, body any) error {
+	if sc, ok := body.(proto.Screen); ok {
+		sc.Viewer = c.viewer
+		body = sc
+	}
+	return c.Conn.Send(kind, id, body)
 }

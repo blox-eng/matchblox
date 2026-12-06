@@ -14,8 +14,8 @@ final class KeyFaceTests: XCTestCase {
     func testFixedKeysShowTheirId() throws {
         let c = try catalog()
         let faces = c.keys(.steer, agent: nil, mine: []).map { KeyFace($0, in: c) }
-        XCTAssertEqual(faces.map(\.label), ["◂", "↑", "↓", "⏎", "Esc", "^C", "⇞", "⇟"])
-        XCTAssertEqual(faces.map(\.size), [.glyph, .big, .big, .big, .word, .word, .glyph, .glyph])
+        XCTAssertEqual(faces.map(\.label), ["◂", "↑", "↓", "⏎", "Esc", "^C", "Tab", "⇧Tab", "⇞", "⇟"])
+        XCTAssertEqual(faces.map(\.size), [.glyph, .big, .big, .big, .word, .word, .word, .word, .glyph, .glyph])
         XCTAssertTrue(faces.allSatisfy { $0.mark == nil && !$0.isCommand })
     }
 
@@ -24,15 +24,15 @@ final class KeyFaceTests: XCTestCase {
         let face = KeyFace(BeltKey(id: "codex-compact", cells: 2), in: c)
         XCTAssertEqual(face.label, "compact")
         XCTAssertEqual(face.size, .word)
-        XCTAssertEqual(face.mark, "openai")
+        XCTAssertEqual(face.mark, "agent-codex")
         XCTAssertTrue(face.isCommand)
         XCTAssertEqual(face.spoken, "/compact, Codex")
     }
 
     func testSpokenNames() throws {
         let c = try catalog()
-        let spoken = ["◂", "⏎", "⇧Tab", "^C", "^R", "7", "⇟"].map { KeyFace(BeltKey(id: $0, cells: 1), in: c).spoken }
-        XCTAssertEqual(spoken, ["Back to matchblox", "Return", "Shift Tab", "Interrupt", "Control R", "7", "Page down"])
+        let spoken = ["◂", "⏎", "⇧Tab", "^C", "^R", "7", "⇟", "/"].map { KeyFace(BeltKey(id: $0, cells: 1), in: c).spoken }
+        XCTAssertEqual(spoken, ["Back to matchblox", "Return", "Shift Tab", "Interrupt", "Control R", "7", "Page down", "Slash"])
     }
 
     func testEveryCatalogKeyHasAFace() throws {
@@ -49,8 +49,8 @@ final class KeyFaceTests: XCTestCase {
 
     func testMarkOfAgent() throws {
         let c = try catalog()
-        XCTAssertEqual(c.mark(of: "claude"), "claude-color")
-        XCTAssertEqual(c.mark(of: "codex"), "openai")
+        XCTAssertEqual(c.mark(of: "claude"), "agent-claude")
+        XCTAssertEqual(c.mark(of: "codex"), "agent-codex")
         XCTAssertNil(c.mark(of: ""))
         XCTAssertNil(c.mark(of: nil))
         XCTAssertNil(c.mark(of: "nobody"))

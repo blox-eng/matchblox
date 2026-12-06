@@ -11,19 +11,21 @@ public struct BeltKey: Sendable, Equatable {
     }
 }
 
-/// The home row `◂ ↑ ↓ ⏎` (1 + 2 + 2 + 2 cells, 8 gaps) fills the screen width.
+/// `cells` cells and their gaps fill the screen width at rest: by default the home row
+/// `◂ ↑ ↓ ⏎` (1 + 2 + 2 + 2 cells, 8 gaps).
 public struct BeltGeometry: Sendable {
     public static let gap: CGFloat = 4
     public static let height: CGFloat = 60
     public static let keyHeight: CGFloat = 44
     public static let minCell: CGFloat = 44
+    public static let homeCells = 7
 
     public let screen: CGFloat
     public let cell: CGFloat
 
-    public init(width: CGFloat) {
+    public init(width: CGFloat, cells: Int = BeltGeometry.homeCells) {
         screen = width
-        cell = max(Self.minCell, (width - 8 * Self.gap) / 7)
+        cell = max(Self.minCell, (width - CGFloat(cells + 1) * Self.gap) / CGFloat(cells))
     }
 
     public func width(of key: BeltKey) -> CGFloat {

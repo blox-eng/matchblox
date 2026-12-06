@@ -62,15 +62,16 @@ func BuzzLine(hostLabel string, item queue.Item, cv *state.ChainsView) string {
 }
 
 // sealedLine is the plaintext of a buzz: the line alone, which every app
-// shows, or, with an answer, {"line":…,"answer":{…}} for an app that
-// registered Answers.
-func sealedLine(line string, answer *Answer) []byte {
-	if answer == nil {
+// shows, or {"line":…,"machine":…,"answer":{…}} with the machine of a wait
+// the desk relays, or an answer for an app that registered Answers.
+func sealedLine(line, machine string, answer *Answer) []byte {
+	if machine == "" && answer == nil {
 		return []byte(line)
 	}
 	b, _ := json.Marshal(struct {
-		Line   string  `json:"line"`
-		Answer *Answer `json:"answer"`
-	}{line, answer}) // strings and numbers only: it cannot fail
+		Line    string  `json:"line"`
+		Machine string  `json:"machine,omitempty"`
+		Answer  *Answer `json:"answer,omitempty"`
+	}{line, machine, answer}) // strings and numbers only: it cannot fail
 	return b
 }

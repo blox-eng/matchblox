@@ -30,9 +30,9 @@ final class DemoHostTests: XCTestCase {
         XCTAssertEqual(Set(row[0].keys), ["label", "address", "port", "user", "fingerprint"])
     }
 
-    /// The demo opens on Needs you, fed by its bundled phone state; its console is a tap away.
+    /// The demo opens on Needs you, fed by its bundled phone state.
     func testOneDemoHostOpensNeedsYou() {
-        XCTAssertEqual(Opening.first(hosts: [.demo]), .needsYou)
+        XCTAssertEqual(Opening.first(hosts: [.demo], raw: false), .needsYou)
     }
 
     func testPairingARealHostRemovesTheDemo() throws {
@@ -44,14 +44,36 @@ final class DemoHostTests: XCTestCase {
         XCTAssertEqual(stale, [])
     }
 
-    func testTheDemoNeverMatchesARealHost() throws {
+    func testTheDemoNeverMatchesARealHost() {
         XCTAssertFalse(real().isDemo)
         XCTAssertFalse(Host.demoFingerprint.hasPrefix("SHA256:"))
+    }
+
+    /// The demo is for a phone with no computer yet. Once a real host is paired, the demo is
+    /// never offered again and never listed beside it as a machine.
+    func testTheDemoDoesNotJoinARealHost() throws {
         let store = HostStore(file: file)
         try store.upsert(real(address: "this phone"))
         try store.upsert(.demo)
 
-        XCTAssertEqual(store.all().count, 2)
+        XCTAssertEqual(store.all(), [real(address: "this phone")])
+        XCTAssertFalse(store.offersDemo)
+    }
+
+    /// A phone that saved the demo beside a real host (the old home footer's `demo`) lists only the real host.
+    func testAStoredDemoBesideARealHostIsGone() throws {
+        let store = HostStore(file: file)
+        try JSONEncoder().encode([real(), .demo]).write(to: file.creatingDirectory())
+
+        XCTAssertEqual(store.all(), [real()])
+        XCTAssertEqual(store.real(), [real()])
+    }
+
+    func testOnlyAnEmptyPhoneOffersTheDemo() throws {
+        let store = HostStore(file: file)
+        XCTAssertTrue(store.offersDemo)
+        try store.upsert(.demo)
+        XCTAssertFalse(store.offersDemo)
     }
 
     func testTheIslandAndPushSeeOnlyRealHosts() throws {
@@ -59,9 +81,14 @@ final class DemoHostTests: XCTestCase {
         try store.upsert(.demo)
         XCTAssertEqual(store.real(), [])
         try store.upsert(real())
-        try store.upsert(.demo)
-        XCTAssertEqual(store.all().count, 2)
         XCTAssertEqual(store.real(), [real()])
+    }
+}
+
+private extension URL {
+    func creatingDirectory() throws -> URL {
+        try FileManager.default.createDirectory(at: deletingLastPathComponent(), withIntermediateDirectories: true)
+        return self
     }
 }
 

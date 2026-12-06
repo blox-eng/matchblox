@@ -83,6 +83,39 @@ final class IslandStateTests: XCTestCase {
         XCTAssertEqual(b.sealed.count, 32)
     }
 
+    /// The island and the buzz name their session by its phone id in the plain, so a tap opens
+    /// it even when the seal does not open.
+    func testIslandAndBuzzVectorsCarryTheID() throws {
+        let s: IslandState = try PushFixture.load("content-state")
+        XCTAssertEqual(s.top?.id, "11a43da8125d")
+        XCTAssertEqual(s.needs.first?.id, "11a43da8125d")
+        let b: BuzzEvent = try PushFixture.load("buzz")
+        XCTAssertEqual(b.id, "6acdd60b1d88")
+    }
+
+    /// An older desk names no machine and no ask: its top and rows are its own, and a tap opens
+    /// the session by its id.
+    func testAnOldIslandStateWithoutHostDecodes() throws {
+        let s: IslandState = try PushFixture.load("content-state")
+        XCTAssertEqual(s.top?.host, "")
+        XCTAssertEqual(s.top?.asks, false)
+        XCTAssertEqual(s.needs.first?.host, "")
+        let again = String(decoding: try IslandJSON.encoder.encode(s), as: UTF8.self)
+        XCTAssertFalse(again.contains("\"host\":\"\""), again)
+        XCTAssertFalse(again.contains("asks"), again)
+        XCTAssertEqual(IslandLook.link(s)?.absoluteString, "matchblox://open?host=f10f7812&id=11a43da8125d")
+    }
+
+    /// The desk's top and rows name their machine, and the top whether it asks.
+    func testTheTopAndRowsNameTheirMachine() throws {
+        let raw = Data(#"{"host":"f10f7812","burn":0,"wait":1,"accounts":[],"stoker":false,"need":1,"top":{"n":3,"state":"waits","pct":0,"id":"11a43da8125d","host":"build-box","asks":true},"needs":[{"n":3,"kind":"question","id":"11a43da8125d","host":"build-box"}]}"#.utf8)
+        let s = try JSONDecoder().decode(IslandState.self, from: raw)
+        XCTAssertEqual(s.top?.host, "build-box")
+        XCTAssertEqual(s.top?.asks, true)
+        XCTAssertEqual(s.needs.first?.host, "build-box")
+        XCTAssertEqual(try JSONDecoder().decode(IslandState.self, from: IslandJSON.encoder.encode(s)), s)
+    }
+
     func testHost8MatchesGo() throws {
         struct Row: Decodable { let fingerprint: String; let host8: String }
         let rows: [Row] = try PushFixture.load("host8")

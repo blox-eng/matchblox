@@ -57,7 +57,7 @@ func Main(argv []string, session string, in, out *os.File) int {
 	var stopped *StoppedError
 	switch {
 	case errors.As(err, &noTerm):
-		_, _ = fmt.Fprintf(out, "Cursor runs without the redraw guard: %v\r\n", err)
+		_, _ = fmt.Fprintf(out, "Grok Build runs without the redraw guard: %v\r\n", err)
 		cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the caller's own command, never a shell string
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, out
 		return exitStatus(cmd.Run(), out)
