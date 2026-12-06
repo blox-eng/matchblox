@@ -164,7 +164,7 @@ func Run(ctx context.Context, r gitremote.Remote, target string, progress func(p
 	defer func() { _ = os.Remove(OwnerFile(target)) }() // after the sibling is gone or renamed
 
 	cmd := exec.CommandContext(ctx, "git", "-c", "core.askPass=", "-c", "core.hooksPath="+os.DevNull, "clone", "--progress", "--", r.URL, sibling) //nolint:gosec // argv, never a shell string
-	// git and its ssh have no terminal to ask on (ownGroup) and no askpass:
+	// git and its ssh have no terminal to ask on (OwnGroup) and no askpass:
 	// they fail instead of asking for a password, a passphrase or a host
 	// key. GIT_TERMINAL_PROMPT=0 does not stop an askpass, and an ssh
 	// before OpenSSH 8.4 ignores SSH_ASKPASS_REQUIRE: GIT_ASKPASS,
@@ -172,7 +172,7 @@ func Run(ctx context.Context, r gitremote.Remote, target string, progress func(p
 	// command and credential helpers stand. LC_ALL=C: Explain reads git's
 	// English.
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "LC_ALL=C")
-	ownGroup(cmd)
+	OwnGroup(cmd)
 	cmd.WaitDelay = waitDelay // a child that keeps stderr open does not hold a stop
 	pr, pw := io.Pipe()
 	cmd.Stderr = pw

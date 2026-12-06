@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/clone"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/review"
 )
@@ -73,11 +74,15 @@ func (f *forgeAsks) busy() bool {
 	return f.running > 0
 }
 
+// forgeNotAsked ends a note that says why the forge was not asked.
+const forgeNotAsked = ": no pull request was checked"
+
 // mergedPR tells whether head reached branch of the remote at url through
 // a merged pull request into branch, as GitHub says (the owner's ruling,
 // 2026-12-04: such a head was reviewed there). why says why the forge
 // could not be asked. The forge is asked in the background, on a time of
-// its own, never the scan's: meanwhile the card says forgeChecking. A
+// its own, never the scan's: meanwhile the card says forgeChecking. Which
+// repository a remote by an ssh host alias names is read there too. A
 // merged answer is kept, signed, and the head becomes a pass, which later
 // pushes are measured from. Any other answer is asked again after
 // forgeFirstWait, the wait doubling to forgeMaxWait.
@@ -87,11 +92,12 @@ func (s *Service) mergedPR(records *review.Records, url, branch, head string) (m
 	}
 	repoOf := s.forgeRepo
 	if repoOf == nil {
-		repoOf = s.aliases.repo
-	}
-	repo, err := repoOf(url)
-	if err != nil {
-		return false, "not on GitHub: no pull request was checked"
+		if _, ok := review.GitHubRepo(url); !ok {
+			if _, _, _, _, ok := sshParts(url); !ok {
+				return false, errNotGitHub.Error() + forgeNotAsked
+			}
+		}
+		repoOf = s.githubRepo
 	}
 	key := url + " " + branch + " " + head
 	f := &s.forge
@@ -115,7 +121,15 @@ func (s *Service) mergedPR(records *review.Records, url, branch, head string) (m
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), forgeTimeout)
 		defer cancel()
-		merged, why, limited := s.askForge(ctx, records, repo, url, branch, head)
+		var (
+			merged, limited bool
+			why             string
+		)
+		if repo, err := repoOf(url); err != nil {
+			why = err.Error() + forgeNotAsked
+		} else {
+			merged, why, limited = s.askForge(ctx, records, repo, url, branch, head)
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.running--
@@ -207,59 +221,81 @@ func mergedInto(out []byte, branch, head string) (bool, error) {
 	return false, nil
 }
 
-// aliasKept is how long an ssh host alias's answer is kept: an edit of the
-// owner's ssh config counts after it.
-const aliasKept = time.Minute
-
 // aliasTimeout bounds one ssh -G.
 const aliasTimeout = 2 * time.Second
 
-// sshAliases reads the GitHub repository of a remote url, also through a
-// host alias of the owner's ssh config (gh-work:acme/app), as ssh -G
-// resolves it: it reads the config and connects nowhere. git asks such a
-// remote through the same config. Each alias's answer is kept aliasKept.
-type sshAliases struct {
-	config string // the ssh config to read. "": the owner's own
-	mu     sync.Mutex
-	kept   map[string]sshTarget
-}
-
-// sshTarget is what ssh -G resolved one alias to, and when.
-type sshTarget struct {
-	host, user, port string
-	err              error
-	at               time.Time
-}
+// errNotGitHub: a remote names no github.com repository.
+var errNotGitHub = errors.New("not on GitHub")
 
 // sshWord is a host, user or port that reaches ssh's argv: never an
 // option, nothing a shell or a token reads.
 var sshWord = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*$`)
 
-// repo is the owner/name, in lower case, of a GitHub remote url: https,
-// ssh:// (port 443 of ssh.github.com too) or scp form, by its own host or
-// by an ssh host alias that resolves to one of them.
-func (a *sshAliases) repo(remote string) (string, error) {
+// ghPath is the path of a GitHub repository, as git sends it: owner/name,
+// with no byte that url.Parse would read otherwise (%, ?, #).
+var ghPath = regexp.MustCompile(`^/?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$`)
+
+// githubRepo is the owner/name, in lower case, of a GitHub remote url:
+// https, ssh:// (port 443 of ssh.github.com too) or scp form, by its own
+// host or by a host alias of the owner's ssh config that resolves to one
+// of them. The alias is read with ssh -G: it connects nowhere, but runs
+// the config's Match exec commands, as a push to that host would.
+func (s *Service) githubRepo(remote string) (string, error) {
 	if repo, ok := review.GitHubRepo(remote); ok {
 		return repo, nil
 	}
 	user, host, port, path, ok := sshParts(strings.TrimSpace(remote))
 	if !ok {
-		return "", errors.New("not a github.com repository")
+		return "", errNotGitHub
 	}
-	t := a.resolve(user, host, port)
-	if t.err != nil {
-		return "", t.err
+	args := []string{"-G"}
+	if user != "" {
+		args = append(args, "-l", user)
 	}
-	resolved := "ssh://" + t.user + "@" + t.host + ":" + t.port + "/" + strings.TrimPrefix(path, "/")
-	if repo, ok := review.GitHubRepo(resolved); ok {
+	if port != "" {
+		args = append(args, "-p", port)
+	}
+	run := s.sshG
+	if run == nil {
+		run = runSSH
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), aliasTimeout)
+	defer cancel()
+	out, err := run(ctx, append(args, "--", host)...)
+	if err != nil {
+		return "", fmt.Errorf("the ssh alias %s could not be read (%w)", host, err)
+	}
+	var to struct{ host, user, port string }
+	for line := range strings.Lines(string(out)) {
+		switch k, v, _ := strings.Cut(strings.TrimSpace(line), " "); k {
+		case "hostname":
+			to.host = strings.ToLower(v)
+		case "user":
+			to.user = v
+		case "port":
+			to.port = v
+		}
+	}
+	if to.host == "" || to.port == "" {
+		return "", fmt.Errorf("the ssh alias %s could not be read (ssh -G names no host)", host)
+	}
+	if repo, ok := review.GitHubRepo("ssh://" + to.user + "@" + to.host + ":" + to.port + "/" + strings.TrimPrefix(path, "/")); ok {
 		return repo, nil
 	}
-	return "", fmt.Errorf("%s reaches %s, not github.com", host, t.host)
+	return "", fmt.Errorf("%w: %s reaches %s@%s:%s", errNotGitHub, host, to.user, to.host, to.port)
+}
+
+// runSSH runs ssh with args, in a process group of its own: a stop also
+// ends what a Match exec started.
+func runSSH(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	clone.OwnGroup(cmd)
+	return gitscan.OutputMax(cmd, 1<<20)
 }
 
 // sshParts splits an ssh remote, ssh://[user@]host[:port]/path or
 // [user@]host:path, into its words. ok is false for any other url, and
-// for a word sshWord refuses.
+// for a word sshWord or ghPath refuses.
 func sshParts(remote string) (user, host, port, path string, ok bool) {
 	if rest, found := strings.CutPrefix(remote, "ssh://"); found {
 		authority, p, found := strings.Cut(rest, "/")
@@ -289,62 +325,7 @@ func sshParts(remote string) (user, host, port, path string, ok bool) {
 	if port != "" && strings.Trim(port, "0123456789") != "" {
 		return "", "", "", "", false
 	}
-	return user, host, port, path, sshWord.MatchString(host)
-}
-
-// resolve asks ssh -G what host, user and port an alias reaches, or reads
-// the answer kept.
-func (a *sshAliases) resolve(user, host, port string) sshTarget {
-	key := user + "@" + host + ":" + port
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if t, ok := a.kept[key]; ok && time.Since(t.at) < aliasKept {
-		return t
-	}
-	args := []string{"-G"}
-	if a.config != "" {
-		args = append(args, "-F", a.config)
-	}
-	if user != "" {
-		args = append(args, "-l", user)
-	}
-	if port != "" {
-		args = append(args, "-p", port)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), aliasTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", append(args, "--", host)...)
-	cmd.Stdin = nil
-	out, err := gitscan.OutputMax(cmd, 1<<20)
-	t := sshTarget{at: time.Now()}
-	if err != nil {
-		t.err = fmt.Errorf("ssh -G %s: %w", host, err)
-	} else {
-		for line := range strings.Lines(string(out)) {
-			k, v, _ := strings.Cut(strings.TrimSpace(line), " ")
-			switch k {
-			case "hostname":
-				t.host = strings.ToLower(v)
-			case "user":
-				t.user = v
-			case "port":
-				t.port = v
-			}
-		}
-		if t.host == "" || t.port == "" {
-			t.err = fmt.Errorf("ssh -G %s names no host", host)
-		}
-	}
-	if a.kept == nil {
-		a.kept = map[string]sshTarget{}
-	}
-	for k, o := range a.kept {
-		if time.Since(o.at) >= aliasKept {
-			delete(a.kept, k)
-		}
-	}
-	a.kept[key] = t
-	return t
+	return user, host, port, path, sshWord.MatchString(host) && ghPath.MatchString(path)
 }
 
 // gh runs gh as the owner, from the service's records folder, with only

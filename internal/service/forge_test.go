@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/clone"
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/review"
 )
@@ -147,7 +149,7 @@ func TestGithubRepo(t *testing.T) {
 	if err := os.WriteFile(cfg, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := &sshAliases{config: cfg}
+	s := &Service{sshG: realSSH(t, cfg)}
 	for url, want := range map[string]string{
 		"https://github.com/acme/app.git":           "acme/app",
 		"git@github.com:acme/app.git":               "acme/app",
@@ -162,7 +164,7 @@ func TestGithubRepo(t *testing.T) {
 		"file:///srv/github.com/acme/app":           "",
 		"/srv/acme/app.git":                         "",
 	} {
-		if got, err := a.repo(url); got != want || (want == "") != (err != nil) {
+		if got, err := s.githubRepo(url); got != want || (want == "") != (err != nil) {
 			t.Errorf("githubRepo(%q) = %q, %v, want %q", url, got, err, want)
 		}
 	}
@@ -307,39 +309,179 @@ func (w *scanWorld) scanSettled() []review.Summary {
 	return w.scan()
 }
 
-// An ssh host alias of the owner's ssh config that reaches GitHub names
-// the repository behind it: a change merged there is no card.
-func TestAnSSHAliasOfGitHubNamesItsRepository(t *testing.T) {
+// realSSH runs the real ssh -G with only cfg as its config: neither the
+// owner's nor the machine's.
+func realSSH(t *testing.T, cfg string) func(context.Context, ...string) ([]byte, error) {
+	t.Helper()
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("no ssh")
 	}
+	return func(ctx context.Context, args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, "ssh", append([]string{"-F", cfg}, args...)...).Output()
+	}
+}
+
+// An ssh host alias of the owner's ssh config that reaches GitHub names
+// the repository behind it.
+func TestAnSSHAliasOfGitHubNamesItsRepository(t *testing.T) {
 	cfg := filepath.Join(t.TempDir(), "config")
 	if err := os.WriteFile(cfg, []byte("Host gh-work\n  HostName github.com\n  User git\n"+
 		"Host gh443\n  HostName ssh.github.com\n  Port 443\n  User git\n"+
-		"Host elsewhere\n  HostName git.example.com\n  User git\n"), 0o600); err != nil {
+		"Host elsewhere\n  HostName git.example.com\n  User git\n"+
+		"Host nouser\n  HostName github.com\n  User bob\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	a := &sshAliases{config: cfg}
-	for _, c := range []struct{ url, want string }{
-		{"git@github.com:Acme/App.git", "acme/app"},
-		{"gh-work:Acme/App.git", "acme/app"},
-		{"git@gh-work:acme/app", "acme/app"},
-		{"ssh://gh-work/acme/app.git", "acme/app"},
-		{"ssh://git@gh443/acme/app.git", "acme/app"},
-		{"elsewhere:acme/app.git", ""},
-		{"nosuchalias:acme/app.git", ""},
-		{"https://gh-work/acme/app.git", ""},
-		{"/srv/git/app.git", ""},
-		// Hostile: what would reach ssh as an option is never asked.
-		{"-oProxyCommand=touch$IFS/tmp/x:acme/app", ""},
-		{"-Fgh-work:acme/app", ""},
-		{"ssh://-oProxyCommand=x/acme/app", ""},
-		{"-lgit@gh-work:acme/app", ""},
-		{"ssh://gh-work:-1/acme/app", ""},
+	s := &Service{sshG: realSSH(t, cfg)}
+	for _, c := range []struct{ url, want, err string }{
+		{"git@github.com:Acme/App.git", "acme/app", ""},
+		{"gh-work:Acme/App.git", "acme/app", ""},
+		{"git@gh-work:acme/app", "acme/app", ""},
+		{"ssh://gh-work/acme/app.git", "acme/app", ""},
+		{"ssh://git@gh443/acme/app.git", "acme/app", ""},
+		{"elsewhere:acme/app.git", "", "elsewhere reaches git@git.example.com:22"},
+		{"nouser:acme/app.git", "", "nouser reaches bob@github.com:22"},
+		{"nosuchalias:acme/app.git", "", "not on GitHub"},
 	} {
-		got, err := a.repo(c.url)
-		if got != c.want || (err == nil) != (c.want != "") {
-			t.Errorf("repo(%q) = %q, %v, want %q", c.url, got, err, c.want)
+		got, err := s.githubRepo(c.url)
+		if got != c.want || (err == nil) != (c.want != "") || err != nil && !strings.Contains(err.Error(), c.err) {
+			t.Errorf("githubRepo(%q) = %q, %v, want %q (%s)", c.url, got, err, c.want, c.err)
+		}
+	}
+}
+
+// Hostile: a remote whose host, user, port or path would reach ssh as an
+// option, or that git reads otherwise than url.Parse, never runs ssh.
+func TestAHostileRemoteNeverRunsSSH(t *testing.T) {
+	var ran []string
+	s := &Service{sshG: func(_ context.Context, args ...string) ([]byte, error) {
+		ran = append(ran, strings.Join(args, " "))
+		return []byte("hostname github.com\nuser git\nport 22\n"), nil
+	}}
+	for _, url := range []string{
+		"-oProxyCommand=touch$IFS/tmp/x:acme/app",
+		"-Fgh-work:acme/app",
+		"ssh://-oProxyCommand=x/acme/app",
+		"-lgit@gh-work:acme/app",
+		"ssh://gh-work:-1/acme/app",
+		"ssh://gh-work:22x/acme/app",
+		"gh%h:acme/app",
+		"gh-work:ac%6De/app",
+		"gh-work:acme/app#/../x",
+		"gh-work:acme/app?x",
+		"gh-work:acme/../x",
+		"https://gh-work/acme/app.git",
+		"/srv/git/app.git",
+	} {
+		if got, err := s.githubRepo(url); got != "" || err == nil {
+			t.Errorf("githubRepo(%q) = %q, %v, want a refusal", url, got, err)
+		}
+	}
+	if len(ran) != 0 {
+		t.Fatalf("ssh ran: %q", ran)
+	}
+}
+
+// mergedPRSettled asks mergedPR, waits for the forge, and asks again.
+func mergedPRSettled(t *testing.T, s *Service, url, head string) (bool, string) {
+	t.Helper()
+	recs, err := s.reviewRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mergedPR(recs, url, "main", head)
+	for deadline := time.Now().Add(5 * time.Second); s.forge.busy(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the forge never settled")
+		}
+	}
+	return s.mergedPR(recs, url, "main", head)
+}
+
+func aliasService(t *testing.T, ssh func(context.Context, ...string) ([]byte, error)) *Service {
+	t.Helper()
+	s := New(config.Default(), nil, nil)
+	s.StatePath = filepath.Join(t.TempDir(), "state.json")
+	if err := os.MkdirAll(s.recordsRoot(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.sshG = ssh
+	return s
+}
+
+// A change merged on GitHub through a remote by an ssh alias is a merged
+// pull request, as by github.com itself.
+func TestAnAliasRemoteMergedOnGitHubIsMerged(t *testing.T) {
+	head := strings.Repeat("c", 40)
+	s := aliasService(t, func(context.Context, ...string) ([]byte, error) {
+		return []byte("hostname github.com\nuser git\nport 22\n"), nil
+	})
+	s.forgeRun = func(_ context.Context, args ...string) ([]byte, error) {
+		if args[len(args)-1] != "repos/acme/app/commits/"+head+"/pulls" {
+			return nil, fmt.Errorf("asked %q", args)
+		}
+		return pulls("main", "2026-12-06T10:00:00Z", head, strings.Repeat("d", 40)), nil
+	}
+	if merged, why := mergedPRSettled(t, s, "gh-work:Acme/App.git", head); !merged {
+		t.Fatalf("mergedPR = false, %q, want merged", why)
+	}
+}
+
+// An alias that cannot be read, or that reaches another host, says so on
+// its card: never a bare "not on GitHub".
+func TestAnAliasThatIsNotGitHubSaysWhy(t *testing.T) {
+	head := strings.Repeat("c", 40)
+	for _, c := range []struct {
+		name string
+		ssh  func(context.Context, ...string) ([]byte, error)
+		note string
+	}{
+		{"ssh fails", func(context.Context, ...string) ([]byte, error) { return nil, exec.ErrNotFound }, "the ssh alias gh-work could not be read"},
+		{"elsewhere", func(context.Context, ...string) ([]byte, error) {
+			return []byte("hostname git.example.com\nuser git\nport 22\n"), nil
+		}, "not on GitHub: gh-work reaches git@git.example.com:22"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := aliasService(t, c.ssh)
+			s.forgeRun = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("gh asked") }
+			if merged, why := mergedPRSettled(t, s, "gh-work:acme/app", head); merged || !strings.Contains(why, c.note) {
+				t.Fatalf("mergedPR = %v, %q, want a note saying %q", merged, why, c.note)
+			}
+		})
+	}
+}
+
+// A Match exec of the owner's ssh config that outlasts aliasTimeout is
+// stopped with ssh: nothing it started keeps running.
+func TestASlowAliasLeavesNothingRunning(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("no ssh")
+	}
+	dir := t.TempDir()
+	pidFile, cfg := filepath.Join(dir, "pid"), filepath.Join(dir, "config")
+	if err := os.WriteFile(cfg, []byte("Match exec \"echo $$ > "+pidFile+"; exec sleep 60\"\n  HostName github.com\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{sshG: func(ctx context.Context, args ...string) ([]byte, error) {
+		return runSSH(ctx, append([]string{"-F", cfg}, args...)...)
+	}}
+	start := time.Now()
+	if _, err := s.githubRepo("gh-work:acme/app"); err == nil || !strings.Contains(err.Error(), "could not be read") {
+		t.Fatalf("githubRepo = %v, want a read that timed out", err)
+	}
+	if took := time.Since(start); took > aliasTimeout+3*time.Second {
+		t.Fatalf("githubRepo took %v, want about %v", took, aliasTimeout)
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	for deadline := time.Now().Add(2 * time.Second); clone.Alive(pid); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Kill()
+			}
+			t.Fatalf("the Match exec (pid %d) still runs", pid)
 		}
 	}
 }
