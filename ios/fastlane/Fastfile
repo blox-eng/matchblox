@@ -99,6 +99,9 @@ platform :mac do
       export_method: "app-store",
       xcargs: [
         "-allowProvisioningUpdates",
+        # A Mac development profile lists the Mac that builds: the runner
+        # registers itself, as Xcode does on a desk.
+        "-allowProvisioningDeviceRegistration",
         auth,
         "-skipPackagePluginValidation",
         "MARKETING_VERSION=#{marketing_version}",
