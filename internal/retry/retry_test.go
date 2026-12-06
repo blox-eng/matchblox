@@ -92,22 +92,39 @@ func TestTakeMissIsFast(t *testing.T) {
 	}
 }
 
+// Two hooks once both took one record on macOS, where two unlinks of one
+// path can both return nil: the claim must not rest on the remove alone.
 func TestTwoHooksTakeOnce(t *testing.T) {
-	dir := t.TempDir()
-	if err := Open(dir, "sock", "%5", "s1", "h1", t0); err != nil {
-		t.Fatal(err)
-	}
-	var wg sync.WaitGroup
-	var won atomic.Int32
-	for range 20 {
-		wg.Go(func() {
-			if Take(dir, "sock", "%5", "h1", t0) {
-				won.Add(1)
-			}
+	for name, rm := range map[string]func(string) error{
+		"this OS":                       os.Remove,
+		"a remove that always succeeds": func(p string) error { _ = os.Remove(p); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			remove = rm
+			t.Cleanup(func() { remove = os.Remove })
+			twoHooksTakeOnce(t)
 		})
 	}
-	wg.Wait()
-	if won.Load() != 1 {
-		t.Fatalf("%d hooks took the record, want 1", won.Load())
+}
+
+func twoHooksTakeOnce(t *testing.T) {
+	dir := t.TempDir()
+	for round := range 300 {
+		if err := Open(dir, "sock", "%5", "s1", "h1", t0); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var won atomic.Int32
+		for range 20 {
+			wg.Go(func() {
+				if Take(dir, "sock", "%5", "h1", t0) {
+					won.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if won.Load() != 1 {
+			t.Fatalf("round %d: %d hooks took the record, want 1", round, won.Load())
+		}
 	}
 }

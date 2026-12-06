@@ -6,6 +6,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A blocked step asks you once, also on a Mac.** Two hooks could both
+  take one retried step on macOS, and the same question could reach you
+  twice. Now the hooks take it in turn, and only the first one asks (#609).
+
 ## [0.79.0] - 2026-12-06
 
 ### Fixed

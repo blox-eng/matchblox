@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/blox-eng/matchblox/internal/filelock"
 )
 
 // MaxOpen is how long a record waits for its retry: one nobody takes is
@@ -76,14 +78,29 @@ func Has(dir, socket, pane string, now time.Time) bool {
 }
 
 // Take tells if the call with hash is the pane's recorded call, and then
-// drops the record: true once. Of two hooks that take it at once, only the
-// one whose remove succeeds gets true.
+// drops the record: true once. Two hooks take it in turn under one lock, and
+// the second finds it gone: a remove alone is no claim, as two removes of one
+// path both succeeded on macOS.
 func Take(dir, socket, pane, hash string, now time.Time) bool {
-	r, ok := read(dir, socket, pane, now)
-	if !ok || hash == "" || r.Hash != hash {
+	if !matches(dir, socket, pane, hash, now) {
 		return false
 	}
-	return os.Remove(path(dir, socket, pane)) == nil
+	lock, err := filelock.Lock(filepath.Join(dir, "retry.lock"))
+	if err != nil {
+		return false
+	}
+	if lock != nil {
+		defer func() { _ = lock.Close() }() // closing drops the lock
+	}
+	return matches(dir, socket, pane, hash, now) && remove(path(dir, socket, pane)) == nil
+}
+
+// remove is os.Remove; a test makes it succeed twice, as on macOS.
+var remove = os.Remove
+
+func matches(dir, socket, pane, hash string, now time.Time) bool {
+	r, ok := read(dir, socket, pane, now)
+	return ok && hash != "" && r.Hash == hash
 }
 
 // Close drops the pane's record; a missing one is no error.
