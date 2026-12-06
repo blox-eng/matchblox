@@ -59,8 +59,9 @@ the main benefit "on top of being a non terminal app".
 - No Mac App Store or Developer ID release yet. The owner installs builds
   from **TestFlight for Mac** until they decide they like it (owner,
   2026-12-06).
-- No Mac without a local service: viewing a remote desk by pairing, as
-  Pocket does, comes after v1.
+- No local start of matchblox. The later build outside TestFlight
+  (Developer ID, no sandbox) starts and talks to matchblox on the Mac with
+  no pairing (owner, 2026-12-06).
 - No Windows or Linux app. No Mac Catalyst.
 
 ## Anti-goals (failure even if it works)
@@ -77,20 +78,20 @@ the main benefit "on top of being a non terminal app".
 
 - Native SwiftUI, AppKit where SwiftUI falls short (the terminal view).
 - Reuse `MatchbloxKit` (it already declares macOS 14) and SwiftTerm.
-- **The Mac is a host, like any machine that runs the console** (owner,
-  2026-12-06: "its either a host itself or it can also connect to other
-  devices, like any tui matchblox"). The app talks only to the matchblox
-  service on the same Mac, over its local socket
-  (`internal/transport/socket.go`), with no pairing. That service already
-  dials the other machines and relays their sessions, as it does for the
-  console, so the app shows them too. The app never dials another machine.
-- All data comes from that service, by the messages Pocket already reads
-  (the one list, panes, answers). The service today serves them only to a
-  paired phone (`internal/service/panes.go`, `phoneanswer.go`); the plan
-  adds a local-app client kind that the service trusts like the console
-  (same user, local socket). It gets no pushes and no device entry.
-- With no service running on the Mac, the window says so and names the
-  fix (install matchblox and run `matchblox setup`), never an empty list.
+- **The app connects like Pocket: it pairs with a machine and reaches its
+  service over SSH** (`matchblox serve --stdio`, the same link and the same
+  messages as Pocket). It can pair with this machine (a Linux desk) or with
+  the Mac itself; that machine's service relays every other machine it
+  reaches, so the window shows them all, as the console does (owner,
+  2026-12-06: "A and it should connect to this machine for example").
+  Reason: TestFlight ships only sandboxed Mac apps, and a sandboxed app can
+  neither start `matchblox` nor open its local socket.
+- Pairing the Mac with itself needs macOS Remote Login on; the app's
+  pairing screen says so when the Mac is the target.
+- v1 needs no service change: the Mac is a paired device like a phone, and
+  it registers no notifications.
+- With no machine paired, the window shows the pairing step; with a paired
+  machine unreachable, it says which and why, never an empty list.
 - Speech: Apple's on-device speech framework, macOS 26 (owner's call by
   accepting the recommendation, 2026-12-06). The app's minimum is therefore
   macOS 26.
@@ -129,15 +130,15 @@ Voice engine:
 
 - Voice shows a one-line preview and waits for Enter (reviewer's menu-key
   risk). It is a preview of dictation, not a second chat surface.
-- The Mac gets its own local client kind in the service, not a fake phone.
+- The Mac pairs as a device of the phone kind: no new client kind in v1.
 - CI tests exclude voice; the owner tests voice on the Mac.
 
 ## Done when
 
-- On the owner's Mac, with matchblox running there, the window lists the
-  same sessions in the same groups and order as `matchblox` in a terminal
-  beside it, including the other machines that service reaches.
-- With the service stopped, the window says so and names the fix.
+- On the owner's Mac, paired with this machine (desk), the window lists the
+  same sessions in the same groups and order as `matchblox` on desk,
+  including the other machines desk reaches.
+- With desk unreachable, the window says so and names the fix.
 - A click on a waiting row answers it; the console shows it answered.
 - A click on another row shows its live pane; typing reaches the agent.
 - Holding the voice key and saying "run the tests" shows "run the tests" in
