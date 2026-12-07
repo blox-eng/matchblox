@@ -72,3 +72,42 @@ func TestEachWorktreeSessionSeesOnlyItsBranch(t *testing.T) {
 		t.Errorf("%%2 lists %v, want [wt-b]", on)
 	}
 }
+
+// #658: a pushed branch that shares no history with main has no change to
+// review against it: no line says it is ready, and none counts as ready.
+func TestAnOrphanBranchIsNotReady(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.git(w.repo, "checkout", "-q", "--orphan", "lonely")
+	w.git(w.repo, "rm", "-rfq", ".")
+	w.commitIn(w.repo, "other.txt")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "lonely")
+	w.pushedBy("%0", w.repo, "lonely", w.git(w.repo, "rev-parse", "HEAD"))
+	for _, r := range w.scan() {
+		if r.Branch == "lonely" {
+			t.Fatalf("the orphan branch has a line: %+v", r)
+		}
+	}
+}
+
+// #658: a branch whose pull request closed after another pull request
+// brought its files to main has nothing left to review: no line.
+func TestABranchWhoseFilesLandedHasNoLine(t *testing.T) {
+	w := newScanWorld(t, "main")
+	w.git(w.repo, "checkout", "-q", "-b", "closed", "main")
+	w.commitIn(w.repo, "landed.txt")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "closed")
+	w.pushedBy("%0", w.repo, "closed", w.git(w.repo, "rev-parse", "HEAD"))
+	if on := readyOn(w.scan(), "%0"); !slices.Contains(on, "closed") {
+		t.Fatalf("before it landed, %%0 lists %v, want closed", on)
+	}
+	// another pull request squashes the same file onto main
+	w.git(w.repo, "checkout", "-q", "main")
+	w.commitIn(w.repo, "landed.txt")
+	w.git(w.repo, "push", "-q", "--no-verify", "origin", "main")
+	w.git(w.repo, "checkout", "-q", "closed")
+	for _, r := range w.scan() {
+		if r.Branch == "closed" {
+			t.Fatalf("the landed branch has a line: %+v", r)
+		}
+	}
+}

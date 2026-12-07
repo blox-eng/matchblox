@@ -855,6 +855,8 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 				return p.State == "ready" && p.Note == "" && p.Branch == in.Branch && p.Head == in.SHA
 			})
 			sums = append(sums, m.prev[i])
+		case errors.Is(err, review.ErrNoHistory):
+			return nil // no change against the default branch to review (#658)
 		case err != nil:
 			// a work branch blocks nothing: what cannot be read of it is no
 			// NEEDS YOU, only its quiet line (the owner's ruling)

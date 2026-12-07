@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Each session lists only its own branches.** In a clone with
+  worktrees, the session in the main checkout listed every worktree's
+  branch as ready for review. A branch with no history in common with
+  main also showed as ready, with an error. Now a session lists the
+  branches of its own checkout, and a branch the review cannot read says
+  so and no longer counts as ready.
+
 ## [0.79.2] - 2026-12-07
 
 ### Fixed

@@ -103,7 +103,7 @@ type PhoneReview struct {
 func PhoneReviews(doc state.Doc) []PhoneReview {
 	var out []PhoneReview
 	for _, r := range doc.Reviews {
-		shown := review.NeedsOwner(r.State) || r.State == "ready"
+		shown := review.NeedsOwner(r.State) || r.Ready()
 		if r.Session == "" || !shown {
 			continue
 		}

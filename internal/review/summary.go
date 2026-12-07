@@ -65,6 +65,10 @@ func SummaryOf(session, pane string, r Review, v Verdict, state string) Summary 
 	return sum
 }
 
+// Ready is a branch ready for review that the scan read: a line whose
+// read failed only says so, and is no branch to review (#658).
+func (s Summary) Ready() bool { return s.State == "ready" && s.Note == "" }
+
 // Of tells whether the card is the session's in pane, named name: by its
 // pane, or by name from an older service that names no pane.
 func (s Summary) Of(pane, name string) bool {
