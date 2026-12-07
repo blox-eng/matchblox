@@ -1,10 +1,10 @@
 import Foundation
 
-/// What the Mac's voice key holds: it listens for one session, shows the words, and gives
-/// them up only to the person's Enter. A new selection drops them, so they never reach another
-/// session.
+/// What the Mac's voice key holds: a tap listens for one session, the next tap stops, and the
+/// words are typed into that session's prompt with no Enter: only the person's own Enter sends
+/// them. A new selection drops them, so they never reach another session.
 ///
-/// Each press is a hold with its own number. The microphone, the speech model and the
+/// Each start is a hold with its own number. The microphone, the speech model and the
 /// transcriber answer later, so each of their answers names its hold, and an answer for a hold
 /// that was let go, replaced or dropped changes nothing. A hold let go before the microphone is
 /// allowed never records.
@@ -115,6 +115,20 @@ public struct VoiceDraft: Equatable, Sendable {
     public mutating func drop() {
         next()
         state = .idle
+    }
+
+    /// The words cannot go where they were spoken for: the line says why, and they are dropped.
+    public mutating func refuse(_ why: String) {
+        next()
+        state = .refused(why)
+    }
+
+    /// The bytes that type `text` into a terminal's prompt, as a paste when the program there
+    /// takes pastes. Never an Enter: the text is cleaned of every key first.
+    public static func typed(_ text: String, bracketed: Bool) -> [UInt8] {
+        let words = Array(clean(text).utf8)
+        guard bracketed, !words.isEmpty else { return words }
+        return Array("\u{1b}[200~".utf8) + words + Array("\u{1b}[201~".utf8)
     }
 
     /// A new hold number: every answer for the old one is ignored from now on.

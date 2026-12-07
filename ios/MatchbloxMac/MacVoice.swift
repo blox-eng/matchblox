@@ -4,9 +4,9 @@ import MatchbloxKit
 import Observation
 import Speech
 
-/// The voice key: hold ⌥Space while the window is in front, speak, let go. The words wait in
-/// the input bar; Return gives them to the session that was selected, Esc drops them. Speech is
-/// turned into text on this Mac.
+/// The voice key: tap ⌥Space while the window is in front, speak, tap it again. The words are
+/// typed into the selected session's prompt and wait there for the person's Enter; Esc while
+/// listening drops them. Speech is turned into text on this Mac.
 @MainActor
 @Observable
 final class MacVoice {
@@ -14,14 +14,11 @@ final class MacVoice {
 
     /// The selected row's id, read at the press.
     @ObservationIgnored var target: () -> String? = { nil }
-    /// Gets the words and the row they were spoken for.
-    @ObservationIgnored var onSend: (String, String) -> Void = { _, _ in }
 
     @ObservationIgnored private var monitor: Any?
     @ObservationIgnored private var listening: Listening?
 
     private static let space: UInt16 = 49
-    private static let returnKey: UInt16 = 36
     private static let escape: UInt16 = 53
 
     func start() {
@@ -39,7 +36,7 @@ final class MacVoice {
         draft.drop()
     }
 
-    /// The words that wait, for the input bar to hold until Return; the draft is idle after.
+    /// The words heard, for the window to type into their session; the draft is idle after.
     func take() -> (text: String, target: String)? { draft.send() }
 
     func targetChanged(to target: String?) {
@@ -48,35 +45,43 @@ final class MacVoice {
         draft.targetChanged(to: target)
     }
 
-    /// Returns nil for a key the voice line takes, so the pane never sees it. Only keys for this
+    /// Returns nil for a key the voice takes, so the pane never sees it. Only keys for this
     /// window count.
     private func handle(_ event: NSEvent) -> NSEvent? {
         guard let window, event.window === window else { return event }
         let voiceKey = event.keyCode == Self.space && event.modifierFlags.contains(.option)
         switch (event.type, draft.state) {
+        case (.keyDown, .listening) where voiceKey:
+            if !event.isARepeat { release() }
+            return nil
         case (.keyDown, _) where voiceKey:
             if !event.isARepeat { press() }
             return nil
-        case (.keyUp, .listening) where event.keyCode == Self.space:
-            release()
+        case (.keyUp, _) where voiceKey:
             return nil
-        case (.keyDown, .preview) where event.keyCode == Self.returnKey:
-            if let sent = draft.send() { onSend(sent.text, sent.target) }
-            return nil
-        case (.keyDown, .preview) where event.keyCode == Self.escape,
+        case (.keyDown, .listening) where event.keyCode == Self.escape,
              (.keyDown, .refused) where event.keyCode == Self.escape:
-            draft.drop()
+            cancel()
             return nil
         default:
             return event
         }
     }
 
+    /// Esc: the microphone stops and nothing is typed.
+    func cancel() {
+        listening?.cancel()
+        listening = nil
+        draft.drop()
+    }
+
+    func refuse(_ why: String) { draft.refuse(why) }
+
     /// The window whose keys this voice takes.
     @ObservationIgnored weak var window: NSWindow?
 
-    /// The key is down now; the microphone, the model and the transcriber answer later, each for
-    /// this hold only. A hold let go or replaced before they answer never turns the microphone on.
+    /// The first tap; the microphone, the model and the transcriber answer later, each for this
+    /// hold only. A hold stopped or replaced before they answer never turns the microphone on.
     private func press() {
         listening?.cancel()
         listening = nil

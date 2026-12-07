@@ -65,17 +65,20 @@ final class MacPane {
         }
     }
 
-    /// The person's keys, or a voice draft's text.
+    /// The person's keys, or spoken words.
     func send(_ bytes: [UInt8]) {
         guard !feeding, !closed, let input = screen.input(bytes) else { return }
         keys.yield(input)
     }
 
-    /// A voice draft's words and its Return: now when live, else once the pane is live.
+    /// Spoken words for the prompt: now when live, else once the pane is live.
     func say(_ bytes: [UInt8]) {
         guard !closed else { return }
         if phase == .live { send(bytes) } else { pendingWords = bytes }
     }
+
+    /// The program in the pane takes pastes: words then go in as one, as ⌘V puts them.
+    var takesPastes: Bool { terminal?.getTerminal().bracketedPasteMode ?? false }
 
     func close() {
         closed = true

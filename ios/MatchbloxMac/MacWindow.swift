@@ -10,29 +10,22 @@ struct MacWindow: View {
     @State private var voice = MacVoice()
     /// The selected row asks a question: its answer shows until the person opens the session.
     @State private var answering: NeedsYouModel.Row?
-    /// What the input bar holds: typed, or spoken and waiting for Return. A new selection drops it.
-    @State private var draftText = ""
-    @FocusState private var barFocused: Bool
 
     var body: some View {
         split
             .onChange(of: selection) {
                 voice.targetChanged(to: selection)
-                draftText = ""
                 select(selected)
             }
             .onChange(of: voice.draft.state) {
-                // Spoken words join the bar and wait there for Return, never for another session.
+                // Spoken words go to the session they were spoken for, and wait in its prompt.
                 guard case .preview = voice.draft.state, let words = voice.take() else { return }
-                guard words.target == selection else { return }
-                draftText = draftText.isEmpty ? words.text : draftText + " " + words.text
-                barFocused = true
+                typeWords(words.text, to: words.target)
             }
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .onAppear {
                 voice.target = { selection }
-                voice.onSend = { text, target in speak(text, to: target) }
                 voice.start()
             }
             .background(WindowReader { voice.window = $0 })
@@ -43,12 +36,15 @@ struct MacWindow: View {
             }
     }
 
-    /// Spoken words for the row they were spoken for: typed into its pane, then Return. A row
-    /// that shows its answer opens its session for them.
-    private func speak(_ text: String, to target: String) {
-        guard target == selection else { return }
-        if pane == nil, let row = answering { open(row) }
-        pane?.say(Array((text + "\r").utf8))
+    /// Spoken words, typed into the prompt of the session they were spoken for, with no Enter.
+    /// A session that asks a question takes keys as answers, so it gets no words.
+    private func typeWords(_ text: String, to target: String) {
+        guard target == selection, let row = selected else { return }
+        guard !row.session.asks, answering == nil, let pane else {
+            voice.refuse("\(row.session.name) asks a question: answer it first, then speak")
+            return
+        }
+        pane.say(VoiceDraft.typed(text, bracketed: pane.takesPastes))
     }
 
     private var split: some View {
@@ -56,29 +52,22 @@ struct MacWindow: View {
             MacListView(model: model, selection: $selection)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 300)
         } detail: {
-            VStack(spacing: 0) {
-                ZStack {
-                    if let row = answering {
-                        AnswerSheet(row: row, model: model) { open(row) }
-                            .id(row.id)
-                            .transition(.opacity)
-                    } else if let pane {
-                        MacTerminalView(pane: pane)
-                            .id(pane.target.id)
-                            .overlay(alignment: .top) { line(pane) }
-                            .transition(.opacity)
-                    } else {
-                        empty.transition(.opacity)
-                    }
-                }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
-                InputBar(text: $draftText, draft: voice.draft, name: selected?.session.name, focused: $barFocused) {
-                    guard let selection else { return }
-                    let text = VoiceDraft.clean(draftText)
-                    draftText = ""
-                    if !text.isEmpty { speak(text, to: selection) }
+            ZStack {
+                if let row = answering {
+                    AnswerSheet(row: row, model: model) { open(row) }
+                        .id(row.id)
+                        .transition(.opacity)
+                } else if let pane {
+                    MacTerminalView(pane: pane)
+                        .id(pane.target.id)
+                        .overlay(alignment: .top) { line(pane) }
+                        .transition(.opacity)
+                } else {
+                    empty.transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
+            .overlay(alignment: .bottom) { VoiceLine(state: voice.draft.state) { voice.cancel() } }
         }
     }
 
@@ -101,6 +90,9 @@ struct MacWindow: View {
             Text("Select a session")
                 .font(MacType.body)
                 .foregroundStyle(Tokens.faint)
+            Text("Type in its pane, or tap ⌥Space to speak")
+                .font(MacType.small)
+                .foregroundStyle(Tokens.faint.opacity(0.7))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Tokens.bg)

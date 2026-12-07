@@ -175,3 +175,28 @@ final class VoiceDraftTests: XCTestCase {
         XCTAssertEqual(draft.state, .listening(target: "%1"))
     }
 }
+
+final class VoiceTypingTests: XCTestCase {
+    func testTypedWordsNeverPressEnter() {
+        let bytes = VoiceDraft.typed("run the tests\r\nnow\u{1b}", bracketed: false)
+        XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "run the tests now")
+    }
+
+    func testAProgramThatTakesPastesGetsAPaste() {
+        let bytes = VoiceDraft.typed("ship it", bracketed: true)
+        XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "\u{1b}[200~ship it\u{1b}[201~")
+    }
+
+    func testNoWordsTypeNothing() {
+        XCTAssertEqual(VoiceDraft.typed(" \r ", bracketed: true), [])
+    }
+
+    func testARefusalSaysWhyAndDropsTheWords() {
+        var draft = VoiceDraft()
+        let hold = draft.press(target: "%1")!
+        XCTAssertTrue(draft.permit(true, for: hold))
+        draft.refuse("It asks a question")
+        XCTAssertEqual(draft.state, .refused("It asks a question"))
+        XCTAssertFalse(draft.isLive(hold))
+    }
+}
