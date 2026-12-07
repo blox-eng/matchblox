@@ -142,6 +142,7 @@ type Session struct {
 	Via    string    `json:"via,omitempty"`    // process | env: how the link was proven
 	Shells []Shell   `json:"shells,omitempty"`
 	turnAt time.Time // the newest real turn of the transcript
+	outAt  time.Time // when the refusal that set Out was written
 	// TurnEnded is when the transcript's newest turn ended; zero while it
 	// runs. The service reads it, it never leaves the host.
 	TurnEnded time.Time `json:"-"`
@@ -806,8 +807,11 @@ func (s *Sampler) sampleSessions(snap *Snapshot, panes []Pane, procs map[int]pro
 				}
 				lims.add(sess, limits.SourceClaude, r)
 				// A turn after the reading says this session still works:
-				// extra usage, or a reading the reset has not reached.
-				if out, window := r.Out(now); out.After(sess.Out) && !sess.turnAt.After(r.At) {
+				// extra usage, or a reading the reset has not reached. A
+				// refusal after the reading that names its window is newer
+				// than the reading: it stands (#84).
+				refused := sess.OutWindow != "" && sess.outAt.After(r.At)
+				if out, window := r.Out(now); out.After(sess.Out) && !sess.turnAt.After(r.At) && !refused {
 					sess.Out, sess.OutWindow = out, window
 				}
 				switch {
@@ -1486,7 +1490,7 @@ func (s *Sampler) claudeSession(sess *Session, pid int, p procfs.Proc, key procK
 		sess.Idle = now.Sub(u.Ended).Truncate(time.Second)
 	}
 	if u.Out.After(now) {
-		sess.Out, sess.OutWindow = u.Out, u.OutWindow
+		sess.Out, sess.OutWindow, sess.outAt = u.Out, u.OutWindow, u.outAt
 	}
 	sess.Transcript = s.agents.transcript(env.claudeDir, e.SessionID, e.Cwd)
 	if s.LimitsDir != "" {

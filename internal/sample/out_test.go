@@ -1,6 +1,7 @@
 package sample
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -163,18 +164,20 @@ func TestOutOfAReading(t *testing.T) {
 	five := limits.Window{UsedPct: 100, Minutes: 300, ResetsAt: now.Add(time.Hour)}
 	week := limits.Window{UsedPct: 100, Minutes: 10080, ResetsAt: now.Add(48 * time.Hour)}
 	for _, c := range []struct {
-		name string
-		r    *limits.Reading
-		want time.Time
+		name   string
+		r      *limits.Reading
+		want   time.Time
+		window string
 	}{
-		{"none", nil, time.Time{}},
-		{"under", &limits.Reading{Windows: []limits.Window{{UsedPct: 99, Minutes: 300, ResetsAt: now.Add(time.Hour)}}}, time.Time{}},
-		{"spent", &limits.Reading{Windows: []limits.Window{five}}, five.ResetsAt},
-		{"reset passed", &limits.Reading{Windows: []limits.Window{{UsedPct: 100, Minutes: 300, ResetsAt: now.Add(-time.Minute)}}}, time.Time{}},
-		{"both spent: the later", &limits.Reading{Windows: []limits.Window{five, week}}, week.ResetsAt},
+		{"none", nil, time.Time{}, ""},
+		{"under", &limits.Reading{Windows: []limits.Window{{UsedPct: 99, Minutes: 300, ResetsAt: now.Add(time.Hour)}}}, time.Time{}, ""},
+		{"spent", &limits.Reading{Windows: []limits.Window{five}}, five.ResetsAt, "5h"},
+		{"reset passed", &limits.Reading{Windows: []limits.Window{{UsedPct: 100, Minutes: 300, ResetsAt: now.Add(-time.Minute)}}}, time.Time{}, ""},
+		{"both spent: the later", &limits.Reading{Windows: []limits.Window{five, week}}, week.ResetsAt, "wk"},
+		{"both spent, week first: the later", &limits.Reading{Windows: []limits.Window{week, five}}, week.ResetsAt, "wk"},
 	} {
-		if got, _ := c.r.Out(now); !got.Equal(c.want) {
-			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		if got, window := c.r.Out(now); !got.Equal(c.want) || window != c.window {
+			t.Errorf("%s: %v in %q, want %v in %q", c.name, got, window, c.want, c.window)
 		}
 	}
 }
@@ -200,5 +203,53 @@ func TestFullAtPercentOrTokens(t *testing.T) {
 	}
 	if got := f.String(); got != "85% or 350k" {
 		t.Errorf("text %q", got)
+	}
+}
+
+// A refusal newer than the reading is the newest fact: its window and reset
+// stand, though the reading reads the week spent (#84: a stale week reading
+// said "week limit" on a night the 5 hours ran out). Other sessions of the
+// account still take the reading.
+func TestARefusalNewerThanTheReadingNamesTheWindow(t *testing.T) {
+	root := copyFixture(t)
+	stateDir := filepath.Join(root, "state")
+	readAt := fixtureNow.Add(24 * time.Hour)
+	week := fixtureNow.Add(4 * 24 * time.Hour).Truncate(time.Second)
+	tap := `{"rate_limits":{"five_hour":{"used_percentage":40,"resets_at":` + itoa(fixtureNow.Add(time.Hour).Unix()) +
+		`},"seven_day":{"used_percentage":100,"resets_at":` + itoa(week.Unix()) + `}}}`
+	if err := limits.Tap([]byte(tap), "/home/user/.claude", stateDir, readAt); err != nil {
+		t.Fatal(err)
+	}
+	back := fixtureNow.Add(2 * time.Hour).Truncate(time.Second)
+	refused := `{"type":"assistant","isSidechain":false,"timestamp":"` + readAt.Add(time.Minute).UTC().Format(time.RFC3339) +
+		`","apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":` + itoa(back.Unix()) +
+		`,"rateLimitType":"five_hour"}},"error":"rate_limit","isApiErrorMessage":true,"message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your weekly limit"}],"usage":{"input_tokens":0,"output_tokens":0}}}` + "\n"
+	const id = "11111111-aaaa-4000-8000-000000000002"
+	path := filepath.Join(root, "home", ".claude", "projects", "-work-app", id+".jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(refused); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	smp := newFixtureSampler(root)
+	smp.LimitsDir = stateDir
+	seen := false
+	for _, s := range smp.Sample().Sessions {
+		if s.Agent != "claude" || s.SessionID == "" {
+			continue
+		}
+		want, window := week, "wk"
+		if s.SessionID == id {
+			want, window, seen = back, "5h", true
+		}
+		if !s.Out.Equal(want) || s.OutWindow != window {
+			t.Errorf("%s out %v in %q, want %v in %q", s.Name, s.Out, s.OutWindow, want, window)
+		}
+	}
+	if !seen {
+		t.Fatal("no session reads the refused transcript")
 	}
 }

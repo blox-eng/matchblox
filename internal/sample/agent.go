@@ -44,6 +44,7 @@ type Usage struct {
 	// Out: the newest turn was refused by the plan's limit, which resets here.
 	Out       time.Time `json:"out,omitzero"`
 	OutWindow string    `json:"out_window,omitempty"` // 5h or wk, as the refusal names it
+	outAt     time.Time // when the refusal was written
 	// Ended: the newest turn ended here and no line of a next one followed;
 	// zero while a turn runs. Background is the work it left running.
 	Ended      time.Time `json:"ended,omitzero"`
@@ -278,7 +279,7 @@ func lastUsage(path string, size int64) (Usage, bool) {
 			// nothing about the limit: only a real turn or a compact ends it.
 			if !newer && t.APIError == "usage_limit_reached" && t.APIErrorParams.RateLimit.ResetsAt > 0 {
 				u.Out = time.Unix(t.APIErrorParams.RateLimit.ResetsAt, 0)
-				u.OutWindow = refusedWindow(t.APIErrorParams.RateLimit.Type)
+				u.OutWindow, u.outAt = refusedWindow(t.APIErrorParams.RateLimit.Type), t.Timestamp
 				newer = true
 			}
 			continue
