@@ -13,14 +13,18 @@ struct MacPairView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            Image("mark")
+                .resizable()
+                .frame(width: 44, height: 44)
+                .accessibilityHidden(true)
             Text("Pair with a machine")
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                .font(.system(size: 20, weight: .semibold))
                 .foregroundStyle(Tokens.fg)
             Text("On the machine, run `matchblox pair` and paste its link here.")
                 .foregroundStyle(Tokens.muted)
             TextField("matchblox://pair?…", text: $text)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(.body, design: .monospaced))
+                .font(MacType.mono)
                 .onSubmit { Task { await pair() } }
                 .onChange(of: text) { read() }
             if let payload, let hint = PairHint.remoteLogin(linkHost: payload.host, localNames: Self.localNames) {
@@ -36,9 +40,11 @@ struct MacPairView: View {
                     .disabled(payload == nil || pairing)
             }
         }
-        .font(MacListView.mono)
+        .font(MacType.body)
         .padding(28)
         .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Tokens.bg)
     }
 
     /// This Mac's own names, for the Remote Login line.

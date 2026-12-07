@@ -2,54 +2,51 @@ import MatchbloxKit
 import SwiftUI
 
 /// The desk's one list, as the console shows it: its groups in its order, every machine or one.
-/// ↑ and ↓ move the selection, and the selection is what the window opens.
+/// ↑ and ↓ move the selection, and the selection is what the window opens. It sits in the Mac's
+/// own sidebar, in the system font; mono is for the terminal (the owner's ruling on #645).
 struct MacListView: View {
     @Bindable var model: NeedsYouModel
     @Binding var selection: NeedsYouModel.Row.ID?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(spacing: 0) {
-            chips
-            List(selection: $selection) {
-                ForEach(model.problems, id: \.self) { problem in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(problem).foregroundStyle(Tokens.neg)
-                        Button("Try again") { model.retry(problem) }
-                    }
+        List(selection: $selection) {
+            if model.machines.count > 1 {
+                chips.listRowSeparator(.hidden)
+            }
+            ForEach(model.problems, id: \.self) { problem in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(problem).foregroundStyle(Tokens.neg)
+                    Button("Try again") { model.retry(problem) }
                 }
-                ForEach(model.reachLines, id: \.self) { line in
-                    Text(line).foregroundStyle(Tokens.muted)
-                }
-                ForEach(model.unreachable) { machine in
-                    Text(machine.why.isEmpty ? "\(machine.name) can't be reached" : "\(machine.name): \(machine.why)")
-                        .foregroundStyle(Tokens.muted)
-                }
-                ForEach(model.sections) { section in
-                    if !section.rows.isEmpty {
-                        Section {
-                            ForEach(section.rows) { row in
-                                rowView(row).tag(row.id)
-                                    .listRowBackground(selection == row.id ? Tokens.wash : Color.clear)
-                            }
-                        } header: {
-                            header(section.name, count: section.count)
+                .font(MacType.small)
+            }
+            ForEach(model.reachLines, id: \.self) { line in
+                Text(line).font(MacType.small).foregroundStyle(Tokens.muted)
+            }
+            ForEach(model.unreachable) { machine in
+                Text(machine.why.isEmpty ? "\(machine.name) can't be reached" : "\(machine.name): \(machine.why)")
+                    .font(MacType.small)
+                    .foregroundStyle(Tokens.muted)
+            }
+            ForEach(model.sections) { section in
+                if !section.rows.isEmpty {
+                    Section {
+                        ForEach(section.rows) { row in
+                            MacRow(row: row, model: model).tag(row.id)
                         }
+                    } header: {
+                        header(section.name, count: section.count)
                     }
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.sections.flatMap(\.rows).map(\.id))
-            .overlay { loadingDots }
-            .animation(.easeOut(duration: 0.35), value: model.loading)
         }
-        .font(Self.mono)
-        .foregroundStyle(Tokens.fg)
-        .background(Tokens.bg)
-        .tint(Tokens.wash)
+        .listStyle(.sidebar)
+        .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.12), value: model.sections.flatMap(\.rows).map(\.id))
+        .overlay { loadingDots }
+        .animation(.easeOut(duration: 0.35), value: model.loading)
     }
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The island's dots while the first list comes, as on Pocket; the list fades in under them.
     @ViewBuilder private var loadingDots: some View {
@@ -67,65 +64,94 @@ struct MacListView: View {
         }
     }
 
-    /// A group's dot, name and count, as Pocket and the console draw them.
+    /// A group's dot, name and count: "Needs you 3", with the island's red dot.
     private func header(_ name: String, count: Int) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             if let dot = IslandLook.dot(ofGroup: name) {
                 DotView(dot: dot, size: 7)
                     .accessibilityHidden(true)
             }
-            Text("\(name) \(count)")
+            Text(name.prefix(1) + name.dropFirst().lowercased())
+            Text("\(count)").foregroundStyle(Tokens.faint)
         }
-        .font(Self.mono)
-        .foregroundStyle(Tokens.faint)
+        .font(MacType.small.weight(.semibold))
+        .foregroundStyle(Tokens.muted)
     }
 
-    /// The console's type: one monospaced size, weight for names only.
-    static let mono = Font.system(size: 13, design: .monospaced)
-
-    /// `all` and one chip per machine; shown only when there is more than one machine.
-    @ViewBuilder private var chips: some View {
-        if model.machines.count > 1 {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    chip("all", .all)
-                    ForEach(model.machines) { machine in
-                        chip(machine.label, .machine(machine.source))
-                    }
+    /// `All` and one pill per machine.
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("All", .all)
+                ForEach(model.machines) { machine in
+                    chip(machine.label, .machine(machine.source))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
             }
         }
     }
 
     private func chip(_ label: String, _ pick: NeedsYouModel.Pick) -> some View {
-        Button(label) { model.chip = pick }
+        let on = model.chip == pick
+        return Button(label) { model.chip = pick }
             .buttonStyle(.plain)
-            .font(Self.mono)
-            .foregroundStyle(model.chip == pick ? Tokens.accent : Tokens.muted)
+            .font(MacType.small)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .foregroundStyle(on ? Tokens.fg : Tokens.muted)
+            .background(on ? Tokens.wash : .clear, in: Capsule())
+            .overlay(Capsule().strokeBorder(Tokens.hair, lineWidth: on ? 0 : 1))
     }
+}
 
-    private func rowView(_ row: NeedsYouModel.Row) -> some View {
+/// One session: its harness's mark, name, age and last line. The row lights a little under the
+/// pointer, as the Mac's sidebars do.
+private struct MacRow: View {
+    let row: NeedsYouModel.Row
+    let model: NeedsYouModel
+    @State private var hovering = false
+
+    var body: some View {
         let s = row.session
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             // The harness's mark: accent when the session asks, faint otherwise, as on Pocket.
             RowText.mark(s.agent)
                 .foregroundStyle(s.asks ? Tokens.accent : Tokens.faint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                HStack {
-                    Text(s.name).fontWeight(.semibold)
-                    Spacer()
+                HStack(alignment: .firstTextBaseline) {
+                    Text(s.name)
+                        .font(MacType.body.weight(.medium))
+                        .foregroundStyle(Tokens.fg)
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
                     Text(RowText.place(s, now: model.now))
+                        .font(MacType.small)
                         .foregroundStyle(Tokens.faint)
+                        .lineLimit(1)
                 }
                 Text(RowText.line(s))
+                    .font(MacType.small)
                     .foregroundStyle(Tokens.muted)
                     .lineLimit(2)
             }
         }
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Tokens.fg.opacity(hovering ? 0.04 : 0))
+                .padding(.horizontal, -6)
+        )
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
         .opacity(model.away(row) ? 0.55 : 1)
         .accessibilityElement(children: .combine)
     }
+}
+
+/// The window's type, in the system font: 13 for what is read, 11 for what is glanced at. Mono
+/// is for the terminal and for code only.
+enum MacType {
+    static let body = Font.system(size: 13)
+    static let small = Font.system(size: 11)
+    static let mono = Font.system(size: 12, design: .monospaced)
 }

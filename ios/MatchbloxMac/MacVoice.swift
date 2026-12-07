@@ -5,7 +5,7 @@ import Observation
 import Speech
 
 /// The voice key: hold ⌥Space while the window is in front, speak, let go. The words wait in
-/// the voice line; Return gives them to the session that was selected, Esc drops them. Speech is
+/// the input bar; Return gives them to the session that was selected, Esc drops them. Speech is
 /// turned into text on this Mac.
 @MainActor
 @Observable
@@ -38,6 +38,9 @@ final class MacVoice {
         listening = nil
         draft.drop()
     }
+
+    /// The words that wait, for the input bar to hold until Return; the draft is idle after.
+    func take() -> (text: String, target: String)? { draft.send() }
 
     func targetChanged(to target: String?) {
         listening?.cancel()

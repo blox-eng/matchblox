@@ -10,13 +10,26 @@ struct MacWindow: View {
     @State private var voice = MacVoice()
     /// The selected row asks a question: its answer shows until the person opens the session.
     @State private var answering: NeedsYouModel.Row?
+    /// What the input bar holds: typed, or spoken and waiting for Return. A new selection drops it.
+    @State private var draftText = ""
+    @FocusState private var barFocused: Bool
 
     var body: some View {
         split
             .onChange(of: selection) {
                 voice.targetChanged(to: selection)
+                draftText = ""
                 select(selected)
             }
+            .onChange(of: voice.draft.state) {
+                // Spoken words join the bar and wait there for Return, never for another session.
+                guard case .preview = voice.draft.state, let words = voice.take() else { return }
+                guard words.target == selection else { return }
+                draftText = draftText.isEmpty ? words.text : draftText + " " + words.text
+                barFocused = true
+            }
+            .toolbar(removing: .title)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .onAppear {
                 voice.target = { selection }
                 voice.onSend = { text, target in speak(text, to: target) }
@@ -41,7 +54,7 @@ struct MacWindow: View {
     private var split: some View {
         NavigationSplitView {
             MacListView(model: model, selection: $selection)
-                .navigationSplitViewColumnWidth(min: 260, ideal: 320)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 300)
         } detail: {
             VStack(spacing: 0) {
                 ZStack {
@@ -59,7 +72,12 @@ struct MacWindow: View {
                     }
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
-                VoiceLine(draft: voice.draft, name: selected?.session.name)
+                InputBar(text: $draftText, draft: voice.draft, name: selected?.session.name, focused: $barFocused) {
+                    guard let selection else { return }
+                    let text = VoiceDraft.clean(draftText)
+                    draftText = ""
+                    if !text.isEmpty { speak(text, to: selection) }
+                }
             }
         }
     }
@@ -81,7 +99,7 @@ struct MacWindow: View {
                 .frame(width: 56, height: 56)
                 .accessibilityHidden(true)
             Text("Select a session")
-                .font(MacListView.mono)
+                .font(MacType.body)
                 .foregroundStyle(Tokens.faint)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,7 +120,7 @@ struct MacWindow: View {
         Text(text)
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .font(MacListView.mono)
+            .font(MacType.small)
             .foregroundStyle(Tokens.muted)
             .background(Tokens.wash, in: Capsule())
             .padding(.top, 8)

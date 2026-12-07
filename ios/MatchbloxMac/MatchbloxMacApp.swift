@@ -12,5 +12,7 @@ struct MatchbloxMacApp: App {
         Window("matchblox", id: "main") {
             MacRoot(store: .standard, model: model)
         }
+        // No title strip: the sidebar runs the window's full height, the traffic lights in it.
+        .windowToolbarStyle(.unified(showsTitle: false))
     }
 }
