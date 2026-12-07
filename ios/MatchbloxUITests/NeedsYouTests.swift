@@ -119,7 +119,7 @@ final class NeedsYouTests: XCTestCase {
         expect(terminal, holds: "migrate · ")
         XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a turn that ended opened a sheet")
         app.buttons["back-needs-you"].tap()
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(terminal.isHittable, "the list did not come over the session")
 
         row(app, "desk", "pocket").tap()
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
@@ -229,7 +229,7 @@ final class NeedsYouTests: XCTestCase {
         settings.tap()
         let back = app.buttons["settings-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(back.label, "Back to Needs you")
+        XCTAssertEqual(back.label, "Sessions")
         XCTAssertGreaterThanOrEqual(back.frame.height, 44)
         XCTAssertLessThan(back.frame.minX, app.frame.width / 2, "the back is not on the left")
         back.tap()

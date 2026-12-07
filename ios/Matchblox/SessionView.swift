@@ -194,6 +194,9 @@ struct SessionView: View {
     var dot: IslandLook.Dot?
     let onBack: () -> Void
     let onBox: () -> Void
+    /// In `SessionDeck`, ☰ brings the list in place of `‹`, and the belt's `◂ matchblox` does too.
+    @Environment(\.showSessions) private var showSessions
+    private var back: () -> Void { showSessions ?? onBack }
 
     @Environment(\.scenePhase) private var scenePhase
     /// An open that takes a moment says what it opens; a quick one draws with no line at all.
@@ -217,7 +220,7 @@ struct SessionView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(16)
                 } else {
-                    SessionPane(stream: stream, onBack: onBack, onBox: onBox)
+                    SessionPane(stream: stream, onBack: back, onBox: onBox)
                         .opacity(stream.phase == .dimmed ? 0.5 : 1)
                 }
                 if stream.phase == .dimmed, let reach = stream.reach {
@@ -268,14 +271,19 @@ struct SessionView: View {
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            Button(action: onBack) {
-                Text("‹")
-                    .font(.title2)
-                    .foregroundStyle(Theme.accent)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
+            Button(action: back) {
+                Group {
+                    if showSessions != nil {
+                        Image(systemName: "sidebar.left")
+                    } else {
+                        Text("‹").font(.title2)
+                    }
+                }
+                .foregroundStyle(Theme.accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .accessibilityLabel("Back to Needs you")
+            .accessibilityLabel(showSessions != nil ? "Sessions" : "Back to Needs you")
             .accessibilityIdentifier("back-needs-you")
             if let dot {
                 DotView(dot: dot, size: 8)
