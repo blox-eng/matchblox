@@ -154,6 +154,7 @@ type Service struct {
 	remoteEvery time.Duration                                             // how often a remote is asked. 0: remoteEvery
 	forgeRun    func(ctx context.Context, args ...string) ([]byte, error) // runs gh for the review. nil: gh itself
 	forgeRepo   func(url string) (string, error)                          // the GitHub owner/name of a remote url. nil: githubRepo
+	sshG        func(ctx context.Context, args ...string) ([]byte, error) // runs ssh -G for a host alias. nil: ssh itself
 	forge       forgeAsks                                                 // when each head's pull requests are asked again
 	pushAsks    askSlots                                                  // a slot per push the service judges at once
 	remoteWait  time.Duration                                             // how long a push's ask of its remote may take. 0: remoteAskTimeout

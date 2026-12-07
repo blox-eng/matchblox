@@ -142,6 +142,8 @@ func onTestServer(s *Service) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.procStart = func(int) (uint64, bool) { return 1, true }
+	// No test reads the machine's ssh config: an alias test sets its own.
+	s.sshG = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("no ssh in tests") }
 	if len(s.cur.Sessions) > 0 {
 		cwd := s.cur.Sessions[0].Cwd
 		s.procCwd = func(int) (string, bool) { return cwd, true }

@@ -251,7 +251,14 @@ as you, from its own records folder, in the background, for at most 10
 seconds; meanwhile the card says `checking GitHub…`. It keeps a merged
 answer, signed, and measures later pushes from that head. Any other
 answer is asked again after a minute, then two, doubling to an hour; a
-rate-limit answer waits a quarter of an hour at least. When it cannot
+rate-limit answer waits a quarter of an hour at least. A remote through
+a host alias of your ssh config (`gh-work:acme/app`) counts as GitHub when
+`ssh -G` resolves the alias to github.com with user `git`. `ssh -G`
+connects nowhere, but it runs your config's `Match exec` commands, as a
+push to that host does. A `ProxyCommand`, a `core.sshCommand` or a
+`url.<base>.insteadOf` can still send git elsewhere: the service asks
+GitHub about the host your ssh config names. An alias that cannot be read,
+or that reaches another host, says so in the card's note. When it cannot
 ask (gh is not installed or not signed in, the remote is not on GitHub,
 the API fails), the card shows and its note says why, such as `gh is not
 signed in: the pull request was not checked`. Otherwise the remote does not say who pushed: a change
