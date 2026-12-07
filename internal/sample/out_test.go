@@ -2,6 +2,7 @@ package sample
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,6 +27,32 @@ func TestATurnTheLimitRefusedTellsWhenTheSessionIsBack(t *testing.T) {
 	}
 	if want := time.Unix(1791737400, 0); !u.Out.Equal(want) {
 		t.Fatalf("out %v, want %v", u.Out, want)
+	}
+	if u.OutWindow != "5h" {
+		t.Fatalf("out window %q, want 5h", u.OutWindow)
+	}
+}
+
+// The refusal names the window that ran out, whatever its words say: the
+// night of #84 read "You've hit your weekly limit" while the 5 hours were
+// spent. A type matchblox does not know names no window.
+func TestARefusalNamesTheWindowThatRanOut(t *testing.T) {
+	for _, c := range []struct{ typ, want string }{
+		{"five_hour", "5h"},
+		{"seven_day", "wk"},
+		{"seven_day_opus", "wk"},
+		{"seven_day_sonnet", "wk"},
+		{"overage", ""},
+		{"", ""},
+	} {
+		body := strings.Replace(claudeOut, `"rateLimitType":"five_hour"`, `"rateLimitType":"`+c.typ+`"`, 1)
+		body = strings.Replace(body, "your session limit", "your weekly limit", 1)
+		path := filepath.Join(t.TempDir(), "s.jsonl")
+		writeFile(t, path, body)
+		u, _ := lastUsage(path, int64(len(body)))
+		if u.Out.IsZero() || u.OutWindow != c.want {
+			t.Errorf("%q: out %v window %q, want %q", c.typ, u.Out, u.OutWindow, c.want)
+		}
 	}
 }
 
@@ -122,8 +149,8 @@ func TestASpentAccountPutsItsSessionsOut(t *testing.T) {
 			continue
 		}
 		n++
-		if !s.Out.Equal(resets) {
-			t.Errorf("%s out %v, want %v", s.Name, s.Out, resets)
+		if !s.Out.Equal(resets) || s.OutWindow != "5h" {
+			t.Errorf("%s out %v in %q, want %v in 5h", s.Name, s.Out, s.OutWindow, resets)
 		}
 	}
 	if n == 0 {
@@ -146,7 +173,7 @@ func TestOutOfAReading(t *testing.T) {
 		{"reset passed", &limits.Reading{Windows: []limits.Window{{UsedPct: 100, Minutes: 300, ResetsAt: now.Add(-time.Minute)}}}, time.Time{}},
 		{"both spent: the later", &limits.Reading{Windows: []limits.Window{five, week}}, week.ResetsAt},
 	} {
-		if got := c.r.Out(now); !got.Equal(c.want) {
+		if got, _ := c.r.Out(now); !got.Equal(c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

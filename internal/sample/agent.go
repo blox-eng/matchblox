@@ -42,7 +42,8 @@ type Usage struct {
 	// Ask is the question tool's call that waits for its answer.
 	Ask *said.Ask `json:"ask,omitempty"`
 	// Out: the newest turn was refused by the plan's limit, which resets here.
-	Out time.Time `json:"out,omitzero"`
+	Out       time.Time `json:"out,omitzero"`
+	OutWindow string    `json:"out_window,omitempty"` // 5h or wk, as the refusal names it
 	// Ended: the newest turn ended here and no line of a next one followed;
 	// zero while a turn runs. Background is the work it left running.
 	Ended      time.Time `json:"ended,omitzero"`
@@ -192,7 +193,8 @@ type transcriptLine struct {
 	APIError       string    `json:"apiError"`
 	APIErrorParams struct {
 		RateLimit struct {
-			ResetsAt int64 `json:"resetsAt"`
+			ResetsAt int64  `json:"resetsAt"`
+			Type     string `json:"rateLimitType"`
 		} `json:"rate_limit_info"`
 	} `json:"apiErrorParams"`
 	Message struct {
@@ -205,6 +207,20 @@ type transcriptLine struct {
 			Output        int `json:"output_tokens"`
 		} `json:"usage"`
 	} `json:"message"`
+}
+
+// refusedWindow is the short name of the window a refusal's rateLimitType
+// names. The type, not the message's words, is the fact (#84): the words
+// said "weekly" on a night the 5 hours ran out. Empty: a type matchblox
+// does not know.
+func refusedWindow(typ string) string {
+	switch {
+	case typ == "five_hour":
+		return "5h"
+	case strings.HasPrefix(typ, "seven_day"):
+		return "wk"
+	}
+	return ""
 }
 
 func lastUsage(path string, size int64) (Usage, bool) {
@@ -262,6 +278,7 @@ func lastUsage(path string, size int64) (Usage, bool) {
 			// nothing about the limit: only a real turn or a compact ends it.
 			if !newer && t.APIError == "usage_limit_reached" && t.APIErrorParams.RateLimit.ResetsAt > 0 {
 				u.Out = time.Unix(t.APIErrorParams.RateLimit.ResetsAt, 0)
+				u.OutWindow = refusedWindow(t.APIErrorParams.RateLimit.Type)
 				newer = true
 			}
 			continue

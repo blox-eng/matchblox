@@ -53,9 +53,12 @@ func atRest(s sample.Session, asking bool) bool {
 	return !s.Busy && !asking && !s.Asks && !s.Permits && s.Ask == nil && len(s.Shells) == 0
 }
 
-// window names the window of the session's account that is spent; the 5
-// hours when none reads as spent.
+// window names the window that stopped the session: the one its refusal
+// or reading names, else the spent window of its account, else the 5 hours.
 func window(s sample.Session, accts []limits.Account, now time.Time) string {
+	if s.OutWindow != "" {
+		return strings.Replace(s.OutWindow, "wk", "week", 1)
+	}
 	for _, a := range accts {
 		if a.Provider != s.Provider || a.Account != s.Account {
 			continue

@@ -350,16 +350,18 @@ func Plain(ps []Part) string {
 }
 
 // Out is when an account whose window is spent can work again: the latest
-// reset of a window at 100%, or zero when none is spent.
-func (r *Reading) Out(now time.Time) time.Time {
+// reset of a window at 100%, and that window's short name; zero when none
+// is spent.
+func (r *Reading) Out(now time.Time) (time.Time, string) {
 	var out time.Time
+	var name string
 	if r == nil {
-		return out
+		return out, name
 	}
 	for _, w := range r.Windows {
 		if w.UsedPct >= 100 && w.ResetsAt.After(now) && w.ResetsAt.After(out) {
-			out = w.ResetsAt
+			out, name = w.ResetsAt, span(w.Minutes)
 		}
 	}
-	return out
+	return out, name
 }
