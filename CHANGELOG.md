@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.79.4] - 2026-12-08
+
 ### Fixed
 
 - **A copy reaches your clipboard again.** A dead pane keeps the name of
@@ -2660,7 +2662,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.3...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.4...HEAD
+[0.79.4]: https://github.com/blox-eng/matchblox/compare/v0.79.3...v0.79.4
 [0.79.3]: https://github.com/blox-eng/matchblox/compare/v0.79.2...v0.79.3
 [0.79.2]: https://github.com/blox-eng/matchblox/compare/v0.79.1...v0.79.2
 [0.79.1]: https://github.com/blox-eng/matchblox/compare/v0.79.0...v0.79.1
