@@ -96,14 +96,14 @@ final class DemoConsoleTests: XCTestCase {
         XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(console.exists, "a row opened the console")
         app.buttons["back-needs-you"].tap()
-        XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(session.isHittable, "the list did not come over the session")
         expectNeedsYou(app)
 
         row(app, "api-fix").press(forDuration: 1.0)
         XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(console.exists, "a long press on a row opened the console")
         app.buttons["back-needs-you"].tap()
-        XCTAssertTrue(session.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(session.isHittable, "the list did not come over the session")
         expectNeedsYou(app)
 
         app.buttons["chip-desk"].tap()

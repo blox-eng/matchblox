@@ -128,6 +128,9 @@ type Session struct {
 	// Out: the plan's limit stops the session until here (its turn was
 	// refused, or its account's window is spent); zero when it can work.
 	Out time.Time `json:"out,omitzero"`
+	// OutWindow names the window that ran out: 5h or wk; empty when no
+	// refusal or reading names it.
+	OutWindow string `json:"out_window,omitempty"`
 	// Failed: the last turn ended on an API error or a failed tool call,
 	// and the model said nothing after it; the error's first line.
 	Failed string `json:"failed,omitempty"`
@@ -139,6 +142,7 @@ type Session struct {
 	Via    string    `json:"via,omitempty"`    // process | env: how the link was proven
 	Shells []Shell   `json:"shells,omitempty"`
 	turnAt time.Time // the newest real turn of the transcript
+	outAt  time.Time // when the refusal that set Out was written
 	// TurnEnded is when the transcript's newest turn ended; zero while it
 	// runs. The service reads it, it never leaves the host.
 	TurnEnded time.Time `json:"-"`
@@ -803,9 +807,12 @@ func (s *Sampler) sampleSessions(snap *Snapshot, panes []Pane, procs map[int]pro
 				}
 				lims.add(sess, limits.SourceClaude, r)
 				// A turn after the reading says this session still works:
-				// extra usage, or a reading the reset has not reached.
-				if out := r.Out(now); out.After(sess.Out) && !sess.turnAt.After(r.At) {
-					sess.Out = out
+				// extra usage, or a reading the reset has not reached. A
+				// refusal after the reading that names its window is newer
+				// than the reading: it stands (#84).
+				refused := sess.OutWindow != "" && sess.outAt.After(r.At)
+				if out, window := r.Out(now); out.After(sess.Out) && !sess.turnAt.After(r.At) && !refused {
+					sess.Out, sess.OutWindow = out, window
 				}
 				switch {
 				case r != nil:
@@ -1483,7 +1490,7 @@ func (s *Sampler) claudeSession(sess *Session, pid int, p procfs.Proc, key procK
 		sess.Idle = now.Sub(u.Ended).Truncate(time.Second)
 	}
 	if u.Out.After(now) {
-		sess.Out = u.Out
+		sess.Out, sess.OutWindow, sess.outAt = u.Out, u.OutWindow, u.outAt
 	}
 	sess.Transcript = s.agents.transcript(env.claudeDir, e.SessionID, e.Cwd)
 	if s.LimitsDir != "" {

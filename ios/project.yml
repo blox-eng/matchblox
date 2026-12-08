@@ -27,6 +27,8 @@ targets:
       - path: MatchbloxIsland/IslandAttributes.swift
       - path: Shared/Match.swift
       - path: Shared/Dots.swift
+      # The harnesses' marks, one catalog for Pocket and the Mac (AgentIcons-SOURCES.md).
+      - path: Shared/Agents.xcassets
       # The console's command table. testdata/keys/commands.json links to this file.
       - path: ../internal/keycmd/commands.json
         buildPhase: resources
@@ -108,6 +110,62 @@ targets:
       - target: MatchbloxIsland
       - target: MatchbloxBuzz
 
+  MatchbloxMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: MatchbloxMac
+        excludes:
+          - Info.plist
+      # Pocket's link, pairing keys and list model, shared as they are.
+      - path: Matchblox/HostLink.swift
+      - path: Matchblox/DeviceKey.swift
+      - path: Matchblox/Attest.swift
+      - path: Matchblox/NeedsYouModel.swift
+      - path: Matchblox/RowText.swift
+      - path: Matchblox/PairFlow.swift
+      - path: Matchblox/AnswerSheet.swift
+      - path: Matchblox/Theme.swift
+      - path: Matchblox/Tokens.swift
+      # The island's dots and the loading screen, drawn as Pocket draws them.
+      - path: Shared/Dots.swift
+      - path: Matchblox/LoadingDots.swift
+      - path: Shared/Agents.xcassets
+    info:
+      path: MatchbloxMac/Info.plist
+      properties:
+        CFBundleDisplayName: matchblox
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        ITSAppUsesNonExemptEncryption: false
+        MatchbloxOwnKeychainGroup: $(AppIdentifierPrefix)$(MATCHBLOX_BUNDLE_ID)
+        NSMicrophoneUsageDescription: matchblox turns what you say into text for the session you selected. Nothing leaves your Mac.
+        NSSpeechRecognitionUsageDescription: matchblox turns what you say into text for the session you selected. Nothing leaves your Mac.
+    settings:
+      base:
+        SWIFT_VERSION: "5.0"
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        ENABLE_HARDENED_RUNTIME: YES
+        # One App Store Connect record with Pocket: TestFlight for Mac needs no new app.
+        MATCHBLOX_BUNDLE_ID: com.blox.matchblox
+        PRODUCT_BUNDLE_IDENTIFIER: $(MATCHBLOX_BUNDLE_ID)
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CODE_SIGN_ENTITLEMENTS: MatchbloxMac/MatchbloxMac.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # The sidebar's selection: the accent, dimmed over the dark ground (#645).
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    dependencies:
+      - package: MatchbloxKit
+        product: MatchbloxKit
+      - package: SwiftTerm
+        product: SwiftTerm
+      - package: swift-nio-ssh
+        product: NIOSSH
+
   MatchbloxIsland:
     type: app-extension
     platform: iOS
@@ -188,6 +246,14 @@ targets:
       - target: Matchblox
 
 schemes:
+  MatchbloxMac:
+    build:
+      targets:
+        MatchbloxMac: all
+    run:
+      config: Debug
+    archive:
+      config: Release
   Matchblox:
     build:
       targets:

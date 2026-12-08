@@ -18,6 +18,7 @@ matchblox is the tmux control plane for agents — not another IDE.
 
 Then, when you need them:
 
+- [The Mac](mac.md): the console in a native window, with voice into a session.
 - [The stoker](stoker.md): sessions that compact themselves while you sleep, and an agent that takes your orders.
 - [Your ways](ways.md): the standing rules and recipes the stoker follows.
 - [Ships](ships.md): the pull requests your sessions drive, from open to live, on their rows.

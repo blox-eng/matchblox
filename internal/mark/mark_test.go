@@ -1,6 +1,7 @@
 package mark
 
 import (
+	"bytes"
 	"io/fs"
 	"math"
 	"os"
@@ -132,5 +133,26 @@ func TestPagesDrawTheMark(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("%s does not draw the mark as InlineSVG(Sets[0]) writes it:\n%s", page, want)
 		}
+	}
+}
+
+// The Mac app draws the mark from the generator's own file, not a copy: the
+// owner, 2026-12-07, "the four dots design and mark ... baked into the mac app".
+func TestTheMacAppGetsTheMark(t *testing.T) {
+	var svg, contents []byte
+	_ = eachFile(16, func(files map[string]asset) error {
+		if a, ok := files[macCatalog+"mark.imageset/mark.svg"]; ok {
+			svg = a.data
+		}
+		if a, ok := files[macCatalog+"mark.imageset/Contents.json"]; ok {
+			contents = a.data
+		}
+		return nil
+	})
+	if !bytes.Equal(svg, SVG(Sets[0], Dark)) {
+		t.Errorf("the Mac's mark.svg is not the four-red mark on the dark ground")
+	}
+	if !strings.Contains(string(contents), `"preserves-vector-representation" : true`) {
+		t.Errorf("the Mac's mark.imageset does not keep the vector: %s", contents)
 	}
 }

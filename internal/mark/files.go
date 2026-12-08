@@ -27,14 +27,16 @@ var icoSizes = []int{16, 32, 48}
 const (
 	assets  = "www/assets/mark/"
 	catalog = "ios/Matchblox/Assets.xcassets/"
-	swift   = "ios/MatchbloxKit/Sources/MatchbloxKit/AppIconChoice+Sets.swift"
+	// macCatalog is the Mac app's catalog: it gets the mark itself, as a vector.
+	macCatalog = "ios/MatchbloxMac/Assets.xcassets/"
+	swift      = "ios/MatchbloxKit/Sources/MatchbloxKit/AppIconChoice+Sets.swift"
 )
 
 // generatedDirs are the folders under root that hold only generated files:
 // the sets' folders, and every app icon set and icon preview of the catalog,
 // so a set that is renamed or gone leaves no folder behind.
 func generatedDirs(root string) []string {
-	dirs := []string{assets}
+	dirs := []string{assets, macCatalog + "mark.imageset"}
 	for _, pattern := range []string{"AppIcon*.appiconset", "icon-*.imageset"} {
 		found, _ := filepath.Glob(filepath.Join(root, catalog, pattern))
 		for _, f := range found {
@@ -73,6 +75,8 @@ func eachFile(limit int, use func(map[string]asset) error) error {
 			files["www/assets/matchblox-mark-light.svg"] = files[d+"mark-light.svg"]
 			files["www/favicon.ico"] = files[d+"favicon.ico"]
 			files[swift] = asset{data: swiftSets()}
+			files[macCatalog+"mark.imageset/mark.svg"] = files[d+"mark-dark.svg"]
+			files[macCatalog+"mark.imageset/Contents.json"] = asset{data: []byte(markContents)}
 		}
 		if err := use(files); err != nil {
 			return err
@@ -384,3 +388,21 @@ func swiftSets() []byte {
 	b.WriteString("    ]\n}\n")
 	return []byte(b.String())
 }
+
+// markContents keeps the Mac's mark a vector, so it is sharp at any size.
+const markContents = `{
+  "images" : [
+    {
+      "filename" : "mark.svg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "properties" : {
+    "preserves-vector-representation" : true
+  }
+}
+`

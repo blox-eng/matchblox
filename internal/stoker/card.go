@@ -165,7 +165,11 @@ func (m Mode) Score(ss []sample.Session, waiting map[string]bool, full sample.Fu
 			why = append(why, "needs you")
 		case !s.Out.IsZero() && !s.Busy:
 			out = s.Out
-			why = append(why, "out until "+limits.Until(s.Out, m.Ended))
+			until := "out until " + limits.Until(s.Out, m.Ended)
+			if s.OutWindow != "" {
+				until = strings.Replace(s.OutWindow, "wk", "week", 1) + " limit · " + until
+			}
+			why = append(why, until)
 		}
 		var v Verdict
 		if alive {

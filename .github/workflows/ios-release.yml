@@ -7,6 +7,11 @@ on:
         description: "Marketing version (CFBundleShortVersionString)"
         required: true
         default: "0.1.0"
+      platform:
+        description: "ios for Pocket, mac for the Mac app"
+        type: choice
+        options: [ios, mac]
+        default: ios
   push:
     tags:
       - "ios-v*"
@@ -115,7 +120,8 @@ jobs:
           ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           ASC_KEY_P8_BASE64: ${{ secrets.APP_STORE_CONNECT_KEY_P8 }}
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-        run: bundle exec fastlane beta
+        # A tag push has no inputs: it ships Pocket.
+        run: bundle exec fastlane ${{ inputs.platform == 'mac' && 'mac' || 'ios' }} beta
 
       - name: Scrub the gym log
         # The repository is public, so its artifacts are. The log's xcodebuild

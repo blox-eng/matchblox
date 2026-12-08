@@ -15,6 +15,41 @@ All notable changes to matchblox are in this file. The format follows
   branches of its own checkout, and a branch the review cannot read says
   so and no longer counts as ready.
 
+## [0.80.0] - 2026-12-08
+
+### Added
+
+- **A Mac app, in private testing.** The console in a native window:
+  the same list in the same order, every machine your desk reaches, and
+  a session's own pane on the right. Tap ⌥Space and speak: your words
+  go into the selected session's prompt, and you press Return yourself.
+  ⌘F finds a session, and a right-click holds, snoozes or kills it. The
+  Mac pairs like Pocket.
+- **Pocket's list is a sidebar.** On an iPad, Needs you stays at the
+  left of the open session, as in the Mac app. On an iPhone, the session
+  fills the screen, and a swipe from the left edge brings the list over
+  it (#657).
+
+## [0.79.4] - 2026-12-08
+
+### Fixed
+
+- **A copy reaches your clipboard again.** A dead pane keeps the name of
+  its old terminal, and a new SSH login can get that name. The console
+  then took your own screen for a nested view and dropped each copy with
+  no word. Now a dead pane's terminal no longer counts (#665).
+
+## [0.79.3] - 2026-12-08
+
+### Fixed
+
+- **A limit names the right window.** When Claude Code refused a turn,
+  matchblox guessed which plan window ran out from the account's
+  readings. A stale reading of the week could show "week limit" while the
+  5 hours were spent, and the stoker then asked you about money. Now the
+  console and the stoker's card name the window that the refusal itself
+  names, such as `5h limit · back 01:20` (#84).
+
 ## [0.79.2] - 2026-12-07
 
 ### Fixed
@@ -2651,7 +2686,10 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.2...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.0...HEAD
+[0.80.0]: https://github.com/blox-eng/matchblox/compare/v0.79.4...v0.80.0
+[0.79.4]: https://github.com/blox-eng/matchblox/compare/v0.79.3...v0.79.4
+[0.79.3]: https://github.com/blox-eng/matchblox/compare/v0.79.2...v0.79.3
 [0.79.2]: https://github.com/blox-eng/matchblox/compare/v0.79.1...v0.79.2
 [0.79.1]: https://github.com/blox-eng/matchblox/compare/v0.79.0...v0.79.1
 [0.79.0]: https://github.com/blox-eng/matchblox/compare/v0.78.0...v0.79.0
