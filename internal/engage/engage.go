@@ -144,19 +144,31 @@ func (s *Store) Published(keys []string, now time.Time) []float64 {
 			continue
 		}
 		live := e.decayed(now)
-		if live < faint {
-			live = 0
-		}
 		due := e.PubAt.IsZero() || now.Sub(e.PubAt) >= Settle
-		step := live >= e.Pub*Margin || live <= e.Pub/Margin
-		if due && step && live != e.Pub {
-			e.Pub, e.PubAt = live, now
+		if next := rungOf(live, e.Pub); due && next != e.Pub {
+			e.Pub, e.PubAt = next, now
 			s.got[k] = e
 			s.dirty = true
 		}
 		out[i] = e.Pub
 	}
 	return out
+}
+
+// rungOf is the published score for live, given the published one: a
+// step of a fixed ladder (powers of Margin), so two sessions with near use
+// sit on the same step and keep their need order. It climbs as soon as
+// live reaches a higher step, and falls only when live drops two steps
+// below: a score that wavers at a step's edge does not move.
+func rungOf(live, pub float64) float64 {
+	if live < faint {
+		return 0
+	}
+	step := math.Pow(Margin, math.Floor(math.Log(live)/math.Log(Margin)))
+	if pub > 0 && step < pub && live >= pub/(Margin*Margin) {
+		return pub
+	}
+	return step
 }
 
 // Prune marks the present sessions seen, and drops each other one unseen
