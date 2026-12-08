@@ -202,6 +202,9 @@ struct NeedsYouView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.bg)
         .environment(\.defaultMinListRowHeight, 44)
+        // A finger on the list holds its rows in place; they slide to the desk's order after.
+        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.touched() })
+        .animation(.snappy, value: model.holdReleases)
         .refreshable { await model.refresh() }
         .rowAskDialogs(asks, model: model, onResult: swiped)
     }
