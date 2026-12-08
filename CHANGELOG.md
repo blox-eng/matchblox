@@ -8,6 +8,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **Auto update keeps up with releases.** With `mode = "auto"`, each new
+  release started the day of waiting again. When releases came more often
+  than once a day, auto never installed one. Now the day counts from when
+  your machine first falls behind, and auto then installs the newest
+  release.
+
 - **A copy reaches your clipboard again.** A dead pane keeps the name of
   its old terminal, and a new SSH login can get that name. The console
   then took your own screen for a nested view and dropped each copy with
