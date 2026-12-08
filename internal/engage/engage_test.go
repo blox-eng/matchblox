@@ -127,3 +127,90 @@ func TestOpenBrokenFileIsAnError(t *testing.T) {
 		t.Fatal("the broken record was changed")
 	}
 }
+
+func TestPublishedWaitsTenMinutes(t *testing.T) {
+	s := mem(t)
+	s.Add("a", Send, t0)
+	first := s.Published([]string{"a"}, t0)[0]
+	s.Add("a", 3*Send, t0.Add(5*time.Minute))
+	if got := s.Published([]string{"a"}, t0.Add(5*time.Minute))[0]; got != first {
+		t.Fatalf("published %v 5 min after %v: it must wait 10 min", got, first)
+	}
+	if got := s.Published([]string{"a"}, t0.Add(Settle))[0]; got == first {
+		t.Fatal("published score unchanged after 10 min of four times the use")
+	}
+}
+
+func TestPublishedNeedsAClearStep(t *testing.T) {
+	s := mem(t)
+	s.Add("a", 10, t0)
+	first := s.Published([]string{"a"}, t0)[0]
+	at := t0.Add(Settle)
+	live := s.Score("a", at)
+	s.Add("a", 1.4*first-live, at) // live is now 1.4x the published score
+	if got := s.Published([]string{"a"}, at)[0]; got != first {
+		t.Fatalf("a 1.4x step moved the published score to %v", got)
+	}
+	s.Add("a", 0.2*first, at) // 1.6x
+	if got := s.Published([]string{"a"}, at)[0]; got == first {
+		t.Fatal("a 1.6x step left the published score unchanged")
+	}
+}
+
+func TestNearScoresDoNotShake(t *testing.T) {
+	s := mem(t)
+	keys := []string{"a", "b"}
+	flips, ahead := 0, 0
+	for m := 0; m <= 60; m++ {
+		now := t0.Add(time.Duration(m) * time.Minute)
+		if m%5 == 0 {
+			s.Add(keys[(m/5)%2], Send, now)
+		}
+		p := s.Published(keys, now)
+		lead := 0
+		switch {
+		case p[0] > p[1]:
+			lead = 1
+		case p[1] > p[0]:
+			lead = -1
+		}
+		if lead != 0 && ahead != 0 && lead != ahead {
+			flips++
+		}
+		if lead != 0 {
+			ahead = lead
+		}
+	}
+	if flips > 1 {
+		t.Fatalf("two sessions with near use swapped %d times in an hour", flips)
+	}
+}
+
+func TestPublishedSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Add("a", Send, t0)
+	s.Add("b", Look, t0)
+	keys := []string{"a", "b"}
+	before := s.Published(keys, t0)
+	if err := s.Save(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := again.Published(keys, t0.Add(time.Minute))
+	if after[0] != before[0] || after[1] != before[1] {
+		t.Fatalf("published %v after a restart, %v before", after, before)
+	}
+}
+
+func TestUnusedPublishesZero(t *testing.T) {
+	if got := mem(t).Published([]string{"nobody"}, t0)[0]; got != 0 {
+		t.Fatalf("a session with no use published %v", got)
+	}
+}

@@ -26,6 +26,14 @@ const (
 	HalfLife = 2 * time.Hour
 	// Forget drops a session gone this long from the record.
 	Forget = 24 * time.Hour
+	// Settle is the least time between two changes of a published score.
+	Settle = 10 * time.Minute
+	// Margin is the step a live score must take from the published one
+	// before the published one follows: up by Margin times, or down to
+	// 1/Margin.
+	Margin = 1.5
+	// faint is a live score that publishes as no use.
+	faint = 0.05
 	// saveGap is the least time between two writes of the file.
 	saveGap = time.Minute
 )
@@ -120,6 +128,35 @@ func (s *Store) Score(key string, now time.Time) float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.got[key].decayed(now)
+}
+
+// Published is the published score of each key, in order: the number the
+// list sorts by. It follows the live score only in clear steps (Margin),
+// at most every Settle, so two sessions with near use do not swap places
+// back and forth. A key with no use publishes 0.
+func (s *Store) Published(keys []string, now time.Time) []float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]float64, len(keys))
+	for i, k := range keys {
+		e, ok := s.got[k]
+		if !ok {
+			continue
+		}
+		live := e.decayed(now)
+		if live < faint {
+			live = 0
+		}
+		due := e.PubAt.IsZero() || now.Sub(e.PubAt) >= Settle
+		step := live >= e.Pub*Margin || live <= e.Pub/Margin
+		if due && step && live != e.Pub {
+			e.Pub, e.PubAt = live, now
+			s.got[k] = e
+			s.dirty = true
+		}
+		out[i] = e.Pub
+	}
+	return out
 }
 
 // Prune marks the present sessions seen, and drops each other one unseen
