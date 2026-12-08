@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/desklist"
-	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/said"
@@ -387,10 +386,7 @@ type origin struct {
 func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time.Time) {
 	set := map[string]bool{}
 	var fresh *queue.Item
-	parked := map[string]bool{}
-	for _, h := range doc.Holds {
-		parked[h.SessionID] = parked[h.SessionID] || h.By == holds.ByYou
-	}
+	parked := heldIDs(doc)
 	for i, it := range doc.Queue {
 		if it.SessionID == "" || parked[it.SessionID] || !waits(it) && !freshFinish(it, now) {
 			continue
@@ -500,10 +496,7 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 			delete(s.reviewHeads, k)
 		}
 	}
-	parked := map[string]bool{}
-	for _, h := range doc.Holds {
-		parked[h.SessionID] = parked[h.SessionID] || h.By == holds.ByYou
-	}
+	parked := heldIDs(doc)
 	var phones []Registration
 	for _, reg := range regs {
 		if reg.Buzz && reg.DeviceToken != "" && slices.Contains(reg.Reads, "review") {
@@ -915,4 +908,16 @@ func (s *Sender) clear() {
 	s.mu.Lock()
 	s.status = ""
 	s.mu.Unlock()
+}
+
+// heldIDs are the ids of doc's held sessions, whoever holds them: they buzz
+// no phone (owner, 2026-12-09).
+func heldIDs(doc state.Doc) map[string]bool {
+	held := map[string]bool{}
+	for _, h := range doc.Holds {
+		if h.SessionID != "" {
+			held[h.SessionID] = true
+		}
+	}
+	return held
 }

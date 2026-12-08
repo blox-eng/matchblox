@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -135,5 +136,19 @@ func TestPhoneCardsGoInTheOrderAReadOpensThem(t *testing.T) {
 	}
 	if !slices.Equal(heads, []string{"3333333", "2222222", "1111111"}) || got[0].Head != want.Head {
 		t.Fatalf("heads %v, want CardOf's %s first, then waits, then ready", heads, want.Head)
+	}
+}
+
+// TestPhoneReviewsLeaveAHeldSessionOut: a held session shows only in HELD;
+// its review reaches no phone until it is let go (owner, 2026-12-09).
+func TestPhoneReviewsLeaveAHeldSessionOut(t *testing.T) {
+	for _, by := range []string{"you", "stoker"} {
+		var doc state.Doc
+		doc.Sessions = []sample.Session{{Name: "ux-pass", Pane: "%3", SessionID: "ux", PID: 9, Start: 4}}
+		doc.Reviews = []review.Summary{{Session: "ux-pass", Pane: "%3", Branch: "feat", Head: "3f9a2c1", State: "waits"}}
+		doc.Holds = []holds.Hold{{SessionID: "ux", By: by}}
+		if got := PhoneReviews(doc); len(got) != 0 {
+			t.Errorf("held by %s: the phone gets %+v", by, got)
+		}
 	}
 }
