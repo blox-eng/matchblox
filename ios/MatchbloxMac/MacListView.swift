@@ -59,9 +59,7 @@ struct MacListView: View {
         }
         .listStyle(.sidebar)
         // The pointer over the list, or a move of the selection, holds its rows in place.
-        .onContinuousHover { phase in
-            if case .active = phase { model.touched() }
-        }
+        .onHover { model.pointer(over: $0) }
         .onChange(of: selection) { model.touched() }
         .animation(.snappy, value: model.holdReleases)
         .searchable(text: $query, placement: .sidebar, prompt: "Search sessions")

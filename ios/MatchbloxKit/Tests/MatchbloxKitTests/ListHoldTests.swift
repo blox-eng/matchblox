@@ -49,4 +49,20 @@ final class ListHoldTests: XCTestCase {
         clock.touched(at: t.addingTimeInterval(3))
         XCTAssertTrue(clock.holds(at: t.addingTimeInterval(7)))
     }
+
+    func testHeldWhileThePointerRests() {
+        var clock = ListHold.Clock()
+        let t = Date(timeIntervalSince1970: 1_000)
+        clock.pointer(over: true, at: t)
+        XCTAssertTrue(clock.holds(at: t.addingTimeInterval(60)), "a resting pointer holds the list")
+    }
+
+    func testReleasedFiveSecondsAfterThePointerLeaves() {
+        var clock = ListHold.Clock()
+        let t = Date(timeIntervalSince1970: 1_000)
+        clock.pointer(over: true, at: t)
+        clock.pointer(over: false, at: t.addingTimeInterval(60))
+        XCTAssertTrue(clock.holds(at: t.addingTimeInterval(64)))
+        XCTAssertFalse(clock.holds(at: t.addingTimeInterval(65)))
+    }
 }

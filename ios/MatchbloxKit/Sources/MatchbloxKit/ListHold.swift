@@ -40,9 +40,11 @@ public enum ListHold {
         }
     }
 
-    /// Tells whether the list holds: until `rest` after the last touch.
+    /// Tells whether the list holds: while the pointer rests on it, and until `rest` after the
+    /// last touch or after the pointer leaves.
     public struct Clock: Equatable {
         private var until: Date?
+        private var over = false
 
         public init() {}
 
@@ -50,7 +52,14 @@ public enum ListHold {
             until = now.addingTimeInterval(ListHold.rest)
         }
 
+        /// The pointer comes over the list, or leaves it.
+        public mutating func pointer(over: Bool, at now: Date) {
+            self.over = over
+            if !over { touched(at: now) }
+        }
+
         public func holds(at now: Date) -> Bool {
+            if over { return true }
             guard let until else { return false }
             return now < until
         }

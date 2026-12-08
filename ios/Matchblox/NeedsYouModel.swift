@@ -270,6 +270,20 @@ final class NeedsYouModel {
     /// `ListHold.rest` after the last touch.
     func touched() {
         holdClock.touched(at: .now)
+        releaseLater()
+    }
+
+    /// The pointer comes over the list, or leaves it: a resting pointer holds the rows.
+    func pointer(over: Bool) {
+        holdClock.pointer(over: over, at: .now)
+        if over {
+            holdEnd?.cancel()
+        } else {
+            releaseLater()
+        }
+    }
+
+    private func releaseLater() {
         holdEnd?.cancel()
         holdEnd = Task { [weak self] in
             try? await Task.sleep(for: .seconds(ListHold.rest))
