@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A copy reaches your clipboard again.** A dead pane keeps the name of
+  its old terminal, and a new SSH login can get that name. The console
+  then took your own screen for a nested view and dropped each copy with
+  no word. Now a dead pane's terminal no longer counts (#665).
+
 ## [0.79.3] - 2026-12-08
 
 ### Fixed
