@@ -10,9 +10,10 @@ All notable changes to matchblox are in this file. The format follows
 
 - **A Mac app, in private testing.** The console in a native window:
   the same list in the same order, every machine your desk reaches, and
-  a session's own pane on the right. Hold ⌥Space and speak: your words
-  wait under the pane until Return sends them to the session you
-  selected. The Mac pairs like Pocket.
+  a session's own pane on the right. Tap ⌥Space and speak: your words
+  go into the selected session's prompt, and you press Return yourself.
+  ⌘F finds a session, and a right-click holds, snoozes or kills it. The
+  Mac pairs like Pocket.
 - **Pocket's list is a sidebar.** On an iPad, Needs you stays at the
   left of the open session, as in the Mac app. On an iPhone, the session
   fills the screen, and a swipe from the left edge brings the list over
