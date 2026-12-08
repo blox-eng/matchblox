@@ -229,7 +229,7 @@ final class NeedsYouTests: XCTestCase {
         settings.tap()
         let back = app.buttons["settings-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(back.label, "Sessions")
+        XCTAssertEqual(back.label, "Back to Needs you")
         XCTAssertGreaterThanOrEqual(back.frame.height, 44)
         XCTAssertLessThan(back.frame.minX, app.frame.width / 2, "the back is not on the left")
         back.tap()
