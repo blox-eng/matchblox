@@ -33,7 +33,7 @@
 2. Two sessions with near scores across two hosts: no swap back and forth over an hour of alternating use (Task 2 `TestNearScoresDoNotShake`).
 3. A session that asks while the screen holds: it moves into Needs you at once (Task 4 `TestHoldLetsAGroupChangeThrough`).
 4. Typing by an agent (`send:` from a match) and a relayed act counted twice (desk and host) (Task 5 `TestAnAgentsSendIsNoUse`, `TestARelayedActCountsOnItsHostOnly`).
-5. A pane left focused overnight with no keys does not climb (Task 5 `TestStaleFocusIsNoUse`).
+5. A pane left focused overnight with no keys does not climb (Task 5 `TestActivePanesSkipsStaleAndPipedClients`).
 
 ---
 
@@ -42,7 +42,8 @@
 - `internal/engage/engage.go` (create): the use record: add, active minute, decay, settle, prune, save/load.
 - `internal/engage/engage_test.go` (create): its tests.
 - `internal/sample/sampler.go` (change): `Session.Use float64 json:"use,omitempty"`.
-- `internal/sample/tmux.go` (change): `FocusedPanes(now time.Time) []string`.
+- `internal/mux/mux.go`, `tmux.go`, `muxtest/fake.go` (change): `ActivePanes(within)` beside `TypedAt`.
+- `internal/proto/proto.go`, `internal/service/relay.go` (change): `Act.Person` on a forwarded person act.
 - `internal/desklist/desklist.go` (change): `Use` first inside a group; chain score; `Hold`.
 - `internal/desklist/hold.go` (create): `Hold`.
 - `internal/service/use.go` (create): the service's use hooks and `useLocked`.
@@ -158,7 +159,7 @@ func TestHoldKeepsAChainTogether(t *testing.T)
 
 ### Task 5: The service counts use and publishes it
 
-**Files:** Create `internal/service/use.go`, `internal/service/use_test.go`; modify `internal/service/service.go` (field `Use *engage.Store`, field `Focused func(time.Time) []string`, call `s.useLocked()` after `s.numberLocked(...)`, `Save(time.Time{})` at stop), `actions.go` (in `act`, after the placement checks pass), `panes.go` (`paneInput`, and the local open in `paneOpen` when `req.Resume == nil`), `internal/sample/tmux.go` (`FocusedPanes`), `cmd/matchblox/main.go` (open, `StoreOff("engage", err)` on error, `s.Focused = sample.FocusedPanes`).
+**Files:** Create `internal/service/use.go`, `internal/service/use_test.go`; modify `internal/service/service.go` (field `Use *engage.Store`, call `s.useLocked()` after `s.numberLocked(...)`, `Save(time.Time{})` at stop), `actions.go` (in `act`, after the act returns a Result with an empty `Err`: R3), `relay.go` (set `a.Person` on a forwarded person act: R1), `internal/proto/proto.go` (`Act.Person bool \`json:"person,omitempty"\``: R1), `panes.go` (`paneInput`, and the local open in `paneOpen` when `req.Resume == nil`), `internal/mux/mux.go`, `internal/mux/tmux.go`, `internal/mux/muxtest/fake.go` (`ActivePanes`: R2), `cmd/matchblox/main.go` (open, `StoreOff("engage", err)` on error).
 
 **Interfaces:**
 - Consumes: Task 1–2 `Store`; Task 3 `Session.Use`.
@@ -166,10 +167,10 @@ func TestHoldKeepsAChainTogether(t *testing.T)
   - `func useKey(x sample.Session) string`: `SessionID`, else `Pane`.
   - `func (s *Service) used(pane string, w float64)` and `func (s *Service) activeIn(pane string)`: look up the session at `pane` (`s.sessionAt`) and record; nil store is a no-op.
   - `func (s *Service) useLocked()`: for each session (stoker's own skipped, as `numberLocked`): `Focused` panes → `Active`; `Prune`; `Published` into `Session.Use`; `Save(now)` (an error goes to `s.cur.Errors` as `"engage: "+err`).
-  - `sample.FocusedPanes(now time.Time) []string`: `list-clients -F "#{?PipedClient,,#{client_activity} #{pane_id}}"`, panes whose activity is within 60 s of `now`; the console's pane is left out by `useLocked` (no session sits there).
-- Rules: in `act`, count when `typesInto(a) && (a.Console || a.Phone != "")` and the act runs on this host (a relayed act is counted by the host it reaches, not by the desk that forwards it). Pane-stream input: `Send` when `in.Data` holds `'\r'`, else `activeIn`. A local, non-resume open: `Look`. A relayed open on the desk (forwarded) counts nothing.
+  - `mux.Mux.ActivePanes(within time.Duration) []string` (R2): beside `TypedAt` in `internal/mux/tmux.go`, sharing its `list-clients -F "#{?PipedClient,,#{client_activity} #{pane_id}}"` parse; panes whose activity is within `within`; `useLocked` calls `s.mux().ActivePanes(time.Minute)`. The console's pane is left out by `useLocked` (no session sits there). `muxtest.Fake` implements it.
+- Rules: in `act`, count when `typesInto(a)`, the act's Result has no `Err` (R3), and either `a.Console || a.Phone != ""` on this host, or `a.Person` on an act that came over a desk's relay link (R1). The desk sets `a.Person` in `relay.go` when it forwards an act with `Console` or `Phone`, and does not count it itself; `Person` from any other client is ignored. Pane-stream input: `Send` when `in.Data` holds `'\r'`, else `activeIn`. A local, non-resume open: `Look`. A relayed open on the desk (forwarded) counts nothing.
 
-- [ ] **Step 1: Failing tests** (fake `Focused`, in-memory store, the existing service test helpers)
+- [ ] **Step 1: Failing tests** (`muxtest.Fake`, in-memory store, the existing service test helpers)
 
 ```go
 func TestAnAnswerCountsAsASend(t *testing.T)          // console answer: act: Score == engage.Send
@@ -177,8 +178,11 @@ func TestAnAgentsSendIsNoUse(t *testing.T)            // send act from a placed 
 func TestStreamReturnIsASendKeysAreMinutes(t *testing.T) // input "l": 1; input "ok\r": +3
 func TestAResumedOpenIsNoLook(t *testing.T)
 func TestARelayedActCountsOnItsHostOnly(t *testing.T) // desk forwards to build-box: desk store empty
-func TestFocusCountsAMinute(t *testing.T)             // Focused returns the pane: Score 1 after one sample
-func TestStaleFocusIsNoUse(t *testing.T)              // FocusedPanes with activity 2 min old returns nothing (sample test with a fake list-clients line)
+func TestARelayedPersonActCountsOnItsHost(t *testing.T) // act with Person over a desk's relay link: Score == engage.Send on build-box
+func TestAnAgentsRelayedSendIsNoUse(t *testing.T)       // relayed send without Person, and Person from a non-relay client: Score 0
+func TestARefusedAnswerIsNoUse(t *testing.T)            // answer: to a pane that no longer waits: Result.Err set, Score 0
+func TestFocusCountsAMinute(t *testing.T)             // muxtest.Fake ActivePanes returns the pane: Score 1 after one sample
+func TestActivePanesSkipsStaleAndPipedClients(t *testing.T) // internal/mux: activity 2 min old, and a piped client: not listed
 func TestPublishedUseReachesTheSnapshot(t *testing.T) // after 10 min of focus samples: State().Sessions[i].Use > 0
 func TestABrokenUseFileLeavesTheOrderToNeed(t *testing.T) // main wiring: StoreOff("engage") is reported, sessions have Use 0
 ```
@@ -215,9 +219,10 @@ func TestAnAskMovesThroughTheHold(t *testing.T)     // a row turns Waits during 
 
 **Interfaces:**
 - Produces (MatchbloxKit): `public struct ListHold { public static func order<ID: Hashable>(shown: [(group: String, ids: [ID])], fresh: [(group: String, ids: [ID])]) -> [(group: String, ids: [ID])] }`: same rule as Go `Hold`. `public static let rest: Duration = .seconds(5)`.
-- `NeedsYouModel`: `var holding: Bool` (set by the views); `func touched()` sets holding and restarts a 5 s timer that clears it and publishes the desk's order inside `withAnimation(.snappy)`; the model keeps `shownOrder` and applies `ListHold.order` to `sections` while `holding`.
+- Produces (MatchbloxKit, R4): `public struct ListHold.Clock { public mutating func touched(at: Date); public func holds(at: Date) -> Bool }`: holds until `rest` after the last touch.
+- `NeedsYouModel`: `func touched()` calls `clock.touched(at: .now)` and schedules one wake at the clock's end; while `clock.holds(at: .now)` the model applies `ListHold.order` to `sections` against its kept `shownOrder`; at the wake it publishes the desk's order inside `withAnimation(.snappy)`.
 
-- [ ] **Step 1: Failing tests** (`ListHoldTests.swift`): `testHoldKeepsTheDrawnOrderInAGroup`, `testHoldLetsAGroupChangeThrough`, `testHoldPlacesANewRow`, `testHoldDropsAGoneRow`, with the same cases as Task 4.
+- [ ] **Step 1: Failing tests** (`ListHoldTests.swift`): `testHoldKeepsTheDrawnOrderInAGroup`, `testHoldLetsAGroupChangeThrough`, `testHoldPlacesANewRow`, `testHoldDropsAGoneRow`, with the same cases as Task 4. Clock (R4): `testHeldJustBeforeFiveSeconds` (touch at t, holds at t+4.9 s), `testReleasedAtFiveSeconds` (not at t+5 s), `testATouchRestartsTheHold` (touch at t+3 s: holds at t+7 s).
 - [ ] **Step 2: Push `build/engagement-order`, expect the `ios` workflow to FAIL** (`cannot find 'ListHold'`).
 - [ ] **Step 3: Implement** `ListHold`, then the model and the two views.
 - [ ] **Step 4: Push, expect `ios` and `ios-demo` PASS.**
@@ -251,5 +256,246 @@ func TestAnAskMovesThroughTheHold(t *testing.T)     // a row turns Waits during 
 | Done: asking lands in Needs you at once | 3, 4, 6 |
 | Done: an hour of use elsewhere moves no row while in use | 6, 7 |
 | Done: same order after restart | 2 |
-| Done: overnight focus does not climb | 5 |
+| Done: overnight focus does not climb | 5 (`TestActivePanesSkipsStaleAndPipedClients`) |
 | Anti-goal: order shakes | 2 |
+
+## Plan review (plan-eng-review, 2026-12-08)
+
+Target: this plan, `docs/superpowers/plans/2026-12-08-engagement-order.md`, with its spec.
+
+Scope record: feature answers: none asked (no cut proposed); structure: A, Original arrangement (D1, owner, 2026-12-08); accepted scope: the 9 tasks as written; pending remedies: R1, R2, R3.
+
+Scope Challenge findings:
+1. [P1] (confidence: 8/10) internal/service/relay.go:107 `a.Host, a.From, a.Viewer = "", "", viewer` and internal/proto/proto.go:240 `Console bool \`json:"-"\``: a person's act the desk relays reaches the other machine with `Console` false and `Phone` empty. Task 5's rule (`a.Console || a.Phone != ""`) counts nothing there, so typing into a second machine's sessions never ranks them. The done-when line "on two machines" fails.
+2. [P2] (confidence: 9/10) internal/mux/tmux.go:107-110 `func (t Tmux) TypedAt(pane string)` already reads `#{client_activity} #{pane_id}` of every non-piped client, behind `mux.Mux` with a fake in `internal/mux/muxtest/fake.go:108`. Task 5's new `sample.FocusedPanes` and the `s.Focused` hook duplicate it and add a seam only tests need.
+3. [P2] (confidence: 7/10) Task 5 counts an act "after the placement checks pass", before it runs: a refused act (an answer to a pane that no longer waits, `TestAnswerRefusesPaneNotWaiting`) would count as use.
+4. Checked, no finding: `engage.v1.json` collides with no other store (`rg engage internal cmd` finds none). Prior learning applied: two-stores-one-state-file (confidence 9/10, from 2026-11-29).
+
+## Decision ledger
+
+### R1: How a relayed act counts on the machine that owns the session
+Finding: 1, P1, 8/10, internal/service/relay.go:107, reviewer: plan-eng-review (this session)
+Plan baseline: Task 5 rule "count when typesInto(a) && (a.Console || a.Phone != "") and the act runs on this host"; spec line "A relayed act or open counts on the host that owns the session, once."
+Runtime evidence: relay.go:107 clears Host/From/Viewer and sends the Act; proto.go:240 `Console` is never on the wire; service.go:1578 sets Console only for a console client. A relayed act arrives with Console=false, Phone="". peersend.go relays agents' sends too, so "came over a relay link" alone is not "the person's".
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R1 relayed act counting | counts nothing (gap) | desk marks the act `Person: true` when it forwards a Console/Phone act; the host trusts the mark only from a desk's relay link | desk counts the use itself and sends it to the host in a new message |
+| R2 tmux activity reader | pending | pending | pending |
+| R3 count on success | pending | pending | pending |
+Question D2:
+D2 — How should typing relayed to your second machine count?
+Project/branch/task: spec/engagement-order, plan Task 5 (#656).
+ELI10: When you type into a session that lives on your other machine, the desk forwards your text to that machine. On the way it drops the mark that says "a person sent this", because that mark never travels over the wire. The other machine then can't tell your text from an agent's message, so the plan's rule counts nothing, and your second machine's sessions never climb.
+Stakes if we pick wrong: the done-when line "on two machines" fails; the second machine's busiest session stays buried.
+Recommendation: A because one field on an existing message fixes it, and trust stays with the authenticated desk link.
+Completeness: A=10/10, B=8/10
+Pros / cons:
+A) Desk marks person acts (recommended)
+  ✅ One omitempty field on proto.Act; older hosts ignore it and simply count nothing, as today
+  ✅ The host trusts the mark only from a desk's relay link, so an agent can never forge use
+  ❌ A protocol field to keep forever, and one more relay test to maintain
+B) Desk sends a use message
+  ✅ Hosts need no trust rule: the desk decides what counts as use
+  ❌ A new message kind both ways, plus ordering against the act it describes
+  ❌ The desk must know the remote session key, which today only the host knows
+Net: a one-field mark on the forwarded act beats a new message for the same fact.
+Header: Relayed use
+Options:
+A) Desk marks person acts (recommended)
+Add `Person bool json:"person,omitempty"` to proto.Act; relay.go sets it when the forwarded act has Console or Phone; the host counts it only when the act came over a desk's relay link. Test: TestARelayedPersonActCountsOnItsHost, TestAnAgentsRelayedSendIsNoUse. Human ~3 h / CC ~15 min.
+B) Desk sends a use message
+New KindUse from desk to host naming pane and weight, sent after a forwarded person act succeeds. Tests for both ends and ordering. Human ~1 day / CC ~45 min.
+State: approved
+Actual answer: A) Desk marks person acts (D2, owner, 2026-12-08)
+Accepted scope: Add `Person bool json:"person,omitempty"` to proto.Act; relay.go sets it when the forwarded act has Console or Phone; the host counts it only when the act came over a desk's relay link. Tests TestARelayedPersonActCountsOnItsHost, TestAnAgentsRelayedSendIsNoUse in Task 5.
+History: none
+
+### R2: Where the tmux focus reading lives
+Finding: 2, P2, 9/10, internal/mux/tmux.go:107, reviewer: plan-eng-review (this session)
+Plan baseline: Task 5 adds `sample.FocusedPanes(now)` in internal/sample/tmux.go and a `Service.Focused` func field for tests.
+Runtime evidence: `mux.Tmux.TypedAt(pane)` (tmux.go:107) already runs `list-clients -F "#{?PipedClient,,#{client_activity} #{pane_id}}"`; `mux.Mux` declares it (mux.go:38) and `muxtest.Fake` implements it (fake.go:108). The service reaches tmux through `s.mux()`.
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R1 relayed act counting | approved: desk marks person acts (D2) | same | same |
+| R2 tmux activity reader | plan: new sample.FocusedPanes + Service.Focused hook | new `ActivePanes(within time.Duration) []string` on mux.Mux beside TypedAt, sharing its parse; muxtest.Fake gets it; no Service.Focused field | keep the plan |
+| R3 count on success | pending | pending | pending |
+Question D3:
+D3 — Read tmux focus through the existing tmux layer?
+Project/branch/task: spec/engagement-order, plan Task 5 (#656).
+ELI10: To count minutes you spend in a tmux pane, the service must ask tmux which pane each of your terminals shows and when you last pressed a key. The code already asks exactly that question for another feature, through a layer that tests can fake. The plan writes a second copy elsewhere and adds a hook only tests use.
+Stakes if we pick wrong: two copies of the same tmux query drift apart; a fix to one (say, piped clients) misses the other.
+Recommendation: A because it reuses a proven reader and the fake tests already rely on.
+Completeness: A=10/10, B=7/10
+Pros / cons:
+A) Reuse the tmux layer (recommended)
+  ✅ One parse of list-clients output, shared with TypedAt, so both stay correct together
+  ✅ Tests use the existing muxtest fake instead of a test-only Service field
+  ❌ Adds one method to the mux.Mux interface, so every implementation must grow it
+B) Keep the plan
+  ✅ No change to the mux.Mux interface or its fake
+  ❌ A second copy of the same tmux query in internal/sample, free to drift
+  ❌ A Service.Focused field that exists only so tests can swap it
+Net: one shared reader behind the existing seam beats a copy plus a test-only hook.
+Header: Focus reader
+Options:
+A) Reuse the tmux layer (recommended)
+Add `ActivePanes(within time.Duration) []string` to mux.Mux, beside TypedAt in internal/mux/tmux.go, sharing its list-clients parse; implement it in muxtest.Fake; useLocked calls s.mux().ActivePanes(time.Minute). Drop sample.FocusedPanes and Service.Focused. Tests: TestActivePanesSkipsStaleAndPipedClients (mux), TestFocusCountsAMinute via the fake. Human ~2 h / CC ~10 min.
+B) Keep the plan
+sample.FocusedPanes in internal/sample/tmux.go and a Service.Focused func field, as Task 5 says. Human ~2 h / CC ~10 min.
+State: approved
+Actual answer: A) Reuse the tmux layer (D3, owner, 2026-12-08)
+Accepted scope: Add `ActivePanes(within time.Duration) []string` to mux.Mux beside TypedAt, sharing its list-clients parse; implement it in muxtest.Fake; useLocked calls s.mux().ActivePanes(time.Minute); drop sample.FocusedPanes and Service.Focused. Tests TestActivePanesSkipsStaleAndPipedClients, TestFocusCountsAMinute.
+History: none
+
+### R3: When an act counts as use
+Finding: 3, P2, 7/10, plan Task 5 "count when ... after the placement checks pass", reviewer: plan-eng-review (this session)
+Plan baseline: Task 5 counts in `act` after the placement checks, before the act runs.
+Runtime evidence: `act` (internal/service/actions.go:129) returns refusals after the placement checks too, e.g. an answer to a pane that no longer waits (service_test.go:804 TestAnswerRefusesPaneNotWaiting) or a refused kill.
+Comparison grid:
+| Choice | Current | A | B |
+|---|---|---|---|
+| R1 relayed act counting | approved (D2) | same | same |
+| R2 tmux activity reader | approved (D3) | same | same |
+| R3 count on success | plan: count before the act runs | count only when the act's Result has no Err | keep the plan |
+Question D4:
+D4 — Count an act only when it went through?
+Project/branch/task: spec/engagement-order, plan Task 5 (#656).
+ELI10: The plan counts your answer or message as use before matchblox has sent it. Some acts are then refused, for example an answer to a session that stopped waiting a second earlier. Those would still push the session up the list, though nothing reached it.
+Stakes if we pick wrong: a session you failed to reach climbs; small, but the order then lies about what you did.
+Recommendation: A because use should mean the text arrived; the change is one check on the result.
+Completeness: A=10/10, B=8/10
+Pros / cons:
+A) Count only on success (recommended)
+  ✅ The order reflects text that actually reached the session, never a refused try
+  ✅ One check on the Result the act already returns; no new state
+  ❌ A slow act counts a moment later than it was typed, which nobody can see
+B) Keep the plan
+  ✅ Counts at the moment the person acts, before any wait for the pane
+  ❌ Refused answers, kills and messages raise a session that never got them
+Net: count what happened, not what was tried; the cost is one line.
+Header: Count when
+Options:
+A) Count only on success (recommended)
+In act, record use after the act returns a Result with an empty Err. Test: TestARefusedAnswerIsNoUse (answer to a pane that no longer waits: Score 0). Human ~30 min / CC ~5 min.
+B) Keep the plan
+Count after the placement checks, before the act runs, as Task 5 says. Human ~30 min / CC ~5 min.
+State: approved
+Actual answer: A) Count only on success (D4, owner, 2026-12-08)
+Accepted scope: In act, record use after the act returns a Result with an empty Err. Test TestARefusedAnswerIsNoUse.
+History: none
+
+### R4: How the 5 s release on Pocket and the Mac app is proven
+Finding: 5 (Test review), P2, 8/10, plan Task 7 `func touched()` "restarts a 5 s timer" in NeedsYouModel, reviewer: plan-eng-review (this session)
+Plan baseline: Task 7 tests only `ListHold.order` (the reorder rule); the timer that decides when the hold ends lives in NeedsYouModel with no test. ios/ has no unit-test target for the app (only MatchbloxKit tests and MatchbloxUITests).
+Runtime evidence: `ls ios` shows MatchbloxKit/Tests and MatchbloxUITests only; NeedsYouModel.swift is in the app target (project.yml:125).
+Comparison grid:
+| Choice | Current | A | B | C |
+|---|---|---|---|---|
+| R1–R3 | approved (D2–D4) | same | same | same |
+| R4 release timing proof | none | the rule "holding until 5 s after the last touch" lives in MatchbloxKit as `ListHold.Clock` (`touched(at:)`, `holds(at:) -> Bool`), unit-tested; the model only asks it | a UI test in MatchbloxUITests drives the demo list, touches, waits 5 s, checks the order | no automated test; checked by hand on TestFlight |
+Question D5:
+D5 — How do we prove Pocket and the Mac app let go after 5 seconds?
+Project/branch/task: spec/engagement-order, plan Task 7 (#656).
+ELI10: The plan tests the rule that keeps rows still, but not the clock that ends the hold. If the clock never fires, your Pocket list would freeze forever; if it fires early, rows move under your thumb. Today only the shared Swift library has unit tests, and the app's list model has none.
+Stakes if we pick wrong: a list that never updates, or one that jumps while you touch it, ships unnoticed.
+Recommendation: A because a pure clock in the tested library proves both edges in milliseconds, with no UI test flake.
+Completeness: A=9/10, B=8/10, C=4/10
+Pros / cons:
+A) Clock in the library (recommended)
+  ✅ Unit tests pin both edges: held at 4.9 s, released at 5 s, restarted by a new touch
+  ✅ Pocket and the Mac app share one clock, so they cannot drift apart
+  ❌ The view wiring (hover, touch) that calls touched() stays untested
+B) UI test
+  ✅ Proves the whole path from a real touch to the reordered list on screen
+  ❌ A 5 s wait in UI tests is slow, and timing tests flake on CI runners
+C) Check by hand
+  ✅ No new test code; you see it on TestFlight
+  ❌ A regression later ships silently; nobody re-checks by hand each release
+Net: put the clock where tests are cheap; leave the thin view wiring to TestFlight.
+Header: Hold timer
+Options:
+A) Clock in the library (recommended)
+Add `ListHold.Clock` in MatchbloxKit (`touched(at: Date)`, `holds(at: Date) -> Bool`, rest 5 s); NeedsYouModel asks it. Tests testHeldJustBeforeFiveSeconds, testReleasedAtFiveSeconds, testATouchRestartsTheHold in ListHoldTests.swift. Human ~2 h / CC ~10 min.
+B) UI test
+MatchbloxUITests: open the demo list, touch it, change the order behind it, wait 5 s, assert the new order. Human ~1 day / CC ~40 min.
+C) Check by hand
+No automated proof; a TestFlight check list line in the PR. Human ~10 min / CC ~0.
+State: approved
+Actual answer: A) Clock in the library (D5, owner, 2026-12-08)
+Accepted scope: Add `ListHold.Clock` in MatchbloxKit (`touched(at: Date)`, `holds(at: Date) -> Bool`, rest 5 s); NeedsYouModel asks it. Tests testHeldJustBeforeFiveSeconds, testReleasedAtFiveSeconds, testATouchRestartsTheHold in ListHoldTests.swift.
+History: none
+
+Approval readiness: PASS (R1–R4 approved by D2–D5; every accepted scope is in Tasks 5 and 7; no choice pending).
+
+## Review sections
+
+**Scope Challenge:** scope accepted as-is (D1: original arrangement). Findings 1–3 resolved by R1–R3; finding 4 checked clean.
+
+**1. Architecture.** No further issues found. Flow:
+
+```
+ console act ─┐                      desk relay.go (sets Act.Person) ──► other host act()
+ phone act  ──┼─► act() ── Result ok? ──► used(pane, Send) ─┐
+ stream in  ──┼─► paneInput ── '\r'? Send : activeIn ───────┤
+ stream open ─┘   (no Resume) ─────────────► used(Look) ────┤
+ tmux focus ───► mux.ActivePanes(1m) per sample ─► Active ──┤
+                                                            ▼
+                         engage.Store (decay 2h, 24h forget, save ≤1/min)
+                                                            │ Published (10 min, 1.5x)
+                                                            ▼
+              sample.Session.Use ──► state ──► desklist.Build (Use, then needOrder)
+                                                │
+                     console: Hold (5 s after a key) │ phone list ──► Pocket/Mac: ListHold + Clock
+```
+Production failure per path: a broken record file → StoreOff("engage") and need order (Task 5 test); a dead relay link → the act fails, nothing counts (R3); tmux gone → ActivePanes empty, no focus use.
+
+**2. Code quality.** Observation, no change proposed (confidence 5/10): a session counted under its pane before its hook id arrives starts a new key once the id arrives, so its first seconds of use are lost. Spec: "The score belongs to the session id (else the pane)". The cost is seconds of use; no remedy asked.
+
+**3. Tests.** Go: `go test` (ci.yml:144); Swift: MatchbloxKit `swift test` in CI.
+
+```
+CODE PATHS                                          USER FLOWS
+[+] internal/engage                                 [+] Busy session climbs
+  ├── Add/Active/Score  [★★★ planned] T1               ├── [★★ planned] console order — T3, T6
+  ├── Save/Open/broken  [★★★ planned] T1               ├── [★★ planned] Pocket/Mac order — desk-built, T3
+  └── Published 10m/1.5x[★★★ planned] T2               └── [GAP→manual] on two machines end to end (TestFlight)
+[+] desklist Build/Hold [★★★ planned] T3, T4        [+] Holding still
+[+] service use hooks   [★★★ planned] T5 (+R1–R3)      ├── [★★★ planned] console 5 s — T6
+[+] mux.ActivePanes     [★★★ planned] T5 (R2)          ├── [★★★ planned] Swift clock — T7 (R4)
+[+] Swift ListHold/Clock[★★★ planned] T7               └── [GAP→manual] hover/touch wiring (TestFlight)
+COVERAGE: 9/11 paths planned with tests | 2 manual (two-machine, view wiring)
+```
+Test plan artifact written to the gstack project folder (local). Tests made obsolete: none.
+
+**4. Performance.** No issues found. Per sample: one extra `tmux list-clients` call, O(sessions) decay math, a file write at most once a minute under `s.mu` (as `numbers.Assign` does). The record is bounded by the 24 h forget.
+
+**Outside voice:** unavailable. Codex timed out (exit 124); the Claude fallback gave no report within five minutes. Missing coverage, not a pass.
+
+**NOT in scope:** use shown in the list; pins or manual order; a setting to turn the order off; any change to the groups.
+
+**What already exists:** `desklist.Build`/`needOrder` (one list for every screen), `statefile` + `numbers.Store` (the store pattern), `mux.TypedAt` (client activity per pane), `typesInto`/`typedPane` (which acts type), `relay.go` (act forwarding).
+
+**Failure modes:** 0 critical gaps. Silent-failure check: a broken record logs one line and the list falls back to need order; a host without Use sorts after used rows, visibly in need order.
+
+**Worktree parallelization:** Lane A: Tasks 1→2→5 (engage, service). Lane B: Tasks 3→4→6 (desklist, console). Lane C: Task 7 (Swift), after Task 4's rule is fixed. Task 8 after all; Task 9 last. 3 lanes, 2 parallel at the start / 1 sequential tail.
+
+## Implementation Tasks
+
+The plan's Tasks 1–9 stand, with R1–R3 folded into Task 5 and R4 into Task 7.
+
+**Completion summary:** Step 0 scope accepted as-is; Architecture 1 finding (R1); Code quality 2 findings (R2, R3) + 1 observation; Tests 1 gap resolved (R4), diagram written; Performance 0; NOT in scope written; What already exists written; TODOS.md updates: 0 items (no TODOS.md, nothing deferred); Failure modes: 0 critical gaps flagged; Outside voice unavailable; Parallelization: 3 lanes, 2 parallel / 1 sequential.
+
+## GSTACK REVIEW REPORT
+
+| Review | Trigger | Why | Runs | Status | Findings |
+|---|---|---|---|---|---|
+| Eng review | `/plan-eng-review` | plan before build | 1 | CLEAR | 4 found, 4 resolved (R1–R4), 0 critical gaps |
+| Outside voice | default-on | second opinion | 1 | UNAVAILABLE | codex timeout; fallback no report in 5 min |
+
+**OUTSIDE COVERAGE:** missing (unavailable), not a pass.
+
+**VERDICT:** ENG CLEARED — ready to implement.
+
+NO UNRESOLVED DECISIONS
