@@ -35,14 +35,18 @@ type Session struct {
 	Host string `json:"-"`
 	// Number is the session's 1 to 9 for a jump, kept while it lives; 0:
 	// none. The service sets it.
-	Number int    `json:"number,omitempty"`
-	PID    int    `json:"pid"`
-	Start  uint64 `json:"start_ticks"` // /proc/<pid>/stat field 22: tells a reused pid apart
-	Pane   string `json:"pane"`
-	Target string `json:"target"`
-	Tab    string `json:"tab"` // tmux window name
-	Name   string `json:"name"`
-	Agent  string `json:"agent"` // the command it was found by: claude, codex, opencode, ...
+	Number int `json:"number,omitempty"`
+	// Use is how much the person uses the session, as its host publishes
+	// it (internal/engage): the list's order inside a group. 0: no use, or
+	// a host that does not count it.
+	Use    float64 `json:"use,omitempty"`
+	PID    int     `json:"pid"`
+	Start  uint64  `json:"start_ticks"` // /proc/<pid>/stat field 22: tells a reused pid apart
+	Pane   string  `json:"pane"`
+	Target string  `json:"target"`
+	Tab    string  `json:"tab"` // tmux window name
+	Name   string  `json:"name"`
+	Agent  string  `json:"agent"` // the command it was found by: claude, codex, opencode, ...
 	// Version is the agent's version, read from its install path or its
 	// session file; VersionWhy says why it is empty.
 	Version    string `json:"version,omitempty"`
