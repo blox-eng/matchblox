@@ -30,7 +30,10 @@ names this Mac.
 ## The list
 
 - The groups are the console's: `NEEDS YOU`, `WORKING`, `QUIET` and
-  `HELD`, in the desk's order. An empty group shows nothing.
+  `HELD`, in the desk's order: the sessions you use most first. An empty
+  group shows nothing.
+- While the pointer is over the list, or you move the selection, its rows
+  keep their places. They slide to the new order five seconds later.
 - With more than one machine, a chip picks one machine or all.
 - ↑ and ↓ move the selection. The selected session opens on the right.
 - **⌘F** searches the sessions by name, repo, machine or agent. Each

@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Your busiest sessions lead each group.** Inside `NEEDS YOU`,
+  `WORKING`, `QUIET` and `HELD`, the sessions you use most come first,
+  on the console, Pocket and the Mac app alike. Typing, sending, opening
+  a session and time in its pane count, and old use fades. The list holds
+  still while you use it, and a session that asks still goes to
+  `NEEDS YOU` at once (#656).
+
 ## [0.81.0] - 2026-12-11
 
 ### Changed
