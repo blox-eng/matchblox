@@ -103,9 +103,6 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		default:
 			c.state = "idle" // alive: the match stays lit (owner, 2026-11-27)
 		}
-		if parked[s.SessionID] {
-			c.state = "parked"
-		}
 		if reviewed(s) {
 			c.state, c.since = "review", time.Time{} // the need wins over the burn, as on the desk
 		}
@@ -117,7 +114,7 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	// A wait before a done before an out before a burn before an idle before a
 	// parked one; of the waits and dones the one that changed last (owner,
 	// 2026-11-27), of the others the one prompted last.
-	rank := map[string]int{"review": -1, "waits": 0, "done": 1, "out": 2, "burns": 3, "idle": 4, "parked": 5}
+	rank := map[string]int{"review": -1, "waits": 0, "done": 1, "out": 2, "burns": 3, "idle": 4}
 	slices.SortStableFunc(cands, func(a, b cand) int {
 		if a.state != b.state {
 			return rank[a.state] - rank[b.state]
@@ -145,8 +142,6 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		c := cands[0]
 		st := c.state
 		switch st {
-		case "parked":
-			st = "idle" // alive, and nothing for you to do
 		case "review":
 			st = "waits" // for the owner's review
 		}
