@@ -114,7 +114,8 @@ func (m Model) askReview() (tea.Model, tea.Cmd) {
 	return m, m.openReview(s, host, r, carded)
 }
 
-// readyOf are s's branches ready for review, one card each.
+// readyOf are s's branches ready for review, one card each: not a
+// branch the scan cannot read.
 func (m Model) readyOf(s sample.Session) []review.Summary {
 	sums := m.homeReviews
 	if s.Host != "" && s.Host != m.opt.Host {
@@ -122,7 +123,7 @@ func (m Model) readyOf(s sample.Session) []review.Summary {
 	}
 	var out []review.Summary
 	for _, r := range sums {
-		if r.State == "ready" && r.Of(s.Pane, s.Name) {
+		if r.Ready() && r.Of(s.Pane, s.Name) {
 			out = append(out, r)
 		}
 	}

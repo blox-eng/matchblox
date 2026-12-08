@@ -16,6 +16,10 @@ import (
 // judgment is measured from: fetch it.
 var ErrUnseen = errors.New("fetch first: this clone lacks the remote's default branch")
 
+// ErrNoHistory is a branch that shares no commit with the remote's default
+// branch: no change against it to review.
+var ErrNoHistory = errors.New("it shares no history")
+
 // maxWalk is how far back Judge looks for an approved or passed ancestor.
 const maxWalk = 5000
 
@@ -305,7 +309,7 @@ func Ready(ctx context.Context, run gitscan.Runner, dir string, in JudgeInput) (
 	}
 	base, err := git("merge-base", "--end-of-options", sha, defaultSHA)
 	if err != nil {
-		return Judgment{}, fmt.Errorf("it shares no history with %s's %s", in.Remote.Name, in.Remote.DefaultBranch)
+		return Judgment{}, fmt.Errorf("%w with %s's %s", ErrNoHistory, in.Remote.Name, in.Remote.DefaultBranch)
 	}
 	r, err := LoadAt(ctx, run, dir, base, sha)
 	if err != nil {
