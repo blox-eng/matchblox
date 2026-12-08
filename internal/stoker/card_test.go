@@ -261,7 +261,7 @@ func TestAFullSessionByTokens(t *testing.T) {
 func TestWhyASessionIsNotReady(t *testing.T) {
 	back := t0.Add(3 * time.Hour)
 	outFull := full("%1")
-	outFull.Out = back
+	outFull.Out, outFull.OutWindow = back, "5h"
 	waitsOut := calm("%2")
 	waitsOut.Asks, waitsOut.Out = true, back
 	busyOut := calm("%3")
@@ -270,7 +270,7 @@ func TestWhyASessionIsNotReady(t *testing.T) {
 	m := on().Begin(ss)
 	m = m.Off(t0.Add(time.Hour)).Score(ss, nil, at85, nil)
 	want := []Miss{
-		{Name: "work%1", Why: "out until " + back.Format("15:04") + " · needs a compact · past 85% · 176k", Out: back},
+		{Name: "work%1", Why: "5h limit · out until " + back.Format("15:04") + " · needs a compact · past 85% · 176k", Out: back},
 		{Name: "work%2", Why: "needs you"},
 	}
 	if !reflect.DeepEqual(m.Card.NotReady, want) || m.Card.Ready != 1 {

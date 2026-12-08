@@ -48,6 +48,9 @@ func TestReasonPrecedence(t *testing.T) {
 		{"out of the 5h box", session(stopped), false, nil, boxOut, Reason{"5h limit · back 13:30", "warn"}},
 		{"out of the week", session(stopped), false, nil, weekOut, Reason{"week limit · back 13:30", "warn"}},
 		{"out with no window read", session(stopped), false, nil, nil, Reason{"5h limit · back 13:30", "warn"}},
+		// #84: the week read spent while the 5 hours ran out. The refusal names the window.
+		{"the refusal names the 5h over a spent week", session(func(s *sample.Session) { stopped(s); s.OutWindow = "5h" }), false, nil, weekOut, Reason{"5h limit · back 13:30", "warn"}},
+		{"the refusal names the week", session(func(s *sample.Session) { stopped(s); s.OutWindow = "wk" }), false, nil, nil, Reason{"week limit · back 13:30", "warn"}},
 		{"failed turn", session(func(s *sample.Session) { s.Failed = "API Error: 529" }), false, nil, nil, Reason{"stuck: API Error: 529", "neg"}},
 		{"progress done", session(func(s *sample.Session) { s.Progress.Pct = 100 }), false, nil, nil, Reason{"out of work", "faint"}},
 		{"no progress, no ask", session(func(s *sample.Session) { s.Progress = nil }), false, nil, nil, Reason{"out of work", "faint"}},

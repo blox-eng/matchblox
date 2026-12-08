@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A limit names the right window.** When Claude Code refused a turn,
+  matchblox guessed which plan window ran out from the account's
+  readings. A stale reading of the week could show "week limit" while the
+  5 hours were spent, and the stoker then asked you about money. Now the
+  console and the stoker's card name the window that the refusal itself
+  names, such as `5h limit · back 01:20` (#84).
+
 ## [0.79.2] - 2026-12-07
 
 ### Fixed
