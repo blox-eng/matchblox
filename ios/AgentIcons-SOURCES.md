@@ -1,6 +1,6 @@
 # Agent icons: where each mark comes from
 
-The `agent-*.imageset` assets in `Matchblox/Assets.xcassets` are each
+The `agent-*.imageset` assets in `Shared/Agents.xcassets` (one catalog, for Pocket and the Mac app) are each
 maker's own mark, recoloured to one colour and set in a square view box,
 with the paths unchanged. Pocket tints them with the theme. This file sits
 outside the app's sources, so Xcode does not bundle it.

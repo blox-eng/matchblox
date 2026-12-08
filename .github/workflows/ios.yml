@@ -56,6 +56,10 @@ jobs:
         run: |
           brew install xcodegen
           make -C ios build
+      - name: Build the Mac app
+        run: |
+          make -C ios mac
+          test -d ios/build/Build/Products/Debug/MatchbloxMac.app
       - name: Measure the demo library
         run: |
           du -sk ios/build/MBDemo.xcframework/*/libmbdemo.a

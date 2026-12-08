@@ -61,3 +61,56 @@ platform :ios do
     )
   end
 end
+
+# The Mac app: the same App Store Connect record as Pocket (one bundle id), so
+# TestFlight for macOS needs no new app. The owner adds the macOS platform to
+# that record once.
+platform :mac do
+  desc "Build and upload the Mac app to TestFlight"
+  lane :beta do
+    marketing_version = ENV["MARKETING_VERSION"]
+    team_id = ENV["APPLE_TEAM_ID"]
+
+    key = app_store_connect_api_key(
+      key_id: ENV["ASC_KEY_ID"],
+      issuer_id: ENV["ASC_ISSUER_ID"],
+      key_content: ENV["ASC_KEY_P8_BASE64"],
+      is_key_content_base64: true,
+    )
+
+    build = next_build_number do
+      latest_testflight_build_number(
+        api_key: key,
+        version: marketing_version,
+        platform: "osx",
+        initial_build_number: 0,
+      )
+    end
+
+    key_file = File.join(Dir.pwd, "asc_api_key.p8")
+    File.write(key_file, Base64.decode64(ENV["ASC_KEY_P8_BASE64"]))
+    auth = "-authenticationKeyPath #{key_file} " \
+           "-authenticationKeyID #{ENV['ASC_KEY_ID']} " \
+           "-authenticationKeyIssuerID #{ENV['ASC_ISSUER_ID']}"
+
+    build_app(
+      scheme: "MatchbloxMac",
+      destination: "generic/platform=macOS",
+      export_method: "app-store",
+      xcargs: [
+        "-allowProvisioningUpdates",
+        auth,
+        "-skipPackagePluginValidation",
+        "MARKETING_VERSION=#{marketing_version}",
+        "CURRENT_PROJECT_VERSION=#{build}",
+        "DEVELOPMENT_TEAM=#{team_id}",
+      ].join(" "),
+    )
+
+    upload_to_testflight(
+      api_key: key,
+      app_platform: "osx",
+      skip_waiting_for_build_processing: true,
+    )
+  end
+end
