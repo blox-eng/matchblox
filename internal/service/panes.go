@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/engage"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -60,6 +61,7 @@ type paneStream struct {
 	device  string
 	phoneID string
 	pane    string // as its server knows it
+	use     string // the session's key in the use record
 	ctl     *panestream.Ctl
 	// sendMu orders the ring and what goes out: a resume replays the ring
 	// before any later output.
@@ -248,7 +250,7 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
-	st := &paneStream{id: hex.EncodeToString(b), device: device, phoneID: req.ID, pane: pane, ctl: ctl, ring: panestream.NewRing(ringCap),
+	st := &paneStream{id: hex.EncodeToString(b), device: device, phoneID: req.ID, pane: pane, use: useKey(x), ctl: ctl, ring: panestream.NewRing(ringCap),
 		keys: make(chan []byte, inputQueue), sized: make(chan struct{}, 1), done: make(chan struct{}), cl: cl}
 	snap.Seq = st.ring.Seq()
 	s.streamMu.Lock()
@@ -260,6 +262,9 @@ func (s *Service) paneOpen(ctx context.Context, cl *client, device string, req p
 	cl.streams[st.id] = st
 	s.streams[st.id] = st
 	s.streamMu.Unlock()
+	if s.Use != nil && req.Resume == nil { // a re-open after a reconnect is no new look
+		s.Use.Add(st.use, engage.Look, s.now())
+	}
 	return proto.PaneOpened{Stream: st.id, Snapshot: &snap}, st
 }
 
@@ -300,6 +305,7 @@ func (s *Service) paneInput(cl *client, body json.RawMessage) error {
 	}
 	select {
 	case st.keys <- in.Data:
+		s.streamed(st.use, in.Data)
 		return nil
 	default:
 		return errors.New("input queue full")

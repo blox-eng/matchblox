@@ -26,6 +26,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/engage"
 	"github.com/blox-eng/matchblox/internal/filestamp"
 	"github.com/blox-eng/matchblox/internal/gitremote"
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -123,6 +124,9 @@ type Service struct {
 	Holds *holds.Store
 	// Numbers gives each session its number. Nil: no numbers.
 	Numbers *numbers.Store
+	// Use is the record of the person's use of each session: the list's
+	// order inside a group. Nil: no use is counted.
+	Use *engage.Store
 	// Recovery is the record of the agents on the builder's tmux server,
 	// for matchblox recover (#215). Nil: none kept.
 	Recovery *recovery.Store
@@ -784,6 +788,11 @@ func (s *Service) Run(ctx context.Context) {
 		}
 		select {
 		case <-ctx.Done():
+			if s.Use != nil {
+				if err := s.Use.Save(time.Time{}); err != nil {
+					fmt.Fprintln(os.Stderr, "matchblox: the use record was not saved:", err)
+				}
+			}
 			return
 		case <-t.C:
 		case <-s.sampleKick:
@@ -808,6 +817,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.lastAccounts.signedIn(lastAccountsPath(s.StatePath), snap.Sessions)
 	last := s.lastListed(known)
 	lastAgent := s.lastAccounts.lastAgent(lastAccountsPath(s.StatePath))
+	active := s.activePanes()
 	s.mu.Lock()
 	s.setDoors(gen, ds)
 	prev := s.cur.Sessions
@@ -863,6 +873,9 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	if s.Numbers != nil {
 		s.numberLocked(s.sampleMissedLocked())
+	}
+	if s.Use != nil {
+		s.useLocked(active)
 	}
 	joined, err := s.joinNewLocked(s.now())
 	if err != nil {
@@ -1613,6 +1626,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.Phone = s.phoneOf(h, pid, a)
 			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""
 			res := s.act(actCtx, a)
+			s.usedBy(a, res, cl.relay)
 			res.ActID = id
 			_ = c.Send(proto.KindResult, id, res)
 		}(env.ID)

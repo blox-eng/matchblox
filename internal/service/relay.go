@@ -103,9 +103,7 @@ func (l *HostLinks) Act(ctx context.Context, host string, a proto.Act, viewer st
 	c := k.conn
 	l.mu.Unlock()
 
-	// The act is the host's own there; the desk's panes mean nothing to it.
-	a.Host, a.From, a.Viewer = "", "", viewer
-	if err := c.Send(proto.KindAct, id, a); err != nil {
+	if err := c.Send(proto.KindAct, id, forwarded(a, viewer)); err != nil {
 		l.unwait(k, id)
 		l.watched(ctx, k, viewer, w, false)
 		return refuseText(host + " is not reachable: the link ended")
@@ -320,4 +318,14 @@ func (s *Service) forgetWatcher(cl *client) {
 	if l != nil && cl.viewer != "" {
 		l.Forget(cl.viewer)
 	}
+}
+
+// forwarded is a as the desk sends it to its host: the act is the host's
+// own there, and the desk's panes mean nothing to it. Person tells the host
+// the person took it, at this desk's console or phone: Console and Phone
+// do not cross the link, and only the desk sets the mark.
+func forwarded(a proto.Act, viewer string) proto.Act {
+	a.Host, a.From, a.Viewer = "", "", viewer
+	a.Person = a.Console || a.Phone != ""
+	return a
 }

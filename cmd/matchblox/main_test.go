@@ -1092,7 +1092,7 @@ func TestFixturesRunNoTmuxOnPaste(t *testing.T) {
 func TestAStoreReadOnlyAtStartSaysRestart(t *testing.T) {
 	statefile.Build = "test"
 	dir := t.TempDir()
-	for _, name := range []string{"stoker.json", "holds.v2.json", "alt-numbers.v2.json", "recover.v2.json"} {
+	for _, name := range []string{"stoker.json", "holds.v2.json", "alt-numbers.v2.json", "recover.v2.json", "engage.v1.json"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("{nope"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1102,7 +1102,8 @@ func TestAStoreReadOnlyAtStartSaysRestart(t *testing.T) {
 	want := "matchblox: the stoker is off: stoker.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n" +
 		"matchblox: parking is off: holds.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n" +
 		"matchblox: session numbers are off: alt-numbers.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n" +
-		"matchblox: the recovery record is off: recover.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n"
+		"matchblox: the recovery record is off: recover.v2.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n" +
+		"matchblox: the order by use is off: engage.v1.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n"
 	if stderr.String() != want {
 		t.Fatalf("stderr\n%s\nwant\n%s", stderr.String(), want)
 	}

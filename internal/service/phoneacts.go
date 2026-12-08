@@ -172,7 +172,9 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		// The desk's checks above are the console's z and kill: the act
 		// goes on as the person's at a console.
 		a.Console = true
-		return s.act(ctx, a), true
+		res := s.act(ctx, a)
+		s.usedBy(a, res, false)
+		return res, true
 	}
 	if prefix == proto.ChoosePrefix {
 		if !s.takeTicket(host, pane, a) {

@@ -818,3 +818,23 @@ func TestPaneActsOnAServerStayOnIt(t *testing.T) {
 		t.Fatalf("suffix: got %q", got)
 	}
 }
+
+func TestTmuxActivePanesSkipsStaleAndPipedClients(t *testing.T) {
+	var ran []string
+	m := Tmux{Run: func(argv []string) (string, error) {
+		ran = argv
+		// A piped client's line is blank; %2's last key is two minutes old.
+		return "1700000100 %1\n\n1699999980 %2\n1700000120 %3\n1700000130 %1\n", nil
+	}}
+	got := m.ActivePanes(time.Unix(1700000100, 0))
+	if want := []string{"%1", "%3"}; !slices.Equal(got, want) {
+		t.Fatalf("ActivePanes = %q, want %q", got, want)
+	}
+	if want := []string{"tmux", "list-clients", "-F", "#{?" + PipedClient + ",,#{client_activity} #{pane_id}}"}; !slices.Equal(ran, want) {
+		t.Fatalf("ran %q, want %q", ran, want)
+	}
+	m.Run = func([]string) (string, error) { return "", errors.New("no server") }
+	if got := m.ActivePanes(time.Unix(0, 0)); len(got) != 0 {
+		t.Fatalf("no server: %q", got)
+	}
+}
