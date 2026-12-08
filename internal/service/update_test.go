@@ -671,8 +671,8 @@ func TestAutoInstallsTheNewestWhenReleasesComeDaily(t *testing.T) {
 // A release newer than the one seen keeps the day of the first sight.
 func TestANewerReleaseKeepsTheFirstSight(t *testing.T) {
 	s, src, clk, path := autoTest(t, config.UpdateAuto, 0)
-	tick := startUpdates(t, s)
-	tick()
+	s.loadUpdate()
+	s.checkUpdate(clk.now())
 	clk.add(24 * time.Hour)
 	src.set("v0.44.0", nil)
 	s.checkUpdate(clk.now())
