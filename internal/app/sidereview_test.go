@@ -267,6 +267,23 @@ func TestThreeReadyBranchesAreOneQuietLine(t *testing.T) {
 	}
 }
 
+// #658: a branch the scan cannot read never hides one it read. The
+// session's row says the readable branch is ready, and ⏎ opens it.
+func TestAnUnreadableBranchDoesNotHideTheReadyOne(t *testing.T) {
+	unread := readyOf("d")
+	unread.Note = "fetch first: this clone lacks 3f9a2c1"
+	m, s := reviewModel(t, unread, func(st *proto.State, _ sample.Session) {
+		st.Reviews = append(st.Reviews, readyOf("b"))
+	})
+	got := plainLines(m.sideRow(s, 100, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "ready for review · 1 commit") {
+		t.Fatalf("the row reads %q, want branch b ready for review", got)
+	}
+	if r, _ := m.reviewOf(s); r.Branch != "b" {
+		t.Fatalf("the card is %q, want b", r.Branch)
+	}
+}
+
 // A change that reached the default branch without review is one NEEDS YOU
 // row, counted.
 func TestAnUnreviewedDefaultBranchIsOneNeedsYouRow(t *testing.T) {

@@ -97,7 +97,11 @@ func CardRank(state string) int {
 // opens it and the service acts on it.
 func CardOf(sums []Summary, pane, name string) (Summary, bool) {
 	for _, state := range cardOrder {
-		if i := slices.IndexFunc(sums, func(r Summary) bool { return r.Of(pane, name) && r.State == state }); i >= 0 {
+		of := func(r Summary) bool { return r.Of(pane, name) && r.State == state }
+		if i := slices.IndexFunc(sums, func(r Summary) bool { return of(r) && (state != "ready" || r.Ready()) }); i >= 0 {
+			return sums[i], true // a ready branch the scan read before one it cannot read (#658)
+		}
+		if i := slices.IndexFunc(sums, of); i >= 0 {
 			return sums[i], true
 		}
 	}
