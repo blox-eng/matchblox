@@ -4,7 +4,9 @@ import MatchbloxKit
 import Network
 import NIOSSH
 import os
+#if canImport(UIKit)
 import UIKit
+#endif
 
 private let linkLog = Logger(subsystem: "matchblox", category: "link")
 
@@ -114,7 +116,9 @@ final class Links {
     /// The demo's in-process links, one per demo computer label (`desk`, `build-box`).
     private var demo: [String: HostLinkCore] = [:]
     private let path = NWPathMonitor()
+    #if canImport(UIKit)
     private var background = UIBackgroundTaskIdentifier.invalid
+    #endif
     private var graceEnd: Task<Void, Never>?
 
     init() {
@@ -135,11 +139,15 @@ final class Links {
     /// The link a session opens on: its computer's own, or the demo computer's in-process one.
     func core(_ host: Host, computer: String) -> HostLinkCore? {
         guard host.isDemo else { return link(host).core }
+        #if os(iOS)
         if let core = demo[computer] { return core }
         guard let transport = DemoPaneStream.load(host: computer) else { return nil }
         let core = HostLinkCore(transport: transport, label: computer)
         demo[computer] = core
         return core
+        #else
+        return nil // the demo is Pocket's: its machine is an iOS library
+        #endif
     }
 
     private var cores: [HostLinkCore] { byHost.values.map(\.core) + demo.values }
@@ -167,7 +175,9 @@ final class Links {
         Task {
             if active { await unlock.returned() } else { await unlock.backgrounded() }
         }
+        #if canImport(UIKit)
         if active { endBackground() } else { beginBackground() }
+        #endif
         for core in cores {
             Task { await core.scene(active: active) }
         }
@@ -179,6 +189,7 @@ final class Links {
         }
     }
 
+    #if canImport(UIKit)
     /// Keeps Pocket running through the links' background grace, so they ping, then hang up.
     private func beginBackground() {
         guard background == .invalid else { return }
@@ -199,4 +210,5 @@ final class Links {
         UIApplication.shared.endBackgroundTask(background)
         background = .invalid
     }
+    #endif
 }

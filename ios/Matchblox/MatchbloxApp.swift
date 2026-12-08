@@ -95,6 +95,9 @@ struct MatchbloxApp: App {
     @State private var session: SessionStream?
     /// One line over the screen for a moment, such as a session that ended.
     @State private var notice: String?
+    /// Narrow: the list lies over the open session. Wide: the list is folded away.
+    @State private var drawer = false
+    @State private var folded = false
     @State private var scanProblem: String?
     @State private var scanNotice: String?
 
@@ -236,15 +239,24 @@ struct MatchbloxApp: App {
                     layer(shown, behind: host)
                         .zIndex(2)
                 }
-            // A session opens over Needs you: the router keeps it on the stack's path.
+            // A session opens beside Needs you on a wide screen, and over it on a narrow one.
             case .needsYou, .session:
-                NeedsYouView(
-                    model: needsYou,
-                    onConsole: RawConsole().on ? { go(.console($0)) } : nil,
-                    onSession: openSession,
-                    onSettings: { go(.hosts) }
-                )
-                .onAppear { needsYou.connect(hosts: store.all()) }
+                SessionDeck(open: router.session != nil, drawer: $drawer, folded: $folded) {
+                    NeedsYouView(
+                        model: needsYou,
+                        onConsole: RawConsole().on ? { go(.console($0)) } : nil,
+                        onSession: { target in
+                            drawer = false
+                            openSession(target)
+                        },
+                        onSettings: { go(.hosts) }
+                    )
+                    .onAppear { needsYou.connect(hosts: store.all()) }
+                } pane: {
+                    if let open = router.session {
+                        sessionScreen(SessionPath(place: open))
+                    }
+                }
             case .hosts:
                 home(behind: nil)
             case .reach(let host, let failure):
@@ -280,13 +292,21 @@ struct MatchbloxApp: App {
     }
 
     /// The open session on the stack's path: zero or one. A pop, `‹` or a swipe back, leaves it.
+    /// Over Needs you the deck shows it instead, so the stack's path stays empty.
     private var sessionPath: Binding<[SessionPath]> {
         Binding(
-            get: { router.session.map { [SessionPath(place: $0)] } ?? [] },
+            get: { deckShowsSession ? [] : router.session.map { [SessionPath(place: $0)] } ?? [] },
             set: { path in
                 if path.isEmpty, router.session != nil { router.back() }
             }
         )
+    }
+
+    private var deckShowsSession: Bool {
+        switch router.base {
+        case .needsYou, .session: true
+        default: false
+        }
     }
 
     /// The session screen on its stream, which keeps its name while it slides away.

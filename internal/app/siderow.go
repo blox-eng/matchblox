@@ -141,7 +141,7 @@ func (m Model) reviewLines(r review.Summary) (says, why string) {
 		return "the review cannot read · " + reviewVisible(r.Note), ""
 	case "ready":
 		if r.Note != "" { // a work branch the scan cannot read: quiet, as it blocks nothing
-			return "ready for review · the review cannot read · " + reviewVisible(r.Note), ""
+			return "the review cannot read · " + reviewVisible(r.Note), "" // not ready (#658)
 		}
 		return "ready for review · " + plural(r.Commits, "commit") + " · " + plural(r.Files, "file") +
 			" +" + strconv.Itoa(r.Added) + " −" + strconv.Itoa(r.Removed), ""

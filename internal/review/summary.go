@@ -65,6 +65,10 @@ func SummaryOf(session, pane string, r Review, v Verdict, state string) Summary 
 	return sum
 }
 
+// Ready is a branch ready for review that the scan read: a line whose
+// read failed only says so, and is no branch to review (#658).
+func (s Summary) Ready() bool { return s.State == "ready" && s.Note == "" }
+
 // Of tells whether the card is the session's in pane, named name: by its
 // pane, or by name from an older service that names no pane.
 func (s Summary) Of(pane, name string) bool {
@@ -93,7 +97,11 @@ func CardRank(state string) int {
 // opens it and the service acts on it.
 func CardOf(sums []Summary, pane, name string) (Summary, bool) {
 	for _, state := range cardOrder {
-		if i := slices.IndexFunc(sums, func(r Summary) bool { return r.Of(pane, name) && r.State == state }); i >= 0 {
+		of := func(r Summary) bool { return r.Of(pane, name) && r.State == state }
+		if i := slices.IndexFunc(sums, func(r Summary) bool { return of(r) && (state != "ready" || r.Ready()) }); i >= 0 {
+			return sums[i], true // a ready branch the scan read before one it cannot read (#658)
+		}
+		if i := slices.IndexFunc(sums, of); i >= 0 {
 			return sums[i], true
 		}
 	}

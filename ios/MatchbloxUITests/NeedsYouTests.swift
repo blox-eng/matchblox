@@ -119,7 +119,7 @@ final class NeedsYouTests: XCTestCase {
         expect(terminal, holds: "migrate · ")
         XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a turn that ended opened a sheet")
         app.buttons["back-needs-you"].tap()
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(terminal.isHittable, "the list did not come over the session")
 
         row(app, "desk", "pocket").tap()
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)

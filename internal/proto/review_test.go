@@ -87,6 +87,8 @@ func TestThePhoneGetsTheReadyCard(t *testing.T) {
 		{Session: "ux-pass", Pane: "%3", Repo: "acme/app", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3", Commits: 2, Files: 3, Added: 40, Removed: 7,
 			State: "ready", Dir: "/srv/work/ux", URL: "/srv/origin.git"},
 		{Folder: "/srv/other", Branch: "side", Head: "4e5f6a7", State: "ready"}, // no session's
+		// #658: a branch the scan cannot read is no ready card on the phone
+		{Session: "ux-pass", Pane: "%3", Branch: "stale", Head: "5a5a5a5", State: "ready", Note: "fetch first: this clone lacks 5a5a5a5"},
 	}
 	got := PhoneReviews(doc)
 	want := PhoneReview{ID: sample.PhoneID(doc.Sessions[0]), Number: 2, Pane: "%3", Name: "ux-pass", Branch: "feat", Head: "3f9a2c1", Base: "0b1c2d3",
