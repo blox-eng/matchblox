@@ -462,15 +462,21 @@ func jumpOf(session, host string) bool {
 }
 
 // activeClient is the person's client that had input last, within window of
-// now, on a session shows accepts. A client on a pane's terminal (a nested
-// view) is never a person's screen.
+// now, on a session shows accepts. A client on a live pane's terminal (a
+// nested view) is never a person's screen.
 func activeClient(run func(args ...string) (string, error), now time.Time, window time.Duration, shows func(session string) bool) (string, bool) {
 	clients, err := run("list-clients", "-F", "#{client_name}\t#{client_activity}\t#{client_tty}\t#{client_session}")
 	if err != nil {
 		return "", false
 	}
-	ttys, _ := run("list-panes", "-a", "-F", "#{pane_tty}")
-	nested := strings.Fields(ttys)
+	panes, _ := run("list-panes", "-a", "-F", "#{pane_dead}\t#{pane_tty}")
+	var nested []string
+	for _, l := range strings.Split(panes, "\n") {
+		// A dead pane keeps its tty's name, which a new login may now have.
+		if dead, tty, ok := strings.Cut(l, "\t"); ok && dead == "0" {
+			nested = append(nested, tty)
+		}
+	}
 	var best string
 	var bestAt int64
 	for _, l := range strings.Split(strings.TrimSpace(clients), "\n") {
