@@ -14,6 +14,10 @@ All notable changes to matchblox are in this file. The format follows
   your machine first falls behind, and auto then installs the newest
   release.
 
+## [0.80.1] - 2026-12-08
+
+### Fixed
+
 - **Each session lists only its own branches.** In a clone with
   worktrees, the session in the main checkout listed every worktree's
   branch as ready for review. A branch with no history in common with
@@ -2692,7 +2696,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.1...HEAD
+[0.80.1]: https://github.com/blox-eng/matchblox/compare/v0.80.0...v0.80.1
 [0.80.0]: https://github.com/blox-eng/matchblox/compare/v0.79.4...v0.80.0
 [0.79.4]: https://github.com/blox-eng/matchblox/compare/v0.79.3...v0.79.4
 [0.79.3]: https://github.com/blox-eng/matchblox/compare/v0.79.2...v0.79.3
