@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Pocket's list is a sidebar.** On an iPad, Needs you stays at the
+  left of the open session, as in the Mac app. On an iPhone, the session
+  fills the screen, and a swipe from the left edge brings the list over
+  it (#657).
+
 ## [0.79.4] - 2026-12-08
 
 ### Fixed

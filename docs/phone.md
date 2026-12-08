@@ -173,11 +173,15 @@ first. Pocket names the session by its phone id, so a session past 9, or
 one with no number, opens the same way. One session is open at a time: a
 new one closes the one before.
 
-- **The top bar** has `‹`, the session's name and its computer, such as
-  `api desk`. While the pane takes a moment, a line says
-  `Opening api on desk…`.
-- **Back:** tap `‹`, or swipe in from the left edge, to go back to Needs
-  you. Open the matchbox tray and tap `BOX` to go home; the keyboard goes
+- **The top bar** has the sidebar button, the session's name and its
+  computer, such as `api desk`. While the pane takes a moment, a line
+  says `Opening api on desk…`.
+- **The list:** on an iPhone, the session fills the screen. Tap the
+  sidebar button, or swipe in from the left edge, and Needs you slides in
+  over it. Tap another row to switch, or tap the dimmed edge to put the
+  list away. On an iPad, Needs you stays at the left as a sidebar, and
+  the sidebar button folds it away and brings it back.
+- Open the matchbox tray and tap `BOX` to go home; the keyboard goes
   down with it.
 - **Scroll** with your finger, as in any iOS app: the swipe coasts, and it
   goes back through the pane's history. The match head on the belt
