@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.79.3] - 2026-12-08
+
 ### Fixed
 
 - **A limit names the right window.** When Claude Code refused a turn,
@@ -2651,7 +2653,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.2...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.3...HEAD
+[0.79.3]: https://github.com/blox-eng/matchblox/compare/v0.79.2...v0.79.3
 [0.79.2]: https://github.com/blox-eng/matchblox/compare/v0.79.1...v0.79.2
 [0.79.1]: https://github.com/blox-eng/matchblox/compare/v0.79.0...v0.79.1
 [0.79.0]: https://github.com/blox-eng/matchblox/compare/v0.78.0...v0.79.0
