@@ -91,6 +91,7 @@ private struct ReviewNote: View {
             .foregroundStyle(color)
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityIdentifier("review-note")
     }
 }
 
