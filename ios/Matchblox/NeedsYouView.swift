@@ -272,7 +272,7 @@ struct NeedsYouView: View {
     /// A change that waits for the owner's review: a tap opens the review.
     private func reviewRow(_ review: NeedsYouModel.Review) -> some View {
         let card = review.card
-        let line = RowText.review(card)
+        let line = card.line
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("±")
                 .font(.footnote)
