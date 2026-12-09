@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.80.2] - 2026-12-09
+
 ### Fixed
 
 - **A held session stays out of sight.** A session you park, or the
@@ -2696,7 +2698,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.2...HEAD
+[0.80.2]: https://github.com/blox-eng/matchblox/compare/v0.80.1...v0.80.2
 [0.80.1]: https://github.com/blox-eng/matchblox/compare/v0.80.0...v0.80.1
 [0.80.0]: https://github.com/blox-eng/matchblox/compare/v0.79.4...v0.80.0
 [0.79.4]: https://github.com/blox-eng/matchblox/compare/v0.79.3...v0.79.4
