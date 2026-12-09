@@ -43,6 +43,16 @@ public struct ReviewSnapshot: Decodable, Equatable, Sendable {
         return out
     }
 
+    /// The branches ready for review: pushed, approved by no one, blocking nothing. One per
+    /// session and branch, in the desk's order. Home lists them quietly; nothing counts them.
+    public var ready: [ReviewCard] {
+        var out: [ReviewCard] = []
+        for card in reviews where card.state == "ready" && !out.contains(where: { $0.id == card.id && $0.branch == card.branch }) {
+            out.append(card)
+        }
+        return out
+    }
+
     /// The review that waits for the owner on the session with this phone id, as home lists it.
     public func waiting(session id: String) -> ReviewCard? {
         guard !id.isEmpty else { return nil }
