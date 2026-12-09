@@ -73,10 +73,12 @@ extension DeskList {
         return names.firstIndex { rank($0) > rank(name) } ?? names.count
     }
 
-    /// A row of NEEDS YOU: a session of the desk's list, or a review that waits for the owner.
+    /// A row of home: a session of the desk's list, a review that waits for the owner, or a
+    /// branch ready for review.
     public enum Entry<Review: Equatable>: Equatable {
         case session(PhoneSession)
         case review(Review)
+        case ready(Review)
     }
 
     /// NEEDS YOU's rows with the reviews among them, in the desk's order: a review sits right after
@@ -105,6 +107,34 @@ extension DeskList {
             }
         }
         return out
+    }
+
+    /// `entries` with each branch ready for review right after its session's row and the reviews
+    /// that follow it, in the order given. A branch whose session is another machine's, or is not
+    /// among the rows, shows nowhere, as on the desk. `session` is a branch's session's phone id.
+    public static func under<Review: Equatable>(
+        _ entries: [Entry<Review>], ready: [Review], session: (Review) -> String
+    ) -> [Entry<Review>] {
+        guard !ready.isEmpty else { return entries }
+        var after: [String: [Review]] = [:]
+        for review in ready {
+            after[session(review), default: []].append(review)
+        }
+        var out: [Entry<Review>] = []
+        var pending: [Review] = []
+        for entry in entries {
+            if case .review = entry {
+                out.append(entry)
+                continue
+            }
+            out += pending.map { .ready($0) }
+            pending = []
+            out.append(entry)
+            if case .session(let row) = entry, row.own, let mine = after.removeValue(forKey: row.id) {
+                pending = mine
+            }
+        }
+        return out + pending.map { .ready($0) }
     }
 }
 
