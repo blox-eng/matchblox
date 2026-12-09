@@ -44,7 +44,7 @@ func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) 
 	cs.Needs = slices.DeleteFunc(cs.Needs, func(nd Need) bool { return nd.Kind != "review" })
 	cs.Need = 0
 	for _, s := range doc.Sessions {
-		if s.Name != "" && reviewed[s.Name] {
+		if s.Name != "" && reviewed[s.Name] && !proto.Held(doc, s) {
 			cs.Need++
 		}
 	}
@@ -64,6 +64,9 @@ func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) 
 	var dots []byte
 	for i, r := range rows {
 		s, d := r.Session, docs[r.Host]
+		if proto.Held(d, s) {
+			continue // a held session shows only in HELD (owner, 2026-12-09)
+		}
 		if r.Host == "" && s.Name != "" && reviewed[s.Name] {
 			dots = append(dots, dotOf["waits"])
 			continue // counted as a review

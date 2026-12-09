@@ -74,10 +74,12 @@ one of four groups:
 | `QUIET` | Everything else: a turn that ended (`✓`), `idle`, `cold`, `stale` and `out`. A finished turn's time is `now` for the first minute, then its age; `⏎` gives the keys and its `✓` goes. |
 | `HELD` | You parked it (`z`), or the stoker holds it and it asks nothing. |
 
-A match you parked is in `HELD`, and the header does not count it.
-A review card is the exception: when a review waits, a push went out
-without review, or the review cannot read, the match shows in
-`NEEDS YOU`, parked or not, and the header counts it. See
+A held match, parked by you or held by the stoker, is in `HELD` and
+nowhere else: the header does not count it, and it reaches no phone's
+island, lock screen or buzz, even with a review card. Let it go, and it
+comes back to all of them. A review card otherwise needs you: when a
+review waits, a push went out without review, or the review cannot
+read, the match shows in `NEEDS YOU`, and the header counts it. See
 [Review before the push](review.md). A wait from before today is cold,
 and cold is `QUIET`.
 Otherwise a match is in the first group whose rule holds. So a match the

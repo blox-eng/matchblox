@@ -1443,3 +1443,16 @@ func TestAMenuUnreadFor5sBuzzesWithNoAnswer(t *testing.T) {
 		t.Fatalf("minted %q for an unread menu", m.calls)
 	}
 }
+
+// TestAStokerHeldSessionDoesNotBuzz: a hold is a hold, whoever holds it.
+func TestAStokerHeldSessionDoesNotBuzz(t *testing.T) {
+	r := &fakeRelay{}
+	p, _ := phone(t, "a", true, false)
+	s := newSender(t, r, &clock{t: t0}, p)
+	d := waiting("x")
+	d.Holds = []holds.Hold{{SessionID: "x", By: holds.ByStoker}}
+	s.handle(d)
+	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
+		t.Fatalf("a session the stoker holds buzzed: %+v", ev)
+	}
+}

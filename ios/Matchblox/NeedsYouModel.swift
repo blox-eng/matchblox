@@ -583,7 +583,7 @@ final class NeedsYouModel {
     }
 
     private var asking: [Row] {
-        sections.flatMap(\.rows).filter(\.session.asks)
+        sections.flatMap(\.rows).filter(\.session.asksYou)
     }
 
     private func drop(_ row: Row) {

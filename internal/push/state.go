@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
-	"github.com/blox-eng/matchblox/internal/holds"
+	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -52,16 +52,15 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		state string
 		since time.Time
 	}
-	// A session you parked needs nothing from you: it counts in no wait and
-	// comes after every other session (owner, 2026-11-27).
+	// A held session shows only in HELD, whoever holds it: it counts in no
+	// wait, needs nothing and never leads (owner, 2026-12-09).
 	parked := map[string]bool{}
-	for _, h := range doc.Holds {
-		if h.By == holds.ByYou {
-			parked[h.SessionID] = true
+	for _, s := range doc.Sessions {
+		if s.SessionID != "" && proto.Held(doc, s) {
+			parked[s.SessionID] = true
 		}
 	}
-	// A review that needs the owner leads, as on the desk, even of a
-	// parked session.
+	// A review that needs the owner leads, as on the desk.
 	reviewed := func(s sample.Session) bool {
 		return slices.ContainsFunc(doc.Reviews, func(r review.Summary) bool { return review.NeedsOwner(r.State) && r.Of(s.Pane, s.Name) })
 	}
@@ -82,6 +81,9 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	}
 	var cands []cand
 	for _, s := range doc.Sessions {
+		if proto.Held(doc, s) {
+			continue
+		}
 		if s.SessionID == "" {
 			if reviewed(s) {
 				cs.Need++ // counted as on the desk; with no number it cannot lead
@@ -101,9 +103,6 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		default:
 			c.state = "idle" // alive: the match stays lit (owner, 2026-11-27)
 		}
-		if parked[s.SessionID] {
-			c.state = "parked"
-		}
 		if reviewed(s) {
 			c.state, c.since = "review", time.Time{} // the need wins over the burn, as on the desk
 		}
@@ -115,7 +114,7 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 	// A wait before a done before an out before a burn before an idle before a
 	// parked one; of the waits and dones the one that changed last (owner,
 	// 2026-11-27), of the others the one prompted last.
-	rank := map[string]int{"review": -1, "waits": 0, "done": 1, "out": 2, "burns": 3, "idle": 4, "parked": 5}
+	rank := map[string]int{"review": -1, "waits": 0, "done": 1, "out": 2, "burns": 3, "idle": 4}
 	slices.SortStableFunc(cands, func(a, b cand) int {
 		if a.state != b.state {
 			return rank[a.state] - rank[b.state]
@@ -143,8 +142,6 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		c := cands[0]
 		st := c.state
 		switch st {
-		case "parked":
-			st = "idle" // alive, and nothing for you to do
 		case "review":
 			st = "waits" // for the owner's review
 		}

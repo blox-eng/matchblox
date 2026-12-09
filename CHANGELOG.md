@@ -14,6 +14,12 @@ All notable changes to matchblox are in this file. The format follows
   your machine first falls behind, and auto then installs the newest
   release.
 
+- **A held session stays out of sight.** A session you park, or the
+  stoker holds, shows only in `HELD`: no Dynamic Island, no lock
+  screen, no buzz and no `NEEDS YOU`, on the console, Pocket and the Mac
+  app, even with a review that waits. Let it go, and it comes back
+  (#677).
+
 ## [0.80.1] - 2026-12-08
 
 ### Fixed

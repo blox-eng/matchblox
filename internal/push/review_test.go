@@ -115,14 +115,12 @@ func TestOlderConsoleGetsNoReviews(t *testing.T) {
 }
 
 // A review that waits, went out unreviewed or cannot be read needs the
-// owner, as on the desk: it counts in the island's need, leads it, even
-// for a session the owner parked.
+// owner, as on the desk: it counts in the island's need and leads it.
 func TestLiveActivityCountsReviews(t *testing.T) {
 	for _, st := range []string{"waits", "pushed-unreviewed", "cannot-read"} {
 		n := openNumbers(t, t.TempDir())
 		d := reviewDoc("aaa", st)
 		d.Sessions = append(d.Sessions, sess("burn", true, t0))
-		d.Holds = []holds.Hold{{SessionID: "ux", By: holds.ByYou}}
 		got := Build(d, fp, n, t0)
 		if got.Need != 1 || len(got.Needs) != 1 || got.Needs[0] != (Need{N: n.Session("ux"), Kind: "review", ID: sample.PhoneID(d.Sessions[0])}) {
 			t.Errorf("%s: need %d %+v", st, got.Need, got.Needs)
@@ -323,5 +321,21 @@ func TestARewriteBuzzSaysWhatItDrops(t *testing.T) {
 	}
 	if want := `{"kind":"review","n":` + itoa(s.n.Session("ux")) + `,"commits":0,"files":0,"added":0,"removed":0,"why":["history"],"drops":2}`; string(plain) != want {
 		t.Fatalf("sealed %s\nwant   %s", plain, want)
+	}
+}
+
+// TestAHeldSessionsReviewNeedsNothing: a held session shows only in HELD:
+// its review counts in no need, leads nothing and buzzes no phone,
+// whoever holds it (owner, 2026-12-09).
+func TestAHeldSessionsReviewNeedsNothing(t *testing.T) {
+	for _, by := range []string{holds.ByYou, holds.ByStoker} {
+		n := openNumbers(t, t.TempDir())
+		d := reviewDoc("aaa", "waits")
+		d.Sessions = append(d.Sessions, sess("burn", true, t0))
+		d.Holds = []holds.Hold{{SessionID: "ux", By: by}}
+		got := Build(d, fp, n, t0)
+		if got.Need != 0 || len(got.Needs) != 0 || got.Top == nil || got.Top.N != n.Session("burn") {
+			t.Errorf("held by %s: need %d %+v top %+v, want nothing needed and burn on top", by, got.Need, got.Needs, got.Top)
+		}
 	}
 }

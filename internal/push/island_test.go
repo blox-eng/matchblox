@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/desklist"
+	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -135,13 +136,19 @@ func TestIslandDotsFollowTheList(t *testing.T) {
 	n := openNumbers(t, t.TempDir())
 	got := Island(in.Hosts[0].State.Doc, []desklist.HostState{in.Hosts[1]}, named, fp, n, t0)
 	rows, _ := desklist.Build(desklist.Input{Hosts: []desklist.HostState{{State: in.Hosts[0].State}, in.Hosts[1]}})
-	if len(got.Dots) != len(rows) || got.More != 0 {
-		t.Fatalf("dots %q more %d, want one per row of the %d", got.Dots, got.More, len(rows))
+	held := 0
+	for _, r := range rows {
+		if r.Group == desklist.Held {
+			held++
+		}
+	}
+	if held == 0 || len(got.Dots) != len(rows)-held || got.More != 0 {
+		t.Fatalf("dots %q more %d, want one per row of the %d not held (%d held)", got.Dots, got.More, len(rows), held)
 	}
 	// api-fix and stoker-s1 ask; chain-a works and chain-b is cold under
 	// NEEDS YOU with their chain; migrate finished its turn; then
-	// build-box's question, …, and the parked one is idle.
-	if got.Dots != "wwbidwdbibibbiiii" {
+	// build-box's question, …; the parked one shows only in HELD.
+	if got.Dots != "wwbidwdbibibbiii" {
 		t.Fatalf("dots = %q", got.Dots)
 	}
 	if !got.Back.IsZero() {
@@ -242,3 +249,17 @@ func TestADotThatChangesUpdatesTheIslandAtOnce(t *testing.T) {
 
 // named tags a machine by its name, so a test reads which machine a row is on.
 func named(name string) string { return name }
+
+// TestIslandLeavesAHeldSessionOut: a held session shows only in HELD: no
+// dot, no count, no top, no lock-screen row, even with a review that waits
+// or as the only session (owner, 2026-12-09).
+func TestIslandLeavesAHeldSessionOut(t *testing.T) {
+	n := openNumbers(t, t.TempDir())
+	d := reviewDoc("aaa", "waits")
+	d.Queue = []queue.Item{{SessionID: "ux", State: queue.StateQuestion, Since: t0}}
+	d.Holds = []holds.Hold{{SessionID: "ux", By: holds.ByYou}}
+	got := Island(d, nil, named, fp, n, t0)
+	if got.Need != 0 || got.Wait != 0 || len(got.Needs) != 0 || got.Top != nil || got.Dots != "" {
+		t.Fatalf("need %d wait %d needs %+v top %+v dots %q, want none", got.Need, got.Wait, got.Needs, got.Top, got.Dots)
+	}
+}

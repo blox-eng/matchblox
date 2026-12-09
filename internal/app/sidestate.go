@@ -38,15 +38,13 @@ func (h sideState) String() string {
 }
 
 // sideStateOf is the state of a session: the first rule that holds. A park
-// by the owner holds anything but a review. A question, a permission or a
-// go needs the owner even while the session works or the stoker holds it.
-// A session that waits on a ship runs on the agent's own state. A review
-// that waits, went out unreviewed or cannot be read needs the owner before
-// all of it: HELD is a park, and a finished match is idle.
+// by the owner holds anything. A review that waits, went out unreviewed or
+// cannot be read needs the owner before the rest, unless the session is
+// held: a held session shows only in HELD (owner, 2026-12-09). A question,
+// a permission or a go needs the owner even while the session works or
+// the stoker holds it. A session that waits on a ship runs on the agent's
+// own state. A finished match is idle.
 func (m Model) sideStateOf(s sample.Session) sideState {
-	if r, ok := m.reviewOf(s); ok && review.NeedsOwner(r.State) {
-		return sideNeed
-	}
 	h, held := m.holdOf(s)
 	if p, ok := m.pendingOf(s); ok && p.kind == actPark { // a park sent shows at once
 		if p.park {
@@ -56,6 +54,12 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	}
 	if held && h.By == holdByYou {
 		return sideHeld
+	}
+	if r, ok := m.reviewOf(s); ok && review.NeedsOwner(r.State) && !held {
+		return sideNeed
+	}
+	if held && !m.asksNow(s) && !m.goWaitsOn(s) {
+		return sideHeld // the stoker's hold, as the list has it, however old
 	}
 	if age := s.Age(); age == "cold" || age == "stale" || s.Stopped() {
 		return sideIdle

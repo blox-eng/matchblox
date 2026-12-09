@@ -83,20 +83,15 @@ func TestCannotReadCard(t *testing.T) {
 	}
 }
 
-// TestReviewIsNotHeld: HELD is a park; a review that waits is never in it,
-// whoever holds the match.
-func TestReviewIsNotHeld(t *testing.T) {
+// TestAHeldSessionsReviewStaysHeld: a held session shows only in HELD,
+// whoever holds it, even with a review that waits (owner, 2026-12-09).
+func TestAHeldSessionsReviewStaysHeld(t *testing.T) {
 	for _, by := range []string{holdByYou, "stoker"} {
 		m, s := reviewModel(t, waitingReview("ux-pass"), func(st *proto.State, s sample.Session) {
 			st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: by, Why: "not the priority"})
 		})
-		if h := m.sideStateOf(s); h != sideNeed {
-			t.Errorf("held by %s: a waiting review is %v, want NEEDS YOU", by, h)
-		}
-		for _, l := range plainLines(m.sideRow(s, 80, true, sideLink{})) {
-			if strings.Contains(strings.ToLower(l), "held") {
-				t.Errorf("held by %s: a row says %q", by, l)
-			}
+		if h := m.sideStateOf(s); h != sideHeld {
+			t.Errorf("held by %s: a held session with a waiting review is %v, want HELD", by, h)
 		}
 	}
 }
