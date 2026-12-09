@@ -105,7 +105,8 @@ push waits: review waits in NEEDS YOU · why: ci, auth · head 3f9a2c1
 ```
 
 The agent stops and waits for the `review ok` line. The match shows in
-`NEEDS YOU`, parked or not, and the header counts it:
+`NEEDS YOU`, and the header counts it. A held match stays in `HELD`
+with its review until you let it go:
 
 ```
 ux-pass  review waits · 3 commits · 4 files +212 −38

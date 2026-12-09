@@ -130,8 +130,20 @@ func TestAParkedSessionStepsBack(t *testing.T) {
 	}
 	d.Sessions = d.Sessions[:1]
 	got = Build(d, fp, n, t0)
-	if got.Top == nil || got.Top.N != n.Session("parked") || got.Need != 0 {
-		t.Fatalf("alone: top %+v need %d, want the parked one, needing nothing", got.Top, got.Need)
+	if got.Top != nil || got.Need != 0 {
+		t.Fatalf("alone: top %+v need %d, want none: a held session shows only in HELD (owner, 2026-12-09)", got.Top, got.Need)
+	}
+}
+
+// TestAStokerHeldSessionStepsBackToo: a hold is a hold, whoever holds it.
+func TestAStokerHeldSessionStepsBackToo(t *testing.T) {
+	n := openNumbers(t, t.TempDir())
+	d := doc([]sample.Session{sess("held", false, t0), sess("idle", false, t0.Add(-time.Hour))},
+		[]queue.Item{{SessionID: "held", State: queue.StateFinished, Since: t0}})
+	d.Holds = []holds.Hold{{SessionID: "held", By: holds.ByStoker}}
+	got := Build(d, fp, n, t0)
+	if got.Need != 0 || got.Top == nil || got.Top.N != n.Session("idle") {
+		t.Fatalf("need %d top %+v, want the idle one on top", got.Need, got.Top)
 	}
 }
 
