@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -103,7 +104,7 @@ type PhoneReview struct {
 func PhoneReviews(doc state.Doc) []PhoneReview {
 	var out []PhoneReview
 	for _, r := range doc.Reviews {
-		shown := review.NeedsOwner(r.State) || r.State == "ready"
+		shown := review.NeedsOwner(r.State) || r.Ready()
 		if r.Session == "" || !shown {
 			continue
 		}
@@ -112,6 +113,9 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 			continue
 		}
 		s := doc.Sessions[i]
+		if Held(doc, s) {
+			continue
+		}
 		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head, Base: r.Base,
 			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed, Drops: r.Drops}
 		for _, w := range r.Why {
@@ -292,11 +296,18 @@ func memberOf(s sample.Session) chains.Member {
 	return chains.Member{SessionID: s.SessionID, Pane: s.Pane, PID: s.PID, Start: s.Start}
 }
 
+// Held tells if s is held, by the person or the stoker: by its id, or by
+// its pane outside tmux's reach of ids. A held session shows only in HELD:
+// in no island, lock screen, buzz or NEEDS YOU (owner, 2026-12-09).
+func Held(doc state.Doc, s sample.Session) bool {
+	return slices.ContainsFunc(doc.Holds, func(h holds.Hold) bool {
+		return s.SessionID != "" && h.SessionID == s.SessionID || s.SessionID == "" && s.Pane != "" && h.Pane == s.Pane
+	})
+}
+
 func phoneWord(doc state.Doc, s sample.Session) string {
-	for _, h := range doc.Holds {
-		if s.SessionID != "" && h.SessionID == s.SessionID || s.SessionID == "" && s.Pane != "" && h.Pane == s.Pane {
-			return "held"
-		}
+	if Held(doc, s) {
+		return "held"
 	}
 	switch {
 	case s.Retry > 0:

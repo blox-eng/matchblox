@@ -83,20 +83,15 @@ func TestCannotReadCard(t *testing.T) {
 	}
 }
 
-// TestReviewIsNotHeld: HELD is a park; a review that waits is never in it,
-// whoever holds the match.
-func TestReviewIsNotHeld(t *testing.T) {
+// TestAHeldSessionsReviewStaysHeld: a held session shows only in HELD,
+// whoever holds it, even with a review that waits (owner, 2026-12-09).
+func TestAHeldSessionsReviewStaysHeld(t *testing.T) {
 	for _, by := range []string{holdByYou, "stoker"} {
 		m, s := reviewModel(t, waitingReview("ux-pass"), func(st *proto.State, s sample.Session) {
 			st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: by, Why: "not the priority"})
 		})
-		if h := m.sideStateOf(s); h != sideNeed {
-			t.Errorf("held by %s: a waiting review is %v, want NEEDS YOU", by, h)
-		}
-		for _, l := range plainLines(m.sideRow(s, 80, true, sideLink{})) {
-			if strings.Contains(strings.ToLower(l), "held") {
-				t.Errorf("held by %s: a row says %q", by, l)
-			}
+		if h := m.sideStateOf(s); h != sideHeld {
+			t.Errorf("held by %s: a held session with a waiting review is %v, want HELD", by, h)
 		}
 	}
 }
@@ -227,16 +222,16 @@ func TestAReadyCardIsNotNeedsYou(t *testing.T) {
 }
 
 // A work branch the scan cannot read is on the session's quiet line, with
-// why, never in NEEDS YOU (the owner's ruling).
+// why, never in NEEDS YOU (the owner's ruling). It is not ready (#658).
 func TestAnUnreadableReadyBranchIsAQuietLine(t *testing.T) {
 	sum := waitingReview("ux-pass")
-	sum.State, sum.Why, sum.Commits, sum.Files, sum.Note = "ready", nil, 0, 0, "it shares no history with origin's main"
+	sum.State, sum.Why, sum.Commits, sum.Files, sum.Note = "ready", nil, 0, 0, "fetch first: this clone lacks 5a5a5a5"
 	m, s := reviewModel(t, sum, nil)
 	if h := m.sideStateOf(s); h == sideNeed {
 		t.Fatal("a work branch the review cannot read is in NEEDS YOU")
 	}
 	got := plainLines(m.sideRow(s, 100, false, sideLink{}))
-	if len(got) != 2 || !strings.Contains(got[1], "ready for review · the review cannot read · it shares no history") {
+	if len(got) != 2 || !strings.Contains(got[1], "the review cannot read · fetch first") || strings.Contains(got[1], "ready for review") {
 		t.Fatalf("the row reads %q", got)
 	}
 }
@@ -251,7 +246,9 @@ func readyOf(branch string) review.Summary {
 // row, and nothing counts in need you.
 func TestThreeReadyBranchesAreOneQuietLine(t *testing.T) {
 	m, s := reviewModel(t, readyOf("a"), func(st *proto.State, _ sample.Session) {
-		st.Reviews = append(st.Reviews, readyOf("b"), readyOf("c"))
+		unread := readyOf("d")
+		unread.Note = "fetch first: this clone lacks 3f9a2c1" // #658: not ready, not counted
+		st.Reviews = append(st.Reviews, readyOf("b"), readyOf("c"), unread)
 	})
 	if h := m.sideStateOf(s); h == sideNeed || m.needCount() != 0 {
 		t.Fatalf("ready branches are in NEEDS YOU: %v, need %d", h.head(), m.needCount())
@@ -262,6 +259,23 @@ func TestThreeReadyBranchesAreOneQuietLine(t *testing.T) {
 	}
 	if text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n"); strings.Contains(text, "NEEDS YOU") {
 		t.Fatalf("the list has a NEEDS YOU group:\n%s", text)
+	}
+}
+
+// #658: a branch the scan cannot read never hides one it read. The
+// session's row says the readable branch is ready, and ⏎ opens it.
+func TestAnUnreadableBranchDoesNotHideTheReadyOne(t *testing.T) {
+	unread := readyOf("d")
+	unread.Note = "fetch first: this clone lacks 3f9a2c1"
+	m, s := reviewModel(t, unread, func(st *proto.State, _ sample.Session) {
+		st.Reviews = append(st.Reviews, readyOf("b"))
+	})
+	got := plainLines(m.sideRow(s, 100, false, sideLink{}))
+	if len(got) != 2 || !strings.Contains(got[1], "ready for review · 1 commit") {
+		t.Fatalf("the row reads %q, want branch b ready for review", got)
+	}
+	if r, _ := m.reviewOf(s); r.Branch != "b" {
+		t.Fatalf("the card is %q, want b", r.Branch)
 	}
 }
 

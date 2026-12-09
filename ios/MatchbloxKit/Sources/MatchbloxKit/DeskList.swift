@@ -59,6 +59,8 @@ public struct DeskList: Equatable, Sendable {
 extension DeskList {
     /// The group of what needs the person: the desk's first group, and the reviews' place.
     public static let needsYou = "NEEDS YOU"
+    /// The group of the held sessions: they show here and nowhere else.
+    public static let held = "HELD"
 
     /// A row of NEEDS YOU: a session of the desk's list, or a review that waits for the owner.
     public enum Entry<Review: Equatable>: Equatable {
@@ -93,4 +95,10 @@ extension DeskList {
         }
         return out
     }
+}
+
+extension PhoneSession {
+    /// It asks the person something now: a held session asks nothing, as it shows only in HELD
+    /// (owner, 2026-12-09).
+    public var asksYou: Bool { asks && group != DeskList.held }
 }

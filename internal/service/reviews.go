@@ -718,6 +718,16 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 	if err != nil {
 		return nil, nil, err
 	}
+	// A branch another worktree of the clone has out is that worktree's
+	// work, not this checkout's (#658): every worktree's branch is a local
+	// branch of the one clone.
+	theirs, err := otherWorktrees(ctx, run, dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	for b := range theirs {
+		delete(local, b)
+	}
 	pushes, err := records.Pushes()
 	if err != nil {
 		return nil, nil, err
@@ -845,6 +855,8 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 				return p.State == "ready" && p.Note == "" && p.Branch == in.Branch && p.Head == in.SHA
 			})
 			sums = append(sums, m.prev[i])
+		case errors.Is(err, review.ErrNoHistory):
+			return nil // no change against the default branch to review (#658)
 		case err != nil:
 			// a work branch blocks nothing: what cannot be read of it is no
 			// NEEDS YOU, only its quiet line (the owner's ruling)
@@ -862,7 +874,7 @@ func (s *Service) judgeMatch(ctx context.Context, run gitscan.Runner, dir string
 			trusted = append(trusted, sha)
 		}
 	}
-	mine, err := madeHere(ctx, run, dir, trusted)
+	mine, err := madeHere(ctx, run, dir, trusted, local)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1084,10 +1096,44 @@ func refViews(ctx context.Context, run gitscan.Runner, dir string, urls map[stri
 	return local, views, nil
 }
 
+// otherWorktrees is the branches the clone's other worktrees have out:
+// every worktree but the one of dir.
+func otherWorktrees(ctx context.Context, run gitscan.Runner, dir string) (map[string]bool, error) {
+	top, err := run(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, fmt.Errorf("git cannot name the checkout: %w", err)
+	}
+	here := filepath.Clean(strings.TrimSpace(string(top)))
+	out, err := run(ctx, dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, fmt.Errorf("git cannot list the worktrees: %w", err)
+	}
+	theirs := map[string]bool{}
+	for block := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n\n") {
+		var path, branch string
+		for line := range strings.SplitSeq(block, "\n") {
+			if p, ok := strings.CutPrefix(line, "worktree "); ok {
+				path = filepath.Clean(p)
+			}
+			if b, ok := strings.CutPrefix(line, "branch refs/heads/"); ok {
+				branch = b
+			}
+		}
+		if branch != "" && path != here {
+			theirs[branch] = true
+		}
+	}
+	return theirs, nil
+}
+
 // madeHere is the commits the match made: reachable from its local
-// branches and tags or from its HEAD's reflog, and from no trusted commit.
-func madeHere(ctx context.Context, run gitscan.Runner, dir string, trusted []string) (map[string]bool, error) {
-	args := []string{"rev-list", "--max-count=20000", "--ignore-missing", "--branches", "--tags"}
+// branches (ours: not those another worktree has out) and tags or from
+// its HEAD's reflog, and from no trusted commit.
+func madeHere(ctx context.Context, run gitscan.Runner, dir string, trusted []string, ours map[string]string) (map[string]bool, error) {
+	args := []string{"rev-list", "--max-count=20000", "--ignore-missing", "--tags"}
+	for _, b := range sortedKeys(ours) {
+		args = append(args, "refs/heads/"+b)
+	}
 	if out, err := run(ctx, dir, "reflog", "show", "--format=%H", "-n", "500", "HEAD"); err == nil {
 		args = append(args, slices.Compact(strings.Fields(string(out)))...)
 	}
