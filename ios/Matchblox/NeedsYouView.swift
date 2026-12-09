@@ -182,6 +182,7 @@ struct NeedsYouView: View {
                         switch item {
                         case .session(let row): rowView(row)
                         case .review(let review): reviewRow(review)
+                        case .ready(let review): reviewRow(review, quiet: true)
                         }
                     }
                 } header: {
@@ -269,19 +270,20 @@ struct NeedsYouView: View {
         }
     }
 
-    /// A change that waits for the owner's review: a tap opens the review.
-    private func reviewRow(_ review: NeedsYouModel.Review) -> some View {
+    /// A change that waits for the owner's review, or a branch ready for review drawn quietly:
+    /// no accent, muted words. A tap opens the review.
+    private func reviewRow(_ review: NeedsYouModel.Review, quiet: Bool = false) -> some View {
         let card = review.card
         let line = card.line
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("±")
                 .font(.footnote)
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(quiet ? Theme.faint : Theme.accent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(card.name)
-                        .foregroundStyle(Theme.fg)
+                        .foregroundStyle(quiet ? Theme.muted : Theme.fg)
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Text(card.branch)
@@ -304,7 +306,7 @@ struct NeedsYouView: View {
         .accessibilityHint("Opens the review")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { self.review = review }
-        .accessibilityIdentifier("review-\(card.name)")
+        .accessibilityIdentifier(quiet ? "ready-\(card.name)-\(card.branch)" : "review-\(card.name)")
     }
 
     @ViewBuilder
