@@ -24,6 +24,10 @@ All notable changes to matchblox are in this file. The format follows
   a session and time in its pane count, and old use fades. The list holds
   still while you use it, and a session that asks still goes to
   `NEEDS YOU` at once (#656).
+- **Pocket lists branches ready for review.** Each branch an agent
+  pushed and wants reviewed is a quiet row under its session. A tap opens
+  the change, and `approve` sends the agent the review ok line. It adds
+  no count and no buzz (#618).
 
 ## [0.81.0] - 2026-12-11
 
