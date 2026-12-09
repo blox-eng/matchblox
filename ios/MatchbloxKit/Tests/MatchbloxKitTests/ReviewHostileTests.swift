@@ -63,4 +63,36 @@ final class ReviewHostileTests: XCTestCase {
         let lines = await log.lines
         XCTAssertEqual(lines, [])
     }
+
+    // MARK: A branch ready for review (#618)
+
+    /// An approve names the push the comments read gave, byte for byte, and only after the check.
+    func testReadyOkSendsTheReadsPushForUnchanged() async throws {
+        let log = ReviewLog()
+        let host = StubReviewHost(log: log)
+        let push = ReviewFor(branch: "docs-quick-start", remote: "origin", url: "t:0a1b2c3d", over: "3f9a2c1d")
+        let finish = ReviewSample.finish(comments: 0, push: push, card: ReviewSample.readyCard)
+
+        let outcome = await finish.ok(typed: "", via: host, check: StubOwnerCheck(passes: true, log: log))
+
+        XCTAssertEqual(outcome, .done("docs-quick-start approved · docs gets the review ok line"))
+        let lines = await log.lines
+        XCTAssertEqual(lines, ["check", "act review-ok:"], "the check comes before any act")
+        let acts = await log.acts
+        let text = try ReviewSample.text(XCTUnwrap(acts.first))
+        XCTAssertEqual(text["branch"] as? String, "docs-quick-start")
+        XCTAssertEqual(text["url"] as? String, "t:0a1b2c3d")
+        XCTAssertEqual(text["over"] as? String, "3f9a2c1d")
+        XCTAssertEqual(text["head"] as? String, "3f9a2c1d")
+    }
+
+    /// With no push read, a ready branch is not approved: nothing is checked or sent.
+    func testReadyOkWithNoPushForIsRefused() async {
+        let log = ReviewLog()
+        let finish = ReviewSample.finish(comments: 0, push: nil, card: ReviewSample.readyCard)
+        let outcome = await finish.ok(typed: "", via: StubReviewHost(log: log), check: StubOwnerCheck(passes: true, log: log))
+        XCTAssertEqual(outcome, .refused("docs changed · review it again"))
+        let lines = await log.lines
+        XCTAssertEqual(lines, [])
+    }
 }
