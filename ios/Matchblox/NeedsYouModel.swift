@@ -240,7 +240,7 @@ final class NeedsYouModel {
     /// The desk's groups, in its order. A second paired computer adds its rows to the group of
     /// the same name, after the first's. The reviews that wait are rows of NEEDS YOU, in the
     /// desk's order (`DeskList.needsYou`); NEEDS YOU is always first. While the person touches
-    /// the list (`touched()`), each group keeps the order they see (`ListHold`).
+    /// the list (`pointer(over:)`, or `touched()` for a selection), each group keeps the order they see (`ListHold`).
     var sections: [Section] {
         _ = holdReleases
         let fresh = worked().sections

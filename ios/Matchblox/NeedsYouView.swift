@@ -202,8 +202,10 @@ struct NeedsYouView: View {
         .scrollContentBackground(.hidden)
         .background(Theme.bg)
         .environment(\.defaultMinListRowHeight, 44)
-        // A finger on the list holds its rows in place; they slide to the desk's order after.
-        .gesture(TouchWatch { model.touched() })
+        // A finger on the list holds its rows in place; they slide to the desk's order 5 s
+        // after it lifts. The scroll phase hears the finger without taking a touch from the
+        // swipe buttons, and without the session that opens over the list.
+        .onScrollPhaseChange { _, phase in model.pointer(over: phase != .idle) }
         .animation(.snappy, value: model.holdReleases)
         .refreshable { await model.refresh() }
         .rowAskDialogs(asks, model: model, onResult: swiped)
