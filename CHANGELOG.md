@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.80.3] - 2026-12-09
+
 ### Fixed
 
 - **Auto update keeps up with releases.** With `mode = "auto"`, each new
@@ -2706,7 +2708,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.2...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.3...HEAD
+[0.80.3]: https://github.com/blox-eng/matchblox/compare/v0.80.2...v0.80.3
 [0.80.2]: https://github.com/blox-eng/matchblox/compare/v0.80.1...v0.80.2
 [0.80.1]: https://github.com/blox-eng/matchblox/compare/v0.80.0...v0.80.1
 [0.80.0]: https://github.com/blox-eng/matchblox/compare/v0.79.4...v0.80.0
