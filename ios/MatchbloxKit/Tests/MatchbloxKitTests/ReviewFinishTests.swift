@@ -121,4 +121,26 @@ final class ReviewFinishTests: XCTestCase {
         let lines = await log.lines
         XCTAssertEqual(lines, [])
     }
+
+    /// A ready branch is already on the remote: the finish approves it, it pushes nothing (#618).
+    func testReadyWords() async {
+        let none = ReviewSample.finish(comments: 0, card: ReviewSample.readyCard)
+        XCTAssertEqual(none.okLabel, "approve")
+        XCTAssertEqual(none.okNote, "Face ID comes next. docs gets the review ok line.")
+        XCTAssertFalse(none.canDismiss)
+        XCTAssertEqual(ReviewSample.finish(comments: 2, card: ReviewSample.readyCard).okLabel, "discard 2 comments and approve")
+
+        let log = ReviewLog()
+        _ = await none.ok(typed: "", via: StubReviewHost(log: log), check: StubOwnerCheck(passes: true, log: log))
+        let reasons = await log.reasons
+        XCTAssertEqual(reasons, ["Approve docs-quick-start."])
+
+        let held = ReviewSample.finish(comments: 0)
+        XCTAssertEqual(held.okLabel, "ok to push")
+        XCTAssertEqual(held.okNote, "Face ID comes next. The agent pushes on the review ok line.")
+        let heldLog = ReviewLog()
+        _ = await held.ok(typed: "", via: StubReviewHost(log: heldLog), check: StubOwnerCheck(passes: true, log: heldLog))
+        let heldReasons = await heldLog.reasons
+        XCTAssertEqual(heldReasons, ["Push api-fix."])
+    }
 }
