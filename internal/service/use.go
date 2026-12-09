@@ -40,7 +40,7 @@ func (s *Service) usedBy(a proto.Act, res proto.Result, fromDesk bool) {
 	if strings.HasPrefix(a.RecID, proto.KeysPrefix) && a.Text == "" {
 		return // it asks when keys were seen; it types nothing
 	}
-	if !a.Console && a.Phone == "" && !(fromDesk && a.Person) {
+	if !a.Console && a.Phone == "" && (!fromDesk || !a.Person) {
 		return
 	}
 	s.useIn(paneOfAct(a), engage.Send)
