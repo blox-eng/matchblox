@@ -114,7 +114,7 @@ const updateEvery = 24 * time.Hour
 const autoWait = 24 * time.Hour
 
 // autoDue is true when mode auto installs the newer release now: a day
-// after this machine first saw it, once, and with no work of its own in
+// after this machine first saw a release newer than its own, once, and with no work of its own in
 // flight. When only that work holds it back, waiting says which. A closed
 // offer does not stop it: the person closed the offer only.
 func (s *Service) autoDue(now time.Time) (due bool, waiting string) {
@@ -202,7 +202,12 @@ func (s *Service) checkUpdate(now time.Time) {
 			s.saveUpdates()
 		}
 	case tag != f.Latest:
-		f.Latest, f.FirstSeen = tag, now
+		// The day counts from when this machine first fell behind: a
+		// release each day would otherwise hold auto back for ever.
+		if f.Latest == "" || release.Compare(s.Binary, f.Latest) >= 0 {
+			f.FirstSeen = now
+		}
+		f.Latest = tag
 		fallthrough
 	default:
 		// A first sight later than now was written by a clock that ran
