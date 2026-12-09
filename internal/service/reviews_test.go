@@ -187,8 +187,12 @@ func (g *scriptedGit) run(_ context.Context, dir string, args ...string) ([]byte
 	g.calls[args[0]]++
 	last := args[len(args)-1]
 	switch args[0] {
+	case "worktree": // one checkout, no other worktree
+		return []byte("worktree " + dir + "\nHEAD " + m.head + "\nbranch refs/heads/" + m.branch + "\n"), nil
 	case "rev-parse":
 		switch last {
+		case "--show-toplevel":
+			return []byte(dir + "\n"), nil
 		case "--git-common-dir":
 			return []byte(m.gitDir + "\n" + cmp.Or(m.commonDir, m.gitDir) + "\n"), nil
 		case "HEAD^{commit}", m.head + "^{commit}":

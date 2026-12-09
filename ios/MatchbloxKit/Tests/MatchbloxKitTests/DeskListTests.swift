@@ -115,4 +115,12 @@ final class DeskListTests: XCTestCase {
         XCTAssertEqual(newLive, .live(host: "desk", panes: true, list: true))
         XCTAssertFalse(DeskList(state: try desk(), chip: .all, list: true).outdated)
     }
+
+    /// A held session shows only in HELD: its ask raises no banner (owner, 2026-12-09).
+    func testAHeldSessionThatAsksAsksYouNothing() {
+        var asking = PhoneSession(pane: "%1", name: "api-fix", host: "desk", word: "idle", group: DeskList.needsYou, asks: true)
+        XCTAssertTrue(asking.asksYou)
+        asking.group = DeskList.held
+        XCTAssertFalse(asking.asksYou)
+    }
 }

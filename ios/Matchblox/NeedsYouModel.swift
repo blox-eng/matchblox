@@ -358,9 +358,11 @@ final class NeedsYouModel {
         hostLinks.keep(hosts)
         for host in hosts where !links.contains(where: { $0.host.fingerprint == host.fingerprint }) {
             if host.isDemo {
+                #if os(iOS)
                 for feed in DemoPhoneStream.load(now: now) {
                     add(host: host, label: feed.label, fingerprint: feed.fingerprint, feed: feed)
                 }
+                #endif
             } else {
                 add(host: host, label: host.label, fingerprint: host.fingerprint, feed: hostLinks.link(host))
             }
@@ -581,7 +583,7 @@ final class NeedsYouModel {
     }
 
     private var asking: [Row] {
-        sections.flatMap(\.rows).filter(\.session.asks)
+        sections.flatMap(\.rows).filter(\.session.asksYou)
     }
 
     private func drop(_ row: Row) {
@@ -626,7 +628,7 @@ final class NeedsYouModel {
     /// The review cards of a real computer's link, after each of its snapshots. The demo has
     /// none, but for the UI test's `-demoReview`.
     private func watchReviews(_ link: Link) {
-        #if DEBUG
+        #if DEBUG && os(iOS)
         if link.host.isDemo, let i = links.firstIndex(where: { $0.id == link.id }) {
             links[i].reviews = DemoPhoneStream.reviews(on: link.label)
             return

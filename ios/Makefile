@@ -52,6 +52,16 @@ build: gen ## Compile the app for the simulator, without code signing
 		CODE_SIGNING_ALLOWED=NO \
 		build
 
+.PHONY: mac
+mac: gen ## Compile the Mac app, without code signing
+	xcodebuild \
+		-scheme MatchbloxMac \
+		-destination 'generic/platform=macOS' \
+		-derivedDataPath $(DERIVED) \
+		-skipPackagePluginValidation \
+		CODE_SIGNING_ALLOWED=NO \
+		build
+
 .PHONY: release
 release: gen ## Archive the app in Release as TestFlight does, without code signing
 	xcodebuild \

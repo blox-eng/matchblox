@@ -138,7 +138,7 @@ machine has its own.
 | Mode | What the host does | What leaves the machine |
 | --- | --- | --- |
 | `"offer"` | Finds a release and offers it in the console. You install it. | One request a day to find the latest release. The download of the release when you install it. |
-| `"auto"` | Installs a release a day after it first sees it, with no stoker run on and no clone running. | The same request, then the download of the release. |
+| `"auto"` | Installs the newest release a day after this machine first falls behind, with no stoker run on and no clone running. A newer release in that day does not start the day again. | The same request, then the download of the release. |
 | `"off"` | Does nothing. | Nothing, until you press `u` on this host's row in another console. |
 
 ```toml

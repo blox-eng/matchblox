@@ -6,6 +6,61 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.80.3] - 2026-12-09
+
+### Fixed
+
+- **Auto update keeps up with releases.** With `mode = "auto"`, each new
+  release started the day of waiting again. When releases came more often
+  than once a day, auto never installed one. Now the day counts from when
+  your machine first falls behind, and auto then installs the newest
+  release.
+
+## [0.80.2] - 2026-12-09
+
+### Fixed
+
+- **A held session stays out of sight.** A session you park, or the
+  stoker holds, shows only in `HELD`: no Dynamic Island, no lock
+  screen, no buzz and no `NEEDS YOU`, on the console, Pocket and the Mac
+  app, even with a review that waits. Let it go, and it comes back
+  (#677).
+
+## [0.80.1] - 2026-12-08
+
+### Fixed
+
+- **Each session lists only its own branches.** In a clone with
+  worktrees, the session in the main checkout listed every worktree's
+  branch as ready for review. A branch with no history in common with
+  main also showed as ready, with an error. Now a session lists the
+  branches of its own checkout, and a branch the review cannot read says
+  so and no longer counts as ready.
+
+## [0.80.0] - 2026-12-08
+
+### Added
+
+- **A Mac app, in private testing.** The console in a native window:
+  the same list in the same order, every machine your desk reaches, and
+  a session's own pane on the right. Tap ⌥Space and speak: your words
+  go into the selected session's prompt, and you press Return yourself.
+  ⌘F finds a session, and a right-click holds, snoozes or kills it. The
+  Mac pairs like Pocket.
+- **Pocket's list is a sidebar.** On an iPad, Needs you stays at the
+  left of the open session, as in the Mac app. On an iPhone, the session
+  fills the screen, and a swipe from the left edge brings the list over
+  it (#657).
+
+## [0.79.4] - 2026-12-08
+
+### Fixed
+
+- **A copy reaches your clipboard again.** A dead pane keeps the name of
+  its old terminal, and a new SSH login can get that name. The console
+  then took your own screen for a nested view and dropped each copy with
+  no word. Now a dead pane's terminal no longer counts (#665).
+
 ## [0.79.3] - 2026-12-08
 
 ### Fixed
@@ -2653,7 +2708,12 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.79.3...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.3...HEAD
+[0.80.3]: https://github.com/blox-eng/matchblox/compare/v0.80.2...v0.80.3
+[0.80.2]: https://github.com/blox-eng/matchblox/compare/v0.80.1...v0.80.2
+[0.80.1]: https://github.com/blox-eng/matchblox/compare/v0.80.0...v0.80.1
+[0.80.0]: https://github.com/blox-eng/matchblox/compare/v0.79.4...v0.80.0
+[0.79.4]: https://github.com/blox-eng/matchblox/compare/v0.79.3...v0.79.4
 [0.79.3]: https://github.com/blox-eng/matchblox/compare/v0.79.2...v0.79.3
 [0.79.2]: https://github.com/blox-eng/matchblox/compare/v0.79.1...v0.79.2
 [0.79.1]: https://github.com/blox-eng/matchblox/compare/v0.79.0...v0.79.1

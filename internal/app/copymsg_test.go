@@ -60,11 +60,12 @@ func TestAnUnknownKindIsSkipped(t *testing.T) {
 }
 
 // screenTmux is the console's tmux, the console in session matchblox: its
-// clients are "name\tactivity\ttty\tsession"; the panes' ttys are paneTTYs. It keeps each
-// load-buffer as its argv and the text of its file.
+// clients are "name\tactivity\ttty\tsession"; the live panes' ttys are paneTTYs and the
+// dead panes' ttys deadTTYs. It keeps each load-buffer as its argv and the text of its file.
 type screenTmux struct {
 	clients  []string
 	paneTTYs []string
+	deadTTYs []string
 	loadErr  error
 	loads    [][]string
 	loaded   []string
@@ -76,8 +77,15 @@ func (s *screenTmux) run(args ...string) (string, error) {
 		return "matchblox\n", nil
 	case slices.Equal(args, []string{"list-clients", "-F", "#{client_name}\t#{client_activity}\t#{client_tty}\t#{client_session}"}):
 		return strings.Join(s.clients, "\n") + "\n", nil
-	case slices.Equal(args, []string{"list-panes", "-a", "-F", "#{pane_tty}"}):
-		return strings.Join(s.paneTTYs, "\n") + "\n", nil
+	case slices.Equal(args, []string{"list-panes", "-a", "-F", "#{pane_dead}\t#{pane_tty}"}):
+		var out string
+		for _, tty := range s.paneTTYs {
+			out += "0\t" + tty + "\n"
+		}
+		for _, tty := range s.deadTTYs {
+			out += "1\t" + tty + "\n"
+		}
+		return out, nil
 	case len(args) == 7 && args[0] == "load-buffer":
 		s.loads = append(s.loads, args[:6])
 		b, _ := os.ReadFile(args[6])
@@ -116,6 +124,23 @@ func TestACopyGoesToTheConsolesOwnClient(t *testing.T) {
 	}
 	if !strings.HasPrefix(m.noticeText, "copied: 2 characters") {
 		t.Errorf("said %q, want copied: 2 characters", m.noticeText)
+	}
+}
+
+// TestADeadPanesTTYIsNoNestedView: a dead pane (remain-on-exit) keeps the
+// name of the tty it had, and the system gives that name to a new login. The
+// login's client is the person's screen, not a nested view: the copy goes to
+// it.
+func TestADeadPanesTTYIsNoNestedView(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	tm := &screenTmux{
+		clients:  []string{"/dev/pts/10\t" + activeAt(now) + "\t/dev/pts/10" + "\tmatchblox"},
+		deadTTYs: []string{"/dev/pts/10"},
+	}
+	next, _ := copyConsole(tm, now).Update(fromConn{msg: copyMsg{Text: "hi"}})
+	want := [][]string{{"load-buffer", "-w", "-b", proto.CopyBuffer, "-t", "/dev/pts/10"}}
+	if !slices.EqualFunc(tm.loads, want, slices.Equal) {
+		t.Fatalf("loaded %q, said %q, want %q", tm.loads, next.(Model).noticeText, want)
 	}
 }
 

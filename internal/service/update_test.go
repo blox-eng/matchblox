@@ -207,10 +207,10 @@ func TestUpdateViewNamesANewerRelease(t *testing.T) {
 
 	src.set("v0.44.0", nil)
 	s.checkUpdate(updateT0.Add(72 * time.Hour))
-	if v := updateView(s); v.Latest != "v0.44.0" || !v.FirstSeen.Equal(updateT0.Add(72*time.Hour)) {
-		t.Fatalf("a new latest keeps the old first seen: %+v", v)
+	if v := updateView(s); v.Latest != "v0.44.0" || !v.FirstSeen.Equal(updateT0) {
+		t.Fatalf("a newer latest moved the first sight of falling behind: %+v", v)
 	}
-	if f := state.ReadUpdate(path); f.Latest != "v0.44.0" || !f.FirstSeen.Equal(updateT0.Add(72*time.Hour)) {
+	if f := state.ReadUpdate(path); f.Latest != "v0.44.0" || !f.FirstSeen.Equal(updateT0) {
 		t.Fatalf("update.json %+v", f)
 	}
 }
@@ -651,6 +651,45 @@ func TestAutoWaitsADayFromFirstSeen(t *testing.T) {
 	}
 }
 
+// A release each day must not hold auto back: the day counts from when
+// this machine first fell behind, and the newest release is the one it
+// installs.
+func TestAutoInstallsTheNewestWhenReleasesComeDaily(t *testing.T) {
+	s, src, clk, _ := autoTest(t, config.UpdateAuto, 0)
+	tick := startUpdates(t, s)
+	tick()
+	clk.add(12 * time.Hour)
+	src.set("v0.44.0", nil)
+	tick()
+	clk.add(12 * time.Hour)
+	tick()
+	if got := src.installed(); !slices.Equal(got, []string{"v0.44.0"}) {
+		t.Fatalf("installs a day after falling behind %v, want [v0.44.0]", got)
+	}
+}
+
+// A release newer than the one seen keeps the day of the first sight.
+func TestANewerReleaseKeepsTheFirstSight(t *testing.T) {
+	s, src, clk, path := autoTest(t, config.UpdateAuto, 0)
+	s.loadUpdate()
+	s.checkUpdate(clk.now())
+	clk.add(24 * time.Hour)
+	src.set("v0.44.0", nil)
+	s.checkUpdate(clk.now())
+	if f := state.ReadUpdate(path); f.Latest != "v0.44.0" || !f.FirstSeen.Equal(updateT0) {
+		t.Fatalf("update.json %+v, want latest v0.44.0 first seen %v", f, updateT0)
+	}
+
+	// Caught up, the next release starts a new day.
+	s.Binary = "v0.44.0"
+	clk.add(time.Hour)
+	src.set("v0.45.0", nil)
+	s.checkUpdate(clk.now())
+	if f := state.ReadUpdate(path); f.Latest != "v0.45.0" || !f.FirstSeen.Equal(clk.now()) {
+		t.Fatalf("update.json after catching up %+v, want first seen %v", f, clk.now())
+	}
+}
+
 // autoWaits checks that a due install waits while busy holds, makes no
 // request on the wakes it waits, and runs at the first wake after.
 func autoWaits(t *testing.T, busy func(s *Service, on bool)) {
@@ -853,27 +892,6 @@ func TestAutoInstallsOnceBeforeTheNextLook(t *testing.T) {
 	}
 	if v := updateView(s); v.Restart != "" {
 		t.Fatalf("the service that installed says to restart: %q", v.Restart)
-	}
-}
-
-func TestANewerReleaseStartsTheDayAgain(t *testing.T) {
-	s, src, clk, _ := autoTest(t, config.UpdateAuto, 0)
-	tick := startUpdates(t, s)
-	tick()
-	clk.add(23 * time.Hour)
-	tick()
-	src.set("v0.44.0", nil)
-	clk.add(time.Hour)
-	tick() // the look finds v0.44.0: a day from now
-	clk.add(23 * time.Hour)
-	tick()
-	if got := src.installed(); len(got) != 0 {
-		t.Fatalf("installs 23h after the newer release %v", got)
-	}
-	clk.add(time.Hour)
-	tick()
-	if got := src.installed(); !slices.Equal(got, []string{"v0.44.0"}) {
-		t.Fatalf("installs 24h after the newer release %v", got)
 	}
 }
 

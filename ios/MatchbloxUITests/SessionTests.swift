@@ -117,12 +117,12 @@ final class SessionTests: XCTestCase {
         let app = launched()
         let terminal = openSession(app, "api-fix")
         let back = app.buttons["back-needs-you"]
-        XCTAssertEqual(back.label, "Back to Needs you")
+        XCTAssertEqual(back.label, "Sessions")
         XCTAssertGreaterThanOrEqual(back.frame.height, 44)
         XCTAssertGreaterThanOrEqual(back.frame.width, 44)
         back.tap()
         expectNeedsYou(app)
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(terminal.isHittable, "the list did not come over the session")
     }
 
     /// A session's belt is the agent's: with Board picked for the console, it shows Steer, whose
@@ -143,16 +143,16 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.buttons["menu"].exists, "a console key shows on a session's belt")
         app.buttons["Back to matchblox"].firstMatch.tap()
         expectNeedsYou(app)
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(terminal.isHittable, "the list did not come over the session")
     }
 
     @MainActor
-    func testSwipeBackReturnsToNeedsYou() {
+    func testASwipeFromTheLeftEdgeBringsTheList() {
         let app = launched()
         let terminal = openSession(app, "api-fix")
         swipeInFromTheLeftEdge(app)
         expectNeedsYou(app)
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(terminal.isHittable, "the list did not come over the session")
     }
 
     /// BOX on the belt opens home over the session, and `‹` goes back to the session as it was.
@@ -257,7 +257,7 @@ final class SessionTests: XCTestCase {
 
         app.buttons["back-needs-you"].tap()
         expectNeedsYou(app)
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(terminal.isHittable, "the list did not come over the session")
         XCTAssertTrue(app.descendants(matching: .any)["row-build-box-api-fix"].exists, app.debugDescription)
     }
 
@@ -356,7 +356,7 @@ final class SessionTests: XCTestCase {
         let terminal = openSession(app, "api-fix")
         swipeInFromTheLeftEdge(app)
         expectNeedsYou(app)
-        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(terminal.isHittable, "the list did not come over the session")
         let words = app.descendants(matching: .any)["ui-test-log"].value as? String ?? ""
         XCTAssertFalse(words.contains("selected"), "the swipe selected text: \(words)")
         XCTAssertFalse(words.contains("sent"), "the swipe sent keys: \(words)")
