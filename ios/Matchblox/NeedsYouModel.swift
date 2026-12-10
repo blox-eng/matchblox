@@ -281,7 +281,8 @@ final class NeedsYouModel {
     }
 
     /// Adds a group's items: to the group of the same name when `merge`, else as a group of its
-    /// own. A NEEDS YOU that only a later computer has goes first.
+    /// own. A group only a later computer has goes to its place in the desk's order, so HELD
+    /// stays last (#684).
     private static func add(_ name: String, _ items: [Item], to out: inout [Section], merge: Bool) {
         if merge, let i = out.firstIndex(where: { $0.name == name }) {
             out[i].items += items
@@ -289,8 +290,8 @@ final class NeedsYouModel {
         }
         let again = out.filter { $0.name == name }.count
         let section = Section(id: again == 0 ? name : "\(name) \(again + 1)", name: name, items: items)
-        if merge, name == DeskList.needsYou, again == 0 {
-            out.insert(section, at: 0)
+        if merge {
+            out.insert(section, at: DeskList.place(name, among: out.map(\.name)))
         } else {
             out.append(section)
         }

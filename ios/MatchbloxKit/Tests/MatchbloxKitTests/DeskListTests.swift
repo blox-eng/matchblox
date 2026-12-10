@@ -123,4 +123,18 @@ final class DeskListTests: XCTestCase {
         asking.group = DeskList.held
         XCTAssertFalse(asking.asksYou)
     }
+
+    /// A section only a later computer has goes to its place in the desk's order (#684).
+    func testASecondComputersWorkingGoesAboveHeld() {
+        XCTAssertEqual(DeskList.place("WORKING", among: ["NEEDS YOU", "QUIET", "HELD"]), 1)
+        XCTAssertEqual(DeskList.place("WORKING", among: ["HELD"]), 0)
+        XCTAssertEqual(DeskList.place("HELD", among: ["NEEDS YOU", "WORKING"]), 2)
+        XCTAssertEqual(DeskList.place("NEEDS YOU", among: ["WORKING", "HELD"]), 0)
+    }
+
+    /// A group a newer desk names and this app does not know stays above HELD.
+    func testANewGroupNameGoesBeforeHeld() {
+        XCTAssertEqual(DeskList.place("LATER", among: ["NEEDS YOU", "QUIET", "HELD"]), 2)
+        XCTAssertEqual(DeskList.place("LATER", among: ["NEEDS YOU", "QUIET"]), 2)
+    }
 }
