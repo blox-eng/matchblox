@@ -87,8 +87,12 @@ func (ix Index) HeadRow(s sample.Session) (state.ChainStoker, bool) {
 }
 
 // NeedGroup is the group a session is listed in: own, its group, or the
-// neediest of its chain's matches in the list.
+// neediest of its chain's matches in the list. A hold beats the chain: a
+// held session is in HELD and nowhere else (#683).
 func (ix Index) NeedGroup(s sample.Session, own int) int {
+	if own == Held {
+		return own
+	}
 	if k, ok := ix.Of[KeyOf(s)]; ok {
 		if n, ok := ix.Need[k]; ok {
 			return min(own, n)
