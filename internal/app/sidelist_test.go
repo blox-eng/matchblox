@@ -269,3 +269,35 @@ func TestChainKeepsAMemberTheTeamDoesNotList(t *testing.T) {
 		t.Fatalf("members %v, want %v", got, want)
 	}
 }
+
+// TestAHeldChainMemberLeavesItsChain: the sidebar shows a held member in
+// HELD only, as the desk list and Pocket do; its chain keeps the rest (#683).
+func TestAHeldChainMemberLeavesItsChain(t *testing.T) {
+	m := loginChain(t, func(st *proto.State, ss map[string]*sample.Session) {
+		s := ss["kindle-web"]
+		st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: holdByYou})
+	})
+	gs := m.sideGroups()
+	need, ok := groupOfState(gs, sideNeed)
+	if !ok || len(need.units) != 1 || !slices.Equal(unitNames(need.units[0]), []string{"flint-auth", "wick-mobile"}) {
+		t.Fatalf("NEEDS YOU %+v, want the chain without kindle-web", need)
+	}
+	held, ok := groupOfState(gs, sideHeld)
+	if !ok || held.count != 1 || len(held.units) != 1 || !slices.Equal(unitNames(held.units[0]), []string{"kindle-web"}) {
+		t.Fatalf("HELD %+v, want kindle-web alone", held)
+	}
+}
+
+// TestAWhollyHeldChainDrawsNoEmptyChain: every member held, each in HELD,
+// and no chain unit is left with nothing in it.
+func TestAWhollyHeldChainDrawsNoEmptyChain(t *testing.T) {
+	m := loginChain(t, func(st *proto.State, ss map[string]*sample.Session) {
+		for _, s := range ss {
+			st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: holdByYou})
+		}
+	})
+	gs := m.sideGroups()
+	if len(gs) != 1 || gs[0].group != desklist.Held || gs[0].count != 3 || len(gs[0].units) != 3 {
+		t.Fatalf("groups %+v, want HELD alone with three rows", gs)
+	}
+}

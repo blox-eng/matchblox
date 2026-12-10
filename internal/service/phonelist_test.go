@@ -245,3 +245,22 @@ func TestPhoneRowsCarryTheIslandsDots(t *testing.T) {
 		t.Fatalf("the rows' dots are %q, want the island's", got.String())
 	}
 }
+
+// TestPhoneListSinksAHeldChainMember: a held member of a chain that needs
+// you is sent in HELD, after every other row (#683).
+func TestPhoneListSinksAHeldChainMember(t *testing.T) {
+	s := deskOfTwoHosts(t, liveBuildBox(t))
+	s.mu.Lock()
+	s.cur.Holds = append(slices.Clone(s.cur.Holds), proto.Hold{SessionID: "sid-b", Pane: "%8", Name: "chain-b"})
+	s.mu.Unlock()
+	st, _ := s.phoneStateFor(false, nil, "")
+	i := slices.IndexFunc(st.Sessions, func(p proto.PhoneSession) bool { return p.Name == "chain-b" })
+	if i < 0 || st.Sessions[i].Group != "HELD" {
+		t.Fatalf("chain-b: %+v", st.Sessions)
+	}
+	for _, p := range st.Sessions[i:] {
+		if p.Group != "HELD" {
+			t.Fatalf("%s in %s after the held chain-b", p.Name, p.Group)
+		}
+	}
+}

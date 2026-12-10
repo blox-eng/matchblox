@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Held sessions stay at the bottom.** A held session in a chain no
+  longer rises with its chain: the console, the desk list and Pocket show it
+  in HELD only. With two computers paired, HELD stays the last section on
+  Pocket and on the Mac app.
+
 ## [0.80.3] - 2026-12-09
 
 ### Fixed

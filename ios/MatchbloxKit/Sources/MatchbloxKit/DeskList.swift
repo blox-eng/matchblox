@@ -61,6 +61,17 @@ extension DeskList {
     public static let needsYou = "NEEDS YOU"
     /// The group of the held sessions: they show here and nowhere else.
     public static let held = "HELD"
+    /// The desk's groups in their order.
+    public static let order = [needsYou, "WORKING", "QUIET", held]
+
+    /// Where a new section `name` goes among sections already in order: before the first that
+    /// ranks after it. A name this app does not know ranks just before HELD.
+    public static func place(_ name: String, among names: [String]) -> Int {
+        func rank(_ n: String) -> Double {
+            order.firstIndex(of: n).map(Double.init) ?? Double(order.count - 1) - 0.5
+        }
+        return names.firstIndex { rank($0) > rank(name) } ?? names.count
+    }
 
     /// A row of NEEDS YOU: a session of the desk's list, or a review that waits for the owner.
     public enum Entry<Review: Equatable>: Equatable {
