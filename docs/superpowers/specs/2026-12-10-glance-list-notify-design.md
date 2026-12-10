@@ -1,6 +1,6 @@
 # Glance, list, chains and notifications on Pocket
 
-Status: draft for the owner's approval, 2026-12-10.
+Status: approved by the owner, 2026-12-10.
 
 ## Why
 
