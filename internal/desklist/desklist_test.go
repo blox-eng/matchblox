@@ -96,8 +96,8 @@ func TestAHeldChainMemberSinksToHeld(t *testing.T) {
 	}
 }
 
-// TestAWhollyHeldChainLeavesNothingOutside: every member held, all in HELD,
-// the head too.
+// TestAWhollyHeldChainLeavesNothingOutside: every member held, all in HELD.
+// The head is not a member: one that asks stays in NEEDS YOU, since it asks.
 func TestAWhollyHeldChainLeavesNothingOutside(t *testing.T) {
 	in := twoHosts(t)
 	in.Hosts[0].State.Holds = append(in.Hosts[0].State.Holds,
@@ -107,5 +107,20 @@ func TestAWhollyHeldChainLeavesNothingOutside(t *testing.T) {
 	got := groupsOf(rows, "")
 	if got["chain-a"] != "HELD" || got["chain-b"] != "HELD" {
 		t.Fatalf("chain-a %q, chain-b %q; want both HELD", got["chain-a"], got["chain-b"])
+	}
+	if got["stoker-s1"] != "NEEDS YOU" {
+		t.Fatalf("the head that asks is in %q, want NEEDS YOU", got["stoker-s1"])
+	}
+}
+
+// TestAHeldHeadSinksAlone: a held head goes to HELD; its members keep their
+// own groups.
+func TestAHeldHeadSinksAlone(t *testing.T) {
+	in := twoHosts(t)
+	in.Hosts[0].State.Holds = append(in.Hosts[0].State.Holds, proto.Hold{Pane: "%9@mbx", Name: "stoker-s1"})
+	rows, _ := Build(in)
+	got := groupsOf(rows, "")
+	if got["stoker-s1"] != "HELD" || got["chain-a"] == "HELD" || got["chain-b"] == "HELD" {
+		t.Fatalf("stoker-s1 %q, chain-a %q, chain-b %q; want only the head in HELD", got["stoker-s1"], got["chain-a"], got["chain-b"])
 	}
 }

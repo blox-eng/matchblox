@@ -197,11 +197,21 @@ func (m Model) buildSideGroups() []sideGroup {
 				ms = append(ms, o)
 			}
 		}
-		hs := make([]sideState, len(ms))
-		for i, o := range ms {
-			hs[i] = m.sideStateOf(o)
-		}
+		var hs []sideState
+		ms = slices.DeleteFunc(ms, func(o sample.Session) bool {
+			h := m.sideStateOf(o)
+			if h.group() == desklist.Held { // a hold beats the chain: the member is a row of HELD (#683)
+				units = append(units, sideUnit{members: []sample.Session{o}})
+				states = append(states, []sideState{h})
+				return true
+			}
+			hs = append(hs, h)
+			return false
+		})
 		ws := once(k, m.waitsOf(k, unseen))
+		if len(ms) == 0 && len(ws) == 0 {
+			continue
+		}
 		units = append(units, sideUnit{chain: k, members: ms, waiting: ws, ahead: m.aheadOf(k, ms, ws)})
 		states = append(states, hs)
 	}
