@@ -126,10 +126,25 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(IslandLook.barsShown(s, max: IslandLook.barsSmall).more, 2)
     }
 
-    func testTheGlanceReadsThreeRowsOfTwentyFive() {
-        XCTAssertEqual(IslandLook.dotRows(Array(repeating: .idle, count: 75), perRow: IslandLook.glancePerRow).map(\.count), [25, 25, 25])
-        let s = state(String(repeating: "b", count: 75), more: 9)
+    /// Three rows of 22 at 9 pt fit a 375 pt lock screen with `+N` beside them.
+    func testTheGlanceReadsThreeRowsOfTwentyTwo() {
+        XCTAssertEqual(IslandLook.dotRows(Array(repeating: .idle, count: 66), perRow: IslandLook.glancePerRow).map(\.count), [22, 22, 22])
+        let s = state(String(repeating: "b", count: 66), more: 9)
         XCTAssertEqual(IslandLook.dotsShown(s, max: IslandLook.glanceDots).more, 9, "the desk's cap shows as +9")
+    }
+
+    /// The lock screen fits 160 pt: two bars a line, and one line who needs you less for each
+    /// line of bars.
+    func testTheLockScreenTradesLinesForBars() {
+        var s = state("wwwb", burn: 1)
+        s.needs = (1...3).map { IslandState.Need(n: $0, kind: "command") }
+        XCTAssertEqual(IslandLook.lockLines(s, names: names).count, 3, "no bars: three lines")
+        s.accounts = [account(1, 10)]
+        XCTAssertEqual(IslandLook.lockBarLines(s), 1)
+        XCTAssertEqual(IslandLook.lockLines(s, names: names).count, 2)
+        s.accounts = [account(1, 10), account(2, 20), account(3, 30)]
+        XCTAssertEqual(IslandLook.lockBarLines(s), 2)
+        XCTAssertEqual(IslandLook.lockLines(s, names: names).count, 1)
     }
 
     func testRedAndYellowGlowAndTheRestAreFlat() {

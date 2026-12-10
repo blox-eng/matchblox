@@ -63,10 +63,10 @@ public enum IslandLook {
     /// The loading screen's and the Smart Stack's dots: two rows of `dotsPerRow`.
     public static let wideDots = 24
     public static let dotsPerRow = 12
-    /// The lock screen's and the expanded island's dots: three rows of `glancePerRow` across
-    /// the full width, all the desk sends.
-    public static let glanceDots = 75
-    public static let glancePerRow = 25
+    /// The lock screen's and the expanded island's dots: three rows of `glancePerRow`, all the
+    /// desk sends. 22 at 9 pt and `+N` fit a 375 pt lock screen.
+    public static let glanceDots = 66
+    public static let glancePerRow = 22
 
     /// The halo of a dot that waits (red) or works (yellow), as its opacity; the others are flat.
     public static func glow(_ d: Dot) -> Double? {
@@ -153,9 +153,15 @@ public enum IslandLook {
     }
 
     /// The bars the expanded island fits on its line, and the Smart Stack's one; the lock screen
-    /// shows every bar the desk sends.
+    /// shows every bar the desk sends, `barsExpanded` a line.
     public static let barsExpanded = 2
     public static let barsSmall = 1
+
+    /// The lines of bars on the lock screen. Each costs one line of who needs you, so the face
+    /// stays under the 160 pt the system gives it.
+    public static func lockBarLines(_ s: IslandState) -> Int {
+        (limitBars(s).count + barsExpanded - 1) / barsExpanded
+    }
 
     /// A bar for each subscription with a 5 h window, in the desk's order.
     public static func limitBars(_ s: IslandState) -> [LimitBar] {
@@ -262,11 +268,11 @@ public enum IslandLook {
         }
     }
 
-    /// The lock screen's lines: up to three sessions that need the owner, each with its machine
-    /// and what it asks; else `api and 2 more work`, `Back at 17:00` or `All quiet`.
+    /// The lock screen's lines: up to three sessions that need the owner, one less for each line
+    /// of bars, each with its machine and what it asks; else `api and 2 more work`, `Back at 17:00` or `All quiet`.
     public static func lockLines(_ s: IslandState, names: IslandNames, zone: TimeZone = .current) -> [Line] {
         if !s.needs.isEmpty {
-            return s.needs.prefix(3).map { Line(name: names.session($0.n), machine: names.machine($0.host), detail: ask($0.kind)) }
+            return s.needs.prefix(Swift.max(1, 3 - lockBarLines(s))).map { Line(name: names.session($0.n), machine: names.machine($0.host), detail: ask($0.kind)) }
         }
         var line = next(s, names: names, zone: zone)
         line.button = nil

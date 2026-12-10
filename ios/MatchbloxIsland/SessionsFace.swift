@@ -16,7 +16,7 @@ struct SessionsLock: View {
         let bars = IslandLook.limitBars(m.state)
         VStack(alignment: .leading, spacing: 10) {
             DotRows(dots: shown.dots, more: shown.more, size: 9, perRow: IslandLook.glancePerRow)
-            LimitBars(bars: bars, more: 0, names: m.names, now: m.now, perLine: 1)
+            LimitBars(bars: bars, more: 0, names: m.names, now: m.now, perLine: IslandLook.barsExpanded)
             ForEach(Array(IslandLook.lockLines(m.state, names: m.names).enumerated()), id: \.offset) { _, line in
                 LineView(line: line, stacked: false)
             }

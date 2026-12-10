@@ -488,12 +488,14 @@ Nothing connects to a host from the background.
   Stack and CarPlay show two things. One dot for each session, in the
   desk's order, on every machine: it waits for you (red), works (yellow),
   rests, finished its turn, or a limit stopped it (blue). Red and yellow
-  dots glow. The lock screen and the expanded island show up to 75 dots
-  across their width, then `+N`. And one bar for each subscription's 5 h
+  dots glow. The lock screen and the expanded island show up to 66 dots,
+  three rows of 22, then `+N`. And one bar for each subscription's 5 h
   window, with its name, the share used and when it resets, such as
   `work 72% · 17:40`; a bar turns red from 90 %. The expanded island fits
-  two bars, then `+N`; the Smart Stack and CarPlay one. When a limit stops
-  the agents, the line says when they come back, such as `Back at 19:50`.
+  two bars, then `+N`. The lock screen shows two bars a line, and one
+  session less that needs you for each line of bars. The Smart Stack and
+  CarPlay show one bar. When a limit stops the agents, the line says when
+  they come back, such as `Back at 19:50`.
   The compact island adds `╿ N` beside the camera when N sessions need
   you, else `✦ N` when N work. The expanded island and the lock screen add
   the next session that needs you, with its machine and what it wants

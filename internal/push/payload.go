@@ -43,10 +43,10 @@ type ContentState struct {
 	Back time.Time `json:"back,omitzero"`
 }
 
-// MaxDots is how many sessions the island's dots carry: three rows of 25 on
-// the lock screen and the expanded island, still well under the 4 KB of a
+// MaxDots is how many sessions the island's dots carry: three rows of 22,
+// which a 375 pt lock screen fits at 9 pt, still well under the 4 KB of a
 // Live Activity.
-const MaxDots = 75
+const MaxDots = 66
 
 // MaxNeeds is how many sessions that need the person the lock screen names.
 const MaxNeeds = 3
