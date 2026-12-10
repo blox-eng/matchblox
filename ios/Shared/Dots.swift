@@ -14,8 +14,6 @@ extension IslandLook.Dot {
         }
     }
 
-    var glows: Bool { self == .waits || self == .works }
-
     /// What the dot says to VoiceOver.
     var spoken: String {
         switch self {
@@ -39,6 +37,7 @@ struct DotView: View {
                 if dot == .done { Circle().strokeBorder(Tokens.muted.opacity(0.35), lineWidth: 1) }
             }
             .frame(width: size, height: size)
-            .shadow(color: dot.glows ? dot.colour.opacity(0.7) : .clear, radius: dot.glows ? size * 0.5 : 0)
+            .shadow(color: dot.colour.opacity(IslandLook.glow(dot) ?? 0),
+                    radius: IslandLook.glow(dot) == nil ? 0 : size * IslandLook.glowSpread / 2)
     }
 }
