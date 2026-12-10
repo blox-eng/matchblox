@@ -163,8 +163,8 @@ func TestIslandDotsFollowTheList(t *testing.T) {
 // TestIslandDotsKeepEveryWaitPastTheCap: past MaxDots the dots keep their
 // order, every wait among them, and More counts the rest.
 func TestIslandDotsKeepEveryWaitPastTheCap(t *testing.T) {
-	dots, more := capDots([]byte(strings.Repeat("b", 26) + "iwdw"))
-	if len(dots) != MaxDots || more != 6 || strings.Count(dots, "w") != 2 || !strings.HasSuffix(dots, "ww") {
+	dots, more := capDots([]byte(strings.Repeat("b", 77) + "iwdw"))
+	if len(dots) != 75 || more != 6 || strings.Count(dots, "w") != 2 || !strings.HasSuffix(dots, "ww") {
 		t.Fatalf("dots %q more %d", dots, more)
 	}
 	if d, m := capDots([]byte("wbi")); d != "wbi" || m != 0 {
@@ -172,11 +172,11 @@ func TestIslandDotsKeepEveryWaitPastTheCap(t *testing.T) {
 	}
 	n := openNumbers(t, t.TempDir())
 	var ss []sample.Session
-	for i := range 30 {
+	for i := range 81 {
 		ss = append(ss, sess(fmt.Sprintf("s%02d", i), true, t0.Add(time.Duration(i)*time.Minute)))
 	}
 	got := Island(doc(ss, nil), nil, named, fp, n, t0)
-	if got.Dots != strings.Repeat("b", MaxDots) || got.More != 6 || got.Burn != 30 {
+	if got.Dots != strings.Repeat("b", 75) || got.More != 6 || got.Burn != 81 {
 		t.Fatalf("dots %q more %d burn %d", got.Dots, got.More, got.Burn)
 	}
 }
@@ -205,7 +205,7 @@ func TestTheIslandsLiveActivityStaysWellUnder4KB(t *testing.T) {
 	}
 	var ss []sample.Session
 	var q []queue.Item
-	for i := range 40 {
+	for i := range 80 {
 		s := sess(fmt.Sprintf("session-%02d", i), false, t0)
 		s.Progress = &sample.Progress{Pct: 95}
 		ss = append(ss, s)
@@ -219,7 +219,7 @@ func TestTheIslandsLiveActivityStaysWellUnder4KB(t *testing.T) {
 		cs.Needs[i].Host = host
 	}
 	cs.Top.Host, cs.Top.Out, cs.Back = host, t0, t0
-	if len(cs.Dots) != MaxDots || cs.More == 0 || len(cs.Needs) != MaxNeeds || len(cs.Accounts) != MaxAccounts {
+	if len(cs.Dots) != 75 || cs.More == 0 || len(cs.Needs) != MaxNeeds || len(cs.Accounts) != MaxAccounts {
 		t.Fatalf("not the largest: dots %d more %d needs %d accounts %d", len(cs.Dots), cs.More, len(cs.Needs), len(cs.Accounts))
 	}
 	b, _ := json.Marshal(liveBody{APS: liveAPS{Timestamp: t0.Unix(), Event: "start", State: cs,
