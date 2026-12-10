@@ -82,59 +82,67 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(IslandLook.dotRows(Array(repeating: .idle, count: 12), perRow: 6).map(\.count), [6, 6], "the Smart Stack's")
     }
 
-    // MARK: the limit match
+    // MARK: the limit bars (owner, 2026-12-10: approach B)
+
+    /// Friday 2026-12-11, 12:00 UTC.
+    let noon = Date(timeIntervalSince1970: 1_796_990_400)
 
     func account(_ n: Int, _ pct: Int, idle: Bool = false, name: String = "5h", resets: Date? = nil) -> AccountUse {
         AccountUse(n: n, windows: [WindowUse(name: name, pct: pct, resets: resets), WindowUse(name: "wk", pct: 95)], lasts: true, idle: idle)
     }
 
-    /// The wood is what is left of the fullest unspent 5 h window of the working accounts.
-    func testTheMatchIsWhatIsLeftOfTheFiveHours() {
+    func testEachSubscriptionWithAFiveHourWindowHasABar() {
         var s = state("bi", burn: 1)
-        s.accounts = [account(1, 40), account(2, 70), account(3, 90, idle: true)]
-        XCTAssertEqual(IslandLook.limitMatch(s), .init(left: 0.3, head: .lit))
-        var spent = WindowUse(name: "5h", pct: 100)
-        spent.spent = true
-        s.accounts[1].windows[0] = spent
-        XCTAssertEqual(IslandLook.limitMatch(s).left, 0.6, "a spent window stops nothing")
+        s.accounts = [account(1, 72, resets: noon), account(2, 40, name: "mo"), account(3, 91)]
+        XCTAssertEqual(IslandLook.limitBars(s), [.init(account: 1, pct: 72, resets: noon, hot: false),
+                                                 .init(account: 3, pct: 91, resets: nil, hot: true)])
         s.accounts = []
-        XCTAssertEqual(IslandLook.limitMatch(s).left, 1, "no window known: the wood is whole")
+        XCTAssertEqual(IslandLook.limitBars(s), [], "no window: no bar")
     }
 
-    func testTheHeadIsLitWhileWorkRunsUnlitWhenQuietAndBlueWhenALimitStops() {
-        XCTAssertEqual(IslandLook.limitMatch(state("wib")).head, .lit)
-        XCTAssertEqual(IslandLook.limitMatch(state("wid")).head, .unlit)
-        XCTAssertEqual(IslandLook.limitMatch(state("")).head, .unlit)
+    func testABarAtNinetyIsRedAndASpentOneIsFull() {
+        var s = state("b", burn: 1)
+        var spent = WindowUse(name: "5h", pct: 100)
+        spent.spent = true
+        s.accounts = [account(1, 89), account(2, 90), AccountUse(n: 3, windows: [spent], lasts: false)]
+        XCTAssertEqual(IslandLook.limitBars(s).map(\.hot), [false, true, true])
+        XCTAssertEqual(IslandLook.limitBars(s).last?.pct, 100)
+    }
+
+    func testTheBarSaysItsNamePercentAndReset() {
+        let b = IslandLook.LimitBar(account: 1, pct: 72, resets: noon.addingTimeInterval(5 * 3600 + 40 * 60), hot: false)
+        XCTAssertEqual(IslandLook.barText(b, names: names, now: noon, zone: utc), "Max 72% · 17:40")
+        let late = IslandLook.LimitBar(account: 1, pct: 72, resets: noon.addingTimeInterval(13 * 3600 + 10 * 60), hot: false)
+        XCTAssertEqual(IslandLook.barText(late, names: names, now: noon, zone: utc), "Max 72% · Sat 01:10")
+        XCTAssertEqual(IslandLook.barText(.init(account: 9, pct: 5, resets: nil, hot: false), names: names, now: noon, zone: utc), "account 9 5%")
+    }
+
+    func testTheExpandedIslandShowsTwoBarsThenMore() {
+        var s = state("b", burn: 1)
+        s.accounts = [account(1, 10), account(2, 20), account(3, 30)]
+        let shown = IslandLook.barsShown(s, max: IslandLook.barsExpanded)
+        XCTAssertEqual(shown.bars.map(\.account), [1, 2])
+        XCTAssertEqual(shown.more, 1)
+        XCTAssertEqual(IslandLook.barsShown(s, max: IslandLook.barsSmall).more, 2)
+    }
+
+    func testTheGlanceReadsThreeRowsOfTwentyFive() {
+        XCTAssertEqual(IslandLook.dotRows(Array(repeating: .idle, count: 75), perRow: IslandLook.glancePerRow).map(\.count), [25, 25, 25])
+        let s = state(String(repeating: "b", count: 75), more: 9)
+        XCTAssertEqual(IslandLook.dotsShown(s, max: IslandLook.glanceDots).more, 9, "the desk's cap shows as +9")
+    }
+
+    func testRedAndYellowGlowAndTheRestAreFlat() {
+        XCTAssertEqual(IslandLook.glow(.waits), 0.60)
+        XCTAssertEqual(IslandLook.glow(.works), 0.48)
+        for d in [IslandLook.Dot.idle, .done, .out] { XCTAssertNil(IslandLook.glow(d)) }
+    }
+
+    func testALimitStopsTheAgentsOnlyWhenNoneWorks() {
         var stopped = state("oowi")
         stopped.accounts = [account(1, 100, idle: true), account(2, 20, idle: true)]
         XCTAssertTrue(IslandLook.stopped(stopped))
-        XCTAssertEqual(IslandLook.limitMatch(stopped), .init(left: 0, head: .stopped), "with none working, every account's 5 h")
         XCTAssertFalse(IslandLook.stopped(state("ob", burn: 1)), "work still runs")
-    }
-
-    /// The old match's looks: work burns it, a wait without work smoulders under smoke, quiet
-    /// leaves it unlit, a limit makes it cold; smoke rises over a flame too while something waits.
-    func testTheMatchBurnsAsTheOldOneDid() {
-        XCTAssertEqual(IslandLook.limitBurn(state("bi", burn: 1)), .flame)
-        XCTAssertEqual(IslandLook.limitBurn(state("wib")), .flame)
-        XCTAssertTrue(IslandLook.limitSmokes(state("wib")))
-        XCTAssertFalse(IslandLook.limitSmokes(state("bi", burn: 1)))
-        XCTAssertEqual(IslandLook.limitBurn(state("wid")), .smoulders)
-        XCTAssertTrue(IslandLook.limitSmokes(state("wid")))
-        XCTAssertEqual(IslandLook.limitBurn(state("id")), .unlit)
-        XCTAssertEqual(IslandLook.limitBurn(state("")), .unlit)
-        var stopped = state("oowi")
-        stopped.accounts = [account(1, 100, idle: true)]
-        XCTAssertEqual(IslandLook.limitBurn(stopped), .cold)
-        XCTAssertFalse(IslandLook.limitSmokes(stopped), "a cold match does not smoke")
-    }
-
-    /// The flame flickers, a smouldering head drifts smoke, unlit and cold are still; Reduce
-    /// Motion stills every one.
-    func testEachLookMovesItsOwnWayAndReduceMotionStillsIt() {
-        let burns: [IslandLook.LimitBurn] = [.flame, .smoulders, .unlit, .cold]
-        XCTAssertEqual(burns.map { IslandLook.limitMotion($0, reduceMotion: false) }, [.flicker, .drift, .still, .still])
-        XCTAssertEqual(burns.map { IslandLook.limitMotion($0, reduceMotion: true) }, [.still, .still, .still, .still])
     }
 
     func testALimitSaysWhenTheAgentsComeBack() {

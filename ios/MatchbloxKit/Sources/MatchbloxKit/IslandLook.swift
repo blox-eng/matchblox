@@ -8,8 +8,9 @@ public enum TopState: String, Equatable, Sendable {
 }
 
 /// What the island shows, as plain values; the widget only draws them. Two things only
-/// (owner, 2026-12-05): one dot per session in the desk's order, and one match lying down
-/// for the 5 h limit; the expanded island and the lock screen add who needs the owner next.
+/// (owner, 2026-12-05; bars for the match, 2026-12-10): one dot per session in the desk's
+/// order, and one named bar per subscription for its 5 h limit; the expanded island and the
+/// lock screen add who needs the owner next.
 public enum IslandLook {
     /// What the app's tray match draws: its state and where the front of the burn sits (0...1).
     public struct Match: Equatable, Sendable {
@@ -59,9 +60,25 @@ public enum IslandLook {
 
     /// The compact island's dots, two rows beside the camera.
     public static let compactDots = 10
-    /// The other faces' dots: two rows of `dotsPerRow`, all the desk sends.
+    /// The loading screen's and the Smart Stack's dots: two rows of `dotsPerRow`.
     public static let wideDots = 24
     public static let dotsPerRow = 12
+    /// The lock screen's and the expanded island's dots: three rows of `glancePerRow` across
+    /// the full width, all the desk sends.
+    public static let glanceDots = 75
+    public static let glancePerRow = 25
+
+    /// The halo of a dot that waits (red) or works (yellow), as its opacity; the others are flat.
+    public static func glow(_ d: Dot) -> Double? {
+        switch d {
+        case .waits: 0.60
+        case .works: 0.48
+        case .idle, .done, .out: nil
+        }
+    }
+
+    /// The halo's size over the dot's.
+    public static let glowSpread = 1.1
 
     /// Every session's dot in the desk's order; a letter the phone does not know is idle. An older
     /// desk sends no dots: its counts give them, the waits first.
@@ -121,69 +138,51 @@ public enum IslandLook {
     /// The muted count past the dots shown; nil for none.
     public static func moreText(_ n: Int) -> String? { n > 0 ? "+\(n)" : nil }
 
-    // MARK: the limit match
+    // MARK: the limit bars
 
-    /// The match lying down for the 5 h limit: its wood is what is left of the window (0...1),
-    /// burning from the right; the head is lit while any agent works, unlit when all is quiet,
-    /// and blue when a limit stopped the agents.
-    public struct LimitMatch: Equatable, Sendable {
-        public enum Head: Equatable, Sendable { case lit, unlit, stopped }
-        public var left: Double
-        public var head: Head
-        public init(left: Double, head: Head) { self.left = left; self.head = head }
+    /// One subscription's 5 h window: how much is used (0...100), when it resets, and red from
+    /// 90 %. A window spent while work still runs shows full.
+    public struct LimitBar: Equatable, Sendable {
+        public var account: Int
+        public var pct: Int
+        public var resets: Date?
+        public var hot: Bool
+        public init(account: Int, pct: Int, resets: Date?, hot: Bool) {
+            self.account = account; self.pct = pct; self.resets = resets; self.hot = hot
+        }
+    }
+
+    /// The bars the expanded island fits on its line, and the Smart Stack's one; the lock screen
+    /// shows every bar the desk sends.
+    public static let barsExpanded = 2
+    public static let barsSmall = 1
+
+    /// A bar for each subscription with a 5 h window, in the desk's order.
+    public static func limitBars(_ s: IslandState) -> [LimitBar] {
+        s.accounts.compactMap { a in
+            a.windows.first { $0.name == "5h" }.map { w in
+                let pct = w.spent ? 100 : min(max(w.pct, 0), 100)
+                return LimitBar(account: a.n, pct: pct, resets: w.resets, hot: pct >= 90)
+            }
+        }
+    }
+
+    /// At most `max` bars, and how many are left out (the muted `+N`).
+    public static func barsShown(_ s: IslandState, max: Int) -> (bars: [LimitBar], more: Int) {
+        let all = limitBars(s)
+        return (Array(all.prefix(max)), Swift.max(0, all.count - max))
+    }
+
+    /// `work 72% · 17:40`: the subscription, the share used and when it resets.
+    public static func barText(_ b: LimitBar, names: IslandNames, now: Date, zone: TimeZone = .current) -> String {
+        let head = "\(names.account(b.account)) \(b.pct)%"
+        return b.resets.map { "\(head) · \(when($0, now: now, zone: zone, approx: false))" } ?? head
     }
 
     /// A limit stopped the agents: a session is out and none works.
     public static func stopped(_ s: IslandState) -> Bool {
         let d = dots(s)
         return (d.contains(.out) || state(s.top) == .out) && s.burn == 0 && !d.contains(.works)
-    }
-
-    /// The 5 h window the match shows: the fullest unspent one of the accounts that work now,
-    /// as the limits line picks; with none working, of every account.
-    public static func fiveHours(_ s: IslandState) -> WindowUse? {
-        func fullest(_ accounts: [AccountUse]) -> WindowUse? {
-            accounts.flatMap(\.windows).filter { $0.name == "5h" && !$0.spent }.max { $0.pct < $1.pct }
-        }
-        return fullest(s.accounts.filter { !$0.idle }) ?? fullest(s.accounts)
-    }
-
-    /// The match of a state; no 5 h window known leaves the wood whole.
-    public static func limitMatch(_ s: IslandState) -> LimitMatch {
-        let pct = min(max(fiveHours(s)?.pct ?? 0, 0), 100)
-        let head: LimitMatch.Head = stopped(s) ? .stopped : s.burn > 0 || dots(s).contains(.works) ? .lit : .unlit
-        return LimitMatch(left: Double(100 - pct) / 100, head: head)
-    }
-
-    /// How the limit match burns, as the old match drew it: a full flame while any agent works,
-    /// a smouldering head under smoke while something waits and none works, unlit when all is
-    /// quiet, cold and blue when a limit stopped the agents.
-    public enum LimitBurn: Equatable, Sendable { case flame, smoulders, unlit, cold }
-
-    public static func limitBurn(_ s: IslandState) -> LimitBurn {
-        switch limitMatch(s).head {
-        case .stopped: return .cold
-        case .lit: return .flame
-        case .unlit: return dots(s).contains(.waits) || s.wait > 0 ? .smoulders : .unlit
-        }
-    }
-
-    /// Smoke rises over the match while something waits, whether or not work burns it.
-    public static func limitSmokes(_ s: IslandState) -> Bool {
-        limitBurn(s) != .cold && (dots(s).contains(.waits) || s.wait > 0)
-    }
-
-    /// What moves: the flame flickers, a smouldering head breathes under drifting smoke, and an
-    /// unlit or cold match is still; with Reduce Motion nothing moves.
-    public enum LimitMotion: Equatable, Sendable { case flicker, drift, still }
-
-    public static func limitMotion(_ burn: LimitBurn, reduceMotion: Bool) -> LimitMotion {
-        guard !reduceMotion else { return .still }
-        switch burn {
-        case .flame: return .flicker
-        case .smoulders: return .drift
-        case .unlit, .cold: return .still
-        }
     }
 
     /// When the agents a limit stopped come back: the first stopped session's return, else the
