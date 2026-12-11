@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-12-11
+
 ### Changed
 
 - **The lock screen shows every session.** The match is gone from the lock
@@ -2730,7 +2732,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.4...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.81.0...HEAD
+[0.81.0]: https://github.com/blox-eng/matchblox/compare/v0.80.4...v0.81.0
 [0.80.4]: https://github.com/blox-eng/matchblox/compare/v0.80.3...v0.80.4
 [0.80.3]: https://github.com/blox-eng/matchblox/compare/v0.80.2...v0.80.3
 [0.80.2]: https://github.com/blox-eng/matchblox/compare/v0.80.1...v0.80.2
