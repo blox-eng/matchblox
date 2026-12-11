@@ -69,6 +69,9 @@ final class StokerVoice: NSObject {
         Task {
             await listening.finish()
             guard hold == mine else { return }
+            if !listening.recorded, heard.isEmpty {
+                problem = "The speech model is getting ready. Hold the match again in a moment."
+            }
             finish(heard: heard)
         }
     }

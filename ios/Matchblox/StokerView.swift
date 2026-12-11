@@ -9,7 +9,9 @@ struct StokerView: View {
     let onBack: () -> Void
 
     @State private var voice = StokerVoice()
-    @State private var holding = false
+    /// True while a finger is on the match. It resets on a cancelled touch too, so the
+    /// microphone never outlives the finger.
+    @GestureState private var pressed = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -68,24 +70,18 @@ struct StokerView: View {
         .onChange(of: StokerAnswer.someoneWaits(in: Self.live(model)), initial: true) { _, waits in
             voice.setNeedsYou(waits)
         }
+        .onChange(of: pressed) { _, down in
+            if down { voice.press() } else { voice.release() }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { voice.cancel() }
         }
         .onDisappear { voice.cancel() }
     }
 
-    /// The finger on the match: down listens, up asks.
+    /// The finger on the match: down listens; up, or any end of the touch, asks.
     private var hold: some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { _ in
-                guard !holding else { return }
-                holding = true
-                voice.press()
-            }
-            .onEnded { _ in
-                holding = false
-                voice.release()
-            }
+        DragGesture(minimumDistance: 0).updating($pressed) { _, down, _ in down = true }
     }
 
     @ViewBuilder

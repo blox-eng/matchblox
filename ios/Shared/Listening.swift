@@ -14,6 +14,8 @@ final class Listening {
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var results: Task<Void, Never>?
     private var done = ""
+    /// The microphone ran in this hold: false while the model still got ready.
+    private(set) var recorded = false
 
     init(live: @escaping () -> Bool, heard: @escaping (String) -> Void) {
         self.live = live
@@ -64,6 +66,7 @@ final class Listening {
         node.installTap(onBus: 0, bufferSize: 4096, format: from, block: Self.tap(converter: converter, to: format, input: input))
         engine.prepare()
         try engine.start()
+        recorded = true
         if !mayRecord { cancel() }
     }
 
