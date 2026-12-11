@@ -468,6 +468,25 @@ matchblox devices rm <name>
 You can give the fingerprint instead of the name. See
 [Remote hosts](remote.md#see-and-remove-the-devices-of-a-host).
 
+## Talk to the stoker
+
+On home, tap **Talk to the stoker**. The screen shows the stoker's head: a
+dark sphere with one flame inside.
+
+- Hold the match and ask. Let go to send. The microphone runs only while your
+  finger is down.
+- The stoker answers aloud, and the words show under the head. It answers
+  three questions from what the phone already shows:
+  - "Who waits for me?" names the sessions that need you.
+  - "How are my limits?" names your busiest window and when it resets.
+  - "How are my sessions?" counts them on your machines.
+- When a session needs you, the head stays at rest, one line reads
+  `A session needs you`, and the phone taps twice.
+- Orders by voice come next. Until then, the stoker says what it can answer.
+
+Speech becomes text on your iPhone and never leaves it. This needs iOS 26.
+See [Privacy](privacy.md).
+
 ## The buzz and the island
 
 With the app closed, the phone buzzes when an agent waits, and a Live
