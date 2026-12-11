@@ -2,23 +2,21 @@ import MatchbloxKit
 import SwiftUI
 import WidgetKit
 
-// The Sessions face (owner, 2026-12-05): two things only. One dot per session in the desk's
-// order, and one match lying down for the 5 h limit. The expanded island and the lock screen
-// add who needs the owner next, with its machine; the Smart Stack and CarPlay add one line.
+// The Sessions face (owner, 2026-12-05; approach B, 2026-12-10): two things only. One dot per
+// session in the desk's order, red and yellow glowing, across the full width; and one named bar
+// per subscription for its 5 h limit. The expanded island and the lock screen add who needs the
+// owner next, with its machine; the Smart Stack and CarPlay add one line.
 
 struct SessionsLock: View {
     let m: IslandModel
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
-        let shown = IslandLook.dotsShown(m.state, max: IslandLook.wideDots)
+        let shown = IslandLook.dotsShown(m.state, max: IslandLook.glanceDots)
+        let bars = IslandLook.limitBars(m.state)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                DotRows(dots: shown.dots, more: shown.more, size: 9)
-                Spacer(minLength: 8)
-                LimitMatchView(state: m.state, thickness: 6)
-                    .frame(width: 140, height: 36)
-            }
+            DotRows(dots: shown.dots, more: shown.more, size: 9, perRow: IslandLook.glancePerRow)
+            LimitBars(bars: bars, more: 0, names: m.names, now: m.now, perLine: IslandLook.barsExpanded)
             ForEach(Array(IslandLook.lockLines(m.state, names: m.names).enumerated()), id: \.offset) { _, line in
                 LineView(line: line, stacked: false)
             }
@@ -33,15 +31,12 @@ struct SessionsExpanded: View {
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
-        let shown = IslandLook.dotsShown(m.state, max: IslandLook.wideDots)
+        let shown = IslandLook.dotsShown(m.state, max: IslandLook.glanceDots)
+        let bars = IslandLook.barsShown(m.state, max: IslandLook.barsExpanded)
         let line = IslandLook.next(m.state, names: m.names)
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 12) {
-                DotRows(dots: shown.dots, more: shown.more, size: 9)
-                Spacer(minLength: 8)
-                LimitMatchView(state: m.state, thickness: 5)
-                    .frame(width: 112, height: 30)
-            }
+            DotRows(dots: shown.dots, more: shown.more, size: 9, perRow: IslandLook.glancePerRow)
+            LimitBars(bars: bars.bars, more: bars.more, names: m.names, now: m.now, perLine: IslandLook.barsExpanded)
             HStack(alignment: .center) {
                 LineView(line: line, stacked: true, size: 14)
                 Spacer(minLength: 10)
@@ -52,20 +47,17 @@ struct SessionsExpanded: View {
     }
 }
 
-/// The Watch Smart Stack and CarPlay: the dots, the match and one line; no buttons.
+/// The Watch Smart Stack and CarPlay: the dots, one bar and one line; no buttons.
 struct SessionsSmall: View {
     let m: IslandModel
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
         let shown = IslandLook.dotsShown(m.state, max: IslandLook.dotsPerRow)
+        let bars = IslandLook.barsShown(m.state, max: IslandLook.barsSmall)
         VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                DotRows(dots: shown.dots, more: shown.more, size: 7, perRow: 6)
-                Spacer(minLength: 4)
-                LimitMatchView(state: m.state, thickness: 4)
-                    .frame(width: 68, height: 24)
-            }
+            DotRows(dots: shown.dots, more: shown.more, size: 7, perRow: 6)
+            LimitBars(bars: bars.bars, more: bars.more, names: m.names, now: m.now, perLine: 1, size: 11)
             LineView(line: IslandLook.smallLine(m.state, names: m.names), stacked: false, size: 13)
         }
         .padding(10)
@@ -172,42 +164,59 @@ struct DotRows: View {
     }
 }
 
-/// The match lying down for the 5 h limit, drawn as the old match (`MatchView`): the burnt
-/// head on the left, the charred wood up to the front, and the fresh wood after it, as long as
-/// the window has left. While any agent works the front burns with the old flame; while
-/// something waits and none works the ember smoulders under smoke; when all is quiet a fresh
-/// stick waits, its red head ready to strike; when a limit stopped the agents the stick is grey
-/// and its head cold blue. In the app the flame flickers and the smoke rises; a Live Activity
-/// draws the still frame and the system cross-fades between them; Reduce Motion stills it.
-struct LimitMatchView: View {
-    let state: IslandState
-    let thickness: CGFloat
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+/// One bar per subscription for its 5 h window: `work 72% · 17:40` over a 3 pt bar of the share
+/// used, red from 90 %; `perLine` side by side, then `+N` muted. No bars draw nothing.
+struct LimitBars: View {
+    let bars: [IslandLook.LimitBar]
+    let more: Int
+    let names: IslandNames
+    let now: Date
+    let perLine: Int
+    var size: CGFloat = 12
 
     var body: some View {
-        let burn = IslandLook.limitBurn(state)
-        let front = 1 - IslandLook.limitMatch(state).left
-        switch burn {
-        case .flame, .smoulders:
-            let match = IslandLook.Match(state: burn == .flame ? .burns : .waits, front: front)
-            let smokes = IslandLook.limitSmokes(state)
-            TimelineView(.animation(minimumInterval: 1.0 / 24, paused: IslandLook.limitMotion(burn, reduceMotion: reduceMotion) == .still)) { tick in
-                MatchView(match: match, thickness: thickness, smokes: smokes,
-                          phase: IslandLook.limitMotion(burn, reduceMotion: reduceMotion) == .still ? nil : tick.date.timeIntervalSinceReferenceDate)
-            }
-        case .unlit, .cold:
-            GeometryReader { geo in
-                let g = MatchGeometry(size: geo.size, th: thickness, front: front)
-                let cold = burn == .cold
-                ZStack(alignment: .topLeading) {
-                    if g.front < g.end {
-                        g.stick(from: g.front).fill(cold ? IslandLook.Dot.idle.colour : Tokens.markStick)
+        if !bars.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(stride(from: 0, to: bars.count, by: perLine)), id: \.self) { start in
+                    HStack(alignment: .bottom, spacing: 12) {
+                        ForEach(bars[start..<min(start + perLine, bars.count)], id: \.account) { bar in
+                            BarView(bar: bar, text: IslandLook.barText(bar, names: names, now: now), size: size)
+                        }
+                        if start + perLine >= bars.count, let more = IslandLook.moreText(more) {
+                            Text(more).font(IslandFont.monoSmall).foregroundStyle(Tokens.muted).lineLimit(1)
+                        }
                     }
-                    Path(ellipseIn: CGRect(x: g.front - g.headW * 0.6, y: g.y - thickness * 0.78, width: g.headW, height: thickness * 1.56))
-                        .fill(cold ? Tokens.night : Tokens.matchHead)
                 }
             }
         }
+    }
+}
+
+/// One subscription's bar: its line, then the track filled to the share used.
+struct BarView: View {
+    let bar: IslandLook.LimitBar
+    let text: String
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(text)
+                .font(.system(size: size, weight: .medium, design: .monospaced))
+                .foregroundStyle(bar.hot ? IslandLook.Dot.waits.colour : Tokens.muted)
+                .lineLimit(1)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Tokens.hair)
+                    Capsule()
+                        .fill(bar.hot ? IslandLook.Dot.waits.colour : Tokens.muted)
+                        .frame(width: geo.size.width * CGFloat(bar.pct) / 100)
+                }
+            }
+            .frame(height: 3)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 }
 

@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **The lock screen shows every session.** The match is gone from the lock
+  screen, the Dynamic Island, the Smart Stack and CarPlay. Up to 66 dots
+  fill the width, red and yellow ones glow, and each subscription's 5 h
+  limit is a bar with its name, the share used and when it resets.
+
 ## [0.80.4] - 2026-12-10
 
 ### Fixed

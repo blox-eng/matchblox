@@ -60,8 +60,7 @@ enum IslandPreview {
 
     static var quiet: IslandState { sessions("iid", top: .init(n: 3, state: "idle", pct: 0)) }
 
-    /// The week's limit stopped every agent: blue dots, a blue head on the grey wood of the 5 h
-    /// left, and when they come back.
+    /// The week's limit stopped every agent: blue dots, the 5 h bars, and when they come back.
     static var limitHit: IslandState {
         var s = sessions("oooi", top: .init(n: 3, state: "out", pct: 40, out: fixture.top?.out))
         s.back = fixture.top?.out
