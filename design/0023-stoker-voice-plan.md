@@ -232,3 +232,7 @@ Not cold-read yet: this plan goes to the owner first. Run before the gate if the
 - Answers come from live state instead of a stub, because a stub is a dead end on a released app.
 - The kit's new files are tested on Linux with a local toolchain, because the only other proof is a CI round trip per task.
 - The pictures are baked PNG at 1x–3x in an asset catalog, not WebP, because asset catalogs thin PNG per device.
+
+## Changes during build
+
+- Task 2: each `StokerFace` method returns its own `Feel` (and `release` returns `Release(wantsAnswer:feel:)`), and `setNeedsYou(_:)` returns `.twoTaps` only when a session starts to wait. This replaces the separate `feel(from:to:needsYouChanged:)`, because one call per event cannot drift from the state it changes. Added `testCancelStopsListeningWithoutAnAnswer` for `cancel()`.
