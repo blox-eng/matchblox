@@ -14,6 +14,13 @@ All notable changes to matchblox are in this file. The format follows
   limits or your sessions, and hear the answer. Speech stays on your iPhone
   (iOS 26).
 
+### Fixed
+
+- **An agent's window keeps its width.** On a busy machine the console
+  could lose track of a view beside the list, and that view then squeezed
+  the agent's window to one column. Showing an agent now closes such
+  views and gives the agent's window its size back (#688).
+
 ## [0.82.0] - 2026-12-11
 
 ### Added
