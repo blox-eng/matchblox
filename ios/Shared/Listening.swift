@@ -16,6 +16,8 @@ final class Listening {
     private var done = ""
     /// The microphone ran in this hold: false while the model still got ready.
     private(set) var recorded = false
+    /// True once this hold had to fetch the speech model first.
+    private(set) var downloading = false
 
     init(live: @escaping () -> Bool, heard: @escaping (String) -> Void) {
         self.live = live
@@ -33,6 +35,7 @@ final class Listening {
         guard let locale = found else { throw VoiceError.noLanguage(Locale.current.identifier) }
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults], attributeOptions: [])
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            downloading = true
             try await request.downloadAndInstall()
         }
         let analyzer = SpeechAnalyzer(modules: [transcriber])

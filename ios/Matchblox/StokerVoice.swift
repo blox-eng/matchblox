@@ -70,7 +70,9 @@ final class StokerVoice: NSObject {
             await listening.finish()
             guard hold == mine else { return }
             if !listening.recorded, heard.isEmpty {
-                problem = "The speech model is getting ready. Hold the match again in a moment."
+                problem = listening.downloading
+                    ? "The speech model is getting ready. Hold the match again in a moment."
+                    : "Hold the match while you talk, then let go."
             }
             finish(heard: heard)
         }
@@ -198,8 +200,10 @@ extension StokerVoice: AVSpeechSynthesizerDelegate {
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
-            feel(face.spoke())
-            deactivate()
+            let felt = face.spoke()
+            feel(felt)
+            // A hold that began in the meantime owns the audio session now.
+            if felt == .pulse { deactivate() }
         }
     }
 }
