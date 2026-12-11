@@ -34,7 +34,7 @@ final class ReviewOfflineTests: XCTestCase {
     }
 
     func testTheLineNamesTheHost() {
-        XCTAssertEqual(ReviewSession.unreached(host: "desk"), "desk is not reached · the review stays in NEEDS YOU")
+        XCTAssertEqual(ReviewSession.unreached(host: "desk", card: ReviewSample.card), "desk is not reached · the review stays in NEEDS YOU")
     }
 
     func testLoadReadsTheChangeThenItsComments() async throws {
