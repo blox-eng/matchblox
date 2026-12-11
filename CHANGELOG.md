@@ -13,6 +13,12 @@ All notable changes to matchblox are in this file. The format follows
   fill the width, red and yellow ones glow, and each subscription's 5 h
   limit is a bar with its name, the share used and when it resets.
 
+### Security
+
+- **Built with Go 1.27.5.** It fixes four reported flaws in `net/http`,
+  HTTP/2 and `encoding/json` that matchblox reaches, and `golang.org/x/net`
+  moves to v0.64.0.
+
 ## [0.80.4] - 2026-12-10
 
 ### Fixed
