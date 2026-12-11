@@ -17,7 +17,7 @@ Next: builder:build
   - Needs you line: `A session needs you`
   - Fallback answer: `I can tell you who waits, your limits and your sessions. Orders come next.`
   - No machine: `I can't reach your machines right now.`
-  - No on-device speech: `Speech on this iPhone needs the network. The stoker only listens on the device.`
+  - No on-device speech: `Talking to the stoker needs iOS 26. It listens on the iPhone only.`
   - Denied: `Allow the microphone and speech in Settings to talk to the stoker.`
 - The microphone runs only between press and release. Every exit path (release, cancel, background, error) stops the audio engine and ends the recognition request.
 - `SFSpeechAudioBufferRecognitionRequest.requiresOnDeviceRecognition = true`, always. No fallback to server recognition.
@@ -120,7 +120,7 @@ Next: builder:build
 - **Surface:** microphone and speech (personal data).
 - **Files:** `StokerListen.swift`, `StokerListenTests.swift`.
 - **Test first** (hostile input first):
-  - `testNoOnDeviceSpeechRefusesToListen`: `decide(mic: .granted, speech: .granted, onDevice: false)` → `.refuse("Speech on this iPhone needs the network. The stoker only listens on the device.")`. It never returns `.listen` when `onDevice` is false, for every permission combination (looped).
+  - `testNoOnDeviceSpeechRefusesToListen`: `decide(mic: .granted, speech: .granted, onDevice: false)` → `.refuse("Talking to the stoker needs iOS 26. It listens on the iPhone only.")`. It never returns `.listen` when `onDevice` is false, for every permission combination (looped).
   - `testDeniedShowsSettings`: mic `.denied` or speech `.denied` → `.settings("Allow the microphone and speech in Settings to talk to the stoker.")`.
   - `testUndecidedAsks`: either `.undetermined` → `.ask`.
   - `testAllGrantedListens`: both granted, on-device → `.listen`.
@@ -239,3 +239,4 @@ Not cold-read yet: this plan goes to the owner first. Run before the gate if the
 - Task 4: "waits for you" reads the desk's own group (`NEEDS YOU`, `DeskList.needsYou`), and falls back to `asks || ask != nil` only for an older desk that sends no group, because the desk already owns that fact. Sessions listed by two links count once (host + key). Limits read every machine's meters (`PhoneState.meters` and each `PhoneHost.meters`); the server names the windows `5h` and `wk`. A desk with no meters says `Your machines report no limits right now.`, because a missing number must not read as a zero. Added `testOneWaits`, `testAnOlderDeskStillCountsAnAsk`, `testTheSameSessionFromTwoLinksCountsOnce`, `testLimitsReadEveryMachine`, `testNoMeterIsNotAZero` and `testOneSessionOneMachine`.
 - Task 6 runs after Task 8, with Task 9: a new `Route` case breaks the app's exhaustive switches (`MatchbloxApp.swift`, `Router.swift`) until `StokerView` exists, so the route lands with the screen and every commit builds. `LastPlace.remember` already ignores routes it does not keep, so `.stoker` is never the opening place by construction; the test still proves it.
 - Task 7: the filters in `design/stoker/sphere.svg` render differently per pixel density (3x lost the shading, 1x was glossy). All three scales come from the 2x bake, the density the canvas was approved at: 3x by Lanczos upscale, 1x by downscale. Motion is drawn from the clock (`TimelineView`, 30 fps cap), as DESIGN.md §4 rule 4 asks, instead of `withAnimation(.repeatForever)`.
+- Task 8: Pocket listens with the Mac's on-device transcriber (`Listening`, `SpeechAnalyzer` + `SpeechTranscriber`), moved from `MatchbloxMac/MacVoice.swift` to `ios/Shared/Listening.swift` and compiled by both apps, instead of a second listener on `SFSpeechRecognizer`. One way to turn speech into text, and that way never uses the network. It needs iOS 26, so `StokerListen`'s refusal reads `Talking to the stoker needs iOS 26. It listens on the iPhone only.` (spec and test changed with it). `VoiceError` names the device (`Mac` or `iPhone`). The Task 8 checks become: no `SFSpeechAudioBufferRecognitionRequest` or `recognitionTask` anywhere in `ios/` (no recognizer that can use a server), and `stopListening()` on press, release, cancel and failure. A start failure shows `The microphone didn't start: <why>.` (new copy, so a failed hold is not silent). The two new haptics live in `Haptics` (`soft()`, `twoTaps()`).

@@ -39,7 +39,7 @@ One screen, **Stoker**, opened from a row on home ("Talk to the stoker"). In the
 
 ### Privacy
 
-- Speech becomes text on the iPhone. When the phone can't do that on the device, the stoker says `Speech on this iPhone needs the network. The stoker only listens on the device.` and does not listen. Audio never leaves the phone.
+- Speech becomes text on the iPhone, with the same on-device transcriber as the Mac's voice key. It needs iOS 26; on an older iOS the stoker says `Talking to the stoker needs iOS 26. It listens on the iPhone only.` and does not listen. Audio never leaves the phone.
 - The answer speaks with the system voice.
 - The first hold asks for the microphone and speech permissions. A denial shows `Allow the microphone and speech in Settings to talk to the stoker.` with a button that opens Settings.
 

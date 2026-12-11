@@ -11,7 +11,7 @@ final class StokerListenTests: XCTestCase {
             }
         }
         XCTAssertEqual(StokerListen.decide(mic: .granted, speech: .granted, onDevice: false),
-                       .refuse("Speech on this iPhone needs the network. The stoker only listens on the device."))
+                       .refuse("Talking to the stoker needs iOS 26. It listens on the iPhone only."))
     }
 
     func testDeniedShowsSettings() {

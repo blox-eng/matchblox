@@ -14,7 +14,7 @@ public enum StokerListen: Equatable, Sendable {
 
     public static func decide(mic: Permission, speech: Permission, onDevice: Bool) -> StokerListen {
         guard onDevice else {
-            return .refuse("Speech on this iPhone needs the network. The stoker only listens on the device.")
+            return .refuse("Talking to the stoker needs iOS 26. It listens on the iPhone only.")
         }
         if mic == .denied || speech == .denied {
             return .settings("Allow the microphone and speech in Settings to talk to the stoker.")
