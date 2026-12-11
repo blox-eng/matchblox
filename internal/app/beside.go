@@ -478,6 +478,7 @@ func (m Model) besideRun(a action) tea.Cmd {
 				}
 				msg.agent = a.keep
 			}
+			closeStrays(run, console)
 			return msg
 		}
 		steps, on := a.steps, a.chain
@@ -511,6 +512,7 @@ func (m Model) besideRun(a action) tea.Cmd {
 			msg.agent = pane
 		}
 		msg.chainOff = endChain(run, console, msg.agent)
+		closeStrays(run, console)
 		if len(on) > 0 {
 			chain, err := showChain(run, msg.agent, steps, on)
 			if err != nil {
@@ -575,6 +577,54 @@ func endChain(run func(args ...string) (string, error), console, keep string) bo
 	}
 	_, _ = run("set-option", "-wu", "-t", console, sample.ChainOption)
 	return true
+}
+
+// closeStrays closes each view and placeholder pane in the console's window
+// that the window no longer names: a tmux command that ran past its time
+// on a busy machine leaves one behind (#688). A stray view's nested client
+// keeps sizing its agent's window to its pane, down to one column, so each
+// window a stray showed gets the size of its own clients back. An agent's
+// pane runs neither script, so it never closes here. When tmux does not
+// say which panes the window names, nothing closes.
+func closeStrays(run func(args ...string) (string, error), console string) {
+	named, err := run("display", "-p", "-t", console, "#{"+sample.BesideOption+"} #{"+sample.ChainOption+"} #{"+sample.HeaderOption+"} #{"+sample.BarOption+"}")
+	if err != nil {
+		return
+	}
+	keep := append(strings.Fields(named), console)
+	panes, err := run("list-panes", "-t", console, "-F", "#{pane_id}\t#{pane_tty}\t#{pane_start_command}")
+	if err != nil {
+		return
+	}
+	clients, _ := run("list-clients", "-F", "#{client_tty}\t#{window_id}")
+	var windows []string
+	for _, line := range strings.Split(strings.TrimSpace(panes), "\n") {
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) < 3 || slices.Contains(keep, f[0]) || !strings.Contains(f[2], remote.ViewMark) && !strings.Contains(f[2], remote.BesideMark) {
+			continue
+		}
+		for _, c := range strings.Split(clients, "\n") {
+			if tty, win, ok := strings.Cut(strings.TrimSpace(c), "\t"); ok && tty == f[1] && !slices.Contains(windows, win) {
+				windows = append(windows, win)
+			}
+		}
+		_, _ = run("kill-pane", "-t", f[0])
+	}
+	for _, win := range windows {
+		refit(run, win)
+	}
+}
+
+// refit gives win the size of the clients that show it, where nothing set
+// its window-size. resize-window sets window-size to manual, so it is unset
+// again; a window a phone or a copy sized keeps its own.
+func refit(run func(args ...string) (string, error), win string) {
+	if size, err := run("show-options", "-wqv", "-t", win, "window-size"); err != nil || strings.TrimSpace(size) != "" {
+		return
+	}
+	if _, err := run("resize-window", "-A", "-t", win); err == nil {
+		_, _ = run("set-option", "-wu", "-t", win, "window-size")
+	}
 }
 
 // besideShown takes the end of a choice: the agent pane stays current, and a
