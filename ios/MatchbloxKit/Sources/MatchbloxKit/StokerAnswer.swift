@@ -27,6 +27,11 @@ public enum StokerAnswer {
         return nil
     }
 
+    /// A session waits for the owner now: the head shows `A session needs you`.
+    public static func someoneWaits(in states: [PhoneState]) -> Bool {
+        sessions(in: states).contains(where: waitsForYou)
+    }
+
     /// Every session once, though two links may both list a machine's sessions.
     private static func sessions(in states: [PhoneState]) -> [PhoneSession] {
         var seen = Set<String>()

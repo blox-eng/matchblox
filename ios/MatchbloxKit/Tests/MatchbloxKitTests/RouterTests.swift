@@ -33,6 +33,29 @@ final class RouterTests: XCTestCase {
 
     /// BOX from a session lays the box over it, and `‹` finds the session as it was: the same
     /// open, so its stream is not opened again. The Live Activity steps back to the box first.
+    /// The Stoker screen opens over a session as the Live Activity does, and back finds the
+    /// session as it was.
+    func testTheStokerOpensOverASessionAndBackFindsIt() {
+        var router = Router(first: .needsYou)
+        router.open(api, from: .needsYou, raw: false)
+        router.box()
+        router.go(.stoker)
+        XCTAssertEqual(router.layer, .stoker)
+        XCTAssertEqual(router.session?.target, api)
+        router.back()
+        XCTAssertEqual(router.layer, .home)
+        router.back()
+        XCTAssertNil(router.layer)
+        XCTAssertEqual(router.session?.target, api)
+    }
+
+    func testTheStokerFromHomeIsItsOwnScreen() {
+        var router = Router(first: .hosts)
+        router.go(.stoker)
+        XCTAssertEqual(router.base, .stoker)
+        XCTAssertNil(router.layer)
+    }
+
     func testBoxFromASessionGoesBackToIt() {
         var router = Router(first: .needsYou)
         router.open(api, from: .needsYou, raw: false)

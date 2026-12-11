@@ -33,7 +33,7 @@ public struct SessionPlace: Equatable, Sendable {
 /// the raw console or the open session. Native mode never shows the console; raw mode never
 /// shows a session.
 public struct Router: Equatable, Sendable {
-    public enum Layer: Equatable, Sendable { case home, island }
+    public enum Layer: Equatable, Sendable { case home, island, stoker }
 
     /// Under an open session, where it came from.
     public private(set) var base: Route
@@ -89,7 +89,7 @@ public struct Router: Equatable, Sendable {
     /// A layer goes first: from home over a session, `‹` finds the session as it was.
     public mutating func back() {
         switch layer {
-        case .island: layer = .home
+        case .island, .stoker: layer = .home
         case .home: layer = nil
         case nil: session = nil
         }
@@ -108,8 +108,8 @@ public struct Router: Equatable, Sendable {
     }
 
     public mutating func go(_ next: Route) {
-        if layer != nil, next == .island, session != nil || onConsole {
-            layer = .island
+        if layer != nil, next == .island || next == .stoker, session != nil || onConsole {
+            layer = next == .island ? .island : .stoker
             return
         }
         session = nil

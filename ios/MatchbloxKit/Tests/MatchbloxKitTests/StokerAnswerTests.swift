@@ -123,4 +123,13 @@ final class StokerAnswerTests: XCTestCase {
             XCTAssertTrue(say(q, [state]).hasPrefix("Your busiest window"), q)
         }
     }
+
+    func testSomeoneWaitsCountsLikeTheAnswer() {
+        let a = PhoneState(host: "desk", sessions: [waiting("api-tests", host: "build-box", pane: "%1")])
+        let b = PhoneState(host: "laptop", sessions: [waiting("api-tests", host: "build-box", pane: "%1"),
+                                                      PhoneSession(pane: "%2", name: "docs", host: "laptop", word: "busy", busy: true, group: "WORKING")])
+        XCTAssertTrue(StokerAnswer.someoneWaits(in: [a, b]))
+        XCTAssertFalse(StokerAnswer.someoneWaits(in: [PhoneState(host: "desk")]))
+        XCTAssertFalse(StokerAnswer.someoneWaits(in: []))
+    }
 }
