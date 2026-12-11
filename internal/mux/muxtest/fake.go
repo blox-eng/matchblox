@@ -24,6 +24,7 @@ type Fake struct {
 	Mode       map[string]bool
 	NoBracket  map[string]bool
 	Typed      map[string]time.Time
+	Active     []string // what ActivePanes returns
 	Panes      []mux.Pane
 	Client     string            // LastClient's tty
 	Created    time.Time         // LastClient's creation time
@@ -109,6 +110,12 @@ func (f *Fake) TypedAt(pane string) time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.Typed[pane]
+}
+
+func (f *Fake) ActivePanes(time.Time) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Active)
 }
 
 // SetScreen sets pane's text.

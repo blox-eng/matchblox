@@ -12,12 +12,31 @@ All notable changes to matchblox are in this file. The format follows
   limits or your sessions, and hear the answer. Speech stays on your iPhone
   (iOS 26).
 
+## [0.82.0] - 2026-12-11
+
+### Added
+
+- **Your busiest sessions lead each group.** Inside `NEEDS YOU`,
+  `WORKING`, `QUIET` and `HELD`, the sessions you use most come first,
+  on the console, Pocket and the Mac app alike. Typing, sending, opening
+  a session and time in its pane count, and old use fades. The list holds
+  still while you use it, and a session that asks still goes to
+  `NEEDS YOU` at once (#656).
+
+## [0.81.0] - 2026-12-11
+
 ### Changed
 
 - **The lock screen shows every session.** The match is gone from the lock
   screen, the Dynamic Island, the Smart Stack and CarPlay. Up to 66 dots
   fill the width, red and yellow ones glow, and each subscription's 5 h
   limit is a bar with its name, the share used and when it resets.
+
+### Security
+
+- **Built with Go 1.27.5.** It fixes four reported flaws in `net/http`,
+  HTTP/2 and `encoding/json` that matchblox reaches, and `golang.org/x/net`
+  moves to v0.64.0.
 
 ## [0.80.4] - 2026-12-10
 
@@ -2730,7 +2749,9 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.80.4...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.82.0...HEAD
+[0.82.0]: https://github.com/blox-eng/matchblox/compare/v0.81.0...v0.82.0
+[0.81.0]: https://github.com/blox-eng/matchblox/compare/v0.80.4...v0.81.0
 [0.80.4]: https://github.com/blox-eng/matchblox/compare/v0.80.3...v0.80.4
 [0.80.3]: https://github.com/blox-eng/matchblox/compare/v0.80.2...v0.80.3
 [0.80.2]: https://github.com/blox-eng/matchblox/compare/v0.80.1...v0.80.2

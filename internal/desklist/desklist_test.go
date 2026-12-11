@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -122,5 +123,93 @@ func TestAHeldHeadSinksAlone(t *testing.T) {
 	got := groupsOf(rows, "")
 	if got["stoker-s1"] != "HELD" || got["chain-a"] == "HELD" || got["chain-b"] == "HELD" {
 		t.Fatalf("stoker-s1 %q, chain-a %q, chain-b %q; want only the head in HELD", got["stoker-s1"], got["chain-a"], got["chain-b"])
+	}
+}
+
+// withUse sets the published use of the session name on host.
+func withUse(t *testing.T, in Input, host, name string, use float64) {
+	t.Helper()
+	for i := range in.Hosts {
+		if in.Hosts[i].Name != host {
+			continue
+		}
+		for j := range in.Hosts[i].State.Sessions {
+			if in.Hosts[i].State.Sessions[j].Name == name {
+				in.Hosts[i].State.Sessions[j].Use = use
+				return
+			}
+		}
+	}
+	t.Fatalf("no session %s on %s", name, host)
+}
+
+// groupOrder is the "host/name" of each row in group g, in order.
+func groupOrder(rows []Row, g int) []string {
+	var out []string
+	for _, r := range rows {
+		if r.Group == g {
+			out = append(out, r.Session.Host+"/"+r.Session.Name)
+		}
+	}
+	return out
+}
+
+func TestUseLeadsInsideAGroup(t *testing.T) {
+	in := twoHosts(t)
+	withUse(t, in, "desk", "cold", 9)
+	rows, _ := Build(in)
+	if got := groupOrder(rows, Quiet); got[0] != "desk/cold" {
+		t.Fatalf("QUIET = %v: the used session must lead", got)
+	}
+}
+
+func TestUseLeadsInsideNeedsYou(t *testing.T) {
+	in := twoHosts(t)
+	withUse(t, in, "desk", "docs", 5)
+	rows, _ := Build(in)
+	if got := groupOrder(rows, Waits); got[0] != "desk/docs" {
+		t.Fatalf("NEEDS YOU = %v: the used session must lead", got)
+	}
+}
+
+func TestUseNeverCrossesAGroup(t *testing.T) {
+	in := twoHosts(t)
+	withUse(t, in, "desk", "pocket", 50)
+	rows, _ := Build(in)
+	seenWorking := false
+	for _, r := range rows {
+		switch {
+		case r.Group == Working:
+			seenWorking = true
+		case r.Group == Waits && seenWorking:
+			t.Fatalf("%s needs you but sits after WORKING", r.Session.Name)
+		}
+	}
+	if got := groupOrder(rows, Working); got[0] != "desk/pocket" {
+		t.Fatalf("WORKING = %v: the used session must lead its own group", got)
+	}
+}
+
+func TestAnOlderHostRanksAfterUsedOnes(t *testing.T) {
+	in := twoHosts(t) // build-box sends no use
+	withUse(t, in, "desk", "notes", 2)
+	withUse(t, in, "desk", "cold", 1)
+	rows, _ := Build(in)
+	got := groupOrder(rows, Quiet)
+	if want := []string{"desk/notes", "desk/cold", "build-box/notes"}; !slices.Equal(got, want) {
+		t.Fatalf("QUIET = %v, want %v", got, want)
+	}
+}
+
+func TestAChainSitsByItsMostUsedMatch(t *testing.T) {
+	in := twoHosts(t)
+	withUse(t, in, "build-box", "chain-x", 7)
+	withUse(t, in, "desk", "pocket", 3)
+	rows, _ := Build(in)
+	got := groupOrder(rows, Working)
+	// Inside the chain the needier match leads, as before: use orders
+	// the chain among the group, not its matches against their need.
+	if want := []string{"build-box/stoker", "build-box/chain-y", "build-box/chain-x", "desk/pocket"}; !slices.Equal(got[:4], want) {
+		t.Fatalf("WORKING = %v: the chain, by its most used match, must lead, then pocket", got)
 	}
 }

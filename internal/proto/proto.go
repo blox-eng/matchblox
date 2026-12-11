@@ -224,6 +224,9 @@ type Act struct {
 	Ticket string `json:"ticket,omitempty"`
 	// Host is the machine the desk relays the act to; "": the desk.
 	Host string `json:"host,omitempty"`
+	// Person, on an act a desk relays, says the person took it there, at
+	// its console or a phone. A host trusts it only from a desk's link.
+	Person bool `json:"person,omitempty"`
 	// ID is the phone id (PhoneSession.ID) of the row a phone's park:,
 	// snooze: or kill: acts on: the act goes only while that session is
 	// the one in the pane.

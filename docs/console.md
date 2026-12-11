@@ -85,9 +85,24 @@ and cold is `QUIET`.
 Otherwise a match is in the first group whose rule holds. So a match the
 stoker holds is in `NEEDS YOU` while it asks, and the header counts it.
 
-Inside a group the oldest wait or the oldest start is first. `QUIET` puts
-the newest first. A phone and a desk show the same order. A group with
-no match takes no row: the header's count says it.
+Inside a group, the sessions you use most come first. Use is what you
+type or send to a session from the console, Pocket or the Mac app, a
+pane you open on a phone, and the minutes your terminal shows its pane
+while you press keys. Use fades: it halves every two hours, so a session
+you work in all day ranks above one you touched once a minute ago, and
+yesterday's use is near nothing in the morning. Each machine counts the
+use of its own sessions and keeps it over a restart.
+
+The order moves in clear steps, at most every ten minutes, so two
+sessions you use about as much do not swap back and forth. While you
+press keys in the list, its rows keep their places; the new order shows
+five seconds after your last key. A session that starts asking still
+moves to `NEEDS YOU` at once.
+
+Sessions with the same use, and sessions you have not used, keep the
+need order: the oldest wait or the oldest start first, and `QUIET` the
+newest first. A phone and a desk show the same order. A group with no
+match takes no row: the header's count says it.
 
 Before the first sample, the list says `reading your matches…`. A list
 that the screen cuts says what it hides, and how many of those need you:

@@ -36,6 +36,9 @@ type Mux interface {
 	// terminal that shows it. Zero when no terminal shows it, or the
 	// multiplexer cannot tell.
 	TypedAt(pane string) time.Time
+	// ActivePanes are the panes a person's terminal shows and took a key
+	// in at or after since: where the person works now.
+	ActivePanes(since time.Time) []string
 	// Load puts text into the paste buffer name on the server of pane. The
 	// text goes on stdin: no argv word and no shell holds it.
 	Load(pane, name, text string) error

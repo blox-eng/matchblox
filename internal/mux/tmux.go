@@ -106,23 +106,49 @@ const PipedClient = "#{&&:#{client_control_mode},#{==:#{client_tty},}}"
 
 func (t Tmux) TypedAt(pane string) time.Time {
 	tmux, id := t.targetArgv(pane)
-	// A pane stream's reader types no key: its line is blank.
-	out, err := t.run(slices.Concat(tmux, []string{"list-clients", "-F", "#{?" + PipedClient + ",,#{client_activity} #{pane_id}}"}))
-	if err != nil {
-		return time.Time{}
-	}
 	var last time.Time
-	for l := range strings.Lines(out) {
-		at, on, ok := strings.Cut(strings.TrimSpace(l), " ")
-		secs, err := strconv.ParseInt(at, 10, 64)
-		if !ok || err != nil || on != id {
-			continue
-		}
-		if t := time.Unix(secs, 0); t.After(last) {
-			last = t
+	for _, k := range t.keysOn(tmux) {
+		if k.pane == id && k.at.After(last) {
+			last = k.at
 		}
 	}
 	return last
+}
+
+// ActivePanes are the panes of the default server that a person's
+// terminal shows and took a key in at or after since, each once.
+func (t Tmux) ActivePanes(since time.Time) []string {
+	var out []string
+	for _, k := range t.keysOn(t.commandArgv()) {
+		if !k.at.Before(since) && !slices.Contains(out, k.pane) {
+			out = append(out, k.pane)
+		}
+	}
+	return out
+}
+
+// clientKey is a person's terminal: the pane it shows and its last key.
+type clientKey struct {
+	at   time.Time
+	pane string
+}
+
+// keysOn reads the terminals of the server tmux names. A pane stream's
+// reader types no key: its line is blank, and it is left out.
+func (t Tmux) keysOn(tmux []string) []clientKey {
+	out, err := t.run(slices.Concat(tmux, []string{"list-clients", "-F", "#{?" + PipedClient + ",,#{client_activity} #{pane_id}}"}))
+	if err != nil {
+		return nil
+	}
+	var keys []clientKey
+	for l := range strings.Lines(out) {
+		at, on, ok := strings.Cut(strings.TrimSpace(l), " ")
+		secs, err := strconv.ParseInt(at, 10, 64)
+		if ok && err == nil {
+			keys = append(keys, clientKey{time.Unix(secs, 0), on})
+		}
+	}
+	return keys
 }
 
 // MatchOption is the pane option that marks an agent pane the service

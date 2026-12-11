@@ -23,7 +23,10 @@ screen.
 ```
 
 - The groups are the console's: `NEEDS YOU`, `WORKING`, `QUIET` and
-  `HELD`, with the same order inside each group and the same chain heads.
+  `HELD`, with the same order inside each group and the same chain heads:
+  the sessions you use most first (see [The list](console.md#the-list)).
+  While your finger is on the list, its rows keep their places; they
+  slide to the new order five seconds after you let go.
   The desk builds the list once, for its console and for the phone, so a
   session sits in the same group on both. See [The list](console.md#the-list).
 - A row shows its agent's mark, its name, its machine and age

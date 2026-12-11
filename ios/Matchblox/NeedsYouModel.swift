@@ -239,8 +239,58 @@ final class NeedsYouModel {
 
     /// The desk's groups, in its order. A second paired computer adds its rows to the group of
     /// the same name, after the first's. The reviews that wait are rows of NEEDS YOU, in the
-    /// desk's order (`DeskList.needsYou`); NEEDS YOU is always first.
-    var sections: [Section] { worked().sections }
+    /// desk's order (`DeskList.needsYou`); NEEDS YOU is always first. While the person touches
+    /// the list (`pointer(over:)`, or `touched()` for a selection), each group keeps the order they see (`ListHold`).
+    var sections: [Section] {
+        _ = holdReleases
+        let fresh = worked().sections
+        let order = fresh.map { ListHold.Group(name: $0.id, ids: $0.items.map(\.id)) }
+        guard holdClock.holds(at: .now), !drawn.isEmpty else {
+            drawn = order
+            return fresh
+        }
+        let held = ListHold.order(shown: drawn, fresh: order)
+        drawn = held
+        return zip(fresh, held).map { section, group in
+            let byID = Dictionary(section.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var out = section
+            out.items = group.ids.compactMap { byID[$0] }
+            return out
+        }
+    }
+
+    /// The order the list last showed, by group.
+    @ObservationIgnored private var drawn: [ListHold.Group<String>] = []
+    @ObservationIgnored private var holdClock = ListHold.Clock()
+    @ObservationIgnored private var holdEnd: Task<Void, Never>?
+    /// Counts the ends of a hold: a change draws the desk's order, and the views animate it.
+    private(set) var holdReleases = 0
+
+    /// The person touches the list, or the pointer is over it: no row moves for use until
+    /// `ListHold.rest` after the last touch.
+    func touched() {
+        holdClock.touched(at: .now)
+        releaseLater()
+    }
+
+    /// The pointer comes over the list, or leaves it: a resting pointer holds the rows.
+    func pointer(over: Bool) {
+        holdClock.pointer(over: over, at: .now)
+        if over {
+            holdEnd?.cancel()
+        } else {
+            releaseLater()
+        }
+    }
+
+    private func releaseLater() {
+        holdEnd?.cancel()
+        holdEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(ListHold.rest))
+            guard let self, !Task.isCancelled else { return }
+            self.holdReleases += 1
+        }
+    }
 
     private func buildSections(_ lists: [(link: Link, list: DeskList)]) -> [Section] {
         var out: [Section] = []
