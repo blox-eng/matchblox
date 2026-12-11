@@ -27,6 +27,9 @@ targets:
       - path: MatchbloxIsland/IslandAttributes.swift
       - path: Shared/Match.swift
       - path: Shared/Dots.swift
+      # The stoker's head and its two baked pictures (design/0022, design/stoker).
+      - path: Shared/StokerHead.swift
+      - path: Shared/Stoker.xcassets
       # The harnesses' marks, one catalog for Pocket and the Mac (AgentIcons-SOURCES.md).
       - path: Shared/Agents.xcassets
       # The console's command table. testdata/keys/commands.json links to this file.
