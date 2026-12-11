@@ -48,6 +48,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/demo"
 	"github.com/blox-eng/matchblox/internal/doors"
+	"github.com/blox-eng/matchblox/internal/engage"
 	"github.com/blox-eng/matchblox/internal/filestamp"
 	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -1584,6 +1585,13 @@ func openStores(s *service.Service, dir string, stderr io.Writer) {
 		err = restartAfter(err)
 		_, _ = fmt.Fprintln(stderr, "matchblox: the recovery record is off:", err)
 		s.StoreOff("recover", err)
+	}
+	if u, err := engage.Open(dir); err == nil {
+		s.Use = u
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the order by use is off:", err)
+		s.StoreOff("engage", err)
 	}
 }
 

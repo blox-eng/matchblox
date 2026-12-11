@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -147,6 +148,10 @@ func (s sortBy) arrow() string {
 	return "▾"
 }
 
+// listHold is how long after a key in the list its rows keep their places
+// for use: the order the desk sends shows once the person looks away.
+const listHold = 5 * time.Second
+
 // refresh draws the lists again from what the service sent: the search of
 // the open tab, then the sort.
 func (m *Model) refresh() {
@@ -176,6 +181,10 @@ func (m *Model) refresh() {
 		in.Hosts = append(in.Hosts, h)
 	}
 	rows, ix := desklist.Build(in)
+	if m.tab == tabSessions && m.inList() && m.now().Sub(m.listKeyAt) < listHold {
+		rows = desklist.Hold(m.drawn, rows) // no row moves for use under a key
+	}
+	m.drawn = rows
 	m.chainIx = ix
 	m.snap.Sessions = make([]sample.Session, len(rows))
 	for i, r := range rows {

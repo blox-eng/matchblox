@@ -435,6 +435,8 @@ type Model struct {
 	rulePlace    map[string]int        // the place picked on each rule card, by its id; copied on write
 	chains       *state.ChainsView
 	chainIx      desklist.Index // worked out in refresh
+	drawn        []desklist.Row // the list as refresh last drew it
+	listKeyAt    time.Time      // the last key in the sessions list
 	room         *room          // the chain room on screen; nil when none
 	reasons      map[string]proto.IdleReason
 	agents       []string                          // the agents a new session can start on the host
@@ -1416,6 +1418,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.armed = "" // a key between two taps: the next tap shows again
+		if m.tab == tabSessions && m.inList() {
+			m.listKeyAt = m.now()
+		}
 		var touch tea.Cmd
 		m = m.onChoice() // the touch and the layers act on what the board chose
 		// f and n are stoker acts themselves: a touch sent with them would
