@@ -6,7 +6,11 @@ import (
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
-const besideHint = `printf "⏎ on a row shows its agent here.\n"; read _`
+// BesideMark is in the placeholder's script, so tmux's
+// #{pane_start_command} names it, as ViewMark names a view.
+const BesideMark = "on a row shows its agent here"
+
+const besideHint = `printf "⏎ ` + BesideMark + `.\n"; read _`
 
 // BesideShell is the command the new agent pane runs until a view takes
 // its place.
