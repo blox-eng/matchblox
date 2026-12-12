@@ -124,11 +124,12 @@ final class ReviewFinishTests: XCTestCase {
 
     /// A ready branch is already on the remote: the finish approves it, it pushes nothing (#618).
     func testReadyWords() async {
-        let none = ReviewSample.finish(comments: 0, card: ReviewSample.readyCard)
+        let push = ReviewFor(branch: "docs-quick-start", remote: "origin", url: "t:0a1b2c3d", over: "3f9a2c1d")
+        let none = ReviewSample.finish(comments: 0, push: push, card: ReviewSample.readyCard)
         XCTAssertEqual(none.okLabel, "approve")
         XCTAssertEqual(none.okNote, "Face ID comes next. docs gets the review ok line.")
         XCTAssertFalse(none.canDismiss)
-        XCTAssertEqual(ReviewSample.finish(comments: 2, card: ReviewSample.readyCard).okLabel, "discard 2 comments and approve")
+        XCTAssertEqual(ReviewSample.finish(comments: 2, push: push, card: ReviewSample.readyCard).okLabel, "discard 2 comments and approve")
 
         let log = ReviewLog()
         _ = await none.ok(typed: "", via: StubReviewHost(log: log), check: StubOwnerCheck(passes: true, log: log))
