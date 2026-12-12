@@ -6,6 +6,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A sent answer says it is on its way.** The second tap on an option
+  in Pocket's answer sheet now shows `sending…` until the computer types
+  it, instead of clearing the mark and showing nothing.
+
 ## [0.84.0] - 2026-12-13
 
 ### Added
