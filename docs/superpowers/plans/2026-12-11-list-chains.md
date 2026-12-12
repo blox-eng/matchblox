@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27 (desklist, service, app), Swift 6 / SwiftUI (MatchbloxKit, Pocket, Mac app).
 
-**Spec:** `docs/superpowers/specs/2026-12-10-glance-list-notify-design.md`, sections "2. List" and "Rulings".
+**Spec:** `docs/superpowers/specs/2026-12-10-glance-list-notify-design.md`, sections "2. List" and "Rulings"; Tasks 6–9: `docs/superpowers/specs/2026-12-12-calm-list-design.md`.
 
 ## Global Constraints
 
@@ -34,6 +34,8 @@
 2. A chain with one member and one or more waiting members is still a block (members plus waits ≥ 2). The `TestAMemberAndAWaitMakeABlock` test pins this (Task 1).
 3. An old desk that sends no `chain_id`: Pocket must draw plain rows, as today, never an empty block. The `testAnOldDeskDrawsPlainRows` test pins this (Task 4).
 4. A held member whose hold has no end time: the held line reads `Held · below`, with no "until". The `testAHeldLineWithNoEndSaysHeld` test pins this (Task 4).
+6. A drag that crosses into another group: the row stays in its own group (`.onMove` per section), and nothing is sent (Task 8).
+7. A settle wait that ends with no new tick: the phone and the console still redraw (the service's `time.AfterFunc`, the console's `tea.Tick`) (Task 6).
 5. A fold with zero rows draws nothing: an empty group takes no space. The `testNoQuietRowsMeansNoFold` test pins this (Task 4).
 
 ---
@@ -189,7 +191,78 @@ Expected: desklist PASS. If app or service fail on the old held lifting, fix the
 - [ ] **Step 4: Push.** The `ios`, the UI test on a simulator, and `Test (macos-latest)` pass.
 - [ ] **Step 5: Commit** `feat(pocket): cards, chain blocks and folds in the list`
 
-### Task 6: Docs, landing, changelog
+### Task 6: The list settles for 3 seconds
+
+Spec: `docs/superpowers/specs/2026-12-12-calm-list-design.md` §4. `engage` already holds a published use for `Settle = 10 * time.Minute`, so the jumps are group moves; this task settles them.
+
+**Files:**
+- Create: `internal/desklist/settle.go`, `internal/desklist/settle_test.go`
+- Modify: `internal/app/lists.go:183` (the model keeps one `desklist.Settle`), `internal/service/phonelist.go:56` and `internal/service/service.go` (the service keeps one `Settle` and republishes the phone state when its wait ends)
+
+**Interfaces:**
+- Produces: `const SettleFor = 3 * time.Second`; `type Settle struct{...}`; `func (st *Settle) Apply(rows []Row, now time.Time) (out []Row, wait time.Duration)`. `out` is the order to draw; `wait > 0` means "call again after wait, the order may change". The zero `Settle` is ready.
+
+Rules, in this order:
+1. First call, a key added or gone, a row whose `Group` becomes `Waits`, or a row whose `Chain`, `Tag` or `Session.Place` changed: take the new order now.
+2. Else, if the new order of keys or groups differs from the shown one: show the shown order (each row's fresh data, but its shown `Group`, so it stays under its header) until the order has been still for `SettleFor`; each new difference starts the wait again.
+3. Else: take the new rows.
+
+- [ ] **Step 1: Write the failing tests** in `settle_test.go`:
+  - `TestAMoveIntoNeedsYouIsAtOnce`: a row goes Working → Waits; `Apply` returns it under Waits at once, `wait == 0`.
+  - `TestAMoveOutOfNeedsYouWaitsThreeSeconds`: Waits → Working at t; at t+1s it is still under Waits and `wait == 2*time.Second`; at t+3s it is under Working.
+  - `TestEachChangeStartsTheWaitAgain`: changes at t and t+2s; at t+4s the old order still shows; at t+5s the new one.
+  - `TestANewSessionShowsAtOnce`: a new key shows in the first call that has it.
+  - `TestAPlaceChangeIsAtOnce`: a row's `Session.Place` changes; the new order shows at once.
+- [ ] **Step 2: Run** `go test ./internal/desklist -run 'Settle|AtOnce|Waits|Wait'`. Expected: FAIL, `Settle` undefined.
+- [ ] **Step 3: Implement `Settle.Apply`.** Wire it: the console calls it after `desklist.Build` and schedules a `tea.Tick(wait, …)` rebuild when `wait > 0`; the service calls it in `phoneList`'s caller and arms one `time.AfterFunc(wait, …)` that republishes. The island reads rows as built: it draws Needs you only, which never waits.
+- [ ] **Step 4: Run** `go test ./internal/desklist ./internal/app ./internal/service`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(desklist): the list settles for 3 seconds before rows move`
+
+### Task 7: The person's own order
+
+Spec §3. The place lives with the session on its own host, as `Use` does (`internal/engage`), so every screen that merges hosts sees one order.
+
+**Files:**
+- Create: `internal/place/place.go`, `internal/place/place_test.go` (a store: session key → place, saved as `place.json` next to state.json with `statefile`, sessions gone for `engage.Forget` dropped)
+- Modify: `internal/sample/sampler.go` (`Place float64 \`json:"place,omitempty"\``, next to `Use`), `internal/service/use.go` (publish `Place` where `Use` is published), `internal/service/actions.go:264,324` and `internal/service/hands.go:18` (the act `place:<pane>`, text = the place as a decimal, is the person's own, like `park:`), `internal/desklist/desklist.go:381-392` (sort)
+
+**Interfaces:**
+- Produces: `place.Store` with `Set(key string, p float64)`, `Published(keys []string) []float64`, `Prune(keys []string, now time.Time)`, `Save() error`; `sample.Session.Place`; the act `proto.PlacePrefix = "place:"`.
+- Sort inside a group: a placed session (Place > 0) before an unplaced one; placed ones by Place, higher first; then use, then need, as today. A chain's place is its highest member's place (as `useOf` does for use).
+
+- [ ] **Step 1: Write the failing tests:**
+  - `place_test.go`: `TestASetPlaceIsPublished`, `TestAGoneSessionIsForgotten`.
+  - `desklist_test.go`: `TestAPlacedSessionLeadsItsGroup` (an unused placed session above a used unplaced one), `TestAPlacedSessionThatAsksStillGoesUp` (placed in Working, asks → under Waits; stops asking → back to its place), `TestAChainTakesItsHighestPlace`.
+  - `service` (actions test): `TestAPlaceActSetsThePlace` (a phone act `place:%1` text `2500` → the session publishes `Place == 2500`), `TestAPlaceActWithNoNumberIsRefused` (text `abc` → `res.Err` names the fix).
+- [ ] **Step 2: Run** `go test ./internal/place ./internal/desklist ./internal/service -run 'Place'`. Expected: FAIL.
+- [ ] **Step 3: Implement** the store, the field, the act and the sort.
+- [ ] **Step 4: Run** `go test ./...`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(desk): the person puts sessions in their own order`
+
+### Task 8: Drag to reorder in Pocket and the Mac app
+
+**Files:**
+- Modify: `ios/MatchbloxKit/Sources/MatchbloxKit/PickMark.swift` (`PhoneAct.place(_ s:, at:)`), `ios/MatchbloxKit/Sources/MatchbloxKit/PhoneState.swift` (decode `place`), `ios/Matchblox/NeedsYouView.swift`, `ios/MatchbloxMac/MacListView.swift`
+- Create: `ios/MatchbloxKit/Sources/MatchbloxKit/Places.swift`, `ios/MatchbloxKit/Tests/MatchbloxKitTests/PlacesTests.swift`
+
+**Interfaces:**
+- Produces: `public enum Places { public static func between(above: Double?, below: Double?) -> Double }`: no neighbours → `1000`; only below → `below + 1000`; only above → `above / 2`; both → the midpoint. `PhoneAct.place(s, at:)` = `PhoneAct(recID: "place:" + s.pane, text: <at, no exponent>, confirm: "", id: s.id)`.
+- A drop moves a row only inside its group (List `.onMove` per section). A chain block moves as one: the act goes to the block's lead member.
+
+- [ ] **Step 1: Write the failing tests** `PlacesTests`: `testTheFirstPlaceIsAThousand`, `testATopDropGoesAboveTheFirst`, `testABottomDropHalvesTheLast`, `testADropBetweenTakesTheMidpoint`, `testAPlaceActCarriesTheNumber` (`text == "2500"`), `testAnOldDeskSendsNoPlace` (missing `place` decodes as 0).
+- [ ] **Step 2–4:** implement; push; CI `ios` and `Test (macos-latest)` pass.
+- [ ] **Step 5: Commit** `feat(pocket): drag a session to its place`
+
+### Task 9: A tap opens and folds; no hint text
+
+**Files:**
+- Modify: `ios/Matchblox/MatchbloxApp.swift:248` (`onSession`: on a wide screen set `folded = true`), `ios/MatchbloxMac/MacWindow.swift:51,83-95,122-133` (a `columnVisibility` binding: `open(row)` sets `.detailOnly`; a row that asks keeps `.all`; the empty pane drops "Type in its pane, or tap ⌥Space to speak")
+- Test: `ios/MatchbloxUITests` (`testATapOnAQuietRowFoldsTheList` on an iPad simulator; `testATapOnARowThatAsksKeepsTheList`)
+
+- [ ] **Step 1:** Write the UI tests. **Step 2–4:** implement; push; CI passes.
+- [ ] **Step 5: Commit** `feat(pocket): a tap opens the session and folds the list`
+
+### Task 10: Docs, landing, changelog
 
 **Files:**
 - Modify: `docs/phone.md` (the list section), `CHANGELOG.md` (Unreleased → Changed: "**Chains show in Pocket's list.**"), `www/index.html` only if it stays ≤ 480 words; otherwise the PR body has `Landing page: unchanged because …`.
@@ -198,7 +271,7 @@ Expected: desklist PASS. If app or service fail on the old held lifting, fix the
 - [ ] **Step 2:** Scan the private names over the branch diff. Expected: grep exit 1.
 - [ ] **Step 3: Commit** `docs: Pocket draws chains, cards and folds`
 
-### Task 7: Final review and TestFlight
+### Task 11: Final review and TestFlight
 
 - [ ] One fresh reviewer, on the most capable model, reads the whole branch with this plan's Review Focus.
 - [ ] Fix Critical and Important findings with RED→GREEN and a green suite.
