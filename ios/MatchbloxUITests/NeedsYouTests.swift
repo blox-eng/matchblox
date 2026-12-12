@@ -329,6 +329,23 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertGreaterThan(question.frame.minY, group(app, "WORKING").frame.minY, "the answered row is not in WORKING")
     }
 
+    /// The desk answers a pick seconds later, once its keys are typed: until then the sheet
+    /// shows the option on its way, then closes.
+    @MainActor
+    func testASentPickShowsAsSending() {
+        let app = launched(extra: ["-demoActLog", "-demoSlowPick"])
+        openSheet(app, "build-box", "question")
+        let first = app.buttons["option-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["tap again to send"].waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["sending…"].waitForExistence(timeout: 2), "no word that the answer is on its way: \(app.debugDescription)")
+        XCTAssertEqual(first.value as? String, "sending")
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForNonExistence(timeout: 10), "the sheet stayed: \(app.debugDescription)")
+        XCTAssertEqual(app.staticTexts["demo-acts"].label, "1 acts sent")
+    }
+
     /// An approval has no answer buttons: it is answered in the session.
     @MainActor
     func testApprovalSheetHasNoAnswerButtons() {
