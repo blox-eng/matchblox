@@ -284,7 +284,7 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 			if u.chain != (chainKey{}) {
 				add(m.chainHead(u, w, lit), sideHit{}, false)
 			}
-			n := len(u.members) + len(u.waiting)
+			n := len(u.members) + len(u.waiting) + len(u.held)
 			for i, s := range u.members {
 				link := sideLink{}
 				if u.chain != (chainKey{}) {
@@ -299,6 +299,9 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 				for _, l := range m.waitRow(v, w, sideLink{i: len(u.members) + j, n: n, lit: lit}, k == chosen) {
 					add(l, sideHit{k: k, group: g.group}, k == chosen)
 				}
+			}
+			for j, s := range u.held {
+				add(m.heldLine(s, w, sideLink{i: len(u.members) + len(u.waiting) + j, n: n, lit: lit}), sideHit{group: g.group}, false)
 			}
 		}
 		if exited && g.group == desklist.Quiet {

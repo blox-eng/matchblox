@@ -5,9 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 )
 
 var dir = filepath.Join("..", "..", "testdata", "desklist")
@@ -89,8 +93,9 @@ func TestAHeldChainMemberSinksToHeld(t *testing.T) {
 	in.Hosts[0].State.Holds = append(in.Hosts[0].State.Holds, proto.Hold{SessionID: "sid-b", Pane: "%8", Name: "chain-b"})
 	rows, _ := Build(in)
 	got := groupsOf(rows, "")
-	if got["chain-b"] != "HELD" || got["chain-a"] != "NEEDS YOU" {
-		t.Fatalf("chain-b %q, chain-a %q; want HELD and NEEDS YOU", got["chain-b"], got["chain-a"])
+	// chain-a is the one member left: no block lifts it, it is in its own group.
+	if got["chain-b"] != "HELD" || got["chain-a"] != "WORKING" {
+		t.Fatalf("chain-b %q, chain-a %q; want HELD and WORKING", got["chain-b"], got["chain-a"])
 	}
 	if last := rows[len(rows)-1]; GroupNames[last.Group] != "HELD" {
 		t.Fatalf("last row %s in %s; HELD is last", last.Session.Name, GroupNames[last.Group])
@@ -211,5 +216,129 @@ func TestAChainSitsByItsMostUsedMatch(t *testing.T) {
 	// the chain among the group, not its matches against their need.
 	if want := []string{"build-box/stoker", "build-box/chain-y", "build-box/chain-x", "desk/pocket"}; !slices.Equal(got[:4], want) {
 		t.Fatalf("WORKING = %v: the chain, by its most used match, must lead, then pocket", got)
+	}
+}
+
+var c1 = ChainKey{"desk", "c1"}
+
+// rowNamed is the row of session name on host ("" is the desk).
+func rowNamed(t *testing.T, rows []Row, host, name string) Row {
+	t.Helper()
+	for _, r := range rows {
+		if r.Host == host && r.Session.Name == name {
+			return r
+		}
+	}
+	t.Fatalf("no row %s on %q", name, host)
+	return Row{}
+}
+
+// withMember adds a quiet session to the desk and makes it a member of c1
+// at place at in team order.
+func withMember(in Input, name string, pid int, sid string, at int) {
+	st := &in.Hosts[0].State
+	st.Sessions = append(st.Sessions, sample.Session{Name: name, PID: pid, SessionID: sid, Pane: "%" + strconv.Itoa(pid), Status: "idle"})
+	ms := st.Chains.Chains[0].Members
+	st.Chains.Chains[0].Members = slices.Insert(slices.Clone(ms), at, chains.Member{SessionID: sid})
+}
+
+// withWait makes sid a member of c1 at place at that waits for recover.
+func withWait(in Input, sid string, at int) {
+	st := &in.Hosts[0].State
+	ms := st.Chains.Chains[0].Members
+	st.Chains.Chains[0].Members = slices.Insert(slices.Clone(ms), at, chains.Member{SessionID: sid})
+	st.Chains.Mates = append(slices.Clone(st.Chains.Mates), state.MateView{Member: chains.Member{SessionID: sid}, Wait: &state.WaitView{}})
+}
+
+func withBusy(t *testing.T, in Input, name string) {
+	t.Helper()
+	for i, s := range in.Hosts[0].State.Sessions {
+		if s.Name == name {
+			in.Hosts[0].State.Sessions[i].Busy = true
+			return
+		}
+	}
+	t.Fatalf("no session %s on the desk", name)
+}
+
+func hold(in Input, h proto.Hold) {
+	in.Hosts[0].State.Holds = append(slices.Clone(in.Hosts[0].State.Holds), h)
+}
+
+func TestAHeldMemberLeavesALoneRowTagged(t *testing.T) {
+	in := twoHosts(t)
+	hold(in, proto.Hold{SessionID: "sid-b", Pane: "%8", Name: "chain-b"})
+	rows, ix := Build(in)
+	if a := rowNamed(t, rows, "", "chain-a"); a.Chain != "" || a.Tag != "c1" {
+		t.Fatalf("chain-a Chain %q Tag %q; want a plain row tagged c1", a.Chain, a.Tag)
+	}
+	if _, ok := ix.BlockOf(c1); ok {
+		t.Fatalf("c1 is a block with one free member")
+	}
+	if b := rowNamed(t, rows, "", "chain-b"); b.Group != Held || b.Tag != "c1" || b.Chain != "" {
+		t.Fatalf("chain-b %s Chain %q Tag %q; want HELD tagged c1", GroupNames[b.Group], b.Chain, b.Tag)
+	}
+}
+
+func TestTwoFreeMembersMakeABlockWithTheHeldOneListed(t *testing.T) {
+	in := twoHosts(t)
+	withMember(in, "chain-c", 111, "sid-c", 2)
+	hold(in, proto.Hold{SessionID: "sid-c", Pane: "%111", Name: "chain-c"})
+	_, ix := Build(in)
+	b, ok := ix.BlockOf(c1)
+	if !ok || len(b.Members) != 2 || len(b.Held) != 1 || b.Steps != 3 {
+		t.Fatalf("block %+v (%v); want 2 members, 1 held, 3 steps", b, ok)
+	}
+}
+
+func TestAMemberAndAWaitMakeABlock(t *testing.T) {
+	in := twoHosts(t)
+	hold(in, proto.Hold{SessionID: "sid-b", Pane: "%8", Name: "chain-b"})
+	withWait(in, "sid-w", 2)
+	rows, ix := Build(in)
+	b, ok := ix.BlockOf(c1)
+	if !ok || b.Waits != 1 || len(b.Members) != 1 {
+		t.Fatalf("block %+v (%v); want 1 member and 1 wait", b, ok)
+	}
+	if a := rowNamed(t, rows, "", "chain-a"); a.Chain != "c1" {
+		t.Fatalf("chain-a Chain %q; want c1, in the block", a.Chain)
+	}
+}
+
+func TestTheStepIsTheFirstListedFreeMember(t *testing.T) {
+	in := twoHosts(t)
+	withMember(in, "chain-c", 111, "sid-c", 2)
+	withBusy(t, in, "chain-b") // both work; the more used chain-b leads
+	withUse(t, in, "desk", "chain-b", 5)
+	_, ix := Build(in)
+	if b, _ := ix.BlockOf(c1); b.Step != 2 || b.Steps != 3 {
+		t.Fatalf("step %d of %d; want 2 of 3", b.Step, b.Steps)
+	}
+	withWait(in, "sid-w", 1)
+	_, ix = Build(in)
+	if b, _ := ix.BlockOf(c1); b.Step != 3 || b.Steps != 4 {
+		t.Fatalf("with a wait ahead: step %d of %d; want 3 of 4", b.Step, b.Steps)
+	}
+}
+
+func TestAHeldHeadKeepsTheHeadLine(t *testing.T) {
+	in := twoHosts(t)
+	hold(in, proto.Hold{Pane: "%9@mbx", Name: "stoker-s1"})
+	rows, ix := Build(in)
+	if h := rowNamed(t, rows, "", "stoker-s1"); h.Group != Held || h.Tag != "c1" {
+		t.Fatalf("head %s Tag %q; want HELD tagged c1", GroupNames[h.Group], h.Tag)
+	}
+	if b, ok := ix.BlockOf(c1); !ok || len(b.Members) != 2 {
+		t.Fatalf("block %+v (%v); want its two members", b, ok)
+	}
+}
+
+func TestTheStepCountsAHeldMemberBefore(t *testing.T) {
+	in := twoHosts(t)
+	withMember(in, "chain-c", 111, "sid-c", 0) // team order c, a, b; the desk lists a first
+	hold(in, proto.Hold{SessionID: "sid-c", Pane: "%111", Name: "chain-c"})
+	_, ix := Build(in)
+	if b, _ := ix.BlockOf(c1); b.Step != 2 || b.Steps != 3 {
+		t.Fatalf("step %d of %d; want 2 of 3: the held chain-c is step 1", b.Step, b.Steps)
 	}
 }

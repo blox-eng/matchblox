@@ -66,7 +66,21 @@ type Row struct {
 	Head    bool // the head row of a chain: its stoker's agent
 	// Headless: a head whose agent is gone; it has no pane.
 	Headless bool
-	Chain    string
+	Chain    string // the chain of a row drawn in its block
+	// Tag is the chain of a row in a chain but drawn outside its block: a
+	// held member, a head with no block, or the one member left.
+	Tag string
+}
+
+// Block is a chain drawn as one block: two or more listed members that are
+// not held, waiting members counted. Members and Held are in team order;
+// Step is the place of the first listed member, 1-based, in all Steps.
+type Block struct {
+	Members []Key
+	Held    []Key
+	Waits   int
+	Step    int
+	Steps   int
 }
 
 // Index is what the chains say of the listed sessions.
@@ -78,6 +92,13 @@ type Index struct {
 	Heads   map[Key]state.ChainStoker // the head rows: the chain stoker of each
 	Repo    map[ChainKey]string       // the repo label of a chain with a head
 	Spots   Spots                     // where each match is in the sessions of Input
+	Blocks  map[ChainKey]Block        // the chains drawn as a block
+}
+
+// BlockOf is chain k's block, if it is drawn as one.
+func (ix Index) BlockOf(k ChainKey) (Block, bool) {
+	b, ok := ix.Blocks[k]
+	return b, ok
 }
 
 // HeadRow is the chain stoker whose head row s is.
@@ -290,6 +311,27 @@ type list struct {
 	queue []queue.Item
 	all   []sample.Session
 	ix    Index
+	free  map[ChainKey]int // a chain's listed matches that are not held, and its waits
+}
+
+func (l *list) held(s sample.Session) bool {
+	_, held := HoldOf(l.host(s.Host).Holds, s)
+	return held
+}
+
+// waitsOf are the members of c on host that wait for recover.
+func (l *list) waitsOf(host string, c chains.Chain) []chains.Member {
+	cv := l.host(host).Chains
+	if cv == nil {
+		return nil
+	}
+	var out []chains.Member
+	for _, mb := range c.Members {
+		if slices.ContainsFunc(cv.Mates, func(v state.MateView) bool { return v.Wait != nil && v.Member.Same(mb) }) {
+			out = append(out, mb)
+		}
+	}
+	return out
 }
 
 func (l *list) host(name string) *proto.State { return &l.in.Hosts[l.at[name]].State }
@@ -360,40 +402,138 @@ func Build(in Input) ([]Row, Index) {
 		}
 		if k, ok := l.ix.Of[r.Key]; ok {
 			r.Chain = k.ID
+		} else {
+			r.Tag = l.tagOf(s)
 		}
 		rows = append(rows, r)
 	}
+	l.ix.Blocks = l.blocks(rows)
 	return rows, l.ix
 }
 
+// tagOf is the chain of a row drawn outside a block: a head's, else the
+// first of its teams with another match here, held or not.
+func (l *list) tagOf(s sample.Session) string {
+	if u, ok := l.ix.HeadRow(s); ok {
+		return u.Chain
+	}
+	for _, c := range l.teamsOf(s) {
+		if l.ix.Present[ChainKey{s.Host, c.ID}] > 1 {
+			return c.ID
+		}
+	}
+	return ""
+}
+
+// blocks are the chains of rows drawn as a block, their members in team
+// order and the step of the first listed member: its place among every
+// step of the chain, held and waiting members counted.
+func (l *list) blocks(rows []Row) map[ChainKey]Block {
+	out := map[ChainKey]Block{}
+	first := map[ChainKey]Key{}
+	for _, r := range rows {
+		if r.Chain == "" || r.Head {
+			continue
+		}
+		k := ChainKey{r.Session.Host, r.Chain}
+		if _, ok := first[k]; !ok {
+			first[k] = r.Key
+		}
+	}
+	for k := range l.ix.Need {
+		c, ok := l.chainOf(k)
+		if !ok {
+			continue
+		}
+		waits := l.waitsOf(k.Host, c)
+		b := Block{Waits: len(waits)}
+		named := map[Key]bool{}
+		before, step := 0, 0
+		for _, mb := range c.Members {
+			if slices.ContainsFunc(waits, mb.Same) {
+				before++
+				continue
+			}
+			for _, r := range rows {
+				if r.Head || r.Session.Host != k.Host || !mb.Same(MemberOf(r.Session)) || named[r.Key] {
+					continue
+				}
+				switch {
+				case r.Chain == k.ID:
+					b.Members = append(b.Members, r.Key)
+					if r.Key == first[k] {
+						step = len(b.Members) + before
+					}
+				case r.Tag == k.ID && r.Group == Held: // a held member is a step too
+					b.Held = append(b.Held, r.Key)
+					before++
+				default:
+					continue
+				}
+				named[r.Key] = true
+			}
+		}
+		for _, r := range rows { // a listed match the team does not name comes after all
+			if !r.Head && r.Chain == k.ID && r.Session.Host == k.Host && !named[r.Key] {
+				b.Members = append(b.Members, r.Key)
+				if r.Key == first[k] {
+					step = len(b.Members) + before
+				}
+			}
+		}
+		if len(b.Members)+b.Waits < 2 {
+			continue
+		}
+		b.Step, b.Steps = step, len(b.Members)+len(b.Held)+b.Waits
+		out[k] = b
+	}
+	return out
+}
+
+// chainOf is chain k as its host's chains name it.
+func (l *list) chainOf(k ChainKey) (chains.Chain, bool) {
+	cv := l.host(k.Host).Chains
+	if cv == nil {
+		return chains.Chain{}, false
+	}
+	i := slices.IndexFunc(cv.Chains, func(c chains.Chain) bool { return c.ID == k.ID })
+	if i < 0 {
+		return chains.Chain{}, false
+	}
+	return cv.Chains[i], true
+}
+
 // indexChains works out which sessions are chained, and how needy their
-// chains are, from the listed sessions. A chain with one match present is
-// no chain.
+// chains are, from the listed sessions. A chain is a block when two or more
+// of its matches are listed and not held, waiting members counted: a held
+// match is a row of HELD and nowhere else (#683).
 func (l *list) indexChains(listed []sample.Session) {
 	ix := Index{Of: map[Key]ChainKey{}}
 	present := map[ChainKey]int{}
+	l.free = map[ChainKey]int{}
 	for _, s := range listed {
+		held := l.held(s)
 		for _, c := range l.teamsOf(s) { // a match in two teams is present in both
-			present[ChainKey{s.Host, c.ID}]++
-		}
-	}
-	// A match draws in the first of its teams that has another match here.
-	has := func(s sample.Session) (ChainKey, bool) {
-		var first ChainKey
-		for i, c := range l.teamsOf(s) {
 			k := ChainKey{s.Host, c.ID}
-			if present[k] > 1 {
-				return k, true
-			}
-			if i == 0 {
-				first = k
+			present[k]++
+			if !held {
+				if _, seen := l.free[k]; !seen {
+					l.free[k] = len(l.waitsOf(s.Host, c))
+				}
+				l.free[k]++
 			}
 		}
-		return first, first.ID != ""
 	}
+	// A match draws in the first of its teams that is a block here.
 	for _, s := range listed {
-		if k, ok := has(s); ok && present[k] > 1 {
-			ix.Of[KeyOf(s)] = k
+		if l.held(s) {
+			continue
+		}
+		for _, c := range l.teamsOf(s) {
+			if k := (ChainKey{s.Host, c.ID}); l.free[k] > 1 {
+				ix.Of[KeyOf(s)] = k
+				break
+			}
 		}
 	}
 	ix.Present, ix.Need, ix.Shown = present, map[ChainKey]int{}, map[ChainKey]int{}
@@ -437,7 +577,12 @@ func (l *list) useOf(ss []sample.Session) func(sample.Session) float64 {
 func (l *list) addHeads(ss []sample.Session, need map[Key]int, since map[Key]time.Time) []sample.Session {
 	ix := &l.ix
 	ix.Heads, ix.Repo = map[Key]state.ChainStoker{}, map[ChainKey]string{}
-	keys := slices.Collect(maps.Keys(ix.Shown))
+	var keys []ChainKey
+	for k, n := range ix.Present { // a chain with its matches all held keeps its head
+		if n > 1 {
+			keys = append(keys, k)
+		}
+	}
 	slices.SortFunc(keys, func(a, b ChainKey) int { return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.ID, b.ID)) })
 	for _, k := range keys {
 		h := l.host(k.Host)
@@ -458,13 +603,16 @@ func (l *list) addHeads(ss []sample.Session, need map[Key]int, since map[Key]tim
 			s = Headless(k.Host, u.ID)
 		}
 		r := KeyOf(s)
-		ix.Of[r], ix.Heads[r] = k, u
+		ix.Heads[r] = u
 		g := l.groupOf(s)
 		need[r] = g
 		if it, ok := WaitOf(l.queue, s); ok {
 			since[r] = it.Since
 		}
-		ix.Need[k] = min(ix.Need[k], g)
+		if _, block := ix.Need[k]; block && g != Held { // a head with no block is a row of its own
+			ix.Of[r] = k
+			ix.Need[k] = min(ix.Need[k], g)
+		}
 		ss = append(ss, s)
 	}
 	return ss
