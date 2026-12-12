@@ -43,6 +43,16 @@ public struct ReviewSnapshot: Decodable, Equatable, Sendable {
         return out
     }
 
+    /// The branches ready for review: pushed, approved by no one, blocking nothing. One per
+    /// session and branch, in the desk's order. Home lists them quietly; nothing counts them.
+    public var ready: [ReviewCard] {
+        var out: [ReviewCard] = []
+        for card in reviews where card.state == "ready" && !out.contains(where: { $0.id == card.id && $0.branch == card.branch }) {
+            out.append(card)
+        }
+        return out
+    }
+
     /// The review that waits for the owner on the session with this phone id, as home lists it.
     public func waiting(session id: String) -> ReviewCard? {
         guard !id.isEmpty else { return nil }
@@ -50,8 +60,8 @@ public struct ReviewSnapshot: Decodable, Equatable, Sendable {
     }
 }
 
-/// A session's review card (`proto.PhoneReview`). `state` is `waits`, `pushed-unreviewed` or
-/// `cannot-read`; `why` holds the gate's lower-case labels. `id` is the session's phone id,
+/// A session's review card (`proto.PhoneReview`). `state` is `waits`, `pushed-unreviewed`,
+/// `cannot-read`, or `ready` for a branch pushed and not approved; `why` holds the gate's lower-case labels. `id` is the session's phone id,
 /// which opens its chat.
 public struct ReviewCard: Decodable, Equatable, Sendable {
     public var id: String
@@ -94,6 +104,21 @@ public struct ReviewCard: Decodable, Equatable, Sendable {
     public var range: String {
         base.isEmpty || head.isEmpty ? "" : "\(base.prefix(7))..\(head.prefix(7))"
     }
+
+    /// The row's words: what the card is, then the size of the change.
+    /// `Ready for review · 3 commits · 2 files · +14 −3`; a ready rewrite says what it drops first.
+    public var line: String {
+        let size = "\(Self.count(files, "file")) · +\(added) −\(removed)"
+        switch state {
+        case "ready" where drops > 0: return "Rewrites history · drops \(Self.count(drops, "commit")) · " + size
+        case "ready": return "Ready for review · \(Self.count(commits, "commit")) · " + size
+        default:
+            let what = state == "pushed-unreviewed" ? "Pushed with no review" : "Waits for your review"
+            return "\(what) · " + size + (drops == 0 ? "" : " · drops \(Self.count(drops, "commit"))")
+        }
+    }
+
+    private static func count(_ n: Int, _ noun: String) -> String { n == 1 ? "1 \(noun)" : "\(n) \(noun)s" }
 
     enum CodingKeys: String, CodingKey { case id, number, pane, name, branch, head, base, state, commits, files, added, removed, why, drops }
 

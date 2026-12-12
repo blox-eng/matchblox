@@ -5,9 +5,12 @@ import Foundation
 actor ReviewLog {
     private(set) var lines: [String] = []
     private(set) var acts: [PhoneAct] = []
+    /// The reason each Face ID check gave, in order.
+    private(set) var reasons: [String] = []
 
-    func checked() {
+    func checked(_ reason: String = "") {
         lines.append("check")
+        reasons.append(reason)
     }
 
     func sent(_ act: PhoneAct) {
@@ -54,7 +57,7 @@ struct StubOwnerCheck: OwnerCheck {
     let log: ReviewLog
 
     func check(_ reason: String) async -> Bool {
-        await log.checked()
+        await log.checked(reason)
         return passes
     }
 }
@@ -86,7 +89,17 @@ enum ReviewSample {
         ReviewComment(file: "api/limits.go", line: line, side: "new", code: "\t\treturn fmt.Errorf(\"%w\", err)", text: text, head: "3f9a2c1d")
     }
 
-    static func finish(comments: Int, push: ReviewFor? = push) -> ReviewFinish {
+    /// A branch ready for review: pushed, approved by no one, blocking nothing (#618).
+    static var readyCard: ReviewCard {
+        var c = card
+        c.state = "ready"
+        c.name = "docs"
+        c.branch = "docs-quick-start"
+        c.why = []
+        return c
+    }
+
+    static func finish(comments: Int, push: ReviewFor? = push, card: ReviewCard = ReviewSample.card) -> ReviewFinish {
         let kept = (0..<comments).map { comment(line: 11 + $0) }
         return ReviewFinish(card: card, shown: shown, comments: ReviewComments(unsent: kept, pushFor: push))
     }

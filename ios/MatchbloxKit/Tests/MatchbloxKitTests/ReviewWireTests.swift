@@ -137,4 +137,48 @@ final class ReviewWireTests: XCTestCase {
         XCTAssertEqual(snapshot.waiting, [pushed, other])
         XCTAssertEqual(snapshot.waiting(session: "a1b2c3d4e5f6"), pushed)
     }
+
+    // MARK: Branches ready for review (#618)
+
+    private func card(_ name: String, _ branch: String, _ state: String, id: String? = nil) -> ReviewCard {
+        ReviewCard(id: id ?? name, pane: "%1", name: name, branch: branch, state: state)
+    }
+
+    func testReadyKeepsReadyCardsInDeskOrder() {
+        let snapshot = ReviewSnapshot(host: "desk", reviews: [
+            card("docs", "docs-held", "waits"), card("docs", "a", "ready"), card("api", "b", "ready"),
+            card("docs", "c", "ready"), card("docs", "a", "ready"),
+        ])
+        XCTAssertEqual(snapshot.ready.map(\.branch), ["a", "b", "c"], "one per branch, in the desk's order")
+    }
+
+    /// A ready branch blocks nothing: buzz, badge and NEEDS YOU read `waiting`, which leaves it out.
+    func testWaitingLeavesReadyOut() {
+        let snapshot = ReviewSnapshot(host: "desk", reviews: [
+            card("docs", "docs-held", "waits"), card("docs", "a", "ready"), card("api", "b", "ready"),
+        ])
+        XCTAssertEqual(snapshot.waiting.map(\.branch), ["docs-held"])
+        XCTAssertNil(snapshot.waiting(session: "api"))
+    }
+
+    func testCardLine() {
+        var c = ReviewCard(id: "x", pane: "%1", name: "docs", state: "waits", files: 2, added: 14, removed: 3)
+        XCTAssertEqual(c.line, "Waits for your review · 2 files · +14 −3")
+        c.state = "pushed-unreviewed"
+        XCTAssertEqual(c.line, "Pushed with no review · 2 files · +14 −3")
+        c.state = "ready"
+        c.commits = 3
+        XCTAssertEqual(c.line, "Ready for review · 3 commits · 2 files · +14 −3")
+        c.commits = 1
+        c.files = 1
+        XCTAssertEqual(c.line, "Ready for review · 1 commit · 1 file · +14 −3")
+        c.files = 2
+        c.drops = 2
+        XCTAssertEqual(c.line, "Rewrites history · drops 2 commits · 2 files · +14 −3")
+        c.drops = 1
+        XCTAssertEqual(c.line, "Rewrites history · drops 1 commit · 2 files · +14 −3")
+        c.state = "waits"
+        c.drops = 2
+        XCTAssertEqual(c.line, "Waits for your review · 2 files · +14 −3 · drops 2 commits", "a held push keeps today's words")
+    }
 }

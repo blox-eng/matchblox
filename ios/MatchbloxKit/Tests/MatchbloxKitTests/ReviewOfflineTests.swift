@@ -19,8 +19,22 @@ final class ReviewOfflineTests: XCTestCase {
         XCTAssertEqual(kept, .unreached(line))
     }
 
+    /// A branch ready for review is no row of NEEDS YOU: the line says where it stays (#618).
+    func testAReadyBranchOutOfReachSaysItStaysUnderItsSession() async {
+        let log = ReviewLog()
+        let host = StubReviewHost(name: "desk", log: log, reachable: false)
+        let line = "desk is not reached · docs-quick-start stays under docs"
+
+        let loaded = await ReviewSession.load(ReviewSample.readyCard, from: host)
+        XCTAssertEqual(loaded, .unreached(line))
+        let push = ReviewFor(branch: "docs-quick-start", remote: "origin", url: "t:0a1b2c3d", over: "3f9a2c1d")
+        let ok = await ReviewSample.finish(comments: 0, push: push, card: ReviewSample.readyCard)
+            .ok(typed: "", via: host, check: StubOwnerCheck(passes: true, log: log))
+        XCTAssertEqual(ok, .unreached(line))
+    }
+
     func testTheLineNamesTheHost() {
-        XCTAssertEqual(ReviewSession.unreached(host: "desk"), "desk is not reached · the review stays in NEEDS YOU")
+        XCTAssertEqual(ReviewSession.unreached(host: "desk", card: ReviewSample.card), "desk is not reached · the review stays in NEEDS YOU")
     }
 
     func testLoadReadsTheChangeThenItsComments() async throws {

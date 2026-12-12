@@ -80,6 +80,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         didSet {
             guard layout != oldValue else { return }
             if savesLayout { layout.savePick(inDemo: isDemo, to: .standard) }
+            trayModel.mineEditable = MatchTray.editsMine(demo: isDemo, layout: layout)
             runOff()
             showStrip()
         }
@@ -144,7 +145,7 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
     var onBox: () -> Void = {}
     /// The demo leaves the person's belt as it was: no Mine editor, and a pick is not saved.
     var isDemo = false {
-        didSet { trayModel.mineEditable = !isDemo }
+        didSet { trayModel.mineEditable = MatchTray.editsMine(demo: isDemo, layout: layout) }
     }
     /// True as the drawer starts to open, false once it has closed: the screen over the belt
     /// holds the terminal's size in between.
