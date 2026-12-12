@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.83.0] - 2026-12-12
+
 ### Added
 
 - **Talk to the stoker.** Hold the match in Pocket, ask who waits, your
@@ -2749,7 +2751,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.82.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.83.0...HEAD
+[0.83.0]: https://github.com/blox-eng/matchblox/compare/v0.82.0...v0.83.0
 [0.82.0]: https://github.com/blox-eng/matchblox/compare/v0.81.0...v0.82.0
 [0.81.0]: https://github.com/blox-eng/matchblox/compare/v0.80.4...v0.81.0
 [0.80.4]: https://github.com/blox-eng/matchblox/compare/v0.80.3...v0.80.4
