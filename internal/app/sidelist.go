@@ -15,13 +15,18 @@ import (
 // sideUnit is one entry of the list: a chain with its members in team
 // order, or one session in no chain. waiting are the chain's members that
 // wait for recover, in team order. ahead[i] is the count of them before
-// member i in team order (nil when none waits).
+// member i in team order (nil when none waits). held are the members the
+// person holds: rows of HELD, a muted line in the chain. at and of are the
+// step the desk list gives the block (zero: it gives none).
 type sideUnit struct {
 	chain   chainKey // zero for a session in no chain
 	members []sample.Session
 	lead    int // the place of the most urgent member; -1 when all wait
 	waiting []state.MateView
 	ahead   []int
+	held    []sample.Session
+	at, of  int
+	matches int // the block's members, the head not counted
 }
 
 // sideGroup is the units of one of the desk list's groups. count is the
@@ -39,6 +44,9 @@ func (u sideUnit) urgent() sample.Session { return u.members[u.lead] }
 // step is the place of the most urgent member in team order, and the
 // member count with the waiting members.
 func (u sideUnit) step() (n, of int) {
+	if u.of > 0 {
+		return u.at, u.of
+	}
 	n = u.lead + 1
 	if u.ahead != nil && u.lead >= 0 {
 		n += u.ahead[u.lead]
@@ -198,11 +206,11 @@ func (m Model) buildSideGroups() []sideGroup {
 			}
 		}
 		var hs []sideState
+		var held []sample.Session
 		ms = slices.DeleteFunc(ms, func(o sample.Session) bool {
 			h := m.sideStateOf(o)
-			if h.group() == desklist.Held { // a hold beats the chain: the member is a row of HELD (#683)
-				units = append(units, sideUnit{members: []sample.Session{o}})
-				states = append(states, []sideState{h})
+			if h.group() == desklist.Held { // a hold beats the chain: a row of HELD, a muted line here (#683)
+				held = append(held, o)
 				return true
 			}
 			hs = append(hs, h)
@@ -212,7 +220,11 @@ func (m Model) buildSideGroups() []sideGroup {
 		if len(ms) == 0 && len(ws) == 0 {
 			continue
 		}
-		units = append(units, sideUnit{chain: k, members: ms, waiting: ws, ahead: m.aheadOf(k, ms, ws)})
+		u := sideUnit{chain: k, members: ms, waiting: ws, ahead: m.aheadOf(k, ms, ws), held: held}
+		if b, ok := m.chainIx.BlockOf(desklist.ChainKey{Host: k.host, ID: k.id}); ok {
+			u.at, u.of, u.matches = b.Step, b.Steps, len(b.Members)
+		}
+		units = append(units, u)
 		states = append(states, hs)
 	}
 	for _, host := range m.hosts() { // a chain with no listed match still shows the members that wait

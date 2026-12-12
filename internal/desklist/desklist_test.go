@@ -332,3 +332,13 @@ func TestAHeldHeadKeepsTheHeadLine(t *testing.T) {
 		t.Fatalf("block %+v (%v); want its two members", b, ok)
 	}
 }
+
+func TestTheStepCountsAHeldMemberBefore(t *testing.T) {
+	in := twoHosts(t)
+	withMember(in, "chain-c", 111, "sid-c", 0) // team order c, a, b; the desk lists a first
+	hold(in, proto.Hold{SessionID: "sid-c", Pane: "%111", Name: "chain-c"})
+	_, ix := Build(in)
+	if b, _ := ix.BlockOf(c1); b.Step != 2 || b.Steps != 3 {
+		t.Fatalf("step %d of %d; want 2 of 3: the held chain-c is step 1", b.Step, b.Steps)
+	}
+}

@@ -247,3 +247,52 @@ func TestTheRowShowsTheRecordFlag(t *testing.T) {
 		t.Fatalf("a narrow row %q; want the wait words cut, and no flag", narrow)
 	}
 }
+
+// holdLogin holds the named members of loginChain, until until.
+func holdLogin(t *testing.T, until time.Time, names ...string) Model {
+	t.Helper()
+	return loginChain(t, func(st *proto.State, ss map[string]*sample.Session) {
+		for _, n := range names {
+			s := ss[n]
+			st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: holdByYou, Until: until})
+		}
+	})
+}
+
+func TestALoneMemberIsAPlainRowTagged(t *testing.T) {
+	m := holdLogin(t, time.Time{}, "kindle-web", "wick-mobile")
+	lines := plainLines(m.sidePanel(80, 40))
+	text := strings.Join(lines, "\n")
+	if strings.Contains(text, "step ") {
+		t.Fatalf("a head line for one member left:\n%s", text)
+	}
+	if l := lineWith(lines, "flint-auth"); !strings.Contains(l, "≋ login") || strings.ContainsAny(l, "├└") {
+		t.Fatalf("flint-auth row %q, want a plain row tagged ≋ login", l)
+	}
+}
+
+func TestAHeldMemberLeavesAMutedLineInItsChain(t *testing.T) {
+	until := boardAt.Add(40 * time.Minute)
+	m := holdLogin(t, until, "kindle-web")
+	lines := plainLines(m.sidePanel(80, 40))
+	text := strings.Join(lines, "\n")
+	at, _ := m.stoppedAt(until)
+	if l := lineWith(lines, "Held until "+at+" · below"); !strings.Contains(l, "└") {
+		t.Fatalf("held line %q, want the chain's last link:\n%s", l, text)
+	}
+	if l := lineWith(lines, "kindle-web"); !strings.Contains(l, "≋ login") {
+		t.Fatalf("the HELD row %q, want it tagged ≋ login", l)
+	}
+	m = holdLogin(t, time.Time{}, "kindle-web")
+	if lines := plainLines(m.sidePanel(80, 40)); lineWith(lines, "Held · below") == "" {
+		t.Fatalf("a hold with no end, want Held · below:\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestTheHeadLineReadsTheDesksStep(t *testing.T) {
+	m := holdLogin(t, time.Time{}, "kindle-web") // kindle-web is step 1; flint-auth leads
+	u := m.sideGroups()[0].units[0]
+	if got := strings.TrimRight(ansi.Strip(m.chainHead(u, 40, false)), " "); !strings.HasSuffix(got, "step 2 of 3 · 2") {
+		t.Fatalf("head %q, want step 2 of 3 · 2", got)
+	}
+}

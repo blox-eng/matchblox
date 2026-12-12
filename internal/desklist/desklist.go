@@ -426,7 +426,8 @@ func (l *list) tagOf(s sample.Session) string {
 }
 
 // blocks are the chains of rows drawn as a block, their members in team
-// order and the step of the first listed member.
+// order and the step of the first listed member: its place among every
+// step of the chain, held and waiting members counted.
 func (l *list) blocks(rows []Row) map[ChainKey]Block {
 	out := map[ChainKey]Block{}
 	first := map[ChainKey]Key{}
@@ -463,8 +464,9 @@ func (l *list) blocks(rows []Row) map[ChainKey]Block {
 					if r.Key == first[k] {
 						step = len(b.Members) + before
 					}
-				case r.Tag == k.ID && r.Group == Held:
+				case r.Tag == k.ID && r.Group == Held: // a held member is a step too
 					b.Held = append(b.Held, r.Key)
+					before++
 				default:
 					continue
 				}
