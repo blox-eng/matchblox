@@ -114,6 +114,24 @@ public struct ReviewPlace: Equatable, Sendable {
     }
 }
 
+/// Where each review was left for the box, by session and branch: a session can hold several
+/// branches ready for review, and each keeps its own place. A place opens once.
+public struct ReviewPlaces: Sendable {
+    private var kept: [String: ReviewPlace] = [:]
+
+    public init() {}
+
+    public mutating func keep(_ place: ReviewPlace, for card: ReviewCard) {
+        kept[Self.key(card)] = place
+    }
+
+    public mutating func take(for card: ReviewCard) -> ReviewPlace? {
+        kept.removeValue(forKey: Self.key(card))
+    }
+
+    private static func key(_ card: ReviewCard) -> String { "\(card.id) \(card.branch)" }
+}
+
 /// A comment open for writing, in place under its line: the line's comment when it has one,
 /// else a new one with no text.
 public struct ReviewEdit: Equatable, Sendable {
