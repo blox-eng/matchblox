@@ -41,6 +41,12 @@ public struct MatchTray: Equatable, Sendable {
         self.inUse = inUse
     }
 
+    /// The tray's EDIT MINE stamp shows only where Mine can change: not in the demo, which
+    /// leaves the person's belt as it was, and not in review, whose belt has no Mine.
+    public static func editsMine(demo: Bool, layout: BeltLayout) -> Bool {
+        !demo && layout != .review
+    }
+
     public func match(_ layout: BeltLayout) -> Match {
         if layout == inUse { return .burns }
         return left.contains(layout) ? .out : .ready

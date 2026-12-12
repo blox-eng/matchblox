@@ -46,10 +46,22 @@ actor DemoPhoneStream: PhoneFeed {
     }
 
     #if DEBUG
-    /// The UI test's reviews with `-demoReview`, on desk: docs (in NEEDS YOU) and pocket (it
-    /// works) wait for the owner.
+    /// The UI test's reviews on desk. `-demoReview`: docs (in NEEDS YOU) and pocket (it works)
+    /// wait for the owner.
     nonisolated static func reviews(on label: String) -> ReviewSnapshot {
-        guard label == "desk", ProcessInfo.processInfo.arguments.contains("-demoReview") else { return ReviewSnapshot() }
+        let arguments = ProcessInfo.processInfo.arguments
+        guard label == "desk" else { return ReviewSnapshot() }
+        if arguments.contains("-demoReady") {
+            // `-demoReady`: docs and api-fix each pushed a branch ready for review; api-fix's
+            // rewrites history.
+            return ReviewSnapshot(host: "desk", reviews: [
+                ReviewCard(id: "a2fc3e2f1409", pane: "%2", name: "docs", branch: "docs-quick-start", head: "3f9a2c1d", base: "1a2b3c4d",
+                           state: "ready", commits: 3, files: 2, added: 14, removed: 3),
+                ReviewCard(id: "a3c65041dd67", pane: "%1", name: "api-fix", branch: "api-fix-retry", head: "77aa88bb", base: "1a2b3c4d",
+                           state: "ready", commits: 1, files: 1, added: 6, removed: 2, drops: 2),
+            ])
+        }
+        guard arguments.contains("-demoReview") else { return ReviewSnapshot() }
         return ReviewSnapshot(host: "desk", reviews: [
             ReviewCard(id: "a2fc3e2f1409", pane: "%2", name: "docs", branch: "docs-quick-start", files: 2, added: 14, removed: 3),
             ReviewCard(id: "4e0b36a4abf1", pane: "%4", name: "pocket", branch: "pocket-belt", files: 1, added: 6, removed: 1),

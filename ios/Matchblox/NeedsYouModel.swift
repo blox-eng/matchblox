@@ -63,15 +63,18 @@ final class NeedsYouModel {
         var id: String { "\(link) \(session.linkKey)" }
     }
 
-    /// A row of home: a session, or a review that waits for the owner, which sits in NEEDS YOU.
+    /// A row of home: a session, a review that waits for the owner, which sits in NEEDS YOU, or
+    /// a branch ready for review, quiet, under its session in any group.
     enum Item: Identifiable, Equatable {
         case session(Row)
         case review(Review)
+        case ready(Review)
 
         var id: String {
             switch self {
             case .session(let row): row.id
             case .review(let review): "review " + review.id
+            case .ready(let review): "ready " + review.id
             }
         }
     }
@@ -92,10 +95,12 @@ final class NeedsYouModel {
         }
 
         /// What the header counts: each session once, so a review right after its session's row
-        /// adds nothing, as the island counts a session that waits for its review once.
+        /// adds nothing, as the island counts a session that waits for its review once. A branch
+        /// ready for review never counts.
         var count: Int {
             let sessions = self.rows
             return items.filter {
+                if case .ready = $0 { return false }
                 guard case .review(let review) = $0 else { return true }
                 return !sessions.contains { $0.link == review.link && $0.session.own && $0.session.id == review.card.id }
             }.count
@@ -120,12 +125,12 @@ final class NeedsYouModel {
         var id: Int { link }
     }
 
-    /// A review that waits for the owner, on the link it came on.
+    /// A review card, on the link it came on: one that waits, or a branch ready for review.
     struct Review: Identifiable, Equatable {
         let link: Int
         let card: ReviewCard
 
-        var id: String { "\(link) \(card.id)" }
+        var id: String { "\(link) \(card.id) \(card.branch)" }
     }
 
     private(set) var links: [Link] = []
@@ -300,19 +305,22 @@ final class NeedsYouModel {
             var groups = shown.list.groups.map { (name: $0.name, rows: $0.rows) }
             let mine = left.filter { $0.link == link }
             left.removeAll { $0.link == link }
+            let ready = self.ready.filter { $0.link == link }
             if !mine.isEmpty, !groups.contains(where: { $0.name == DeskList.needsYou }) {
                 groups.insert((name: DeskList.needsYou, rows: []), at: 0)
             }
             var placed = false
             for group in groups {
-                var items = group.rows.map { Item.session(Row(link: link, session: $0)) }
+                var entries = group.rows.map { DeskList.Entry<Review>.session($0) }
                 if group.name == DeskList.needsYou, !placed {
                     placed = true
-                    items = DeskList.needsYou(group.rows, reviews: mine, session: \.card.id).map { entry -> Item in
-                        switch entry {
-                        case .session(let session): return .session(Row(link: link, session: session))
-                        case .review(let review): return .review(review)
-                        }
+                    entries = DeskList.needsYou(group.rows, reviews: mine, session: \.card.id)
+                }
+                let items = DeskList.under(entries, ready: ready, session: \.card.id).map { entry -> Item in
+                    switch entry {
+                    case .session(let session): return .session(Row(link: link, session: session))
+                    case .review(let review): return .review(review)
+                    case .ready(let review): return .ready(review)
                     }
                 }
                 Self.add(group.name, items, to: &out, merge: n > 0)
@@ -392,6 +400,14 @@ final class NeedsYouModel {
         links.flatMap { link -> [Review] in
             if case .machine(let source) = chip, source != .own(link.id) { return [] }
             return link.reviews.waiting.map { Review(link: link.id, card: $0) }
+        }
+    }
+
+    /// The branches ready for review, on the machines the chip shows: a desk's are its own.
+    var ready: [Review] {
+        links.flatMap { link -> [Review] in
+            if case .machine(let source) = chip, source != .own(link.id) { return [] }
+            return link.reviews.ready.map { Review(link: link.id, card: $0) }
         }
     }
 

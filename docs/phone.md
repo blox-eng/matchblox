@@ -41,10 +41,13 @@ screen.
   checkout or an agent pushed from a worktree. A review the agent pushed
   past says so, and one that left the list says it is done: neither opens
   another change.
-- A branch the agent pushed and you did not approve yet is no row and no
-  buzz: it waits for you on the desk as `ready for review`, and blocks
-  nothing. A review of a checkout no live session is in sends no row: it
-  waits on the desk until a session starts there.
+- A branch the agent pushed and you did not approve yet is a quiet row
+  right under its session, in any group: `Ready for review · 3 commits ·
+  2 files · +14 −3`, or `Rewrites history · drops 2 commits · …`. It adds
+  no count, no buzz and no badge, and blocks nothing. A tap opens its
+  change; `approve` sends the agent the review ok line after Face ID, and
+  the row goes. A review of a checkout no live session is in sends no row:
+  it waits on the desk until a session starts there.
 - A group with no session draws nothing. With no session at all, the list
   says `No sessions`.
 - Pocket keeps no marks of its own. A session leaves `NEEDS YOU` when the
