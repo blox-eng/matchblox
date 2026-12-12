@@ -86,6 +86,18 @@ final class ReviewHostileTests: XCTestCase {
         XCTAssertEqual(text["head"] as? String, "3f9a2c1d")
     }
 
+    /// The check names the card's branch: a push read for another branch is not approved under
+    /// that name. Nothing is checked or sent.
+    func testReadyOkForAnotherBranchIsRefused() async {
+        let log = ReviewLog()
+        let push = ReviewFor(branch: "main", remote: "origin", url: "t:0a1b2c3d", over: "3f9a2c1d")
+        let finish = ReviewSample.finish(comments: 0, push: push, card: ReviewSample.readyCard)
+        let outcome = await finish.ok(typed: "", via: StubReviewHost(log: log), check: StubOwnerCheck(passes: true, log: log))
+        XCTAssertEqual(outcome, .refused("docs changed · review it again"))
+        let lines = await log.lines
+        XCTAssertEqual(lines, [], "no check and no act for a branch the check would not name")
+    }
+
     /// With no push read, a ready branch is not approved: nothing is checked or sent.
     func testReadyOkWithNoPushForIsRefused() async {
         let log = ReviewLog()
