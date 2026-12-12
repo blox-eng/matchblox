@@ -616,15 +616,14 @@ func closeStrays(run func(args ...string) (string, error), console string) {
 }
 
 // refit gives win the size of the clients that show it, where nothing set
-// its window-size. resize-window sets window-size to manual, so it is unset
-// again; a window a phone or a copy sized keeps its own.
+// its window-size. resize-window sets window-size to manual, so the same
+// command list unsets it: a timeout between two calls would leave it set for
+// good. A window a phone or a copy sized keeps its own.
 func refit(run func(args ...string) (string, error), win string) {
 	if size, err := run("show-options", "-wqv", "-t", win, "window-size"); err != nil || strings.TrimSpace(size) != "" {
 		return
 	}
-	if _, err := run("resize-window", "-A", "-t", win); err == nil {
-		_, _ = run("set-option", "-wu", "-t", win, "window-size")
-	}
+	_, _ = run("resize-window", "-A", "-t", win, ";", "set-option", "-wu", "-t", win, "window-size")
 }
 
 // besideShown takes the end of a choice: the agent pane stays current, and a
