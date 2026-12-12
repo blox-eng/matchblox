@@ -73,6 +73,18 @@ final class OpeningTests: XCTestCase {
         }
     }
 
+    /// The Stoker screen is never kept: a microphone screen must not open by itself at launch,
+    /// and the place before it stays (design/0022).
+    func testTheStokerIsNeverTheOpeningPlace() {
+        let fresh = place()
+        fresh.remember(.stoker)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: fresh, raw: false), .needsYou)
+        let kept = place()
+        kept.remember(.console(host("ws-1")))
+        kept.remember(.stoker)
+        XCTAssertEqual(Opening.first(hosts: [host("ws-1")], last: kept, raw: true), .console(host("ws-1")))
+    }
+
     /// A host out of reach keeps the place: the next launch tries the same console again.
     func testAnUnreachableHostKeepsThePlace() {
         let last = place()

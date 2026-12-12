@@ -6,6 +6,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Talk to the stoker.** Hold the match in Pocket, ask who waits, your
+  limits or your sessions, and hear the answer. Speech stays on your iPhone
+  (iOS 26).
+
 ## [0.82.0] - 2026-12-11
 
 ### Added

@@ -233,11 +233,30 @@ Rules:
    `muted`, no change plays.
 6. `≋` means "has a stoker": a chain's room card and the header's count
    use it, in `muted`, and in the night's ink while that chain's stoker
-   runs its order. It is never a match.
+   runs its order. It is never a match. The stoker's voice has one face:
+   the stoker's head, a dark sphere with one flame inside (design/0022). It
+   stands for the stoker, never for a session, and shows only on Pocket's
+   Stoker screen.
 7. Every place that shows an agent uses this match: the board's cards, the
    queue, the replay, the site, STOKED (the stoker's run), the docs, and
    later the tmux status line. A new place uses the same glyphs and motions.
    A new state is a change to this section first.
+
+### The stoker's head
+
+The stoker's head is the face of the stoker's voice in Pocket. It is not a
+match (rule 2): it never stands for a session. The sphere and the flame are
+two pictures; each state has one motion, and none with Reduce Motion.
+
+| State | The head shows | Motion | Haptic |
+|---|---|---|---|
+| at rest | a dim ember | the ember glows, 4.2 s | one soft pulse on coming back to rest |
+| listening | a small flame | a slow breath, 3 s | a sharp tick when the hold starts |
+| working | a steady flame | a pulse, 1.6 s | none |
+| speaking | the flame | moves with each spoken word | none |
+
+A session that needs the owner never grows the flame: the head stays at rest,
+one line reads `A session needs you`, and the phone taps twice.
 
 ## 5. Motion
 
@@ -817,7 +836,9 @@ The iOS app's home and the way back from a live console (design
 
 - **Home:** hosts lead (full rows; tap opens; swipe left asks to remove),
   then one `Live Activity` row (real hosts only) with its one-tap
-  `show  sessions · usage · auto` line under it, then a quiet
+  `show  sessions · usage · auto` line under it, then one
+  `Talk to the stoker` row (real hosts only) that opens the Stoker screen
+  (§4, the stoker's head), then a quiet
   `text − N pt +` line, then the footer (`demo · privacy ↗ · ♥ sponsor ↗`
   and the app version). No key belt on home.
 - **`‹ host`:** when a live console sits behind home, the top line returns

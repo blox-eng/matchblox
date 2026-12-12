@@ -20,6 +20,11 @@ a host — by scanning a QR code — is the only setup, and it is the consent.
   device and are never stored or transmitted.
 - **Face ID / Touch ID.** Handled entirely by iOS to unlock the key that opens
   your console. Biometric data never leaves your device and is never seen by us.
+- **Microphone and speech.** The microphone runs only while you hold the match
+  on the Stoker screen. What you say becomes text on your iPhone, with Apple's
+  on-device speech model. The audio and the text are not recorded, stored or
+  sent to us, to your hosts or to anyone else. The answer is read aloud by the
+  iPhone's own voice.
 - **Keys.** Your SSH key and the app's device keys live in the device keychain
   (Secure Enclave–backed where available). They are not uploaded to us.
 
