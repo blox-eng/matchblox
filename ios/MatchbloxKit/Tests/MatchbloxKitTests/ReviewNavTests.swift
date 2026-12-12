@@ -113,4 +113,17 @@ final class ReviewNavTests: XCTestCase {
         nav.restore(ReviewPlace(head: "3f9a2c1d", screen: .hunks, stop: 99, line: 0))
         XCTAssertEqual(nav.screen, .files, "a stop past the change is not restored")
     }
+
+    /// A session can hold several ready branches: each keeps its own place for the box (#618).
+    func testEachBranchOfASessionKeepsItsOwnPlace() {
+        var places = ReviewPlaces()
+        let a = ReviewSample.readyCard
+        var b = a
+        b.branch = "docs-tour"
+        let place = ReviewPlace(head: "3f9a2c1d", screen: .hunks, stop: 1, line: 0)
+        places.keep(place, for: a)
+        XCTAssertNil(places.take(for: b), "another branch of the session has no place")
+        XCTAssertEqual(places.take(for: a), place, "opening the other branch kept this one's place")
+        XCTAssertNil(places.take(for: a), "a place opens once")
+    }
 }
