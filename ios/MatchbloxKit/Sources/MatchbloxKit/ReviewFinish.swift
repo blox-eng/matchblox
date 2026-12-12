@@ -85,7 +85,10 @@ public struct ReviewFinish: Equatable, Sendable {
     /// `typed` is what the owner typed to confirm a discard; it must be `yes` when comments are kept.
     public func ok(typed: String, via host: some ReviewHost, check: some OwnerCheck) async -> ReviewOutcome {
         let head = shown.review.head
-        guard !head.isEmpty, !shown.dir.isEmpty, let pushFor else { return .refused("\(card.name) changed · review it again") }
+        // The check names card.branch, so a push read for another branch is not approved under it.
+        guard !head.isEmpty, !shown.dir.isEmpty, let pushFor, !approves || pushFor.branch == card.branch else {
+            return .refused("\(card.name) changed · review it again")
+        }
         if asksConfirm && typed != "yes" { return .needsYes }
         guard await check.check(approves ? "Approve \(card.branch)." : "Push \(card.name).") else { return .notChecked }
         if asksConfirm {
