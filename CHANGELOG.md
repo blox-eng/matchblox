@@ -6,6 +6,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Every session on one line.** The lock screen and the Watch show the
+  dots in one line across the full width, as many as fit, then `+N`.
+  When not all fit, a session that waits for you keeps its place first,
+  then one at work, then one done; idle ones drop first (#701, #621).
+
 ## [0.85.0] - 2026-12-13
 
 ### Added
