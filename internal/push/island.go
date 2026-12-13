@@ -120,29 +120,43 @@ func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) 
 // out (a limit stopped it). A held row is idle: alive, and nothing to do.
 var dotOf = map[string]byte{"waits": 'w', "burns": 'b', "idle": 'i', "parked": 'i', "done": 'd', "out": 'o'}
 
-// capDots keeps MaxDots of dots in their order, every wait among them
-// first, and says how many it left out.
+// capDots keeps MaxDots of dots and says how many it left out.
 func capDots(dots []byte) (string, int) {
-	if len(dots) <= MaxDots {
-		return string(dots), 0
+	kept := capDotsTo(dots, MaxDots)
+	return kept, len(dots) - len(kept)
+}
+
+// dotRank orders who gets a slot past the cap (#621): a wait, then work,
+// then done or stopped by a limit, then idle.
+var dotRank = map[byte]int{'w': 0, 'b': 1, 'd': 2, 'o': 2, 'i': 3}
+
+// capDotsTo keeps at most max dots, the slots going by dotRank and the
+// kept dots staying in the desk's order.
+func capDotsTo(dots []byte, max int) string {
+	if len(dots) <= max {
+		return string(dots)
 	}
 	keep := make([]bool, len(dots))
 	n := 0
-	for _, waits := range []bool{true, false} {
+	for rank := 0; rank <= 3 && n < max; rank++ {
 		for i, d := range dots {
-			if n < MaxDots && !keep[i] && (d == 'w') == waits {
+			r, ok := dotRank[d]
+			if !ok {
+				r = 3
+			}
+			if n < max && r == rank {
 				keep[i] = true
 				n++
 			}
 		}
 	}
-	out := make([]byte, 0, MaxDots)
+	out := make([]byte, 0, max)
 	for i, d := range dots {
 		if keep[i] {
 			out = append(out, d)
 		}
 	}
-	return string(out), len(dots) - MaxDots
+	return string(out)
 }
 
 // Reviewed are the sessions of doc whose change waits for the owner's

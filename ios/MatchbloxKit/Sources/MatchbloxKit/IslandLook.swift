@@ -60,13 +60,12 @@ public enum IslandLook {
 
     /// The compact island's dots, two rows beside the camera.
     public static let compactDots = 10
-    /// The loading screen's and the Smart Stack's dots: two rows of `dotsPerRow`.
+    /// The loading screen's dots: two rows of `dotsPerRow`.
     public static let wideDots = 24
     public static let dotsPerRow = 12
-    /// The lock screen's and the expanded island's dots: three rows of `glancePerRow`, all the
-    /// desk sends. 22 at 9 pt and `+N` fit a 375 pt lock screen.
+    /// The lock screen, the expanded island, the Smart Stack and CarPlay: all the desk sends, as
+    /// one line of the dots that fit its width (`lineFit`), then `+N` (#701).
     public static let glanceDots = 66
-    public static let glancePerRow = 22
 
     /// The halo of a dot that waits (red) or works (yellow), as its opacity; the others are flat.
     public static func glow(_ d: Dot) -> Double? {
@@ -89,7 +88,7 @@ public enum IslandLook {
         return s.dots.map { Dot(rawValue: $0) ?? .idle }
     }
 
-    /// At most `max` dots in the desk's order, every wait among them first, and how many
+    /// At most `max` dots in the desk's order, the slots going by rank (`capped`), and how many
     /// sessions are left out (the muted `+N`).
     public static func dotsShown(_ s: IslandState, max: Int) -> (dots: [Dot], more: Int) {
         let shown = capped(dots(s), max: max)
@@ -114,11 +113,22 @@ public enum IslandLook {
         }
     }
 
+    /// Who gets a slot past the cap (#621): a wait, then work, then done or stopped by a limit,
+    /// then idle. The kept dots stay in the desk's order. Go's `capDotsTo` is the same rule.
+    private static func rank(_ d: Dot) -> Int {
+        switch d {
+        case .waits: 0
+        case .works: 1
+        case .done, .out: 2
+        case .idle: 3
+        }
+    }
+
     private static func capped(_ all: [Dot], max: Int) -> (dots: [Dot], more: Int) {
         guard all.count > max else { return (all, 0) }
         var keep = Set<Int>()
-        for waits in [true, false] {
-            for (i, d) in all.enumerated() where keep.count < max && (d == .waits) == waits {
+        for r in 0...3 {
+            for (i, d) in all.enumerated() where keep.count < max && rank(d) == r {
                 keep.insert(i)
             }
         }
@@ -130,9 +140,17 @@ public enum IslandLook {
     /// first two sit nearest it, and the row, top first.
     public static func compactSlot(_ i: Int) -> (column: Int, row: Int) { (i / 2, i % 2) }
 
-    /// The other faces' rows of dots, in reading order.
-    public static func dotRows(_ dots: [Dot], perRow: Int = dotsPerRow) -> [[Dot]] {
-        stride(from: 0, to: dots.count, by: perRow).map { Array(dots[$0..<min($0 + perRow, dots.count)]) }
+    /// How many of `count` dots one line of `width` holds: all of them when they fit and nothing
+    /// else is left out, else as many as leave room for `+N` (`left` more already left out), whose
+    /// text is `charWidth` a character (#701).
+    public static func lineFit(count: Int, left: Int = 0, width: Double, size: Double, gap: Double, charWidth: Double) -> Int {
+        guard count > 0, width > 0 else { return 0 }
+        let pitch = size + gap
+        let all = Double(count) * pitch - gap
+        if left == 0, all <= width { return count }
+        let more = Double(String(count + left).count + 1) * charWidth + gap
+        if all + more <= width { return count }
+        return Swift.max(0, Int(((width - more + gap) / pitch).rounded(.down)))
     }
 
     /// The muted count past the dots shown; nil for none.
