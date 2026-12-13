@@ -90,6 +90,13 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var heldUntil: Date?
     /// The row's island dot, as the desk names it (`IslandLook.Dot`); empty from an older desk.
     public var dot: String
+    /// The id of the session's chain on its host: the block it is drawn in, else the chain its
+    /// tag names. Empty from an older desk.
+    public var chainID: String
+    /// Drawn in its chain's block; false for a held member, a lone member, or a head with no block.
+    public var inBlock: Bool
+    /// The chain's head row: its stoker's agent.
+    public var head: Bool
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 
@@ -97,7 +104,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         id: String = "", number: Int? = nil, pane: String, name: String, agent: String = "", host: String, repo: String = "",
         chain: String? = nil, word: String, busy: Bool = false, permits: Bool = false, ask: PhoneAsk? = nil,
         said: [String] = [], statusAt: Date? = nil, turnEnd: Date? = nil,
-        group: String = "", asks: Bool = false, headless: Bool = false, heldUntil: Date? = nil, dot: String = ""
+        group: String = "", asks: Bool = false, headless: Bool = false, heldUntil: Date? = nil, dot: String = "",
+        chainID: String = "", inBlock: Bool = false, head: Bool = false
     ) {
         self.id = id
         self.number = number
@@ -119,6 +127,9 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         self.headless = headless
         self.heldUntil = heldUntil
         self.dot = dot
+        self.chainID = chainID
+        self.inBlock = inBlock
+        self.head = head
     }
 
     /// The session among its host's: its pane, or its id for an agent outside tmux, which has no
@@ -144,6 +155,9 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         case statusAt = "status_at"
         case turnEnd = "turn_end"
         case heldUntil = "held_until"
+        case chainID = "chain_id"
+        case inBlock = "in_block"
+        case head
     }
 
     public init(from decoder: Decoder) throws {
@@ -169,6 +183,9 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         headless = try c.decodeIfPresent(Bool.self, forKey: .headless) ?? false
         heldUntil = try RFC3339.decode(c, .heldUntil)
         dot = try c.decodeIfPresent(String.self, forKey: .dot) ?? ""
+        chainID = try c.decodeIfPresent(String.self, forKey: .chainID) ?? ""
+        inBlock = try c.decodeIfPresent(Bool.self, forKey: .inBlock) ?? false
+        head = try c.decodeIfPresent(Bool.self, forKey: .head) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -193,6 +210,9 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if headless { try c.encode(headless, forKey: .headless) }
         try RFC3339.encode(heldUntil, &c, .heldUntil)
         if !dot.isEmpty { try c.encode(dot, forKey: .dot) }
+        if !chainID.isEmpty { try c.encode(chainID, forKey: .chainID) }
+        if inBlock { try c.encode(inBlock, forKey: .inBlock) }
+        if head { try c.encode(head, forKey: .head) }
     }
 }
 
@@ -309,13 +329,55 @@ public struct PhoneHost: Codable, Equatable, Sendable {
     }
 }
 
+/// A chain the desk draws as one block (`proto.PhoneChain`). An older desk sends only the name
+/// and the count.
 public struct PhoneChain: Codable, Equatable, Sendable {
     public var name: String
+    /// The block's listed members that are not held.
     public var count: Int
+    /// The chain's id on its host: ids repeat on two hosts.
+    public var id: String
+    public var host: String
+    /// The place of the block's first listed member, 1-based, among all `steps`.
+    public var step: Int
+    public var steps: Int
+    /// Members not started yet.
+    public var waits: Int
 
-    public init(name: String, count: Int) {
+    public init(name: String, count: Int, id: String = "", host: String = "", step: Int = 0, steps: Int = 0, waits: Int = 0) {
         self.name = name
         self.count = count
+        self.id = id
+        self.host = host
+        self.step = step
+        self.steps = steps
+        self.waits = waits
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, count, id, host, step, steps, waits
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
+        step = try c.decodeIfPresent(Int.self, forKey: .step) ?? 0
+        steps = try c.decodeIfPresent(Int.self, forKey: .steps) ?? 0
+        waits = try c.decodeIfPresent(Int.self, forKey: .waits) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(count, forKey: .count)
+        if !id.isEmpty { try c.encode(id, forKey: .id) }
+        if !host.isEmpty { try c.encode(host, forKey: .host) }
+        if step != 0 { try c.encode(step, forKey: .step) }
+        if steps != 0 { try c.encode(steps, forKey: .steps) }
+        if waits != 0 { try c.encode(waits, forKey: .waits) }
     }
 }
 
