@@ -78,6 +78,12 @@ actor DemoPhoneStream: PhoneFeed {
     func send(_ act: PhoneAct, id: String) async -> Bool {
         guard let out else { return false }
         await MainActor.run { DemoActs.shared.sent.append(act) }
+        #if DEBUG
+        // `-demoSlowPick`: the desk answers a pick only once its keys are typed, as a real pane takes.
+        if act.recID.hasPrefix("pick:"), ProcessInfo.processInfo.arguments.contains("-demoSlowPick") {
+            try? await Task.sleep(for: .seconds(3))
+        }
+        #endif
         let outcome = apply(act)
         out.yield(.state(state))
         out.yield(.result(actID: id, outcome))

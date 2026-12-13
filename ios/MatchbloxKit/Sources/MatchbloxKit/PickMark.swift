@@ -110,6 +110,8 @@ public struct PickMark: Equatable, Sendable {
     public let pane: String
     public let askID: String?
     public private(set) var marked: Int?
+    /// The option sent and not yet answered: the desk answers only after it typed the keys.
+    public private(set) var sending: Int?
 
     public init(session: PhoneSession) {
         pane = session.pane
@@ -123,6 +125,7 @@ public struct PickMark: Equatable, Sendable {
 
     /// `option` counts from 1; `session` is the session as the latest state has it.
     public mutating func tap(option: Int, session: PhoneSession) -> PickOutcome {
+        guard sending == nil else { return .ignored }
         guard let ask = session.ask, ask.id == askID else {
             marked = nil
             return .gone("This question is gone. \(session.name) now says: \(session.said.last ?? session.word)")
@@ -135,6 +138,7 @@ public struct PickMark: Equatable, Sendable {
             return .marked
         }
         marked = nil
+        sending = option
         let answer = PhoneAnswer(id: ask.id, choices: [PhoneChoice(picks: [option])])
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
@@ -145,9 +149,16 @@ public struct PickMark: Equatable, Sendable {
     /// The host typed nothing for the sent `option`. While the session still asks the same
     /// question, the pane only hid it: the mark comes back for a tap again. Else it is gone.
     public mutating func notTyped(option: Int, session: PhoneSession) -> String {
-        switch tap(option: option, session: session) {
+        sending = nil
+        return switch tap(option: option, session: session) {
         case .gone(let text): text
         default: "The pane does not show the question now; nothing was typed. Tap again to send."
         }
+    }
+
+    /// The desk refused the sent `option`: the mark comes back, so a tap again sends again.
+    public mutating func refused(option: Int, session: PhoneSession) {
+        sending = nil
+        _ = tap(option: option, session: session)
     }
 }
