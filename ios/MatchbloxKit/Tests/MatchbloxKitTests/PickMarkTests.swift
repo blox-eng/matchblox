@@ -94,6 +94,32 @@ final class PickMarkTests: XCTestCase {
         XCTAssertNil(mark.marked)
     }
 
+    /// The desk answers a pick only after its keys are typed, seconds later: until then the sheet
+    /// shows the option on its way, and a third tap sends nothing more.
+    func testASentOptionShowsAsSendingUntilItsResult() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        _ = mark.tap(option: 2, session: s)
+        guard case .send = mark.tap(option: 2, session: s) else { return XCTFail("the second tap sends") }
+        XCTAssertEqual(mark.sending, 2)
+        XCTAssertNil(mark.marked)
+        XCTAssertEqual(mark.tap(option: 2, session: s), .ignored)
+        XCTAssertEqual(mark.tap(option: 1, session: s), .ignored)
+        XCTAssertEqual(mark.sending, 2)
+    }
+
+    /// A refused send marks the option again, so a tap again sends again.
+    func testARefusedSendMarksTheOptionAgain() {
+        let s = asking("toolu_1")
+        var mark = PickMark(session: s)
+        _ = mark.tap(option: 2, session: s)
+        _ = mark.tap(option: 2, session: s)
+        mark.refused(option: 2, session: s)
+        XCTAssertNil(mark.sending)
+        XCTAssertEqual(mark.marked, 2)
+        guard case .send = mark.tap(option: 2, session: s) else { return XCTFail("a tap again sends again") }
+    }
+
     func testAMarkDiesWhenTheAskChanges() {
         var mark = PickMark(session: asking("toolu_1"))
         XCTAssertEqual(mark.tap(option: 1, session: asking("toolu_1")), .marked)
@@ -148,6 +174,7 @@ final class PickMarkTests: XCTestCase {
         XCTAssertEqual(mark.notTyped(option: 2, session: s),
                        "The pane does not show the question now; nothing was typed. Tap again to send.")
         XCTAssertEqual(mark.marked, 2)
+        XCTAssertNil(mark.sending)
     }
 
     func testAQuestionThatMovedOnIsGoneAfterTheSend() {
@@ -159,5 +186,6 @@ final class PickMarkTests: XCTestCase {
         XCTAssertEqual(mark.notTyped(option: 2, session: next),
                        "This question is gone. ios-native-list now says: Now the tests?")
         XCTAssertNil(mark.marked)
+        XCTAssertNil(mark.sending)
     }
 }
