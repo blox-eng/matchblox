@@ -44,6 +44,10 @@ struct MacListView: View {
                         if query.isEmpty {
                             ForEach(model.shown(section)) { shown in
                                 line(shown)
+                                    .moveDisabled(!NeedsYouModel.movable(shown))
+                            }
+                            .onMove { from, to in
+                                Task { if let why = await model.move(section, from: from, to: to) { note = Note(text: why, bad: true) } }
                             }
                         } else {
                             ForEach(rows) { row in

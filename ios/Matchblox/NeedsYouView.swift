@@ -180,6 +180,10 @@ struct NeedsYouView: View {
                 Section {
                     ForEach(model.shown(section)) { shown in
                         lineView(shown)
+                            .moveDisabled(!NeedsYouModel.movable(shown))
+                    }
+                    .onMove { from, to in
+                        Task { if let why = await model.move(section, from: from, to: to) { notice = why } }
                     }
                 } header: {
                     if !section.name.isEmpty {

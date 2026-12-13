@@ -346,3 +346,18 @@ func TestPhoneListDrawsTheSettledOrder(t *testing.T) {
 		t.Fatalf("settled order not drawn: first %q, want %q", reversed.Sessions[0].Name, fresh.Sessions[len(fresh.Sessions)-1].Name)
 	}
 }
+
+// TestPhoneListCarriesThePlace: a placed session tells the phone its
+// place, so a drag can set the next one between its neighbours.
+func TestPhoneListCarriesThePlace(t *testing.T) {
+	d := twoHosts(t).Hosts[0].State.Doc
+	for i, s := range d.Sessions {
+		if s.Name == "cold" {
+			d.Sessions[i].Place = 2500
+		}
+	}
+	st := phoneList(proto.PhoneHost{Name: "desk"}, d, nil)
+	if p := phoneRow(t, st, "cold"); p.Place != 2500 {
+		t.Fatalf("cold's place is %v, want 2500", p.Place)
+	}
+}

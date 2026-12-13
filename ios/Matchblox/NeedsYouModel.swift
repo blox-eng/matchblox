@@ -326,6 +326,50 @@ final class NeedsYouModel {
         return out
     }
 
+    /// Whether a drawn line can be dragged: a session on its own, or a chain's head, which
+    /// carries its block.
+    static func movable(_ shown: Shown) -> Bool {
+        switch shown {
+        case .line(_, .row), .line(_, .chainHead): true
+        default: false
+        }
+    }
+
+    /// The person dropped the line at `from` at `to` (offsets into `shown(section)`, as `onMove`
+    /// gives them). Each unit of the section's link (a row, or a chain block) keeps a place; the
+    /// drop sets as few as it can (`Places.moves`), each through its session's desk. A block's
+    /// place is set on every member. Says why, when a desk refused.
+    func move(_ section: Section, from: IndexSet, to: Int) async -> String? {
+        let lines = shown(section)
+        guard let start = from.first, from.count == 1, Self.movable(lines[start]),
+              case .line(let link, _) = lines[start] else { return nil }
+        // The units of this link, each with its first line's offset and its sessions.
+        var units: [(at: Int, sessions: [PhoneSession])] = []
+        for (i, line) in lines.enumerated() {
+            guard case .line(let l, let kind) = line, l == link else { continue }
+            switch kind {
+            case .row(let s): units.append((i, [s]))
+            case .chainHead: units.append((i, []))
+            case .member(let s, _): if !units.isEmpty { units[units.count - 1].sessions.append(s) }
+            default: break
+            }
+        }
+        guard let u = units.firstIndex(where: { $0.at == start }) else { return nil }
+        let dest = units.filter { $0.at < to }.count
+        let places = units.map { $0.sessions.map(\.place).max() ?? 0 }
+        for (index, place) in Places.moves(places, from: u, to: dest) {
+            for s in units[index].sessions {
+                let outcome = await send(.place(s, at: place), for: Row(link: link, session: s), what: "move")
+                switch outcome {
+                case .sent: continue
+                case .gone: return "That session ended"
+                case .refused(let why): return why
+                }
+            }
+        }
+        return nil
+    }
+
     /// The order the list last showed, by group.
     @ObservationIgnored private var drawn: [ListHold.Group<String>] = []
     @ObservationIgnored private var holdClock = ListHold.Clock()

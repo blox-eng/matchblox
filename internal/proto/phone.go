@@ -153,9 +153,12 @@ type PhoneSession struct {
 	// ChainID is the id of the session's chain on its host: the block it
 	// is drawn in, else the chain its tag names. InBlock: drawn in the
 	// block. Head: the chain's head row, its stoker's agent.
-	ChainID  string    `json:"chain_id,omitempty"`
-	InBlock  bool      `json:"in_block,omitempty"`
-	Head     bool      `json:"head,omitempty"`
+	ChainID string `json:"chain_id,omitempty"`
+	InBlock bool   `json:"in_block,omitempty"`
+	Head    bool   `json:"head,omitempty"`
+	// Place is the person's own place for the session, higher first; 0:
+	// not placed. A drag sets a place between its new neighbours'.
+	Place    float64   `json:"place,omitempty"`
 	Word     string    `json:"word"`
 	Busy     bool      `json:"busy"`
 	Permits  bool      `json:"permits,omitempty"`
@@ -222,6 +225,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 			Ask:      s.Ask,
 			Said:     lastLines(s.Said, s.LastLine),
 			StatusAt: s.StatusAt,
+			Place:    s.Place,
 		}
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt
