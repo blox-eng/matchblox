@@ -247,6 +247,7 @@ struct MatchbloxApp: App {
                         onConsole: RawConsole().on ? { go(.console($0)) } : nil,
                         onSession: { target in
                             drawer = false
+                            folded = true // wide: the session takes the screen; ☰ brings the list back
                             openSession(target)
                         },
                         onSettings: { go(.hosts) }
