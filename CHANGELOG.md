@@ -6,9 +6,11 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.85.0] - 2026-12-13
+
 ### Added
 
-- **Hold the match right on Needs you.** The match rests at the bottom
+- **Hold the match on Needs you.** The match rests at the bottom
   of the list Pocket opens to. Hold it, and a panel rises over the list
   with what it heard and the answer; a tap closes it. The separate
   Stoker screen and its settings row are gone (#682).
@@ -2782,7 +2784,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.84.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.85.0...HEAD
+[0.85.0]: https://github.com/blox-eng/matchblox/compare/v0.84.0...v0.85.0
 [0.84.0]: https://github.com/blox-eng/matchblox/compare/v0.83.1...v0.84.0
 [0.83.1]: https://github.com/blox-eng/matchblox/compare/v0.83.0...v0.83.1
 [0.83.0]: https://github.com/blox-eng/matchblox/compare/v0.82.0...v0.83.0
