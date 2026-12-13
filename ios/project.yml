@@ -27,6 +27,11 @@ targets:
       - path: MatchbloxIsland/IslandAttributes.swift
       - path: Shared/Match.swift
       - path: Shared/Dots.swift
+      # The stoker's head and its two baked pictures (design/0022, design/stoker).
+      - path: Shared/StokerHead.swift
+      - path: Shared/Stoker.xcassets
+      # Speech to text on the device, shared with the Mac's voice key.
+      - path: Shared/Listening.swift
       # The harnesses' marks, one catalog for Pocket and the Mac (AgentIcons-SOURCES.md).
       - path: Shared/Agents.xcassets
       # The console's command table. testdata/keys/commands.json links to this file.
@@ -60,6 +65,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: matchblox uses the camera to scan the pairing code of your host.
         NSFaceIDUsageDescription: Face ID unlocks the key that opens your console.
+        NSMicrophoneUsageDescription: matchblox listens only while you hold the match. Speech stays on your iPhone.
+        NSSpeechRecognitionUsageDescription: Your words become text on your iPhone, to ask the stoker. Nothing leaves the phone.
         NSSupportsLiveActivities: true
         # The belt and its coast run at 120 Hz on a ProMotion iPhone.
         CADisableMinimumFrameDurationOnPhone: true
@@ -132,6 +139,8 @@ targets:
       - path: Shared/Dots.swift
       - path: Matchblox/LoadingDots.swift
       - path: Shared/Agents.xcassets
+      # Speech to text on the device, shared with Pocket's Stoker screen.
+      - path: Shared/Listening.swift
     info:
       path: MatchbloxMac/Info.plist
       properties:

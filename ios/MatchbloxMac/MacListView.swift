@@ -102,7 +102,7 @@ struct MacListView: View {
     /// One drawn line of a section, as Pocket draws it (`NeedsYouModel.shown`).
     @ViewBuilder private func line(_ shown: NeedsYouModel.Shown) -> some View {
         switch shown {
-        case .review:
+        case .review, .ready:
             EmptyView()
         case .line(let link, .row(let s)):
             sessionRow(NeedsYouModel.Row(link: link, session: s))

@@ -6,6 +6,32 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.84.0] - 2026-12-13
+
+### Added
+
+- **Pocket lists branches ready for review.** Each branch an agent
+  pushed and wants reviewed is a quiet row under its session. A tap opens
+  the change, and `approve` sends the agent the review ok line. It adds
+  no count and no buzz (#618).
+
+## [0.83.1] - 2026-12-12
+
+### Fixed
+
+- **An agent's window keeps its width.** On a busy machine the console
+  could lose track of a view beside the list, and that view then squeezed
+  the agent's window to one column. Showing an agent now closes such
+  views and gives the agent's window its size back (#688).
+
+## [0.83.0] - 2026-12-12
+
+### Added
+
+- **Talk to the stoker.** Hold the match in Pocket, ask who waits, your
+  limits or your sessions, and hear the answer. Speech stays on your iPhone
+  (iOS 26).
+
 ## [0.82.0] - 2026-12-11
 
 ### Added
@@ -2743,7 +2769,10 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.82.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.84.0...HEAD
+[0.84.0]: https://github.com/blox-eng/matchblox/compare/v0.83.1...v0.84.0
+[0.83.1]: https://github.com/blox-eng/matchblox/compare/v0.83.0...v0.83.1
+[0.83.0]: https://github.com/blox-eng/matchblox/compare/v0.82.0...v0.83.0
 [0.82.0]: https://github.com/blox-eng/matchblox/compare/v0.81.0...v0.82.0
 [0.81.0]: https://github.com/blox-eng/matchblox/compare/v0.80.4...v0.81.0
 [0.80.4]: https://github.com/blox-eng/matchblox/compare/v0.80.3...v0.80.4

@@ -91,6 +91,7 @@ private struct ReviewNote: View {
             .foregroundStyle(color)
             .padding(20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .accessibilityIdentifier("review-note")
     }
 }
 
@@ -487,7 +488,7 @@ private struct ReviewFinishView: View {
                     }
                     action(finish.okLabel, color: finish.asksConfirm ? Theme.warn : Theme.fg) { Task { await model.ok() } }
                         .accessibilityIdentifier("review-ok")
-                    Text("Face ID comes next. The agent pushes on the review ok line.")
+                    Text(finish.okNote)
                         .font(.caption)
                         .foregroundStyle(Theme.faint)
                     if finish.canDismiss {

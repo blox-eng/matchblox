@@ -11,6 +11,8 @@ public enum Route: Equatable, Sendable {
     case needsYou
     case hosts
     case island
+    /// The Stoker screen: hold the match and ask (design/0022). Never kept as the opening place.
+    case stoker
     case reach(Host, ConnectFailure)
 }
 

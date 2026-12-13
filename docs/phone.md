@@ -41,10 +41,13 @@ screen.
   checkout or an agent pushed from a worktree. A review the agent pushed
   past says so, and one that left the list says it is done: neither opens
   another change.
-- A branch the agent pushed and you did not approve yet is no row and no
-  buzz: it waits for you on the desk as `ready for review`, and blocks
-  nothing. A review of a checkout no live session is in sends no row: it
-  waits on the desk until a session starts there.
+- A branch the agent pushed and you did not approve yet is a quiet row
+  right under its session, in any group: `Ready for review · 3 commits ·
+  2 files · +14 −3`, or `Rewrites history · drops 2 commits · …`. It adds
+  no count, no buzz and no badge, and blocks nothing. A tap opens its
+  change; `approve` sends the agent the review ok line after Face ID, and
+  the row goes. A review of a checkout no live session is in sends no row:
+  it waits on the desk until a session starts there.
 - A group with no session draws nothing. With no session at all, the list
   says `No sessions`.
 - Pocket keeps no marks of its own. A session leaves `NEEDS YOU` when the
@@ -470,6 +473,25 @@ matchblox devices rm <name>
 
 You can give the fingerprint instead of the name. See
 [Remote hosts](remote.md#see-and-remove-the-devices-of-a-host).
+
+## Talk to the stoker
+
+On home, tap **Talk to the stoker**. The screen shows the stoker's head: a
+dark sphere with one flame inside.
+
+- Hold the match and ask. Let go to send. The microphone runs only while your
+  finger is down.
+- The stoker answers aloud, and the words show under the head. It answers
+  three questions from what the phone already shows:
+  - "Who waits for me?" names the sessions that need you.
+  - "How are my limits?" names your busiest window and when it resets.
+  - "How are my sessions?" counts them on your machines.
+- When a session needs you, the head stays at rest, one line reads
+  `A session needs you`, and the phone taps twice.
+- Orders by voice come next. Until then, the stoker says what it can answer.
+
+Speech becomes text on your iPhone and never leaves it. This needs iOS 26.
+See [Privacy](privacy.md).
 
 ## The buzz and the island
 

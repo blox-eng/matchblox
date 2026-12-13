@@ -77,6 +77,37 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(group(app, "REVIEW").exists, "a REVIEW group shows")
     }
 
+    /// A branch ready for review is a quiet row right after its own session's row (#618): it adds
+    /// no count to NEEDS YOU and makes no REVIEW group. A tap opens the review.
+    @MainActor
+    func testAReadyBranchIsAQuietRowUnderItsSession() {
+        let plain = launched()
+        let plainNeeds = group(plain, "NEEDS YOU")
+        XCTAssertTrue(plainNeeds.waitForExistence(timeout: 10), plain.debugDescription)
+        let plainCount = plainNeeds.label
+        plain.terminate()
+
+        let app = launched(extra: ["-demoReady"])
+        let needs = group(app, "NEEDS YOU")
+        XCTAssertTrue(needs.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(group(app, "REVIEW").exists, "a REVIEW group shows")
+        let docs = row(app, "desk", "docs")
+        let ready = app.descendants(matching: .any)["ready-docs-docs-quick-start"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(ready.frame.minY, docs.frame.maxY, accuracy: 12, "docs's ready branch is not right after docs")
+        XCTAssertTrue(ready.label.hasPrefix("docs, Ready for review · "), ready.label)
+        let rewrite = app.descendants(matching: .any)["ready-api-fix-api-fix-retry"]
+        XCTAssertTrue(rewrite.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(rewrite.label.contains("Rewrites history · drops 2 commits"), rewrite.label)
+        XCTAssertEqual(needs.label, plainCount, "a ready branch adds to NEEDS YOU's count")
+        keep(app, "a ready branch under its session")
+
+        ready.tap()
+        let opened = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["review-note", "review-range"])).firstMatch
+        XCTAssertTrue(opened.waitForExistence(timeout: 10), "a tap does not open the review: \(app.debugDescription)")
+    }
+
     /// A machine chip shows that machine's rows and limits; `All` shows both again.
     @MainActor
     func testChipsSwitchMachines() {

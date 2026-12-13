@@ -137,4 +137,31 @@ final class DeskListTests: XCTestCase {
         XCTAssertEqual(DeskList.place("LATER", among: ["NEEDS YOU", "QUIET", "HELD"]), 2)
         XCTAssertEqual(DeskList.place("LATER", among: ["NEEDS YOU", "QUIET"]), 2)
     }
+
+    /// A branch ready for review sits right after its own session's row, in any group (#618). A
+    /// branch whose session is another machine's, or is not listed, shows nowhere, as on the desk.
+    func testReadyGoesRightAfterItsSession() {
+        var api = row("api", "desk", "WORKING")
+        var docs = row("docs", "desk", "WORKING")
+        let web = row("web", "build-box", "WORKING")
+        api.own = true
+        docs.own = true
+        let rows: [DeskList.Entry<String>] = [.session(api), .session(docs), .session(web)]
+        let got = DeskList.under(rows, ready: ["docs-a", "docs-b", "web-c", "gone-d"], session: { String($0.split(separator: "-")[0]) })
+        XCTAssertEqual(got, [.session(api), .session(docs), .ready("docs-a"), .ready("docs-b"), .session(web)])
+    }
+
+    /// NEEDS YOU's own placing stays: a ready branch follows its session's review.
+    func testReadyFollowsAReviewThatWaits() {
+        var docs = row("docs", "desk", "NEEDS YOU")
+        docs.own = true
+        let needs = DeskList.needsYou([docs], reviews: ["docs"], session: { $0 })
+        XCTAssertEqual(DeskList.under(needs, ready: ["docs-a"], session: { String($0.split(separator: "-")[0]) }),
+                       [.session(docs), .review("docs"), .ready("docs-a")])
+    }
+
+    func testNoReadyLeavesRowsAsTheyAre() {
+        let rows: [DeskList.Entry<String>] = [.session(row("api", "desk", "WORKING")), .review("x")]
+        XCTAssertEqual(DeskList.under(rows, ready: [], session: { $0 }), rows)
+    }
 }

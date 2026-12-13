@@ -116,6 +116,11 @@ ones folded under it.
 
 With no stoker pane configured, the sheet starts today's run at once.
 
+## Talk to it on the phone
+
+Pocket has a Stoker screen: hold the match, ask who waits, your limits or your
+sessions, and hear the answer. See [Talk to the stoker](phone.md#talk-to-the-stoker).
+
 ## The run
 
 The stoker agent acts only through the sessions. It messages the session

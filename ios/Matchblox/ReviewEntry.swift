@@ -164,7 +164,7 @@ final class ReviewModel {
         case .ready(let shown, let comments):
             self.shown = shown
             nav.loaded(shown.review, comments: comments.unsent)
-            if let place = ReviewPlaces.kept.removeValue(forKey: card.id) { nav.restore(place) }
+            if let place = ReviewBox.places.take(for: card) { nav.restore(place) }
             phase = .ready
         case .failed(let why), .unreached(let why):
             phase = .failed(why)
@@ -181,7 +181,7 @@ final class ReviewModel {
         let was = nav.screen
         line = nil
         if let exit = nav.press(key) {
-            if exit == .close { ReviewPlaces.kept[card.id] = nil }
+            if exit == .close { _ = ReviewBox.places.take(for: card) }
             onExit(exit)
             return
         }
@@ -209,7 +209,7 @@ final class ReviewModel {
 
     /// Before the box: where the review is, so it opens there again.
     func keepPlace() {
-        ReviewPlaces.kept[card.id] = nav.place
+        ReviewBox.places.keep(nav.place, for: card)
     }
 
     /// The head's detents, in the head's sense (positive: older, as a terminal scrolls back):
@@ -285,9 +285,9 @@ final class ReviewModel {
     }
 }
 
-/// Where each review was left for the box, by its session's phone id, for as long as the app
-/// runs: the next open of that review starts there, if its head is the same.
+/// Where each review was left for the box, for as long as the app runs: the next open of that
+/// review starts there, if its head is the same.
 @MainActor
-enum ReviewPlaces {
-    static var kept: [String: ReviewPlace] = [:]
+enum ReviewBox {
+    static var places = ReviewPlaces()
 }

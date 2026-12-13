@@ -204,4 +204,14 @@ final class MatchTrayTests: XCTestCase {
         hold.open(screen: tall, drawer: drawer)
         XCTAssertEqual(hold.height(screen: short), 600)
     }
+
+    /// The EDIT MINE stamp shows only where Mine can change: never in review, never in the demo.
+    func testEditsMineOutsideReviewOnly() {
+        XCTAssertFalse(MatchTray.editsMine(demo: false, layout: .review))
+        XCTAssertTrue(MatchTray.editsMine(demo: false, layout: .mine))
+        XCTAssertTrue(MatchTray.editsMine(demo: false, layout: .steer))
+        for layout in BeltLayout.allCases {
+            XCTAssertFalse(MatchTray.editsMine(demo: true, layout: layout), "\(layout)")
+        }
+    }
 }
