@@ -22,7 +22,8 @@ public enum Places {
     /// its new order.
     public static func moves(_ places: [Double], from: Int, to: Int) -> [(index: Int, place: Double)] {
         var order = Array(places.indices)
-        order.move(fromOffsets: IndexSet(integer: from), toOffset: to)
+        let moved = order.remove(at: from)
+        order.insert(moved, at: to > from ? to - 1 : to)
         guard order != Array(places.indices), let at = order.firstIndex(of: from) else { return [] }
         let above = at > 0 ? places[order[at - 1]] : nil
         let below = at < order.count - 1 ? places[order[at + 1]] : nil

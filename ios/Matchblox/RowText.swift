@@ -50,10 +50,7 @@ enum RowText {
     }
 
     /// `≋ hearth · step 1 of 3 · 2`: a chain block's head line.
-    static func chainHead(_ c: PhoneChain) -> String {
-        let step = c.steps > 0 ? " · step \(c.step) of \(c.steps)" : ""
-        return "≋ \(c.name)\(step) · \(c.count)"
-    }
+    static func chainHead(_ c: PhoneChain) -> String { c.headLine }
 
     /// `≋ hearth`: the chain of a row drawn outside its block (a held or a lone member).
     static func chainTag(_ s: PhoneSession) -> String? {

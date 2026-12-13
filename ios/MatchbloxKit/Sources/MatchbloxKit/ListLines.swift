@@ -4,12 +4,13 @@ import Foundation
 public enum ListLine: Equatable, Sendable {
     /// A session drawn on its own: a card, a line, or a row tagged with its chain.
     case row(PhoneSession)
-    /// A chain block's head line: its name, step and count.
-    case chainHead(PhoneChain)
+    /// A chain block's head line: its name, step and count. `head` is the chain's head row, its
+    /// stoker's agent, when the desk lists one: a tap on the line opens it.
+    case chainHead(PhoneChain, head: PhoneSession?)
     /// A member drawn in its block: `├`, or `└` when it is the block's last line.
     case member(PhoneSession, last: Bool)
     /// A held member of the chain above, muted: it is listed in HELD.
-    case heldLine(name: String, until: Date?, last: Bool)
+    case heldLine(PhoneSession, last: Bool)
     /// A closed group of quiet rows: one line that opens on a tap.
     case fold(kind: Fold, count: Int)
 }
@@ -47,9 +48,10 @@ public enum ListLines {
             let key = ChainKey(host: row.host, id: row.chainID)
             if row.inBlock, let chain = chains.first(where: { $0.host == row.host && $0.id == row.chainID }) {
                 guard drawn.insert(key).inserted else { continue }
-                let members = rows.filter { $0.inBlock && $0.host == row.host && $0.chainID == row.chainID }
+                let block = rows.filter { $0.inBlock && $0.host == row.host && $0.chainID == row.chainID }
+                let members = block.filter { !$0.head }
                 let off = heldOf(key, held, besides: rows)
-                out.append(.chainHead(chain))
+                out.append(.chainHead(chain, head: block.first { $0.head }))
                 for (i, m) in members.enumerated() {
                     out.append(.member(m, last: off.isEmpty && i == members.count - 1))
                 }
@@ -73,6 +75,6 @@ public enum ListLines {
     }
 
     private static func heldLines(_ held: [PhoneSession]) -> [ListLine] {
-        held.enumerated().map { i, h in .heldLine(name: h.name, until: h.heldUntil, last: i == held.count - 1) }
+        held.enumerated().map { i, h in .heldLine(h, last: i == held.count - 1) }
     }
 }

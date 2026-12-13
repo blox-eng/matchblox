@@ -2,6 +2,7 @@ package service
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -27,6 +28,8 @@ func (s *Service) placeAt(pane, text string) proto.Result {
 		return proto.Result{Err: sessionEnded}
 	}
 	s.Place.Set(useKey(x), p, s.now())
+	// A doc sent outside the lock may share this array: write a copy.
+	s.cur.Sessions = slices.Clone(s.cur.Sessions)
 	for i := range s.cur.Sessions {
 		if s.cur.Sessions[i].Pane == pane {
 			s.cur.Sessions[i].Place = p

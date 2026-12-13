@@ -256,28 +256,34 @@ struct NeedsYouView: View {
             rowView(NeedsYouModel.Row(link: link, session: s))
         case .line(let link, .member(let s, let last)):
             rowView(NeedsYouModel.Row(link: link, session: s), branch: last ? "└" : "├")
-        case .line(_, .chainHead(let c)):
+        case .line(let link, .chainHead(let c, let head)):
             Text(RowText.chainHead(c))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.muted)
+                .foregroundStyle(head?.asks == true ? Theme.fg : Theme.muted)
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { if let head { tap(NeedsYouModel.Row(link: link, session: head)) } }
                 .plainRow()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(RowText.chainHead(c))
+                .accessibilityAddTraits(head == nil ? [] : .isButton)
                 .accessibilityIdentifier("chain-\(c.host)-\(c.id)")
-        case .line(_, .heldLine(let name, let until, let last)):
+        case .line(_, .heldLine(let s, let last)):
             HStack(spacing: 10) {
                 Text(last ? "└" : "├").foregroundStyle(Theme.faint)
-                Text("\(name) · \(RowText.heldLine(until: until))")
+                Text("\(s.name) · \(RowText.heldLine(until: s.heldUntil))")
                     .foregroundStyle(Theme.faint)
                     .lineLimit(1)
             }
             .font(.footnote)
             .plainRow()
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("held-line-\(name)")
-        case .line(_, .fold(let kind, let count)):
-            Button { model.toggle(kind) } label: {
+            .accessibilityIdentifier("held-line-\(s.name)")
+        case .line(let link, .fold(let kind, let count)):
+            Button { model.toggle(kind, link: link) } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: model.openFolds.contains(kind) ? "chevron.down" : "chevron.right")
+                    Image(systemName: model.isOpen(kind, link: link) ? "chevron.down" : "chevron.right")
                         .font(.caption2)
                     Text(RowText.fold(kind, count: count))
                     Spacer(minLength: 0)
@@ -287,7 +293,7 @@ struct NeedsYouView: View {
             }
             .buttonStyle(.plain)
             .plainRow()
-            .accessibilityValue(model.openFolds.contains(kind) ? "open" : "closed")
+            .accessibilityValue(model.isOpen(kind, link: link) ? "open" : "closed")
             .accessibilityIdentifier("fold-\(kind.rawValue)")
         }
     }

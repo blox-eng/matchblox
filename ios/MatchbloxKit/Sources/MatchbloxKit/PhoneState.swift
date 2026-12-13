@@ -358,6 +358,14 @@ public struct PhoneChain: Codable, Equatable, Sendable {
         self.waits = waits
     }
 
+    /// `≋ hearth · step 1 of 3 · 2`, with `+ 2 wait` for members not started yet: the block's
+    /// head line, as the console draws it.
+    public var headLine: String {
+        let step = steps > 0 ? " · step \(step) of \(steps)" : ""
+        let wait = waits > 0 ? " + \(waits) wait" : ""
+        return "≋ \(name)\(step) · \(count)\(wait)"
+    }
+
     enum CodingKeys: String, CodingKey {
         case name, count, id, host, step, steps, waits
     }

@@ -18,15 +18,15 @@ final class ListLinesTests: XCTestCase {
     func testABlockDrawsItsHeadAndLinks() {
         let a = row("a", chain: "c1", inBlock: true), b = row("b", chain: "c1", inBlock: true)
         let lines = ListLines.lines(group: "WORKING", rows: [a, b], chains: [c1], held: [], open: [])
-        XCTAssertEqual(lines, [.chainHead(c1), .member(a, last: false), .member(b, last: true)])
+        XCTAssertEqual(lines, [.chainHead(c1, head: nil), .member(a, last: false), .member(b, last: true)])
     }
 
     func testAHeldMemberIsAMutedLineInItsBlock() {
         let a = row("a", chain: "c1", inBlock: true), b = row("b", chain: "c1", inBlock: true)
         let h = row("h", group: "HELD", chain: "c1")
         let lines = ListLines.lines(group: "WORKING", rows: [a, b], chains: [c1], held: [h], open: [])
-        XCTAssertEqual(lines, [.chainHead(c1), .member(a, last: false), .member(b, last: false),
-                               .heldLine(name: "h", until: nil, last: true)])
+        XCTAssertEqual(lines, [.chainHead(c1, head: nil), .member(a, last: false), .member(b, last: false),
+                               .heldLine(h, last: true)])
     }
 
     func testALoneMemberIsAPlainRowThenItsHeldLine() {
@@ -34,7 +34,7 @@ final class ListLinesTests: XCTestCase {
         let until = Date(timeIntervalSince1970: 1_800_000_000)
         let h = row("h", group: "HELD", chain: "c1", until: until)
         let lines = ListLines.lines(group: "WORKING", rows: [a], chains: [], held: [h], open: [])
-        XCTAssertEqual(lines, [.row(a), .heldLine(name: "h", until: until, last: true)])
+        XCTAssertEqual(lines, [.row(a), .heldLine(h, last: true)])
     }
 
     func testTwoHostsWithOneChainIDStayTwoBlocks() {
@@ -43,8 +43,8 @@ final class ListLinesTests: XCTestCase {
         let x = row("x", host: "build-box", chain: "c1", inBlock: true)
         let y = row("y", host: "build-box", chain: "c1", inBlock: true)
         let lines = ListLines.lines(group: "WORKING", rows: [a, b, x, y], chains: [c1, c1box], held: [], open: [])
-        XCTAssertEqual(lines, [.chainHead(c1), .member(a, last: false), .member(b, last: true),
-                               .chainHead(c1box), .member(x, last: false), .member(y, last: true)])
+        XCTAssertEqual(lines, [.chainHead(c1, head: nil), .member(a, last: false), .member(b, last: true),
+                               .chainHead(c1box, head: nil), .member(x, last: false), .member(y, last: true)])
     }
 
     func testAnOldDeskDrawsPlainRows() throws {
@@ -61,7 +61,7 @@ final class ListLinesTests: XCTestCase {
         let a = row("a", chain: "c1")
         let h = row("h", group: "HELD", chain: "c1")
         let lines = ListLines.lines(group: "WORKING", rows: [a], chains: [], held: [h], open: [])
-        XCTAssertEqual(lines.last, .heldLine(name: "h", until: nil, last: true))
+        XCTAssertEqual(lines.last, .heldLine(h, last: true))
     }
 
     func testQuietSplitsIntoQuietAndEndedFolds() {
@@ -78,6 +78,22 @@ final class ListLinesTests: XCTestCase {
         let e = row("e", group: "QUIET", dot: "d")
         XCTAssertEqual(ListLines.lines(group: "QUIET", rows: [e], chains: [], held: [], open: []),
                        [.fold(kind: .ended, count: 1)])
+    }
+
+    func testAHeadRowIsTheBlocksHeadNotAMember() {
+        var h = row("stoker", chain: "c1", inBlock: true)
+        h.head = true
+        let a = row("a", chain: "c1", inBlock: true), b = row("b", chain: "c1", inBlock: true)
+        let lines = ListLines.lines(group: "WORKING", rows: [h, a, b], chains: [c1], held: [], open: [])
+        XCTAssertEqual(lines, [.chainHead(c1, head: h), .member(a, last: false), .member(b, last: true)])
+    }
+
+    func testTheHeadLineCountsItsStepAndWaits() {
+        XCTAssertEqual(PhoneChain(name: "hearth", count: 2, id: "c1", host: "desk", step: 1, steps: 3).headLine,
+                       "≋ hearth · step 1 of 3 · 2")
+        XCTAssertEqual(PhoneChain(name: "hearth", count: 1, id: "c1", host: "desk", step: 1, steps: 3, waits: 2).headLine,
+                       "≋ hearth · step 1 of 3 · 1 + 2 wait")
+        XCTAssertEqual(PhoneChain(name: "hearth", count: 2).headLine, "≋ hearth · 2")
     }
 
     func testTheDemoVectorDecodesItsBlocks() throws {

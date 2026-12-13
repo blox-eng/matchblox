@@ -112,22 +112,23 @@ struct MacListView: View {
             sessionRow(NeedsYouModel.Row(link: link, session: s))
         case .line(let link, .member(let s, let last)):
             sessionRow(NeedsYouModel.Row(link: link, session: s), branch: last ? "└" : "├")
-        case .line(_, .chainHead(let c)):
+        case .line(let link, .chainHead(let c, let head)):
             Text(RowText.chainHead(c))
                 .font(MacType.small.weight(.semibold))
                 .foregroundStyle(Tokens.muted)
-                .selectionDisabled()
+                .tag(head.map { NeedsYouModel.Row(link: link, session: $0).id })
+                .selectionDisabled(head == nil)
                 .accessibilityIdentifier("chain-\(c.host)-\(c.id)")
-        case .line(_, .heldLine(let name, let until, let last)):
-            Text("\(last ? "└" : "├") \(name) · \(RowText.heldLine(until: until))")
+        case .line(_, .heldLine(let s, let last)):
+            Text("\(last ? "└" : "├") \(s.name) · \(RowText.heldLine(until: s.heldUntil))")
                 .font(MacType.small)
                 .foregroundStyle(Tokens.faint)
                 .selectionDisabled()
-                .accessibilityIdentifier("held-line-\(name)")
-        case .line(_, .fold(let kind, let count)):
-            Button { model.toggle(kind) } label: {
+                .accessibilityIdentifier("held-line-\(s.name)")
+        case .line(let link, .fold(let kind, let count)):
+            Button { model.toggle(kind, link: link) } label: {
                 Label(RowText.fold(kind, count: count),
-                      systemImage: model.openFolds.contains(kind) ? "chevron.down" : "chevron.right")
+                      systemImage: model.isOpen(kind, link: link) ? "chevron.down" : "chevron.right")
             }
             .buttonStyle(.plain)
             .font(MacType.small)

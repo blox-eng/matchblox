@@ -34,6 +34,14 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(byIndex[1], 1000)
     }
 
+    func testADropDownTheGroupLandsBelowItsNeighbour() {
+        // a (top) moves below c: offset 3 counts a before it leaves.
+        let moves = Places.moves([3000, 2000, 1000], from: 0, to: 3)
+        XCTAssertEqual(moves.map(\.index), [0])
+        XCTAssertLessThan(moves[0].place, 1000)
+        XCTAssertGreaterThan(moves[0].place, 0)
+    }
+
     func testADropInPlaceSendsNothing() {
         XCTAssertTrue(Places.moves([2000, 1000], from: 0, to: 0).isEmpty)
         XCTAssertTrue(Places.moves([2000, 1000], from: 0, to: 1).isEmpty)

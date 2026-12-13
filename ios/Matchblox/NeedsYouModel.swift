@@ -92,9 +92,9 @@ final class NeedsYouModel {
             case .line(let link, let line):
                 switch line {
                 case .row(let s), .member(let s, _): return "\(link) \(s.linkKey)"
-                case .chainHead(let c): return "chain-\(c.host)-\(c.id)"
-                case .heldLine(let name, _, _): return "held-line-\(link)-\(name)"
-                case .fold(let kind, _): return "fold-\(kind.rawValue)"
+                case .chainHead(let c, _): return "\(link) chain-\(c.host)-\(c.id)"
+                case .heldLine(let s, _): return "\(link) held \(s.linkKey)"
+                case .fold(let kind, _): return "\(link) fold-\(kind.rawValue)"
                 }
             }
         }
@@ -285,11 +285,13 @@ final class NeedsYouModel {
         }
     }
 
-    /// The folds of QUIET the person opened; closed at start.
-    var openFolds: Set<Fold> = []
+    /// The folds of QUIET the person opened, by link; closed at start.
+    var openFolds: [Int: Set<Fold>] = [:]
 
-    func toggle(_ fold: Fold) {
-        if openFolds.contains(fold) { openFolds.remove(fold) } else { openFolds.insert(fold) }
+    func isOpen(_ fold: Fold, link: Int) -> Bool { openFolds[link, default: []].contains(fold) }
+
+    func toggle(_ fold: Fold, link: Int) {
+        if isOpen(fold, link: link) { openFolds[link, default: []].remove(fold) } else { openFolds[link, default: []].insert(fold) }
     }
 
     /// A section's lines: each link's run of rows laid out with its desk's chains and HELD rows
@@ -302,7 +304,7 @@ final class NeedsYouModel {
             guard !run.isEmpty else { return }
             let chains = links.first { $0.id == runLink }?.state?.chains ?? []
             let held = lists.first { $0.link.id == runLink }?.list.groups.first { $0.name == "HELD" }?.rows ?? []
-            out += ListLines.lines(group: section.name, rows: run, chains: chains, held: held, open: openFolds)
+            out += ListLines.lines(group: section.name, rows: run, chains: chains, held: held, open: openFolds[runLink] ?? [])
                 .map { Shown.line(link: runLink, $0) }
             run = []
         }
