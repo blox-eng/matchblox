@@ -258,18 +258,15 @@ struct NeedsYouView: View {
             // The head row is the block's head: its line names the chain, and it opens, swipes
             // and holds as the stoker's row always has.
             rowView(NeedsYouModel.Row(link: link, session: head), chain: c)
-        case .line(let link, .chainHead(let c, nil)):
+        case .line(_, .chainHead(let c, nil)):
             Text(RowText.chainHead(c))
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(head?.asks == true ? Theme.fg : Theme.muted)
+                .foregroundStyle(Theme.muted)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { if let head { tap(NeedsYouModel.Row(link: link, session: head)) } }
                 .plainRow()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(RowText.chainHead(c))
-                .accessibilityAddTraits(head == nil ? [] : .isButton)
                 .accessibilityIdentifier("chain-\(c.host)-\(c.id)")
         case .line(_, .heldLine(let s, let last)):
             HStack(spacing: 10) {
