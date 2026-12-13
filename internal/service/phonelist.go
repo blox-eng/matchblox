@@ -22,6 +22,12 @@ const linking = "linking…"
 // its state. A machine the desk cannot reach now lists none of its rows,
 // not even the last ones it sent.
 func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) proto.PhoneState {
+	return phoneListSettled(self, home, links, nil)
+}
+
+// phoneListSettled is phoneList with the rows in the order settle draws;
+// nil draws the desk's order as it is.
+func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLink, settle func([]desklist.Row) []desklist.Row) proto.PhoneState {
 	own := proto.Phone(home, self.Name)
 	self.Reachable, self.Meters = true, own.Meters
 	p := proto.PhoneState{Host: self.Name, At: home.At, Sessions: []proto.PhoneSession{},
@@ -55,6 +61,9 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 		p.Hosts = append(p.Hosts, h)
 	}
 	rows, ix := desklist.Build(in)
+	if settle != nil {
+		rows = settle(rows)
+	}
 	reviewed := push.Reviewed(home)
 	sent := map[desklist.ChainKey]bool{}
 	for _, r := range rows {

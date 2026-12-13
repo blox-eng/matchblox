@@ -181,6 +181,7 @@ func (m *Model) refresh() {
 		in.Hosts = append(in.Hosts, h)
 	}
 	rows, ix := desklist.Build(in)
+	rows, m.settleWait = m.listSettle.Apply(rows, m.now())
 	if m.tab == tabSessions && m.inList() && m.now().Sub(m.listKeyAt) < listHold {
 		rows = desklist.Hold(m.drawn, rows) // no row moves for use under a key
 	}

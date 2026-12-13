@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 )
 
@@ -72,13 +73,20 @@ func TestTheListHoldsWhileYouMoveInIt(t *testing.T) {
 	}
 }
 
+// TestTheListMovesFiveSecondsLater: 5 s after the last key the hold ends,
+// and the move then waits the list's settle (desklist.SettleFor).
 func TestTheListMovesFiveSecondsLater(t *testing.T) {
 	m, desk, _, clock := holdConsole(t)
 	m = pressOn(m, "down")
 	*clock = clock.Add(5 * time.Second)
 	next, _ := m.Update(stateMsg(withDeskUse(desk, "cold", 9)))
+	if got := quietOrder(next.(Model)); len(got) > 0 && got[0] == "cold" {
+		t.Fatalf("QUIET = %v at once: the move must settle first", got)
+	}
+	*clock = clock.Add(desklist.SettleFor)
+	next, _ = next.(Model).Update(settleMsg{})
 	if got := quietOrder(next.(Model)); len(got) == 0 || got[0] != "cold" {
-		t.Fatalf("QUIET = %v 5 s after the last key: cold must lead", got)
+		t.Fatalf("QUIET = %v once the list settled: cold must lead", got)
 	}
 }
 

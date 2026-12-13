@@ -331,3 +331,18 @@ func TestPhoneListKeepsTheOldChainName(t *testing.T) {
 		t.Errorf("chain-a's chain name is %q, want chain-a", p.Chain)
 	}
 }
+
+// TestPhoneListDrawsTheSettledOrder: the phone gets its rows in the order
+// the settle draws, not the desk's fresh one.
+func TestPhoneListDrawsTheSettledOrder(t *testing.T) {
+	d := twoHosts(t).Hosts[0].State.Doc
+	fresh := phoneList(proto.PhoneHost{Name: "desk"}, d, nil)
+	reversed := phoneListSettled(proto.PhoneHost{Name: "desk"}, d, nil, func(rows []desklist.Row) []desklist.Row {
+		out := slices.Clone(rows)
+		slices.Reverse(out)
+		return out
+	})
+	if len(fresh.Sessions) < 2 || reversed.Sessions[0].ID != fresh.Sessions[len(fresh.Sessions)-1].ID {
+		t.Fatalf("settled order not drawn: first %q, want %q", reversed.Sessions[0].Name, fresh.Sessions[len(fresh.Sessions)-1].Name)
+	}
+}
