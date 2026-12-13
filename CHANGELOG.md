@@ -10,7 +10,7 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Added
 
-- **Hold the match right on Needs you.** The match rests at the bottom
+- **Hold the match on Needs you.** The match rests at the bottom
   of the list Pocket opens to. Hold it, and a panel rises over the list
   with what it heard and the answer; a tap closes it. The separate
   Stoker screen and its settings row are gone (#682).
