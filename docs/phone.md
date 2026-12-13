@@ -24,7 +24,21 @@ screen.
 
 - The groups are the console's: `NEEDS YOU`, `WORKING`, `QUIET` and
   `HELD`, with the same order inside each group and the same chain heads:
-  the sessions you use most first (see [The list](console.md#the-list)).
+  your own order first, then the sessions you use most (see
+  [The list](console.md#the-list)). Rows wait until the list has been
+  still for 3 seconds before they move, so working sessions do not
+  shuffle it; a session that starts asking moves up at once.
+- **Drag a row** to put it in your own place inside its group: hold it,
+  then move it. A chain moves as one block, by its head line. The machine
+  of the session keeps the place, so the console and the Mac app show the
+  same order.
+- **A chain** is a block: a head line, `≋ hearth · step 1 of 3 · 2`, and
+  its sessions under it, linked by `├` and `└`. A held session of the
+  chain sits in `HELD` and leaves a faint line in the block, `Held until
+  23:30 · below`. A chain with one session left is a plain row with its
+  chain's tag.
+- **`QUIET` folds** into one line each for sessions at rest and sessions
+  whose turn ended: `3 quiet`, `1 ended`. Tap a line to open it.
   While your finger is on the list, its rows keep their places; they
   slide to the new order five seconds after you let go.
   The desk builds the list once, for its console and for the phone, so a
@@ -185,8 +199,10 @@ new one closes the one before.
 - **The list:** on an iPhone, the session fills the screen. Tap the
   sidebar button, or swipe in from the left edge, and Needs you slides in
   over it. Tap another row to switch, or tap the dimmed edge to put the
-  list away. On an iPad, Needs you stays at the left as a sidebar, and
-  the sidebar button folds it away and brings it back.
+  list away. On an iPad, Needs you is a sidebar at the left: a tap on a
+  session that asks nothing opens it and folds the sidebar away, and the
+  sidebar button brings it back. A session that asks keeps the sidebar
+  beside its answer. The Mac app does the same.
 - Open the matchbox tray and tap `BOX` to go home; the keyboard goes
   down with it.
 - **Scroll** with your finger, as in any iOS app: the swipe coasts, and it
