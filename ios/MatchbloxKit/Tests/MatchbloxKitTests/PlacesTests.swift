@@ -25,13 +25,21 @@ final class PlacesTests: XCTestCase {
         XCTAssertGreaterThan(moves[0].place, 2000)
     }
 
-    func testADropAmongUnplacedRowsPlacesTheGroup() {
-        // c moves to the top of three rows with no place: each takes a place in the new order.
+    func testATopDropAmongUnplacedRowsSetsOnePlace() {
+        // c moves to the top of three rows with no place: a place above 0 leads them all.
         let moves = Places.moves([0, 0, 0], from: 2, to: 0)
+        XCTAssertEqual(moves.map(\.index), [2])
+        XCTAssertEqual(moves[0].place, 1000)
+    }
+
+    func testADropBetweenUnplacedRowsPlacesTheGroup() {
+        // a moves between b and c, none placed: no number fits, so each takes a place in the new
+        // order b, a, c.
+        let moves = Places.moves([0, 0, 0], from: 0, to: 2)
         let byIndex = Dictionary(uniqueKeysWithValues: moves.map { ($0.index, $0.place) })
-        XCTAssertEqual(byIndex[2], 3000)
+        XCTAssertEqual(byIndex[1], 3000)
         XCTAssertEqual(byIndex[0], 2000)
-        XCTAssertEqual(byIndex[1], 1000)
+        XCTAssertEqual(byIndex[2], 1000)
     }
 
     func testADropDownTheGroupLandsBelowItsNeighbour() {

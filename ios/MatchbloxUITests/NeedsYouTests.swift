@@ -541,10 +541,6 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(last(app), "snooze:%3 host=build-box text=asks confirm= id=16f9d9591599")
     }
 
-    // MARK: Helpers
-
-    /// A row by its machine and name, scrolled into view.
-    @MainActor
     /// A chain draws as one block under its head line, and QUIET folds into one line that opens
     /// on a tap.
     @MainActor
@@ -565,6 +561,10 @@ final class NeedsYouTests: XCTestCase {
         keep(app, "chain block and quiet fold")
     }
 
+    // MARK: Helpers
+
+    /// A row by its machine and name, scrolled into view.
+    @MainActor
     private func row(_ app: XCUIApplication, _ host: String, _ name: String) -> XCUIElement {
         let row = app.descendants(matching: .any)["row-\(host)-\(name)"]
         for _ in 0..<10 {
