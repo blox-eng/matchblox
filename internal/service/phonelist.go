@@ -1,6 +1,8 @@
 package service
 
 import (
+	"cmp"
+
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
@@ -23,7 +25,7 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 	own := proto.Phone(home, self.Name)
 	self.Reachable, self.Meters = true, own.Meters
 	p := proto.PhoneState{Host: self.Name, At: home.At, Sessions: []proto.PhoneSession{},
-		Chains: own.Chains, Meters: own.Meters, Hosts: []proto.PhoneHost{self}}
+		Meters: own.Meters, Hosts: []proto.PhoneHost{self}}
 	in := desklist.Input{Hosts: []desklist.HostState{{Name: self.Name, State: proto.State{Doc: home}}}}
 	docs := map[string]state.Doc{self.Name: home}
 	cards := map[string]map[string]proto.PhoneSession{self.Name: byPhoneID(own)}
@@ -43,7 +45,6 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 			h.Reachable = true
 			ps := proto.Phone(l.State.Doc, l.Name)
 			h.Meters = ps.Meters
-			p.Chains = append(p.Chains, ps.Chains...)
 			in.Hosts = append(in.Hosts, desklist.HostState{Name: l.Name, State: *l.State})
 			docs[l.Name], cards[l.Name] = l.State.Doc, byPhoneID(ps)
 		case linkBlocked:
@@ -55,6 +56,7 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 	}
 	rows, ix := desklist.Build(in)
 	reviewed := push.Reviewed(home)
+	sent := map[desklist.ChainKey]bool{}
 	for _, r := range rows {
 		host, doc := r.Session.Host, docs[r.Session.Host]
 		ps, ok := cards[host][sample.PhoneID(r.Session)]
@@ -67,9 +69,25 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 		if h, held := desklist.HoldOf(doc.Holds, r.Session); held {
 			ps.HeldUntil = h.Until
 		}
+		ps.ChainID, ps.InBlock, ps.Head = cmp.Or(r.Chain, r.Tag), r.Chain != "", r.Head
+		if k := (desklist.ChainKey{Host: host, ID: r.Chain}); r.Chain != "" && !sent[k] {
+			sent[k] = true
+			p.Chains = append(p.Chains, phoneChain(k, ix.Blocks[k], docs[host]))
+		}
 		p.Sessions = append(p.Sessions, ps)
 	}
 	return p
+}
+
+// phoneChain is block b of chain k, named by its host's doc.
+func phoneChain(k desklist.ChainKey, b desklist.Block, doc state.Doc) proto.PhoneChain {
+	c := proto.PhoneChain{ID: k.ID, Host: k.Host, Count: len(b.Members), Step: b.Step, Steps: b.Steps, Waits: b.Waits}
+	for _, ch := range doc.Chains.Chains {
+		if ch.ID == k.ID {
+			c.Name = ch.Name
+		}
+	}
+	return c
 }
 
 func byPhoneID(p proto.PhoneState) map[string]proto.PhoneSession {

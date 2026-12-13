@@ -30,6 +30,9 @@
         "agent": "claude",
         "host": "desk",
         "repo": "matchblox",
+        "chain_id": "c1",
+        "in_block": true,
+        "head": true,
         "word": "idle",
         "busy": false,
         "permits": true,
@@ -50,6 +53,8 @@
         "host": "desk",
         "repo": "matchblox",
         "chain": "chain-a",
+        "chain_id": "c1",
+        "in_block": true,
         "word": "busy",
         "busy": true,
         "said": [
@@ -67,6 +72,8 @@
         "host": "desk",
         "repo": "matchblox",
         "chain": "chain-a",
+        "chain_id": "c1",
+        "in_block": true,
         "word": "idle",
         "busy": false,
         "said": [
@@ -170,6 +177,9 @@
         "agent": "",
         "host": "build-box",
         "repo": "",
+        "chain_id": "c2",
+        "in_block": true,
+        "head": true,
         "word": "idle",
         "busy": false,
         "group": "WORKING",
@@ -184,6 +194,8 @@
         "host": "build-box",
         "repo": "matchblox",
         "chain": "chain-x",
+        "chain_id": "c2",
+        "in_block": true,
         "word": "busy",
         "busy": true,
         "said": [
@@ -201,6 +213,8 @@
         "host": "build-box",
         "repo": "matchblox",
         "chain": "chain-x",
+        "chain_id": "c2",
+        "in_block": true,
         "word": "idle",
         "busy": false,
         "said": [
@@ -318,11 +332,19 @@
     "chains": [
       {
         "name": "chain-a",
-        "count": 2
+        "count": 2,
+        "id": "c1",
+        "host": "desk",
+        "step": 1,
+        "steps": 2
       },
       {
         "name": "chain-x",
-        "count": 2
+        "count": 2,
+        "id": "c2",
+        "host": "build-box",
+        "step": 2,
+        "steps": 2
       }
     ],
     "meters": [
