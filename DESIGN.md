@@ -235,8 +235,8 @@ Rules:
    use it, in `muted`, and in the night's ink while that chain's stoker
    runs its order. It is never a match. The stoker's voice has one face:
    the stoker's head, a dark sphere with one flame inside (design/0022). It
-   stands for the stoker, never for a session, and shows only on Pocket's
-   Stoker screen.
+   stands for the stoker, never for a session, and shows only at the
+   bottom of Pocket's Needs you.
 7. Every place that shows an agent uses this match: the board's cards, the
    queue, the replay, the site, STOKED (the stoker's run), the docs, and
    later the tmux status line. A new place uses the same glyphs and motions.
@@ -836,9 +836,7 @@ The iOS app's home and the way back from a live console (design
 
 - **Home:** hosts lead (full rows; tap opens; swipe left asks to remove),
   then one `Live Activity` row (real hosts only) with its one-tap
-  `show  sessions · usage · auto` line under it, then one
-  `Talk to the stoker` row (real hosts only) that opens the Stoker screen
-  (§4, the stoker's head), then a quiet
+  `show  sessions · usage · auto` line under it, then a quiet
   `text − N pt +` line, then the footer (`demo · privacy ↗ · ♥ sponsor ↗`
   and the app version). No key belt on home.
 - **`‹ host`:** when a live console sits behind home, the top line returns
