@@ -76,6 +76,25 @@ final class NeedsYouModel {
         }
     }
 
+    /// One drawn line of a section: a line of a link's rows (`ListLine`), or a review.
+    enum Shown: Identifiable, Equatable {
+        case line(link: Int, ListLine)
+        case review(Review)
+
+        var id: String {
+            switch self {
+            case .review(let review): return "review " + review.id
+            case .line(let link, let line):
+                switch line {
+                case .row(let s), .member(let s, _): return "\(link) \(s.linkKey)"
+                case .chainHead(let c): return "chain-\(c.host)-\(c.id)"
+                case .heldLine(let name, _, _): return "held-line-\(link)-\(name)"
+                case .fold(let kind, _): return "fold-\(kind.rawValue)"
+                }
+            }
+        }
+    }
+
     /// A group of the desk's list, with its rows in the desk's order.
     struct Section: Identifiable, Equatable {
         /// The name, made unique when the desk names a group twice.
@@ -257,6 +276,44 @@ final class NeedsYouModel {
             out.items = group.ids.compactMap { byID[$0] }
             return out
         }
+    }
+
+    /// The folds of QUIET the person opened; closed at start.
+    var openFolds: Set<Fold> = []
+
+    func toggle(_ fold: Fold) {
+        if openFolds.contains(fold) { openFolds.remove(fold) } else { openFolds.insert(fold) }
+    }
+
+    /// A section's lines: each link's run of rows laid out with its desk's chains and HELD rows
+    /// (`ListLines`), and the reviews where they sit.
+    func shown(_ section: Section) -> [Shown] {
+        var out: [Shown] = []
+        var run: [PhoneSession] = []
+        var runLink = -1
+        func flush() {
+            guard !run.isEmpty else { return }
+            let chains = links.first { $0.id == runLink }?.state?.chains ?? []
+            let held = lists.first { $0.link.id == runLink }?.list.groups.first { $0.name == "HELD" }?.rows ?? []
+            out += ListLines.lines(group: section.name, rows: run, chains: chains, held: held, open: openFolds)
+                .map { Shown.line(link: runLink, $0) }
+            run = []
+        }
+        for item in section.items {
+            switch item {
+            case .session(let row):
+                if row.link != runLink {
+                    flush()
+                    runLink = row.link
+                }
+                run.append(row.session)
+            case .review(let review):
+                flush()
+                out.append(.review(review))
+            }
+        }
+        flush()
+        return out
     }
 
     /// The order the list last showed, by group.

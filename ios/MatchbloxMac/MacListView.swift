@@ -41,10 +41,14 @@ struct MacListView: View {
                 let rows = section.rows.filter { SessionSearch.matches($0.session, query: query) }
                 if !rows.isEmpty {
                     Section {
-                        ForEach(rows) { row in
-                            MacRow(row: row, model: model)
-                                .tag(row.id)
-                                .contextMenu { menu(row) }
+                        if query.isEmpty {
+                            ForEach(model.shown(section)) { shown in
+                                line(shown)
+                            }
+                        } else {
+                            ForEach(rows) { row in
+                                sessionRow(row)
+                            }
                         }
                     } header: {
                         header(section.name, count: query.isEmpty ? section.count : rows.count)
@@ -82,6 +86,51 @@ struct MacListView: View {
         .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.12), value: model.sections.flatMap(\.rows).map(\.id))
         .overlay { loadingDots }
         .animation(.easeOut(duration: 0.35), value: model.loading)
+    }
+
+    private func sessionRow(_ row: NeedsYouModel.Row, branch: String = "") -> some View {
+        HStack(spacing: 6) {
+            if !branch.isEmpty {
+                Text(branch).foregroundStyle(Tokens.faint).accessibilityHidden(true)
+            }
+            MacRow(row: row, model: model)
+        }
+        .tag(row.id)
+        .contextMenu { menu(row) }
+    }
+
+    /// One drawn line of a section, as Pocket draws it (`NeedsYouModel.shown`).
+    @ViewBuilder private func line(_ shown: NeedsYouModel.Shown) -> some View {
+        switch shown {
+        case .review:
+            EmptyView()
+        case .line(let link, .row(let s)):
+            sessionRow(NeedsYouModel.Row(link: link, session: s))
+        case .line(let link, .member(let s, let last)):
+            sessionRow(NeedsYouModel.Row(link: link, session: s), branch: last ? "└" : "├")
+        case .line(_, .chainHead(let c)):
+            Text(RowText.chainHead(c))
+                .font(MacType.small.weight(.semibold))
+                .foregroundStyle(Tokens.muted)
+                .selectionDisabled()
+                .accessibilityIdentifier("chain-\(c.host)-\(c.id)")
+        case .line(_, .heldLine(let name, let until, let last)):
+            Text("\(last ? "└" : "├") \(name) · \(RowText.heldLine(until: until))")
+                .font(MacType.small)
+                .foregroundStyle(Tokens.faint)
+                .selectionDisabled()
+                .accessibilityIdentifier("held-line-\(name)")
+        case .line(_, .fold(let kind, let count)):
+            Button { model.toggle(kind) } label: {
+                Label(RowText.fold(kind, count: count),
+                      systemImage: model.openFolds.contains(kind) ? "chevron.down" : "chevron.right")
+            }
+            .buttonStyle(.plain)
+            .font(MacType.small)
+            .foregroundStyle(Tokens.muted)
+            .selectionDisabled()
+            .accessibilityIdentifier("fold-\(kind.rawValue)")
+        }
     }
 
     private var noMatch: Bool {

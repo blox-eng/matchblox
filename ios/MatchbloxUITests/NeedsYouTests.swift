@@ -514,6 +514,26 @@ final class NeedsYouTests: XCTestCase {
 
     /// A row by its machine and name, scrolled into view.
     @MainActor
+    /// A chain draws as one block under its head line, and QUIET folds into one line that opens
+    /// on a tap.
+    @MainActor
+    func testAChainDrawsAsABlockAndQuietFolds() {
+        let app = launched()
+        let head = app.descendants(matching: .any)["chain-desk-c1"]
+        XCTAssertTrue(head.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(head.label.contains("≋") && head.label.contains("step"), head.label)
+        let fold = app.buttons["fold-quiet"]
+        for _ in 0..<10 where !(fold.exists && fold.isHittable) {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(fold.isHittable, app.debugDescription)
+        XCTAssertEqual(fold.value as? String, "closed")
+        XCTAssertFalse(app.descendants(matching: .any)["row-desk-cold"].exists, "a closed fold shows its rows")
+        fold.tap()
+        XCTAssertTrue(row(app, "desk", "cold").exists)
+        keep(app, "chain block and quiet fold")
+    }
+
     private func row(_ app: XCUIApplication, _ host: String, _ name: String) -> XCUIElement {
         let row = app.descendants(matching: .any)["row-\(host)-\(name)"]
         for _ in 0..<10 {
