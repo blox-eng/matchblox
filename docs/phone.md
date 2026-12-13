@@ -28,10 +28,9 @@ screen.
   [The list](console.md#the-list)). Rows wait until the list has been
   still for 3 seconds before they move, so working sessions do not
   shuffle it; a session that starts asking moves up at once.
-- **Drag a row** to put it in your own place inside its group: hold it,
-  then move it. A chain moves as one block, by its head line. The machine
-  of the session keeps the place, so the console and the Mac app show the
-  same order.
+- **Your own order** comes from the Mac app: drag a session there, and
+  Pocket shows it in the same place. In Pocket, a hold on a row still
+  opens its session.
 - **A chain** is a block: a head line, `≋ hearth · step 1 of 3 · 2`, and
   its sessions under it, linked by `├` and `└`. A held session of the
   chain sits in `HELD` and leaves a faint line in the block, `Held until

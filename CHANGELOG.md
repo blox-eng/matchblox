@@ -12,9 +12,9 @@ All notable changes to matchblox are in this file. The format follows
   console: a head line with its step, its sessions linked under it, and a
   faint line where a held session sat. `QUIET` folds into a quiet and an
   ended line that open on a tap.
-- **Drag sessions into your own order.** In Pocket and the Mac app, drag
-  a session or a chain to its place in its group. Each machine keeps its
-  sessions' places; the console and every phone show the same order.
+- **Drag sessions into your own order.** In the Mac app, drag a session
+  or a chain to its place in its group. Each machine keeps its sessions'
+  places; the console and every phone show the same order.
 
 ### Changed
 

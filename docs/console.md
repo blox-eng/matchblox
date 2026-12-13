@@ -92,8 +92,8 @@ waits to start counts). The one match left is a plain row with its
 chain's tag, such as `≋ hearth`. A block's head line counts its matches
 and its step: `step 1 of 3 · 2`; the stoker's own agent is neither.
 
-Inside a group, your own order comes first: in Pocket or the Mac app,
-drag a session, or a chain by its head, to its place in its group. Each
+Inside a group, your own order comes first: in the Mac app, drag a
+session, or a chain by its head, to its place in its group. Each
 machine keeps the places of its own sessions. A session that starts
 asking still goes up to `NEEDS YOU`, and goes back to its place when it
 stops. Then the sessions you use most come first. Use is what you

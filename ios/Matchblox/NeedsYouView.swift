@@ -178,12 +178,10 @@ struct NeedsYouView: View {
             notices
             ForEach(model.sections) { section in
                 Section {
+                    // No drag in Pocket: a hold opens the session (the owner, 2026-12-13: drag on
+                    // the Mac only). The order the Mac sets shows here too.
                     ForEach(model.shown(section)) { shown in
                         lineView(shown)
-                            .moveDisabled(!NeedsYouModel.movable(shown))
-                    }
-                    .onMove { from, to in
-                        Task { if let why = await model.move(section, from: from, to: to) { notice = why } }
                     }
                 } header: {
                     if !section.name.isEmpty {
@@ -256,7 +254,11 @@ struct NeedsYouView: View {
             rowView(NeedsYouModel.Row(link: link, session: s))
         case .line(let link, .member(let s, let last)):
             rowView(NeedsYouModel.Row(link: link, session: s), branch: last ? "└" : "├")
-        case .line(let link, .chainHead(let c, let head)):
+        case .line(let link, .chainHead(let c, let head?)):
+            // The head row is the block's head: its line names the chain, and it opens, swipes
+            // and holds as the stoker's row always has.
+            rowView(NeedsYouModel.Row(link: link, session: head), chain: c)
+        case .line(let link, .chainHead(let c, nil)):
             Text(RowText.chainHead(c))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(head?.asks == true ? Theme.fg : Theme.muted)
@@ -298,17 +300,18 @@ struct NeedsYouView: View {
         }
     }
 
-    private func rowView(_ row: NeedsYouModel.Row, branch: String = "") -> some View {
+    private func rowView(_ row: NeedsYouModel.Row, branch: String = "", chain: PhoneChain? = nil) -> some View {
         let s = row.session
         let line = RowText.line(s)
-        return SessionRow(row: row, place: RowText.place(s, now: model.now), away: model.away(row), branch: branch)
+        return SessionRow(row: row, place: RowText.place(s, now: model.now), away: model.away(row), branch: branch,
+                          chain: chain)
             .equatable()
             .contentShape(Rectangle())
             .onTapGesture { tap(row) }
             .onLongPressGesture(minimumDuration: 0.5) { open(row) }
             .plainRow()
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(s.name), \(s.host), \(line)")
+            .accessibilityLabel("\(chain.map(RowText.chainHead) ?? s.name), \(s.host), \(line)")
             .accessibilityHint(s.headless ? "Runs without a pane" : (s.asks ? "Opens the answer" : "Opens the session"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { tap(row) }
@@ -600,9 +603,11 @@ struct SessionRow: View, Equatable {
     let away: Bool
     /// `├` or `└` for a member drawn in its chain's block; empty for a row on its own.
     var branch = ""
+    /// The chain this row heads: its line names the chain, its step and count.
+    var chain: PhoneChain?
 
     nonisolated static func == (a: SessionRow, b: SessionRow) -> Bool {
-        a.row == b.row && a.place == b.place && a.away == b.away && a.branch == b.branch
+        a.row == b.row && a.place == b.place && a.away == b.away && a.branch == b.branch && a.chain == b.chain
     }
 
     var body: some View {
@@ -621,10 +626,11 @@ struct SessionRow: View, Equatable {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(s.name)
-                        .foregroundStyle(Theme.fg)
+                    Text(chain.map(RowText.chainHead) ?? s.name)
+                        .foregroundStyle(chain == nil ? Theme.fg : Theme.muted)
+                        .fontWeight(chain == nil ? nil : .semibold)
                         .lineLimit(1)
-                    if let tag = RowText.chainTag(s) {
+                    if chain == nil, let tag = RowText.chainTag(s) {
                         Text(tag)
                             .font(.caption)
                             .foregroundStyle(Theme.faint)

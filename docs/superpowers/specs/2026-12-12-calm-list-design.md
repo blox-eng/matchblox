@@ -21,7 +21,9 @@ The person lives in the session list. Today it moves under them:
    Pocket (iPhone) does not change.
 2. **No explanation text.** The Mac's empty pane says only "Select a
    session".
-3. **Drag to reorder.** Long-press and drag a row in Pocket or the Mac app.
+3. **Drag to reorder.** Drag a row in the Mac app. (The owner, 2026-12-13:
+   Pocket keeps hold-to-open and has no drag; a hold that dragged broke
+   it. Pocket shows the order the Mac sets.)
    The desk keeps one manual order; the console, Pocket and the Mac follow
    it. Inside a group the manual order leads, then the person's use, then
    need. A chain drags as one block and keeps its members' order.

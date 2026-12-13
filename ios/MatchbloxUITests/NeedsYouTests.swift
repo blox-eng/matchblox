@@ -546,9 +546,10 @@ final class NeedsYouTests: XCTestCase {
     @MainActor
     func testAChainDrawsAsABlockAndQuietFolds() {
         let app = launched()
-        let head = app.descendants(matching: .any)["chain-desk-c1"]
+        // c1's head row is the stoker's agent: the block's head line is that row.
+        let head = app.descendants(matching: .any)["row-desk-stoker-s1"]
         XCTAssertTrue(head.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(head.label.contains("≋") && head.label.contains("step"), head.label)
+        XCTAssertTrue(head.label.contains("≋ chain-a") && head.label.contains("step"), head.label)
         let fold = app.buttons["fold-quiet"]
         for _ in 0..<10 where !(fold.exists && fold.isHittable) {
             app.swipeUp(velocity: .slow)
