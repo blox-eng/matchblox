@@ -378,14 +378,15 @@ func Build(in Input) ([]Row, Index) {
 	l.indexChains(sessions) // a chain's group is its neediest match's in the list
 	sessions = l.addHeads(sessions, need, since)
 	rank := l.groupRanks(sessions, need)
-	use := l.useOf(sessions)
+	use, place := l.useOf(sessions), l.placeOf(sessions)
 	slices.SortStableFunc(sessions, func(a, b sample.Session) int {
 		if c := rank[KeyOf(a)] - rank[KeyOf(b)]; c != 0 {
 			return c // the groups keep their order; the order works inside them
 		}
-		// The person's use leads inside a group: a chain by its most used
-		// match, and inside a chain each match by its own.
-		if c := cmp.Or(cmp.Compare(use(b), use(a)), cmp.Compare(b.Use, a.Use)); c != 0 {
+		// The person's own place leads inside a group, then their use: a
+		// chain by its highest placed and its most used match, and inside a
+		// chain each match by its own use.
+		if c := cmp.Or(cmp.Compare(place(b), place(a)), cmp.Compare(use(b), use(a)), cmp.Compare(b.Use, a.Use)); c != 0 {
 			return c
 		}
 		return needOrder(a, b, need, since, func(h string) int { return l.at[h] })
@@ -558,17 +559,29 @@ func (l *list) indexChains(listed []sample.Session) {
 // useOf is the use a session is listed by: its own, or its chain's, the
 // most any listed match of the chain has. A head row has none of its own.
 func (l *list) useOf(ss []sample.Session) func(sample.Session) float64 {
+	return l.byChain(ss, func(s sample.Session) float64 { return s.Use })
+}
+
+// placeOf is the place a session is listed by: its own, or its chain's,
+// the highest any listed match of the chain has.
+func (l *list) placeOf(ss []sample.Session) func(sample.Session) float64 {
+	return l.byChain(ss, func(s sample.Session) float64 { return s.Place })
+}
+
+// byChain is v of a session, or for a chain's match the most v of any
+// listed match of its chain.
+func (l *list) byChain(ss []sample.Session, v func(sample.Session) float64) func(sample.Session) float64 {
 	chain := map[ChainKey]float64{}
 	for _, s := range ss {
 		if k, ok := l.ix.Of[KeyOf(s)]; ok {
-			chain[k] = max(chain[k], s.Use)
+			chain[k] = max(chain[k], v(s))
 		}
 	}
 	return func(s sample.Session) float64 {
 		if k, ok := l.ix.Of[KeyOf(s)]; ok {
 			return chain[k]
 		}
-		return s.Use
+		return v(s)
 	}
 }
 

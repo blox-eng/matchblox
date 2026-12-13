@@ -39,6 +39,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panestream"
+	"github.com/blox-eng/matchblox/internal/place"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -128,6 +129,9 @@ type Service struct {
 	// Use is the record of the person's use of each session: the list's
 	// order inside a group. Nil: no use is counted.
 	Use *engage.Store
+	// Place keeps the person's own order of sessions; nil: the order by
+	// hand is off.
+	Place *place.Store
 	// Recovery is the record of the agents on the builder's tmux server,
 	// for matchblox recover (#215). Nil: none kept.
 	Recovery *recovery.Store
@@ -881,6 +885,9 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	if s.Use != nil {
 		s.useLocked(active)
+	}
+	if s.Place != nil {
+		s.placesLocked()
 	}
 	joined, err := s.joinNewLocked(s.now())
 	if err != nil {

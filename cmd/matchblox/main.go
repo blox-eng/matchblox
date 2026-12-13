@@ -62,6 +62,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panes"
+	"github.com/blox-eng/matchblox/internal/place"
 	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/recovery"
@@ -1592,6 +1593,13 @@ func openStores(s *service.Service, dir string, stderr io.Writer) {
 		err = restartAfter(err)
 		_, _ = fmt.Fprintln(stderr, "matchblox: the order by use is off:", err)
 		s.StoreOff("engage", err)
+	}
+	if p, err := place.Open(dir); err == nil {
+		s.Place = p
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the order by hand is off:", err)
+		s.StoreOff("place", err)
 	}
 }
 

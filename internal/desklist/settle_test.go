@@ -111,3 +111,16 @@ func TestAChainChangeIsAtOnce(t *testing.T) {
 	got, _ := st.Apply(fresh, at(time.Second))
 	drawnAs(t, got, fresh)
 }
+
+func TestAPlaceChangeIsAtOnce(t *testing.T) {
+	var st Settle
+	st.Apply([]Row{rowOf(1, Working), rowOf(2, Working)}, at(0))
+	b := rowOf(2, Working)
+	b.Session.Place = 1000
+	fresh := []Row{b, rowOf(1, Working)}
+	got, wait := st.Apply(fresh, at(time.Second))
+	drawnAs(t, got, fresh)
+	if wait != 0 {
+		t.Errorf("wait %v, want none: the person's own drag shows at once", wait)
+	}
+}

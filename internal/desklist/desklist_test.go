@@ -342,3 +342,61 @@ func TestTheStepCountsAHeldMemberBefore(t *testing.T) {
 		t.Fatalf("step %d of %d; want 2 of 3: the held chain-c is step 1", b.Step, b.Steps)
 	}
 }
+
+func withPlace(t *testing.T, in Input, host, name string, p float64) {
+	t.Helper()
+	for i := range in.Hosts {
+		for j, s := range in.Hosts[i].State.Sessions {
+			if in.Hosts[i].Name == host && s.Name == name {
+				in.Hosts[i].State.Sessions[j].Place = p
+				return
+			}
+		}
+	}
+	t.Fatalf("no session %s on %s", name, host)
+}
+
+func TestAPlacedSessionLeadsItsGroup(t *testing.T) {
+	in := twoHosts(t)
+	withUse(t, in, "desk", "notes", 5)
+	withPlace(t, in, "desk", "cold", 1000)
+	rows, _ := Build(in)
+	if got := groupOrder(rows, Quiet); got[0] != "desk/cold" {
+		t.Fatalf("QUIET = %v: placed cold must lead used notes", got)
+	}
+}
+
+func TestPlacesOrderHigherFirst(t *testing.T) {
+	in := twoHosts(t)
+	withPlace(t, in, "desk", "notes", 1000)
+	withPlace(t, in, "build-box", "notes", 2000)
+	rows, _ := Build(in)
+	if got := groupOrder(rows, Quiet); !slices.Equal(got[:2], []string{"build-box/notes", "desk/notes"}) {
+		t.Fatalf("QUIET = %v: the higher place leads", got)
+	}
+}
+
+func TestAPlacedSessionThatAsksStillGoesUp(t *testing.T) {
+	in := twoHosts(t)
+	withPlace(t, in, "desk", "cold", 1000)
+	for i, s := range in.Hosts[0].State.Sessions {
+		if s.Name == "cold" {
+			in.Hosts[0].State.Sessions[i].Permits = true
+		}
+	}
+	rows, _ := Build(in)
+	if r := rowNamed(t, rows, "", "cold"); r.Group != Waits {
+		t.Fatalf("placed cold that asks is in %s, want NEEDS YOU", GroupNames[r.Group])
+	}
+}
+
+func TestAChainTakesItsHighestPlace(t *testing.T) {
+	in := twoHosts(t)
+	withUse(t, in, "desk", "pocket", 3)
+	withPlace(t, in, "build-box", "chain-y", 1000)
+	rows, _ := Build(in)
+	got := groupOrder(rows, Working)
+	if i, j := slices.Index(got, "build-box/chain-y"), slices.Index(got, "desk/pocket"); i < 0 || j < 0 || i > j {
+		t.Fatalf("WORKING = %v: the placed chain must lead used pocket", got)
+	}
+}

@@ -261,7 +261,7 @@ func yours(recID string) bool {
 		// matchblox stoker quit, new and order are the builder's in a shell too.
 		return verb != "plan" && verb != "step" && verb != "when" && verb != "quit" && verb != "new" && verb != "order-chain"
 	}
-	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
+	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, proto.PlacePrefix) || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
 }
 
 // personsOwn are the acts that change the person's own files or binary: a
@@ -326,6 +326,12 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: sessionEnded}
 		}
 		return s.park(pane, a.Text)
+	}
+	if pane, ok := strings.CutPrefix(a.RecID, proto.PlacePrefix); ok {
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
+		return s.placeAt(pane, a.Text)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "snooze:"); ok {
 		if s.agentEnded(pane, a) {

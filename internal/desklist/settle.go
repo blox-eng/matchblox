@@ -20,9 +20,10 @@ type Settle struct {
 // Apply is the order to draw for fresh at now, and how long until the
 // order may change with no new fresh: 0 when it shows fresh.
 //
-// A new or a gone session, a row that moves into NEEDS YOU, and a change
-// of chain show at once. Any other change of place waits until the order
-// has been still for SettleFor; each new change starts the wait again.
+// A new or a gone session, a row that moves into NEEDS YOU, a change of
+// chain and the person's own place show at once. Any other change of
+// place waits until the order has been still for SettleFor; each new
+// change starts the wait again.
 // Meanwhile each row keeps its drawn place and group, with fresh data.
 func (st *Settle) Apply(fresh []Row, now time.Time) ([]Row, time.Duration) {
 	if st.atOnce(fresh) {
@@ -59,7 +60,8 @@ func (st *Settle) atOnce(fresh []Row) bool {
 	for _, r := range fresh {
 		w, ok := was[r.Key]
 		if !ok || r.Group == Waits && w.Group != Waits ||
-			r.Chain != w.Chain || r.Tag != w.Tag || r.Head != w.Head {
+			r.Chain != w.Chain || r.Tag != w.Tag || r.Head != w.Head ||
+			r.Session.Place != w.Session.Place {
 			return true
 		}
 	}
