@@ -1,19 +1,23 @@
 import MatchbloxKit
 import SwiftUI
 
-/// The Stoker screen (design/0022): hold the match, ask, let go, and hear the answer. The answer
-/// comes from the live state of the paired machines; a machine out of reach adds nothing to it.
-struct StokerView: View {
-    let store: HostStore
+/// The match at the bottom of Needs you (design/0022): hold it, ask, let go, and hear the
+/// answer over the list. The answer comes from the live state of the paired machines; a machine
+/// out of reach adds nothing to it. At rest only the small match shows.
+struct StokerDock: View {
     let model: NeedsYouModel
-    let onBack: () -> Void
 
     @State private var voice = StokerVoice()
     /// True while a finger is on the match. It resets on a cancelled touch too, so the
     /// microphone never outlives the finger.
     @GestureState private var pressed = false
+    /// The panel stays up after the answer until a tap on it or the next hold.
+    @State private var open = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let restSide: CGFloat = 64
+    private static let openSide: CGFloat = 140
 
     /// Only links that stream now: a dropped link's last state is not today's truth.
     private static func live(_ model: NeedsYouModel) -> [PhoneState] {
@@ -21,33 +25,61 @@ struct StokerView: View {
     }
 
     var body: some View {
-        VStack(spacing: 20) {
-            HStack {
-                Button("‹ Home", action: onBack)
-                    .foregroundStyle(Theme.muted)
-                Spacer()
+        VStack(spacing: 12) {
+            if open {
+                panel
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            Spacer(minLength: 0)
             StokerHead(face: voice.face, words: voice.words, wordLength: voice.wordLength, reduceMotion: reduceMotion)
-                .frame(maxWidth: 300)
+                .frame(width: open ? Self.openSide : Self.restSide, height: open ? Self.openSide : Self.restSide)
                 .contentShape(Circle())
                 .gesture(hold)
+                .accessibilityLabel("Stoker")
                 .accessibilityHint("Double-tap and hold to talk, then let go.")
                 .accessibilityAddTraits(.allowsDirectInteraction)
-            VStack(spacing: 6) {
-                Text(word)
-                    .font(.footnote.weight(.semibold))
-                    .tracking(1.2)
-                    .foregroundStyle(voice.face.line == nil ? Theme.flame : Theme.warn)
-                Text(hint)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.muted)
-                    .frame(minHeight: 18)
+                .accessibilityIdentifier("stoker-match")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, open ? 16 : 4)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .background {
+            if open {
+                Theme.bg.opacity(0.96)
+                    .overlay(alignment: .top) { Rectangle().fill(Theme.hair).frame(height: 1) }
+                    .ignoresSafeArea(edges: .bottom)
+                    .onTapGesture { if voice.face.state == .rest { close() } }
             }
+        }
+        .animation(reduceMotion ? nil : .spring(duration: 0.3), value: open)
+        .onAppear { voice.states = { [model] in Self.live(model) } }
+        .onChange(of: StokerAnswer.someoneWaits(in: Self.live(model)), initial: true) { _, waits in
+            voice.setNeedsYou(waits)
+        }
+        .onChange(of: pressed) { _, down in
+            if down {
+                open = true
+                voice.press()
+            } else {
+                voice.release()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { voice.cancel() }
+        }
+        .onDisappear { voice.cancel() }
+    }
+
+    /// The state word, what was heard and the answer, over the list.
+    private var panel: some View {
+        VStack(spacing: 10) {
+            Text(word)
+                .font(.footnote.weight(.semibold))
+                .tracking(1.2)
+                .foregroundStyle(Theme.flame)
             blockedLine
-            Spacer(minLength: 0)
             if !voice.heard.isEmpty || !voice.answer.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     if !voice.heard.isEmpty {
                         Text(voice.heard).foregroundStyle(Theme.muted)
                     }
@@ -56,27 +88,22 @@ struct StokerView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
+                .padding(14)
                 .background(Theme.wash, in: RoundedRectangle(cornerRadius: 16))
+                .accessibilityIdentifier("stoker-answer")
+            } else {
+                Text(hint)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+                    .frame(minHeight: 18)
             }
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg.ignoresSafeArea())
-        .onAppear {
-            model.connect(hosts: store.all())
-            voice.states = { [model] in Self.live(model) }
-        }
-        .onChange(of: StokerAnswer.someoneWaits(in: Self.live(model)), initial: true) { _, waits in
-            voice.setNeedsYou(waits)
-        }
-        .onChange(of: pressed) { _, down in
-            if down { voice.press() } else { voice.release() }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active { voice.cancel() }
-        }
-        .onDisappear { voice.cancel() }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func close() {
+        voice.cancel()
+        open = false
     }
 
     /// The finger on the match: down listens; up, or any end of the touch, asks.
@@ -105,8 +132,7 @@ struct StokerView: View {
     }
 
     private var word: String {
-        if let line = voice.face.line { return line.uppercased() }
-        return switch voice.face.state {
+        switch voice.face.state {
         case .rest: "AT REST"
         case .listen: "LISTENING"
         case .work: "WORKING ON IT"
@@ -116,7 +142,7 @@ struct StokerView: View {
 
     private var hint: String {
         switch voice.face.state {
-        case .rest: voice.face.line == nil ? "Hold the match to talk" : "Hold and ask who waits"
+        case .rest: "Hold the match to talk. Tap here to close."
         case .listen: "Let go to send"
         case .work: ""
         case .speak: "Hold to cut in"

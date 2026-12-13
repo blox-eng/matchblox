@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the stoker says back on Pocket's Stoker screen. It answers from the live state the phone
+/// What the stoker says back from the match on Needs you. It answers from the live state the phone
 /// already streams, and never says a number it does not have (design/0022).
 public enum StokerAnswer {
     static let fallback = "I can tell you who waits, your limits and your sessions. Orders come next."

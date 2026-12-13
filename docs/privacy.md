@@ -21,7 +21,7 @@ a host — by scanning a QR code — is the only setup, and it is the consent.
 - **Face ID / Touch ID.** Handled entirely by iOS to unlock the key that opens
   your console. Biometric data never leaves your device and is never seen by us.
 - **Microphone and speech.** The microphone runs only while you hold the match
-  on the Stoker screen. What you say becomes text on your iPhone, with Apple's
+  at the bottom of Needs you. What you say becomes text on your iPhone, with Apple's
   on-device speech model. The audio and the text are not recorded, stored or
   sent to us, to your hosts or to anyone else. The answer is read aloud by the
   iPhone's own voice.

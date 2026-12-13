@@ -169,6 +169,20 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a long press opened the sheet")
     }
 
+    /// The match sits at the bottom of Needs you, one hold from the list, and settings has no
+    /// Stoker row to reach it by (design/0022, 2026-12-13).
+    @MainActor
+    func testTheMatchSitsOnNeedsYou() {
+        let app = launched()
+        let match = app.descendants(matching: .any)["stoker-match"]
+        XCTAssertTrue(match.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(match.isHittable, "the match is covered")
+        app.buttons["settings"].tap()
+        XCTAssertTrue(app.buttons["Pair a host"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Talk to the stoker"].exists, "settings still has a Stoker row")
+        XCTAssertFalse(app.descendants(matching: .any)["stoker-match"].exists, "the match shows on settings")
+    }
+
     /// A chain head with no pane opens nothing, and says so.
     @MainActor
     func testHeadlessHeadSaysSo() {
