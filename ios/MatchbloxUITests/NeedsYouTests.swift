@@ -562,11 +562,20 @@ final class NeedsYouTests: XCTestCase {
     private func row(_ app: XCUIApplication, _ host: String, _ name: String) -> XCUIElement {
         let row = app.descendants(matching: .any)["row-\(host)-\(name)"]
         for _ in 0..<10 {
-            if row.waitForExistence(timeout: 2), row.isHittable { return row }
+            if row.waitForExistence(timeout: 2), row.isHittable, clearOfTheMatch(app, row) { return row }
             app.swipeUp(velocity: .slow)
         }
         XCTFail("no row \(name) on \(host): \(app.debugDescription)")
         return row
+    }
+
+    /// The row lies wholly above the match at the bottom of Needs you. A row the list is still
+    /// carrying past the match can be hittable at its edge while a swipe at its middle lands on
+    /// the match: the list ends above the match only once it stops.
+    @MainActor
+    private func clearOfTheMatch(_ app: XCUIApplication, _ row: XCUIElement) -> Bool {
+        let match = app.descendants(matching: .any)["stoker-match"]
+        return !match.exists || row.frame.maxY <= match.frame.minY
     }
 
     @MainActor
