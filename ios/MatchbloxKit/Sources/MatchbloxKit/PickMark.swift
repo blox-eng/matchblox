@@ -150,7 +150,7 @@ public struct PickMark: Equatable, Sendable {
     /// question, the pane only hid it: the mark comes back for a tap again. Else it is gone.
     public mutating func notTyped(option: Int, session: PhoneSession) -> String {
         sending = nil
-        switch tap(option: option, session: session) {
+        return switch tap(option: option, session: session) {
         case .gone(let text): text
         default: "The pane does not show the question now; nothing was typed. Tap again to send."
         }
