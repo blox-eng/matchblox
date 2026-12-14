@@ -4,6 +4,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -921,6 +922,10 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	var alive map[string]string
 	if s.Recovery != nil {
 		live, dead, alive = recordable(s.cur.Sessions, snap.Panes, s.unitsLocked(s.cur.Sessions))
+		read := cmp.Or(snap.Read, snap.At)
+		for i := range live {
+			live[i].Alive = read
+		}
 	}
 	s.expireFocus(s.now())
 	s.cur.Push = s.PushOff

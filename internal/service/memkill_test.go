@@ -110,7 +110,7 @@ func deadAs(s *Service, status, signal int, m sample.Machine) {
 // deadTo is deadAs, with rec recording the doc.
 func deadTo(s *Service, status, signal int, m sample.Machine, rec func(state.Doc)) {
 	panes := []sample.Pane{{ID: "%4", Target: "web:1.0", Socket: recSock, Server: "100", ServerStart: "1100", Dead: true, DeadStatus: status, DeadSignal: signal}}
-	s.publish(sample.Snapshot{At: time.Now(), Panes: panes, Machine: m}, rec)
+	s.publish(sample.Snapshot{At: s.now(), Panes: panes, Machine: m}, rec)
 	memWait(s)
 }
 
@@ -750,6 +750,9 @@ func TestRecoverRightAfterAutoRecoverReopensADeadPane(t *testing.T) {
 	clk.add(20 * time.Second)
 	die()
 	deadAs(s, 0, 15, sample.Machine{})
+	if r := rowOf(s, "c1"); r.State == state.RecoverBack {
+		t.Fatalf("row %+v: back over a dead pane", r)
+	}
 	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened {
 		t.Fatalf("recover web: %+v, want reopened", r)
 	}
@@ -962,5 +965,26 @@ func TestNudgeAfterClearReachesTheNewID(t *testing.T) {
 	}
 	if len(typed) != 1 || !strings.HasSuffix(typed[0][len(typed[0])-1], s.RecoverConf.Nudge) {
 		t.Fatalf("typed %q, want the nudge once", typed)
+	}
+}
+
+// TestAKillBeforeTheSeenStampIsAKill: a sample read web's process 3 s
+// before it was published, and the OS killed web 1 s before the publish:
+// after the read, before the record stamped it seen. The kill counts, and
+// web comes back.
+func TestAKillBeforeTheSeenStampIsAKill(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	clk.add(2 * time.Minute) // the record stamps web seen again
+	panes := []sample.Pane{{ID: "%4", Target: "web:1.0", Socket: recSock, Server: "100", ServerStart: "1100"}}
+	s.publish(sample.Snapshot{At: clk.now().Add(-3 * time.Second), Sessions: []sample.Session{web}, Panes: panes}, func(state.Doc) {})
+	memWait(s)
+	log.kill(web.PID, clk.now().Add(-time.Second))
+	publishOn(s, "100")
+	memWait(s)
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	publishOn(s, "100")
+	memWait(s)
+	if r := rowOf(s, "c1"); r.State != state.RecoverBack || newSessionCalls(*ran) != 1 {
+		t.Fatalf("row %+v, ran %q: want back", r, *ran)
 	}
 }

@@ -60,8 +60,8 @@ func teamOf(t *testing.T, s *Service) []string {
 // on the new panes, and nobody heard that a mate left.
 func TestAChainOutlivesALostServer(t *testing.T) {
 	s, one, two := rebootPair(t)
-	s.publish(sample.Snapshot{At: time.Now()}, func(state.Doc) {}) // no tmux server at all
-	loseServer(s)                                                  // a new server, with a shell only
+	s.publish(sample.Snapshot{At: s.now()}, func(state.Doc) {}) // no tmux server at all
+	loseServer(s)                                               // a new server, with a shell only
 	// The new server hands out the old pane ids: %1 is now another agent.
 	other := sample.Session{Pane: "%1", PID: 300, Start: 300, SessionID: "x", Name: "other", Agent: "claude", Target: "other:1.0", Cwd: "/src/other"}
 	publishOn(s, "200", other)

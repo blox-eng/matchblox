@@ -60,7 +60,7 @@ func publishOn(s *Service, pid string, sessions ...sample.Session) {
 		panes = append(panes, sample.Pane{ID: x.Pane, Target: x.Target, Socket: recSock, Server: pid, ServerStart: "1" + pid})
 	}
 	panes = append(panes, sample.Pane{ID: "%99", Target: "shell:1.0", Socket: recSock, Server: pid, ServerStart: "1" + pid})
-	s.publish(sample.Snapshot{At: time.Now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
 }
 
 // loseServer: the builder's server died, and a new one runs only a shell.
@@ -323,7 +323,7 @@ func TestRecoverTakesAFreeName(t *testing.T) {
 	s, ran := recoverTest(t)
 	api := agentIn(t, s, "claude", "c1", "api", "%3")
 	publishOn(s, "100", api)
-	s.publish(sample.Snapshot{At: time.Now(), Panes: []sample.Pane{{ID: "%0", Target: "api:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Panes: []sample.Pane{{ID: "%0", Target: "api:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
 	res := recoverAct(t, s, proto.Recover{All: true}, "")
 	if r := rows(res)["api"]; r.State != proto.RecoverReopened || r.As != "api-2" {
 		t.Fatalf("row %+v", r)
@@ -745,7 +745,7 @@ func TestRecoverRetryAfterListCTAListsAs(t *testing.T) {
 	s, ran := recoverTest(t)
 	web := agentIn(t, s, "codex", "x1", "web", "%4")
 	publishOn(s, "100", web)
-	s.publish(sample.Snapshot{At: time.Now(), Panes: []sample.Pane{{ID: "%0", Target: "web:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Panes: []sample.Pane{{ID: "%0", Target: "web:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
 	s.TmuxOut = func([]string) (string, error) { return "", &exec.ExitError{} }
 	res := recoverAct(t, s, proto.Recover{All: true}, "")
 	if r := rows(res)["web"]; r.State != proto.RecoverCannot || r.As != "web-2" || r.Why != recoverListRetryWhy {
@@ -920,7 +920,7 @@ func deadOn(s *Service, dead string, sessions ...sample.Session) {
 	for _, x := range sessions {
 		panes = append(panes, sample.Pane{ID: x.Pane, Target: x.Target, Socket: recSock, Server: "100", ServerStart: "1100"})
 	}
-	s.publish(sample.Snapshot{At: time.Now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
 }
 
 // TestRecordableKeepsPIDAndUnit: the entry names the agent's process and

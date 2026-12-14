@@ -209,7 +209,10 @@ type Machine struct {
 }
 
 type Snapshot struct {
-	At       time.Time `json:"at"`
+	At time.Time `json:"at"`
+	// Read is when the process table that Sessions come from was read: a
+	// sample between two reads reuses the last one.
+	Read     time.Time `json:"-"`
 	Machine  Machine   `json:"machine"`
 	Sessions []Session `json:"sessions"`
 	// Children are agents another agent started, each under its Parent. They
@@ -502,6 +505,7 @@ func (s *Sampler) Sample() Snapshot {
 		s.scan(now)
 	}
 	l := s.last
+	snap.Read = s.procAt
 	snap.Sessions, snap.Children, snap.IdlePanes, snap.Orphans, snap.Top, snap.Exited = l.Sessions, l.Children, l.IdlePanes, l.Orphans, l.Top, l.Exited
 	snap.Heavy = l.Heavy
 	snap.Containers, snap.Groups, snap.GitPolling, snap.Limits, snap.Panes = l.Containers, l.Groups, l.GitPolling, l.Limits, l.Panes

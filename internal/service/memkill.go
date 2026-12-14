@@ -24,6 +24,10 @@ import (
 // off or on for its conversation.
 const memRecoverPrefix = "memrecover:"
 
+// logSkew is how much earlier than the sample's read a log record of the
+// end may be stamped: the log and the sampler read different clocks.
+const logSkew = 2 * time.Second
+
 // killWindow is how long a kill counts toward max_per_hour, and how long
 // a kill intent waits for its end.
 const killWindow = time.Hour
@@ -173,7 +177,7 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 		return
 	}
 	cfg := s.RecoverConf
-	kill, oom, err := s.MemKill.Cause(ctx, memkill.End{Unit: e.Unit, PID: e.PID, Children: e.Children, Started: e.Started, Since: e.Seen, Until: s.now().Add(2 * time.Second)})
+	kill, oom, err := s.MemKill.Cause(ctx, memkill.End{Unit: e.Unit, PID: e.PID, Children: e.Children, Started: e.Started, Since: e.AliveAt().Add(-logSkew), Until: s.now().Add(2 * time.Second)})
 	// 0 and 130 (Ctrl+C) are the person's own ends.
 	crash := p.Dead && (p.DeadSignal != 0 || p.DeadStatus != 0 && p.DeadStatus != 130)
 	k := memKill{e: e, at: kill.At, why: "memory"}
@@ -190,6 +194,7 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 		// The user journal was read: only a kernel kill could hide, and a
 		// kernel kill is a signal. A gone pane or an exit status is a quit,
 		// and the host's one alert says what matchblox cannot read.
+		s.endedCalm(key)
 		return
 	case err != nil && (crash || !p.Dead): // a quit (0, 130) needs no log
 		e.Unjudged = true
@@ -204,6 +209,7 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 		})
 		return
 	default:
+		s.endedCalm(key)
 		return
 	}
 	if s.Recovery != nil {
@@ -239,6 +245,17 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 			s.mem.due[key] = k
 		}
 	})
+}
+
+// endedCalm drops the back row of conversation key: what came back ended
+// calmly since, so "is back" is not true any more.
+func (s *Service) endedCalm(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mem.rows[key].State == state.RecoverBack {
+		delete(s.mem.rows, key)
+		s.publishRowsLocked()
+	}
 }
 
 // noKernelLog puts the host's one alert that the kernel log cannot be

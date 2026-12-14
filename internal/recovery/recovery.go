@@ -72,8 +72,11 @@ type Entry struct {
 	PID  int    `json:"pid,omitempty"`
 	Unit string `json:"unit,omitempty"`
 	// Children are the pids under the agent in the last sample that showed
-	// it: a kernel memory kill may name one. Not kept on disk.
-	Children []int `json:"-"`
+	// it: a kernel memory kill may name one. Alive is when that sample read
+	// the process table: Seen is stamped later, and only each refresh.
+	// Neither is kept on disk.
+	Children []int     `json:"-"`
+	Alive    time.Time `json:"-"`
 	// Started is when the agent's process started: where its unit's
 	// Started record is in the log.
 	Started time.Time `json:"started,omitzero"`
@@ -176,7 +179,7 @@ func (s *Store) Update(live []Entry, dead map[string]bool, alive map[string]stri
 	for i, l := range live {
 		old, had := s.by[l.key()]
 		if had && same(old, l) && now.Sub(old.Seen) < refresh {
-			old.Children = l.Children
+			old.Children, old.Alive = l.Children, l.Alive
 			live[i] = old
 			continue
 		}
@@ -244,6 +247,15 @@ func (s *Store) Update(live []Entry, dead map[string]bool, alive map[string]stri
 }
 
 // same: b is the agent of a, in the same place, in the same process.
+// AliveAt is when a sample last read e's agent alive: Alive, or for an
+// entry read from disk the earliest time that its Seen allows.
+func (e Entry) AliveAt() time.Time {
+	if !e.Alive.IsZero() {
+		return e.Alive
+	}
+	return e.Seen.Add(-refresh)
+}
+
 func same(a, b Entry) bool {
 	return a.Agent == b.Agent && a.ConversationID == b.ConversationID && a.Session == b.Session &&
 		a.Cwd == b.Cwd && a.AccountDir == b.AccountDir && a.Provider == b.Provider && a.APIKey == b.APIKey &&

@@ -69,7 +69,7 @@ func TestRecoverAfterARealServerLoss(t *testing.T) {
 			}
 		}
 	}
-	s.publish(sample.Snapshot{At: time.Now(), Sessions: sessions, Panes: ps}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Sessions: sessions, Panes: ps}, func(state.Doc) {})
 	if n := len(rec.List()); n != 3 {
 		t.Fatalf("the record holds %d entries, want 3: %+v", n, rec.List())
 	}
@@ -79,7 +79,7 @@ func TestRecoverAfterARealServerLoss(t *testing.T) {
 		t.Fatalf("kill-server: %v %s", err, out)
 	}
 	serverGone(t, sock)
-	s.publish(sample.Snapshot{At: time.Now(), Panes: sample1()}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Panes: sample1()}, func(state.Doc) {})
 
 	res := recoverAct(t, s, proto.Recover{All: true}, "")
 	if res.Err != "" {
@@ -127,7 +127,7 @@ func TestRecoverAfterARealServerLoss(t *testing.T) {
 			}
 		}
 	}
-	s.publish(sample.Snapshot{At: time.Now(), Sessions: sessions, Panes: ps}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Sessions: sessions, Panes: ps}, func(state.Doc) {})
 	res = recoverAct(t, s, proto.Recover{All: true}, "")
 	for _, r := range res.Recover {
 		if r.State != proto.RecoverLive {
@@ -225,7 +225,7 @@ func TestRecoverRespawnsTheSamePane(t *testing.T) {
 		t.Fatalf("panes %+v, want web's one", ps)
 	}
 	web.Pane, web.Target = ps[0].ID, ps[0].Target
-	s.publish(sample.Snapshot{At: time.Now(), Sessions: []sample.Session{web}, Panes: ps}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Sessions: []sample.Session{web}, Panes: ps}, func(state.Doc) {})
 
 	pid, err := tmux("display-message", "-p", "-t", web.Pane, "#{pane_pid}")
 	must(t, err)
@@ -237,7 +237,7 @@ func TestRecoverRespawnsTheSamePane(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	s.publish(sample.Snapshot{At: time.Now(), Panes: ps}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Panes: ps}, func(state.Doc) {})
 
 	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
 	if r.State != proto.RecoverReopened || r.As != "web" {
