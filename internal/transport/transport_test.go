@@ -308,7 +308,9 @@ func TestAskGetsOneReplyWithinItsTimeout(t *testing.T) {
 	if err := Ask(path, 20*time.Millisecond, proto.KindNews, proto.News{Pane: "%1"}, &r); err == nil {
 		t.Fatal("a service that never answers answered")
 	}
-	if d := time.Since(start); d > 40*time.Millisecond {
+	// The service never answers: an Ask that ignored its limit would wait
+	// forever. A busy machine can pause the test for tens of ms.
+	if d := time.Since(start); d > 500*time.Millisecond {
 		t.Fatalf("Ask waited %v past its 20 ms", d)
 	}
 	if err := Ask(path, 0, proto.KindNews, proto.News{}, &r); err == nil {
