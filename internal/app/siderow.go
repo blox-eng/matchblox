@@ -66,7 +66,7 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	case !isPending:
 	case pending.kind == actKill:
 		says = "killing"
-	case pending.kind == actPark && pending.park:
+	case pending.kind == actPark && pending.want:
 		says = "parking"
 	case pending.kind == actPark:
 		says = "letting go"
@@ -112,8 +112,12 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if m.chainPlace(s) >= 0 {
 		left += m.st.accent.Render("▸") + " "
 	}
-	room := w - lipgloss.Width(left+right) - 1
-	line := spread(left+name.Render(ansi.Truncate(title, max(room, 1), "…")), right, w)
+	recMark := m.recoverMark(s)
+	if recMark != "" {
+		recMark = " " + m.st.faint.Render(recMark)
+	}
+	room := w - lipgloss.Width(left+right+recMark) - 1
+	line := spread(left+name.Render(ansi.Truncate(title, max(room, 1), "…"))+recMark, right, w)
 	if !two {
 		return []string{line}
 	}

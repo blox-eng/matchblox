@@ -545,3 +545,76 @@ func TestStateLines(t *testing.T) {
 		t.Errorf("a crash: %q", got)
 	}
 }
+
+// TestMemRecoverToggle: b's act turns memory recover off for web's
+// conversation, and a restart keeps it; the act again turns it on. A kill
+// while it is off gives the state off and no step. A pane with no
+// conversation is refused with what to do.
+func TestMemRecoverToggle(t *testing.T) {
+	dir := t.TempDir()
+	toggle := func(s *Service, pane string) proto.Result {
+		return s.act(context.Background(), proto.Act{RecID: "memrecover:" + pane, Console: true})
+	}
+	off := func(s *Service) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.cur.RecoverOff["c1"]
+	}
+	s, _, _, _, _ := memTest(t)
+	var err error
+	if s.MemOff, err = OpenMemOff(dir); err != nil {
+		t.Fatal(err)
+	}
+	if res := toggle(s, "%4"); res.Err != "" || !off(s) {
+		t.Fatalf("first b: %+v, off %v: want off", res, off(s))
+	}
+
+	s, ran, log, clk, web := memTest(t) // a restart
+	if s.MemOff, err = OpenMemOff(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !s.MemOff.Off("c1") {
+		t.Fatal("the restart lost the switch")
+	}
+	if res := toggle(s, "%4"); res.Err != "" || off(s) {
+		t.Fatalf("second b: %+v, off %v: want on", res, off(s))
+	}
+	if res := toggle(s, "%4"); res.Err != "" || !off(s) {
+		t.Fatalf("third b: %+v, off %v: want off", res, off(s))
+	}
+	paneComesBack(s)
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if r := rowOf(s, "c1"); r.State != state.RecoverOff || reopens(*ran) != 0 {
+		t.Fatalf("row %+v, ran %q: want off and no step", r, *ran)
+	}
+
+	fresh := agentIn(t, s, "claude", "", "new", "%5")
+	publishOn(s, "100", web, fresh)
+	if res := toggle(s, "%5"); !strings.Contains(res.Err, "new has no conversation yet") || !strings.Contains(res.Err, "press b again") {
+		t.Fatalf("b on a pane with no conversation: %+v", res)
+	}
+}
+
+// TestMemOffFollowsAClear: a /clear gives web's pane a new conversation id,
+// and b's switch moves to it, also after a restart.
+func TestMemOffFollowsAClear(t *testing.T) {
+	dir := t.TempDir()
+	s, _, _, _, web := memTest(t)
+	var err error
+	if s.MemOff, err = OpenMemOff(dir); err != nil {
+		t.Fatal(err)
+	}
+	if res := s.act(context.Background(), proto.Act{RecID: "memrecover:%4", Console: true}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	web.SessionID = "c2"
+	publishOn(s, "100", web)
+	again, err := OpenMemOff(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Off("c2") || again.Off("c1") {
+		t.Fatalf("switches %v after the /clear, want c2 only", again.IDs())
+	}
+}

@@ -79,6 +79,7 @@ func defaultKeys() keymaps {
 			Back:       bind(ks("esc"), "esc", "clear"),
 			Sort:       bind(ks("s"), "s", "sort"),
 			Park:       bind(ks("z"), "z", "park"),
+			MemRecover: bind(ks("b"), "b", "memory recover"),
 			Mark:       bind(ks("space", " "), "␣", "mark"),
 			Exited:     bind(ks("e"), "e", "show exited"),
 			MarkSafe:   bind(ks("X", "shift+x"), "X", "all safe"),
@@ -269,14 +270,14 @@ type mainKeys struct {
 	Park, Mark, Exited, MarkSafe, QuitAgent, Up, Down, Open bkey.Binding
 	Second, New, Switch, Grant, Dismiss                     bkey.Binding
 	Stoke, StokeChain, Night, Order, Rename, Jump, WasInto  bkey.Binding
-	StartAgain                                              bkey.Binding
+	StartAgain, MemRecover                                  bkey.Binding
 }
 
 func (k mainKeys) bindings() []bkey.Binding {
 	return []bkey.Binding{k.Stoker, k.Quit, k.NextTab, k.PrevTab, k.Search, k.Back, k.Sort,
 		k.Park, k.Mark, k.Exited, k.MarkSafe, k.QuitAgent, k.Up, k.Down, k.Open,
 		k.Second, k.New, k.Switch, k.Grant, k.Dismiss,
-		k.Stoke, k.StokeChain, k.Night, k.Order, k.Rename, k.Jump, k.WasInto, k.StartAgain}
+		k.Stoke, k.StokeChain, k.Night, k.Order, k.Rename, k.Jump, k.WasInto, k.StartAgain, k.MemRecover}
 }
 
 // formKeys are the new-session, switch and rename form. Down and Up go to

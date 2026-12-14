@@ -1,7 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,6 +45,29 @@ func (m Model) groupOf(s sample.Session) int {
 
 func (m Model) holdOf(s sample.Session) (proto.Hold, bool) {
 	return desklist.HoldOf(m.stateOf(s.Host).Holds, s)
+}
+
+// recoverOff: the builder turned memory recover off for s with b. A b
+// sent shows at once.
+func (m Model) recoverOff(s sample.Session) bool {
+	if p, ok := m.pendingOf(s); ok && p.kind == actMemRecover {
+		return p.want
+	}
+	return s.SessionID != "" && m.stateOf(s.Host).RecoverOff[s.SessionID]
+}
+
+// recoverMark is the quiet mark after s's name: r<n> when matchblox brought
+// its conversation back from n kills, and off when b turned recover off
+// ("r1 off", "r off"). "" for neither.
+func (m Model) recoverMark(s sample.Session) string {
+	mark := ""
+	if r := m.stateOf(s.Host).Recovered[s.SessionID]; s.SessionID != "" && r.Count > 0 {
+		mark = "r" + strconv.Itoa(r.Count)
+	}
+	if m.recoverOff(s) {
+		mark = cmp.Or(mark, "r") + " off"
+	}
+	return mark
 }
 
 // groupLabel is the group a session is listed under: its need.

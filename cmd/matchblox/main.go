@@ -1593,6 +1593,13 @@ func openStores(s *service.Service, dir string, stderr io.Writer) {
 		_, _ = fmt.Fprintln(stderr, "matchblox: the memory kill log is off:", err)
 		s.StoreOff("memkills", err)
 	}
+	if o, err := service.OpenMemOff(dir); err == nil {
+		s.MemOff = o
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the memory recover switches are off:", err)
+		s.StoreOff("memrecover-off", err)
+	}
 	if u, err := engage.Open(dir); err == nil {
 		s.Use = u
 	} else {

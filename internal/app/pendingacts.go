@@ -9,7 +9,8 @@ import (
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
-// A pending act is a kill, a rename or a park this console sent and the
+// A pending act is a kill, a rename, a park or a memory recover switch
+// this console sent and the
 // samples do not show yet. The row shows its result at once, faint; the
 // sample confirms it, or the act's Result or the samples revert it with
 // the reason (#211). It is the console's own memory: the service and the
@@ -22,10 +23,11 @@ const (
 	actKill actKind = iota + 1
 	actRename
 	actPark
+	actMemRecover
 )
 
 func (k actKind) String() string {
-	return [...]string{"", "kill", "rename", "park"}[k]
+	return [...]string{"", "kill", "rename", "park", "memory recover"}[k]
 }
 
 // pendingAct is one act on one session: the session by its pane, pid and
@@ -37,14 +39,14 @@ type pendingAct struct {
 	start uint64
 	name  string    // the session's name when the act went
 	to    string    // a rename's new name
-	park  bool      // a park's wanted hold: true parks, false lets go
+	want  bool      // a park's wanted hold, or a switch's wanted off: true parks or turns recover off
 	at    time.Time // the time of its host's last sample read against it
 	seen  int       // the samples of its host since, that still show the old state
 }
 
 // expect remembers act id on s. An act that did not go (no id) gets none:
 // its flash already says "not sent".
-func (m *Model) expect(id string, kind actKind, s sample.Session, to string, park bool) {
+func (m *Model) expect(id string, kind actKind, s sample.Session, to string, want bool) {
 	if id == "" {
 		return
 	}
@@ -55,7 +57,7 @@ func (m *Model) expect(id string, kind actKind, s sample.Session, to string, par
 		m.stepOff(paneOf(s))
 	}
 	m.pendingActs[id] = pendingAct{kind: kind, key: paneOf(s), pid: s.PID, start: s.Start,
-		name: s.Name, to: to, park: park, at: m.sampleAt(s.Host)}
+		name: s.Name, to: to, want: want, at: m.sampleAt(s.Host)}
 	if m.side != nil {
 		m.side = &sideMemo{} // the list's groups and walk change with it
 	}
@@ -139,7 +141,9 @@ func (m *Model) settle(host string) {
 			done = !same || s.Name == p.to
 		case actPark:
 			_, held := m.holdOf(s)
-			done = !same || held == p.park
+			done = !same || held == p.want
+		case actMemRecover:
+			done = !same || m.stateOf(host).RecoverOff[s.SessionID] == p.want
 		}
 		if !done {
 			if at := m.sampleAt(host); at.After(p.at) { // a sample sent again is not a new one
@@ -167,6 +171,9 @@ func (p pendingAct) notTaken() string {
 		return p.name + " is still running after the kill. Press x to kill it again."
 	case actRename:
 		return p.name + ": the rename did not take. Press r to rename it again."
+	}
+	if p.kind == actMemRecover {
+		return p.name + ": the memory recover switch did not take. Press b to try again."
 	}
 	return p.name + ": the park did not take. Press z to try again."
 }

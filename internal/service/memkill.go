@@ -20,6 +20,10 @@ import (
 	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
+// memRecoverPrefix is the act of the list's b on a pane: memory recover
+// off or on for its conversation.
+const memRecoverPrefix = "memrecover:"
+
 // killWindow is how long a kill counts toward max_per_hour, and how long
 // a kill intent waits for its end.
 const killWindow = time.Hour
@@ -205,6 +209,8 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 		case !cfg.Auto || slices.Contains(cfg.Skip, e.Session):
 			r.State, r.Why = state.RecoverMarked, "matchblox recover "+e.Session+" brings it back"
 			r.Line = ""
+		case s.recoverSwitchedOff(key):
+			r.State, r.Why, r.Line = state.RecoverOff, switchedOffWhy(e.Session), ""
 		case n > cfg.MaxPerHour:
 			r.State, r.Why = state.RecoverOff, fmt.Sprintf("%d kills in 1 hour: matchblox recover %s brings it back", n, e.Session)
 			r.Line = memLine(*r, k.what(), n, 0)
@@ -285,7 +291,10 @@ func (s *Service) memSample(snap sample.Snapshot) {
 			}
 		}
 		delete(s.mem.due, key)
-		if s.recoverSwitchedOff(key) {
+		if s.recoverSwitchedOff(key) { // b turned it off in its delay
+			r := s.mem.rows[key]
+			r.State, r.Why, r.Line = state.RecoverOff, switchedOffWhy(k.e.Session), ""
+			s.mem.rows[key] = r
 			continue
 		}
 		s.mem.busy[key] = true
@@ -327,8 +336,42 @@ func (s *Service) memSample(snap sample.Snapshot) {
 }
 
 // recoverSwitchedOff tells if the builder turned memory recover off for
-// conversation key: the hook of the console's switch. Callers hold mu.
-func (s *Service) recoverSwitchedOff(string) bool { return false }
+// conversation key with b. Callers hold mu.
+func (s *Service) recoverSwitchedOff(key string) bool {
+	_, id, _ := strings.Cut(key, "\x00")
+	return s.MemOff != nil && s.MemOff.Off(id)
+}
+
+// switchedOffWhy is the Why of a kill whose recover b turned off.
+func switchedOffWhy(name string) string {
+	return "b turned memory recover off for it: matchblox recover " + name + " brings it back"
+}
+
+// memRecover turns memory recover off or on for the conversation in pane:
+// the act of the list's b.
+func (s *Service) memRecover(pane string) proto.Result {
+	x, ok := s.sessionAt(pane)
+	if !ok {
+		return proto.Result{Err: "no agent session in " + pane + " any more"}
+	}
+	if x.SessionID == "" {
+		return proto.Result{Err: x.Name + " has no conversation yet, so memory recover cannot reopen it: send it a prompt, then press b again"}
+	}
+	s.mu.Lock()
+	if s.MemOff == nil {
+		s.MemOff = &MemOff{}
+	}
+	off := s.MemOff
+	s.mu.Unlock()
+	if _, err := off.Toggle(x.SessionID, pane); err != nil {
+		return proto.Result{Err: err.Error()}
+	}
+	s.mu.Lock()
+	s.cur.RecoverOff = off.IDs()
+	s.mu.Unlock()
+	s.broadcast()
+	return proto.Result{}
+}
 
 // bringBack reopens k's conversation as matchblox recover does, in its
 // dead pane when same_pane is on.
@@ -491,4 +534,123 @@ func (k memKill) what() string {
 		return "crashed"
 	}
 	return "was killed for memory"
+}
+
+// MemOff keeps the conversations whose memory recover the builder turned
+// off with b, with the pane each was in, in a file of its own in
+// matchblox's state folder.
+type MemOff struct {
+	dir string
+	mu  sync.Mutex
+	by  map[string]string // conversation id: its pane
+}
+
+type memOffFile struct {
+	statefile.Head
+	Off map[string]string `json:"off"`
+}
+
+func (o *MemOff) file() statefile.File {
+	return statefile.File{Dir: o.dir, Name: "memrecover-off.v1.json", Format: 1}
+}
+
+// OpenMemOff reads the switches in dir. A missing file is none. An empty
+// dir keeps them in memory.
+func OpenMemOff(dir string) (*MemOff, error) {
+	o := &MemOff{dir: dir}
+	if dir == "" {
+		return o, nil
+	}
+	var f memOffFile
+	if err := o.file().Read(&f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	o.by = f.Off
+	return o, nil
+}
+
+// Off tells if memory recover is off for conversation id.
+func (o *MemOff) Off(id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	_, off := o.by[id]
+	return off
+}
+
+// IDs are the conversations whose recover is off; nil when none.
+func (o *MemOff) IDs() map[string]bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var ids map[string]bool
+	for id := range o.by {
+		if ids == nil {
+			ids = map[string]bool{}
+		}
+		ids[id] = true
+	}
+	return ids
+}
+
+// Toggle turns recover off for conversation id in pane, or on again, and
+// tells if it is off now.
+func (o *MemOff) Toggle(id, pane string) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	was := maps.Clone(o.by)
+	if _, off := o.by[id]; off {
+		delete(o.by, id)
+	} else {
+		if o.by == nil {
+			o.by = map[string]string{}
+		}
+		o.by[id] = pane
+	}
+	_, off := o.by[id]
+	if err := o.save(); err != nil {
+		o.by = was
+		return !off, err
+	}
+	return off, nil
+}
+
+// Rebind moves the switch with the session in pane, whose conversation is
+// id now: a /clear gives it a new id, and a recover in a new pane a new
+// pane. It tells if it moved.
+func (o *MemOff) Rebind(pane, id string) (bool, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if id == "" {
+		return false, nil
+	}
+	was := maps.Clone(o.by)
+	if at, off := o.by[id]; off {
+		if at == pane {
+			return false, nil
+		}
+		o.by[id] = pane
+	} else {
+		old := ""
+		for k, at := range o.by {
+			if at == pane {
+				old = k
+			}
+		}
+		if old == "" {
+			return false, nil
+		}
+		delete(o.by, old)
+		o.by[id] = pane
+	}
+	if err := o.save(); err != nil {
+		o.by = was
+		return false, err
+	}
+	return true, nil
+}
+
+func (o *MemOff) save() error {
+	if o.dir == "" {
+		return nil
+	}
+	return o.file().Write(memOffFile{Off: maps.Clone(o.by)})
 }

@@ -254,14 +254,14 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 }
 
 // yours are the acts only the person at a console sends: the launch
-// sheet's and the stoker tab's verbs, z, the doors, the update of a host
+// sheet's and the stoker tab's verbs, z, b, the doors, the update of a host
 // and a redial of one. The stoker's own plan and steps come from its CLI.
 func yours(recID string) bool {
 	if verb, ok := strings.CutPrefix(recID, "stoker:"); ok {
 		// matchblox stoker quit, new and order are the builder's in a shell too.
 		return verb != "plan" && verb != "step" && verb != "when" && verb != "quit" && verb != "new" && verb != "order-chain"
 	}
-	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
+	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, memRecoverPrefix) || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
 }
 
 // personsOwn are the acts that change the person's own files or binary: a
@@ -326,6 +326,12 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: sessionEnded}
 		}
 		return s.park(pane, a.Text)
+	}
+	if pane, ok := strings.CutPrefix(a.RecID, memRecoverPrefix); ok {
+		if s.agentEnded(pane, a) {
+			return proto.Result{Err: sessionEnded}
+		}
+		return s.memRecover(pane)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, "snooze:"); ok {
 		if s.agentEnded(pane, a) {

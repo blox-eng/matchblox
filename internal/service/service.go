@@ -142,6 +142,9 @@ type Service struct {
 	// Kills are the memory kills of each conversation in the last hour.
 	// Nil: kept in memory.
 	Kills *KillLog
+	// MemOff are the conversations whose memory recover the builder turned
+	// off with b. Nil: kept in memory once b is pressed.
+	MemOff *MemOff
 	// NightEnds is when a night turns the stoker off ("07:00").
 	NightEnds string
 	// StokerServer is the tmux server (-L) matchblox keeps the stoker agent
@@ -892,6 +895,14 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 			s.cur.Errors = append(s.cur.Errors, "holds: "+err.Error())
 		}
 		s.cur.Holds = s.Holds.List()
+	}
+	if s.MemOff != nil {
+		for _, x := range s.cur.Sessions {
+			if _, err := s.MemOff.Rebind(x.Pane, x.SessionID); err != nil {
+				s.cur.Errors = append(s.cur.Errors, "memory recover switches: "+err.Error())
+			}
+		}
+		s.cur.RecoverOff = s.MemOff.IDs()
 	}
 	if s.Numbers != nil {
 		s.numberLocked(s.sampleMissedLocked())

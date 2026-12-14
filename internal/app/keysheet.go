@@ -54,6 +54,7 @@ func (m Model) keyItems() []keyItem {
 		{"the list", "chain", bk.Chain, runList},
 		{"the list", "room", bk.Room, runList},
 		{"the list", "park", mk.Park, runList},
+		{"the list", "memory recover", mk.MemRecover, runList},
 		{"the list", "close", mk.Second, runList},
 		{"the list", "find", mk.Search, runList},
 		{"the list", "menu", bk.Menu, runList},

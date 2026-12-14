@@ -119,6 +119,9 @@ type Doc struct {
 	// Recovered are the conversations the OS killed and matchblox recovers
 	// on its own, by conversation id.
 	Recovered map[string]Recovered `json:"recovered,omitempty"`
+	// RecoverOff are the conversations whose memory recover the builder
+	// turned off with b, by conversation id.
+	RecoverOff map[string]bool `json:"recover_off,omitempty"`
 }
 
 // The states of a Recovered.
