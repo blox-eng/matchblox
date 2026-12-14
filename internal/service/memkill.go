@@ -180,6 +180,9 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 	kill, oom, err := s.MemKill.Cause(ctx, memkill.End{Unit: e.Unit, PID: e.PID, Children: e.Children, Started: e.Started, Since: e.AliveAt().Add(-logSkew), Until: s.now().Add(2 * time.Second)})
 	// 0 and 130 (Ctrl+C) are the person's own ends.
 	crash := p.Dead && (p.DeadSignal != 0 || p.DeadStatus != 0 && p.DeadStatus != 130)
+	// tmux gave no status and no signal (an agent it has not reaped): how
+	// it ended is not known, so it is no quit.
+	untold := p.Dead && p.DeadUntold
 	k := memKill{e: e, at: kill.At, why: "memory"}
 	var u *memkill.Unreadable
 	noKernel := errors.Is(err, memkill.ErrNoKernelLog) && errors.As(err, &u)
@@ -190,13 +193,13 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 	case oom && slices.Contains(cfg.Causes, "oom"):
 	case crash && slices.Contains(cfg.Causes, "crash"):
 		k.at, k.why = s.now(), "crash"
-	case noKernel && p.DeadSignal == 0:
+	case noKernel && p.DeadSignal == 0 && !untold:
 		// The user journal was read: only a kernel kill could hide, and a
 		// kernel kill is a signal. A gone pane or an exit status is a quit,
 		// and the host's one alert says what matchblox cannot read.
 		s.endedCalm(key)
 		return
-	case err != nil && (crash || !p.Dead): // a quit (0, 130) needs no log
+	case err != nil && (crash || untold || !p.Dead): // a quit (0, 130) needs no log
 		e.Unjudged = true
 		if s.Recovery != nil {
 			if kerr := s.Recovery.Keep(e); kerr != nil {

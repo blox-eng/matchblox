@@ -441,7 +441,13 @@ func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[str
 	case path == "":
 		return cannot("no saved history of conversation %s in %s: run matchblox new --where %s for a new session", e.ConversationID, config, row.Dir)
 	}
-	if pid := recovery.OpenIn(e.Agent, config, e.ConversationID); pid > 0 {
+	// The agent's own pid in a dead pane is no holder: tmux may keep it
+	// as a zombie, and its registry outlives a kill.
+	dead := 0
+	if e.Dead {
+		dead = e.PID
+	}
+	if pid := recovery.OpenIn(e.Agent, config, e.ConversationID, dead); pid > 0 {
 		return cannot("conversation %s is open in another process (pid %d): quit it there, then run matchblox recover again", e.ConversationID, pid)
 	}
 	inPlace := samePane && e.Dead && s.sampledDead(e)
@@ -497,7 +503,7 @@ func (s *Service) respawnHolds(ctx context.Context, e recovery.Entry, id string)
 	if config == "" {
 		config = accounts.DefaultDir(s.home(), e.Agent)
 	}
-	if pid := recovery.OpenIn(e.Agent, config, id); pid > 0 {
+	if pid := recovery.OpenIn(e.Agent, config, id, e.PID); pid > 0 { // the pane is dead: its agent is no holder
 		return fmt.Sprintf("conversation %s is open in another process (pid %d): quit it there, then run matchblox recover again", id, pid), false
 	}
 	return "", false

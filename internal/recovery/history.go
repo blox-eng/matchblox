@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"unicode"
+
+	"github.com/blox-eng/matchblox/internal/procfs"
 )
 
 // History is the saved history of the agent's conversation id in its
@@ -35,15 +37,17 @@ func History(agent, configDir, id string) (path string, checked bool) {
 
 // OpenIn is the pid of a running Claude Code that has the conversation id
 // open, as its registry in the config folder says: 0 when none, and for
-// other agents, whose lock matchblox does not read.
-func OpenIn(agent, configDir, id string) int {
+// other agents, whose lock matchblox does not read. except is a pid known
+// to be dead (an agent whose pane tmux keeps dead): it never counts. A
+// zombie is not running.
+func OpenIn(agent, configDir, id string, except int) int {
 	if agent != "claude" {
 		return 0
 	}
 	files, _ := filepath.Glob(filepath.Join(configDir, "sessions", "*.json"))
 	for _, f := range files {
 		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".json"))
-		if err != nil || pid <= 0 {
+		if err != nil || pid <= 0 || pid == except {
 			continue
 		}
 		b, err := os.ReadFile(f) //nolint:gosec // the agent's own registry
@@ -54,11 +58,21 @@ func OpenIn(agent, configDir, id string) int {
 		if json.Unmarshal(b, &e) != nil || e.SessionID != id {
 			continue
 		}
-		if p, err := os.FindProcess(pid); err == nil && p.Signal(syscall.Signal(0)) == nil {
+		if running(pid) {
 			return pid
 		}
 	}
 	return 0
+}
+
+// running tells if process pid runs. On Linux, /proc tells a zombie (Z) or
+// a dying process (X) apart, which signal 0 still reaches.
+func running(pid int) bool {
+	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok {
+		return p.State != 'Z' && p.State != 'X'
+	}
+	p, err := os.FindProcess(pid)
+	return err == nil && p.Signal(syscall.Signal(0)) == nil
 }
 
 // registryEntry is the file Claude Code keeps per process at

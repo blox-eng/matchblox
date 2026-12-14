@@ -79,10 +79,12 @@ type Pane struct {
 	// Server, it tells a new server that took a lost one's pid apart.
 	ServerStart string `json:"server_start,omitempty"`
 	// Dead is a pane tmux kept after its program ended; DeadStatus and
-	// DeadSignal are how it ended (0: tmux gave none).
+	// DeadSignal are how it ended (0: tmux gave none). DeadUntold: tmux
+	// gave neither, as for a program it has not reaped (a zombie).
 	Dead       bool `json:"dead,omitempty"`
 	DeadStatus int  `json:"dead_status,omitempty"`
 	DeadSignal int  `json:"dead_signal,omitempty"`
+	DeadUntold bool `json:"dead_untold,omitempty"`
 }
 
 // PaneFormat is the -F format ParsePanes expects; fields are tab separated.
@@ -109,9 +111,13 @@ func TmuxPanesOn(server string) ([]byte, error) {
 	var b strings.Builder
 	for _, p := range listed {
 		_, bare := mux.SplitPane(p.ID)
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\n",
+		status, signal := strconv.Itoa(p.DeadStatus), strconv.Itoa(p.DeadSignal)
+		if p.DeadUntold {
+			status, signal = "", ""
+		}
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			bare, p.Target, p.Window, p.PID, p.Command, p.Path, p.Socket, p.ServerPID, p.Jump, p.ServerStart,
-			dead(p.Dead), p.DeadStatus, p.DeadSignal)
+			dead(p.Dead), status, signal)
 	}
 	return []byte(b.String()), nil
 }
@@ -169,6 +175,7 @@ func ParsePanes(b []byte) []Pane {
 			p.Dead = f[10] == "1"
 			p.DeadStatus, _ = strconv.Atoi(f[11])
 			p.DeadSignal, _ = strconv.Atoi(f[12])
+			p.DeadUntold = p.Dead && f[11] == "" && f[12] == ""
 		}
 		if k := [2]string{p.Server, p.ID}; !seen[k] {
 			seen[k] = true

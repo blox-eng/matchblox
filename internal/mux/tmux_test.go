@@ -850,9 +850,13 @@ func TestMuxParsePanesExact14(t *testing.T) {
 	got := parsePanes("%1\tapp:0.0\twin\t7\tsleep\t/\t\t\t\t\t/dev/pts/1\t1\t\t9\n"+
 		"%2\tapp:0.1\twin\t8\tsleep\t/\t\t\t\t\t/dev/pts/2\t1\t3\t\n"+
 		"%3\tapp:0.2\twin\twith\ttab\t9\tsleep\t/\t\t\t\t\t/dev/pts/3\t1\t\t9\n"+
-		"%4\tapp:0.3\twin\t10\tsleep\t/\t\t\t\t\t/dev/pts/4\t0\n", "")
-	if len(got) != 2 {
-		t.Fatalf("got %+v, want the two 14-field lines", got)
+		"%4\tapp:0.3\twin\t10\tsleep\t/\t\t\t\t\t/dev/pts/4\t0\n"+
+		"%5\tapp:0.4\twin\t11\tsleep\t/\t\t\t\t\t/dev/pts/5\t1\t\t\n", "")
+	if len(got) != 3 {
+		t.Fatalf("got %+v, want the three 14-field lines", got)
+	}
+	if p := got[2]; p.ID != "%5" || !p.Dead || !p.DeadUntold || got[0].DeadUntold || got[1].DeadUntold {
+		t.Fatalf("a dead pane with no status and no signal: %+v", got)
 	}
 	if p := got[0]; p.ID != "%1" || !p.Dead || p.DeadStatus != 0 || p.DeadSignal != 9 {
 		t.Fatalf("killed pane: %+v", p)

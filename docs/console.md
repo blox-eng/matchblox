@@ -754,8 +754,8 @@ matchblox shows one alert for the host: `matchblox cannot read the kernel
 log, so it cannot tell a kernel memory kill from a quit: add your user to
 the systemd-journal group (sudo usermod -aG systemd-journal <you>), then
 log in again.` An end that the user journal does not explain counts as a
-quit. Only an agent whose pane tmux keeps dead by a signal reads as
-`cause unknown`.
+quit. Only an agent whose pane tmux keeps dead by a signal, or with no
+exit status and no signal, reads as `cause unknown`.
 
 ### What it recovers, and what it never recovers
 

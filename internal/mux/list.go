@@ -15,8 +15,10 @@ type Pane struct {
 	Dead                                                                         bool
 	// DeadStatus and DeadSignal are how a dead pane's program ended: its
 	// exit status, or the signal that killed it. tmux leaves the other
-	// empty, read as 0.
+	// empty, read as 0. DeadUntold: tmux left both empty, as for a
+	// program it has not reaped (a zombie).
 	DeadStatus, DeadSignal int
+	DeadUntold             bool
 }
 
 // JumpMark is the session option that marks a jump's session. List reports
@@ -105,7 +107,7 @@ func parsePanes(out, server string) []Pane {
 		panes = append(panes, Pane{
 			ID: OnServer(f[0], server), Target: f[1], Window: f[2], PID: pid, Command: f[4], Path: f[5],
 			Socket: f[6], ServerPID: f[7], Jump: f[8], ServerStart: f[9], TTY: f[10], Dead: f[11] == "1",
-			DeadStatus: status, DeadSignal: signal,
+			DeadStatus: status, DeadSignal: signal, DeadUntold: f[11] == "1" && f[12] == "" && f[13] == "",
 		})
 	}
 	return panes

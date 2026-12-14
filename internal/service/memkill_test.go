@@ -988,3 +988,27 @@ func TestAKillBeforeTheSeenStampIsAKill(t *testing.T) {
 		t.Fatalf("row %+v, ran %q: want back", r, *ran)
 	}
 }
+
+// TestADeadPaneWithNoSignalIsNotACalmQuit: tmux keeps %4 dead and gives
+// neither an exit status nor a signal, as for a killed agent it has not
+// reaped. When the log cannot say why, that is cause unknown, not a quit.
+func TestADeadPaneWithNoSignalIsNotACalmQuit(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		log  func(*memLog)
+	}{
+		{"kernel log empty", func(l *memLog) { l.noKernel = true }},
+		{"journal denied", func(l *memLog) { l.fail = errors.New("permission denied") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, ran, log, _, _ := memTest(t)
+			c.log(log)
+			panes := []sample.Pane{{ID: "%4", Target: "web:1.0", Socket: recSock, Server: "100", ServerStart: "1100", Dead: true, DeadUntold: true}}
+			s.publish(sample.Snapshot{At: s.now(), Panes: panes}, func(state.Doc) {})
+			memWait(s)
+			if r := rowOf(s, "c1"); r.State != state.RecoverUnknown || reopens(*ran) != 0 {
+				t.Fatalf("row %+v, ran %q: want cause unknown", r, *ran)
+			}
+		})
+	}
+}

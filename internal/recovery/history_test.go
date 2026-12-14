@@ -3,7 +3,9 @@ package recovery
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -72,5 +74,41 @@ func TestAClearMovesTheRecordToTheNewID(t *testing.T) {
 	must(t, update(s, []Entry{live("x2")}, alive, t0.Add(time.Second)))
 	if got := ids(s); got != "x2" {
 		t.Fatalf("after /clear the record holds %q, want x2", got)
+	}
+}
+
+// TestOpenInIgnoresAZombie: the registry of a process that exited but was
+// not reaped (a zombie, as tmux can leave a killed agent) names the
+// conversation. No running process has it open.
+func TestOpenInIgnoresAZombie(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc")
+	}
+	cmd := exec.Command("sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Wait() })
+	pid := cmd.Process.Pid
+	stat := filepath.Join("/proc", strconv.Itoa(pid), "stat")
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		b, err := os.ReadFile(stat)
+		if err == nil && strings.Contains(string(b), ") Z ") {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("pid %d is no zombie: %s %v", pid, b, err)
+		}
+	}
+	dir := t.TempDir()
+	sessions := filepath.Join(dir, "sessions")
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessions, strconv.Itoa(pid)+".json"), []byte(`{"sessionId":"x1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := OpenIn("claude", dir, "x1", 0); got != 0 {
+		t.Fatalf("OpenIn = %d, want 0 for the zombie %d", got, pid)
 	}
 }
