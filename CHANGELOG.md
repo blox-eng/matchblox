@@ -6,6 +6,21 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A memory kill comes back on its own.** When the OS kills an agent
+  for memory, matchblox opens the same conversation again within
+  seconds, in its own pane when tmux keeps that pane. You hear it once:
+  one alert, one buzz and `r1` on its row. It never brings back an agent
+  you ended. `[recover]` in the config sets it, and `b` on a row turns it
+  off for one session (#664).
+
+### Fixed
+
+- **A pane killed for memory stays in matchblox recover.** Before, a
+  pane that tmux kept dead on a live server left the recovery record,
+  and `matchblox recover <name>` said it had no such session (#565).
+
 ## [0.86.0] - 2026-12-14
 
 ### Changed
