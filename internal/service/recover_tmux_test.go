@@ -1,6 +1,7 @@
 package service
 
 import (
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,13 +24,11 @@ func TestRecoverAfterARealServerLoss(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
 	}
-	sock := sample.SocketPath("default")            // the builder's server: TmuxOn("")
-	must(t, os.MkdirAll(filepath.Dir(sock), 0o700)) // as tmux makes it
+	sock := buildersServer(t)
 	tmux := func(args ...string) (string, error) {
 		out, err := exec.Command("tmux", append([]string{"-S", sock}, args...)...).CombinedOutput() //nolint:gosec // test argv
 		return string(out), err
 	}
-	t.Cleanup(func() { _, _ = tmux("kill-server") })
 
 	// Fake agents: each writes its argv and folder, then waits.
 	bin, logs := t.TempDir(), t.TempDir()
@@ -79,6 +78,7 @@ func TestRecoverAfterARealServerLoss(t *testing.T) {
 	if out, err := tmux("kill-server"); err != nil {
 		t.Fatalf("kill-server: %v %s", err, out)
 	}
+	serverGone(t, sock)
 	s.publish(sample.Snapshot{At: time.Now(), Panes: sample1()}, func(state.Doc) {})
 
 	res := recoverAct(t, s, proto.Recover{All: true}, "")
@@ -156,9 +156,7 @@ func agentExits(t *testing.T, conf string) {
 	rc := filepath.Join(home, ".tmux.conf")
 	must(t, os.WriteFile(rc, []byte(conf), 0o600))
 	t.Cleanup(func() { _ = os.Remove(rc) })
-	sock := sample.SocketPath("default")
-	must(t, os.MkdirAll(filepath.Dir(sock), 0o700))
-	t.Cleanup(func() { _ = exec.Command("tmux", "-S", sock, "kill-server").Run() }) //nolint:gosec // test argv
+	sock := buildersServer(t)
 	bin := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\necho 'no such session' >&2\nexit 1\n"), 0o700)) //nolint:gosec // a test program
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -191,13 +189,11 @@ func TestRecoverRespawnsTheSamePane(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux is not installed")
 	}
-	sock := sample.SocketPath("default")
-	must(t, os.MkdirAll(filepath.Dir(sock), 0o700))
+	sock := buildersServer(t)
 	tmux := func(args ...string) (string, error) {
 		out, err := exec.Command("tmux", append([]string{"-S", sock}, args...)...).CombinedOutput() //nolint:gosec // test argv
 		return string(out), err
 	}
-	t.Cleanup(func() { _, _ = tmux("kill-server") })
 
 	bin, logs := t.TempDir(), t.TempDir()
 	script := "#!/bin/sh\necho \"$(basename \"$0\") $* @ $(pwd -P)\" > " + filepath.Join(logs, "claude") + "\nexec sleep 300\n"
@@ -260,5 +256,38 @@ func TestRecoverRespawnsTheSamePane(t *testing.T) {
 	}
 	if ps = panes(); len(ps) != 1 || ps[0].ID != web.Pane || ps[0].Dead {
 		t.Fatalf("panes %+v, want %s alone and alive", ps, web.Pane)
+	}
+}
+
+// buildersServer is the socket of the builder's server (TmuxOn("")) in a
+// tmux folder of this test's own, killed when the test ends. kill-server
+// returns before the server exits: on a socket shared with the test before,
+// a new-session reached that dying server and failed with "server exited
+// unexpectedly".
+func buildersServer(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "mbr") // short: the socket path must fit sun_path
+	must(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TMUX_TMPDIR", dir)
+	sock := sample.SocketPath("default")
+	must(t, os.MkdirAll(filepath.Dir(sock), 0o700))                                 // as tmux makes it
+	t.Cleanup(func() { _ = exec.Command("tmux", "-S", sock, "kill-server").Run() }) //nolint:gosec // test argv
+	return sock
+}
+
+// serverGone waits until no server accepts on sock: kill-server only asks
+// the server to exit.
+func serverGone(t *testing.T, sock string) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		c, err := net.Dial("unix", sock)
+		if err != nil {
+			return
+		}
+		_ = c.Close()
+		if time.Now().After(end) {
+			t.Fatalf("the server on %s still runs 5s after kill-server", sock)
+		}
 	}
 }
