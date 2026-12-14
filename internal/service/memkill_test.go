@@ -913,3 +913,21 @@ func TestSwitchDoesNotFollowANewProcessInThePane(t *testing.T) {
 		t.Fatalf("switches %v, want none after a new process in %%4", s.MemOff.IDs())
 	}
 }
+
+// TestKernelKillOfAChildIsAKill: the kernel kills a child of web's agent
+// for memory, and the agent ends with it. That is a memory kill: web comes
+// back.
+func TestKernelKillOfAChildIsAKill(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	web.Tree = []int{4300, 4301}
+	publishOn(s, "100", web)
+	log.kill(4301, clk.now())
+	publishOn(s, "100")
+	memWait(s)
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	publishOn(s, "100")
+	memWait(s)
+	if r := rowOf(s, "c1"); r.State != state.RecoverBack || newSessionCalls(*ran) != 1 {
+		t.Fatalf("row %+v, ran %q: want back", r, *ran)
+	}
+}

@@ -118,9 +118,9 @@ func (s *Sampler) child(pid int, p procfs.Proc, agent string, parent procfs.Proc
 	if e := engineOf(agent); e.Batch != nil && e.Batch(argv) && age < 2 {
 		return Session{}, false
 	}
-	cpu, n := s.treeCPU(pid, procs, children, dt)
+	cpu, tree := s.treeCPU(pid, procs, children, dt)
 	return Session{
-		PID: pid, Start: p.StartTime, Agent: agent, Cwd: s.FS.Cwd(pid), CPU: cpu, Procs: n,
+		PID: pid, Start: p.StartTime, Agent: agent, Cwd: s.FS.Cwd(pid), CPU: cpu, Procs: len(tree) + 1, Tree: tree,
 		Started: now.Add(-time.Duration(age * float64(time.Second))),
 		Name:    childName(agent, argv), Busy: true, Status: "busy", Context: "unmeasured",
 		Parent: &ProcRef{parent.PID, parent.StartTime}, Via: via,

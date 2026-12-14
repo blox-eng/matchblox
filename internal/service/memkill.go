@@ -173,7 +173,7 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 		return
 	}
 	cfg := s.RecoverConf
-	kill, oom, err := s.MemKill.Cause(ctx, memkill.End{Unit: e.Unit, PID: e.PID, Started: e.Started, Since: e.Seen, Until: s.now().Add(2 * time.Second)})
+	kill, oom, err := s.MemKill.Cause(ctx, memkill.End{Unit: e.Unit, PID: e.PID, Children: e.Children, Started: e.Started, Since: e.Seen, Until: s.now().Add(2 * time.Second)})
 	// 0 and 130 (Ctrl+C) are the person's own ends.
 	crash := p.Dead && (p.DeadSignal != 0 || p.DeadStatus != 0 && p.DeadStatus != 130)
 	k := memKill{e: e, at: kill.At, why: "memory"}

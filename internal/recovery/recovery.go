@@ -71,6 +71,9 @@ type Entry struct {
 	// (a systemd scope): what tells later why the agent ended.
 	PID  int    `json:"pid,omitempty"`
 	Unit string `json:"unit,omitempty"`
+	// Children are the pids under the agent in the last sample that showed
+	// it: a kernel memory kill may name one. Not kept on disk.
+	Children []int `json:"-"`
 	// Started is when the agent's process started: where its unit's
 	// Started record is in the log.
 	Started time.Time `json:"started,omitzero"`
@@ -173,6 +176,7 @@ func (s *Store) Update(live []Entry, dead map[string]bool, alive map[string]stri
 	for i, l := range live {
 		old, had := s.by[l.key()]
 		if had && same(old, l) && now.Sub(old.Seen) < refresh {
+			old.Children = l.Children
 			live[i] = old
 			continue
 		}

@@ -743,7 +743,7 @@ timer. It reads these logs:
   that writes the same words to the journal does not count.
 - **The kernel OOM killer**, in the kernel log (`journalctl -k`, or `dmesg`
   on a host with no journalctl): `Out of memory: Killed process <pid>`, for
-  the agent or for a child of the agent.
+  the agent or for a process under it that the last sample saw.
 - **jetsam on macOS**, in the unified log: a jetsam or memorystatus record
   from the kernel for the agent's pid. This reading is not yet tested on a
   real Mac.

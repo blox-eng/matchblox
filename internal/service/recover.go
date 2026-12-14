@@ -82,6 +82,7 @@ func recordable(sessions []sample.Session, ps []sample.Pane, unit func(sample.Se
 			Agent: x.Agent, ConversationID: x.SessionID, Session: x.TmuxSession(), Pane: x.Pane,
 			Cwd: x.Cwd, AccountDir: x.AccountDir, Provider: x.Provider, APIKey: x.EnvAPIKey,
 			Socket: p.Socket, ServerPID: p.Server, ServerStart: p.ServerStart, PID: x.PID, Started: x.Started,
+			Children: x.Tree,
 		}
 		if unit != nil {
 			e.Unit = unit(x)
