@@ -266,6 +266,12 @@ func TestNoWaitingMateNoChange(t *testing.T) {
 // wait. The clock reads 22:50 on 1 Oct, local time. wick-mobile is chosen.
 func waitingKindle(t *testing.T, since time.Time, inbox int) Model {
 	t.Helper()
+	return waitingKindleFor(t, since, inbox, "")
+}
+
+// waitingKindleFor is waitingKindle, where kindle-web waits for why.
+func waitingKindleFor(t *testing.T, since time.Time, inbox int, why string) Model {
+	t.Helper()
 	st := loginState(nil)
 	st.Sessions = slices.DeleteFunc(st.Sessions, func(s sample.Session) bool {
 		if s.Name != "kindle-web" {
@@ -273,7 +279,7 @@ func waitingKindle(t *testing.T, since time.Time, inbox int) Model {
 		}
 		st.Chains.Mates = append(st.Chains.Mates, state.MateView{Member: memberOf(s), Inbox: inbox, Wait: &state.WaitView{
 			Name: s.Name, Agent: "claude", Conversation: "c-3", Since: since,
-			Forget: time.Date(2026, 10, 31, 22, 14, 0, 0, time.Local),
+			Forget: time.Date(2026, 10, 31, 22, 14, 0, 0, time.Local), Why: why,
 		}})
 		return true
 	})
@@ -289,12 +295,15 @@ func waitingKindle(t *testing.T, since time.Time, inbox int) Model {
 func TestAWaitingRowIsChosen(t *testing.T) {
 	for _, c := range []struct {
 		since time.Time
+		why   string
 		want  string
 	}{
-		{time.Date(2026, 10, 1, 22, 14, 0, 0, time.Local), "its server stopped 22:14 · ⏎ reopen · m menu"},
-		{time.Date(2026, 9, 30, 9, 5, 0, 0, time.Local), "its server stopped 30 Sep · ⏎ reopen · m menu"},
+		{time.Date(2026, 10, 1, 22, 14, 0, 0, time.Local), "", "its server stopped 22:14 · ⏎ reopen · m menu"},
+		{time.Date(2026, 9, 30, 9, 5, 0, 0, time.Local), "", "its server stopped 30 Sep · ⏎ reopen · m menu"},
+		{time.Date(2026, 10, 1, 22, 14, 0, 0, time.Local), state.WaitKilled, "killed for memory 22:14 · ⏎ reopen · m menu"},
+		{time.Date(2026, 10, 1, 22, 14, 0, 0, time.Local), state.WaitStopped, "its agent stopped 22:14 · ⏎ reopen · m menu"},
 	} {
-		m := pressOn(waitingKindle(t, c.since, 0), "down")
+		m := pressOn(waitingKindleFor(t, c.since, 0, c.why), "down")
 		if k := m.chosenSide(); !strings.HasPrefix(k.pane, "wait:") {
 			t.Fatalf("↓ from the last live member chose %v, want the waiting row", k)
 		}
@@ -328,6 +337,16 @@ func TestTheChatShowsAWaitingMate(t *testing.T) {
 	} {
 		if !strings.Contains(chat, want) {
 			t.Errorf("the chat's place has no %q:\n%s", want, chat)
+		}
+	}
+	for why, want := range map[string]string{
+		state.WaitKilled:  "Its agent was killed for memory at 22:14.",
+		state.WaitStopped: "Its agent stopped at 22:14.",
+	} {
+		m := pressOn(waitingKindleFor(t, time.Date(2026, 10, 1, 22, 14, 0, 0, time.Local), 0, why), "down")
+		chat := strings.Join(plainLines(m.chatPanel(100, 14)), "\n")
+		if !strings.Contains(chat, want) || strings.Contains(chat, "server stopped") {
+			t.Errorf("a member that waits because %s: want %q and no stopped server in\n%s", why, want, chat)
 		}
 	}
 	none := pressOn(waitingKindle(t, time.Date(2026, 10, 1, 22, 14, 0, 0, time.Local), 0), "down")

@@ -325,6 +325,7 @@ func (s *Service) pruneChainsLocked(now time.Time, prev []sample.Session) error 
 		}
 	}
 	var waiting map[string]recovery.Entry // read once, at the first member with no session
+	var alive map[string]string
 	if s.waitNames == nil {
 		s.waitNames = map[string]string{}
 	}
@@ -336,10 +337,11 @@ func (s *Service) pruneChainsLocked(now time.Time, prev []sample.Session) error 
 			return true
 		}
 		if waiting == nil && m.SessionID != "" {
-			waiting = s.waitingLocked()
+			waiting, alive = s.waitingLocked()
 		}
 		if e, ok := waiting[m.SessionID]; ok && m.SessionID != "" {
-			// Its pane went with its server; recover reopens it. Its pane id
+			// Its pane went with its server, or its agent ended; recover
+			// reopens it. Its pane id
 			// may name another agent on a new server: no switch ends there,
 			// and no old unseen mark stays.
 			st.Stay(m)
@@ -355,7 +357,7 @@ func (s *Service) pruneChainsLocked(now time.Time, prev []sample.Session) error 
 			}
 			kept[m.SessionID] = state.WaitView{
 				Name: s.waitNames[m.SessionID], Agent: e.Agent, Conversation: e.ConversationID,
-				Since: e.Seen, Forget: e.Seen.Add(recovery.ExpireAfter),
+				Since: e.Seen, Forget: e.Seen.Add(recovery.ExpireAfter), Why: waitWhy(e, alive),
 			}
 			return true
 		}
@@ -538,15 +540,16 @@ func (s *Service) leftText(l chains.Left, prev []sample.Session, panes map[strin
 
 // waitingLocked are the record entries of the conversations from a tmux
 // server that no longer runs, or whose agent died, the OS killed, or
-// ended for a cause not read yet, by conversation id. A lost server is not a
-// leave: recover can reopen each one, so its match keeps its teams until
-// the record forgets it (#391). Callers hold mu.
-func (s *Service) waitingLocked() map[string]recovery.Entry {
-	waiting := map[string]recovery.Entry{}
+// ended for a cause not read yet, by conversation id, and the server of
+// each socket the last sample read. A lost server is not a leave: recover
+// can reopen each one, so its match keeps its teams until the record
+// forgets it (#391). Callers hold mu.
+func (s *Service) waitingLocked() (waiting map[string]recovery.Entry, alive map[string]string) {
+	waiting = map[string]recovery.Entry{}
 	if s.Recovery == nil {
-		return waiting
+		return waiting, nil
 	}
-	_, _, alive := recordable(nil, s.cur.Panes, nil)
+	_, _, alive = recordable(nil, s.cur.Panes, nil)
 	entries := s.Recovery.List()
 	for _, e := range entries {
 		if e.Lost(alive) || e.Dead || !e.Killed.IsZero() || e.Unjudged {
@@ -554,7 +557,19 @@ func (s *Service) waitingLocked() map[string]recovery.Entry {
 		}
 	}
 	maps.Copy(waiting, s.unjudgedLocked(entries, alive))
-	return waiting
+	return waiting, alive
+}
+
+// waitWhy is why e waits for recover, given the server of each socket.
+func waitWhy(e recovery.Entry, alive map[string]string) string {
+	switch {
+	case !e.Killed.IsZero():
+		return state.WaitKilled
+	case e.Lost(alive):
+		return ""
+	default:
+		return state.WaitStopped
+	}
 }
 
 // sampleMissedLocked tells if the last sample did not read its sessions.

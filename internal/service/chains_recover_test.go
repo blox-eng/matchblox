@@ -387,8 +387,8 @@ func TestReopenAWindowNamedWaitingMate(t *testing.T) {
 	publishOn(s, "100", one, api)
 	loseServer(s)
 	w := waitOf(t, s, "s2")
-	if w.Name != "api" {
-		t.Fatalf("the wait is named %q, want api", w.Name)
+	if w.Name != "api" || w.Why != "" {
+		t.Fatalf("the wait is %+v, want api and no why: its server stopped", w)
 	}
 	res := recoverAct(t, s, proto.Recover{Conversations: []string{w.Conversation}}, "")
 	if res.Err != "" || len(res.Recover) != 1 || res.Recover[0].Conversation != "s2" || res.Recover[0].State != proto.RecoverReopened {
@@ -510,6 +510,9 @@ func TestAMateInADeadPaneWaits(t *testing.T) {
 	if !waits {
 		t.Fatalf("two does not wait: %+v", v.Mates)
 	}
+	if w := waitOf(t, s, "s2"); w.Why != state.WaitStopped {
+		t.Errorf("two waits because %q, want %q", w.Why, state.WaitStopped)
+	}
 	if got := chainInbox(s, one); len(got) != 0 {
 		t.Fatalf("one heard %q", got)
 	}
@@ -535,8 +538,8 @@ func TestAChainedMemberKilledForMemoryKeepsItsSeat(t *testing.T) {
 	if got := teamOf(t, s); len(got) != 2 {
 		t.Fatalf("after the kill, the team = %q", got)
 	}
-	if w := waitOf(t, s, "c1"); w.Conversation != "c1" {
-		t.Fatalf("web does not wait: %+v", w)
+	if w := waitOf(t, s, "c1"); w.Conversation != "c1" || w.Why != state.WaitKilled {
+		t.Fatalf("web does not wait, killed for memory: %+v", w)
 	}
 	clk.add(s.RecoverConf.Delay.Duration + time.Second)
 	publishOn(s, "100", api)

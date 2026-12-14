@@ -132,9 +132,11 @@ stays in its team, after the live members: `└ ◌ kindle-web    waits for
 recover`, in its own lavender color. The head counts it apart: `step 2
 of 3 · 2 + 1 wait`. A team whose members all wait reads `3 wait` and
 sits last in `QUIET`. A match that waits in two teams is one row, in the
-first team. `↑` `↓` choose a waiting row too. Its second line says when
-its server stopped and what the keys do: `its server stopped 22:14 · ⏎
-reopen · m menu` (a day, `19 Nov`, when it was not today). `⏎` reopens
+first team. `↑` `↓` choose a waiting row too. Its second line says why
+it waits, since when, and what the keys do: `its server stopped 22:14 · ⏎
+reopen · m menu` (a day, `19 Nov`, when it was not today). A member
+whose agent stopped on a live server reads `its agent stopped 22:14`,
+and one that the OS killed reads `killed for memory 22:14`. `⏎` reopens
 that one match, with no confirm, and a notice says the result:
 `kindle-web reopened`, or `kindle-web not reopened: <why>` with the fix.
 A waiting row is no session: `x`, `p`, `r`, `c`, typed text and `⏎` in
@@ -628,7 +630,9 @@ until `matchblox recover` reopens it, or until the recovery record
 forgets it after 14 days. The list draws it as a waiting row (see
 [The list](#the-list)). Where the console draws the chat, the chat's
 place of a chosen waiting row says why it waits: `kindle-web  waits for
-recover · in login`, when its tmux server stopped, its saved
+recover · in login`, why it waits and since when (`Its tmux server
+stopped at 22:14.`, `Its agent stopped at 22:14.` or `Its agent was
+killed for memory at 22:14.`), its saved
 conversation (`claude c-3`), the day the record forgets it, the lines
 that wait for it (`✉ 1 line waits for it`), then `⏎ reopen it` and
 `m out of login`. On a desk the right side is the agent's own pane: the

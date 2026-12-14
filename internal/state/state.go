@@ -211,15 +211,23 @@ type MateView struct {
 }
 
 // WaitView is a member that waits for recover: the name its mates knew, its
-// agent and conversation, when the recovery record last saw it (Since), and
-// when the record forgets it (Forget).
+// agent and conversation, when the recovery record last saw it (Since),
+// when the record forgets it (Forget), and why it waits (Why).
 type WaitView struct {
 	Name         string    `json:"name"`
 	Agent        string    `json:"agent"`
 	Conversation string    `json:"conversation"`
 	Since        time.Time `json:"since"`
 	Forget       time.Time `json:"forget"`
+	Why          string    `json:"why,omitempty"`
 }
+
+// Why a member waits for recover. "" is a tmux server that stopped: an
+// older service sends no why.
+const (
+	WaitKilled  = "killed"  // the OS killed its agent for memory
+	WaitStopped = "stopped" // its agent stopped, and its pane stays on a live server
+)
 
 // Focus is the session to open: its pane, or Gone when its number's
 // session ended.
