@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
@@ -130,7 +132,8 @@ const (
 )
 
 // Recovered is one conversation the OS killed: its tmux session and pane,
-// how often it came back, the last kill and its state.
+// how often it came back, the last kill (for a cause unknown, when it
+// ended) and its state.
 type Recovered struct {
 	Name   string    `json:"name"`
 	Pane   string    `json:"pane"`
@@ -138,6 +141,18 @@ type Recovered struct {
 	Killed time.Time `json:"killed,omitzero"`
 	State  string    `json:"state"`
 	Why    string    `json:"why,omitempty"`
+	// Line is what the builder hears of it: its alert and its buzz. ""
+	// for a marked one.
+	Line string `json:"line,omitempty"`
+}
+
+// AlertKey is the key of r's alert, of conversation id: one for each
+// recovery and one for each other state, so each alerts once.
+func (r Recovered) AlertKey(id string) string {
+	if r.State == RecoverBack {
+		return "memkill:" + id + ":" + strconv.Itoa(r.Count)
+	}
+	return "memkill:" + id + ":" + strings.ReplaceAll(r.State, " ", "-")
 }
 
 // UpdateView is the [update] mode, this build's release and the latest one

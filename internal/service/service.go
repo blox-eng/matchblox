@@ -937,7 +937,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		s.memEnded(ended, snap.Panes)
 		s.memSample(snap)
 		s.mu.Lock()
-		doc.Recovered = s.cur.Recovered
+		doc.Recovered, doc.Alerts = s.cur.Recovered, s.cur.Alerts
 		s.mu.Unlock()
 	}
 	rec(doc)

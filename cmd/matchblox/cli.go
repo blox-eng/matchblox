@@ -142,6 +142,9 @@ type sessionJSON struct {
 	SigningIn  bool        `json:"signing_in"`
 	Ship       *shipJSON   `json:"ship"`
 	Children   []childJSON `json:"children,omitempty"`
+	// Recovered is how often matchblox brought it back after the OS
+	// killed it.
+	Recovered int `json:"recovered,omitempty"`
 	// byHand: matchblox gave up driving the new account's sign-in.
 	byHand bool
 }
@@ -260,6 +263,9 @@ func sessionRows(doc state.Doc) []sessionJSON {
 			r.Ship = &shipJSON{sh.Repo, sh.Number, stageName(sh.Stage), sh.Kind, sh.Note}
 		}
 		r.Children = childrenOf(doc.Children, sample.ProcRef{PID: s.PID, Start: s.Start}, 0)
+		if s.SessionID != "" {
+			r.Recovered = doc.Recovered[s.SessionID].Count
+		}
 		rows = append(rows, r)
 	}
 	return rows
@@ -304,6 +310,9 @@ func writeSessions(w io.Writer, doc state.Doc, asJSON bool) error {
 		}
 		if r.Ship != nil {
 			line += fmt.Sprintf("  %s#%d %s", r.Ship.Repo, r.Ship.Number, r.Ship.Stage)
+		}
+		if r.Recovered > 0 {
+			line += fmt.Sprintf(" r%d", r.Recovered)
 		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err

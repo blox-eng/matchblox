@@ -177,7 +177,10 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 				err = fmt.Errorf("%w (recovery record: %v)", err, kerr)
 			}
 		}
-		s.setRow(key, e, func(r *state.Recovered) { r.State, r.Why = state.RecoverUnknown, err.Error() })
+		s.setRow(key, e, func(r *state.Recovered) {
+			r.State, r.Why, r.Killed = state.RecoverUnknown, err.Error(), s.now() // when it ended
+			r.Line = memLine(*r, "", 0, 0)
+		})
 		return
 	default:
 		return
@@ -185,7 +188,10 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 	if s.Recovery != nil {
 		e.Killed = k.at
 		if err := s.Recovery.Keep(e); err != nil {
-			s.setRow(key, e, func(r *state.Recovered) { r.State, r.Why = state.RecoverFailed, "recovery record: "+err.Error() })
+			s.setRow(key, e, func(r *state.Recovered) {
+				r.State, r.Why, r.Killed = state.RecoverFailed, "recovery record: "+err.Error(), k.at
+				r.Line = memLine(*r, k.what(), 0, 0)
+			})
 			return
 		}
 	}
@@ -195,11 +201,14 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 		switch {
 		case err != nil:
 			r.State, r.Why = state.RecoverFailed, "kill log: "+err.Error()
+			r.Line = memLine(*r, k.what(), 0, 0)
 		case !cfg.Auto || slices.Contains(cfg.Skip, e.Session):
 			r.State, r.Why = state.RecoverMarked, "matchblox recover "+e.Session+" brings it back"
+			r.Line = ""
 		case n > cfg.MaxPerHour:
 			r.State, r.Why = state.RecoverOff, fmt.Sprintf("%d kills in 1 hour: matchblox recover %s brings it back", n, e.Session)
-		default:
+			r.Line = memLine(*r, k.what(), n, 0)
+		default: // the row and its line stay as they are until it reopens
 			if s.mem.due == nil {
 				s.mem.due = map[string]memKill{}
 			}
@@ -223,10 +232,12 @@ func (s *Service) setRow(key string, e recovery.Entry, f func(*state.Recovered))
 	s.publishRowsLocked()
 }
 
-// publishRowsLocked puts the rows on the doc, by conversation id. Callers
-// hold mu.
+// publishRowsLocked puts the rows on the doc, by conversation id, and
+// their lines with the alerts. A recovery's alert goes after killWindow.
+// Callers hold mu.
 func (s *Service) publishRowsLocked() {
 	s.cur.Recovered = nil
+	var lines []sample.Alert
 	for key, r := range s.mem.rows {
 		if r.State == "" {
 			continue // a kill in its delay
@@ -236,7 +247,13 @@ func (s *Service) publishRowsLocked() {
 		}
 		_, id, _ := strings.Cut(key, "\x00")
 		s.cur.Recovered[id] = r
+		if r.Line != "" && (r.State != state.RecoverBack || s.now().Sub(r.Killed) < killWindow) {
+			lines = append(lines, sample.Alert{Key: r.AlertKey(id), Level: "warn", Title: r.Line, Since: r.Killed})
+		}
 	}
+	slices.SortFunc(lines, func(a, b sample.Alert) int { return strings.Compare(a.Key, b.Key) })
+	alerts := slices.DeleteFunc(slices.Clone(s.cur.Alerts), func(a sample.Alert) bool { return strings.HasPrefix(a.Key, "memkill:") })
+	s.cur.Alerts = append(alerts, lines...)
 }
 
 // memSample runs at each sample: a kill past its delay comes back when
@@ -262,6 +279,7 @@ func (s *Service) memSample(snap sample.Snapshot) {
 			if used := 100 - int(m.MemAvail*100/m.MemTotal); used >= cfg.WaitForMemory {
 				r := s.mem.rows[key]
 				r.State, r.Why = state.RecoverWaiting, fmt.Sprintf("%d %% of memory is in use: it waits for less than %d %%", used, cfg.WaitForMemory)
+				r.Line = memLine(r, k.what(), used, cfg.WaitForMemory)
 				s.mem.rows[key] = r
 				continue
 			}
@@ -336,6 +354,7 @@ func (s *Service) bringBack(ctx context.Context, k memKill) {
 				s.mem.nudges[key] = k
 			}
 		}
+		r.Line = memLine(*r, k.what(), 0, 0)
 		delete(s.mem.busy, key)
 	})
 }
@@ -443,4 +462,33 @@ func (l *KillLog) Add(id string, at, now time.Time) (int, error) {
 		return n, nil
 	}
 	return n, l.file().Write(killFile{Kills: maps.Clone(l.by)})
+}
+
+// memLine is what the builder hears of r: its alert and its buzz. what is
+// how it ended ("was killed for memory" or "crashed"), n the kills in one
+// hour (off) or the percent of memory in use (waiting), and below the
+// wait_for_memory percent. A marked row says nothing.
+func memLine(r state.Recovered, what string, n, below int) string {
+	at := r.Killed.Local().Format("15:04")
+	switch r.State {
+	case state.RecoverBack:
+		return fmt.Sprintf("%s %s at %s and is back (r%d)", r.Name, what, at, r.Count)
+	case state.RecoverOff:
+		return fmt.Sprintf("%s %s %d times in 1 hour. Recover is off for it: matchblox recover %s brings it back.", r.Name, what, n, r.Name)
+	case state.RecoverWaiting:
+		return fmt.Sprintf("%s %s at %s. Memory use is %d %%: recover waits until it is below %d %%.", r.Name, what, at, n, below)
+	case state.RecoverUnknown:
+		return fmt.Sprintf("%s ended at %s and matchblox cannot read why: %s.", r.Name, at, strings.TrimSuffix(r.Why, "."))
+	case state.RecoverFailed:
+		return fmt.Sprintf("%s %s at %s and could not come back: %s.", r.Name, what, at, strings.TrimSuffix(r.Why, "."))
+	}
+	return ""
+}
+
+// what is how k's agent ended, as memLine says it.
+func (k memKill) what() string {
+	if k.why == "crash" {
+		return "crashed"
+	}
+	return "was killed for memory"
 }

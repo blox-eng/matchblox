@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -100,8 +102,13 @@ func paneComesBack(s *Service) {
 
 // deadAs samples %4 dead with that status and signal, and memory as m.
 func deadAs(s *Service, status, signal int, m sample.Machine) {
+	deadTo(s, status, signal, m, func(state.Doc) {})
+}
+
+// deadTo is deadAs, with rec recording the doc.
+func deadTo(s *Service, status, signal int, m sample.Machine, rec func(state.Doc)) {
 	panes := []sample.Pane{{ID: "%4", Target: "web:1.0", Socket: recSock, Server: "100", ServerStart: "1100", Dead: true, DeadStatus: status, DeadSignal: signal}}
-	s.publish(sample.Snapshot{At: time.Now(), Panes: panes, Machine: m}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: time.Now(), Panes: panes, Machine: m}, rec)
 	memWait(s)
 }
 
@@ -471,5 +478,70 @@ func TestNoNudgeByDefault(t *testing.T) {
 		if slices.Contains(argv, "-l") {
 			t.Fatalf("typed %q", argv)
 		}
+	}
+}
+
+// TestRecoveryIsOneAlert: one recovery is one alert, and the alert hook
+// runs for it once: the next sample does not run it again.
+func TestRecoveryIsOneAlert(t *testing.T) {
+	s, _, log, clk, web := memTest(t)
+	paneComesBack(s)
+	out := filepath.Join(t.TempDir(), "hook")
+	s.AlertHook = []string{"sh", "-c", `printf '%s\n' "$1" >> "$0"`, out}
+	var last state.Doc
+	rec := s.recorder()
+	sampled := func() {
+		deadTo(s, 0, 9, sample.Machine{}, func(d state.Doc) { last = d; rec(d) })
+	}
+	log.kill(web.PID, clk.now())
+	sampled()
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	sampled() // the recovery runs
+	sampled() // its doc carries the alert
+	const want = "web was killed for memory at 01:39 and is back (r1)"
+	i := slices.IndexFunc(last.Alerts, func(a sample.Alert) bool { return a.Key == "memkill:c1:1" })
+	if i < 0 || last.Alerts[i].Title != want {
+		t.Fatalf("alerts %+v, want memkill:c1:1 %q", last.Alerts, want)
+	}
+	hooked := func() []string {
+		b, _ := os.ReadFile(out)
+		return strings.Fields(strings.ReplaceAll(string(b), " ", "_"))
+	}
+	for end := time.Now().Add(5 * time.Second); len(hooked()) == 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	sampled()
+	sampled()
+	time.Sleep(200 * time.Millisecond)
+	if got := hooked(); len(got) != 1 || got[0] != strings.ReplaceAll(want, " ", "_") {
+		t.Fatalf("the hook ran with %q, want once with %q", got, want)
+	}
+}
+
+// TestStateLines: the line the builder hears of each state.
+func TestStateLines(t *testing.T) {
+	at := time.Date(2026, 12, 14, 1, 39, 0, 0, time.Local)
+	r := func(st, why string) state.Recovered {
+		return state.Recovered{Name: "web", Pane: "%4", Count: 1, Killed: at, State: st, Why: why}
+	}
+	for _, c := range []struct {
+		r    state.Recovered
+		n    int
+		want string
+	}{
+		{r(state.RecoverBack, ""), 0, "web was killed for memory at 01:39 and is back (r1)"},
+		{r(state.RecoverOff, ""), 3, "web was killed for memory 3 times in 1 hour. Recover is off for it: matchblox recover web brings it back."},
+		{r(state.RecoverWaiting, ""), 91, "web was killed for memory at 01:39. Memory use is 91 %: recover waits until it is below 85 %."},
+		{r(state.RecoverUnknown, "the systemd journal cannot be read: add yourself to systemd-journal."), 0,
+			"web ended at 01:39 and matchblox cannot read why: the systemd journal cannot be read: add yourself to systemd-journal."},
+		{r(state.RecoverFailed, "tmux said no"), 0, "web was killed for memory at 01:39 and could not come back: tmux said no."},
+		{r(state.RecoverMarked, ""), 0, ""},
+	} {
+		if got := memLine(c.r, "was killed for memory", c.n, 85); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.r.State, got, c.want)
+		}
+	}
+	if got := memLine(r(state.RecoverBack, ""), "crashed", 0, 85); got != "web crashed at 01:39 and is back (r1)" {
+		t.Errorf("a crash: %q", got)
 	}
 }

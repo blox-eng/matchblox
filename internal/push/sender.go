@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -100,6 +101,7 @@ type Sender struct {
 	pace        buzzPace             // this machine's buzzes
 	hostPace    map[string]*buzzPace // each host's, by name
 	reviewHeads map[reviewOf]string  // the head each review buzzed at
+	memkillKeys map[string]string    // the alert key each memory recovery buzzed at, by conversation
 	last        *ContentState        // the last state sent to the island
 	pctAt       time.Time
 	usageAt     time.Time
@@ -300,6 +302,7 @@ func (s *Sender) handle(doc state.Doc) {
 	s.forgetEnded(regs, now)
 	s.buzzFrom(origin{label: s.HostLabel, host8: Host8(s.hostFP), pace: &s.pace, answer: s.Answers}, doc, regs, now)
 	s.reviewBuzz(doc, regs, now)
+	s.memkillBuzz(doc, regs, now)
 	s.island(doc, regs, now)
 	renew := false
 	for _, r := range regs {
@@ -533,6 +536,51 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 		host8 := Host8(s.hostFP)
 		for _, reg := range phones {
 			s.sendBuzz(reg, Buzz{Host: host8, N: num, ID: sample.PhoneID(x)}, collapseID(host8, x.Pane+"/review"), plain)
+		}
+	}
+}
+
+// memkillBuzz buzzes once with the line of each memory recovery, and of a
+// conversation whose recover turned off or failed, at most each buzzEvery
+// with every other buzz: one held back goes when the window opens. A wait
+// for memory and a cause matchblox cannot read stay on the console.
+func (s *Sender) memkillBuzz(doc state.Doc, regs []Registration, now time.Time) {
+	if s.memkillKeys == nil {
+		s.memkillKeys = map[string]string{}
+	}
+	for id := range s.memkillKeys {
+		if _, ok := doc.Recovered[id]; !ok {
+			delete(s.memkillKeys, id)
+		}
+	}
+	var phones []Registration
+	for _, reg := range regs {
+		if reg.Buzz && reg.DeviceToken != "" {
+			phones = append(phones, reg)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(doc.Recovered)) {
+		r := doc.Recovered[id]
+		key := r.AlertKey(id)
+		if r.Line == "" || !slices.Contains([]string{state.RecoverBack, state.RecoverOff, state.RecoverFailed}, r.State) || s.memkillKeys[id] == key {
+			continue
+		}
+		if len(phones) == 0 {
+			s.memkillKeys[id] = key // no phone buzzes: nothing to send, now or later
+			continue
+		}
+		if !s.pace.at.IsZero() && now.Sub(s.pace.at) < buzzEvery {
+			return
+		}
+		num := s.n.Session(id)
+		if num == 0 {
+			continue // no number kept for it yet: it goes with a later doc
+		}
+		s.memkillKeys[id], s.pace.at = key, now
+		host8 := Host8(s.hostFP)
+		b := Buzz{Host: host8, N: num, ID: sample.PhoneID(sessionOf(doc, id))}
+		for _, reg := range phones {
+			s.sendBuzz(reg, b, collapseID(host8, r.Pane+"/memkill"), sealedLine(s.HostLabel+" · "+r.Line, "", nil))
 		}
 	}
 }
