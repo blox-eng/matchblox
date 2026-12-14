@@ -11,8 +11,7 @@ struct AnswerSheet: View {
 
     @State private var mark: PickMark
     @State private var message: String?
-    @State private var sending = false
-    /// Counts the marks, for a light tick each.
+    /// Counts the marks and the sends, for a light tick each.
     @State private var marks = 0
 
     init(row: NeedsYouModel.Row, model: NeedsYouModel, onOpenSession: @escaping () -> Void) {
@@ -116,7 +115,8 @@ struct AnswerSheet: View {
     }
 
     private func optionButton(_ n: Int, _ option: PhoneOption) -> some View {
-        let marked = mark.marked == n
+        let sending = mark.sending == n
+        let marked = mark.marked == n || sending
         return VStack(alignment: .leading, spacing: 4) {
             Button { tap(n) } label: {
                 VStack(alignment: .leading, spacing: 2) {
@@ -137,12 +137,11 @@ struct AnswerSheet: View {
                 )
                 .contentShape(Rectangle())
             }
-            .disabled(sending)
             .accessibilityLabel("\(n). \(option.label)")
-            .accessibilityValue(marked ? "marked" : "")
+            .accessibilityValue(sending ? "sending" : marked ? "marked" : "")
             .accessibilityIdentifier("option-\(n)")
             if marked {
-                Text("tap again to send")
+                Text(sending ? "sending…" : "tap again to send")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.accent)
                     .padding(.leading, 12)
@@ -175,19 +174,17 @@ struct AnswerSheet: View {
             message = nil
             marks += 1
         case .send(let act):
-            sending = true
             message = nil
+            marks += 1
             Task {
                 let outcome = await model.send(act, for: row)
-                sending = false
                 switch outcome {
                 case .sent:
                     model.sheet = nil
                 case .gone:
                     message = mark.notTyped(option: n, session: session)
                 case .refused(let why):
-                    // The mark stays, so a tap again sends again.
-                    _ = mark.tap(option: n, session: session)
+                    mark.refused(option: n, session: session)
                     message = why
                 }
             }

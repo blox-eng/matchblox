@@ -12,7 +12,7 @@ This part gives Pocket a face and a voice for the stoker. The builder holds the 
 
 ### The match
 
-One screen, **Stoker**, opened from a row on home ("Talk to the stoker"). In the middle is the match head: a dark, matte sphere with a flame inside it.
+The match sits at the bottom of **Needs you**, the list Pocket opens to: a small match head (64 pt), a dark, matte sphere with a flame inside it. Holding it raises a panel over the list with the larger head (140 pt), the state word, what was heard and the answer. A tap on the panel at rest closes it. (Until 2026-12-13 this was its own screen behind a row on the settings home.)
 
 | State | What the head shows | Haptic |
 |---|---|---|
@@ -22,7 +22,7 @@ One screen, **Stoker**, opened from a row on home ("Talk to the stoker"). In the
 | Speaking | The flame moves with each spoken word. | none |
 
 - Each state has exactly one motion. With Reduce Motion on, nothing moves; the state still shows by the flame's size.
-- **A session needs you** is not a bigger flame. The head stays at rest, one line under it reads `A session needs you`, and the phone taps twice.
+- **A session needs you** is not a bigger flame. The head stays at rest and the phone taps twice. The list above the match already names the session, so no line repeats it.
 - The sphere and the flame are two pictures. No live lighting runs on the phone.
 
 ### Ask
@@ -52,7 +52,7 @@ One screen, **Stoker**, opened from a row on home ("Talk to the stoker"). In the
 
 ## Done when
 
-1. Home has the row "Talk to the stoker", and it opens the Stoker screen.
+1. Needs you has the match at its bottom; holding it opens the panel over the list. Settings has no Stoker row.
 2. Holding the match starts listening; letting go sends what was heard. The microphone is off whenever the finger is up.
 3. The head shows the four states with one motion each, and is still with Reduce Motion.
 4. "A session needs you" shows as the ember, the line and two taps, never as a bigger flame.
@@ -68,3 +68,5 @@ One screen, **Stoker**, opened from a row on home ("Talk to the stoker"). In the
 - 2026-12-11: one issue covers this part, written neutrally. Decided by: owner.
 - 2026-12-11: the belt's scroll wheel keeps its own head for this part. Decided by: owner.
 - 2026-12-11: answers come from Pocket's live state, not a stub, because the phone can't send orders yet and a stub would be a dead end. Decided by: builder agent, as a call.
+- 2026-12-13: the match moves from its own screen (behind a settings row) to a bottom dock on Needs you, because asking took three steps and the answer is fastest one hold from the list. Decided by: owner, after using 0.9.34.
+- 2026-12-13: the dock drops the `A session needs you` line and keeps the two taps, because the list above already names the session. Decided by: builder agent, as a call.

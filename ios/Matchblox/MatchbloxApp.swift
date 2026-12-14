@@ -270,8 +270,6 @@ struct MatchbloxApp: App {
                 )
             case .island:
                 IslandView(store: store, onBack: { go(.hosts) })
-            case .stoker:
-                StokerView(store: store, model: needsYou, onBack: { go(.hosts) })
             }
             if let notice {
                 Text(notice)
@@ -372,7 +370,6 @@ struct MatchbloxApp: App {
             switch shown {
             case .home: home(behind: live)
             case .island: IslandView(store: store, onBack: { router.back() })
-            case .stoker: StokerView(store: store, model: needsYou, onBack: { router.back() })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -387,7 +384,6 @@ struct MatchbloxApp: App {
             switch shown {
             case .home: home(behind: nil, session: router.session?.target.name)
             case .island: IslandView(store: store, onBack: { router.back() })
-            case .stoker: StokerView(store: store, model: needsYou, onBack: { router.back() })
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -417,7 +413,6 @@ struct MatchbloxApp: App {
             onNeedsYou: store.all().isEmpty ? nil : { go(.needsYou) },
             onPair: { go(.scan) },
             onIsland: { go(.island) },
-            onStoker: { go(.stoker) },
             onDemo: { go(.demoScan) },
             onHostRemoved: { host in
                 if HomeRemove.clearsBack(removedFingerprint: host.fingerprint, backFingerprint: live?.fingerprint) {

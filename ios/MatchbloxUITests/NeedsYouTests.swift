@@ -169,6 +169,20 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a long press opened the sheet")
     }
 
+    /// The match sits at the bottom of Needs you, one hold from the list, and settings has no
+    /// Stoker row to reach it by (design/0022, 2026-12-13).
+    @MainActor
+    func testTheMatchSitsOnNeedsYou() {
+        let app = launched()
+        let match = app.descendants(matching: .any)["stoker-match"]
+        XCTAssertTrue(match.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(match.isHittable, "the match is covered")
+        app.buttons["settings"].tap()
+        XCTAssertTrue(app.buttons["Pair a host"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Talk to the stoker"].exists, "settings still has a Stoker row")
+        XCTAssertFalse(app.descendants(matching: .any)["stoker-match"].exists, "the match shows on settings")
+    }
+
     /// A chain head with no pane opens nothing, and says so.
     @MainActor
     func testHeadlessHeadSaysSo() {
@@ -313,6 +327,23 @@ final class NeedsYouTests: XCTestCase {
         let question = row(app, "build-box", "question")
         expect(question, says: "Took the answer: Yes.")
         XCTAssertGreaterThan(question.frame.minY, group(app, "WORKING").frame.minY, "the answered row is not in WORKING")
+    }
+
+    /// The desk answers a pick seconds later, once its keys are typed: until then the sheet
+    /// shows the option on its way, then closes.
+    @MainActor
+    func testASentPickShowsAsSending() {
+        let app = launched(extra: ["-demoActLog", "-demoSlowPick"])
+        openSheet(app, "build-box", "question")
+        let first = app.buttons["option-1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["tap again to send"].waitForExistence(timeout: 5), app.debugDescription)
+        first.tap()
+        XCTAssertTrue(app.staticTexts["sending…"].waitForExistence(timeout: 2), "no word that the answer is on its way: \(app.debugDescription)")
+        XCTAssertEqual(first.value as? String, "sending")
+        XCTAssertTrue(app.staticTexts["sheet-name"].waitForNonExistence(timeout: 10), "the sheet stayed: \(app.debugDescription)")
+        XCTAssertEqual(app.staticTexts["demo-acts"].label, "1 acts sent")
     }
 
     /// An approval has no answer buttons: it is answered in the session.

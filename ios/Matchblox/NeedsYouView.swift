@@ -41,6 +41,7 @@ struct NeedsYouView: View {
             list
                 .overlay { loadingDots }
                 .animation(.easeOut(duration: 0.35), value: model.loading)
+                .safeAreaInset(edge: .bottom, spacing: 0) { StokerDock(model: model) }
         }
         .background(Theme.bg.ignoresSafeArea())
         .overlay(alignment: .top) { bannerView }
@@ -485,7 +486,7 @@ struct NeedsYouView: View {
                 .padding(.vertical, 10)
                 .background(Theme.wash, in: Capsule())
                 .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
-                .padding(.bottom, 24)
+                .padding(.bottom, 24 + StokerDock.restSide)
                 .transition(.opacity)
                 .onTapGesture { self.notice = nil }
                 .task(id: notice) {
@@ -522,7 +523,7 @@ struct NeedsYouView: View {
             .padding(.horizontal, 16)
             .background(Theme.wash, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
-            .padding(.bottom, 24)
+            .padding(.bottom, 24 + StokerDock.restSide)
             .transition(.opacity)
             .task(id: undo) {
                 try? await Task.sleep(for: .seconds(5))

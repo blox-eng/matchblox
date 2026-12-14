@@ -16,7 +16,6 @@ struct HostsView: View {
     var onNeedsYou: (() -> Void)? = nil
     let onPair: () -> Void
     let onIsland: () -> Void
-    let onStoker: () -> Void
     let onDemo: () -> Void
     /// Called after each confirmed remove (clear `‹ host` when that host went; last host stays on home).
     let onHostRemoved: (Host) -> Void
@@ -138,14 +137,6 @@ struct HostsView: View {
                             "Live Activity, " + HomeCopy.liveActivityRow(prefs: prefs, hosts: realHosts)
                         )
                         showLine
-                    }
-                    region("STOKER") {
-                        Button(action: onStoker) {
-                            Text("Talk to the stoker    ›")
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        }
-                        .foregroundStyle(Theme.muted)
-                        .accessibilityLabel("Talk to the stoker")
                     }
                 }
 

@@ -491,18 +491,19 @@ You can give the fingerprint instead of the name. See
 
 ## Talk to the stoker
 
-On home, tap **Talk to the stoker**. The screen shows the stoker's head: a
+The match sits at the bottom of Needs you, the list Pocket opens to: a small
 dark sphere with one flame inside.
 
 - Hold the match and ask. Let go to send. The microphone runs only while your
   finger is down.
-- The stoker answers aloud, and the words show under the head. It answers
+- A panel rises over the list. The stoker answers aloud, and your words and
+  its answer show in the panel. Tap the panel to close it. It answers
   three questions from what the phone already shows:
   - "Who waits for me?" names the sessions that need you.
   - "How are my limits?" names your busiest window and when it resets.
   - "How are my sessions?" counts them on your machines.
-- When a session needs you, the head stays at rest, one line reads
-  `A session needs you`, and the phone taps twice.
+- When a session needs you, the match stays at rest and the phone taps
+  twice. The list above already shows which one.
 - Orders by voice come next. Until then, the stoker says what it can answer.
 
 Speech becomes text on your iPhone and never leaves it. This needs iOS 26.
@@ -528,8 +529,11 @@ Nothing connects to a host from the background.
   Stack and CarPlay show two things. One dot for each session, in the
   desk's order, on every machine: it waits for you (red), works (yellow),
   rests, finished its turn, or a limit stopped it (blue). Red and yellow
-  dots glow. The lock screen and the expanded island show up to 66 dots,
-  three rows of 22, then `+N`. And one bar for each subscription's 5 h
+  dots glow. The lock screen, the expanded island, the Smart Stack and
+  CarPlay show the dots as one line across the full width: as many as
+  fit, then `+N`. Past what fits, the waits get the places first, then
+  the sessions that work, then the finished ones, then the idle ones;
+  the dots shown keep the desk's order. And one bar for each subscription's 5 h
   window, with its name, the share used and when it resets, such as
   `work 72% · 17:40`; a bar turns red from 90 %. The expanded island fits
   two bars, then `+N`. The lock screen shows two bars a line, and one
