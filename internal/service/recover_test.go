@@ -957,12 +957,6 @@ func TestRecoverFindsADeadPaneOnALiveServer(t *testing.T) {
 	web := agentIn(t, s, "claude", "c1", "web", "%4")
 	publishOn(s, "100", web)
 	deadOn(s, "%4")
-	s.mu.Lock()
-	ended := s.lastEnded
-	s.mu.Unlock()
-	if len(ended) != 1 || ended[0].Session != "web" || !ended[0].Dead {
-		t.Fatalf("ended %+v, want web, dead", ended)
-	}
 	if r := rows(recoverAct(t, s, proto.Recover{}, ""))["web"]; r.State != proto.RecoverReady {
 		t.Fatalf("row %+v, want ready", r)
 	}

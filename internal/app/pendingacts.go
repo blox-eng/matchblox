@@ -10,12 +10,11 @@ import (
 )
 
 // A pending act is a kill, a rename, a park or a memory recover switch
-// this console sent and the
-// samples do not show yet. The row shows its result at once, faint; the
-// sample confirms it, or the act's Result or the samples revert it with
-// the reason (#211). It is the console's own memory: the service and the
-// snapshot know nothing of it, and another console sees the act only when
-// its sample shows it.
+// this console sent and the samples do not show yet. The row shows its
+// result at once, faint; the sample confirms it, or the act's Result or
+// the samples revert it with the reason (#211). It is the console's own
+// memory: the service and the snapshot know nothing of it, and another
+// console sees the act only when its sample shows it.
 
 type actKind int
 
@@ -171,8 +170,7 @@ func (p pendingAct) notTaken() string {
 		return p.name + " is still running after the kill. Press x to kill it again."
 	case actRename:
 		return p.name + ": the rename did not take. Press r to rename it again."
-	}
-	if p.kind == actMemRecover {
+	case actMemRecover:
 		return p.name + ": the memory recover switch did not take. Press b to try again."
 	}
 	return p.name + ": the park did not take. Press z to try again."

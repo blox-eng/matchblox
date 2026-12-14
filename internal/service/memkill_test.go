@@ -16,6 +16,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/memkill"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
@@ -248,8 +249,14 @@ func TestNoRecoverWhileTheHostStops(t *testing.T) {
 func TestOneRecoveryPerKill(t *testing.T) {
 	s, ran, log, clk, web := memTest(t)
 	oomIn(s, log, clk, web)
+	var ended []recovery.Entry
+	for _, e := range s.Recovery.List() {
+		if e.Session == "web" {
+			ended = append(ended, e)
+		}
+	}
 	s.mu.Lock()
-	ended, panes := s.lastEnded, s.cur.Panes
+	panes := s.cur.Panes
 	s.mu.Unlock()
 	s.memEnded(ended, panes)
 	memWait(s)

@@ -110,10 +110,11 @@ func (r Reader) linux(ctx context.Context, e End, pids []int) (Kill, bool, error
 	window := []string{"--since", "@" + strconv.FormatInt(e.Since.Unix(), 10), "--until", until}
 	unit := e.Unit
 	if unit == "" && e.PID > 0 && !e.Started.IsZero() {
-		// The Started record is written when the pane opens, long before
-		// the end. An unbounded search of the whole journal outlasts the
-		// bound, so it reads only around the start. No record leaves the
-		// unit unknown. The trailing space keeps pid 424 from matching 4242.
+		// systemd writes the Started record when the pane opens, long
+		// before the end. A search of the whole journal takes longer than
+		// the bound, so this search reads only the seconds around the
+		// start. With no record, the unit stays unknown. The space after
+		// the pid stops a match of pid 424 with 4242.
 		at := e.Started.Unix()
 		recs, err := r.journal(ctx, slices.Concat(journal, []string{"--user", "--reverse", "-n", "1",
 			"--since", "@" + strconv.FormatInt(at-5, 10), "--until", "@" + strconv.FormatInt(at+5, 10),
@@ -176,8 +177,8 @@ func (r Reader) linux(ctx context.Context, e End, pids []int) (Kill, bool, error
 	return Kill{}, false, nil
 }
 
-// record is one journal entry. Fields that are not strings (binary data)
-// are left out.
+// record is one journal entry. It has no field that is not a string
+// (binary data).
 type record map[string]string
 
 func (rec record) at() time.Time {
@@ -188,8 +189,8 @@ func (rec record) at() time.Time {
 	return time.UnixMicro(us)
 }
 
-// run runs argv. A read cut off by the bound is its own Unreadable, as its
-// fix differs from a permission problem's.
+// run runs argv. A read that the bound stops is a different Unreadable,
+// because its fix is not the fix of a permission problem.
 func (r Reader) run(ctx context.Context, argv []string) ([]byte, error) {
 	out, err := r.Run(ctx, argv)
 	if err != nil && ctx.Err() != nil {
@@ -250,8 +251,8 @@ func (r Reader) dmesg(ctx context.Context, e End, pids []int) (Kill, bool, error
 	return Kill{}, false, nil
 }
 
-// mac reads jetsam kills from the unified log. The record shape is not
-// verified on a real Mac: the fixture follows the documented wording.
+// mac reads jetsam kills from the unified log. Nobody examined the record
+// shape on a real Mac: the fixture uses the words of the documentation.
 func (r Reader) mac(ctx context.Context, e End, pids []int) (Kill, bool, error) {
 	const layout = "2006-01-02 15:04:05"
 	argv := []string{"log", "show", "--style", "ndjson",

@@ -341,9 +341,8 @@ func (s *Service) pruneChainsLocked(now time.Time, prev []sample.Session) error 
 		}
 		if e, ok := waiting[m.SessionID]; ok && m.SessionID != "" {
 			// Its pane went with its server, or its agent ended; recover
-			// reopens it. Its pane id
-			// may name another agent on a new server: no switch ends there,
-			// and no old unseen mark stays.
+			// reopens it. Its pane id may name another agent on a new
+			// server: no switch ends there, and no old unseen mark stays.
 			st.Stay(m)
 			st.MarkSeen(m)
 			if _, had := s.waitNames[m.SessionID]; !had {

@@ -31,14 +31,14 @@ const killWindow = time.Hour
 // memState is what the service knows of the kills it recovers, by
 // conversation. Under mu.
 type memState struct {
-	// busy are the conversations whose end is read or reopened now: one
-	// at a time.
+	// busy are the conversations whose end matchblox reads or reopens
+	// now: one at a time.
 	busy map[string]bool
-	// judged is the last end read for each conversation: one end is read
-	// once.
+	// judged is the last end that matchblox read for each conversation:
+	// it reads each end one time.
 	judged map[string]string
-	// judging are the entries whose end is read now, by conversation id:
-	// a chain keeps their seat until the end reads calm.
+	// judging are the entries whose end matchblox reads now, by
+	// conversation id. A chain keeps their seat until the end reads calm.
 	judging map[string]recovery.Entry
 	// intents are the panes ("%4") and tmux sessions ("session web") that
 	// matchblox ends itself, by when: such an end is calm.
@@ -178,7 +178,7 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 		e.Unjudged = true
 		if s.Recovery != nil {
 			if kerr := s.Recovery.Keep(e); kerr != nil {
-				err = fmt.Errorf("%w (recovery record: %v)", err, kerr)
+				err = fmt.Errorf("%w (recovery record: %w)", err, kerr)
 			}
 		}
 		s.setRow(key, e, func(r *state.Recovered) {
@@ -281,7 +281,8 @@ func (s *Service) memSample(snap sample.Snapshot) {
 		if now.Before(k.at.Add(cfg.Delay.Duration)) || s.mem.busy[key] {
 			continue
 		}
-		// No size read (no meminfo) must not hold a recovery forever.
+		// When matchblox cannot read the memory size (no meminfo), it
+		// does not stop the recovery.
 		if m.MemTotal > 0 {
 			if used := 100 - int(m.MemAvail*100/m.MemTotal); used >= cfg.WaitForMemory {
 				r := s.mem.rows[key]
@@ -365,7 +366,7 @@ func (s *Service) memRecover(pane string) proto.Result {
 	}
 	off := s.MemOff
 	s.mu.Unlock()
-	if _, err := off.Toggle(x.SessionID, pane); err != nil {
+	if err := off.Toggle(x.SessionID, pane); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.mu.Lock()
@@ -598,9 +599,8 @@ func (o *MemOff) IDs() map[string]bool {
 	return ids
 }
 
-// Toggle turns recover off for conversation id in pane, or on again, and
-// tells if it is off now.
-func (o *MemOff) Toggle(id, pane string) (bool, error) {
+// Toggle turns recover off for conversation id in pane, or on again.
+func (o *MemOff) Toggle(id, pane string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	was := maps.Clone(o.by)
@@ -612,27 +612,26 @@ func (o *MemOff) Toggle(id, pane string) (bool, error) {
 		}
 		o.by[id] = pane
 	}
-	_, off := o.by[id]
 	if err := o.save(); err != nil {
 		o.by = was
-		return !off, err
+		return err
 	}
-	return off, nil
+	return nil
 }
 
 // Rebind moves the switch with the session in pane, whose conversation is
 // id now: a /clear gives it a new id, and a recover in a new pane a new
-// pane. It tells if it moved.
-func (o *MemOff) Rebind(pane, id string) (bool, error) {
+// pane.
+func (o *MemOff) Rebind(pane, id string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if id == "" {
-		return false, nil
+		return nil
 	}
 	was := maps.Clone(o.by)
 	if at, off := o.by[id]; off {
 		if at == pane {
-			return false, nil
+			return nil
 		}
 		o.by[id] = pane
 	} else {
@@ -643,16 +642,16 @@ func (o *MemOff) Rebind(pane, id string) (bool, error) {
 			}
 		}
 		if old == "" {
-			return false, nil
+			return nil
 		}
 		delete(o.by, old)
 		o.by[id] = pane
 	}
 	if err := o.save(); err != nil {
 		o.by = was
-		return false, err
+		return err
 	}
-	return true, nil
+	return nil
 }
 
 func (o *MemOff) save() error {

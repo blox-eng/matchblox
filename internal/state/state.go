@@ -128,7 +128,7 @@ type Doc struct {
 const (
 	RecoverBack    = "back"               // it opened again, Count times
 	RecoverWaiting = "waiting for memory" // Why says how much is in use
-	RecoverOff     = "off"                // too many kills in one hour
+	RecoverOff     = "off"                // too many kills in one hour, or b turned it off
 	RecoverMarked  = "marked"             // auto is off, or the session is skipped
 	RecoverUnknown = "cause unknown"      // Why is the error and its fix
 	RecoverFailed  = "failed"             // the reopen failed: Why says why

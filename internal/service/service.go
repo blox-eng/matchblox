@@ -348,10 +348,8 @@ type Service struct {
 	reopened    map[string]reopenedAt
 	unconfirmed map[string]unconfirmedAt
 	// units is the cgroup unit of each agent process, read once while it
-	// runs. lastEnded are the entries the last Recovery.Update ended: agents
-	// that stopped on a server that still runs. Both under mu.
-	units     map[procAt]string
-	lastEnded []recovery.Entry
+	// runs. Under mu.
+	units map[procAt]string
 	// mem is the state of the memory kills recover brings back (memkill.go).
 	mem   memState
 	memWG sync.WaitGroup
@@ -898,7 +896,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	if s.MemOff != nil {
 		for _, x := range s.cur.Sessions {
-			if _, err := s.MemOff.Rebind(x.Pane, x.SessionID); err != nil {
+			if err := s.MemOff.Rebind(x.Pane, x.SessionID); err != nil {
 				s.cur.Errors = append(s.cur.Errors, "memory recover switches: "+err.Error())
 			}
 		}
@@ -942,9 +940,6 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		if err != nil {
 			doc.Errors = append(slices.Clip(doc.Errors), "recovery record: "+err.Error())
 		}
-		s.mu.Lock()
-		s.lastEnded = ended
-		s.mu.Unlock()
 		s.memEnded(ended, snap.Panes)
 		s.memSample(snap)
 		s.mu.Lock()
