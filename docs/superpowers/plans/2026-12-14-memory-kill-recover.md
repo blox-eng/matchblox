@@ -245,6 +245,7 @@ No gap was found that changes a task.
 - Task 7: a chained member's leave waits until its end is judged; the console's Q needs no kill intent (it quits only stoker agents, which the record never holds); a recover that fails has its own state, failed (2026-12-14).
 - Task 9: the switch is stored per conversation and moves with the pane; a kill with recover off or marked still gives one alert (2026-12-14).
 - Review round 1 (2026-12-14): six findings fixed: a new end clears recover's reopened mark, and a live answer is never a failure with no why; a row that waits on the builder clears once its conversation runs or the record lets it go; an unreadable kernel log is one host alert and a quit stays calm; b's switch follows only the same process; the sampler's pids under the agent reach the kernel kill match; the nudge and the respawn re-check use the resumed id.
+- Review round 2 (2026-12-14): the log window starts at the last process read that saw the agent, less 2 s, and a back row goes when what came back ends calmly; a zombie or the entry's own dead pid never holds a conversation, and a dead pane with no status and no signal is not a quit; b's switch moves to the id recover resumes after a /clear.
 
 ## Calls
 
