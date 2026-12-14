@@ -970,3 +970,73 @@ func TestRecoverFindsADeadPaneOnALiveServer(t *testing.T) {
 		t.Fatalf("recover web: %s", res.Err)
 	}
 }
+
+// respawnCalls are the respawn-pane steps in ran.
+func respawnCalls(ran [][]string) [][]string {
+	var out [][]string
+	for _, argv := range ran {
+		if slices.Contains(argv, "respawn-pane") {
+			out = append(out, argv)
+		}
+	}
+	return out
+}
+
+// TestRecoverRespawnsADeadPane: the agent in web died and tmux kept its
+// pane %4. recover web opens the conversation again in %4, not in a new
+// session.
+func TestRecoverRespawnsADeadPane(t *testing.T) {
+	s, ran := recoverTest(t)
+	web := agentIn(t, s, "claude", "x1", "web", "%4")
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	respawned := false
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		respawned = respawned || slices.Contains(argv, "respawn-pane")
+		return run(argv)
+	}
+	s.TmuxOut = func([]string) (string, error) {
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", !respawned), nil
+	}
+	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
+	if r.State != proto.RecoverReopened || r.As != "web" {
+		t.Fatalf("row %+v, want reopened as web", r)
+	}
+	steps := respawnCalls(*ran)
+	if len(steps) != 1 {
+		t.Fatalf("respawn steps %q, want 1; ran %q", steps, *ran)
+	}
+	argv := steps[0]
+	i := slices.Index(argv, "respawn-pane")
+	if !slices.Equal(argv[i:i+6], []string{"respawn-pane", "-k", "-t", "%4", "-c", web.Cwd}) ||
+		!slices.Equal(argv[len(argv)-3:], []string{"claude", "--resume", "x1"}) {
+		t.Fatalf("respawn step %q", argv)
+	}
+	if n := newSessionCalls(*ran); n != 0 {
+		t.Fatalf("recover ran %d new-session steps, want 0: %q", n, *ran)
+	}
+}
+
+// TestRecoverDoesNotRespawnALivePane: the last sample saw %4 dead, but it
+// runs something again when recover looks right before the step. recover
+// respawns nothing there and says why.
+func TestRecoverDoesNotRespawnALivePane(t *testing.T) {
+	s, ran := recoverTest(t)
+	web := agentIn(t, s, "claude", "x1", "web", "%4")
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	s.TmuxOut = func([]string) (string, error) {
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", false), nil
+	}
+	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
+	if r.State != proto.RecoverCannot || !strings.Contains(r.Why, "%4 runs something again") {
+		t.Fatalf("row %+v, want cannot: the pane runs something again", r)
+	}
+	if steps := respawnCalls(*ran); len(steps) != 0 {
+		t.Fatalf("recover respawned a live pane: %q", steps)
+	}
+	if n := newSessionCalls(*ran); n != 0 {
+		t.Fatalf("recover ran %d new-session steps, want 0", n)
+	}
+}

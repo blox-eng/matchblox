@@ -182,3 +182,83 @@ func agentExits(t *testing.T, conf string) {
 		t.Fatal("the dead session stays")
 	}
 }
+
+// TestRecoverRespawnsTheSamePane: the builder's server keeps a pane whose
+// program failed (remain-on-exit failed). The agent in web is killed with
+// SIGKILL, as the OS kills one for memory. recover web opens the
+// conversation again in that same pane, and starts no session.
+func TestRecoverRespawnsTheSamePane(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	sock := sample.SocketPath("default")
+	must(t, os.MkdirAll(filepath.Dir(sock), 0o700))
+	tmux := func(args ...string) (string, error) {
+		out, err := exec.Command("tmux", append([]string{"-S", sock}, args...)...).CombinedOutput() //nolint:gosec // test argv
+		return string(out), err
+	}
+	t.Cleanup(func() { _, _ = tmux("kill-server") })
+
+	bin, logs := t.TempDir(), t.TempDir()
+	script := "#!/bin/sh\necho \"$(basename \"$0\") $* @ $(pwd -P)\" > " + filepath.Join(logs, "claude") + "\nexec sleep 300\n"
+	must(t, os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o700)) //nolint:gosec // a test program
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	s := newTest(t, time.Hour)
+	s.Home = t.TempDir()
+	rec, err := recovery.Open(t.TempDir())
+	must(t, err)
+	s.Recovery = rec
+	s.Actions.Run = nil // real steps
+
+	web := agentIn(t, s, "claude", "x1", "web", "")
+	web.Cwd, err = filepath.EvalSymlinks(web.Cwd)
+	must(t, err)
+	if out, err := tmux("-f", os.DevNull, "new-session", "-d", "-s", "web", "-c", web.Cwd, "claude", "--resume", "x0"); err != nil {
+		t.Fatalf("the builder's server does not start: %v %s", err, out)
+	}
+	if out, err := tmux("set-option", "-g", "remain-on-exit", "failed"); err != nil {
+		t.Fatalf("remain-on-exit: %v %s", err, out)
+	}
+	panes := func() []sample.Pane {
+		out, _ := sample.TmuxPanesOn("")
+		return sample.ParsePanes(out)
+	}
+	ps := panes()
+	if len(ps) != 1 {
+		t.Fatalf("panes %+v, want web's one", ps)
+	}
+	web.Pane, web.Target = ps[0].ID, ps[0].Target
+	s.publish(sample.Snapshot{At: time.Now(), Sessions: []sample.Session{web}, Panes: ps}, func(state.Doc) {})
+
+	pid, err := tmux("display-message", "-p", "-t", web.Pane, "#{pane_pid}")
+	must(t, err)
+	must(t, exec.Command("kill", "-9", strings.TrimSpace(pid)).Run()) //nolint:gosec // the test's own pane
+	deadline := time.Now().Add(5 * time.Second)
+	for ps = panes(); len(ps) != 1 || !ps[0].Dead; ps = panes() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the pane did not die: %+v", ps)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.publish(sample.Snapshot{At: time.Now(), Panes: ps}, func(state.Doc) {})
+
+	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
+	if r.State != proto.RecoverReopened || r.As != "web" {
+		t.Fatalf("row %+v, want reopened as web", r)
+	}
+	want := "claude --resume x1 @ " + web.Cwd
+	for {
+		b, _ := os.ReadFile(filepath.Join(logs, "claude")) //nolint:gosec // the test's own log
+		if strings.TrimSpace(string(b)) == want {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("claude ran %q, want %q", strings.TrimSpace(string(b)), want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if ps = panes(); len(ps) != 1 || ps[0].ID != web.Pane || ps[0].Dead {
+		t.Fatalf("panes %+v, want %s alone and alive", ps, web.Pane)
+	}
+}

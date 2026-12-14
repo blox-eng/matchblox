@@ -163,7 +163,7 @@ func (s *Service) recover(ctx context.Context, a proto.Act) proto.Result {
 	}
 	live, taken := s.recoverLive()
 	var rows []proto.Recovered
-	started := map[int]string{} // row → the agent's command, to check it runs
+	started := map[int]startedAs{} // row → what it started, to check it runs
 	for _, e := range entries {
 		if len(r.Names) > 0 && !slices.Contains(r.Names, e.Session) ||
 			len(r.Conversations) > 0 && !slices.Contains(r.Conversations, e.ConversationID) {
@@ -187,20 +187,27 @@ func (s *Service) recover(ctx context.Context, a proto.Act) proto.Result {
 				if err != nil {
 					row.State, row.Why = proto.RecoverCannot, recoverListRetryWhy
 				} else {
-					s.finishListed(&row, listed, u.cmd)
+					s.finishListed(&row, listed, u.startedAs)
 				}
 			}
 			rows = append(rows, row)
 			continue
 		}
-		row, argv, cmd := s.recoverRow(e, r.Dirs[e.Session], live, taken)
+		row, argv, st := s.recoverRow(e, r.Dirs[e.Session], live, taken, true)
+		if st.pane != "" && reopen {
+			if why, gone := s.respawnHolds(ctx, e); gone {
+				row, argv, st = s.recoverRow(e, r.Dirs[e.Session], live, taken, false)
+			} else if why != "" {
+				row.State, row.Why, argv = proto.RecoverCannot, why, nil
+			}
+		}
 		if argv != nil && reopen {
 			if res := s.Actions.Do(ctx, advice.Action{Label: "recover " + e.Session, Steps: [][]string{argv}}, "y"); res.Err != "" {
 				row.State, row.Why = proto.RecoverCannot, "tmux did not start it ("+res.Err+"): run matchblox recover "+e.Session+" again"
 			} else {
 				taken[row.As] = true
 				live[conversation(e.Agent, e.ConversationID)] = true
-				started[len(rows)] = cmd
+				started[len(rows)] = st
 			}
 		}
 		rows = append(rows, row)
@@ -217,10 +224,17 @@ type reopenedAt struct {
 	as string
 }
 
+// startedAs is what recover started for a row: the agent command, for the
+// exited-at-once Why, and the pane it respawned ("" for a new session).
+type startedAs struct {
+	cmd, pane string
+}
+
 // unconfirmedAt is a start whose pane list still errors. Confirm lists as
-// and dir; cmd is the agent command for the exited-at-once Why.
+// and dir.
 type unconfirmedAt struct {
-	as, cmd, dir string
+	startedAs
+	as, dir string
 }
 
 // recoverLive are the conversations that run now (or that recover reopened
@@ -281,7 +295,7 @@ func (s *Service) listPanes(ctx context.Context) ([]mux.Pane, error) {
 
 // settled waits recoverSettle, then says reopened for each started row
 // whose tmux session still runs, and cannot for one whose agent exited.
-func (s *Service) settled(ctx context.Context, rows []proto.Recovered, started map[int]string) {
+func (s *Service) settled(ctx context.Context, rows []proto.Recovered, started map[int]startedAs) {
 	wait := s.settle
 	if wait == 0 {
 		wait = recoverSettle
@@ -301,30 +315,34 @@ func (s *Service) settled(ctx context.Context, rows []proto.Recovered, started m
 		if s.unconfirmed == nil {
 			s.unconfirmed = map[string]unconfirmedAt{}
 		}
-		for i, cmd := range started {
+		for i, st := range started {
 			row := &rows[i]
 			row.State, row.Why = proto.RecoverCannot, recoverListRetryWhy
-			s.unconfirmed[conversation(row.Agent, row.Conversation)] = unconfirmedAt{as: row.As, cmd: cmd, dir: row.Dir}
+			s.unconfirmed[conversation(row.Agent, row.Conversation)] = unconfirmedAt{startedAs: st, as: row.As, dir: row.Dir}
 		}
 		s.mu.Unlock()
 		return
 	}
-	for i, cmd := range started {
-		s.finishListed(&rows[i], listed, cmd)
+	for i, st := range started {
+		s.finishListed(&rows[i], listed, st)
 	}
 }
 
-// finishListed sets reopened when session row.As still runs in listed, and
-// cannot when it does not. A dead session is killed. An unconfirmed start
-// of that conversation is cleared.
-func (s *Service) finishListed(row *proto.Recovered, listed []mux.Pane, cmd string) {
+// finishListed sets reopened when session row.As (or the pane st
+// respawned) still runs in listed, and cannot when it does not. A dead
+// session recover started is killed; a respawned pane is the builder's and
+// stays. An unconfirmed start of that conversation is cleared.
+func (s *Service) finishListed(row *proto.Recovered, listed []mux.Pane, st startedAs) {
 	alive, there := sessionRunsOf(listed, row.As)
+	if st.pane != "" {
+		alive = slices.ContainsFunc(listed, func(p mux.Pane) bool { return p.ID == st.pane && !p.Dead })
+	}
 	key := conversation(row.Agent, row.Conversation)
 	if !alive {
-		if there {
+		if there && st.pane == "" {
 			_, _ = s.runStep(s.mux().KillSession(row.As))
 		}
-		row.State, row.Why = proto.RecoverCannot, fmt.Sprintf("%s exited at once: run cd %s && %s to see why", row.Agent, row.Dir, cmd)
+		row.State, row.Why = proto.RecoverCannot, fmt.Sprintf("%s exited at once: run cd %s && %s to see why", row.Agent, row.Dir, st.cmd)
 		s.mu.Lock()
 		delete(s.unconfirmed, key)
 		s.mu.Unlock()
@@ -344,17 +362,18 @@ func (s *Service) finishListed(row *proto.Recovered, listed []mux.Pane, cmd stri
 }
 
 // recoverRow is the state of entry e, the argv that reopens it when it can
-// (nil when it cannot), and the agent's own command in it. moved is the
-// folder the builder gave for it with --dir.
-func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[string]bool) (proto.Recovered, []string, string) {
+// (nil when it cannot), and what that argv starts. moved is the folder the
+// builder gave for it with --dir. With samePane, an agent whose pane the
+// last sample still shows dead opens again in that pane.
+func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[string]bool, samePane bool) (proto.Recovered, []string, startedAs) {
 	row := proto.Recovered{Name: e.Session, Agent: e.Agent, Conversation: e.ConversationID, Dir: e.Cwd}
-	cannot := func(format string, args ...any) (proto.Recovered, []string, string) {
+	cannot := func(format string, args ...any) (proto.Recovered, []string, startedAs) {
 		row.State, row.Why = proto.RecoverCannot, fmt.Sprintf(format, args...)
-		return row, nil, ""
+		return row, nil, startedAs{}
 	}
 	if live[conversation(e.Agent, e.ConversationID)] {
 		row.State = proto.RecoverLive
-		return row, nil, ""
+		return row, nil, startedAs{}
 	}
 	if moved != "" {
 		if !filepath.IsAbs(moved) {
@@ -409,7 +428,11 @@ func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[str
 	if pid := recovery.OpenIn(e.Agent, config, e.ConversationID); pid > 0 {
 		return cannot("conversation %s is open in another process (pid %d): quit it there, then run matchblox recover again", e.ConversationID, pid)
 	}
+	inPlace := samePane && e.Dead && s.sampledDead(e)
 	row.State, row.As = proto.RecoverReady, freeName(e.Session, taken)
+	if inPlace {
+		row.As = e.Session
+	}
 	var launch []string
 	agent := []string{bin}
 	if e.AccountDir != "" {
@@ -420,8 +443,47 @@ func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[str
 	}
 	agent = append(agent, resumeArgs(e.Agent, e.ConversationID)...)
 	launch = append(launch, guardArgv(s.guardLink(), s.goos(), e.Agent, row.As, agent)...)
+	if inPlace {
+		return row, s.mux().Respawn(e.Pane, row.Dir, nil, launch)[0], startedAs{cmd: strings.Join(agent, " "), pane: e.Pane}
+	}
 	start := s.mux().Start(mux.Start{Name: row.As, Dir: row.Dir, Detached: true, Argv: launch})
-	return row, start[0], strings.Join(agent, " ")
+	return row, start[0], startedAs{cmd: strings.Join(agent, " ")}
+}
+
+// sampledDead tells if the last sample shows e's pane dead, on e's server.
+func (s *Service) sampledDead(e recovery.Entry) bool {
+	server := recovery.Server(e.ServerPID, e.ServerStart)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.cur.Panes, func(p sample.Pane) bool {
+		return p.Dead && p.ID == e.Pane && p.Socket == e.Socket && recovery.Server(p.Server, p.ServerStart) == server
+	})
+}
+
+// respawnHolds checks again, right before the respawn of e's pane, that the
+// pane is still dead and that no process holds the conversation. why says
+// what stops the respawn; gone is true when the pane closed, and a new
+// session can take the conversation instead.
+func (s *Service) respawnHolds(ctx context.Context, e recovery.Entry) (why string, gone bool) {
+	listed, err := s.listPanes(ctx)
+	if err != nil {
+		return recoverListRetryWhy, false
+	}
+	i := slices.IndexFunc(listed, func(p mux.Pane) bool { return p.ID == e.Pane })
+	switch {
+	case i < 0:
+		return "", true
+	case !listed[i].Dead:
+		return fmt.Sprintf("%s runs something again since matchblox looked, so recover left it alone: switch to %s to see what runs there", e.Pane, e.Pane), false
+	}
+	config := e.AccountDir
+	if config == "" {
+		config = accounts.DefaultDir(s.home(), e.Agent)
+	}
+	if pid := recovery.OpenIn(e.Agent, config, e.ConversationID); pid > 0 {
+		return fmt.Sprintf("conversation %s is open in another process (pid %d): quit it there, then run matchblox recover again", e.ConversationID, pid), false
+	}
+	return "", false
 }
 
 // sessionRunsOf tells if session name has a pane that is not dead in listed,
