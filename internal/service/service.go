@@ -130,6 +130,9 @@ type Service struct {
 	// Recovery is the record of the agents on the builder's tmux server,
 	// for matchblox recover (#215). Nil: none kept.
 	Recovery *recovery.Store
+	// Cgroup reads a process's cgroup path, for the unit an entry of
+	// Recovery keeps. Nil: /proc.
+	Cgroup func(pid int) string
 	// NightEnds is when a night turns the stoker off ("07:00").
 	NightEnds string
 	// StokerServer is the tmux server (-L) matchblox keeps the stoker agent
@@ -332,6 +335,11 @@ type Service struct {
 	recovering  sync.Mutex
 	reopened    map[string]reopenedAt
 	unconfirmed map[string]unconfirmedAt
+	// units is the cgroup unit of each agent process, read once while it
+	// runs. lastEnded are the entries the last Recovery.Update ended: agents
+	// that stopped on a server that still runs. Both under mu.
+	units     map[procAt]string
+	lastEnded []recovery.Entry
 	// settle is how long recover waits before it checks that each agent it
 	// reopened still runs (0: recoverSettle).
 	settle time.Duration
@@ -886,9 +894,10 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	s.cur.Chains = chainsView(s.Chains, s.waiting)
 	var live []recovery.Entry
+	var dead map[string]bool
 	var alive map[string]string
 	if s.Recovery != nil {
-		live, alive = recordable(s.cur.Sessions, snap.Panes)
+		live, dead, alive = recordable(s.cur.Sessions, snap.Panes, s.unitsLocked(s.cur.Sessions))
 	}
 	s.expireFocus(s.now())
 	s.cur.Push = s.PushOff
@@ -904,9 +913,13 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.markMatches(snap.Sessions)
 	if s.Recovery != nil {
 		// Out of the lock: it reads the checkout of a new agent's folder.
-		if err := s.Recovery.Update(live, alive, s.now()); err != nil {
+		ended, err := s.Recovery.Update(live, dead, alive, s.now())
+		if err != nil {
 			doc.Errors = append(slices.Clip(doc.Errors), "recovery record: "+err.Error())
 		}
+		s.mu.Lock()
+		s.lastEnded = ended
+		s.mu.Unlock()
 	}
 	rec(doc)
 	if s.Push != nil {

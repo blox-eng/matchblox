@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/mux"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -54,10 +56,12 @@ func resumeArgs(agent, id string) []string {
 func conversation(agent, id string) string { return agent + "\x00" + id }
 
 // recordable are the agents of the builder's server that recover can
-// reopen, as recovery entries, and the identity of each server sampled, by
-// its socket. An agent with no conversation id yet has nothing to reopen.
-func recordable(sessions []sample.Session, ps []sample.Pane) ([]recovery.Entry, map[string]string) {
-	alive := map[string]string{}
+// reopen, as recovery entries, the keys of its dead panes, and the
+// identity of each server sampled, by its socket. An agent with no
+// conversation id yet has nothing to reopen. unit is the cgroup unit of an
+// agent (nil: none).
+func recordable(sessions []sample.Session, ps []sample.Pane, unit func(sample.Session) string) (live []recovery.Entry, dead map[string]bool, alive map[string]string) {
+	alive, dead = map[string]string{}, map[string]bool{}
 	byID := map[string]sample.Pane{}
 	for _, p := range ps {
 		if server, _ := sample.SplitPane(p.ID); server != "" || p.Socket == "" {
@@ -65,20 +69,56 @@ func recordable(sessions []sample.Session, ps []sample.Pane) ([]recovery.Entry, 
 		}
 		alive[p.Socket] = recovery.Server(p.Server, p.ServerStart)
 		byID[p.ID] = p
+		if p.Dead {
+			dead[recovery.Key(p.Socket, alive[p.Socket], p.ID)] = true
+		}
 	}
-	var live []recovery.Entry
 	for _, x := range sessions {
 		p, ok := byID[x.Pane]
 		if !ok || x.SessionID == "" || !slices.Contains(recoverable, x.Agent) {
 			continue
 		}
-		live = append(live, recovery.Entry{
+		e := recovery.Entry{
 			Agent: x.Agent, ConversationID: x.SessionID, Session: x.TmuxSession(), Pane: x.Pane,
 			Cwd: x.Cwd, AccountDir: x.AccountDir, Provider: x.Provider, APIKey: x.EnvAPIKey,
-			Socket: p.Socket, ServerPID: p.Server, ServerStart: p.ServerStart,
-		})
+			Socket: p.Socket, ServerPID: p.Server, ServerStart: p.ServerStart, PID: x.PID,
+		}
+		if unit != nil {
+			e.Unit = unit(x)
+		}
+		live = append(live, e)
 	}
-	return live, alive
+	return live, dead, alive
+}
+
+// procAt is one process: its pid and its start, which tell a reused pid
+// apart.
+type procAt struct {
+	pid   int
+	start uint64
+}
+
+// unitsLocked is the cgroup unit of each session's agent: the last part of
+// its cgroup path. Each process's cgroup is read once while it runs.
+// Callers hold mu.
+func (s *Service) unitsLocked(sessions []sample.Session) func(sample.Session) string {
+	cgroup := s.Cgroup
+	if cgroup == nil {
+		cgroup = procfs.FS{Root: "/proc"}.Cgroup
+	}
+	units := make(map[procAt]string, len(sessions))
+	for _, x := range sessions {
+		k := procAt{x.PID, x.Start}
+		u, ok := s.units[k]
+		if !ok && x.PID > 0 {
+			if p := cgroup(x.PID); p != "" {
+				u = path.Base(p)
+			}
+		}
+		units[k] = u
+	}
+	s.units = units
+	return func(x sample.Session) string { return units[procAt{x.PID, x.Start}] }
 }
 
 // recover answers a recover act: each entry of the record (or of the named

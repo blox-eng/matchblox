@@ -91,8 +91,8 @@ func TestAForgottenConversationLeavesItsTeam(t *testing.T) {
 		t.Fatalf("with two still in the record, the team = %q", got)
 	}
 	// Two's entry expires: recover can no longer bring it back.
-	live, alive := recordable([]sample.Session{one2}, []sample.Pane{{ID: "%5", Socket: recSock, Server: "200", ServerStart: "1200"}})
-	if err := s.Recovery.Update(live, alive, time.Now().Add(15*24*time.Hour)); err != nil {
+	live, _, alive := recordable([]sample.Session{one2}, []sample.Pane{{ID: "%5", Socket: recSock, Server: "200", ServerStart: "1200"}}, nil)
+	if _, err := s.Recovery.Update(live, nil, alive, time.Now().Add(15*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	publishOn(s, "200", one2)
@@ -119,8 +119,8 @@ func forget(t *testing.T, s *Service, keep ...sample.Session) {
 	for _, x := range keep {
 		panes = append(panes, sample.Pane{ID: x.Pane, Socket: recSock, Server: "200", ServerStart: "1200"})
 	}
-	live, alive := recordable(keep, panes)
-	if err := s.Recovery.Update(live, alive, time.Now().Add(15*24*time.Hour)); err != nil {
+	live, _, alive := recordable(keep, panes, nil)
+	if _, err := s.Recovery.Update(live, nil, alive, time.Now().Add(15*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -472,5 +472,32 @@ func TestADeliveredLineDoesNotComeBack(t *testing.T) {
 	s.mu.Unlock()
 	if len(got) != 0 {
 		t.Fatalf("after a restart two's inbox = %q", got)
+	}
+}
+
+// TestAMateInADeadPaneWaits: two's agent died and tmux kept its pane on a
+// server that still runs. Recover can open it again, so it waits in its
+// team, and one hears no leave.
+func TestAMateInADeadPaneWaits(t *testing.T) {
+	s, one, _ := rebootPair(t)
+	deadOn(s, "%2", one)
+	deadOn(s, "%2", one)
+	if got := teamOf(t, s); len(got) != 2 {
+		t.Fatalf("the team = %q", got)
+	}
+	s.mu.Lock()
+	v := s.cur.Chains
+	s.mu.Unlock()
+	waits := false
+	for _, mv := range v.Mates {
+		if mv.Member.SessionID == "s2" {
+			waits = mv.Wait != nil
+		}
+	}
+	if !waits {
+		t.Fatalf("two does not wait: %+v", v.Mates)
+	}
+	if got := chainInbox(s, one); len(got) != 0 {
+		t.Fatalf("one heard %q", got)
 	}
 }

@@ -67,6 +67,14 @@ type Entry struct {
 	ServerPID   string    `json:"server_pid"`
 	ServerStart string    `json:"server_start,omitempty"`
 	Seen        time.Time `json:"seen"`
+	// PID is the agent's process, and Unit the last part of its cgroup
+	// (a systemd scope): what tells later why the agent ended.
+	PID  int    `json:"pid,omitempty"`
+	Unit string `json:"unit,omitempty"`
+	// Dead: the agent ended and tmux keeps its pane on a server that still
+	// runs (#565). Killed is when the OS killed it for memory.
+	Dead   bool      `json:"dead,omitempty"`
+	Killed time.Time `json:"killed,omitzero"`
 }
 
 // Server is the identity of a tmux server, as Update's alive has it.
@@ -78,7 +86,10 @@ func (e Entry) server() string { return Server(e.ServerPID, e.ServerStart) }
 // socket the last sample read.
 func (e Entry) Lost(alive map[string]string) bool { return alive[e.Socket] != e.server() }
 
-func (e Entry) key() string { return e.Socket + "\x00" + e.server() + "\x00" + e.Pane }
+// Key names a pane of a tmux server, as Update's dead has it.
+func Key(socket, server, pane string) string { return socket + "\x00" + server + "\x00" + pane }
+
+func (e Entry) key() string { return Key(e.Socket, e.server(), e.Pane) }
 
 func (e Entry) conversation() string { return e.Agent + "\x00" + e.ConversationID }
 
@@ -99,6 +110,8 @@ type Store struct {
 	dir string
 	mu  sync.Mutex
 	by  map[string]Entry
+	// live are the keys of the entries live at the last Update.
+	live map[string]bool
 }
 
 type recordFile struct {
@@ -138,14 +151,17 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-// Update takes the agents of one sample, and alive: the identity (Server)
+// Update takes the agents of one sample, dead: the keys (Key) of the panes
+// whose agent died while tmux keeps them, and alive: the identity (Server)
 // of each tmux server the sample read, by its socket. A live pane's entry
 // takes its conversation now, as after a /clear or a /resume. An entry not
 // live leaves the record when its server still runs (the builder quit the
-// agent), when its conversation runs in another pane (it was reopened), or
-// after ExpireAfter. A lost server's entries stay. The checkouts are read
-// without the lock, so List never waits on git.
-func (s *Store) Update(live []Entry, alive map[string]string, now time.Time) error {
+// agent) unless its pane is dead or the OS killed it, when its
+// conversation runs in another pane (it was reopened), or after
+// ExpireAfter. A lost server's entries stay. ended are the entries live at
+// the last Update that are not now, on a server that still runs. The
+// checkouts are read without the lock, so List never waits on git.
+func (s *Store) Update(live []Entry, dead map[string]bool, alive map[string]string, now time.Time) (ended []Entry, err error) {
 	s.mu.Lock()
 	var read []int
 	for i, l := range live {
@@ -196,21 +212,32 @@ func (s *Store) Update(live []Entry, alive map[string]string, now time.Time) err
 		if here[k] {
 			continue
 		}
-		if running[e.conversation()] || !e.Lost(alive) || now.Sub(e.Seen) >= ExpireAfter {
+		kept := dead[k] || !e.Killed.IsZero()
+		if dead[k] && !e.Dead {
+			e.Dead = true
+			s.by[k] = e
+			changed = true
+		}
+		if s.live[k] && !e.Lost(alive) {
+			ended = append(ended, e)
+		}
+		if running[e.conversation()] || !e.Lost(alive) && !kept || now.Sub(e.Seen) >= ExpireAfter {
 			delete(s.by, k)
 			changed = true
 		}
 	}
+	s.live = here
 	if !changed {
-		return nil
+		return ended, nil
 	}
-	return s.save()
+	return ended, s.save()
 }
 
-// same: b is the agent of a, in the same place.
+// same: b is the agent of a, in the same place, in the same process.
 func same(a, b Entry) bool {
 	return a.Agent == b.Agent && a.ConversationID == b.ConversationID && a.Session == b.Session &&
-		a.Cwd == b.Cwd && a.AccountDir == b.AccountDir && a.Provider == b.Provider && a.APIKey == b.APIKey
+		a.Cwd == b.Cwd && a.AccountDir == b.AccountDir && a.Provider == b.Provider && a.APIKey == b.APIKey &&
+		a.PID == b.PID && a.Unit == b.Unit && a.Dead == b.Dead && a.Killed.Equal(b.Killed)
 }
 
 func (s *Store) git(dir string) Checkout {

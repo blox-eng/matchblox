@@ -170,7 +170,8 @@ func agentExits(t *testing.T, conf string) {
 	s.Recovery = rec
 	s.Actions.Run = nil
 	web := agentIn(t, s, "codex", "x1", "web", "%4")
-	must(t, rec.Update([]recovery.Entry{{Agent: "codex", ConversationID: "x1", Session: "web", Pane: "%4", Cwd: web.Cwd, Socket: sock, ServerPID: "1"}}, nil, time.Now()))
+	_, err = rec.Update([]recovery.Entry{{Agent: "codex", ConversationID: "x1", Session: "web", Pane: "%4", Cwd: web.Cwd, Socket: sock, ServerPID: "1"}}, nil, nil, time.Now())
+	must(t, err)
 
 	res := recoverAct(t, s, proto.Recover{All: true}, "")
 	r := rows(res)["web"]

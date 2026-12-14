@@ -912,3 +912,61 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// deadOn samples the sessions on the builder's server "100", where pane
+// dead still shows, with its agent gone.
+func deadOn(s *Service, dead string, sessions ...sample.Session) {
+	panes := []sample.Pane{{ID: dead, Target: "web:1.0", Socket: recSock, Server: "100", ServerStart: "1100", Dead: true, DeadSignal: 9}}
+	for _, x := range sessions {
+		panes = append(panes, sample.Pane{ID: x.Pane, Target: x.Target, Socket: recSock, Server: "100", ServerStart: "1100"})
+	}
+	s.publish(sample.Snapshot{At: time.Now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
+}
+
+// TestRecordableKeepsPIDAndUnit: the entry names the agent's process and
+// the cgroup unit it ran in, which tell later why it ended. The cgroup is
+// read once for a process, not at each sample.
+func TestRecordableKeepsPIDAndUnit(t *testing.T) {
+	s, _ := recoverTest(t)
+	reads := 0
+	s.Cgroup = func(pid int) string {
+		reads++
+		if pid != 4242 {
+			return ""
+		}
+		return "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope"
+	}
+	web := agentIn(t, s, "claude", "c1", "web", "%4")
+	web.PID, web.Start = 4242, 7
+	publishOn(s, "100", web)
+	publishOn(s, "100", web)
+	got := s.Recovery.List()
+	if len(got) != 1 || got[0].PID != 4242 || got[0].Unit != "tmux-spawn-1.scope" {
+		t.Fatalf("the record holds %+v, want pid 4242 in tmux-spawn-1.scope", got)
+	}
+	if reads != 1 {
+		t.Fatalf("the cgroup was read %d times, want 1", reads)
+	}
+}
+
+// TestRecoverFindsADeadPaneOnALiveServer: the agent in web died and tmux
+// kept its pane, on a server that still runs (#565). recover lists web as
+// ready, and recover web does not say it is not in the record.
+func TestRecoverFindsADeadPaneOnALiveServer(t *testing.T) {
+	s, _ := recoverTest(t)
+	web := agentIn(t, s, "claude", "c1", "web", "%4")
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	s.mu.Lock()
+	ended := s.lastEnded
+	s.mu.Unlock()
+	if len(ended) != 1 || ended[0].Session != "web" || !ended[0].Dead {
+		t.Fatalf("ended %+v, want web, dead", ended)
+	}
+	if r := rows(recoverAct(t, s, proto.Recover{}, ""))["web"]; r.State != proto.RecoverReady {
+		t.Fatalf("row %+v, want ready", r)
+	}
+	if res := recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""); strings.Contains(res.Err, "no session web") {
+		t.Fatalf("recover web: %s", res.Err)
+	}
+}
