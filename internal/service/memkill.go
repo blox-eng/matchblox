@@ -743,6 +743,36 @@ func (o *MemOff) Toggle(x sample.Session) error {
 	return nil
 }
 
+// moveSwitch moves b's switch from conversation from to to: recover
+// resumed to, the id the agent recorded after a /clear that no sample saw.
+func (s *Service) moveSwitch(from, to string) error {
+	s.mu.Lock()
+	off := s.MemOff
+	s.mu.Unlock()
+	if off == nil || from == to {
+		return nil
+	}
+	return off.Move(from, to)
+}
+
+// Move moves the switch of conversation from, when it is off, to to.
+func (o *MemOff) Move(from, to string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	at, off := o.by[from]
+	if !off {
+		return nil
+	}
+	was := maps.Clone(o.by)
+	delete(o.by, from)
+	o.by[to] = at
+	if err := o.save(); err != nil {
+		o.by = was
+		return err
+	}
+	return nil
+}
+
 // Rebind keeps the switches with the session x of a sample. Its
 // conversation's switch moves with it to a new pane or process (a
 // recover). A switch of another conversation in x's pane moves to x's only

@@ -1012,3 +1012,31 @@ func TestADeadPaneWithNoSignalIsNotACalmQuit(t *testing.T) {
 		})
 	}
 }
+
+// TestSwitchSurvivesClearThenRecover: b turned recover off for web, a
+// /clear moved it from c1 to c2 before a sample saw it, and the OS killed
+// it. matchblox recover web resumes c2 in a new process: the switch stays
+// with it.
+func TestSwitchSurvivesClearThenRecover(t *testing.T) {
+	s, _, log, clk, web := memTest(t)
+	paneDies(s)
+	if res := s.act(context.Background(), proto.Act{RecID: "memrecover:%4", Console: true}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	agentIn(t, s, "claude", "c2", "web", "%4")
+	registry := filepath.Join(s.Home, ".claude", "sessions")
+	must(t, os.MkdirAll(registry, 0o700))
+	must(t, os.WriteFile(filepath.Join(registry, "4242.json"), []byte(`{"sessionId":"c2"}`), 0o600))
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened || r.Conversation != "c2" {
+		t.Fatalf("recover web: %+v, want c2 reopened", r)
+	}
+	back := web
+	back.PID, back.Start, back.SessionID = 6000, 9, "c2"
+	publishOn(s, "100", back)
+	memWait(s)
+	if !s.MemOff.Off("c2") {
+		t.Fatalf("switches %v, want c2 off", s.MemOff.IDs())
+	}
+}

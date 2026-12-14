@@ -216,6 +216,9 @@ func (s *Service) reopen(ctx context.Context, r proto.Recover, reopen, samePane 
 				taken[row.As] = true
 				live[conversation(row.Agent, row.Conversation)] = true
 				started[len(rows)] = st
+				if err := s.moveSwitch(e.ConversationID, row.Conversation); err != nil {
+					row.Why = "memory recover switch: " + err.Error()
+				}
 			}
 		}
 		rows = append(rows, row)
