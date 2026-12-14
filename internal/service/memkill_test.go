@@ -1,0 +1,475 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/holds"
+	"github.com/blox-eng/matchblox/internal/memkill"
+	"github.com/blox-eng/matchblox/internal/mux"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
+)
+
+// memLog is a fake system log and systemctl: the kernel logs an OOM kill
+// for each pid in kills.
+type memLog struct {
+	mu       sync.Mutex
+	kills    map[int]time.Time
+	fail     error  // every journal read fails with it
+	stopping string // "system" or "user": that manager stops
+	reads    int    // journal reads
+}
+
+func (l *memLog) kill(pid int, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.kills[pid] = at
+}
+
+func (l *memLog) journalReads() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.reads
+}
+
+func (l *memLog) run(_ context.Context, argv []string) ([]byte, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if argv[0] == "systemctl" {
+		if user := slices.Contains(argv, "--user"); l.stopping == "user" && user || l.stopping == "system" && !user {
+			return []byte("stopping\n"), nil
+		}
+		return []byte("running\n"), nil
+	}
+	l.reads++
+	if l.fail != nil {
+		return nil, l.fail
+	}
+	if !slices.Contains(argv, "-k") {
+		return nil, nil // the user journal: no unit, no record
+	}
+	var b strings.Builder
+	b.WriteString(`{"_TRANSPORT":"kernel","MESSAGE":"Linux version 6","__REALTIME_TIMESTAMP":"1"}` + "\n")
+	for pid, at := range l.kills {
+		fmt.Fprintf(&b, `{"_TRANSPORT":"kernel","MESSAGE":"Out of memory: Killed process %d (claude)","__REALTIME_TIMESTAMP":"%d"}`+"\n", pid, at.UnixMicro())
+	}
+	return []byte(b.String()), nil
+}
+
+// memTest is recoverTest with a fake log, a clock, and web, a claude agent
+// in %4 on the builder's server, sampled live.
+func memTest(t *testing.T) (*Service, *[][]string, *memLog, *fakeClock, sample.Session) {
+	t.Helper()
+	s, ran := recoverTest(t)
+	log := &memLog{kills: map[int]time.Time{}}
+	clk := &fakeClock{at: time.Date(2026, 12, 14, 1, 39, 0, 0, time.Local)}
+	s.MemKill = memkill.Reader{GOOS: "linux", Run: log.run}
+	s.Now = clk.now
+	s.Cgroup = func(int) string { return "" }
+	web := agentIn(t, s, "claude", "c1", "web", "%4")
+	web.PID, web.Start, web.Started = 4242, 1, clk.now().Add(-time.Hour)
+	publishOn(s, "100", web)
+	return s, ran, log, clk, web
+}
+
+// paneComesBack lists %4 dead until a respawn-pane step runs, then live.
+func paneComesBack(s *Service) {
+	var mu sync.Mutex
+	respawned := false
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		mu.Lock()
+		respawned = respawned || slices.Contains(argv, "respawn-pane")
+		mu.Unlock()
+		return run(argv)
+	}
+	s.TmuxOut = func([]string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", !respawned), nil
+	}
+}
+
+// deadAs samples %4 dead with that status and signal, and memory as m.
+func deadAs(s *Service, status, signal int, m sample.Machine) {
+	panes := []sample.Pane{{ID: "%4", Target: "web:1.0", Socket: recSock, Server: "100", ServerStart: "1100", Dead: true, DeadStatus: status, DeadSignal: signal}}
+	s.publish(sample.Snapshot{At: time.Now(), Panes: panes, Machine: m}, func(state.Doc) {})
+	memWait(s)
+}
+
+func memWait(s *Service) { s.memWG.Wait() }
+
+// oomIn: the OS kills web's agent for memory now, and tmux keeps %4.
+func oomIn(s *Service, log *memLog, clk *fakeClock, web sample.Session) {
+	log.kill(web.PID, clk.now())
+	deadAs(s, 0, 9, sample.Machine{})
+}
+
+// afterDelay: the delay passes, and a sample still shows %4 dead.
+func afterDelay(s *Service, clk *fakeClock) {
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	deadAs(s, 0, 9, sample.Machine{})
+}
+
+// reopens are the steps that reopen a conversation in ran.
+func reopens(ran [][]string) int { return len(respawnCalls(ran)) + newSessionCalls(ran) }
+
+func rowOf(s *Service, id string) state.Recovered {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cur.Recovered[id]
+}
+
+// TestMemoryKillOfADeadPaneComesBack: the OS kills web for memory, and tmux
+// keeps %4. After the delay, the conversation opens again in %4. The
+// samples read no memory size, and that does not hold it.
+func TestMemoryKillOfADeadPaneComesBack(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	paneComesBack(s)
+	oomIn(s, log, clk, web)
+	if n := reopens(*ran); n != 0 {
+		t.Fatalf("recovered before the delay: %q", *ran)
+	}
+	afterDelay(s, clk)
+	steps := respawnCalls(*ran)
+	if len(steps) != 1 || !slices.Contains(steps[0], "%4") || !slices.Equal(steps[0][len(steps[0])-2:], []string{"--resume", "c1"}) {
+		t.Fatalf("respawn steps %q, want one in %%4 that resumes c1", steps)
+	}
+	if r := rowOf(s, "c1"); r.Count != 1 || r.State != state.RecoverBack || r.Name != "web" || !r.Killed.Equal(clk.now().Add(-s.RecoverConf.Delay.Duration-time.Second)) {
+		t.Fatalf("row %+v, want web back once", r)
+	}
+}
+
+// TestMemoryKillOfAGonePaneComesBack: the pane went with the agent. The
+// conversation opens again in a new session web, in its folder.
+func TestMemoryKillOfAGonePaneComesBack(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	log.kill(web.PID, clk.now())
+	publishOn(s, "100")
+	memWait(s)
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	publishOn(s, "100")
+	memWait(s)
+	var start []string
+	for _, argv := range *ran {
+		if slices.Contains(argv, "new-session") {
+			start = argv
+		}
+	}
+	i := slices.Index(start, "-s")
+	if newSessionCalls(*ran) != 1 || i < 0 || start[i+1] != "web" || !slices.Contains(start, web.Cwd) {
+		t.Fatalf("ran %q, want one new-session -s web in %s", *ran, web.Cwd)
+	}
+	if r := rowOf(s, "c1"); r.State != state.RecoverBack || r.Count != 1 {
+		t.Fatalf("row %+v, want back", r)
+	}
+}
+
+// TestCalmEndsStayEnded: the builder's own ends never come back. A kill
+// matchblox runs is calm before any log is read.
+func TestCalmEndsStayEnded(t *testing.T) {
+	cases := []struct {
+		name  string
+		end   func(s *Service, log *memLog, clk *fakeClock, web sample.Session)
+		reads bool // the log is read
+	}{
+		{"exit 0", func(s *Service, _ *memLog, _ *fakeClock, _ sample.Session) { publishOn(s, "100") }, true},
+		{"exit 130", func(s *Service, _ *memLog, _ *fakeClock, _ sample.Session) { deadAs(s, 130, 0, sample.Machine{}) }, true},
+		{"matchblox kill", func(s *Service, log *memLog, clk *fakeClock, web sample.Session) {
+			if res := s.act(t.Context(), proto.Act{RecID: "kill:%4", Confirm: "y"}); res.Err != "" {
+				t.Fatalf("kill: %s", res.Err)
+			}
+			log.kill(web.PID, clk.now()) // evidence after the kill does not count
+			publishOn(s, "100")
+		}, false},
+		{"recover's kill-session", func(s *Service, log *memLog, clk *fakeClock, web sample.Session) {
+			row := proto.Recovered{Name: "web", Agent: "claude", Conversation: "c1", Dir: web.Cwd, As: "web"}
+			s.finishListed(&row, []mux.Pane{{ID: "%4", Target: "web:1.0", Dead: true}}, startedAs{cmd: "claude"})
+			log.kill(web.PID, clk.now())
+			publishOn(s, "100")
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, ran, log, clk, web := memTest(t)
+			paneComesBack(s)
+			c.end(s, log, clk, web)
+			memWait(s)
+			if got := log.journalReads() > 0; got != c.reads {
+				t.Fatalf("the log was read: %v, want %v", got, c.reads)
+			}
+			clk.add(time.Minute)
+			publishOn(s, "100")
+			memWait(s)
+			if n := reopens(*ran); n != 0 {
+				t.Fatalf("a calm end came back: %q", *ran)
+			}
+			if r, ok := s.State().Recovered["c1"]; ok {
+				t.Fatalf("row %+v, want none", r)
+			}
+		})
+	}
+}
+
+// TestNoRecoverWhileTheHostStops: an end while the host or the user's
+// manager shuts down is calm.
+func TestNoRecoverWhileTheHostStops(t *testing.T) {
+	for _, which := range []string{"system", "user"} {
+		t.Run(which, func(t *testing.T) {
+			s, ran, log, clk, web := memTest(t)
+			paneComesBack(s)
+			log.stopping = which
+			oomIn(s, log, clk, web)
+			afterDelay(s, clk)
+			if n := reopens(*ran); n != 0 {
+				t.Fatalf("recovered while the %s stops: %q", which, *ran)
+			}
+		})
+	}
+}
+
+// TestOneRecoveryPerKill: one end reaches the worker twice, and then its
+// pane closes. One recovery runs.
+func TestOneRecoveryPerKill(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	oomIn(s, log, clk, web)
+	s.mu.Lock()
+	ended, panes := s.lastEnded, s.cur.Panes
+	s.mu.Unlock()
+	s.memEnded(ended, panes)
+	memWait(s)
+	publishOn(s, "100") // the dead pane closed
+	memWait(s)
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	publishOn(s, "100")
+	memWait(s)
+	publishOn(s, "100")
+	memWait(s)
+	if n := reopens(*ran); n != 1 {
+		t.Fatalf("%d reopens, want 1: %q", n, *ran)
+	}
+	if r := rowOf(s, "c1"); r.Count != 1 {
+		t.Fatalf("row %+v, want count 1", r)
+	}
+}
+
+// TestCrashCause: with "crash" in causes, a pane dead by a signal or by an
+// exit status other than 0 and 130 comes back with no OOM record.
+func TestCrashCause(t *testing.T) {
+	cases := []struct {
+		name           string
+		causes         []string
+		status, signal int
+		back           bool
+	}{
+		{"signal 9", []string{"oom", "crash"}, 0, 9, true},
+		{"signal 15", []string{"oom", "crash"}, 0, 15, true},
+		{"status 1", []string{"oom", "crash"}, 1, 0, true},
+		{"status 0", []string{"oom", "crash"}, 0, 0, false},
+		{"status 130", []string{"oom", "crash"}, 130, 0, false},
+		{"signal 9, oom only", []string{"oom"}, 0, 9, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s, ran, _, clk, _ := memTest(t)
+			paneComesBack(s)
+			s.RecoverConf.Causes = c.causes
+			deadAs(s, c.status, c.signal, sample.Machine{})
+			clk.add(s.RecoverConf.Delay.Duration + time.Second)
+			deadAs(s, c.status, c.signal, sample.Machine{})
+			if back := len(respawnCalls(*ran)) == 1; back != c.back {
+				t.Fatalf("back %v, want %v: %q", back, c.back, *ran)
+			}
+		})
+	}
+}
+
+// TestFourKillsInOneHour: four kills of web in 50 minutes give three
+// recoveries; the fourth turns recover off for web.
+func TestFourKillsInOneHour(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	for i := range 4 {
+		if i > 0 {
+			clk.add(15 * time.Minute)
+			web.PID, web.Start = 5000+i, uint64(i+1)
+			publishOn(s, "100", web) // it runs again
+		}
+		paneComesBack(s)
+		oomIn(s, log, clk, web)
+		afterDelay(s, clk)
+	}
+	if n := len(respawnCalls(*ran)); n != 3 {
+		t.Fatalf("%d recoveries, want 3", n)
+	}
+	if r := rowOf(s, "c1"); r.State != state.RecoverOff || r.Count != 3 || !strings.Contains(r.Why, "4 kills in 1 hour") {
+		t.Fatalf("row %+v, want off after 3", r)
+	}
+}
+
+// TestWaitsForMemory: at 91 % of memory in use recover waits; at 80 % it
+// runs.
+func TestWaitsForMemory(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	paneComesBack(s)
+	oomIn(s, log, clk, web)
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	deadAs(s, 0, 9, sample.Machine{MemTotal: 100, MemAvail: 9})
+	if r := rowOf(s, "c1"); r.State != state.RecoverWaiting || !strings.Contains(r.Why, "91 %") || reopens(*ran) != 0 {
+		t.Fatalf("row %+v, ran %q: want waiting at 91 %%", r, *ran)
+	}
+	deadAs(s, 0, 9, sample.Machine{MemTotal: 100, MemAvail: 20})
+	if r := rowOf(s, "c1"); r.State != state.RecoverBack || len(respawnCalls(*ran)) != 1 {
+		t.Fatalf("row %+v, ran %q: want back at 80 %%", r, *ran)
+	}
+}
+
+// TestAutoOffOnlyMarks: with auto off the row is marked and nothing runs,
+// and matchblox recover web still brings it back.
+func TestAutoOffOnlyMarks(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	paneComesBack(s)
+	s.RecoverConf.Auto = false
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if r := rowOf(s, "c1"); r.State != state.RecoverMarked || reopens(*ran) != 0 {
+		t.Fatalf("row %+v, ran %q: want marked", r, *ran)
+	}
+	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened {
+		t.Fatalf("recover web: %+v", r)
+	}
+}
+
+// TestSkipNamesStay: a skipped session is marked and does not come back.
+func TestSkipNamesStay(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	paneComesBack(s)
+	s.RecoverConf.Skip = []string{"web"}
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if r := rowOf(s, "c1"); r.State != state.RecoverMarked || reopens(*ran) != 0 {
+		t.Fatalf("row %+v, ran %q: want marked", r, *ran)
+	}
+}
+
+// TestUnknownCauseSaysSo: the log cannot be read. The row says so with the
+// fix, and nothing runs.
+func TestUnknownCauseSaysSo(t *testing.T) {
+	s, ran, log, clk, _ := memTest(t)
+	log.fail = errors.New("permission denied")
+	publishOn(s, "100")
+	memWait(s)
+	clk.add(time.Minute)
+	publishOn(s, "100")
+	memWait(s)
+	if r := rowOf(s, "c1"); r.State != state.RecoverUnknown || !strings.Contains(r.Why, "systemd-journal") || reopens(*ran) != 0 {
+		t.Fatalf("row %+v, ran %q: want cause unknown with the fix", r, *ran)
+	}
+}
+
+// TestRecoverKeepsHoldAndChain: web is parked and chained with api. With
+// same_pane off it comes back in a new pane: still parked, and its chain's
+// member moves to the new pane.
+func TestRecoverKeepsHoldAndChain(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	s.RecoverConf.SamePane = false
+	hs, err := holds.Open("")
+	must(t, err)
+	s.Holds = hs
+	api := agentIn(t, s, "claude", "c2", "api", "%5")
+	publishOn(s, "100", web, api)
+	if res := chainFrom(t, s, "%4", proto.ChainPrefix+"%5"); res.Err != "" {
+		t.Fatalf("chain: %+v", res)
+	}
+	if res := s.park("%4", ""); res.Err != "" {
+		t.Fatalf("park: %+v", res)
+	}
+	publishOn(s, "100", web, api)
+	log.kill(web.PID, clk.now())
+	deadOn(s, "%4", api)
+	memWait(s)
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	deadOn(s, "%4", api)
+	memWait(s)
+	if r := rowOf(s, "c1"); r.State != state.RecoverBack || newSessionCalls(*ran) != 1 {
+		t.Fatalf("row %+v, ran %q: want back in a new session", r, *ran)
+	}
+	back := reopened(web, "%42", 6000)
+	back.Target = "web-2:1.0"
+	deadOn(s, "%4", back, api)
+	memWait(s)
+	if h, held := s.heldIn("%42", back); !held || h.By != holds.ByYou {
+		t.Fatalf("web is not parked after it came back: %+v", s.Holds.List())
+	}
+	if got := teamOf(t, s); !slices.Contains(got, "%42") || !slices.Contains(got, "%5") {
+		t.Fatalf("the team = %q, want %%42 and %%5", got)
+	}
+}
+
+// TestNudge: the nudge goes once, with the kill time, when web first waits
+// at its prompt after it came back: not while it works, not into a dialog.
+func TestNudge(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	paneComesBack(s)
+	s.RecoverConf.Nudge = "Check whether your last step finished."
+	killed := clk.now()
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	typed := func() [][]string {
+		var out [][]string
+		for _, argv := range *ran {
+			if slices.Contains(argv, "-l") {
+				out = append(out, argv)
+			}
+		}
+		return out
+	}
+	back := web
+	back.PID, back.Start = 6000, 9
+	back.Status = "busy"
+	publishOn(s, "100", back)
+	memWait(s)
+	back.Status, back.Permits = "idle", true
+	publishOn(s, "100", back)
+	memWait(s)
+	if got := typed(); len(got) != 0 {
+		t.Fatalf("typed %q while it worked or a dialog showed", got)
+	}
+	back.Permits = false
+	publishOn(s, "100", back)
+	memWait(s)
+	publishOn(s, "100", back)
+	memWait(s)
+	got := typed()
+	if len(got) != 1 {
+		t.Fatalf("typed %q, want one line", got)
+	}
+	line := got[0][len(got[0])-1]
+	if !strings.Contains(line, killed.Format("15:04")) || !strings.HasSuffix(line, s.RecoverConf.Nudge) {
+		t.Fatalf("line %q, want the kill time and the nudge", line)
+	}
+}
+
+// TestNoNudgeByDefault: with no nudge set nothing is typed.
+func TestNoNudgeByDefault(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	paneComesBack(s)
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	back := web
+	back.PID, back.Start = 6000, 9
+	publishOn(s, "100", back)
+	memWait(s)
+	for _, argv := range *ran {
+		if slices.Contains(argv, "-l") {
+			t.Fatalf("typed %q", argv)
+		}
+	}
+}

@@ -81,7 +81,7 @@ func recordable(sessions []sample.Session, ps []sample.Pane, unit func(sample.Se
 		e := recovery.Entry{
 			Agent: x.Agent, ConversationID: x.SessionID, Session: x.TmuxSession(), Pane: x.Pane,
 			Cwd: x.Cwd, AccountDir: x.AccountDir, Provider: x.Provider, APIKey: x.EnvAPIKey,
-			Socket: p.Socket, ServerPID: p.Server, ServerStart: p.ServerStart, PID: x.PID,
+			Socket: p.Socket, ServerPID: p.Server, ServerStart: p.ServerStart, PID: x.PID, Started: x.Started,
 		}
 		if unit != nil {
 			e.Unit = unit(x)
@@ -141,6 +141,13 @@ func (s *Service) recover(ctx context.Context, a proto.Act) proto.Result {
 	if _, ok := s.sessionAt(a.From); ok && reopen {
 		return proto.Result{Err: notTheBuilders}
 	}
+	return s.reopen(ctx, r, reopen, true)
+}
+
+// reopen is recover past its checks of who asks: with reopen it reopens
+// the entries r names, and with samePane an agent whose pane tmux kept
+// dead opens again in that pane.
+func (s *Service) reopen(ctx context.Context, r proto.Recover, reopen, samePane bool) proto.Result {
 	s.recovering.Lock()
 	defer s.recovering.Unlock()
 	entries := s.Recovery.List()
@@ -193,7 +200,7 @@ func (s *Service) recover(ctx context.Context, a proto.Act) proto.Result {
 			rows = append(rows, row)
 			continue
 		}
-		row, argv, st := s.recoverRow(e, r.Dirs[e.Session], live, taken, true)
+		row, argv, st := s.recoverRow(e, r.Dirs[e.Session], live, taken, samePane)
 		if st.pane != "" && reopen {
 			if why, gone := s.respawnHolds(ctx, e); gone {
 				row, argv, st = s.recoverRow(e, r.Dirs[e.Session], live, taken, false)
@@ -340,7 +347,10 @@ func (s *Service) finishListed(row *proto.Recovered, listed []mux.Pane, st start
 	key := conversation(row.Agent, row.Conversation)
 	if !alive {
 		if there && st.pane == "" {
-			_, _ = s.runStep(s.mux().KillSession(row.As))
+			undo := s.intend("session " + row.As)
+			if _, err := s.runStep(s.mux().KillSession(row.As)); err != nil {
+				undo()
+			}
 		}
 		row.State, row.Why = proto.RecoverCannot, fmt.Sprintf("%s exited at once: run cd %s && %s to see why", row.Agent, row.Dir, st.cmd)
 		s.mu.Lock()

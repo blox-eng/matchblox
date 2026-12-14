@@ -537,8 +537,8 @@ func (s *Service) leftText(l chains.Left, prev []sample.Session, panes map[strin
 }
 
 // waitingLocked are the record entries of the conversations from a tmux
-// server that no longer runs, or whose agent died or the OS killed, by
-// conversation id. A lost server is not a
+// server that no longer runs, or whose agent died, the OS killed, or
+// ended for a cause not read yet, by conversation id. A lost server is not a
 // leave: recover can reopen each one, so its match keeps its teams until
 // the record forgets it (#391). Callers hold mu.
 func (s *Service) waitingLocked() map[string]recovery.Entry {
@@ -547,11 +547,13 @@ func (s *Service) waitingLocked() map[string]recovery.Entry {
 		return waiting
 	}
 	_, _, alive := recordable(nil, s.cur.Panes, nil)
-	for _, e := range s.Recovery.List() {
-		if e.Lost(alive) || e.Dead || !e.Killed.IsZero() {
+	entries := s.Recovery.List()
+	for _, e := range entries {
+		if e.Lost(alive) || e.Dead || !e.Killed.IsZero() || e.Unjudged {
 			waiting[e.ConversationID] = e
 		}
 	}
+	maps.Copy(waiting, s.unjudgedLocked(entries, alive))
 	return waiting
 }
 

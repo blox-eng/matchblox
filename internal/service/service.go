@@ -35,6 +35,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/limits"
+	"github.com/blox-eng/matchblox/internal/memkill"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panestream"
@@ -133,6 +134,14 @@ type Service struct {
 	// Cgroup reads a process's cgroup path, for the unit an entry of
 	// Recovery keeps. Nil: /proc.
 	Cgroup func(pid int) string
+	// MemKill reads why an agent ended, and its Run runs systemctl too.
+	// Zero: the host's logs.
+	MemKill memkill.Reader
+	// RecoverConf says how an agent the OS killed comes back ([recover]).
+	RecoverConf config.Recover
+	// Kills are the memory kills of each conversation in the last hour.
+	// Nil: kept in memory.
+	Kills *KillLog
 	// NightEnds is when a night turns the stoker off ("07:00").
 	NightEnds string
 	// StokerServer is the tmux server (-L) matchblox keeps the stoker agent
@@ -340,6 +349,9 @@ type Service struct {
 	// that stopped on a server that still runs. Both under mu.
 	units     map[procAt]string
 	lastEnded []recovery.Entry
+	// mem is the state of the memory kills recover brings back (memkill.go).
+	mem   memState
+	memWG sync.WaitGroup
 	// settle is how long recover waits before it checks that each agent it
 	// reopened still runs (0: recoverSettle).
 	settle time.Duration
@@ -582,6 +594,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		ChainsNotice: cfg.Chains.Notice,
 		ChainsSend:   cfg.Chains.Send,
 		UpdateMode:   cfg.Update.ModeOr(),
+		RecoverConf:  cfg.Recover,
 	}
 	if s.interval <= 0 {
 		s.interval = 2 * time.Second
@@ -663,6 +676,7 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 	// timeout.
 	s.restRun.wait()
 	s.headRun.wait()
+	s.memWG.Wait()
 	if !s.typingActs.wait(typingWait) {
 		fmt.Fprintln(os.Stderr, "matchblox: an act still typed into a pane after", typingWait, "and was cut off")
 	}
@@ -919,6 +933,11 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		}
 		s.mu.Lock()
 		s.lastEnded = ended
+		s.mu.Unlock()
+		s.memEnded(ended, snap.Panes)
+		s.memSample(snap)
+		s.mu.Lock()
+		doc.Recovered = s.cur.Recovered
 		s.mu.Unlock()
 	}
 	rec(doc)

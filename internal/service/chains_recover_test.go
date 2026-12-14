@@ -101,10 +101,23 @@ func TestAForgottenConversationLeavesItsTeam(t *testing.T) {
 	}
 }
 
-// TestAMatchThatQuitsOnALiveServerLeavesAtOnce: the record still holds a
-// conversation whose server runs, but that is a quit, not a loss.
-func TestAMatchThatQuitsOnALiveServerLeavesAtOnce(t *testing.T) {
+// TestAMatchThatQuitsOnALiveServerLeavesOnceItsEndReadsCalm: the record
+// still holds a conversation whose server runs. Its end may be a memory
+// kill, so it waits one sample, until the log reads calm: a quit, not a
+// loss.
+func TestAMatchThatQuitsOnALiveServerLeavesOnceItsEndReadsCalm(t *testing.T) {
 	s, one, _ := rebootPair(t)
+	publishOn(s, "100", one)
+	if got := teamOf(t, s); len(got) != 2 {
+		t.Fatalf("before its end is read, the team = %q", got)
+	}
+	if w := waitOf(t, s, "s2"); w.Conversation != "s2" {
+		t.Fatalf("two does not wait: %+v", w)
+	}
+	if got := chainInbox(s, one); len(got) != 0 {
+		t.Fatalf("before its end is read, one heard %q", got)
+	}
+	memWait(s)
 	publishOn(s, "100", one)
 	if got := chainInbox(s, one); !slices.Equal(got, []string{"two left the chain"}) {
 		t.Fatalf("one's inbox = %q", got)
@@ -499,5 +512,68 @@ func TestAMateInADeadPaneWaits(t *testing.T) {
 	}
 	if got := chainInbox(s, one); len(got) != 0 {
 		t.Fatalf("one heard %q", got)
+	}
+}
+
+// TestAChainedMemberKilledForMemoryKeepsItsSeat: two's pane closes with a
+// memory kill. Two waits in its team, and after the recovery it sits in
+// its new pane; one hears no leave.
+func TestAChainedMemberKilledForMemoryKeepsItsSeat(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	api := agentIn(t, s, "claude", "c2", "api", "%5")
+	publishOn(s, "100", web, api)
+	if res := chainFrom(t, s, "%5", proto.ChainPrefix+"%4"); res.Err != "" {
+		t.Fatalf("chain: %+v", res)
+	}
+	publishOn(s, "100", web, api)
+	chainInbox(s, api) // the join notices
+	log.kill(web.PID, clk.now())
+	publishOn(s, "100", api) // %4 closed with the kill
+	memWait(s)
+	publishOn(s, "100", api)
+	memWait(s)
+	if got := teamOf(t, s); len(got) != 2 {
+		t.Fatalf("after the kill, the team = %q", got)
+	}
+	if w := waitOf(t, s, "c1"); w.Conversation != "c1" {
+		t.Fatalf("web does not wait: %+v", w)
+	}
+	clk.add(s.RecoverConf.Delay.Duration + time.Second)
+	publishOn(s, "100", api)
+	memWait(s)
+	if newSessionCalls(*ran) != 1 {
+		t.Fatalf("ran %q, want one new session", *ran)
+	}
+	back := reopened(web, "%42", 6000)
+	publishOn(s, "100", back, api)
+	if got := teamOf(t, s); !slices.Contains(got, "%42") || !slices.Contains(got, "%5") {
+		t.Fatalf("after the recovery, the team = %q", got)
+	}
+	if got := chainInbox(s, api); len(got) != 0 {
+		t.Fatalf("api heard %q", got)
+	}
+}
+
+// TestAKilledMemberLeavesAtOnce: matchblox kill ends a chained match. Its
+// mates hear it leave at once, and no log is read.
+func TestAKilledMemberLeavesAtOnce(t *testing.T) {
+	s, _, log, _, web := memTest(t)
+	api := agentIn(t, s, "claude", "c2", "api", "%5")
+	publishOn(s, "100", web, api)
+	if res := chainFrom(t, s, "%5", proto.ChainPrefix+"%4"); res.Err != "" {
+		t.Fatalf("chain: %+v", res)
+	}
+	publishOn(s, "100", web, api)
+	chainInbox(s, api)
+	if res := s.act(t.Context(), proto.Act{RecID: "kill:%4", Confirm: "y"}); res.Err != "" {
+		t.Fatalf("kill: %s", res.Err)
+	}
+	publishOn(s, "100", api)
+	if got := chainInbox(s, api); !slices.Equal(got, []string{"web left the chain"}) {
+		t.Fatalf("api's inbox = %q", got)
+	}
+	memWait(s)
+	if n := log.journalReads(); n != 0 {
+		t.Fatalf("the log was read %d times", n)
 	}
 }

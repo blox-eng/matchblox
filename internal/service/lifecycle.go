@@ -309,9 +309,14 @@ func (s *Service) kill(ctx context.Context, pane string, a proto.Act) proto.Resu
 	} else if word != "" && a.Text != KillAnyway {
 		return proto.Result{Err: x.Name + " " + word + ": y again kills it mid-turn"}
 	}
+	// Before the step: the end it makes is calm, whatever a log says later.
+	undo := s.intend(pane)
 	release := s.holdPane(pane)
 	res := s.Actions.Do(ctx, KillAction(pane, x), "y")
 	release()
+	if len(res.Ran) == 0 {
+		undo()
+	}
 	if len(res.Ran) > 0 {
 		res.Skipped = nil // the agent went with its pane: no TERM was needed
 		s.renames.drop(pane)

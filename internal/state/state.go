@@ -114,6 +114,30 @@ type Doc struct {
 	// Unheld is why the push of a match matchblox launched is not held,
 	// by session name: its hold could not arm.
 	Unheld map[string]string `json:"unheld,omitempty"`
+	// Recovered are the conversations the OS killed and matchblox recovers
+	// on its own, by conversation id.
+	Recovered map[string]Recovered `json:"recovered,omitempty"`
+}
+
+// The states of a Recovered.
+const (
+	RecoverBack    = "back"               // it opened again, Count times
+	RecoverWaiting = "waiting for memory" // Why says how much is in use
+	RecoverOff     = "off"                // too many kills in one hour
+	RecoverMarked  = "marked"             // auto is off, or the session is skipped
+	RecoverUnknown = "cause unknown"      // Why is the error and its fix
+	RecoverFailed  = "failed"             // the reopen failed: Why says why
+)
+
+// Recovered is one conversation the OS killed: its tmux session and pane,
+// how often it came back, the last kill and its state.
+type Recovered struct {
+	Name   string    `json:"name"`
+	Pane   string    `json:"pane"`
+	Count  int       `json:"count"`
+	Killed time.Time `json:"killed,omitzero"`
+	State  string    `json:"state"`
+	Why    string    `json:"why,omitempty"`
 }
 
 // UpdateView is the [update] mode, this build's release and the latest one

@@ -71,10 +71,16 @@ type Entry struct {
 	// (a systemd scope): what tells later why the agent ended.
 	PID  int    `json:"pid,omitempty"`
 	Unit string `json:"unit,omitempty"`
+	// Started is when the agent's process started: where its unit's
+	// Started record is in the log.
+	Started time.Time `json:"started,omitzero"`
 	// Dead: the agent ended and tmux keeps its pane on a server that still
 	// runs (#565). Killed is when the OS killed it for memory.
 	Dead   bool      `json:"dead,omitempty"`
 	Killed time.Time `json:"killed,omitzero"`
+	// Unjudged: why the agent ended could not be read. It stays for
+	// matchblox recover, as a kill does.
+	Unjudged bool `json:"unjudged,omitempty"`
 }
 
 // Server is the identity of a tmux server, as Update's alive has it.
@@ -212,7 +218,7 @@ func (s *Store) Update(live []Entry, dead map[string]bool, alive map[string]stri
 		if here[k] {
 			continue
 		}
-		kept := dead[k] || !e.Killed.IsZero()
+		kept := dead[k] || !e.Killed.IsZero() || e.Unjudged
 		if dead[k] && !e.Dead {
 			e.Dead = true
 			s.by[k] = e
@@ -237,7 +243,7 @@ func (s *Store) Update(live []Entry, dead map[string]bool, alive map[string]stri
 func same(a, b Entry) bool {
 	return a.Agent == b.Agent && a.ConversationID == b.ConversationID && a.Session == b.Session &&
 		a.Cwd == b.Cwd && a.AccountDir == b.AccountDir && a.Provider == b.Provider && a.APIKey == b.APIKey &&
-		a.PID == b.PID && a.Unit == b.Unit && a.Dead == b.Dead && a.Killed.Equal(b.Killed)
+		a.PID == b.PID && a.Unit == b.Unit && a.Started.Equal(b.Started) && a.Dead == b.Dead && a.Killed.Equal(b.Killed) && a.Unjudged == b.Unjudged
 }
 
 func (s *Store) git(dir string) Checkout {
@@ -309,6 +315,19 @@ func originPlace(raw string) string {
 		s = strings.ToLower(host) + path
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
+}
+
+// Keep puts e back into the record when Update already let it go: an
+// agent the OS killed (Killed) or whose end could not be read (Unjudged).
+// It stays until its conversation runs again or ExpireAfter.
+func (s *Store) Keep(e Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old, had := s.by[e.key()]; had && old.conversation() != e.conversation() {
+		return nil // a new agent took the pane since
+	}
+	s.by[e.key()] = e
+	return s.save()
 }
 
 // List is every entry, by tmux session and conversation.

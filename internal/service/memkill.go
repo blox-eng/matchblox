@@ -1,0 +1,446 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/memkill"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/recovery"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/statefile"
+)
+
+// killWindow is how long a kill counts toward max_per_hour, and how long
+// a kill intent waits for its end.
+const killWindow = time.Hour
+
+// memState is what the service knows of the kills it recovers, by
+// conversation. Under mu.
+type memState struct {
+	// busy are the conversations whose end is read or reopened now: one
+	// at a time.
+	busy map[string]bool
+	// judged is the last end read for each conversation: one end is read
+	// once.
+	judged map[string]string
+	// judging are the entries whose end is read now, by conversation id:
+	// a chain keeps their seat until the end reads calm.
+	judging map[string]recovery.Entry
+	// intents are the panes ("%4") and tmux sessions ("session web") that
+	// matchblox ends itself, by when: such an end is calm.
+	intents map[string]time.Time
+	// due are the kills that wait for their delay and for memory.
+	due map[string]memKill
+	// rows are the states the doc publishes.
+	rows map[string]state.Recovered
+	// nudges are the conversations back after a kill, to nudge once at
+	// their prompt.
+	nudges map[string]memKill
+}
+
+// memKill is one kill of the record's entry e: when, and what ("memory" or
+// "crash").
+type memKill struct {
+	e   recovery.Entry
+	at  time.Time
+	why string
+}
+
+// intend records, before the step runs, that matchblox ends what key names
+// (a pane, or "session <name>"): that end is calm, whatever a log says
+// later. undo drops it when the step did not run.
+func (s *Service) intend(key string) (undo func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mem.intents == nil {
+		s.mem.intents = map[string]time.Time{}
+	}
+	s.mem.intents[key] = s.now()
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.mem.intents, key)
+	}
+}
+
+// memEnded hands each end to a worker that reads why it ended, never the
+// sample loop. panes are the sample's: a dead one tells how its agent ended.
+func (s *Service) memEnded(ended []recovery.Entry, panes []sample.Pane) {
+	for _, e := range ended {
+		key := conversation(e.Agent, e.ConversationID)
+		end := fmt.Sprintf("%s %s %d %d", e.Pane, e.ServerPID, e.PID, e.Started.UnixNano())
+		var p sample.Pane
+		if i := slices.IndexFunc(panes, func(p sample.Pane) bool {
+			return p.Dead && p.ID == e.Pane && p.Socket == e.Socket && p.Server == e.ServerPID
+		}); i >= 0 {
+			p = panes[i]
+		}
+		s.mu.Lock()
+		if s.mem.busy[key] || s.mem.judged[key] == end {
+			s.mu.Unlock()
+			continue
+		}
+		if s.mem.busy == nil {
+			s.mem.busy, s.mem.judged, s.mem.judging = map[string]bool{}, map[string]string{}, map[string]recovery.Entry{}
+		}
+		s.mem.judged[key] = end
+		if s.intendedLocked(e) {
+			s.mu.Unlock()
+			continue
+		}
+		s.mem.busy[key], s.mem.judging[e.ConversationID] = true, e
+		s.mu.Unlock()
+		s.memWG.Add(1)
+		go func() {
+			defer s.memWG.Done()
+			s.judge(context.Background(), key, e, p)
+			s.mu.Lock()
+			delete(s.mem.busy, key)
+			delete(s.mem.judging, e.ConversationID)
+			s.mu.Unlock()
+		}()
+	}
+}
+
+// unjudgedLocked are the entries whose end is not read yet, by
+// conversation id: those the worker reads now, and those the last sample
+// no longer shows on a server that still runs, before the record lets
+// them go. An end matchblox made itself is read already. A chain keeps
+// their seat until the end reads calm. Callers hold mu.
+func (s *Service) unjudgedLocked(entries []recovery.Entry, alive map[string]string) map[string]recovery.Entry {
+	out := maps.Clone(s.mem.judging)
+	if out == nil {
+		out = map[string]recovery.Entry{}
+	}
+	panes := map[string]bool{}
+	for _, p := range s.cur.Panes {
+		panes[p.ID] = true
+	}
+	for _, e := range entries {
+		_, quit := s.mem.intents[e.Pane]
+		_, ended := s.mem.intents["session "+e.Session]
+		if !e.Lost(alive) && !panes[e.Pane] && !quit && !ended {
+			out[e.ConversationID] = e
+		}
+	}
+	return out
+}
+
+// intendedLocked tells if matchblox ended e's pane or tmux session itself,
+// and forgets intents older than killWindow. Callers hold mu.
+func (s *Service) intendedLocked(e recovery.Entry) bool {
+	calm := false
+	for _, k := range []string{e.Pane, "session " + e.Session} {
+		if _, ok := s.mem.intents[k]; ok {
+			calm = true
+			delete(s.mem.intents, k)
+		}
+	}
+	for k, at := range s.mem.intents {
+		if s.now().Sub(at) >= killWindow {
+			delete(s.mem.intents, k)
+		}
+	}
+	return calm
+}
+
+// judge reads why e's agent ended. A kill is counted and waits for its
+// delay; a calm end stays ended. p is its dead pane (zero: the pane is
+// gone).
+func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sample.Pane) {
+	if s.hostStopping(ctx) {
+		return
+	}
+	cfg := s.RecoverConf
+	kill, oom, err := s.MemKill.Cause(ctx, memkill.End{Unit: e.Unit, PID: e.PID, Started: e.Started, Since: e.Seen, Until: s.now().Add(2 * time.Second)})
+	// 0 and 130 (Ctrl+C) are the person's own ends.
+	crash := p.Dead && (p.DeadSignal != 0 || p.DeadStatus != 0 && p.DeadStatus != 130)
+	k := memKill{e: e, at: kill.At, why: "memory"}
+	switch {
+	case oom && slices.Contains(cfg.Causes, "oom"):
+	case crash && slices.Contains(cfg.Causes, "crash"):
+		k.at, k.why = s.now(), "crash"
+	case err != nil && (crash || !p.Dead): // a quit (0, 130) needs no log
+		e.Unjudged = true
+		if s.Recovery != nil {
+			if kerr := s.Recovery.Keep(e); kerr != nil {
+				err = fmt.Errorf("%w (recovery record: %v)", err, kerr)
+			}
+		}
+		s.setRow(key, e, func(r *state.Recovered) { r.State, r.Why = state.RecoverUnknown, err.Error() })
+		return
+	default:
+		return
+	}
+	if s.Recovery != nil {
+		e.Killed = k.at
+		if err := s.Recovery.Keep(e); err != nil {
+			s.setRow(key, e, func(r *state.Recovered) { r.State, r.Why = state.RecoverFailed, "recovery record: "+err.Error() })
+			return
+		}
+	}
+	n, err := s.kills().Add(e.ConversationID, k.at, s.now())
+	s.setRow(key, e, func(r *state.Recovered) {
+		r.Killed = k.at
+		switch {
+		case err != nil:
+			r.State, r.Why = state.RecoverFailed, "kill log: "+err.Error()
+		case !cfg.Auto || slices.Contains(cfg.Skip, e.Session):
+			r.State, r.Why = state.RecoverMarked, "matchblox recover "+e.Session+" brings it back"
+		case n > cfg.MaxPerHour:
+			r.State, r.Why = state.RecoverOff, fmt.Sprintf("%d kills in 1 hour: matchblox recover %s brings it back", n, e.Session)
+		default:
+			if s.mem.due == nil {
+				s.mem.due = map[string]memKill{}
+			}
+			s.mem.due[key] = k
+		}
+	})
+}
+
+// setRow changes the row of conversation key under mu, and puts the rows
+// on the doc.
+func (s *Service) setRow(key string, e recovery.Entry, f func(*state.Recovered)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mem.rows == nil {
+		s.mem.rows = map[string]state.Recovered{}
+	}
+	r := s.mem.rows[key]
+	r.Name, r.Pane = e.Session, e.Pane
+	f(&r)
+	s.mem.rows[key] = r
+	s.publishRowsLocked()
+}
+
+// publishRowsLocked puts the rows on the doc, by conversation id. Callers
+// hold mu.
+func (s *Service) publishRowsLocked() {
+	s.cur.Recovered = nil
+	for key, r := range s.mem.rows {
+		if r.State == "" {
+			continue // a kill in its delay
+		}
+		if s.cur.Recovered == nil {
+			s.cur.Recovered = map[string]state.Recovered{}
+		}
+		_, id, _ := strings.Cut(key, "\x00")
+		s.cur.Recovered[id] = r
+	}
+}
+
+// memSample runs at each sample: a kill past its delay comes back when
+// memory allows, and a conversation back from a kill gets its nudge when
+// it first waits at its prompt.
+func (s *Service) memSample(snap sample.Snapshot) {
+	cfg := s.RecoverConf
+	now := s.now()
+	m := snap.Machine
+	type ready struct {
+		x sample.Session
+		k memKill
+	}
+	var back []memKill
+	var idle []ready
+	s.mu.Lock()
+	for key, k := range s.mem.due {
+		if now.Before(k.at.Add(cfg.Delay.Duration)) || s.mem.busy[key] {
+			continue
+		}
+		// No size read (no meminfo) must not hold a recovery forever.
+		if m.MemTotal > 0 {
+			if used := 100 - int(m.MemAvail*100/m.MemTotal); used >= cfg.WaitForMemory {
+				r := s.mem.rows[key]
+				r.State, r.Why = state.RecoverWaiting, fmt.Sprintf("%d %% of memory is in use: it waits for less than %d %%", used, cfg.WaitForMemory)
+				s.mem.rows[key] = r
+				continue
+			}
+		}
+		delete(s.mem.due, key)
+		if s.recoverSwitchedOff(key) {
+			continue
+		}
+		s.mem.busy[key] = true
+		back = append(back, k)
+	}
+	for key, k := range s.mem.nudges {
+		i := slices.IndexFunc(snap.Sessions, func(x sample.Session) bool { return conversation(x.Agent, x.SessionID) == key })
+		if i >= 0 && snap.Sessions[i].Status == "idle" {
+			idle = append(idle, ready{snap.Sessions[i], k})
+		}
+	}
+	s.publishRowsLocked()
+	s.mu.Unlock()
+	for _, k := range back {
+		s.memWG.Add(1)
+		go func() {
+			defer s.memWG.Done()
+			s.bringBack(context.Background(), k)
+		}()
+	}
+	for _, r := range idle {
+		if s.waitsOn(r.x.Pane, r.x) || r.x.Asks {
+			continue // a dialog shows: the nudge waits for the prompt
+		}
+		key := conversation(r.x.Agent, r.x.SessionID)
+		s.mu.Lock()
+		_, due := s.mem.nudges[key]
+		delete(s.mem.nudges, key)
+		s.mu.Unlock()
+		if !due {
+			continue
+		}
+		s.memWG.Add(1)
+		go func() {
+			defer s.memWG.Done()
+			s.nudge(context.Background(), r.x, r.k)
+		}()
+	}
+}
+
+// recoverSwitchedOff tells if the builder turned memory recover off for
+// conversation key: the hook of the console's switch. Callers hold mu.
+func (s *Service) recoverSwitchedOff(string) bool { return false }
+
+// bringBack reopens k's conversation as matchblox recover does, in its
+// dead pane when same_pane is on.
+func (s *Service) bringBack(ctx context.Context, k memKill) {
+	key := conversation(k.e.Agent, k.e.ConversationID)
+	res := s.reopen(ctx, proto.Recover{Conversations: []string{k.e.ConversationID}}, true, s.RecoverConf.SamePane)
+	i := slices.IndexFunc(res.Recover, func(r proto.Recovered) bool { return r.Agent == k.e.Agent })
+	s.setRow(key, k.e, func(r *state.Recovered) {
+		switch {
+		case res.Err != "":
+			r.State, r.Why = state.RecoverFailed, res.Err
+		case i < 0:
+			r.State, r.Why = state.RecoverFailed, "the recovery record no longer holds it"
+		case res.Recover[i].State != proto.RecoverReopened:
+			r.State, r.Why = state.RecoverFailed, res.Recover[i].Why
+		default:
+			r.Count++
+			r.State, r.Why = state.RecoverBack, ""
+			if s.RecoverConf.Nudge != "" {
+				if s.mem.nudges == nil {
+					s.mem.nudges = map[string]memKill{}
+				}
+				s.mem.nudges[key] = k
+			}
+		}
+		delete(s.mem.busy, key)
+	})
+}
+
+// nudge types the nudge line, with the kill's time, into x's pane: the
+// message guard holds, so it never answers a prompt.
+func (s *Service) nudge(ctx context.Context, x sample.Session, k memKill) {
+	at := k.at.Local().Format("15:04")
+	line := fmt.Sprintf("matchblox opened this conversation again: the OS killed it for memory at %s. %s", at, s.RecoverConf.Nudge)
+	if k.why == "crash" {
+		line = fmt.Sprintf("matchblox opened this conversation again: it crashed at %s. %s", at, s.RecoverConf.Nudge)
+	}
+	release := s.holdPane(x.Pane)
+	defer release()
+	_ = s.Actions.Do(ctx, messageAction(x.Pane, x, line), "y")
+}
+
+// hostStopping tells if the host or the user's systemd manager shuts
+// down: an agent that ends then ends with the host.
+func (s *Service) hostStopping(ctx context.Context) bool {
+	goos := s.MemKill.GOOS
+	if goos == "" {
+		goos = s.goos()
+	}
+	if goos != "linux" {
+		return false
+	}
+	run := s.MemKill.Run
+	if run == nil {
+		run = func(ctx context.Context, argv []string) ([]byte, error) {
+			return exec.CommandContext(ctx, argv[0], argv[1:]...).Output() //nolint:gosec // argv built here
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for _, argv := range [][]string{{"systemctl", "is-system-running"}, {"systemctl", "--user", "is-system-running"}} {
+		// It exits non-zero in every state but running, and still prints it.
+		out, _ := run(ctx, argv)
+		if strings.TrimSpace(string(out)) == "stopping" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) kills() *KillLog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Kills == nil {
+		s.Kills = &KillLog{}
+	}
+	return s.Kills
+}
+
+// KillLog keeps the memory kills of each conversation for killWindow, in
+// a file of its own in matchblox's state folder.
+type KillLog struct {
+	dir string
+	mu  sync.Mutex
+	by  map[string][]time.Time
+}
+
+type killFile struct {
+	statefile.Head
+	Kills map[string][]time.Time `json:"kills"`
+}
+
+func (l *KillLog) file() statefile.File {
+	return statefile.File{Dir: l.dir, Name: "memkills.v1.json", Format: 1}
+}
+
+// OpenKills reads the kill log in dir. A missing file is an empty log. An
+// empty dir keeps it in memory.
+func OpenKills(dir string) (*KillLog, error) {
+	l := &KillLog{dir: dir}
+	if dir == "" {
+		return l, nil
+	}
+	var f killFile
+	if err := l.file().Read(&f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	l.by = f.Kills
+	return l, nil
+}
+
+// Add records a kill of conversation id at at, and returns its kills within
+// killWindow of now, this one too.
+func (l *KillLog) Add(id string, at, now time.Time) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.by == nil {
+		l.by = map[string][]time.Time{}
+	}
+	l.by[id] = append(l.by[id], at)
+	for k, ts := range l.by {
+		if ts = slices.DeleteFunc(ts, func(t time.Time) bool { return now.Sub(t) >= killWindow }); len(ts) > 0 {
+			l.by[k] = ts
+		} else {
+			delete(l.by, k)
+		}
+	}
+	n := len(l.by[id])
+	if l.dir == "" {
+		return n, nil
+	}
+	return n, l.file().Write(killFile{Kills: maps.Clone(l.by)})
+}
