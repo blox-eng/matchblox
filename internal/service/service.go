@@ -896,7 +896,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	if s.MemOff != nil {
 		for _, x := range s.cur.Sessions {
-			if err := s.MemOff.Rebind(x.Pane, x.SessionID); err != nil {
+			if err := s.MemOff.Rebind(x); err != nil {
 				s.cur.Errors = append(s.cur.Errors, "memory recover switches: "+err.Error())
 			}
 		}

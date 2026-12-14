@@ -896,3 +896,20 @@ func TestUnreadableKernelLogKeepsASignalInDoubt(t *testing.T) {
 		t.Fatalf("row %+v, ran %q: want cause unknown with the fix", r, *ran)
 	}
 }
+
+// TestSwitchDoesNotFollowANewProcessInThePane: b turned recover off for
+// web, which quit to the shell. The builder starts a new claude in %4: its
+// conversation is not off, and the old switch goes.
+func TestSwitchDoesNotFollowANewProcessInThePane(t *testing.T) {
+	s, _, _, _, web := memTest(t)
+	if res := s.act(context.Background(), proto.Act{RecID: "memrecover:%4", Console: true}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	publishOn(s, "100")
+	fresh := web
+	fresh.PID, fresh.Start, fresh.SessionID = 7000, 5, "c9"
+	publishOn(s, "100", fresh)
+	if s.MemOff.Off("c9") || s.MemOff.Off("c1") {
+		t.Fatalf("switches %v, want none after a new process in %%4", s.MemOff.IDs())
+	}
+}

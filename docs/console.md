@@ -820,7 +820,8 @@ A crash reads `crashed` in place of `was killed for memory`.
 `b` on a row in the list turns automatic memory recover off for that
 session, and on again (see [Keys](keys.md)). While it is off, the row
 shows `r off` after the name (`r1 off` after one recovery). The switch stays with the conversation after a `/clear`, after a
-recover and after a restart of the service.
+recover and after a restart of the service. A new agent that you start in
+its pane does not take the switch: the switch goes.
 
 ### Bring it back yourself
 

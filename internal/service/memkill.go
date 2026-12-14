@@ -424,7 +424,7 @@ func (s *Service) memRecover(pane string) proto.Result {
 	}
 	off := s.MemOff
 	s.mu.Unlock()
-	if err := off.Toggle(x.SessionID, pane); err != nil {
+	if err := off.Toggle(x); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.mu.Lock()
@@ -634,17 +634,28 @@ func (k memKill) what() string {
 }
 
 // MemOff keeps the conversations whose memory recover the builder turned
-// off with b, with the pane each was in, in a file of its own in
-// matchblox's state folder.
+// off with b, with the pane and the agent process each was in, in a file
+// of its own in matchblox's state folder.
 type MemOff struct {
 	dir string
 	mu  sync.Mutex
-	by  map[string]string // conversation id: its pane
+	by  map[string]offIn // by conversation id
 }
+
+// offIn is where a switched-off conversation runs: its pane, and its
+// agent's pid and start, which tell a /clear (the same process) from a new
+// agent in the pane.
+type offIn struct {
+	Pane  string `json:"pane"`
+	PID   int    `json:"pid"`
+	Start uint64 `json:"start_ticks"`
+}
+
+func offOf(x sample.Session) offIn { return offIn{x.Pane, x.PID, x.Start} }
 
 type memOffFile struct {
 	statefile.Head
-	Off map[string]string `json:"off"`
+	Off map[string]offIn `json:"off"`
 }
 
 func (o *MemOff) file() statefile.File {
@@ -688,18 +699,18 @@ func (o *MemOff) IDs() map[string]bool {
 	return ids
 }
 
-// Toggle turns recover off for conversation id in pane, or on again.
-func (o *MemOff) Toggle(id, pane string) error {
+// Toggle turns recover off for x's conversation, or on again.
+func (o *MemOff) Toggle(x sample.Session) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	was := maps.Clone(o.by)
-	if _, off := o.by[id]; off {
-		delete(o.by, id)
+	if _, off := o.by[x.SessionID]; off {
+		delete(o.by, x.SessionID)
 	} else {
 		if o.by == nil {
-			o.by = map[string]string{}
+			o.by = map[string]offIn{}
 		}
-		o.by[id] = pane
+		o.by[x.SessionID] = offOf(x)
 	}
 	if err := o.save(); err != nil {
 		o.by = was
@@ -708,33 +719,38 @@ func (o *MemOff) Toggle(id, pane string) error {
 	return nil
 }
 
-// Rebind moves the switch with the session in pane, whose conversation is
-// id now: a /clear gives it a new id, and a recover in a new pane a new
-// pane.
-func (o *MemOff) Rebind(pane, id string) error {
+// Rebind keeps the switches with the session x of a sample. Its
+// conversation's switch moves with it to a new pane or process (a
+// recover). A switch of another conversation in x's pane moves to x's only
+// when x is the same process (a /clear gives it a new id); a new agent in
+// the pane drops it.
+func (o *MemOff) Rebind(x sample.Session) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if id == "" {
+	if x.SessionID == "" || x.Pane == "" {
 		return nil
 	}
 	was := maps.Clone(o.by)
-	if at, off := o.by[id]; off {
-		if at == pane {
+	now := offOf(x)
+	if at, off := o.by[x.SessionID]; off {
+		if at == now {
 			return nil
 		}
-		o.by[id] = pane
+		o.by[x.SessionID] = now
 	} else {
 		old := ""
 		for k, at := range o.by {
-			if at == pane {
+			if at.Pane == x.Pane {
 				old = k
 			}
 		}
 		if old == "" {
 			return nil
 		}
+		if o.by[old] == now {
+			o.by[x.SessionID] = now
+		}
 		delete(o.by, old)
-		o.by[id] = pane
 	}
 	if err := o.save(); err != nil {
 		o.by = was
