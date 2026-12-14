@@ -767,7 +767,7 @@ func TestEveryFailedLineSaysWhy(t *testing.T) {
 		{Recover: []proto.Recovered{{Agent: "claude", State: proto.RecoverLive}}},
 		{Recover: []proto.Recovered{{Agent: "claude", State: proto.RecoverReopened}}},
 	} {
-		st, why := reopenedAs(res, "claude")
+		st, why, _ := reopenedAs(res, "claude")
 		if st == state.RecoverFailed && why == "" {
 			t.Errorf("%+v: failed with no why", res)
 		}
@@ -929,5 +929,38 @@ func TestKernelKillOfAChildIsAKill(t *testing.T) {
 	memWait(s)
 	if r := rowOf(s, "c1"); r.State != state.RecoverBack || newSessionCalls(*ran) != 1 {
 		t.Fatalf("row %+v, ran %q: want back", r, *ran)
+	}
+}
+
+// TestNudgeAfterClearReachesTheNewID: a /clear moved web from c1 to c2
+// just before the OS killed it, and recover resumed c2. The nudge goes to
+// c2 when it waits at its prompt.
+func TestNudgeAfterClearReachesTheNewID(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	paneComesBack(s)
+	s.RecoverConf.Nudge = "Check whether your last step finished."
+	agentIn(t, s, "claude", "c2", "web", "%4")
+	registry := filepath.Join(s.Home, ".claude", "sessions")
+	must(t, os.MkdirAll(registry, 0o700))
+	must(t, os.WriteFile(filepath.Join(registry, "4242.json"), []byte(`{"sessionId":"c2"}`), 0o600))
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if steps := respawnCalls(*ran); len(steps) != 1 || steps[0][len(steps[0])-1] != "c2" {
+		t.Fatalf("respawn steps %q, want one that resumes c2", steps)
+	}
+	back := web
+	back.PID, back.Start, back.SessionID = 6000, 9, "c2"
+	publishOn(s, "100", back)
+	memWait(s)
+	publishOn(s, "100", back)
+	memWait(s)
+	var typed [][]string
+	for _, argv := range *ran {
+		if slices.Contains(argv, "-l") {
+			typed = append(typed, argv)
+		}
+	}
+	if len(typed) != 1 || !strings.HasSuffix(typed[0][len(typed[0])-1], s.RecoverConf.Nudge) {
+		t.Fatalf("typed %q, want the nudge once", typed)
 	}
 }

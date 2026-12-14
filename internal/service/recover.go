@@ -203,7 +203,7 @@ func (s *Service) reopen(ctx context.Context, r proto.Recover, reopen, samePane 
 		}
 		row, argv, st := s.recoverRow(e, r.Dirs[e.Session], live, taken, samePane)
 		if st.pane != "" && reopen {
-			if why, gone := s.respawnHolds(ctx, e); gone {
+			if why, gone := s.respawnHolds(ctx, e, row.Conversation); gone {
 				row, argv, st = s.recoverRow(e, r.Dirs[e.Session], live, taken, false)
 			} else if why != "" {
 				row.State, row.Why, argv = proto.RecoverCannot, why, nil
@@ -477,10 +477,11 @@ func (s *Service) sampledDead(e recovery.Entry) bool {
 }
 
 // respawnHolds checks again, right before the respawn of e's pane, that the
-// pane is still dead and that no process holds the conversation. why says
+// pane is still dead and that no process holds conversation id, the one the
+// respawn resumes (after a /clear, not e's own). why says
 // what stops the respawn; gone is true when the pane closed, and a new
 // session can take the conversation instead.
-func (s *Service) respawnHolds(ctx context.Context, e recovery.Entry) (why string, gone bool) {
+func (s *Service) respawnHolds(ctx context.Context, e recovery.Entry, id string) (why string, gone bool) {
 	listed, err := s.listPanes(ctx)
 	if err != nil {
 		return recoverListRetryWhy, false
@@ -496,8 +497,8 @@ func (s *Service) respawnHolds(ctx context.Context, e recovery.Entry) (why strin
 	if config == "" {
 		config = accounts.DefaultDir(s.home(), e.Agent)
 	}
-	if pid := recovery.OpenIn(e.Agent, config, e.ConversationID); pid > 0 {
-		return fmt.Sprintf("conversation %s is open in another process (pid %d): quit it there, then run matchblox recover again", e.ConversationID, pid), false
+	if pid := recovery.OpenIn(e.Agent, config, id); pid > 0 {
+		return fmt.Sprintf("conversation %s is open in another process (pid %d): quit it there, then run matchblox recover again", id, pid), false
 	}
 	return "", false
 }

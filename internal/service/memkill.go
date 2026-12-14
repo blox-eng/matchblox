@@ -442,12 +442,15 @@ func (s *Service) memRecover(pane string) proto.Result {
 func (s *Service) bringBack(ctx context.Context, k memKill) {
 	key := conversation(k.e.Agent, k.e.ConversationID)
 	res := s.reopen(ctx, proto.Recover{Conversations: []string{k.e.ConversationID}}, true, s.RecoverConf.SamePane)
-	st, why := reopenedAs(res, k.e.Agent)
+	st, why, id := reopenedAs(res, k.e.Agent)
+	// A /clear just before the end makes recover resume the id the agent
+	// recorded last: the nudge and the running check follow that one.
+	resumed := conversation(k.e.Agent, id)
 	if st == proto.RecoverLive {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		delete(s.mem.busy, key)
-		if slices.ContainsFunc(s.cur.Sessions, func(x sample.Session) bool { return conversation(x.Agent, x.SessionID) == key }) {
+		if slices.ContainsFunc(s.cur.Sessions, func(x sample.Session) bool { return conversation(x.Agent, x.SessionID) == resumed }) {
 			delete(s.mem.rows, key)
 			s.publishRowsLocked()
 		} else {
@@ -463,7 +466,7 @@ func (s *Service) bringBack(ctx context.Context, k memKill) {
 				if s.mem.nudges == nil {
 					s.mem.nudges = map[string]memKill{}
 				}
-				s.mem.nudges[key] = k
+				s.mem.nudges[resumed] = k
 			}
 		}
 		r.Line = memLine(*r, k.what(), 0, 0)
@@ -472,25 +475,26 @@ func (s *Service) bringBack(ctx context.Context, k memKill) {
 }
 
 // reopenedAs is the row state of agent's conversation after a reopen
-// answered res, and its Why. A failure always says why. proto.RecoverLive:
-// an agent runs it already, or recover reopened it within reopenedFor.
-func reopenedAs(res proto.Result, agent string) (st, why string) {
+// answered res, its Why, and the conversation id recover resumed. A
+// failure always says why. proto.RecoverLive: an agent runs it already, or
+// recover reopened it within reopenedFor.
+func reopenedAs(res proto.Result, agent string) (st, why, id string) {
 	i := slices.IndexFunc(res.Recover, func(r proto.Recovered) bool { return r.Agent == agent })
 	switch {
 	case res.Err != "":
-		return state.RecoverFailed, res.Err
+		return state.RecoverFailed, res.Err, ""
 	case i < 0:
-		return state.RecoverFailed, "the recovery record no longer holds it"
+		return state.RecoverFailed, "the recovery record no longer holds it", ""
 	}
 	switch r := res.Recover[i]; {
 	case r.State == proto.RecoverReopened:
-		return state.RecoverBack, ""
+		return state.RecoverBack, "", r.Conversation
 	case r.State == proto.RecoverLive:
-		return proto.RecoverLive, ""
+		return proto.RecoverLive, "", r.Conversation
 	case r.Why == "":
-		return state.RecoverFailed, "recover answered " + r.State + ": run matchblox recover " + r.Name
+		return state.RecoverFailed, "recover answered " + r.State + ": run matchblox recover " + r.Name, r.Conversation
 	default:
-		return state.RecoverFailed, r.Why
+		return state.RecoverFailed, r.Why, r.Conversation
 	}
 }
 
