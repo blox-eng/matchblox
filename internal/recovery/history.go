@@ -37,17 +37,17 @@ func History(agent, configDir, id string) (path string, checked bool) {
 
 // OpenIn is the pid of a running Claude Code that has the conversation id
 // open, as its registry in the config folder says: 0 when none, and for
-// other agents, whose lock matchblox does not read. except is a pid known
-// to be dead (an agent whose pane tmux keeps dead): it never counts. A
-// zombie is not running.
-func OpenIn(agent, configDir, id string, except int) int {
+// other agents, whose lock matchblox does not read. A pid holds it only
+// while it runs: a killed agent's registry outlives it, and a zombie does
+// not run (see running). A dead pane proves nothing: its agent may run on.
+func OpenIn(agent, configDir, id string) int {
 	if agent != "claude" {
 		return 0
 	}
 	files, _ := filepath.Glob(filepath.Join(configDir, "sessions", "*.json"))
 	for _, f := range files {
 		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".json"))
-		if err != nil || pid <= 0 || pid == except {
+		if err != nil || pid <= 0 {
 			continue
 		}
 		b, err := os.ReadFile(f) //nolint:gosec // the agent's own registry
@@ -66,7 +66,8 @@ func OpenIn(agent, configDir, id string, except int) int {
 }
 
 // running tells if process pid runs. On Linux, /proc tells a zombie (Z) or
-// a dying process (X) apart, which signal 0 still reaches.
+// a dying process (X) apart, which signal 0 still reaches. With no /proc
+// (macOS) only signal 0 answers: a zombie there runs until it is reaped.
 func running(pid int) bool {
 	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok {
 		return p.State != 'Z' && p.State != 'X'

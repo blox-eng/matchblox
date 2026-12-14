@@ -108,7 +108,25 @@ func TestOpenInIgnoresAZombie(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sessions, strconv.Itoa(pid)+".json"), []byte(`{"sessionId":"x1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := OpenIn("claude", dir, "x1", 0); got != 0 {
+	if got := OpenIn("claude", dir, "x1"); got != 0 {
 		t.Fatalf("OpenIn = %d, want 0 for the zombie %d", got, pid)
+	}
+}
+
+// TestOpenInExceptStillSeesALiveHolder: only a pid that does not run is
+// forgiven. A live process with the conversation open still holds it,
+// also when it is the agent pid of a dead pane (recoverRow asks for it).
+func TestOpenInExceptStillSeesALiveHolder(t *testing.T) {
+	dir := t.TempDir()
+	sessions := filepath.Join(dir, "sessions")
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pid := os.Getpid()
+	if err := os.WriteFile(filepath.Join(sessions, strconv.Itoa(pid)+".json"), []byte(`{"sessionId":"x1"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := OpenIn("claude", dir, "x1"); got != pid {
+		t.Fatalf("OpenIn = %d, want the live holder %d", got, pid)
 	}
 }
