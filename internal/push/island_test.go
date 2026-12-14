@@ -160,6 +160,27 @@ func TestIslandDotsFollowTheList(t *testing.T) {
 	}
 }
 
+// TestIslandDotsFillByRank (#621, #701): past the cap the slots go to the
+// waits, then the works, then done and out, then idle, each kept in the
+// desk's order. Swift's testTheSlotsGoByRank pins the same input.
+func TestIslandDotsFillByRank(t *testing.T) {
+	desk := "wiidbiwdibbiiwidbbbi" + strings.Repeat("i", 60)
+	dots, more := capDots([]byte(desk))
+	if strings.Count(dots, "w") != 3 || strings.Count(dots, "b") != 6 || strings.Count(dots, "d") != 3 {
+		t.Fatalf("dots %q: want every w, b and d kept", dots)
+	}
+	if len(dots) != MaxDots || more != len(desk)-MaxDots {
+		t.Fatalf("dots %d more %d", len(dots), more)
+	}
+	if !strings.HasPrefix(dots, "wiidbiwdibbiiwidbbbi") {
+		t.Fatalf("dots %q: the desk's order is lost", dots)
+	}
+	small := capDotsTo([]byte("wiidbiwdibbiiwidbbbi"), 10)
+	if small != "wdbwbbwbbb" {
+		t.Fatalf("ten slots: %q, want 3 w, 6 b, 1 d in the desk's order", small)
+	}
+}
+
 // TestIslandDotsKeepEveryWaitPastTheCap: past MaxDots the dots keep their
 // order, every wait among them, and More counts the rest.
 func TestIslandDotsKeepEveryWaitPastTheCap(t *testing.T) {

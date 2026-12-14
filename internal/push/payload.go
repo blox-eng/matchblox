@@ -35,7 +35,8 @@ type ContentState struct {
 	Chain *TopChain `json:"chain,omitempty"`
 	// Dots are the sessions of the desk's list in its order, one letter
 	// each: w waits, b works, i idle, d done, o out (a limit stopped it).
-	// At most MaxDots, every wait among them; More counts the rest.
+	// At most MaxDots, the slots going waits first (capDotsTo); More counts
+	// the rest.
 	Dots string `json:"dots,omitempty"`
 	More int    `json:"more,omitempty"`
 	// Back is when the first session a limit stopped comes back; zero
@@ -43,9 +44,9 @@ type ContentState struct {
 	Back time.Time `json:"back,omitzero"`
 }
 
-// MaxDots is how many sessions the island's dots carry: three rows of 22,
-// which a 375 pt lock screen fits at 9 pt, still well under the 4 KB of a
-// Live Activity.
+// MaxDots is how many sessions the island's dots carry, still well under
+// the 4 KB of a Live Activity. Each face draws one line of the ones that
+// fit its width (#701).
 const MaxDots = 66
 
 // MaxNeeds is how many sessions that need the person the lock screen names.
