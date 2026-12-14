@@ -776,3 +776,66 @@ func TestEveryFailedLineSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+// memAlerts are the doc's alerts of conversation id.
+func memAlerts(s *Service, id string) []sample.Alert {
+	var out []sample.Alert
+	for _, a := range s.State().Alerts {
+		if strings.HasPrefix(a.Key, "memkill:"+id+":") {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// TestAnOffRowClearsWhenTheSessionRunsAgain: b turned recover off for web,
+// and the OS killed it. The builder runs matchblox recover web, and the
+// next sample shows it running: the off row and its alert go.
+func TestAnOffRowClearsWhenTheSessionRunsAgain(t *testing.T) {
+	s, _, log, clk, web := memTest(t)
+	paneDies(s)
+	if res := s.act(context.Background(), proto.Act{RecID: "memrecover:%4", Console: true}); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if r := rowOf(s, "c1"); r.State != state.RecoverOff || len(memAlerts(s, "c1")) != 1 {
+		t.Fatalf("row %+v, alerts %+v: want off", r, memAlerts(s, "c1"))
+	}
+	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened {
+		t.Fatalf("recover web: %+v", r)
+	}
+	backIn(s, web)
+	if r, ok := s.State().Recovered["c1"]; ok || len(memAlerts(s, "c1")) != 0 {
+		t.Fatalf("row %+v, alerts %+v: want none once it runs", r, memAlerts(s, "c1"))
+	}
+}
+
+// TestAFailedRowClearsWhenTheSessionRunsAgain: tmux did not start web
+// again. The builder runs matchblox recover web, and the next sample shows
+// it running: the failed row and its alert go.
+func TestAFailedRowClearsWhenTheSessionRunsAgain(t *testing.T) {
+	s, _, log, clk, web := memTest(t)
+	paneDies(s)
+	run := s.Actions.Run
+	failed := false
+	s.Actions.Run = func(argv []string) error {
+		if slices.Contains(argv, "respawn-pane") && !failed {
+			failed = true
+			return errors.New("no server")
+		}
+		return run(argv)
+	}
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if r := rowOf(s, "c1"); r.State != state.RecoverFailed || len(memAlerts(s, "c1")) != 1 {
+		t.Fatalf("row %+v, alerts %+v: want failed", r, memAlerts(s, "c1"))
+	}
+	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened {
+		t.Fatalf("recover web: %+v", r)
+	}
+	backIn(s, web)
+	if r, ok := s.State().Recovered["c1"]; ok || len(memAlerts(s, "c1")) != 0 {
+		t.Fatalf("row %+v, alerts %+v: want none once it runs", r, memAlerts(s, "c1"))
+	}
+}

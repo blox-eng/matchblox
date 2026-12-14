@@ -269,7 +269,9 @@ func (s *Service) publishRowsLocked() {
 
 // memSample runs at each sample: a kill past its delay comes back when
 // memory allows, and a conversation back from a kill gets its nudge when
-// it first waits at its prompt.
+// it first waits at its prompt. A row that waits on the builder goes once
+// its conversation runs again or the recovery record lets it go; a back
+// row keeps its alert for killWindow.
 func (s *Service) memSample(snap sample.Snapshot) {
 	cfg := s.RecoverConf
 	now := s.now()
@@ -280,7 +282,28 @@ func (s *Service) memSample(snap sample.Snapshot) {
 	}
 	var back []memKill
 	var idle []ready
+	held := map[string]bool{}
+	if s.Recovery != nil {
+		for _, e := range s.Recovery.List() {
+			held[conversation(e.Agent, e.ConversationID)] = true
+		}
+	}
+	runs := map[string]bool{}
+	for _, x := range slices.Concat(snap.Sessions, snap.Children) {
+		if x.SessionID != "" {
+			runs[conversation(x.Agent, x.SessionID)] = true
+		}
+	}
 	s.mu.Lock()
+	for key, r := range s.mem.rows {
+		if r.State == state.RecoverBack || s.mem.busy[key] {
+			continue
+		}
+		if runs[key] || r.State != "" && !held[key] {
+			delete(s.mem.rows, key)
+			delete(s.mem.due, key)
+		}
+	}
 	for key, k := range s.mem.due {
 		if now.Before(k.at.Add(cfg.Delay.Duration)) || s.mem.busy[key] {
 			continue
