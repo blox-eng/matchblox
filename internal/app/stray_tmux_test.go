@@ -41,20 +41,13 @@ func TestAStrayViewLeavesTheAgentWindowUsable(t *testing.T) {
 	next, cmd := key(m, "enter")
 	_ = untilShown(t, next.(Model), cmd)
 
-	if e.live(stray) {
-		t.Error("the stray view pane stayed in the console's window")
-	}
-	if e.live(placeholder) {
-		t.Error("the stray placeholder pane stayed in the console's window")
-	}
-	if e.hasSession(jump) {
-		t.Error("the stray view's jump session stayed")
-	}
+	// The show may outlast the console's wait for a command and finish after it.
+	e.waitUntil(t, "the stray view pane leaves the console's window", func() bool { return !e.live(stray) })
+	e.waitUntil(t, "the stray placeholder pane leaves the console's window", func() bool { return !e.live(placeholder) })
+	e.waitUntil(t, "the stray view's jump session ends", func() bool { return !e.hasSession(jump) })
+	e.waitUntil(t, "the agent window gets its size back", func() bool { return e.windowWidth(agent) > 1 })
 	if !e.live(agent) {
 		t.Fatal("the agent pane of ux-pass was killed")
-	}
-	if w := e.windowWidth(agent); w <= 1 {
-		t.Errorf("the agent window is %d columns, want its size back", w)
 	}
 }
 
@@ -69,10 +62,10 @@ func (e deskEnv) windowWidth(pane string) int {
 
 func (e deskEnv) waitUntil(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(tmuxWait); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if ok() {
 			return
 		}
 	}
-	t.Fatalf("%s: not within 5s, so the test proves nothing", what)
+	t.Fatalf("%s: not within %s", what, tmuxWait)
 }
