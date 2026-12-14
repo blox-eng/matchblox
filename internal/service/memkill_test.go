@@ -684,15 +684,17 @@ func TestRecoverOffStillAlerts(t *testing.T) {
 }
 
 // paneDies lists %4 dead until a respawn-pane step runs, then live until
-// die: the agent in it ends again.
+// die: the agent in it ends again. The agent of the nth respawn is pid
+// 5999+n.
 func paneDies(s *Service) (die func()) {
 	var mu sync.Mutex
-	dead := true
+	dead, respawns := true, 0
 	run := s.Actions.Run
 	s.Actions.Run = func(argv []string) error {
 		mu.Lock()
 		if slices.Contains(argv, "respawn-pane") {
 			dead = false
+			respawns++
 		}
 		mu.Unlock()
 		return run(argv)
@@ -700,7 +702,7 @@ func paneDies(s *Service) (die func()) {
 	s.TmuxOut = func([]string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", dead), nil
+		return paneLine("%4", "web:1.0", 5999+respawns, "/dev/pts/4", dead), nil
 	}
 	return func() {
 		mu.Lock()
@@ -1038,5 +1040,62 @@ func TestSwitchSurvivesClearThenRecover(t *testing.T) {
 	memWait(s)
 	if !s.MemOff.Off("c2") {
 		t.Fatalf("switches %v, want c2 off", s.MemOff.IDs())
+	}
+}
+
+// TestAKillRightAfterARespawnIsJudged: web came back in %4 as pid 6000,
+// and the OS killed it again before any sample showed it. The next sample
+// finds %4 dead: the kill counts and web comes back again (r2). Then it
+// ends by SIGTERM before a sample shows it: matchblox recover web reopens
+// the dead pane, it does not answer live.
+func TestAKillRightAfterARespawnIsJudged(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	die := paneDies(s)
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	die()
+	log.kill(6000, clk.now())
+	deadAs(s, 0, 9, sample.Machine{})
+	afterDelay(s, clk)
+	if r := rowOf(s, "c1"); r.State != state.RecoverBack || r.Count != 2 || len(respawnCalls(*ran)) != 2 {
+		t.Fatalf("row %+v, ran %q: want back twice", r, *ran)
+	}
+	clk.add(5 * time.Second)
+	die()
+	deadAs(s, 0, 15, sample.Machine{})
+	if r := rowOf(s, "c1"); r.State == state.RecoverBack {
+		t.Fatalf("row %+v: back over a dead pane", r)
+	}
+	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened {
+		t.Fatalf("recover web: %+v, want reopened", r)
+	}
+}
+
+// TestAKillWithinTheSettleIsCounted: the OS kills web again before
+// recover's settle check, so recover says it exited at once. The next
+// sample judges that end: the kill counts toward max_per_hour.
+func TestAKillWithinTheSettleIsCounted(t *testing.T) {
+	s, _, log, clk, web := memTest(t)
+	die := paneDies(s)
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		err := run(argv)
+		if slices.Contains(argv, "respawn-pane") {
+			log.kill(6000, clk.now())
+			die()
+		}
+		return err
+	}
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	if r := rowOf(s, "c1"); r.State != state.RecoverFailed || !strings.Contains(r.Why, "exited at once") {
+		t.Fatalf("row %+v, want failed: exited at once", r)
+	}
+	deadAs(s, 0, 9, sample.Machine{})
+	s.Kills.mu.Lock()
+	n := len(s.Kills.by["c1"])
+	s.Kills.mu.Unlock()
+	if n != 2 {
+		t.Fatalf("%d kills counted, want 2", n)
 	}
 }

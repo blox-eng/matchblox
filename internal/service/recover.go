@@ -236,9 +236,12 @@ type reopenedAt struct {
 }
 
 // startedAs is what recover started for a row: the agent command, for the
-// exited-at-once Why, and the pane it respawned ("" for a new session).
+// exited-at-once Why, the pane it respawned ("" for a new session), the
+// entry it reopens, and when it started it.
 type startedAs struct {
 	cmd, pane string
+	e         recovery.Entry
+	at        time.Time
 }
 
 // unconfirmedAt is a start whose pane list still errors. Confirm lists as
@@ -349,6 +352,7 @@ func (s *Service) finishListed(row *proto.Recovered, listed []mux.Pane, st start
 		alive = slices.ContainsFunc(listed, func(p mux.Pane) bool { return p.ID == st.pane && !p.Dead })
 	}
 	key := conversation(row.Agent, row.Conversation)
+	s.recordReopened(*row, listed, st)
 	if !alive {
 		if there && st.pane == "" {
 			undo := s.intend("session " + row.As)
@@ -373,6 +377,45 @@ func (s *Service) finishListed(row *proto.Recovered, listed []mux.Pane, st start
 	s.reopened[key] = reopenedAt{s.now(), row.As}
 	delete(s.unconfirmed, key)
 	s.mu.Unlock()
+}
+
+// recordReopened puts the agent that recover started for row into the
+// record, as live in its pane: when it ends before a sample shows it, as
+// the OS can kill it again at once, the next sample reports that end and
+// it is judged, also when it exited within the settle. A new session whose
+// pane is already gone, or whose server tmux did not name, cannot be keyed
+// and is not recorded.
+func (s *Service) recordReopened(row proto.Recovered, listed []mux.Pane, st startedAs) {
+	if s.Recovery == nil {
+		return
+	}
+	e := st.e
+	i := slices.IndexFunc(listed, func(p mux.Pane) bool {
+		session, _, _ := strings.Cut(p.Target, ":")
+		return st.pane != "" && p.ID == st.pane || st.pane == "" && session == row.As
+	})
+	switch {
+	case i < 0:
+		return
+	case st.pane == "": // a new session: on the builder's server now
+		p := listed[i]
+		if p.Socket == "" || p.ServerPID == "" {
+			return
+		}
+		e.Socket, e.ServerPID, e.ServerStart = p.Socket, p.ServerPID, p.ServerStart
+	}
+	p := listed[i]
+	e.Session, e.ConversationID, e.Pane, e.Cwd = row.As, row.Conversation, p.ID, row.Dir
+	// The pane's process is the agent (tmux execs the argv): the next
+	// sample fills its start and unit.
+	e.PID, e.Started, e.Unit, e.Children = p.PID, time.Time{}, "", nil
+	e.Dead, e.Killed, e.Unjudged = false, time.Time{}, false
+	e.Seen, e.Alive = s.now(), st.at
+	if err := s.Recovery.Reopened(e); err != nil {
+		s.mu.Lock()
+		s.cur.Errors = append(s.cur.Errors, "recovery record: "+err.Error())
+		s.mu.Unlock()
+	}
 }
 
 // recoverRow is the state of entry e, the argv that reopens it when it can
@@ -468,11 +511,13 @@ func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[str
 	}
 	agent = append(agent, resumeArgs(e.Agent, e.ConversationID)...)
 	launch = append(launch, guardArgv(s.guardLink(), s.goos(), e.Agent, row.As, agent)...)
+	st := startedAs{cmd: strings.Join(agent, " "), e: e, at: s.now()}
 	if inPlace {
-		return row, s.mux().Respawn(e.Pane, row.Dir, nil, launch)[0], startedAs{cmd: strings.Join(agent, " "), pane: e.Pane}
+		st.pane = e.Pane
+		return row, s.mux().Respawn(e.Pane, row.Dir, nil, launch)[0], st
 	}
 	start := s.mux().Start(mux.Start{Name: row.As, Dir: row.Dir, Detached: true, Argv: launch})
-	return row, start[0], startedAs{cmd: strings.Join(agent, " ")}
+	return row, start[0], st
 }
 
 // sampledDead tells if the last sample shows e's pane dead, on e's server.

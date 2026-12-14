@@ -333,6 +333,26 @@ func originPlace(raw string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
 }
 
+// Reopened puts e into the record as live: recover started its agent in
+// e's pane, and the agent may end before a sample shows it. The next
+// Update that does not find it running then reports its end. Another entry
+// of its conversation goes: e is where it runs now.
+func (s *Store) Reopened(e Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, old := range s.by {
+		if old.conversation() == e.conversation() {
+			delete(s.by, k)
+		}
+	}
+	s.by[e.key()] = e
+	if s.live == nil {
+		s.live = map[string]bool{}
+	}
+	s.live[e.key()] = true
+	return s.save()
+}
+
 // Keep puts e back into the record when Update already let it go: an
 // agent the OS killed (Killed) or whose end could not be read (Unjudged).
 // It stays until its conversation runs again or ExpireAfter.
