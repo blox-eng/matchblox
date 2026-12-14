@@ -3,7 +3,7 @@ import SwiftUI
 import WidgetKit
 
 // The Sessions face (owner, 2026-12-05; approach B, 2026-12-10): two things only. One dot per
-// session in the desk's order, red and yellow glowing, across the full width; and one named bar
+// session in the desk's order, red and yellow glowing, one line across the full width (#701); and one named bar
 // per subscription for its 5 h limit. The expanded island and the lock screen add who needs the
 // owner next, with its machine; the Smart Stack and CarPlay add one line.
 
@@ -15,7 +15,7 @@ struct SessionsLock: View {
         let shown = IslandLook.dotsShown(m.state, max: IslandLook.glanceDots)
         let bars = IslandLook.limitBars(m.state)
         VStack(alignment: .leading, spacing: 10) {
-            DotRows(dots: shown.dots, more: shown.more, size: 9, perRow: IslandLook.glancePerRow)
+            DotLine(dots: shown.dots, more: shown.more, size: 9)
             LimitBars(bars: bars, more: 0, names: m.names, now: m.now, perLine: IslandLook.barsExpanded)
             ForEach(Array(IslandLook.lockLines(m.state, names: m.names).enumerated()), id: \.offset) { _, line in
                 LineView(line: line, stacked: false)
@@ -35,7 +35,7 @@ struct SessionsExpanded: View {
         let bars = IslandLook.barsShown(m.state, max: IslandLook.barsExpanded)
         let line = IslandLook.next(m.state, names: m.names)
         VStack(alignment: .leading, spacing: 8) {
-            DotRows(dots: shown.dots, more: shown.more, size: 9, perRow: IslandLook.glancePerRow)
+            DotLine(dots: shown.dots, more: shown.more, size: 9)
             LimitBars(bars: bars.bars, more: bars.more, names: m.names, now: m.now, perLine: IslandLook.barsExpanded)
             HStack(alignment: .center) {
                 LineView(line: line, stacked: true, size: 14)
@@ -53,10 +53,10 @@ struct SessionsSmall: View {
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
-        let shown = IslandLook.dotsShown(m.state, max: IslandLook.dotsPerRow)
+        let shown = IslandLook.dotsShown(m.state, max: IslandLook.glanceDots)
         let bars = IslandLook.barsShown(m.state, max: IslandLook.barsSmall)
         VStack(alignment: .leading, spacing: 6) {
-            DotRows(dots: shown.dots, more: shown.more, size: 7, perRow: 6)
+            DotLine(dots: shown.dots, more: shown.more, size: 7)
             LimitBars(bars: bars.bars, more: bars.more, names: m.names, now: m.now, perLine: 1, size: 11)
             LineView(line: IslandLook.smallLine(m.state, names: m.names), stacked: false, size: 13)
         }
@@ -140,27 +140,26 @@ struct CompactDots: View {
     }
 }
 
-/// The dots in reading order, a row of `perRow` at a time, then `+N`.
-struct DotRows: View {
+/// One line of dots, edge to edge: the ones that fit the width, then `+N` (#701).
+struct DotLine: View {
     let dots: [IslandLook.Dot]
     let more: Int
     let size: CGFloat
-    var perRow = IslandLook.dotsPerRow
 
     var body: some View {
         let gap = size * 0.45
-        HStack(alignment: .bottom, spacing: gap * 1.5) {
-            VStack(alignment: .leading, spacing: gap) {
-                ForEach(Array(IslandLook.dotRows(dots, perRow: perRow).enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: gap) {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, dot in DotView(dot: dot, size: size) }
-                    }
+        GeometryReader { geo in
+            let n = IslandLook.lineFit(count: dots.count, left: more, width: Double(geo.size.width),
+                                       size: Double(size), gap: Double(gap), charWidth: 7.2)
+            HStack(spacing: gap) {
+                ForEach(Array(dots.prefix(n).enumerated()), id: \.offset) { _, dot in DotView(dot: dot, size: size) }
+                if let more = IslandLook.moreText(more + dots.count - n) {
+                    Text(more).font(IslandFont.monoSmall).foregroundStyle(Tokens.muted).lineLimit(1).fixedSize()
                 }
             }
-            if let more = IslandLook.moreText(more) {
-                Text(more).font(IslandFont.monoSmall).foregroundStyle(Tokens.muted).lineLimit(1)
-            }
+            .frame(maxHeight: .infinity, alignment: .leading)
         }
+        .frame(height: max(size, 14))
     }
 }
 

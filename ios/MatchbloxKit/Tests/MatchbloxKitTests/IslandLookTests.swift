@@ -74,12 +74,26 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(slots.map { $0.row }, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1])
     }
 
-    func testTheWideFacesReadTwoRowsOfTwelve() {
-        let rows = IslandLook.dotRows(Array(repeating: .idle, count: 14))
-        XCTAssertEqual(rows.map(\.count), [12, 2])
-        XCTAssertEqual(IslandLook.dotRows([.waits]).count, 1)
-        XCTAssertEqual(IslandLook.dotRows([]).count, 0)
-        XCTAssertEqual(IslandLook.dotRows(Array(repeating: .idle, count: 12), perRow: 6).map(\.count), [6, 6], "the Smart Stack's")
+    /// The slots go by rank (#621): waits, then works, then done, then idle, in the desk's order.
+    /// Go's TestIslandDotsFillByRank pins the same input.
+    func testTheSlotsGoByRank() {
+        let shown = IslandLook.dotsShown(state("wiidbiwdibbiiwidbbbi"), max: 10)
+        XCTAssertEqual(String(shown.dots.map(\.rawValue)), "wdbwbbwbbb")
+        XCTAssertEqual(shown.more, 10)
+    }
+
+    /// One line, edge to edge (#701): every dot that fits the width, then room for `+N`.
+    func testOneLineHoldsWhatFitsItsWidth() {
+        func fit(_ count: Int, left: Int = 0, width: Double, size: Double) -> Int {
+            IslandLook.lineFit(count: count, left: left, width: width, size: size, gap: size * 0.45, charWidth: 7.2)
+        }
+        XCTAssertEqual(fit(40, width: 343, size: 9), 24, "a 375 pt lock screen")
+        XCTAssertEqual(fit(20, width: 150, size: 7), 12, "the Watch's Smart Stack")
+        XCTAssertEqual(fit(5, width: 150, size: 7), 5, "few sessions: all of them")
+        XCTAssertEqual(fit(5, left: 3, width: 150, size: 7), 5, "room for +3 beside them")
+        XCTAssertEqual(fit(66, left: 9, width: 343, size: 9), 24)
+        XCTAssertEqual(fit(0, width: 343, size: 9), 0)
+        XCTAssertEqual(fit(3, width: 0, size: 9), 0)
     }
 
     // MARK: the limit bars (owner, 2026-12-10: approach B)
@@ -126,9 +140,7 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(IslandLook.barsShown(s, max: IslandLook.barsSmall).more, 2)
     }
 
-    /// Three rows of 22 at 9 pt fit a 375 pt lock screen with `+N` beside them.
-    func testTheGlanceReadsThreeRowsOfTwentyTwo() {
-        XCTAssertEqual(IslandLook.dotRows(Array(repeating: .idle, count: 66), perRow: IslandLook.glancePerRow).map(\.count), [22, 22, 22])
+    func testTheGlanceCountsTheDesksCap() {
         let s = state(String(repeating: "b", count: 66), more: 9)
         XCTAssertEqual(IslandLook.dotsShown(s, max: IslandLook.glanceDots).more, 9, "the desk's cap shows as +9")
     }
