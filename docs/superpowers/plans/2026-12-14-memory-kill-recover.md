@@ -191,7 +191,7 @@ Next: builder:build
     - `### Added`: `- **A memory kill comes back on its own.** ... (#664).`
     - `### Fixed`: `- **A pane killed for memory stays in matchblox recover.** ... (#565).`
   - `www/`: one calm line where the landing page names recover. Plain ASD-STE100.
-  - Grep the staged diff against `~/.config/builder/denylist.txt` and the private-name list.
+  - Grep the staged diff for private names before the commit.
 - **Done when:** both guards pass and `mkdocs build --strict` is clean.
 - **Commit:** `docs: matchblox recovers a memory kill, and the docs and landing say how`
 
