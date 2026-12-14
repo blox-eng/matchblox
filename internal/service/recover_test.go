@@ -1040,3 +1040,35 @@ func TestRecoverDoesNotRespawnALivePane(t *testing.T) {
 		t.Fatalf("recover ran %d new-session steps, want 0", n)
 	}
 }
+
+// TestRecoverUsesTheRecordedID: web ran x1 as pid 4242, then /clear moved it
+// to x2 before the next sample. The agent's own registry for 4242 says x2,
+// so recover resumes x2.
+func TestRecoverUsesTheRecordedID(t *testing.T) {
+	s, ran := recoverTest(t)
+	web := agentIn(t, s, "claude", "x1", "web", "%4")
+	agentIn(t, s, "claude", "x2", "web", "%4")
+	web.PID = 4242
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	registry := filepath.Join(s.Home, ".claude", "sessions")
+	must(t, os.MkdirAll(registry, 0o700))
+	must(t, os.WriteFile(filepath.Join(registry, "4242.json"), []byte(`{"sessionId":"x2"}`), 0o600))
+	respawned := false
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		respawned = respawned || slices.Contains(argv, "respawn-pane")
+		return run(argv)
+	}
+	s.TmuxOut = func([]string) (string, error) {
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", !respawned), nil
+	}
+	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
+	if r.State != proto.RecoverReopened {
+		t.Fatalf("row %+v, want reopened", r)
+	}
+	steps := respawnCalls(*ran)
+	if len(steps) != 1 || !slices.Equal(steps[0][len(steps[0])-3:], []string{"claude", "--resume", "x2"}) {
+		t.Fatalf("respawn steps %q, want one that resumes x2", steps)
+	}
+}

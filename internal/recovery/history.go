@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
 )
 
 // History is the saved history of the agent's conversation id in its
@@ -49,9 +50,7 @@ func OpenIn(agent, configDir, id string) int {
 		if err != nil {
 			continue
 		}
-		var e struct {
-			SessionID string `json:"sessionId"`
-		}
+		var e registryEntry
 		if json.Unmarshal(b, &e) != nil || e.SessionID != id {
 			continue
 		}
@@ -60,4 +59,38 @@ func OpenIn(agent, configDir, id string) int {
 		}
 	}
 	return 0
+}
+
+// registryEntry is the file Claude Code keeps per process at
+// <config dir>/sessions/<pid>.json: only the field recover reads.
+type registryEntry struct {
+	SessionID string `json:"sessionId"`
+}
+
+// RecordedID is the conversation id that the Claude Code of process pid
+// recorded last in its registry in the config folder: after /clear it is
+// not the id the last sample saw. "" when there is none, or when it is not
+// a plain id, because it becomes an argument of claude --resume.
+func RecordedID(configDir string, pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(configDir, "sessions", strconv.Itoa(pid)+".json")) //nolint:gosec // the agent's own registry
+	if err != nil {
+		return ""
+	}
+	var e registryEntry
+	if json.Unmarshal(b, &e) != nil || !plainID(e.SessionID) {
+		return ""
+	}
+	return e.SessionID
+}
+
+func plainID(id string) bool {
+	if id == "" || len(id) > 128 || id[0] == '-' {
+		return false
+	}
+	return !strings.ContainsFunc(id, func(r rune) bool {
+		return r == '/' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) || r > unicode.MaxASCII
+	})
 }

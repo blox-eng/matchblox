@@ -206,7 +206,7 @@ func (s *Service) recover(ctx context.Context, a proto.Act) proto.Result {
 				row.State, row.Why = proto.RecoverCannot, "tmux did not start it ("+res.Err+"): run matchblox recover "+e.Session+" again"
 			} else {
 				taken[row.As] = true
-				live[conversation(e.Agent, e.ConversationID)] = true
+				live[conversation(row.Agent, row.Conversation)] = true
 				started[len(rows)] = st
 			}
 		}
@@ -366,6 +366,15 @@ func (s *Service) finishListed(row *proto.Recovered, listed []mux.Pane, st start
 // builder gave for it with --dir. With samePane, an agent whose pane the
 // last sample still shows dead opens again in that pane.
 func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[string]bool, samePane bool) (proto.Recovered, []string, startedAs) {
+	config := e.AccountDir
+	if config == "" {
+		config = accounts.DefaultDir(s.home(), e.Agent)
+	}
+	if e.Agent == "claude" {
+		if id := recovery.RecordedID(config, e.PID); id != "" {
+			e.ConversationID = id
+		}
+	}
 	row := proto.Recovered{Name: e.Session, Agent: e.Agent, Conversation: e.ConversationID, Dir: e.Cwd}
 	cannot := func(format string, args ...any) (proto.Recovered, []string, startedAs) {
 		row.State, row.Why = proto.RecoverCannot, fmt.Sprintf(format, args...)
@@ -413,10 +422,6 @@ func (s *Service) recoverRow(e recovery.Entry, moved string, live, taken map[str
 		case c.Branch != e.Branch:
 			return cannot("%s is on branch %s now, not %s: check out %s there, then run matchblox recover again", row.Dir, orNone(c.Branch), orNone(e.Branch), orNone(e.Branch))
 		}
-	}
-	config := e.AccountDir
-	if config == "" {
-		config = accounts.DefaultDir(s.home(), e.Agent)
 	}
 	path, checked := recovery.History(e.Agent, config, e.ConversationID)
 	switch {
