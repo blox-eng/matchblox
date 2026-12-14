@@ -13,6 +13,10 @@ type Pane struct {
 	ID, Target, Window, Command, Path, Socket, ServerPID, TTY, Jump, ServerStart string
 	PID                                                                          int
 	Dead                                                                         bool
+	// DeadStatus and DeadSignal are how a dead pane's program ended: its
+	// exit status, or the signal that killed it. tmux leaves the other
+	// empty, read as 0.
+	DeadStatus, DeadSignal int
 }
 
 // JumpMark is the session option that marks a jump's session. List reports
@@ -20,8 +24,9 @@ type Pane struct {
 const JumpMark = "@matchblox-jump"
 
 // PaneFormat is the list-panes -F format List parses. Fields are tab
-// separated: today's pane format, then the pane's tty and whether it is dead.
-const PaneFormat = "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}\t#{socket_path}\t#{pid}\t#{" + JumpMark + "}\t#{start_time}\t#{pane_tty}\t#{pane_dead}"
+// separated: today's pane format, then the pane's tty, whether it is dead,
+// and its exit status and signal.
+const PaneFormat = "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}\t#{socket_path}\t#{pid}\t#{" + JumpMark + "}\t#{start_time}\t#{pane_tty}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 
 // List reads every pane on t's socket. No tmux, or a tmux that exits, is an
 // empty list: the console still shows the machine. A pane tmux lists twice
@@ -91,13 +96,16 @@ func parsePanes(out, server string) []Pane {
 			continue
 		}
 		f := strings.Split(line, "\t")
-		if len(f) != 12 {
+		if len(f) != 14 {
 			continue
 		}
 		pid, _ := strconv.Atoi(f[3])
+		status, _ := strconv.Atoi(f[12])
+		signal, _ := strconv.Atoi(f[13])
 		panes = append(panes, Pane{
 			ID: OnServer(f[0], server), Target: f[1], Window: f[2], PID: pid, Command: f[4], Path: f[5],
 			Socket: f[6], ServerPID: f[7], Jump: f[8], ServerStart: f[9], TTY: f[10], Dead: f[11] == "1",
+			DeadStatus: status, DeadSignal: signal,
 		})
 	}
 	return panes

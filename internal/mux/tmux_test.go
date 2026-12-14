@@ -2,6 +2,7 @@ package mux
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"log"
@@ -14,8 +15,9 @@ import (
 	"time"
 )
 
-// listFormat is today's pane list plus the tty and the dead flag.
-const listFormat = "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}\t#{socket_path}\t#{pid}\t#{@matchblox-jump}\t#{start_time}\t#{pane_tty}\t#{pane_dead}"
+// listFormat is today's pane list plus the tty, the dead flag, and the
+// dead pane's exit status and signal.
+const listFormat = "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}\t#{socket_path}\t#{pid}\t#{@matchblox-jump}\t#{start_time}\t#{pane_tty}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 
 func TestTmuxTypeEscapesAFinalSemicolon(t *testing.T) {
 	want := []string{"tmux", "send-keys", "-t", "%1", "-l", "--", `a\;`}
@@ -441,16 +443,18 @@ func assertPaneFormat(t *testing.T, server string, p Pane, dir string) {
 	if !ok || !strings.HasPrefix(bare, "%") {
 		t.Fatalf("id %q", p.ID)
 	}
-	got := tmuxCmd(t, server, "display-message", "-p", "-t", bare, listFormat)
+	// The end mark keeps a live pane's empty status and signal from the trim.
+	got := strings.TrimSuffix(tmuxCmd(t, server, "display-message", "-p", "-t", bare, listFormat+"\tend"), "\tend")
 	f := strings.Split(got, "\t")
-	if len(f) != 12 {
+	if len(f) != 14 {
 		t.Fatalf("format fields %d: %q", len(f), got)
 	}
 	pid, err := strconv.Atoi(f[3])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.ID != OnServer(f[0], server) || p.Target != f[1] || p.Window != f[2] || p.PID != pid || p.Command != f[4] || p.Path != f[5] || p.Socket != f[6] || p.ServerPID != f[7] || p.Jump != f[8] || p.ServerStart != f[9] || p.TTY != f[10] || p.Dead != (f[11] == "1") {
+	if p.ID != OnServer(f[0], server) || p.Target != f[1] || p.Window != f[2] || p.PID != pid || p.Command != f[4] || p.Path != f[5] || p.Socket != f[6] || p.ServerPID != f[7] || p.Jump != f[8] || p.ServerStart != f[9] || p.TTY != f[10] || p.Dead != (f[11] == "1") ||
+		strconv.Itoa(p.DeadStatus) != cmp.Or(f[12], "0") || strconv.Itoa(p.DeadSignal) != cmp.Or(f[13], "0") {
 		t.Fatalf("pane %+v, format %q", p, f)
 	}
 	if p.PID <= 0 || p.Path != dir || p.Socket == "" || p.ServerPID == "" || p.ServerPID == strconv.Itoa(p.PID) || p.TTY == "" || p.Jump != "1" {
@@ -672,7 +676,7 @@ func TestLastClientSwallowsATmuxError(t *testing.T) {
 }
 
 func TestListStrictTellsNoServerFromFailure(t *testing.T) {
-	line := "%1\tapp:0.0\twin\t7\tsleep\t/\t\t\t\t\t/dev/pts/1\t0\n"
+	line := "%1\tapp:0.0\twin\t7\tsleep\t/\t\t\t\t\t/dev/pts/1\t0\t\t\n"
 	for _, c := range []struct {
 		name   string
 		out    string
@@ -750,7 +754,7 @@ func TestAttachUsesThePaneServer(t *testing.T) {
 func TestListSkipsALineWhoseWindowNameHasATab(t *testing.T) {
 	// A tab in window_name would shift tty/dead if parsePanes kept going
 	// after six fields.
-	line := "%1\tapp:0.0\twin\twith\ttab\t7\tsleep\t/\t\t\t\t\t/dev/pts/1\t0\n"
+	line := "%1\tapp:0.0\twin\twith\ttab\t7\tsleep\t/\t\t\t\t\t/dev/pts/1\t0\t\t\n"
 	m := Tmux{Run: func([]string) (string, error) { return line, nil }}
 	got, err := m.List()
 	if err != nil {
@@ -791,7 +795,7 @@ func TestListWithRunNeedsNoTmuxOnPath(t *testing.T) {
 				LookPath: func(string) (string, error) { return "", errors.New("no tmux on PATH") },
 				Run: func([]string) (string, error) {
 					calls++
-					return "%1\ts:0.0\tw\t42\tbash\t/tmp\t\t\t\t\t/dev/pts/1\t0\n", nil
+					return "%1\ts:0.0\tw\t42\tbash\t/tmp\t\t\t\t\t/dev/pts/1\t0\t\t\n", nil
 				},
 			}
 			panes, err := list(tm)
@@ -836,5 +840,24 @@ func TestTmuxActivePanesSkipsStaleAndPipedClients(t *testing.T) {
 	m.Run = func([]string) (string, error) { return "", errors.New("no server") }
 	if got := m.ActivePanes(time.Unix(0, 0)); len(got) != 0 {
 		t.Fatalf("no server: %q", got)
+	}
+}
+
+// TestMuxParsePanesExact14: a pane line is exactly the 14 fields of
+// PaneFormat, its dead status and signal last; an empty one is 0. A tab
+// in the window name shifts every field after it, so that line is refused.
+func TestMuxParsePanesExact14(t *testing.T) {
+	got := parsePanes("%1\tapp:0.0\twin\t7\tsleep\t/\t\t\t\t\t/dev/pts/1\t1\t\t9\n"+
+		"%2\tapp:0.1\twin\t8\tsleep\t/\t\t\t\t\t/dev/pts/2\t1\t3\t\n"+
+		"%3\tapp:0.2\twin\twith\ttab\t9\tsleep\t/\t\t\t\t\t/dev/pts/3\t1\t\t9\n"+
+		"%4\tapp:0.3\twin\t10\tsleep\t/\t\t\t\t\t/dev/pts/4\t0\n", "")
+	if len(got) != 2 {
+		t.Fatalf("got %+v, want the two 14-field lines", got)
+	}
+	if p := got[0]; p.ID != "%1" || !p.Dead || p.DeadStatus != 0 || p.DeadSignal != 9 {
+		t.Fatalf("killed pane: %+v", p)
+	}
+	if p := got[1]; p.ID != "%2" || !p.Dead || p.DeadStatus != 3 || p.DeadSignal != 0 {
+		t.Fatalf("exited pane: %+v", p)
 	}
 }
