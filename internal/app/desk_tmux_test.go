@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,9 +84,8 @@ func TestDeskFrameOpensFourPanes(t *testing.T) {
 	m = next.(Model)
 	m.opt.Socket = e.tmux("display", "-p", "#{socket_path}")
 	m = chooseNamed(t, m, "ux-pass")
-	// Real tmux can take past cmdMsgs' 50 ms: run the show to its end.
 	next, cmd := key(m, "enter")
-	m = feed(t, next.(Model), cmd)
+	m = untilShown(t, next.(Model), cmd)
 	r := e.agentStart(m.beside)
 	if strings.Contains(r, "frame") || !strings.Contains(r, "env") {
 		t.Fatalf("the agent pane is not ViewArgv: %q", r)
@@ -177,6 +177,44 @@ func (e deskEnv) start(t *testing.T) Model {
 	m.splashDone = true
 	m.viewPrefs.CopyCheckedPhone, m.viewPrefs.CopyCheckedDesk = true, true
 	return feed(t, m, m.besideCmd())
+}
+
+// untilShown runs cmd and each command of its batches, and gives the
+// console the end of the show. Real tmux can take past cmdMsgs' 50 ms, and
+// feed runs a batch's commands with cmdMsgs: a show it drops still runs and
+// races the test's reads.
+func untilShown(t *testing.T, m Model, cmd tea.Cmd) Model {
+	t.Helper()
+	msgs := make(chan tea.Msg, 64)
+	var run func(tea.Cmd)
+	run = func(c tea.Cmd) {
+		if c == nil {
+			return
+		}
+		go func() {
+			msg := c()
+			if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
+				for i := range v.Len() {
+					run(v.Index(i).Interface().(tea.Cmd))
+				}
+				return
+			}
+			msgs <- msg
+		}()
+	}
+	run(cmd)
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case msg := <-msgs:
+			if msg, ok := msg.(shownMsg); ok {
+				next, cmd := m.Update(msg)
+				return feed(t, next.(Model), cmd)
+			}
+		case <-deadline:
+			t.Fatal("the show did not end within 30s")
+		}
+	}
 }
 
 func (e deskEnv) run(args ...string) (string, error) {

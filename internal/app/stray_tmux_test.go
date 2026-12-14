@@ -39,7 +39,7 @@ func TestAStrayViewLeavesTheAgentWindowUsable(t *testing.T) {
 	m.opt.Socket = sock
 	m = chooseNamed(t, m, "ux-other")
 	next, cmd := key(m, "enter")
-	_ = feed(t, next.(Model), cmd) // run the show to its end, past cmdMsgs' 50 ms
+	_ = untilShown(t, next.(Model), cmd)
 
 	if e.live(stray) {
 		t.Error("the stray view pane stayed in the console's window")
