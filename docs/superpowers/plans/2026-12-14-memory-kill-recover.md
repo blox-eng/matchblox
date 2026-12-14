@@ -238,6 +238,11 @@ No gap was found that changes a task.
 | non-goal: a calm end stays ended | Task 7: `TestCalmEndsStayEnded` |
 | non-goal: no choice of a victim, and no oomd limits change | nothing in the file map kills or configures. Task 11 review checks it |
 
+## Changes during build
+
+- Task 5: the Started record is read with --until only (it is written when the pane opens); an empty kernel journal is checked with a probe and reads as unreadable; the Started lookup reads newest-first with -g; a timeout is its own error; the Started lookup is bounded by the pane start time and skipped without it (2026-12-14).
+- Task 5, from a live run on the real journal: `journalctl -g` exits 1 when nothing matches, which reads as no record, not as an unreadable log. From the security review: a record counts only when journald's own fields say it comes from the user manager (`_COMM=systemd`, `_SYSTEMD_USER_UNIT=init.scope`), because any program can log `SYSLOG_IDENTIFIER=systemd`. A macOS jetsam record counts only from `processImagePath /kernel` (2026-12-14).
+
 ## Calls
 
 - I treat issue #664 as the approved spec, with no separate spec file, because the owner said "fix both in one PR" and the issue already has its done-when lines and non-goals.
