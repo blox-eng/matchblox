@@ -681,3 +681,98 @@ func TestRecoverOffStillAlerts(t *testing.T) {
 		})
 	}
 }
+
+// paneDies lists %4 dead until a respawn-pane step runs, then live until
+// die: the agent in it ends again.
+func paneDies(s *Service) (die func()) {
+	var mu sync.Mutex
+	dead := true
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		mu.Lock()
+		if slices.Contains(argv, "respawn-pane") {
+			dead = false
+		}
+		mu.Unlock()
+		return run(argv)
+	}
+	s.TmuxOut = func([]string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", dead), nil
+	}
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		dead = true
+	}
+}
+
+// backIn: web runs again in %4 after a recovery, as pid 6000.
+func backIn(s *Service, web sample.Session) sample.Session {
+	back := web
+	back.PID, back.Start = 6000, 9
+	publishOn(s, "100", back)
+	memWait(s)
+	return back
+}
+
+// TestASecondKillWithinAMinuteComesBack: the OS kills web again 30 s after
+// it came back. It comes back again, and its row counts 2.
+func TestASecondKillWithinAMinuteComesBack(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	die := paneDies(s)
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	back := backIn(s, web)
+	clk.add(30 * time.Second)
+	die()
+	oomIn(s, log, clk, back)
+	afterDelay(s, clk)
+	if n := len(respawnCalls(*ran)); n != 2 {
+		t.Fatalf("%d respawns, want 2: %q", n, *ran)
+	}
+	if r := rowOf(s, "c1"); r.State != state.RecoverBack || r.Count != 2 {
+		t.Fatalf("row %+v, want back twice", r)
+	}
+}
+
+// TestRecoverRightAfterAutoRecoverReopensADeadPane: 20 s after web came
+// back, its agent ends again and tmux keeps %4 dead. matchblox recover web
+// reopens it: the dead pane is not live.
+func TestRecoverRightAfterAutoRecoverReopensADeadPane(t *testing.T) {
+	s, _, log, clk, web := memTest(t)
+	die := paneDies(s)
+	oomIn(s, log, clk, web)
+	afterDelay(s, clk)
+	backIn(s, web)
+	clk.add(20 * time.Second)
+	die()
+	deadAs(s, 0, 15, sample.Machine{})
+	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened {
+		t.Fatalf("recover web: %+v, want reopened", r)
+	}
+}
+
+// TestEveryFailedLineSaysWhy: whatever a reopen answers, a failed row has
+// a Why, so its line never ends in ": .".
+func TestEveryFailedLineSaysWhy(t *testing.T) {
+	for _, res := range []proto.Result{
+		{Err: "tmux is gone"},
+		{},
+		{Recover: []proto.Recovered{{Agent: "claude", State: proto.RecoverCannot}}},
+		{Recover: []proto.Recovered{{Agent: "claude", State: proto.RecoverCannot, Why: "the folder is gone"}}},
+		{Recover: []proto.Recovered{{Agent: "claude", State: proto.RecoverReady}}},
+		{Recover: []proto.Recovered{{Agent: "claude", State: proto.RecoverLive}}},
+		{Recover: []proto.Recovered{{Agent: "claude", State: proto.RecoverReopened}}},
+	} {
+		st, why := reopenedAs(res, "claude")
+		if st == state.RecoverFailed && why == "" {
+			t.Errorf("%+v: failed with no why", res)
+		}
+		r := state.Recovered{Name: "web", State: st, Why: why}
+		if line := memLine(r, "was killed for memory", 0, 0); strings.HasSuffix(line, ": .") {
+			t.Errorf("%+v: line %q", res, line)
+		}
+	}
+}

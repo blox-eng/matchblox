@@ -98,6 +98,10 @@ func (s *Service) memEnded(ended []recovery.Entry, panes []sample.Pane) {
 			s.mem.busy, s.mem.judged, s.mem.judging = map[string]bool{}, map[string]string{}, map[string]recovery.Entry{}
 		}
 		s.mem.judged[key] = end
+		// A new end proves that what recover reopened died: the
+		// conversation is not live any more.
+		delete(s.reopened, key)
+		delete(s.unconfirmed, key)
 		if s.intendedLocked(e) {
 			s.mu.Unlock()
 			continue
@@ -377,22 +381,30 @@ func (s *Service) memRecover(pane string) proto.Result {
 }
 
 // bringBack reopens k's conversation as matchblox recover does, in its
-// dead pane when same_pane is on.
+// dead pane when same_pane is on. When a sample shows the conversation
+// running, someone brought it back first, and the row goes. When it only
+// counts as live because recover reopened it within reopenedFor, it tries
+// again at the next sample.
 func (s *Service) bringBack(ctx context.Context, k memKill) {
 	key := conversation(k.e.Agent, k.e.ConversationID)
 	res := s.reopen(ctx, proto.Recover{Conversations: []string{k.e.ConversationID}}, true, s.RecoverConf.SamePane)
-	i := slices.IndexFunc(res.Recover, func(r proto.Recovered) bool { return r.Agent == k.e.Agent })
+	st, why := reopenedAs(res, k.e.Agent)
+	if st == proto.RecoverLive {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.mem.busy, key)
+		if slices.ContainsFunc(s.cur.Sessions, func(x sample.Session) bool { return conversation(x.Agent, x.SessionID) == key }) {
+			delete(s.mem.rows, key)
+			s.publishRowsLocked()
+		} else {
+			s.mem.due[key] = k
+		}
+		return
+	}
 	s.setRow(key, k.e, func(r *state.Recovered) {
-		switch {
-		case res.Err != "":
-			r.State, r.Why = state.RecoverFailed, res.Err
-		case i < 0:
-			r.State, r.Why = state.RecoverFailed, "the recovery record no longer holds it"
-		case res.Recover[i].State != proto.RecoverReopened:
-			r.State, r.Why = state.RecoverFailed, res.Recover[i].Why
-		default:
+		r.State, r.Why = st, why
+		if st == state.RecoverBack {
 			r.Count++
-			r.State, r.Why = state.RecoverBack, ""
 			if s.RecoverConf.Nudge != "" {
 				if s.mem.nudges == nil {
 					s.mem.nudges = map[string]memKill{}
@@ -403,6 +415,29 @@ func (s *Service) bringBack(ctx context.Context, k memKill) {
 		r.Line = memLine(*r, k.what(), 0, 0)
 		delete(s.mem.busy, key)
 	})
+}
+
+// reopenedAs is the row state of agent's conversation after a reopen
+// answered res, and its Why. A failure always says why. proto.RecoverLive:
+// an agent runs it already, or recover reopened it within reopenedFor.
+func reopenedAs(res proto.Result, agent string) (st, why string) {
+	i := slices.IndexFunc(res.Recover, func(r proto.Recovered) bool { return r.Agent == agent })
+	switch {
+	case res.Err != "":
+		return state.RecoverFailed, res.Err
+	case i < 0:
+		return state.RecoverFailed, "the recovery record no longer holds it"
+	}
+	switch r := res.Recover[i]; {
+	case r.State == proto.RecoverReopened:
+		return state.RecoverBack, ""
+	case r.State == proto.RecoverLive:
+		return proto.RecoverLive, ""
+	case r.Why == "":
+		return state.RecoverFailed, "recover answered " + r.State + ": run matchblox recover " + r.Name
+	default:
+		return state.RecoverFailed, r.Why
+	}
 }
 
 // nudge types the nudge line, with the kill's time, into x's pane: the
