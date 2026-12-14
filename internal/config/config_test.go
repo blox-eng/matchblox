@@ -113,6 +113,55 @@ func TestExampleLoads(t *testing.T) {
 	if d := Default().Review; c.Review.Gate != d.Gate || !reflect.DeepEqual(c.Review.Surfaces, d.SurfacesOrDefault()) {
 		t.Fatalf("the example must state the review defaults: %+v", c.Review)
 	}
+	if !reflect.DeepEqual(c.Recover, Default().Recover) {
+		t.Fatalf("the example must state the recover defaults: %+v", c.Recover)
+	}
+}
+
+// TestRecoverDefaults: with no [recover], a memory kill comes back on its
+// own, at most 3 times an hour, once memory use is below 85 %.
+func TestRecoverDefaults(t *testing.T) {
+	c, err := Load(write(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Recover{
+		Auto:          true,
+		Causes:        []string{"oom"},
+		MaxPerHour:    3,
+		WaitForMemory: 85,
+		Delay:         Duration{10 * time.Second},
+		SamePane:      true,
+		Nudge:         "",
+		Skip:          []string{},
+	}
+	if !reflect.DeepEqual(c.Recover, want) {
+		t.Fatalf("default [recover] = %+v, want %+v", c.Recover, want)
+	}
+	c, err = Load(write(t, "[recover]\ncauses = [\"oom\", \"crash\"]\nnudge = \"check your last step\"\nskip = [\"web\"]\n"))
+	if err != nil || !reflect.DeepEqual(c.Recover.Causes, []string{"oom", "crash"}) || c.Recover.Nudge != "check your last step" || !reflect.DeepEqual(c.Recover.Skip, []string{"web"}) {
+		t.Fatalf("[recover] overlay = %+v, %v", c.Recover, err)
+	}
+}
+
+// TestRecoverRejects: a value out of range is an error that names the key
+// and what it allows. The nudge is typed into a pane, so it is one line of
+// text with no control character.
+func TestRecoverRejects(t *testing.T) {
+	for file, key := range map[string]string{
+		"max_per_hour = 0":          "recover.max_per_hour: ",
+		"wait_for_memory = 0":       "recover.wait_for_memory: ",
+		"wait_for_memory = 101":     "recover.wait_for_memory: ",
+		`causes = ["oops"]`:         "recover.causes: ",
+		`delay = "-1s"`:             "recover.delay: ",
+		`nudge = "go on\nrm -rf ~"`: "recover.nudge: ",
+		`nudge = "go on \u001b[2J"`: "recover.nudge: ",
+	} {
+		_, err := Load(write(t, "[recover]\n"+file+"\n"))
+		if err == nil || !strings.HasPrefix(err.Error(), key) {
+			t.Fatalf("%s: %v, want an error that starts %q", file, err, key)
+		}
+	}
 }
 
 // TestChainsConfigDefaults: the notice is on and send reaches the chain by

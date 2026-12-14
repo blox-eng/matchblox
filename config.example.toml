@@ -92,6 +92,16 @@ personal-data = ["**/users/**", "**/people/**"]
 migrations = ["**/migrations/**", "**/*.sql"]
 lockfiles = ["go.sum", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "Cargo.lock"]
 
+[recover]                # an agent session that the OS kills comes back
+auto = true              # false: matchblox marks the session, and "matchblox recover <name>" brings it back
+causes = ["oom"]         # the ends that recover: "oom" (killed for memory) and "crash" (a signal, or an exit status other than 0 and 130)
+max_per_hour = 3         # the most recoveries of one session in one hour; after that, recover is off for it
+wait_for_memory = 85     # recover waits until less than this percent of memory is in use
+delay = "10s"            # the time recover waits after the kill
+same_pane = true         # true: the agent opens again in its dead pane; false: in a new session
+nudge = ""               # a line that matchblox types to the agent when it is back; empty: no line
+skip = []                # the names of sessions that do not recover on their own
+
 [hooks]
 alert = []               # argv run on each new alert, title and evidence appended,
                          # e.g. ["notify-send", "matchblox"]
