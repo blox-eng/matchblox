@@ -84,7 +84,12 @@ func TestDeskFrameOpensFourPanes(t *testing.T) {
 	m.opt.Socket = e.tmux("display", "-p", "#{socket_path}")
 	m = chooseNamed(t, m, "ux-pass")
 	m = enter(t, m)
+	// The respawn may outlast the console's wait for a command and finish
+	// after it: wait for the pane, as a person waits for it.
 	r := e.agentStart(m.beside)
+	for end := time.Now().Add(tmuxWait); !strings.Contains(r, "env") && time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+		r = e.agentStart(m.beside)
+	}
 	if strings.Contains(r, "frame") || !strings.Contains(r, "env") {
 		t.Fatalf("the agent pane is not ViewArgv: %q", r)
 	}

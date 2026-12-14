@@ -59,10 +59,23 @@ func (e deskEnv) deskWith(t *testing.T, agent, cwd string) Model {
 	st.Queue, st.Ships = nil, nil
 	next, look := m.Update(stateMsg(st))
 	m = feed(t, next.(Model), look) // the look for shells the list's refresh starts
+	// feed drops a command that takes over 50 ms, and the look's tmux call
+	// on a busy machine does: give the console the look's answer whole.
+	shells, ok := shellPanes(e.run)
+	next, _ = m.Update(shellLookupMsg{asked: []string{agent}, shells: shells, ok: ok})
+	m = next.(Model)
 	m.opt.Socket = e.tmux("display", "-p", "#{socket_path}")
 	m.toList()
 	m.width, m.height = 120, 40
 	return chooseNamed(t, m, "ux-pass")
+}
+
+// readPanes runs the desk poll's read of which panes are left, whole: feed
+// drops a command that takes over 50 ms, and tmux on a busy machine does.
+func readPanes(t *testing.T, m Model) Model {
+	t.Helper()
+	next, cmd := m.Update(m.watchDeskMode()())
+	return feed(t, next.(Model), cmd)
 }
 
 func pressShell(t *testing.T, m Model) Model {
@@ -291,8 +304,7 @@ func TestTEndsWhenTheShellExits(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitTMUX(t, func() bool { return !e.live(shell) })
-	next, poll := m.Update(deskPollMsg{}) // the poll reads which panes are left
-	m = feed(t, next.(Model), poll)
+	m = readPanes(t, m)
 	plain := ansi.Strip(sessionRow(m, "ux-pass"))
 	if strings.Contains(plain, "shell") {
 		t.Fatalf("row still says shell: %q", plain)
