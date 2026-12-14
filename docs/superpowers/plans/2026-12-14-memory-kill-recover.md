@@ -243,6 +243,7 @@ No gap was found that changes a task.
 - Task 5: the Started record is read with --until only (it is written when the pane opens); an empty kernel journal is checked with a probe and reads as unreadable; the Started lookup reads newest-first with -g; a timeout is its own error; the Started lookup is bounded by the pane start time and skipped without it (2026-12-14).
 - Task 5, from a live run on the real journal: `journalctl -g` exits 1 when nothing matches, which reads as no record, not as an unreadable log. From the security review: a record counts only when journald's own fields say it comes from the user manager (`_COMM=systemd`, `_SYSTEMD_USER_UNIT=init.scope`), because any program can log `SYSLOG_IDENTIFIER=systemd`. A macOS jetsam record counts only from `processImagePath /kernel` (2026-12-14).
 - Task 7: a chained member's leave waits until its end is judged; the console's Q needs no kill intent (it quits only stoker agents, which the record never holds); a recover that fails has its own state, failed (2026-12-14).
+- Task 9: the switch is stored per conversation and moves with the pane; a kill with recover off or marked still gives one alert (2026-12-14).
 
 ## Calls
 

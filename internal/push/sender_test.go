@@ -1514,3 +1514,19 @@ func TestRecoveryIsOneBuzz(t *testing.T) {
 		}
 	}
 }
+
+// TestRecoverOffDoesNotBuzz: a kill whose recover the builder turned off
+// (auto off, skip or b) tells the console only: no buzz.
+func TestRecoverOffDoesNotBuzz(t *testing.T) {
+	r := &fakeRelay{}
+	p, _ := phone(t, "a", true, false)
+	s := newSender(t, r, &clock{t: t0}, p)
+	d := memDoc(state.RecoverMarked, 0)
+	d.Recovered["c1"] = state.Recovered{Name: "web", Pane: "%c1", State: state.RecoverMarked, Line: "web was killed for memory at 01:39. matchblox does not recover it on its own: matchblox recover web brings it back."}
+	s.handle(d)
+	d.Recovered["c1"] = state.Recovered{Name: "web", Pane: "%c1", State: state.RecoverOff, Switched: true, Line: "web was killed for memory at 01:39. Recover is off for it: matchblox recover web brings it back."}
+	s.handle(d)
+	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
+		t.Fatalf("buzzes %+v, want none", ev)
+	}
+}

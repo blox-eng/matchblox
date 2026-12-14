@@ -208,9 +208,10 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 			r.Line = memLine(*r, k.what(), 0, 0)
 		case !cfg.Auto || slices.Contains(cfg.Skip, e.Session):
 			r.State, r.Why = state.RecoverMarked, "matchblox recover "+e.Session+" brings it back"
-			r.Line = ""
+			r.Line = memLine(*r, k.what(), 0, 0)
 		case s.recoverSwitchedOff(key):
-			r.State, r.Why, r.Line = state.RecoverOff, switchedOffWhy(e.Session), ""
+			r.State, r.Why, r.Switched = state.RecoverOff, switchedOffWhy(e.Session), true
+			r.Line = memLine(*r, k.what(), 0, 0)
 		case n > cfg.MaxPerHour:
 			r.State, r.Why = state.RecoverOff, fmt.Sprintf("%d kills in 1 hour: matchblox recover %s brings it back", n, e.Session)
 			r.Line = memLine(*r, k.what(), n, 0)
@@ -232,7 +233,7 @@ func (s *Service) setRow(key string, e recovery.Entry, f func(*state.Recovered))
 		s.mem.rows = map[string]state.Recovered{}
 	}
 	r := s.mem.rows[key]
-	r.Name, r.Pane = e.Session, e.Pane
+	r.Name, r.Pane, r.Switched = e.Session, e.Pane, false
 	f(&r)
 	s.mem.rows[key] = r
 	s.publishRowsLocked()
@@ -293,7 +294,8 @@ func (s *Service) memSample(snap sample.Snapshot) {
 		delete(s.mem.due, key)
 		if s.recoverSwitchedOff(key) { // b turned it off in its delay
 			r := s.mem.rows[key]
-			r.State, r.Why, r.Line = state.RecoverOff, switchedOffWhy(k.e.Session), ""
+			r.State, r.Why, r.Switched = state.RecoverOff, switchedOffWhy(k.e.Session), true
+			r.Line = memLine(r, k.what(), 0, 0)
 			s.mem.rows[key] = r
 			continue
 		}
@@ -510,13 +512,18 @@ func (l *KillLog) Add(id string, at, now time.Time) (int, error) {
 // memLine is what the builder hears of r: its alert and its buzz. what is
 // how it ended ("was killed for memory" or "crashed"), n the kills in one
 // hour (off) or the percent of memory in use (waiting), and below the
-// wait_for_memory percent. A marked row says nothing.
+// wait_for_memory percent.
 func memLine(r state.Recovered, what string, n, below int) string {
 	at := r.Killed.Local().Format("15:04")
 	switch r.State {
 	case state.RecoverBack:
 		return fmt.Sprintf("%s %s at %s and is back (r%d)", r.Name, what, at, r.Count)
+	case state.RecoverMarked:
+		return fmt.Sprintf("%s %s at %s. matchblox does not recover it on its own: matchblox recover %s brings it back.", r.Name, what, at, r.Name)
 	case state.RecoverOff:
+		if r.Switched {
+			return fmt.Sprintf("%s %s at %s. Recover is off for it: matchblox recover %s brings it back.", r.Name, what, at, r.Name)
+		}
 		return fmt.Sprintf("%s %s %d times in 1 hour. Recover is off for it: matchblox recover %s brings it back.", r.Name, what, n, r.Name)
 	case state.RecoverWaiting:
 		return fmt.Sprintf("%s %s at %s. Memory use is %d %%: recover waits until it is below %d %%.", r.Name, what, at, n, below)

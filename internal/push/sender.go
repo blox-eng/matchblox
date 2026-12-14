@@ -543,7 +543,8 @@ func (s *Sender) reviewBuzz(doc state.Doc, regs []Registration, now time.Time) {
 // memkillBuzz buzzes once with the line of each memory recovery, and of a
 // conversation whose recover turned off or failed, at most each buzzEvery
 // with every other buzz: one held back goes when the window opens. A wait
-// for memory and a cause matchblox cannot read stay on the console.
+// for memory, a cause matchblox cannot read and a recover the builder
+// turned off stay on the console.
 func (s *Sender) memkillBuzz(doc state.Doc, regs []Registration, now time.Time) {
 	if s.memkillKeys == nil {
 		s.memkillKeys = map[string]string{}
@@ -562,7 +563,7 @@ func (s *Sender) memkillBuzz(doc state.Doc, regs []Registration, now time.Time) 
 	for _, id := range slices.Sorted(maps.Keys(doc.Recovered)) {
 		r := doc.Recovered[id]
 		key := r.AlertKey(id)
-		if r.Line == "" || !slices.Contains([]string{state.RecoverBack, state.RecoverOff, state.RecoverFailed}, r.State) || s.memkillKeys[id] == key {
+		if r.Line == "" || r.Switched || !slices.Contains([]string{state.RecoverBack, state.RecoverOff, state.RecoverFailed}, r.State) || s.memkillKeys[id] == key {
 			continue
 		}
 		if len(phones) == 0 {

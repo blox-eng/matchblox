@@ -524,6 +524,8 @@ func TestStateLines(t *testing.T) {
 	r := func(st, why string) state.Recovered {
 		return state.Recovered{Name: "web", Pane: "%4", Count: 1, Killed: at, State: st, Why: why}
 	}
+	switched := r(state.RecoverOff, "")
+	switched.Switched = true
 	for _, c := range []struct {
 		r    state.Recovered
 		n    int
@@ -535,7 +537,8 @@ func TestStateLines(t *testing.T) {
 		{r(state.RecoverUnknown, "the systemd journal cannot be read: add yourself to systemd-journal."), 0,
 			"web ended at 01:39 and matchblox cannot read why: the systemd journal cannot be read: add yourself to systemd-journal."},
 		{r(state.RecoverFailed, "tmux said no"), 0, "web was killed for memory at 01:39 and could not come back: tmux said no."},
-		{r(state.RecoverMarked, ""), 0, ""},
+		{r(state.RecoverMarked, ""), 0, "web was killed for memory at 01:39. matchblox does not recover it on its own: matchblox recover web brings it back."},
+		{switched, 0, "web was killed for memory at 01:39. Recover is off for it: matchblox recover web brings it back."},
 	} {
 		if got := memLine(c.r, "was killed for memory", c.n, 85); got != c.want {
 			t.Errorf("%s:\n got %q\nwant %q", c.r.State, got, c.want)
@@ -616,5 +619,58 @@ func TestMemOffFollowsAClear(t *testing.T) {
 	}
 	if !again.Off("c2") || again.Off("c1") {
 		t.Fatalf("switches %v after the /clear, want c2 only", again.IDs())
+	}
+}
+
+// TestRecoverOffStillAlerts: a kill whose recover is off (auto off, or b's
+// switch) runs the alert hook once with its line, and nothing reopens it.
+func TestRecoverOffStillAlerts(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		off  func(*Service)
+		want string
+	}{
+		{"auto off", func(s *Service) { s.RecoverConf.Auto = false },
+			"web was killed for memory at 01:39. matchblox does not recover it on its own: matchblox recover web brings it back."},
+		{"b", func(s *Service) {
+			s.act(context.Background(), proto.Act{RecID: "memrecover:%4", Console: true})
+		}, "web was killed for memory at 01:39. Recover is off for it: matchblox recover web brings it back."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, ran, log, clk, web := memTest(t)
+			paneComesBack(s)
+			c.off(s)
+			out := filepath.Join(t.TempDir(), "hook")
+			s.AlertHook = []string{"sh", "-c", `printf '%s\n' "$1" >> "$0"`, out}
+			var last state.Doc
+			rec := s.recorder()
+			sampled := func() {
+				deadTo(s, 0, 9, sample.Machine{}, func(d state.Doc) { last = d; rec(d) })
+			}
+			log.kill(web.PID, clk.now())
+			sampled()
+			clk.add(s.RecoverConf.Delay.Duration + time.Second)
+			sampled()
+			sampled()
+			if i := slices.IndexFunc(last.Alerts, func(a sample.Alert) bool { return a.Title == c.want }); i < 0 {
+				t.Fatalf("alerts %+v, want %q", last.Alerts, c.want)
+			}
+			hooked := func() []string {
+				b, _ := os.ReadFile(out)
+				return strings.Split(strings.TrimSpace(string(b)), "\n")
+			}
+			for end := time.Now().Add(5 * time.Second); hooked()[0] == "" && time.Now().Before(end); {
+				time.Sleep(10 * time.Millisecond)
+			}
+			sampled()
+			sampled()
+			time.Sleep(200 * time.Millisecond)
+			if got := hooked(); len(got) != 1 || got[0] != c.want {
+				t.Fatalf("the hook ran with %q, want once with %q", got, c.want)
+			}
+			if reopens(*ran) != 0 {
+				t.Fatalf("ran %q: recover is off", *ran)
+			}
+		})
 	}
 }

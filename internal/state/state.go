@@ -144,9 +144,11 @@ type Recovered struct {
 	Killed time.Time `json:"killed,omitzero"`
 	State  string    `json:"state"`
 	Why    string    `json:"why,omitempty"`
-	// Line is what the builder hears of it: its alert and its buzz. ""
-	// for a marked one.
+	// Line is what the builder hears of it: its alert, and its buzz unless
+	// the builder turned its recover off.
 	Line string `json:"line,omitempty"`
+	// Switched: State is off because b turned recover off for it.
+	Switched bool `json:"switched,omitempty"`
 }
 
 // AlertKey is the key of r's alert, of conversation id: one for each
