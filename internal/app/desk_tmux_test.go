@@ -83,7 +83,9 @@ func TestDeskFrameOpensFourPanes(t *testing.T) {
 	m = next.(Model)
 	m.opt.Socket = e.tmux("display", "-p", "#{socket_path}")
 	m = chooseNamed(t, m, "ux-pass")
-	m = enter(t, m)
+	// Real tmux can take past cmdMsgs' 50 ms: run the show to its end.
+	next, cmd := key(m, "enter")
+	m = feed(t, next.(Model), cmd)
 	r := e.agentStart(m.beside)
 	if strings.Contains(r, "frame") || !strings.Contains(r, "env") {
 		t.Fatalf("the agent pane is not ViewArgv: %q", r)
