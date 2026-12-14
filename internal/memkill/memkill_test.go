@@ -161,6 +161,9 @@ func TestNoLogIsUnknown(t *testing.T) {
 			if ok {
 				t.Error("an unreadable log reports a kill")
 			}
+			if errors.Is(err, ErrNoKernelLog) {
+				t.Error("a log that failed to read is not the empty kernel log")
+			}
 			var u *Unreadable
 			if !errors.As(err, &u) || !strings.Contains(u.Fix, c.fix) {
 				t.Errorf("fix line = %q, want it to name %q", u.Fix, c.fix)
@@ -228,8 +231,8 @@ func TestAnEmptyKernelLogIsUnreadable(t *testing.T) {
 	r := linux(t, &logs{user: "calm.json", probe: "-"})
 	_, ok, err := r.Cause(context.Background(), end("tmux-spawn-1.scope", 4242))
 	var u *Unreadable
-	if ok || !errors.Is(err, ErrUnreadable) || !errors.As(err, &u) {
-		t.Fatalf("Cause = %v, %v; want ErrUnreadable", ok, err)
+	if ok || !errors.Is(err, ErrUnreadable) || !errors.Is(err, ErrNoKernelLog) || !errors.As(err, &u) {
+		t.Fatalf("Cause = %v, %v; want ErrNoKernelLog", ok, err)
 	}
 	if want := "add your user to the systemd-journal group (sudo usermod -aG systemd-journal <you>), then log in again"; u.Fix != want {
 		t.Errorf("fix = %q, want %q", u.Fix, want)

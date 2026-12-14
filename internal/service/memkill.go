@@ -50,6 +50,9 @@ type memState struct {
 	// nudges are the conversations back after a kill, to nudge once at
 	// their prompt.
 	nudges map[string]memKill
+	// noKernel is the host's one alert that the kernel log cannot be
+	// read, from the first end that found it so, for the service's run.
+	noKernel *sample.Alert
 }
 
 // memKill is one kill of the record's entry e: when, and what ("memory" or
@@ -174,10 +177,20 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 	// 0 and 130 (Ctrl+C) are the person's own ends.
 	crash := p.Dead && (p.DeadSignal != 0 || p.DeadStatus != 0 && p.DeadStatus != 130)
 	k := memKill{e: e, at: kill.At, why: "memory"}
+	var u *memkill.Unreadable
+	noKernel := errors.Is(err, memkill.ErrNoKernelLog) && errors.As(err, &u)
+	if noKernel {
+		s.noKernelLog(u.Fix)
+	}
 	switch {
 	case oom && slices.Contains(cfg.Causes, "oom"):
 	case crash && slices.Contains(cfg.Causes, "crash"):
 		k.at, k.why = s.now(), "crash"
+	case noKernel && p.DeadSignal == 0:
+		// The user journal was read: only a kernel kill could hide, and a
+		// kernel kill is a signal. A gone pane or an exit status is a quit,
+		// and the host's one alert says what matchblox cannot read.
+		return
 	case err != nil && (crash || !p.Dead): // a quit (0, 130) needs no log
 		e.Unjudged = true
 		if s.Recovery != nil {
@@ -228,6 +241,21 @@ func (s *Service) judge(ctx context.Context, key string, e recovery.Entry, p sam
 	})
 }
 
+// noKernelLog puts the host's one alert that the kernel log cannot be
+// read, with fix, on the doc: once for the service's run.
+func (s *Service) noKernelLog(fix string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mem.noKernel != nil {
+		return
+	}
+	s.mem.noKernel = &sample.Alert{
+		Key: "memkill:host:kernel-log", Level: "warn", Since: s.now(),
+		Title: "matchblox cannot read the kernel log, so it cannot tell a kernel memory kill from a quit: " + strings.TrimSuffix(fix, ".") + ".",
+	}
+	s.publishRowsLocked()
+}
+
 // setRow changes the row of conversation key under mu, and puts the rows
 // on the doc.
 func (s *Service) setRow(key string, e recovery.Entry, f func(*state.Recovered)) {
@@ -261,6 +289,9 @@ func (s *Service) publishRowsLocked() {
 		if r.Line != "" && (r.State != state.RecoverBack || s.now().Sub(r.Killed) < killWindow) {
 			lines = append(lines, sample.Alert{Key: r.AlertKey(id), Level: "warn", Title: r.Line, Since: r.Killed})
 		}
+	}
+	if s.mem.noKernel != nil {
+		lines = append(lines, *s.mem.noKernel)
 	}
 	slices.SortFunc(lines, func(a, b sample.Alert) int { return strings.Compare(a.Key, b.Key) })
 	alerts := slices.DeleteFunc(slices.Clone(s.cur.Alerts), func(a sample.Alert) bool { return strings.HasPrefix(a.Key, "memkill:") })

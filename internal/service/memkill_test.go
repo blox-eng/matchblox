@@ -29,6 +29,7 @@ type memLog struct {
 	fail     error  // every journal read fails with it
 	stopping string // "system" or "user": that manager stops
 	reads    int    // journal reads
+	noKernel bool   // the kernel log reads empty, as for a user outside systemd-journal
 }
 
 func (l *memLog) kill(pid int, at time.Time) {
@@ -56,7 +57,7 @@ func (l *memLog) run(_ context.Context, argv []string) ([]byte, error) {
 	if l.fail != nil {
 		return nil, l.fail
 	}
-	if !slices.Contains(argv, "-k") {
+	if !slices.Contains(argv, "-k") || l.noKernel {
 		return nil, nil // the user journal: no unit, no record
 	}
 	var b strings.Builder
@@ -837,5 +838,61 @@ func TestAFailedRowClearsWhenTheSessionRunsAgain(t *testing.T) {
 	backIn(s, web)
 	if r, ok := s.State().Recovered["c1"]; ok || len(memAlerts(s, "c1")) != 0 {
 		t.Fatalf("row %+v, alerts %+v: want none once it runs", r, memAlerts(s, "c1"))
+	}
+}
+
+// TestUnreadableKernelLogIsOneHostRow: the kernel log reads empty and the
+// user journal has no record. web and api quit and their panes close: one
+// alert for the host says so, and neither stays in matchblox recover.
+func TestUnreadableKernelLogIsOneHostRow(t *testing.T) {
+	s, ran, log, clk, web := memTest(t)
+	log.noKernel = true
+	api := agentIn(t, s, "claude", "c2", "api", "%5")
+	publishOn(s, "100", web, api)
+	publishOn(s, "100", api) // web quits
+	memWait(s)
+	clk.add(time.Minute)
+	publishOn(s, "100") // api quits
+	memWait(s)
+	publishOn(s, "100")
+	memWait(s)
+	var alerts []sample.Alert
+	for _, a := range s.State().Alerts {
+		if strings.HasPrefix(a.Key, "memkill:") {
+			alerts = append(alerts, a)
+		}
+	}
+	const want = "matchblox cannot read the kernel log, so it cannot tell a kernel memory kill from a quit: "
+	if len(alerts) != 1 || !strings.HasPrefix(alerts[0].Title, want) || !strings.Contains(alerts[0].Title, "systemd-journal") {
+		t.Fatalf("alerts %+v, want one host alert %q…", alerts, want)
+	}
+	if rs := s.State().Recovered; len(rs) != 0 {
+		t.Fatalf("rows %+v, want none", rs)
+	}
+	for _, e := range s.Recovery.List() {
+		if e.Unjudged {
+			t.Fatalf("entry %+v kept unjudged", e)
+		}
+	}
+	got := rows(recoverAct(t, s, proto.Recover{}, ""))
+	for _, name := range []string{"web", "api"} {
+		if r, ok := got[name]; ok {
+			t.Fatalf("recover lists %s: %+v", name, r)
+		}
+	}
+	if reopens(*ran) != 0 {
+		t.Fatalf("ran %q", *ran)
+	}
+}
+
+// TestUnreadableKernelLogKeepsASignalInDoubt: with the kernel log
+// unreadable, a pane tmux keeps dead by a signal is real doubt: cause
+// unknown, with the fix.
+func TestUnreadableKernelLogKeepsASignalInDoubt(t *testing.T) {
+	s, ran, log, _, _ := memTest(t)
+	log.noKernel = true
+	deadAs(s, 0, 9, sample.Machine{})
+	if r := rowOf(s, "c1"); r.State != state.RecoverUnknown || !strings.Contains(r.Why, "systemd-journal") || reopens(*ran) != 0 {
+		t.Fatalf("row %+v, ran %q: want cause unknown with the fix", r, *ran)
 	}
 }

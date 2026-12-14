@@ -31,20 +31,28 @@ const (
 
 var ErrUnreadable = errors.New("the system log cannot be read")
 
+// ErrNoKernelLog is the kernel log read empty after the user journal was
+// read: the user may not read it, and no other log failed.
+var ErrNoKernelLog = errors.New("the kernel log cannot be read")
+
 // Unreadable is ErrUnreadable with the log that failed and the step that
-// makes it readable.
+// makes it readable. Kernel: it is ErrNoKernelLog too.
 type Unreadable struct {
-	Log string
-	Fix string
-	Err error
+	Log    string
+	Fix    string
+	Err    error
+	Kernel bool
 }
 
 func (u *Unreadable) Error() string {
 	return fmt.Sprintf("%v: %s: %v. Fix: %s", ErrUnreadable, u.Log, u.Err, u.Fix)
 }
 
-func (u *Unreadable) Is(target error) bool { return target == ErrUnreadable }
-func (u *Unreadable) Unwrap() error        { return u.Err }
+func (u *Unreadable) Is(target error) bool {
+	return target == ErrUnreadable || u.Kernel && target == ErrNoKernelLog
+}
+
+func (u *Unreadable) Unwrap() error { return u.Err }
 
 // End is one agent that ended: its pid, its children's pids, its systemd
 // unit ("" when unknown), when its process started (zero when unknown) and
@@ -171,7 +179,7 @@ func (r Reader) linux(ctx context.Context, e End, pids []int) (Kill, bool, error
 			return Kill{}, false, err
 		}
 		if len(latest) == 0 {
-			return Kill{}, false, &Unreadable{Log: strings.Join(probe, " "), Err: errors.New("no kernel records"), Fix: journalFix}
+			return Kill{}, false, &Unreadable{Log: strings.Join(probe, " "), Err: errors.New("no kernel records"), Fix: journalFix, Kernel: true}
 		}
 	}
 	return Kill{}, false, nil
