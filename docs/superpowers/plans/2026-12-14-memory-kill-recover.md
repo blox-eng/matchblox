@@ -244,6 +244,7 @@ No gap was found that changes a task.
 - Task 5, from a live run on the real journal: `journalctl -g` exits 1 when nothing matches, which reads as no record, not as an unreadable log. From the security review: a record counts only when journald's own fields say it comes from the user manager (`_COMM=systemd`, `_SYSTEMD_USER_UNIT=init.scope`), because any program can log `SYSLOG_IDENTIFIER=systemd`. A macOS jetsam record counts only from `processImagePath /kernel` (2026-12-14).
 - Task 7: a chained member's leave waits until its end is judged; the console's Q needs no kill intent (it quits only stoker agents, which the record never holds); a recover that fails has its own state, failed (2026-12-14).
 - Task 9: the switch is stored per conversation and moves with the pane; a kill with recover off or marked still gives one alert (2026-12-14).
+- Review round 1 (2026-12-14): six findings fixed: a new end clears recover's reopened mark, and a live answer is never a failure with no why; a row that waits on the builder clears once its conversation runs or the record lets it go; an unreadable kernel log is one host alert and a quit stays calm; b's switch follows only the same process; the sampler's pids under the agent reach the kernel kill match; the nudge and the respawn re-check use the resumed id.
 
 ## Calls
 
