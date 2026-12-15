@@ -1601,6 +1601,14 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown, placed = true, a.FromPlaced
 		}
+		if a.RecID == proto.ChatReadAct {
+			go func(id string) {
+				res := s.chatRead(connCtx, cl, s.phoneOf(h, pid, a), a)
+				res.ActID = id
+				_ = c.Send(proto.KindResult, id, res)
+			}(env.ID)
+			continue
+		}
 		if phone {
 			a.Host = s.hostOf(a.Host) // the phone's rows name this machine too
 			if _, _, listed := phonePaneActOf(a); listed {
