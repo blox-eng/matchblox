@@ -189,6 +189,31 @@ final class HostLinkCoreTests: XCTestCase {
         }
     }
 
+    func testChatCanReadAgainAfterAnUnansweredRequest() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        do {
+            _ = try await core.chatTranscript(id: id, machine: nil)
+            XCTFail("the host did not answer the first request")
+        } catch let error as ChatReadError {
+            XCTAssertTrue(error.canRetry)
+        }
+
+        let session = id
+        let next = Task { try await core.chatTranscript(id: session, machine: nil) }
+        await until("the next transcript read") { await sent("act", on: link).count == 2 }
+        let requests = await sent("act", on: link)
+        let request = try XCTUnwrap(requests.last?["id"] as? String)
+        await link.say(#"{"kind":"result","id":"\#(request)","body":{"body":{"agent":"codex","messages":[{"role":"assistant","text":"Newest reply"}]}}}"#)
+        let received = try await next.value
+        XCTAssertEqual(received.messages.last?.text, "Newest reply")
+    }
+
     func testAChangedHostKeyNeverRedials() async throws {
         let link = FakeLink(failures: [.hostKeyChanged, .hostKeyChanged])
         let core = HostLinkCore(transport: link, label: "desk")

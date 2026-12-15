@@ -31,12 +31,17 @@ struct ChatTranscriptView: View {
     @State private var destinations: ChatDestinations?
     @State private var destination: ChatDestination?
     @State private var waitingFor: ChatDestination?
+    @State private var handoffSourceID: String?
+    @State private var pendingSelectedSession: String?
     @State private var asked: PhoneAsk?
+    @State private var followsLatest = true
+    @State private var hasNewMessages = false
+    @State private var jumpToLatest = 0
     @State private var needsPermission = false
     @State private var answers: [Int: PhoneChoice] = [:]
     @State private var answeredID: String?
 
-    private var activeID: String { currentID ?? session }
+    private var activeID: String { handoffSourceID ?? currentID ?? session }
     private var needsAnswer: Bool { asked != nil || needsPermission }
 
     private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
@@ -67,6 +72,13 @@ struct ChatTranscriptView: View {
         .onChange(of: refreshRequest) { _, _ in
             if canReload { revision += 1 }
         }
+        .onChange(of: session) { _, next in
+            if handoffSourceID == nil {
+                followSelectedSession(next)
+            } else {
+                pendingSelectedSession = next
+            }
+        }
         .onChange(of: canReload, initial: true) { _, available in onReloadAvailability(available) }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
@@ -76,7 +88,7 @@ struct ChatTranscriptView: View {
                 if waitingFor != nil { await followHandoff() }
                 if Task.isCancelled { break }
                 if waitingFor == nil { await read() }
-                try? await Task.sleep(for: readError?.requiresHostUpdate == true ? .seconds(30) : .seconds(4))
+                try? await Task.sleep(for: readError?.requiresHostUpdate == true ? .seconds(30) : .seconds(2))
             }
         }
         .task(id: session) {
@@ -138,7 +150,9 @@ struct ChatTranscriptView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
-            if !needsAnswer && readError?.requiresHostUpdate != true { composer }
+            if !needsAnswer && readError?.requiresHostUpdate != true {
+                composer.fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -241,6 +255,35 @@ struct ChatTranscriptView: View {
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom)
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .idle {
+                    followsLatest = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 44
+                    if followsLatest { hasNewMessages = false }
+                } else if phase == .interacting {
+                    followsLatest = false
+                }
+            }
+            .onChange(of: transcript) {
+                guard transcript?.messages.isEmpty == false else { return }
+                if followsLatest {
+                    reader.scrollTo("live-chat-end", anchor: .bottom)
+                } else {
+                    hasNewMessages = true
+                }
+            }
+            .onChange(of: jumpToLatest) {
+                reader.scrollTo("live-chat-end", anchor: .bottom)
+                followsLatest = true
+                hasNewMessages = false
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if hasNewMessages {
+                    Button("Jump to latest") { jumpToLatest += 1 }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .padding(12)
+                }
+            }
             .onChange(of: choosingDestination) { _, open in
                 if open { reader.scrollTo("live-chat-end", anchor: .bottom) }
             }
@@ -431,11 +474,13 @@ struct ChatTranscriptView: View {
 
     private func handoff(_ choice: ChatDestination) async {
         guard !operationInProgress, waitingFor == nil, !needsAnswer else { return }
+        let sourceID = activeID
+        handoffSourceID = sourceID
         operationInProgress = true
         operationIssue = nil
         defer { operationInProgress = false }
         do {
-            try await core.handoffChat(to: choice, id: activeID, machine: machine)
+            try await core.handoffChat(to: choice, id: sourceID, machine: machine)
             waitingFor = choice
             choosingDestination = false
             destination = nil
@@ -444,8 +489,24 @@ struct ChatTranscriptView: View {
             #endif
             await followHandoff()
         } catch {
+            handoffSourceID = nil
+            if let pendingSelectedSession { followSelectedSession(pendingSelectedSession) }
+            pendingSelectedSession = nil
             showOperationError(error)
         }
+    }
+
+    private func followSelectedSession(_ next: String) {
+        guard currentID != next else { return }
+        if let transcript, !transcript.messages.isEmpty { prior.append(transcript) }
+        currentID = next
+        currentAgent = nil
+        transcript = nil
+        destinations = nil
+        destination = nil
+        issue = nil
+        readError = nil
+        revision += 1
     }
 
     private func followHandoff() async {
@@ -456,6 +517,8 @@ struct ChatTranscriptView: View {
         if let transcript { prior.append(transcript) }
         transcript = nil
         currentID = successor
+        handoffSourceID = nil
+        pendingSelectedSession = nil
         currentAgent = waitingFor.agent
         self.waitingFor = nil
         destinations = nil
@@ -475,6 +538,8 @@ struct ChatTranscriptView: View {
         do {
             try await core.sendChat(line, id: activeID, machine: machine)
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == line { draft = "" }
+            followsLatest = true
+            jumpToLatest += 1
             revision += 1
         } catch {
             showOperationError(error)

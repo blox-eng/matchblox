@@ -18,11 +18,26 @@ struct MacWindow: View {
     @State private var answering: NeedsYouModel.Row?
 
     var body: some View {
-        split
-            .safeAreaInset(edge: .bottom, spacing: 0) { statusBar }
+        VStack(spacing: 0) {
+            split
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            statusBar
+                .layoutPriority(1)
+        }
             .onChange(of: selection) {
                 voice.targetChanged(to: selection)
                 select(selected)
+            }
+            .onChange(of: selected?.session.id) {
+                guard let row = selected, let target = model.target(of: row),
+                      let pane, pane.target.id != target.id else { return }
+                pane.close()
+                self.pane = MacPane(target: target, link: model.link(for: target), machine: model.machine(of: target))
+                if chatSession != nil {
+                    chatAgent = row.session.agent
+                    chatSession = target.id
+                }
             }
             .onChange(of: voice.draft.state) {
                 // Spoken words go to the session they were spoken for, and wait in its prompt.
@@ -178,10 +193,13 @@ struct MacWindow: View {
                             ChatTranscriptView(core: core, session: chatSession, machine: pane.machine,
                                                agent: chatAgent, visible: showsTranscript,
                                                onOpenTerminal: { showsTranscript = false }) { id, next in
-                                let target = SessionTarget(host: pane.target.host, id: id,
-                                                           name: pane.target.name, machine: pane.target.machine)
-                                pane.close()
-                                self.pane = MacPane(target: target, link: (core, target.host.label), machine: pane.machine)
+                                if self.pane?.target.id != id {
+                                    let target = SessionTarget(host: pane.target.host, id: id,
+                                                               name: pane.target.name, machine: pane.target.machine)
+                                    self.pane?.close()
+                                    self.pane = MacPane(target: target, link: (core, target.host.label), machine: pane.machine)
+                                }
+                                chatSession = id
                                 chatAgent = next
                             }
                             .opacity(showsTranscript ? 1 : 0)

@@ -109,7 +109,23 @@ extension HostLinkCore {
 
     private func chatAsk(_ action: String, id: String, machine: String?, text: String = "", confirmed: Bool = false) async throws -> Data? {
         let act = PhoneAct(recID: action, text: text, confirm: confirmed ? "y" : "", host: machine ?? "", id: id)
-        guard let reply = await ask(act, id: UUID().uuidString) else {
+        let request = UUID().uuidString
+        let reply: PhoneStream.Reply?
+        if confirmed {
+            reply = await ask(act, id: request)
+        } else {
+            reply = await withTaskGroup(of: PhoneStream.Reply?.self) { group in
+                group.addTask { await self.ask(act, id: request) }
+                group.addTask {
+                    try? await Task.sleep(for: .seconds(8))
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+        }
+        guard let reply else {
             throw ChatReadError("No confirmation from the host. Check the session before retrying.", canRetry: !confirmed)
         }
         if let why = reply.err, !why.isEmpty {
