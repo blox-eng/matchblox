@@ -18,8 +18,21 @@ public struct ChatTranscript: Decodable, Equatable, Sendable {
 
 public struct ChatReadError: LocalizedError, Sendable {
     public let errorDescription: String?
+    public let requiresHostUpdate: Bool
+    public let canRetry: Bool
 
-    init(_ line: String) { errorDescription = line }
+    init(_ line: String, requiresHostUpdate: Bool = false, canRetry: Bool = false) {
+        errorDescription = line
+        self.requiresHostUpdate = requiresHostUpdate
+        self.canRetry = canRetry
+    }
+
+    static func refused(_ reason: String) -> Self {
+        if reason.hasPrefix("a phone answers questions") || reason == "unknown action" {
+            return Self("Update the host to use this chat feature.", requiresHostUpdate: true)
+        }
+        return Self(reason, canRetry: reason.contains("not reachable") || reason == "The host could not read this transcript")
+    }
 }
 
 public struct ChatDestination: Codable, Hashable, Sendable {
@@ -56,7 +69,7 @@ extension HostLinkCore {
     public func chatTranscript(id: String, machine: String?) async throws -> ChatTranscript {
         let body = try await chatAsk("chat-read", id: id, machine: machine)
         guard let body, let transcript = try? JSONDecoder().decode(ChatTranscript.self, from: body) else {
-            throw ChatReadError("The host sent an unreadable transcript.")
+            throw ChatReadError("The host sent an unreadable transcript.", canRetry: true)
         }
         return transcript
     }
@@ -97,11 +110,10 @@ extension HostLinkCore {
     private func chatAsk(_ action: String, id: String, machine: String?, text: String = "", confirmed: Bool = false) async throws -> Data? {
         let act = PhoneAct(recID: action, text: text, confirm: confirmed ? "y" : "", host: machine ?? "", id: id)
         guard let reply = await ask(act, id: UUID().uuidString) else {
-            throw ChatReadError("No confirmation from the host. Check the session before retrying.")
+            throw ChatReadError("No confirmation from the host. Check the session before retrying.", canRetry: !confirmed)
         }
         if let why = reply.err, !why.isEmpty {
-            let update = why.hasPrefix("a phone answers questions") || why == "unknown action"
-            throw ChatReadError(update ? "Update the host to use this chat feature." : why)
+            throw ChatReadError.refused(why)
         }
         return reply.body
     }

@@ -27,25 +27,35 @@ struct ChatDemoSheet: View {
 
 struct ChatDemoView: View {
     @Binding var chat: ChatDemo
+    var contextVisibility: Binding<Bool>? = nil
     @FocusState private var composing: Bool
     @State private var choosingHarness = false
     @State private var destination: ChatDemo.Harness?
     @State private var account: String?
-    @State private var showsContext = false
+    @State private var localContext = false
     @State private var importing = false
     @State private var fileIssue: String?
     @State private var command = false
     @State private var answer = ""
 
+    private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
+
     var body: some View {
-        HStack(spacing: 0) {
-            conversation
-            #if os(macOS)
-            if showsContext {
+        VStack(spacing: 0) {
+            if contextVisibility == nil {
+                HStack {
+                    Text("Chat demo").font(.footnote.weight(.semibold))
+                    Spacer()
+                    ChatContextButton(isOpen: contextOpen)
+                }
+                .padding(.leading, 16)
                 Divider()
-                context.frame(width: 223)
             }
-            #endif
+            ChatContextLayout(isOpen: contextOpen) {
+                conversation
+            } context: {
+                context
+            }
         }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
@@ -58,38 +68,10 @@ struct ChatDemoView: View {
                 fileIssue = issue.localizedDescription
             }
         }
-        #if os(iOS)
-        .sheet(isPresented: $showsContext) {
-            NavigationStack {
-                context
-                    .navigationTitle("Conversation")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showsContext = false }
-                        }
-                    }
-            }
-        }
-        #endif
     }
 
     private var conversation: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Chat demo").font(.footnote.weight(.semibold))
-                Spacer()
-                Button { showsContext.toggle() } label: {
-                    Image(systemName: "sidebar.right")
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsContext ? "Hide conversation details" : "Show conversation details")
-                .accessibilityIdentifier("chat-context")
-            }
-            .foregroundStyle(Theme.muted)
-            .padding(.horizontal, 16)
-            Divider()
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -380,13 +362,13 @@ struct ChatDemoView: View {
                         closeHandoff()
                         chat.askQuestion()
                         #if os(iOS)
-                        showsContext = false
+                        contextOpen.wrappedValue = false
                         #endif
                     }
                     Button("Account reaches its limit") {
                         chat.reachLimit()
                         #if os(iOS)
-                        showsContext = false
+                        contextOpen.wrappedValue = false
                         #endif
                     }
                 }

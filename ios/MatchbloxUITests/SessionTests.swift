@@ -115,6 +115,23 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].isHittable)
         XCTAssertTrue(app.buttons["chat-send"].isHittable)
 
+        let details = app.buttons["chat-context"]
+        XCTAssertTrue(details.isHittable)
+        XCTAssertEqual(details.frame.midY, mode.frame.midY, accuracy: 1)
+        XCTAssertFalse(app.buttons["chat-reload"].exists)
+        details.tap()
+        let sidebar = app.descendants(matching: .any).matching(identifier: "chat-context-sidebar").firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pull requests"].exists)
+        XCTAssertTrue(details.isHittable)
+        details.tap()
+        XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
+
+        mode.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 5))
+        mode.tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+
         let harness = app.buttons["chat-harness"]
         harness.tap()
         let grok = app.buttons["chat-target-cursor-agent"]

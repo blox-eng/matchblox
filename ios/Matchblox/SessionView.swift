@@ -225,6 +225,9 @@ struct SessionView: View {
     @State private var chatMode: Bool?
     @State private var chat = ChatDemo()
     @State private var chatAgent: String?
+    @State private var showsChatContext = false
+    @State private var chatNeedsReload = false
+    @State private var chatReload = 0
 
     private var isDemo: Bool { stream.path.place.target.host.isDemo }
 
@@ -236,9 +239,14 @@ struct SessionView: View {
     private var showsChat: Bool { offersChat && (chatMode ?? !isDemo) }
 
     private func toggleChat() {
+        setChat(!showsChat)
+    }
+
+    private func setChat(_ open: Bool) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        if !showsChat { stream.suspendTerminal() }
-        chatMode = !showsChat
+        if open { stream.suspendTerminal() }
+        else { showsChatContext = false }
+        chatMode = open
     }
 
     var body: some View {
@@ -250,14 +258,19 @@ struct SessionView: View {
             ZStack {
                 if showsChat {
                     if isDemo {
-                        ChatDemoView(chat: $chat)
+                        ChatDemoView(chat: $chat, contextVisibility: $showsChatContext)
                     }
                 } else {
                     terminal
                 }
                 if !isDemo, offersChat, let core = stream.core {
-                    ChatTranscriptView(core: core, session: stream.path.place.target.id, machine: stream.machine,
-                                       agent: chatAgent ?? agent, visible: showsChat) { id, next in
+                    ChatTranscriptView(
+                        core: core, session: stream.path.place.target.id, machine: stream.machine,
+                        agent: chatAgent ?? agent, visible: showsChat,
+                        contextVisibility: $showsChatContext, refreshRequest: chatReload,
+                        onReloadAvailability: { chatNeedsReload = $0 },
+                        onOpenTerminal: { setChat(false) }
+                    ) { id, next in
                         chatAgent = next
                         stream.followHandoff(to: id)
                     }
@@ -291,6 +304,11 @@ struct SessionView: View {
         }
         .onChange(of: agent, initial: true) { _, agent in
             if chatAgent == nil { chatAgent = agent }
+        }
+        .onChange(of: showsChatContext) { _, open in
+            if open {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
         }
     }
 
@@ -357,27 +375,39 @@ struct SessionView: View {
                     .accessibilityLabel(dot.spoken)
                     .accessibilityIdentifier("session-dot")
             }
-            if !stream.name.isEmpty {
-                Text(stream.name)
-                    .foregroundStyle(Theme.fg)
-            }
-            Text(stream.computer)
-                .foregroundStyle(Theme.muted)
-            Spacer(minLength: 0)
-            if isDemo && offersChat && !showsChat {
-                Button("Try chat", action: toggleChat)
-                .font(.subheadline)
-                .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 44)
-                .accessibilityIdentifier("chat-mode")
-            } else if offersChat {
-                Menu {
-                    Button(showsChat ? "Open Terminal" : "Open Chat", action: toggleChat)
-                } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 1) {
+                if !stream.name.isEmpty {
+                    Text(stream.name).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.fg)
                 }
-                .accessibilityLabel("Session actions")
+                Text(stream.computer).font(.caption)
+                    .foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 0)
+            if offersChat {
+                HStack(spacing: 0) {
+                    Button(action: toggleChat) {
+                        Image(systemName: "terminal")
+                            .frame(width: 44, height: 44)
+                            .background(showsChat ? Color.clear : Theme.wash, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(showsChat ? "Open Terminal" : "Open Chat")
+                    .accessibilityValue(showsChat ? "Chat" : "Terminal")
+                    .accessibilityIdentifier("chat-mode")
+                    if showsChat {
+                        if chatNeedsReload {
+                            Button { chatReload += 1 } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Reload chat")
+                            .accessibilityIdentifier("chat-reload")
+                        }
+                        ChatContextButton(isOpen: $showsChatContext)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
             }
         }
         .lineLimit(1)

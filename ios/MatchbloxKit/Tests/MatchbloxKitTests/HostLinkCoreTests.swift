@@ -158,6 +158,37 @@ final class HostLinkCoreTests: XCTestCase {
         await until("the card") { seen.all.last == "api-fix" }
     }
 
+    func testChatDistinguishesAnOlderHostFromARetryableRead() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let refusals = [
+            ("a phone answers questions, and a menu by the ticket its notification carried", true),
+            ("unknown action", true),
+            ("The host could not read this transcript", false)
+        ]
+        let session = id
+        for (index, refusal) in refusals.enumerated() {
+            let (reason, needsUpdate) = refusal
+            let read = Task { try await core.chatTranscript(id: session, machine: nil) }
+            await until("the chat read") { await sent("act", on: link).count > index }
+            let requests = await sent("act", on: link)
+            let request = try XCTUnwrap(requests[index]["id"] as? String)
+            await link.say(try envelope("result", id: request, ["err": reason]))
+            do {
+                _ = try await read.value
+                XCTFail("the host refused the read")
+            } catch let error as ChatReadError {
+                XCTAssertEqual(error.requiresHostUpdate, needsUpdate)
+                XCTAssertEqual(error.canRetry, !needsUpdate)
+            }
+        }
+    }
+
     func testAChangedHostKeyNeverRedials() async throws {
         let link = FakeLink(failures: [.hostKeyChanged, .hostKeyChanged])
         let core = HostLinkCore(transport: link, label: "desk")

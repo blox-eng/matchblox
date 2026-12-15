@@ -176,7 +176,8 @@ struct MacWindow: View {
                             .accessibilityHidden(showsTranscript)
                         if let chatSession, let core = pane.core {
                             ChatTranscriptView(core: core, session: chatSession, machine: pane.machine,
-                                               agent: chatAgent, visible: showsTranscript) { id, next in
+                                               agent: chatAgent, visible: showsTranscript,
+                                               onOpenTerminal: { showsTranscript = false }) { id, next in
                                 let target = SessionTarget(host: pane.target.host, id: id,
                                                            name: pane.target.name, machine: pane.target.machine)
                                 pane.close()

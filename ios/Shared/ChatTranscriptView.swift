@@ -7,13 +7,19 @@ struct ChatTranscriptView: View {
     let machine: String?
     var agent: String? = nil
     var visible = true
+    var contextVisibility: Binding<Bool>? = nil
+    var refreshRequest = 0
+    var onReloadAvailability: (Bool) -> Void = { _ in }
+    var onOpenTerminal: (() -> Void)? = nil
     var onHandoff: (String, String) -> Void = { _, _ in }
 
     @State private var transcript: ChatTranscript?
     @State private var issue: String?
     @State private var loading = true
     @State private var revision = 0
-    @State private var showsContext = false
+    @State private var localContext = false
+    @State private var readError: ChatReadError?
+    @State private var operationNeedsUpdate = false
     @State private var reviews: ReviewSnapshot?
     @State private var currentID: String?
     @State private var currentAgent: String?
@@ -33,30 +39,35 @@ struct ChatTranscriptView: View {
     private var activeID: String { currentID ?? session }
     private var needsAnswer: Bool { asked != nil || needsPermission }
 
+    private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
+    private var canReload: Bool { visible && readError?.canRetry == true }
+
     var body: some View {
-        HStack(spacing: 0) {
-            transcriptPane
-            #if os(macOS)
-            if showsContext {
-                Divider()
-                context.frame(width: 223)
-            }
-            #endif
-        }
-        #if os(iOS)
-        .sheet(isPresented: $showsContext) {
-            NavigationStack {
-                context
-                    .navigationTitle("Conversation")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { showsContext = false }
+        VStack(spacing: 0) {
+            if contextVisibility == nil {
+                HStack {
+                    Spacer()
+                    if canReload {
+                        Button { revision += 1 } label: {
+                            Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Reload chat")
                     }
+                    ChatContextButton(isOpen: contextOpen)
+                }
+                Divider()
+            }
+            ChatContextLayout(isOpen: contextOpen) {
+                transcriptPane
+            } context: {
+                context
             }
         }
-        #endif
+        .onChange(of: refreshRequest) { _, _ in
+            if canReload { revision += 1 }
+        }
+        .onChange(of: canReload, initial: true) { _, available in onReloadAvailability(available) }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
         .task(id: visible ? revision : nil) {
@@ -65,7 +76,7 @@ struct ChatTranscriptView: View {
                 if waitingFor != nil { await followHandoff() }
                 if Task.isCancelled { break }
                 if waitingFor == nil { await read() }
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: readError?.requiresHostUpdate == true ? .seconds(30) : .seconds(4))
             }
         }
         .task(id: session) {
@@ -76,16 +87,22 @@ struct ChatTranscriptView: View {
                 await readQuestion()
             }
         }
-        .task(id: showsContext ? activeID : nil) {
-            guard showsContext else { return }
+        .task(id: visible && contextOpen.wrappedValue ? activeID : nil) {
+            guard visible, contextOpen.wrappedValue else { return }
             let id = activeID
             while !Task.isCancelled {
                 if !operationInProgress && waitingFor == nil {
                     do {
                         let next = try await core.chatDestinations(id: id, machine: machine)
-                        if !Task.isCancelled, id == activeID { destinations = next }
+                        if !Task.isCancelled, id == activeID {
+                            destinations = next
+                            if operationNeedsUpdate {
+                                operationIssue = nil
+                                operationNeedsUpdate = false
+                            }
+                        }
                     } catch {
-                        if !Task.isCancelled, destinations == nil { operationIssue = error.localizedDescription }
+                        if !Task.isCancelled, id == activeID, destinations == nil { showOperationError(error) }
                     }
                 }
                 try? await Task.sleep(for: .seconds(30))
@@ -95,35 +112,8 @@ struct ChatTranscriptView: View {
 
     private var transcriptPane: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Transcript")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Button {
-                    revision += 1
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.accent)
-                .accessibilityLabel("Refresh transcript")
-                .disabled(loading)
-                Button { showsContext.toggle() } label: {
-                    Image(systemName: "sidebar.right")
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsContext ? "Hide conversation details" : "Show conversation details")
-            }
-            .padding(.horizontal, 16)
-            Divider().overlay(Theme.hair)
-
             if let issue {
-                Text(issue)
-                    .foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                chatNotice(issue, terminalFallback: readError?.requiresHostUpdate == true)
             }
             if !prior.isEmpty || transcript?.messages.isEmpty == false || choosingDestination || needsAnswer {
                 messages
@@ -139,11 +129,7 @@ struct ChatTranscriptView: View {
                 Spacer()
             }
             if let operationIssue {
-                Text(operationIssue)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
+                chatNotice(operationIssue, terminalFallback: operationNeedsUpdate)
             }
             if waitingFor != nil {
                 Text("Waiting for the next agent…")
@@ -152,8 +138,29 @@ struct ChatTranscriptView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
-            if !needsAnswer { composer }
+            if !needsAnswer && readError?.requiresHostUpdate != true { composer }
         }
+    }
+
+    private func chatNotice(_ message: String, terminalFallback: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(message).foregroundStyle(Theme.muted)
+            if terminalFallback, let onOpenTerminal {
+                Button("Open Terminal", action: onOpenTerminal)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("chat-terminal-fallback")
+            }
+        }
+        .font(.footnote)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func showOperationError(_ error: Error) {
+        operationIssue = error.localizedDescription
+        operationNeedsUpdate = (error as? ChatReadError)?.requiresHostUpdate == true
+        if operationNeedsUpdate { contextOpen.wrappedValue = false }
     }
 
     private var context: some View {
@@ -320,7 +327,7 @@ struct ChatTranscriptView: View {
             try await core.answerChat(PhoneAnswer(id: ask.id, choices: choices), id: activeID, machine: machine)
             answeredID = ask.id
         } catch {
-            operationIssue = error.localizedDescription
+            showOperationError(error)
         }
     }
 
@@ -418,7 +425,7 @@ struct ChatTranscriptView: View {
         do {
             destinations = try await core.chatDestinations(id: activeID, machine: machine)
         } catch {
-            operationIssue = error.localizedDescription
+            showOperationError(error)
         }
     }
 
@@ -433,11 +440,11 @@ struct ChatTranscriptView: View {
             choosingDestination = false
             destination = nil
             #if os(iOS)
-            showsContext = false
+            contextOpen.wrappedValue = false
             #endif
             await followHandoff()
         } catch {
-            operationIssue = error.localizedDescription
+            showOperationError(error)
         }
     }
 
@@ -453,6 +460,7 @@ struct ChatTranscriptView: View {
         self.waitingFor = nil
         destinations = nil
         issue = nil
+        readError = nil
         onHandoff(successor, waitingFor.agent)
         await readQuestion()
         revision += 1
@@ -469,7 +477,7 @@ struct ChatTranscriptView: View {
             if draft.trimmingCharacters(in: .whitespacesAndNewlines) == line { draft = "" }
             revision += 1
         } catch {
-            operationIssue = error.localizedDescription
+            showOperationError(error)
         }
     }
 
@@ -485,6 +493,7 @@ struct ChatTranscriptView: View {
         let id = activeID
         if let agent = currentAgent ?? agent, !ChatTranscript.supports(agent: agent) {
             issue = "Transcript reading is unavailable for " + (AgentMark.name(agent) ?? agent) + "."
+            readError = nil
             loading = false
             return
         }
@@ -495,12 +504,79 @@ struct ChatTranscriptView: View {
             guard !Task.isCancelled, id == activeID, waitingFor == nil else { return }
             transcript = next
             issue = nil
+            readError = nil
         } catch {
-            if !Task.isCancelled, id == activeID, waitingFor == nil { issue = error.localizedDescription }
+            guard !Task.isCancelled, id == activeID, waitingFor == nil else { return }
+            if error.localizedDescription == "This session has no transcript yet" {
+                issue = nil
+                readError = nil
+            } else {
+                issue = error.localizedDescription
+                readError = error as? ChatReadError
+            }
         }
     }
 }
 
+
+struct ChatContextButton: View {
+    @Binding var isOpen: Bool
+
+    var body: some View {
+        Button { isOpen.toggle() } label: {
+            Image(systemName: "sidebar.right")
+                .frame(width: 44, height: 44)
+                .background(isOpen ? Theme.wash : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.accent)
+        .accessibilityLabel(isOpen ? "Hide conversation details" : "Show conversation details")
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+        .accessibilityIdentifier("chat-context")
+    }
+}
+
+struct ChatContextLayout<Conversation: View, Context: View>: View {
+    @Binding var isOpen: Bool
+    @ViewBuilder var conversation: () -> Conversation
+    @ViewBuilder var context: () -> Context
+
+    var body: some View {
+        GeometryReader { proxy in
+            let compact = proxy.size.width < 580
+            let width = min(280, proxy.size.width * 0.78)
+            HStack(spacing: 0) {
+                conversation()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityHidden(compact && isOpen)
+                if isOpen && !compact { sidebar(width) }
+            }
+            .overlay(alignment: .trailing) {
+                if isOpen && compact {
+                    HStack(spacing: 0) {
+                        Button { isOpen = false } label: {
+                            Theme.bg.opacity(0.55).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHidden(true)
+                        sidebar(width)
+                    }
+                }
+            }
+        }
+    }
+
+    private func sidebar(_ width: CGFloat) -> some View {
+        context()
+            .frame(width: width)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Theme.bg)
+            .overlay(alignment: .leading) { Rectangle().fill(Theme.hair).frame(width: 1) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("chat-context-sidebar")
+    }
+}
 
 struct ChatMessageView: View {
     let author: String
