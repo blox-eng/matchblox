@@ -8,15 +8,15 @@ Chat, or the agent's prompt in Terminal.
 
 ## TestFlight demo
 
-- Pocket: open the demo computer, open `api-fix` (touch and hold if the
-  row asks a question), then tap **Try chat**.
+- Pocket: choose **Try chat demo** in Settings. On the demo computer,
+  you can also touch and hold `api-fix` and tap **Try chat** in its session.
 - Mac: choose **Try chat demo** on the pairing screen or in the main
   window before selecting a session.
 - Open the harness menu and choose **Switch to Codex**. The first request
   and reply stay, and the change appears in the conversation.
 - Send the draft. The reply from Codex refers to the timeout rule and
   attempt limit in the earlier conversation.
-- Pocket: tap **Terminal**, then **Try chat** again. The chat still shows
+- Pocket, in the `api-fix` session: tap **Terminal**, then **Try chat** again. The chat still shows
   both earlier messages and the change. Only the current view takes input.
 
 The demo uses scripted replies and runs locally. It exercises the view and

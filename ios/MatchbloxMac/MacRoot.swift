@@ -7,7 +7,6 @@ struct MacRoot: View {
     @State private var hosts: [Host] = []
     let model: NeedsYouModel
     @State private var showsChat = false
-    @State private var chat = ChatDemo()
 
     var body: some View {
         Group {
@@ -24,27 +23,12 @@ struct MacRoot: View {
         .frame(minWidth: 720, minHeight: 440)
         .background(Tokens.bg)
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showsChat) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("api-fix").font(.headline)
-                    Spacer()
-                    Button("Done") { showsChat = false }
-                        .keyboardShortcut(.cancelAction)
-                }
-                .padding(16)
-                ChatDemoView(chat: $chat)
-            }
-            .foregroundStyle(Theme.fg)
-            .background(Theme.bg)
-            .frame(width: 620, height: 470)
-        }
+        .sheet(isPresented: $showsChat) { ChatDemoSheet() }
         .onAppear { hosts = store.real() }
         .onChange(of: hosts, initial: true) { model.connect(hosts: hosts) }
     }
 
     private func openChat() {
-        chat = ChatDemo()
         showsChat = true
     }
 }
