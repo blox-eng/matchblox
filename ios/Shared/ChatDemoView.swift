@@ -1,6 +1,29 @@
 import MatchbloxKit
 import SwiftUI
 
+struct ChatDemoSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var chat = ChatDemo()
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("api-fix").font(.headline)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(16)
+            ChatDemoView(chat: $chat)
+        }
+        .foregroundStyle(Theme.fg)
+        .background(Theme.bg)
+        #if os(macOS)
+        .frame(width: 620, height: 470)
+        #endif
+    }
+}
+
 struct ChatDemoView: View {
     @Binding var chat: ChatDemo
     @State private var draft = ChatDemo.followUp
