@@ -144,6 +144,7 @@ public struct IslandState: Codable, Hashable, Sendable {
     public var waitAt: Date?  // when the newest wait began
     public var top: Top?
     public var accounts: [AccountUse]
+    public var moreAccounts = 0
     public var stoker: Bool
     /// The sessions that need the person, at most 3, and how many there are in all.
     public var needs: [Need] = []
@@ -157,6 +158,7 @@ public struct IslandState: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case host, burn, wait, top, accounts, stoker, needs, need, dots, more, back
+        case moreAccounts = "more_accounts"
         case waitAt = "wait_at"
     }
 
@@ -173,6 +175,7 @@ public struct IslandState: Codable, Hashable, Sendable {
         waitAt = try RFC3339.decode(c, .waitAt)
         top = try c.decodeIfPresent(Top.self, forKey: .top)
         accounts = try c.decodeIfPresent([AccountUse].self, forKey: .accounts) ?? []
+        moreAccounts = try c.decodeIfPresent(Int.self, forKey: .moreAccounts) ?? 0
         stoker = try c.decode(Bool.self, forKey: .stoker)
         needs = try c.decodeIfPresent([Need].self, forKey: .needs) ?? []
         need = try c.decodeIfPresent(Int.self, forKey: .need) ?? 0
@@ -189,6 +192,7 @@ public struct IslandState: Codable, Hashable, Sendable {
         try RFC3339.encode(waitAt, &c, .waitAt)
         try c.encodeIfPresent(top, forKey: .top)
         try c.encode(accounts, forKey: .accounts)
+        if moreAccounts > 0 { try c.encode(moreAccounts, forKey: .moreAccounts) }
         try c.encode(stoker, forKey: .stoker)
         if !needs.isEmpty { try c.encode(needs, forKey: .needs) }
         if need > 0 { try c.encode(need, forKey: .need) }
@@ -235,7 +239,7 @@ public struct AccountUse: Codable, Hashable, Sendable {
 }
 
 public struct WindowUse: Codable, Hashable, Sendable {
-    public var name: String  // 5h, wk or mo
+    public var name: String  // a short window duration such as 5h, wk or mo
     public var pct: Int
     public var resets: Date?
     /// At 100 % while a session of the account still works: it stops nothing.
@@ -330,7 +334,7 @@ public struct RegisterRequest: Codable, Hashable, Sendable {
 
     public init(
         deviceToken: String, grants: [String: String], notifyKey: Data, buzz: Bool, answers: Bool = false,
-        island: IslandReg? = nil, reads: [String] = ["review"]
+        island: IslandReg? = nil, reads: [String] = ["review", "preview"]
     ) {
         self.deviceToken = deviceToken; self.grants = grants; self.notifyKey = notifyKey
         self.buzz = buzz; self.answers = answers; self.island = island; self.reads = reads

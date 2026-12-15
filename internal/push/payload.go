@@ -26,10 +26,11 @@ type ContentState struct {
 	Top    *Top      `json:"top,omitempty"`
 	// Needs are the sessions that wait for the person, at most MaxNeeds:
 	// asks before a finished turn, the newest change first. Need counts them all.
-	Needs    []Need       `json:"needs,omitempty"`
-	Need     int          `json:"need,omitempty"`
-	Accounts []AccountUse `json:"accounts"`
-	Stoker   bool         `json:"stoker"`
+	Needs        []Need       `json:"needs,omitempty"`
+	Need         int          `json:"need,omitempty"`
+	Accounts     []AccountUse `json:"accounts"`
+	MoreAccounts int          `json:"more_accounts,omitempty"`
+	Stoker       bool         `json:"stoker"`
 	// Chain is the chain that needs the owner most, by number; nil when
 	// the neediest session is in no chain, and the island shows it alone.
 	Chain *TopChain `json:"chain,omitempty"`
@@ -45,8 +46,7 @@ type ContentState struct {
 }
 
 // MaxDots is how many sessions the island's dots carry, still well under
-// the 4 KB of a Live Activity. Each face draws one line of the ones that
-// fit its width (#701).
+// the 4 KB of a Live Activity. The phone and small faces show up to two rows.
 const MaxDots = 66
 
 // MaxNeeds is how many sessions that need the person the lock screen names.
@@ -100,7 +100,7 @@ type AccountUse struct {
 	Idle    bool        `json:"idle,omitempty"` // no session works for it now: it does not lead the glance
 }
 
-// WindowUse is one usage window: Name is 5h, wk or mo.
+// WindowUse is one usage window: Name is a short duration such as 5h, wk or mo.
 type WindowUse struct {
 	Name   string    `json:"name"`
 	Pct    int       `json:"pct"`
@@ -205,6 +205,7 @@ func MachineTag(name, host8 string, key []byte) string {
 // agent's pane and process, the menu's signature, the two picks it offers
 // and the one-use ticket. It travels only inside the sealed buzz.
 type Answer struct {
+	Preview string `json:"preview,omitempty"` // signed menu context, removed before sealing the picks
 	Pane    string `json:"pane"`
 	PID     int    `json:"pid"`
 	Start   uint64 `json:"start"`

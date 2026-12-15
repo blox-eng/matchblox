@@ -8,6 +8,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Added
 
+- **Show Stoker** in Pocket settings brings the voice button back to
+  Needs you. It starts off and remembers your choice.
+
+- **Pocket shows which sessions need you.** The Lock Screen, Watch and
+  CarPlay show up to two rows of dots with a count of waiting sessions.
+  Account icons and percentages include weekly and monthly plans. Expand
+  a request on iPhone to read its context before answering. Finished
+  turns update the Live Activity quietly.
+
 - **A memory kill comes back on its own.** When the OS kills an agent
   for memory, matchblox opens the same conversation again within
   seconds, in its own pane when tmux keeps that pane. You hear it once:

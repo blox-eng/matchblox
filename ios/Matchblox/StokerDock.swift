@@ -16,6 +16,7 @@ struct StokerDock: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    static let visibilityKey = "showStokerDock"
     static let restSide: CGFloat = 64
     private static let openSide: CGFloat = 140
 

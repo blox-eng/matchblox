@@ -1530,3 +1530,47 @@ func TestRecoverOffDoesNotBuzz(t *testing.T) {
 		t.Fatalf("buzzes %+v, want none", ev)
 	}
 }
+
+func TestPreviewKeepsTheRequestAndTicketInsideTheSealedBudget(t *testing.T) {
+	r := &fakeRelay{}
+	p, key := answering(t, "a")
+	p.Reads = []string{"preview"}
+	s := newSender(t, r, &clock{t: t0}, p)
+	s.Answers = func(string, string) (Answer, bool) {
+		a := theAnswer
+		a.Preview = strings.Repeat(strings.Repeat("中", 240)+"\n", 12) + "run checks\nProceed?"
+		return a, true
+	}
+	s.handle(approval("approval", false, t0))
+	events := ofKind(r.take(), "device")
+	plain := sealedOf(t, events, key)
+	if len(events[0].Payload) > 4096 || strings.Contains(string(events[0].Payload), "run checks") {
+		t.Fatal("invalid alert envelope")
+	}
+	var got struct {
+		Title, Ask string
+		Lines      []string
+		Answer     Answer
+	}
+	if err := json.Unmarshal(plain, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "api-x" || got.Ask != "run checks\nProceed?" || len(got.Lines) == 0 || len(got.Lines) >= 11 || got.Answer != theAnswer {
+		t.Fatalf("unexpected preview: %+v", got)
+	}
+}
+
+func TestPreviewPhonesKeepFinishesSilent(t *testing.T) {
+	r := &fakeRelay{}
+	p, _ := phone(t, "a", true, false)
+	p.Reads = []string{"preview"}
+	s := newSender(t, r, &clock{t: t0}, p)
+	s.handle(finishedDoc())
+	if len(ofKind(r.take(), "device")) != 0 {
+		t.Fatal("a completed turn sent an alert")
+	}
+	s.handle(waiting("x"))
+	if len(ofKind(r.take(), "device")) != 1 {
+		t.Fatal("a quiet finish delayed the next question")
+	}
+}
