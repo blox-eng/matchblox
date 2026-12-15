@@ -26,7 +26,8 @@ struct ChatDemoSheet: View {
 
 struct ChatDemoView: View {
     @Binding var chat: ChatDemo
-    @State private var draft = ChatDemo.followUp
+    @FocusState private var composing: Bool
+    @State private var choosingHarness = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -62,10 +63,9 @@ struct ChatDemoView: View {
                 .font(.footnote)
                 .foregroundStyle(Theme.muted)
             Spacer(minLength: 8)
-            Menu {
-                ForEach(ChatDemo.Harness.allCases.filter { $0 != chat.harness }, id: \.self) { next in
-                    Button("Switch to \(next.name)") { chat.switchTo(next) }
-                }
+            Button {
+                composing = false
+                choosingHarness = true
             } label: {
                 HStack(spacing: 6) {
                     ChatAgentMark(agent: chat.harness.rawValue)
@@ -74,10 +74,20 @@ struct ChatDemoView: View {
                         .imageScale(.small)
                 }
                 .font(.subheadline.weight(.medium))
-                .padding(.vertical, 6)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .accessibilityLabel("Harness, \(chat.harness.name)")
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hand off, current agent \(chat.harness.name)")
             .accessibilityIdentifier("chat-harness")
+            .popover(isPresented: $choosingHarness) {
+                ChatHandoffPicker(current: chat.harness, targets: chat.handoffTargets) { next in
+                    chat.handoff(to: next)
+                }
+                #if os(iOS)
+                .presentationDetents([.medium, .large])
+                #endif
+            }
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 44)
@@ -97,9 +107,11 @@ struct ChatDemoView: View {
             HStack(spacing: 10) {
                 Rectangle().fill(Theme.hair).frame(height: 1)
                 HStack(spacing: 6) {
+                    ChatAgentMark(agent: from.rawValue)
                     Text(from.name)
                     Image(systemName: "arrow.right")
                         .accessibilityHidden(true)
+                    ChatAgentMark(agent: to.rawValue)
                     Text(to.name)
                 }
                 .font(.footnote)
@@ -114,13 +126,14 @@ struct ChatDemoView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: $draft, axis: .vertical)
+            TextField("Message", text: $chat.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...4)
+                .focused($composing)
                 .padding(.vertical, 11)
                 .accessibilityIdentifier("chat-draft")
             Button {
-                if chat.send(draft) { draft = "" }
+                chat.send()
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.body.weight(.semibold))
@@ -129,7 +142,7 @@ struct ChatDemoView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.accent)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityLabel("Send message")
             .accessibilityIdentifier("chat-send")
         }
@@ -145,5 +158,82 @@ struct ChatDemoView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
+    }
+}
+
+private struct ChatHandoffPicker: View {
+    @Environment(\.dismiss) private var dismiss
+    let current: ChatDemo.Harness
+    let targets: [ChatDemo.Harness]
+    let onHandoff: (ChatDemo.Harness) -> Void
+    @State private var destination: ChatDemo.Harness?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Hand off session")
+                    .font(.headline)
+                Text("\(current.name) hands the work to your chosen agent. This conversation stays open.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.muted)
+            }
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(targets, id: \.self) { harness in
+                        candidate(harness)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 192)
+
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Hand off") {
+                    guard let destination else { return }
+                    onHandoff(destination)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .foregroundStyle(Theme.bg)
+                .disabled(destination == nil)
+                .accessibilityIdentifier("chat-confirm-handoff")
+            }
+            .frame(minHeight: 44)
+        }
+        .padding(20)
+        .foregroundStyle(Theme.fg)
+        .background(Theme.bg)
+        #if os(macOS)
+        .frame(width: 350)
+        #endif
+    }
+
+    private func candidate(_ harness: ChatDemo.Harness) -> some View {
+        Button {
+            destination = harness
+        } label: {
+            HStack(spacing: 10) {
+                ChatAgentMark(agent: harness.rawValue)
+                Text(harness.name)
+                Spacer()
+                if destination == harness {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Theme.muted)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(destination == harness ? Theme.wash : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(destination == harness ? .isSelected : [])
+        .accessibilityIdentifier("chat-target-\(harness.rawValue)")
     }
 }

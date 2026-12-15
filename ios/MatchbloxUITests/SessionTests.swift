@@ -114,16 +114,43 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(original.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists)
 
-        app.buttons["chat-harness"].tap()
-        app.buttons["Switch to Codex"].tap()
-        let marker = app.descendants(matching: .any)["chat-switch"].firstMatch
-        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        let harness = app.buttons["chat-harness"]
+        harness.tap()
+        let grok = app.buttons["chat-target-cursor-agent"]
+        XCTAssertTrue(grok.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-target-codex"].exists)
+        XCTAssertTrue(app.buttons["chat-target-opencode"].exists)
+
+        let picker = XCTAttachment(screenshot: app.screenshot())
+        picker.name = "Choose a handoff target"
+        picker.lifetime = .keepAlways
+        add(picker)
+
+        grok.tap()
+        app.buttons["Cancel"].tap()
+        let markers = app.descendants(matching: .any).matching(identifier: "chat-switch")
+        XCTAssertFalse(markers.firstMatch.exists)
+
+        harness.tap()
+        grok.tap()
+        app.buttons["chat-confirm-handoff"].tap()
+        XCTAssertTrue(markers.firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(original.exists)
+
+        harness.tap()
+        XCTAssertTrue(app.buttons["chat-target-claude"].waitForExistence(timeout: 5))
+        app.buttons["chat-target-opencode"].tap()
+        app.buttons["chat-confirm-handoff"].tap()
+        XCTAssertTrue(markers.element(boundBy: 1).waitForExistence(timeout: 5))
 
         app.buttons["chat-send"].tap()
         let reply = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Add a test for HTTP 401.")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
-        XCTAssertTrue(marker.exists)
+        XCTAssertTrue(markers.element(boundBy: 1).exists)
+        let conversation = XCTAttachment(screenshot: app.screenshot())
+        conversation.name = "Conversation after two handoffs"
+        conversation.lifetime = .keepAlways
+        add(conversation)
     }
 
     /// The top bar shows the session's dot, as the desk names its state: pocket works.
