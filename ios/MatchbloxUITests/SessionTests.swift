@@ -112,7 +112,8 @@ final class SessionTests: XCTestCase {
 
         let original = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Fix the retry loop.")).firstMatch
         XCTAssertTrue(original.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].isHittable)
+        XCTAssertTrue(app.buttons["chat-send"].isHittable)
 
         let harness = app.buttons["chat-harness"]
         harness.tap()

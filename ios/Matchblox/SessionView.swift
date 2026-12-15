@@ -271,7 +271,7 @@ struct SessionView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(16)
             } else {
-                SessionPane(stream: stream, onBack: back, onBox: onBox)
+                SessionPane(stream: stream, hidden: showsChat, onBack: back, onBox: onBox)
                     .opacity(stream.phase == .dimmed ? 0.5 : 1)
             }
             if stream.phase == .dimmed, let reach = stream.reach {
@@ -370,6 +370,7 @@ private struct PasteboardNote: View {
 
 private struct SessionPane: UIViewRepresentable {
     let stream: SessionStream
+    let hidden: Bool
     let onBack: () -> Void
     let onBox: () -> Void
 
@@ -377,7 +378,10 @@ private struct SessionPane: UIViewRepresentable {
         SessionPaneView(stream: stream, onBack: onBack, onBox: onBox)
     }
 
-    func updateUIView(_ view: SessionPaneView, context: Context) {}
+    func updateUIView(_ view: SessionPaneView, context: Context) {
+        view.isHidden = hidden
+        view.accessibilityElementsHidden = hidden
+    }
 }
 
 /// The terminal over the belt, the belt on the keyboard while it is up. A typed key, a belt key

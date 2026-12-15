@@ -70,7 +70,7 @@ struct MacWindow: View {
                         .transition(.opacity)
                 } else if let pane {
                     ZStack {
-                        MacTerminalView(pane: pane)
+                        MacTerminalView(pane: pane, hidden: showsTranscript)
                             .overlay(alignment: .top) { line(pane) }
                             .opacity(showsTranscript ? 0 : 1)
                             .allowsHitTesting(!showsTranscript)
