@@ -35,6 +35,7 @@ struct HostsView: View {
     @State private var icon = AppIconChoice.current(UIApplication.shared.alternateIconName)
     @State private var iconProblem: String?
     @State private var choosingIcon = false
+    @State private var showsChat = false
     /// First-run mark play start; nil after it finishes or when skipped.
     @State private var firstRunPlayStart: Date?
     @State private var flags = HomeFlags()
@@ -123,6 +124,8 @@ struct HostsView: View {
                         Button(action: onPair) { tall("+ pair a host") }
                             .foregroundStyle(Theme.accent)
                             .accessibilityLabel("Pair a host")
+                        Button { showsChat = true } label: { tall("Try chat demo") }
+                            .foregroundStyle(Theme.muted)
                     }
                 }
 
@@ -179,6 +182,7 @@ struct HostsView: View {
             maybeStartFirstRunPlay()
         }
         .onChange(of: textSize) { _, size in size.save(to: .standard) }
+        .sheet(isPresented: $showsChat) { ChatDemoSheet() }
     }
 
     /// Spec 3.1 / 6.2: play MatchBox open once on empty home; skip under Reduce Motion; always mark.

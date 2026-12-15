@@ -102,6 +102,30 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
     }
 
+    @MainActor
+    func testChatDemoKeepsTheConversationWhenTheHarnessChanges() {
+        let app = launched()
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+
+        let original = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Fix the retry loop.")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists)
+
+        app.buttons["chat-harness"].tap()
+        app.buttons["Switch to Codex"].tap()
+        let marker = app.descendants(matching: .any)["chat-switch"].firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 5))
+        XCTAssertTrue(original.exists)
+
+        app.buttons["chat-send"].tap()
+        let reply = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Add a test for HTTP 401.")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertTrue(marker.exists)
+    }
+
     /// The top bar shows the session's dot, as the desk names its state: pocket works.
     @MainActor
     func testTheTopBarShowsTheSessionsDot() {
