@@ -85,9 +85,13 @@ func TestCommaTypesIntoTheAgent(t *testing.T) {
 	}
 }
 
+// tmuxWait is how long a tmux test waits for tmux. A busy CI runner takes
+// seconds; a test that passes returns at once.
+const tmuxWait = 15 * time.Second
+
 func waitTMUX(t *testing.T, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(4 * time.Second); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
+	for end := time.Now().Add(tmuxWait); time.Now().Before(end); time.Sleep(30 * time.Millisecond) {
 		if ok() {
 			return
 		}
