@@ -68,7 +68,7 @@ struct ChatDemoView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    mark(chat.harness)
+                    ChatAgentMark(agent: chat.harness.rawValue)
                     Text(chat.harness.name)
                     Image(systemName: "chevron.down")
                         .imageScale(.small)
@@ -87,21 +87,12 @@ struct ChatDemoView: View {
     private func row(_ entry: ChatDemo.Entry) -> some View {
         switch entry {
         case let .message(harness, text):
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    if let harness { mark(harness) }
-                    Text(harness?.name ?? "You")
-                        .font(.footnote.weight(.semibold))
-                }
-                .foregroundStyle(Theme.muted)
-                Text(text)
-                    .font(.body)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-            }
-            .padding(harness == nil ? 12 : 0)
-            .background(harness == nil ? Theme.wash : Color.clear, in: RoundedRectangle(cornerRadius: 12))
-            .frame(maxWidth: .infinity, alignment: harness == nil ? .trailing : .leading)
+            ChatMessageView(
+                author: harness?.name ?? "You",
+                agent: harness?.rawValue,
+                isUser: harness == nil,
+                text: text
+            )
         case let .switched(from, to):
             HStack(spacing: 10) {
                 Rectangle().fill(Theme.hair).frame(height: 1)
@@ -154,17 +145,5 @@ struct ChatDemoView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder
-    private func mark(_ harness: ChatDemo.Harness) -> some View {
-        if let asset = AgentMark.asset(harness.rawValue) {
-            Image(asset)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 14, height: 14)
-                .accessibilityHidden(true)
-        }
     }
 }

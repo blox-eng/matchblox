@@ -192,6 +192,7 @@ struct SessionView: View {
     let stream: SessionStream
     /// The session's island dot, as the desk names it now: it changes with the session.
     var dot: IslandLook.Dot?
+    var agent: String?
     let onBack: () -> Void
     let onBox: () -> Void
     /// In `SessionDeck`, ☰ brings the list in place of `‹`, and the belt's `◂ matchblox` does too.
@@ -204,8 +205,11 @@ struct SessionView: View {
     @State private var showsChat = false
     @State private var chat = ChatDemo()
 
+    private var isDemo: Bool { stream.path.place.target.host.isDemo }
+
     private var offersChat: Bool {
-        stream.path.place.target.host.isDemo && stream.name == "api-fix"
+        if isDemo { return stream.name == "api-fix" }
+        return stream.core != nil && ChatTranscript.supports(agent: agent ?? "")
     }
 
     var body: some View {
@@ -219,7 +223,13 @@ struct SessionView: View {
                 .opacity(showsChat ? 0 : 1)
                 .allowsHitTesting(!showsChat)
                 .accessibilityHidden(showsChat)
-                if showsChat { ChatDemoView(chat: $chat) }
+                if showsChat {
+                    if isDemo {
+                        ChatDemoView(chat: $chat)
+                    } else if let core = stream.core {
+                        ChatTranscriptView(core: core, session: stream.path.place.target.id, machine: stream.machine)
+                    }
+                }
             }
         }
         .ignoresSafeArea(showsChat ? [] : .keyboard)
@@ -317,7 +327,7 @@ struct SessionView: View {
                 .foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
             if offersChat {
-                Button(showsChat ? "Terminal" : "Try chat") {
+                Button(showsChat ? "Terminal" : (isDemo ? "Try chat" : "Transcript")) {
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     showsChat.toggle()
                 }
