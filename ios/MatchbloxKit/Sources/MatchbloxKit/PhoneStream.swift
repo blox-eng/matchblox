@@ -20,10 +20,12 @@ public actor PhoneStream {
     public struct Reply: Equatable, Sendable {
         public let err: String?
         public let body: Data?
+        public let outcome: ActOutcome?
 
-        public init(err: String?, body: Data?) {
+        public init(err: String?, body: Data?, outcome: ActOutcome? = nil) {
             self.err = err
             self.body = body
+            self.outcome = outcome
         }
     }
 
@@ -212,7 +214,7 @@ public actor PhoneStream {
             let actID = result.actID ?? head.id ?? ""
             if let asked = asks.removeValue(forKey: actID) {
                 let err = result.err.flatMap { $0.isEmpty ? nil : $0 }
-                asked.yield(Reply(err: err, body: err == nil ? Self.resultBody(line) : nil))
+                asked.yield(Reply(err: err, body: err == nil ? Self.resultBody(line) : nil, outcome: Self.outcome(result)))
                 asked.finish()
             } else {
                 out.yield(.result(actID: actID, Self.outcome(result)))

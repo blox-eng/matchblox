@@ -11,6 +11,8 @@ struct MacWindow: View {
     @State private var query = ""
     @State private var pane: MacPane?
     @State private var showsTranscript = false
+    @State private var chatAgent: String?
+    @State private var chatSession: String?
     @State private var voice = MacVoice()
     /// The selected row asks a question: its answer shows until the person opens the session.
     @State private var answering: NeedsYouModel.Row?
@@ -28,12 +30,17 @@ struct MacWindow: View {
                 typeWords(words.text, to: words.target)
             }
             .toolbar {
-                if pane?.core != nil, ChatTranscript.supports(agent: selected?.session.agent ?? "") {
-                    Button(showsTranscript ? "Terminal" : "Transcript") {
-                        voice.cancel()
-                        voice.window?.makeFirstResponder(nil)
-                        showsTranscript.toggle()
+                if chatSession != nil {
+                    Menu {
+                        Button(showsTranscript ? "Open Terminal" : "Open Chat") {
+                            voice.cancel()
+                            voice.window?.makeFirstResponder(nil)
+                            showsTranscript.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
                     }
+                    .accessibilityLabel("Session actions")
                 }
             }
             .toolbar(removing: .title)
@@ -118,15 +125,26 @@ struct MacWindow: View {
                 } else if let pane {
                     ZStack {
                         MacTerminalView(pane: pane, hidden: showsTranscript)
+                            .id(pane.target.id)
                             .overlay(alignment: .top) { line(pane) }
                             .opacity(showsTranscript ? 0 : 1)
                             .allowsHitTesting(!showsTranscript)
                             .accessibilityHidden(showsTranscript)
-                        if showsTranscript, let core = pane.core {
-                            ChatTranscriptView(core: core, session: pane.target.id, machine: pane.machine)
+                        if let chatSession, let core = pane.core {
+                            ChatTranscriptView(core: core, session: chatSession, machine: pane.machine,
+                                               agent: chatAgent, visible: showsTranscript) { id, next in
+                                let target = SessionTarget(host: pane.target.host, id: id,
+                                                           name: pane.target.name, machine: pane.target.machine)
+                                pane.close()
+                                self.pane = MacPane(target: target, link: (core, target.host.label), machine: pane.machine)
+                                chatAgent = next
+                            }
+                            .opacity(showsTranscript ? 1 : 0)
+                            .allowsHitTesting(showsTranscript)
+                            .accessibilityHidden(!showsTranscript)
                         }
                     }
-                    .id(pane.target.id)
+                    .id(selection)
                     .transition(.opacity)
                 } else {
                     empty.transition(.opacity)
@@ -192,6 +210,8 @@ struct MacWindow: View {
     /// other row opens its session.
     private func select(_ row: NeedsYouModel.Row?) {
         showsTranscript = false
+        chatAgent = nil
+        chatSession = nil
         pane?.close()
         pane = nil
         answering = nil
@@ -208,6 +228,11 @@ struct MacWindow: View {
         pane?.close()
         guard let target = model.target(of: row) else { return }
         pane = MacPane(target: target, link: model.link(for: target), machine: model.machine(of: target))
+        showsTranscript = pane?.core != nil && ChatDemo.Harness(rawValue: row.session.agent) != nil
+        if showsTranscript {
+            chatAgent = row.session.agent
+            chatSession = target.id
+        }
     }
 
     private var selected: NeedsYouModel.Row? {

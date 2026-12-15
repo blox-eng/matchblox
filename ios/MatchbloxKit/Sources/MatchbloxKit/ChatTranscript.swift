@@ -22,19 +22,67 @@ public struct ChatReadError: LocalizedError, Sendable {
     init(_ line: String) { errorDescription = line }
 }
 
+public struct ChatDestination: Codable, Hashable, Sendable {
+    public let agent: String
+    public let account: String
+}
+
+public struct ChatDestinations: Decodable, Sendable {
+    public let pane: String
+    public let choices: [ChatDestination]
+}
+
 extension HostLinkCore {
     public func chatTranscript(id: String, machine: String?) async throws -> ChatTranscript {
-        let act = PhoneAct(recID: "chat-read", text: "", confirm: "", host: machine ?? "", id: id)
-        guard let reply = await ask(act, id: UUID().uuidString) else {
-            throw ChatReadError("Can't reach the host. Try again.")
-        }
-        if let why = reply.err, !why.isEmpty {
-            let update = why.hasPrefix("a phone answers questions") || why == "unknown action"
-            throw ChatReadError(update ? "Update the host to open its transcript." : why)
-        }
-        guard let body = reply.body, let transcript = try? JSONDecoder().decode(ChatTranscript.self, from: body) else {
+        let body = try await chatAsk("chat-read", id: id, machine: machine)
+        guard let body, let transcript = try? JSONDecoder().decode(ChatTranscript.self, from: body) else {
             throw ChatReadError("The host sent an unreadable transcript.")
         }
         return transcript
+    }
+
+    public func chatDestinations(id: String, machine: String?) async throws -> ChatDestinations {
+        let body = try await chatAsk("chat-destinations", id: id, machine: machine)
+        guard let body, let destinations = try? JSONDecoder().decode(ChatDestinations.self, from: body) else {
+            throw ChatReadError("The host sent unreadable handoff options.")
+        }
+        return destinations
+    }
+
+    public func sendChat(_ line: String, id: String, machine: String?) async throws {
+        _ = try await chatAsk("chat-send", id: id, machine: machine, text: line, confirmed: true)
+    }
+
+    public func handoffChat(to destination: ChatDestination, id: String, machine: String?) async throws {
+        let text = try String(decoding: JSONEncoder().encode(destination), as: UTF8.self)
+        _ = try await chatAsk("chat-handoff", id: id, machine: machine, text: text, confirmed: true)
+    }
+
+    public func answerChat(_ answer: PhoneAnswer, id: String, machine: String?) async throws {
+        guard let session = chatSession(id: id), session.ask?.id == answer.id, !session.pane.isEmpty else {
+            throw ChatReadError("This question is no longer open.")
+        }
+        let text = try String(decoding: JSONEncoder().encode(answer), as: UTF8.self)
+        let act = PhoneAct(recID: "pick:" + session.pane, text: text, confirm: "y", host: machine ?? "")
+        guard let reply = await ask(act, id: UUID().uuidString) else {
+            throw ChatReadError("No confirmation from the host. Check the question before retrying.")
+        }
+        switch reply.outcome {
+        case .sent: return
+        case .gone(let reason), .failed(let reason): throw ChatReadError(reason)
+        case nil: throw ChatReadError(reply.err ?? "The host did not confirm the answer.")
+        }
+    }
+
+    private func chatAsk(_ action: String, id: String, machine: String?, text: String = "", confirmed: Bool = false) async throws -> Data? {
+        let act = PhoneAct(recID: action, text: text, confirm: confirmed ? "y" : "", host: machine ?? "", id: id)
+        guard let reply = await ask(act, id: UUID().uuidString) else {
+            throw ChatReadError("No confirmation from the host. Check the session before retrying.")
+        }
+        if let why = reply.err, !why.isEmpty {
+            let update = why.hasPrefix("a phone answers questions") || why == "unknown action"
+            throw ChatReadError(update ? "Update the host to use this chat feature." : why)
+        }
+        return reply.body
     }
 }

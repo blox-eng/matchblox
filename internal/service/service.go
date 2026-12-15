@@ -1601,9 +1601,10 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown, placed = true, a.FromPlaced
 		}
-		if a.RecID == proto.ChatReadAct {
+		switch a.RecID {
+		case proto.ChatReadAct, proto.ChatSendAct, proto.ChatDestinationsAct, proto.ChatHandoffAct:
 			go func(id string) {
-				res := s.chatRead(connCtx, cl, s.phoneOf(h, pid, a), a)
+				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
 				res.ActID = id
 				_ = c.Send(proto.KindResult, id, res)
 			}(env.ID)

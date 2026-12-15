@@ -13,9 +13,9 @@ import (
 const chatReadBytes = 512 << 10
 const chatReadMessages = 24
 
-// chatRead takes the listed phone id and lets the session's own host read
-// its transcript. A relay never receives a file path from the phone.
-func (s *Service) chatRead(ctx context.Context, cl *client, device string, a proto.Act) proto.Result {
+// chatAct takes a listed phone id. The owning host resolves the current
+// process and applies the same guards as the console.
+func (s *Service) chatAct(ctx context.Context, cl *client, device string, a proto.Act) proto.Result {
 	host := s.hostOf(a.Host)
 	switch {
 	case cl.relay:
@@ -51,7 +51,58 @@ func (s *Service) chatRead(ctx context.Context, cl *client, device string, a pro
 		a.Phone = device
 		return links.Act(ctx, host, a, "", nil)
 	}
-	return s.readSessionChat(ctx, sessions[at])
+	x := sessions[at]
+	if a.RecID == proto.ChatReadAct {
+		return s.readSessionChat(ctx, x)
+	}
+	if x.Pane == "" || x.PID <= 0 {
+		return refuseText(sessionEnded)
+	}
+	switch a.RecID {
+	case proto.ChatDestinationsAct:
+		destinations := proto.ChatDestinations{Pane: x.Pane, Choices: []proto.ChatDestination{}}
+		for _, agent := range s.startable() {
+			if agent == x.Agent {
+				continue
+			}
+			account, _ := s.switchAccount(agent)
+			destinations.Choices = append(destinations.Choices, proto.ChatDestination{Agent: agent, Account: account})
+		}
+		body, err := json.Marshal(destinations)
+		if err != nil {
+			return refuse(err)
+		}
+		return proto.Result{Body: body}
+	case proto.ChatSendAct:
+		result := s.act(ctx, proto.Act{
+			RecID: "message:" + x.Pane, Text: a.Text, Confirm: a.Confirm,
+			PID: x.PID, Start: x.Start, FromPlaced: true, Console: true,
+		})
+		if result.Err == "" && len(result.Ran) < 2 {
+			return refuseText("The message was not submitted. Check the session before retrying.")
+		}
+		return result
+	case proto.ChatHandoffAct:
+		if s.waitsOn(x.Pane, x) {
+			return refuseText("Answer the session's prompt before handing off.")
+		}
+		var destination proto.ChatDestination
+		if err := json.Unmarshal([]byte(a.Text), &destination); err != nil || destination.Agent == "" || destination.Account == "" {
+			return refuseText("Choose a destination agent and account.")
+		}
+		switchBody, err := json.Marshal(proto.SwitchAgent{
+			Agent: destination.Agent, Account: destination.Account, Handoff: proto.DefaultHandoff,
+			ExpectedPID: x.PID, ExpectedStart: x.Start,
+		})
+		if err != nil {
+			return refuse(err)
+		}
+		return s.switchAgent(ctx, x.Pane, proto.Act{
+			Text: string(switchBody), Confirm: a.Confirm, FromPlaced: true, Console: true,
+		})
+	default:
+		return refuseText("unknown action")
+	}
 }
 
 func (s *Service) readSessionChat(ctx context.Context, x sample.Session) proto.Result {
