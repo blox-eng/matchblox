@@ -24,9 +24,13 @@ the switch sequence without requiring a paired machine or agent accounts.
 
 ## Live session work
 
-1. Serve bounded conversation pages for Claude Code and Codex through the
-   existing host connection. Resolve the listed session on the host. Keep
-   the session's transcript location and account credentials on the host.
+On an updated host, **Transcript** shows the latest messages of a paired
+Claude Code or Codex session in Pocket and on the Mac. It reads up to
+24 messages from the last 512 KiB of the transcript. Refresh reads again.
+**Terminal** returns to the agent's prompt.
+
+1. Add conversation pages to the bounded snapshot when a builder needs
+   to read earlier messages.
 2. Keep the identity of the conversation when its harness changes. Use the
    existing guarded switch and handover. Record the change only when the
    new harness is confirmed, and keep the previous messages if the switch

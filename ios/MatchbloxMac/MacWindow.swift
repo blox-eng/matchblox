@@ -8,6 +8,7 @@ struct MacWindow: View {
     let onDemo: () -> Void
     @State private var selection: NeedsYouModel.Row.ID?
     @State private var pane: MacPane?
+    @State private var showsTranscript = false
     @State private var voice = MacVoice()
     /// The selected row asks a question: its answer shows until the person opens the session.
     @State private var answering: NeedsYouModel.Row?
@@ -23,10 +24,19 @@ struct MacWindow: View {
                 guard case .preview = voice.draft.state, let words = voice.take() else { return }
                 typeWords(words.text, to: words.target)
             }
+            .toolbar {
+                if pane?.core != nil, ChatTranscript.supports(agent: selected?.session.agent ?? "") {
+                    Button(showsTranscript ? "Terminal" : "Transcript") {
+                        voice.cancel()
+                        voice.window?.makeFirstResponder(nil)
+                        showsTranscript.toggle()
+                    }
+                }
+            }
             .toolbar(removing: .title)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .onAppear {
-                voice.target = { selection }
+                voice.target = { showsTranscript ? nil : selection }
                 voice.start()
             }
             .background(WindowReader { voice.window = $0 })
@@ -40,7 +50,7 @@ struct MacWindow: View {
     /// Spoken words, typed into the prompt of the session they were spoken for, with no Enter.
     /// A session that asks a question takes keys as answers, so it gets no words.
     private func typeWords(_ text: String, to target: String) {
-        guard target == selection, let row = selected else { return }
+        guard !showsTranscript, target == selection, let row = selected else { return }
         guard !row.session.asks, answering == nil, let pane else {
             voice.refuse("\(row.session.name) asks a question: answer it first, then speak")
             return
@@ -59,16 +69,26 @@ struct MacWindow: View {
                         .id(row.id)
                         .transition(.opacity)
                 } else if let pane {
-                    MacTerminalView(pane: pane)
-                        .id(pane.target.id)
-                        .overlay(alignment: .top) { line(pane) }
-                        .transition(.opacity)
+                    ZStack {
+                        MacTerminalView(pane: pane)
+                            .overlay(alignment: .top) { line(pane) }
+                            .opacity(showsTranscript ? 0 : 1)
+                            .allowsHitTesting(!showsTranscript)
+                            .accessibilityHidden(showsTranscript)
+                        if showsTranscript, let core = pane.core {
+                            ChatTranscriptView(core: core, session: pane.target.id, machine: pane.machine)
+                        }
+                    }
+                    .id(pane.target.id)
+                    .transition(.opacity)
                 } else {
                     empty.transition(.opacity)
                 }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: shown)
-            .overlay(alignment: .bottom) { VoiceLine(state: voice.draft.state) { voice.cancel() } }
+            .overlay(alignment: .bottom) {
+                if !showsTranscript { VoiceLine(state: voice.draft.state) { voice.cancel() } }
+            }
         }
     }
 
@@ -124,6 +144,7 @@ struct MacWindow: View {
     /// A new selection closes the open pane. A row that asks a question shows its answer; any
     /// other row opens its session.
     private func select(_ row: NeedsYouModel.Row?) {
+        showsTranscript = false
         pane?.close()
         pane = nil
         answering = nil

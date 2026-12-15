@@ -316,6 +316,7 @@ struct MatchbloxApp: App {
             SessionView(
                 stream: session,
                 dot: needsYou.dot(of: path.place.target),
+                agent: needsYou.sessions(of: path.place.target.host).first { $0.id == path.place.target.id }?.agent,
                 onBack: { router.back() },
                 onBox: openHome
             )

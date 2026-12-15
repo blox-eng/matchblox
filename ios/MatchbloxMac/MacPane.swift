@@ -11,8 +11,8 @@ final class MacPane {
     private(set) var phase: PaneScreen.Phase
 
     @ObservationIgnored private var screen: PaneScreen
-    @ObservationIgnored private let core: HostLinkCore?
-    @ObservationIgnored private let machine: String?
+    @ObservationIgnored let core: HostLinkCore?
+    @ObservationIgnored let machine: String?
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var sizing: Task<Void, Never>?
     @ObservationIgnored private let keys: AsyncStream<PaneInput>.Continuation
