@@ -201,51 +201,28 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// An open that takes a moment says what it opens; a quick one draws with no line at all.
     @State private var saysOpening = false
+    @State private var showsChat = false
+    @State private var chat = ChatDemo()
+
+    private var offersChat: Bool {
+        stream.path.place.target.host.isDemo && stream.name == "api-fix"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            ReviewBanner(core: stream.core, session: stream.path.place.target.id, onBox: onBox)
-            ZStack(alignment: .top) {
-                if case .refused(let line) = stream.phase {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(line)
-                            .foregroundStyle(Theme.fg)
-                        if stream.canTryAgain {
-                            Button("Try again") { stream.tryAgain() }
-                                .buttonStyle(.borderedProminent)
-                                .foregroundStyle(Theme.bg)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(16)
-                } else {
-                    SessionPane(stream: stream, onBack: back, onBox: onBox)
-                        .opacity(stream.phase == .dimmed ? 0.5 : 1)
-                }
-                if stream.phase == .dimmed, let reach = stream.reach {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(reach)
-                            .foregroundStyle(Theme.fg)
-                        if stream.canTryAgain {
-                            Button("Try again") { stream.tryAgain() }
-                                .buttonStyle(.borderedProminent)
-                                .foregroundStyle(Theme.bg)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(Theme.wash)
-                }
-                if saysOpening, stream.phase == .opening {
-                    Text(stream.openingLine)
-                        .foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                }
+            if !showsChat {
+                ReviewBanner(core: stream.core, session: stream.path.place.target.id, onBox: onBox)
+            }
+            ZStack {
+                terminal
+                .opacity(showsChat ? 0 : 1)
+                .allowsHitTesting(!showsChat)
+                .accessibilityHidden(showsChat)
+                if showsChat { ChatDemoView(chat: $chat) }
             }
         }
-        .ignoresSafeArea(.keyboard)
+        .ignoresSafeArea(showsChat ? [] : .keyboard)
         .background(Theme.bg.ignoresSafeArea())
         .overlay {
             if scenePhase != .active {
@@ -266,6 +243,47 @@ struct SessionView: View {
         .task {
             try? await Task.sleep(for: .milliseconds(400))
             saysOpening = true
+        }
+    }
+
+    private var terminal: some View {
+        ZStack(alignment: .top) {
+            if case .refused(let line) = stream.phase {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(line)
+                        .foregroundStyle(Theme.fg)
+                    if stream.canTryAgain {
+                        Button("Try again") { stream.tryAgain() }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(Theme.bg)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(16)
+            } else {
+                SessionPane(stream: stream, onBack: back, onBox: onBox)
+                    .opacity(stream.phase == .dimmed ? 0.5 : 1)
+            }
+            if stream.phase == .dimmed, let reach = stream.reach {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(reach)
+                        .foregroundStyle(Theme.fg)
+                    if stream.canTryAgain {
+                        Button("Try again") { stream.tryAgain() }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(Theme.bg)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(Theme.wash)
+            }
+            if saysOpening, stream.phase == .opening {
+                Text(stream.openingLine)
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            }
         }
     }
 
@@ -298,6 +316,17 @@ struct SessionView: View {
             Text(stream.computer)
                 .foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
+            if offersChat {
+                Button(showsChat ? "Terminal" : "Try chat") {
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    showsChat.toggle()
+                }
+                .font(.subheadline)
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("chat-mode")
+            }
         }
         .lineLimit(1)
         .padding(.horizontal, 4)
