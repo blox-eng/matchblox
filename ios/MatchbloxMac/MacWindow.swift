@@ -7,6 +7,8 @@ struct MacWindow: View {
     @Bindable var model: NeedsYouModel
     let onDemo: () -> Void
     @State private var selection: NeedsYouModel.Row.ID?
+    @State private var dotOrder: [NeedsYouModel.Row.ID] = []
+    @State private var query = ""
     @State private var pane: MacPane?
     @State private var showsTranscript = false
     @State private var voice = MacVoice()
@@ -15,6 +17,7 @@ struct MacWindow: View {
 
     var body: some View {
         split
+            .safeAreaInset(edge: .bottom, spacing: 0) { sessionStrip }
             .onChange(of: selection) {
                 voice.targetChanged(to: selection)
                 select(selected)
@@ -58,9 +61,53 @@ struct MacWindow: View {
         pane.say(VoiceDraft.typed(text, bracketed: pane.takesPastes))
     }
 
+    @ViewBuilder private var sessionStrip: some View {
+        let rows = ListHold.strip(shown: dotOrder, fresh: model.allSessionRows)
+        if !rows.isEmpty {
+            GeometryReader { proxy in
+                let pitch = min(22, max(10, (proxy.size.width - 24) / CGFloat(rows.count)))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(rows) { row in
+                            let session = row.session
+                            let label = "\(session.name) · \(session.host) · \(session.word)"
+                            Button {
+                                query = ""
+                                if !model.sections.contains(where: { $0.rows.contains(row) }) {
+                                    model.chip = .all
+                                }
+                                selection = row.id
+                            } label: {
+                                DotView(dot: session.dot.first.flatMap(IslandLook.Dot.init(rawValue:)) ?? .idle,
+                                        size: min(8, pitch - 4))
+                                    .overlay {
+                                        if selection == row.id {
+                                            Circle().strokeBorder(.primary, lineWidth: 1).padding(-2)
+                                        }
+                                    }
+                                    .frame(width: pitch, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(label)
+                            .accessibilityLabel(label)
+                            .accessibilityAddTraits(selection == row.id ? .isSelected : [])
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: proxy.size.width, alignment: .trailing)
+                }
+                .accessibilityLabel("All sessions")
+                .onChange(of: rows.map(\.id), initial: true) { _, ids in dotOrder = ids }
+            }
+            .frame(height: 28)
+            .onDisappear { dotOrder = [] }
+        }
+    }
+
     private var split: some View {
         NavigationSplitView {
-            MacListView(model: model, selection: $selection)
+            MacListView(model: model, selection: $selection, query: $query)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 300)
         } detail: {
             ZStack {

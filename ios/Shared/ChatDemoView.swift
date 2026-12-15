@@ -1,5 +1,6 @@
 import MatchbloxKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ChatDemoSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -28,212 +29,371 @@ struct ChatDemoView: View {
     @Binding var chat: ChatDemo
     @FocusState private var composing: Bool
     @State private var choosingHarness = false
+    @State private var destination: ChatDemo.Harness?
+    @State private var account: String?
+    @State private var showsContext = false
+    @State private var importing = false
+    @State private var fileIssue: String?
+    @State private var command = false
+    @State private var answer = ""
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider().overlay(Theme.hair)
-            ScrollViewReader { reader in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        ForEach(chat.entries.indices, id: \.self) { index in
-                            row(chat.entries[index])
-                                .id(index)
+        HStack(spacing: 0) {
+            conversation
+            #if os(macOS)
+            if showsContext {
+                Divider()
+                context.frame(width: 223)
+            }
+            #endif
+        }
+        .background(Theme.bg)
+        .foregroundStyle(Theme.fg)
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls):
+                chat.attach(urls.map(\.lastPathComponent))
+                fileIssue = nil
+            case .failure(let issue):
+                fileIssue = issue.localizedDescription
+            }
+        }
+        #if os(iOS)
+        .sheet(isPresented: $showsContext) {
+            NavigationStack {
+                context
+                    .navigationTitle("Conversation")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showsContext = false }
                         }
                     }
-                    .frame(maxWidth: 620, alignment: .leading)
-                    .padding(.horizontal, 22)
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity)
-                }
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-                .onChange(of: chat.entries.count) { _, count in
-                    reader.scrollTo(count - 1, anchor: .bottom)
-                }
-            }
-            composer
-        }
-        .background(Theme.bg)
-        .foregroundStyle(Theme.fg)
-    }
-
-    private var header: some View {
-        HStack {
-            Text("Chat demo · Scripted replies")
-                .font(.footnote)
-                .foregroundStyle(Theme.muted)
-            Spacer(minLength: 8)
-            Button {
-                composing = false
-                choosingHarness = true
-            } label: {
-                HStack(spacing: 6) {
-                    ChatAgentMark(agent: chat.harness.rawValue)
-                    Text(chat.harness.name)
-                    Image(systemName: "chevron.down")
-                        .imageScale(.small)
-                }
-                .font(.subheadline.weight(.medium))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Hand off, current agent \(chat.harness.name)")
-            .accessibilityIdentifier("chat-harness")
-            .popover(isPresented: $choosingHarness) {
-                ChatHandoffPicker(current: chat.harness, targets: chat.handoffTargets) { next in
-                    chat.handoff(to: next)
-                }
-                #if os(iOS)
-                .presentationDetents([.medium, .large])
-                #endif
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 44)
-    }
-
-    @ViewBuilder
-    private func row(_ entry: ChatDemo.Entry) -> some View {
-        switch entry {
-        case let .message(harness, text):
-            ChatMessageView(
-                author: harness?.name ?? "You",
-                agent: harness?.rawValue,
-                isUser: harness == nil,
-                text: text
-            )
-        case let .switched(from, to):
-            HStack(spacing: 10) {
-                Rectangle().fill(Theme.hair).frame(height: 1)
-                HStack(spacing: 6) {
-                    ChatAgentMark(agent: from.rawValue)
-                    Text(from.name)
-                    Image(systemName: "arrow.right")
-                        .accessibilityHidden(true)
-                    ChatAgentMark(agent: to.rawValue)
-                    Text(to.name)
-                }
-                .font(.footnote)
-                .foregroundStyle(Theme.muted)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Switched from \(from.name) to \(to.name)")
-                .accessibilityIdentifier("chat-switch")
-                Rectangle().fill(Theme.hair).frame(height: 1)
-            }
-        }
-    }
-
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message", text: $chat.draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...4)
-                .focused($composing)
-                .padding(.vertical, 11)
-                .accessibilityIdentifier("chat-draft")
-            Button {
-                chat.send()
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .background(Theme.wash, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.accent)
-            .disabled(chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel("Send message")
-            .accessibilityIdentifier("chat-send")
-        }
-        .padding(.leading, 14)
-        .padding(4)
-        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 22))
-        .overlay {
-            RoundedRectangle(cornerRadius: 22)
-                .strokeBorder(Theme.hair)
-                .allowsHitTesting(false)
-        }
-        .frame(maxWidth: 620)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-    }
-}
-
-private struct ChatHandoffPicker: View {
-    @Environment(\.dismiss) private var dismiss
-    let current: ChatDemo.Harness
-    let targets: [ChatDemo.Harness]
-    let onHandoff: (ChatDemo.Harness) -> Void
-    @State private var destination: ChatDemo.Harness?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Hand off session")
-                    .font(.headline)
-                Text("\(current.name) hands the work to your chosen agent. This conversation stays open.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.muted)
-            }
-
-            ScrollView {
-                VStack(spacing: 4) {
-                    ForEach(targets, id: \.self) { harness in
-                        candidate(harness)
-                    }
-                }
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: 192)
-
-            HStack {
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Hand off") {
-                    guard let destination else { return }
-                    onHandoff(destination)
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .foregroundStyle(Theme.bg)
-                .disabled(destination == nil)
-                .accessibilityIdentifier("chat-confirm-handoff")
-            }
-            .frame(minHeight: 44)
-        }
-        .padding(20)
-        .foregroundStyle(Theme.fg)
-        .background(Theme.bg)
-        #if os(macOS)
-        .frame(width: 350)
         #endif
     }
 
-    private func candidate(_ harness: ChatDemo.Harness) -> some View {
-        Button {
-            destination = harness
-        } label: {
-            HStack(spacing: 10) {
-                ChatAgentMark(agent: harness.rawValue)
-                Text(harness.name)
+    private var conversation: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Chat demo").font(.footnote.weight(.semibold))
                 Spacer()
-                if destination == harness {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(Theme.muted)
-                        .accessibilityHidden(true)
+                Button { showsContext.toggle() } label: {
+                    Image(systemName: "sidebar.right")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsContext ? "Hide conversation details" : "Show conversation details")
+                .accessibilityIdentifier("chat-context")
+            }
+            .foregroundStyle(Theme.muted)
+            .padding(.horizontal, 16)
+            Divider()
+            ScrollViewReader { reader in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(chat.entries.indices, id: \.self) { index in
+                            row(chat.entries[index], last: index == chat.entries.count - 1)
+                        }
+                        if choosingHarness { handoff }
+                        Color.clear.frame(height: 1).id("composer-edge")
+                    }
+                    .frame(maxWidth: 620, alignment: .leading)
+                    .padding(16)
+                    .frame(maxWidth: .infinity)
+                }
+                .defaultScrollAnchor(.bottom)
+                .onChange(of: chat.entries.count) { _, _ in reader.scrollTo("composer-edge", anchor: .bottom) }
+                .onChange(of: choosingHarness) { _, open in
+                    if open { reader.scrollTo("composer-edge", anchor: .bottom) }
+                }
+                .onChange(of: destination) { _, _ in
+                    if choosingHarness { reader.scrollTo("composer-edge", anchor: .bottom) }
                 }
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .background(destination == harness ? Theme.wash : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+            if chat.atLimit {
+                HStack {
+                    Text("Account limit reached").foregroundStyle(Theme.muted)
+                    if let next = chat.preferredAccount(for: chat.harness) {
+                        Button("Resume with \(next)") { chat.resumeAfterLimit() }
+                    } else {
+                        Text("No eligible account").foregroundStyle(Theme.muted)
+                    }
+                }
+                .font(.footnote)
+                .padding(8)
+            }
+            if !chat.needsAnswer { composer }
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ entry: ChatDemo.Entry, last: Bool) -> some View {
+        switch entry {
+        case let .message(harness, text):
+            ChatMessageView(author: harness?.name ?? "You", agent: harness?.rawValue, isUser: harness == nil, text: text)
+        case let .switched(from, to):
+            HStack(spacing: 8) {
+                Rectangle().fill(Theme.hair).frame(height: 1)
+                ChatAgentMark(agent: from.rawValue)
+                Text(from.name)
+                Image(systemName: "arrow.right")
+                ChatAgentMark(agent: to.rawValue)
+                Text(to.name)
+                Rectangle().fill(Theme.hair).frame(height: 1)
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.muted)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Switched from \(from.name) to \(to.name)")
+            .accessibilityIdentifier("chat-switch")
+        case let .resumed(harness, account):
+            Label("Resumed with \(harness.name) · \(account)", systemImage: "arrow.clockwise")
+                .font(.footnote)
+                .foregroundStyle(Theme.muted)
+        case let .files(names):
+            ForEach(names, id: \.self) { Label($0, systemImage: "paperclip").font(.footnote) }
+        case let .skill(name):
+            Text("/" + name).font(.footnote.monospaced())
+        case let .question(harness, prompt, choices):
+            VStack(alignment: .leading, spacing: 8) {
+                ChatMessageView(author: harness.name, agent: harness.rawValue, isUser: false, text: prompt)
+                if last && chat.needsAnswer {
+                    ForEach(Array(choices.enumerated()), id: \.offset) { index, choice in
+                        pick(choice, selected: answer == choice) { answer = choice }
+                            .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [])
+                    }
+                    TextField("Or write an answer", text: $answer)
+                    Button("Send answer") { submitAnswer() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(12)
+            .background(Theme.wash, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private func submitAnswer() {
+        chat.answerQuestion(answer)
+        answer = ""
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let fileIssue { Text(fileIssue).font(.footnote).foregroundStyle(Theme.muted) }
+            ForEach(chat.files, id: \.self) { name in
+                chip(name, symbol: "paperclip") { chat.removeFile(name) }
+            }
+            if let skill = chat.skill {
+                chip((chat.harness == .codex ? "$" : "/") + skill, symbol: "terminal") { chat.skill = nil }
+            }
+            if command || commandPrefix != nil {
+                commandMenu
+            }
+            TextField("Message or type / for skills", text: $chat.draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .lineLimit(1...4)
+                .focused($composing)
+                .padding(.horizontal, 8)
+                .accessibilityIdentifier("chat-draft")
+            HStack(spacing: 4) {
+                Button { importing = true } label: {
+                    Image(systemName: "paperclip").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Attach files")
+                Button { command.toggle() } label: {
+                    Text("/").font(.body.monospaced()).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Commands and skills")
+                Spacer(minLength: 2)
+                Button {
+                    if choosingHarness { closeHandoff() } else { openHandoff() }
+                } label: {
+                    HStack(spacing: 5) {
+                        ChatAgentMark(agent: chat.harness.rawValue)
+                        Text(chat.harness.name).lineLimit(1)
+                        Text(chat.account).lineLimit(1).foregroundStyle(Theme.muted)
+                        Image(systemName: "arrow.left.arrow.right").imageScale(.small)
+                    }
+                    .font(.caption)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 44)
+                    .background(Theme.wash, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .accessibilityLabel("Hand off, current agent \(chat.harness.name), \(chat.account)")
+                .accessibilityIdentifier("chat-harness")
+                Button {
+                    if chat.send() { command = false }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(Theme.wash, in: RoundedRectangle(cornerRadius: 6))
+                }
+                .foregroundStyle(Theme.accent)
+                .disabled(!chat.canSend || choosingHarness || commandPrefix != nil)
+                .accessibilityLabel("Send message")
+                .accessibilityIdentifier("chat-send")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(8)
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hair).allowsHitTesting(false)
+        }
+        .frame(maxWidth: 620)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var commandPrefix: String? {
+        guard let first = chat.draft.first, first == "/" || first == "$" else { return nil }
+        let prefix = chat.draft.dropFirst()
+        return prefix.allSatisfy { $0.isLetter || $0 == "-" } ? String(prefix).lowercased() : nil
+    }
+
+    private var commandMenu: some View {
+        let options = (["attach", "handoff"] + chat.harness.skills)
+            .filter { name in commandPrefix.map { name.hasPrefix($0) } ?? true }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(options, id: \.self) { name in
+                Button("/" + name) {
+                    if commandPrefix != nil { chat.draft = "" }
+                    command = false
+                    switch name {
+                    case "attach": importing = true
+                    case "handoff": openHandoff()
+                    default: chat.skill = name
+                    }
+                }
+                .buttonStyle(.borderless)
+                .frame(minHeight: 32, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func chip(_ title: String, symbol: String, remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Label(title, systemImage: symbol).lineLimit(1)
+            Button(action: remove) { Image(systemName: "xmark.circle") }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(title)")
+        }
+        .font(.footnote)
+        .padding(5)
+        .background(Theme.wash, in: RoundedRectangle(cornerRadius: 5))
+    }
+
+    private var handoff: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Hand off this conversation").font(.headline)
+            ForEach(chat.handoffTargets, id: \.self) { agent in
+                pick(agent.name, selected: destination == agent, agent: agent) {
+                    destination = agent
+                    account = chat.preferredAccount(for: agent)
+                }
+                .disabled(chat.eligibleAccounts(for: agent).isEmpty)
+                .accessibilityIdentifier("chat-target-\(agent.rawValue)")
+            }
+            if let destination {
+                Text("Account").font(.footnote).foregroundStyle(Theme.muted)
+                ForEach(chat.eligibleAccounts(for: destination), id: \.self) { candidate in
+                    pick(candidate, selected: account == candidate) { account = candidate }
+                }
+            }
+            HStack {
+                Button("Cancel") { closeHandoff() }
+                    .keyboardShortcut(.cancelAction)
+                Spacer(minLength: 4)
+                Button(destination.map { "Continue with \($0.name) · \(account ?? "")" } ?? "Choose an agent") {
+                    guard let destination, let account else { return }
+                    chat.handoff(to: destination, account: account)
+                    closeHandoff()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .disabled(account == nil)
+                .accessibilityIdentifier("chat-confirm-handoff")
+            }
+        }
+        .padding(12)
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hair).allowsHitTesting(false) }
+    }
+
+    private func openHandoff() {
+        composing = false
+        choosingHarness = true
+    }
+
+    private func closeHandoff() {
+        choosingHarness = false
+        destination = nil
+        account = nil
+    }
+
+    private func pick(_ title: String, selected: Bool, agent: ChatDemo.Harness? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let agent { ChatAgentMark(agent: agent.rawValue) }
+                Text(title)
+                Spacer()
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .padding(.horizontal, 8)
+            .frame(minHeight: 39)
+            .background(selected ? Theme.wash : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(destination == harness ? .isSelected : [])
-        .accessibilityIdentifier("chat-target-\(harness.rawValue)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var context: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Current agent").font(.headline)
+                ForEach(ChatDemo.Harness.allCases, id: \.self) { agent in
+                    let account = agent == chat.harness ? chat.account : chat.preferredAccount(for: agent)
+                    pick(agent.name + (account.map { " · " + $0 } ?? ""), selected: agent == chat.harness, agent: agent) {
+                        closeHandoff()
+                        chat.handoff(to: agent, resume: true)
+                    }
+                    .disabled(chat.needsAnswer || account == nil)
+                }
+                Divider()
+                Text("Pull requests").font(.headline)
+                DisclosureGroup("#24 Retry timeouts only") {
+                    Text("fix/retry-policy → main").foregroundStyle(Theme.muted)
+                    Text("Checks passed · Review requested")
+                }
+                Divider()
+                Toggle("Resume automatically", isOn: $chat.autoResume)
+                Menu("Preview a session state") {
+                    Button("Agent asks a question") {
+                        closeHandoff()
+                        chat.askQuestion()
+                        #if os(iOS)
+                        showsContext = false
+                        #endif
+                    }
+                    Button("Account reaches its limit") {
+                        chat.reachLimit()
+                        #if os(iOS)
+                        showsContext = false
+                        #endif
+                    }
+                }
+                .disabled(chat.needsAnswer || chat.atLimit)
+            }
+            .padding(16)
+        }
+        .background(Theme.bg)
     }
 }

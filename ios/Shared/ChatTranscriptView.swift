@@ -10,8 +10,46 @@ struct ChatTranscriptView: View {
     @State private var issue: String?
     @State private var loading = true
     @State private var revision = 0
+    @State private var showsContext = false
+    @State private var reviews: ReviewSnapshot?
 
     var body: some View {
+        HStack(spacing: 0) {
+            transcriptPane
+            #if os(macOS)
+            if showsContext {
+                Divider()
+                context.frame(width: 223)
+            }
+            #endif
+        }
+        #if os(iOS)
+        .sheet(isPresented: $showsContext) {
+            NavigationStack {
+                context
+                    .navigationTitle("Conversation")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showsContext = false }
+                        }
+                    }
+            }
+        }
+        #endif
+        .background(Theme.bg)
+        .foregroundStyle(Theme.fg)
+        .task(id: revision) { await read() }
+        .task(id: session) {
+            reviews = nil
+            for await snapshot in core.reviewFeed() {
+                if Task.isCancelled { break }
+                reviews = snapshot
+            }
+        }
+    }
+
+    private var transcriptPane: some View {
         VStack(spacing: 0) {
             HStack {
                 Text("Transcript")
@@ -27,6 +65,12 @@ struct ChatTranscriptView: View {
                 .foregroundStyle(Theme.accent)
                 .accessibilityLabel("Refresh transcript")
                 .disabled(loading)
+                Button { showsContext.toggle() } label: {
+                    Image(systemName: "sidebar.right")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsContext ? "Hide conversation details" : "Show conversation details")
             }
             .padding(.horizontal, 16)
             Divider().overlay(Theme.hair)
@@ -51,9 +95,39 @@ struct ChatTranscriptView: View {
                 Spacer()
             }
         }
+    }
+
+    private var context: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let agent = transcript?.agent {
+                    Text("Current agent").font(.headline)
+                    HStack {
+                        ChatAgentMark(agent: agent)
+                        Text(AgentMark.name(agent) ?? agent)
+                    }
+                }
+                Text("Pull requests").font(.headline)
+                if let reviews {
+                    let cards = reviews.reviews.filter { $0.id == session }
+                    if cards.isEmpty {
+                        Text("No review activity for this session.")
+                            .foregroundStyle(Theme.muted)
+                    }
+                    ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                        DisclosureGroup(card.number.map { "#\($0) · \(card.branch)" } ?? card.branch) {
+                            Text(card.line).frame(maxWidth: .infinity, alignment: .leading)
+                            ForEach(card.why, id: \.self) { Text($0).foregroundStyle(Theme.muted) }
+                        }
+                        .font(.footnote)
+                    }
+                } else {
+                    ProgressView().accessibilityLabel("Reading review activity")
+                }
+            }
+            .padding(16)
+        }
         .background(Theme.bg)
-        .foregroundStyle(Theme.fg)
-        .task(id: revision) { await read() }
     }
 
     private func messages(_ transcript: ChatTranscript) -> some View {
@@ -113,8 +187,12 @@ struct ChatMessageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                if let agent { ChatAgentMark(agent: agent) }
-                Text(author).font(.footnote.weight(.semibold))
+                if let agent {
+                    ChatAgentMark(agent: agent)
+                        .accessibilityRepresentation { Text(author) }
+                } else {
+                    Text(author).font(.footnote.weight(.semibold))
+                }
             }
             .foregroundStyle(Theme.muted)
             Text(text)

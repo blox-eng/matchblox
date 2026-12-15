@@ -37,4 +37,34 @@ final class ChatDemoTests: XCTestCase {
         XCTAssertFalse(chat.send())
         XCTAssertEqual(chat.entries, before)
     }
+
+    func testAccountSelectionAndResumeKeepTheDraftAndAttachments() {
+        var chat = ChatDemo()
+        chat.attach(["notes.md", "notes.md"])
+        chat.handoff(to: .codex, account: "Personal", resume: true)
+        XCTAssertEqual(chat.entries.last, .resumed(.codex, "Personal"))
+
+        chat.reachLimit()
+        XCTAssertEqual(chat.account, "Work")
+        XCTAssertEqual(chat.entries.last, .resumed(.codex, "Work"))
+        XCTAssertEqual(chat.draft, ChatDemo.followUp)
+        XCTAssertEqual(chat.files, ["notes.md"])
+
+        chat.reachLimit()
+        XCTAssertTrue(chat.atLimit)
+        XCTAssertFalse(chat.send())
+        XCTAssertNil(chat.preferredAccount(for: .codex))
+    }
+
+    func testQuestionGuardsHandoffAndKeepsTheDraft() {
+        var chat = ChatDemo()
+        chat.askQuestion()
+        chat.handoff(to: .codex)
+        XCTAssertEqual(chat.harness, .claude)
+        XCTAssertFalse(chat.send())
+        chat.answerQuestion("Both")
+        XCTAssertFalse(chat.needsAnswer)
+        XCTAssertEqual(chat.draft, ChatDemo.followUp)
+        XCTAssertTrue(chat.send())
+    }
 }
