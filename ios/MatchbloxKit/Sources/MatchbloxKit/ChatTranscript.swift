@@ -30,6 +30,26 @@ public struct ChatDestination: Codable, Hashable, Sendable {
 public struct ChatDestinations: Decodable, Sendable {
     public let pane: String
     public let choices: [ChatDestination]
+    public let pullRequests: [ChatPullRequest]?
+
+    enum CodingKeys: String, CodingKey {
+        case pane, choices
+        case pullRequests = "pull_requests"
+    }
+}
+
+public struct ChatPullRequest: Decodable, Hashable, Sendable {
+    public let repo: String
+    public let number: Int
+    public let title: String
+    public let url: String
+    public let status: String
+    public let failed: String?
+
+    public var webURL: URL? {
+        guard let link = URL(string: url), link.scheme == "https", link.host == "github.com" else { return nil }
+        return link
+    }
 }
 
 extension HostLinkCore {

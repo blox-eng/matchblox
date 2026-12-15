@@ -10,6 +10,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/ships"
 )
 
 func chatSession(t *testing.T, x sample.Session, agent, rows string) sample.Session {
@@ -130,11 +131,20 @@ func TestChatHandoffConfirmsTheHostAccountAndKeepsThePane(t *testing.T) {
 	}
 	id := sample.PhoneID(x)
 	relay := &client{relay: true}
+	s.mu.Lock()
+	s.cur.Ships = &ships.Report{Ships: []ships.Ship{
+		{Number: 24, Title: "Retry timeouts", Note: "CI running", Session: ships.SessionRef{ID: x.SessionID, Pane: x.Pane}},
+		{Number: 22, Title: "Older work", Session: ships.SessionRef{ID: "older", Pane: x.Pane}},
+	}}
+	s.mu.Unlock()
 	act := proto.Act{ID: id, RecID: proto.ChatDestinationsAct, Person: true}
 	options := s.chatAct(t.Context(), relay, "", act)
 	var destinations proto.ChatDestinations
 	if err := json.Unmarshal(options.Body, &destinations); err != nil || destinations.Pane != x.Pane {
 		t.Fatalf("destinations: %q, %v", options.Err, err)
+	}
+	if len(destinations.PullRequests) != 1 || destinations.PullRequests[0].Number != 24 || destinations.PullRequests[0].Status != "CI running" {
+		t.Fatalf("pull requests from this session = %+v", destinations.PullRequests)
 	}
 	var selected proto.ChatDestination
 	for _, choice := range destinations.Choices {

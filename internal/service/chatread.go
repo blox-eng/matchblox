@@ -68,6 +68,17 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			account, _ := s.switchAccount(agent)
 			destinations.Choices = append(destinations.Choices, proto.ChatDestination{Agent: agent, Account: account})
 		}
+		s.mu.Lock()
+		if report := s.cur.Ships; report != nil && x.SessionID != "" {
+			for _, pr := range report.Ships {
+				if pr.Session.Pane == x.Pane && pr.Session.ID == x.SessionID {
+					destinations.PullRequests = append(destinations.PullRequests, proto.ChatPullRequest{
+						Repo: pr.Repo, Number: pr.Number, Title: pr.Title, URL: pr.URL, Status: pr.Note, Failed: pr.Failed,
+					})
+				}
+			}
+		}
+		s.mu.Unlock()
 		body, err := json.Marshal(destinations)
 		if err != nil {
 			return refuse(err)

@@ -273,18 +273,21 @@ public struct PhoneHost: Codable, Equatable, Sendable {
     public var meters: [PhoneMeter]
     /// The linked computer's own entry, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
+    public var machine: PhoneMachine?
 
-    public init(name: String, hostKeys: [String] = [], host8: String = "", reachable: Bool, why: String = "", meters: [PhoneMeter] = []) {
+    public init(name: String, hostKeys: [String] = [], host8: String = "", reachable: Bool, why: String = "", meters: [PhoneMeter] = [],
+                machine: PhoneMachine? = nil) {
         self.name = name
         self.hostKeys = hostKeys
         self.host8 = host8
         self.reachable = reachable
         self.why = why
         self.meters = meters
+        self.machine = machine
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, host8, reachable, why, meters
+        case name, host8, reachable, why, meters, machine
         case hostKeys = "host_keys"
     }
 
@@ -296,6 +299,7 @@ public struct PhoneHost: Codable, Equatable, Sendable {
         reachable = try c.decodeIfPresent(Bool.self, forKey: .reachable) ?? false
         why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
         meters = try c.decodeIfPresent([PhoneMeter].self, forKey: .meters) ?? []
+        machine = try c.decodeIfPresent(PhoneMachine.self, forKey: .machine)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -306,6 +310,22 @@ public struct PhoneHost: Codable, Equatable, Sendable {
         try c.encode(reachable, forKey: .reachable)
         if !why.isEmpty { try c.encode(why, forKey: .why) }
         if !meters.isEmpty { try c.encode(meters, forKey: .meters) }
+        try c.encodeIfPresent(machine, forKey: .machine)
+    }
+}
+
+public struct PhoneMachine: Codable, Equatable, Sendable {
+    public var load: Double
+    public var cores: Int
+    public var cpu: Double
+    public var memUsed: UInt64
+    public var memTotal: UInt64
+    public var disk: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case load, cores, cpu, disk
+        case memUsed = "mem_used"
+        case memTotal = "mem_total"
     }
 }
 

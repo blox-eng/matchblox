@@ -270,6 +270,18 @@ final class NeedsYouModel {
         return groups.flatMap(\.rows)
     }
 
+    func statusHost(for row: Row?) -> PhoneHost? {
+        if let row, let active = link(row.link), active.phase == .live, let state = active.state {
+            return state.hosts.first { $0.name == (row.session.own ? state.host : row.session.host) }
+        }
+        if case .machine(let source) = chip, let active = link(source.link), active.phase == .live,
+           let state = active.state {
+            return state.hosts.first { $0.name == (source.host ?? state.host) }
+        }
+        return links.lazy.filter { $0.phase == .live }
+            .compactMap { $0.state?.hosts.first }.first
+    }
+
     /// The order the list last showed, by group.
     @ObservationIgnored private var drawn: [ListHold.Group<String>] = []
     @ObservationIgnored private var holdClock = ListHold.Clock()

@@ -14,8 +14,18 @@ type ChatDestination struct {
 }
 
 type ChatDestinations struct {
-	Pane    string            `json:"pane"`
-	Choices []ChatDestination `json:"choices"`
+	Pane         string            `json:"pane"`
+	Choices      []ChatDestination `json:"choices"`
+	PullRequests []ChatPullRequest `json:"pull_requests,omitempty"`
+}
+
+type ChatPullRequest struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+	Status string `json:"status"`
+	Failed string `json:"failed,omitempty"`
 }
 
 // ChatRead is a bounded snapshot of the current agent's conversation.

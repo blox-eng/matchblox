@@ -76,8 +76,20 @@ struct ChatTranscriptView: View {
                 await readQuestion()
             }
         }
-        .onChange(of: showsContext) { _, open in
-            if open, destinations == nil { Task { await loadDestinations() } }
+        .task(id: showsContext ? activeID : nil) {
+            guard showsContext else { return }
+            let id = activeID
+            while !Task.isCancelled {
+                if !operationInProgress && waitingFor == nil {
+                    do {
+                        let next = try await core.chatDestinations(id: id, machine: machine)
+                        if !Task.isCancelled, id == activeID { destinations = next }
+                    } catch {
+                        if !Task.isCancelled, destinations == nil { operationIssue = error.localizedDescription }
+                    }
+                }
+                try? await Task.sleep(for: .seconds(30))
+            }
         }
     }
 
@@ -165,9 +177,22 @@ struct ChatTranscriptView: View {
                         .disabled(operationInProgress)
                 }
                 Text("Pull requests").font(.headline)
+                if let pulls = destinations?.pullRequests {
+                    ForEach(pulls, id: \.self) { pr in
+                        VStack(alignment: .leading, spacing: 4) {
+                            let title = "#\(pr.number) · \(pr.title)"
+                            if let url = pr.webURL { Link(title, destination: url) }
+                            else { Text(title) }
+                            Text(pr.repo).foregroundStyle(Theme.muted)
+                            Text(pr.status).foregroundStyle(Theme.muted)
+                            if let failed = pr.failed { Text(failed).foregroundStyle(Theme.neg) }
+                        }
+                        .font(.footnote)
+                    }
+                }
                 if let reviews {
                     let cards = reviews.reviews.filter { $0.id == activeID }
-                    if cards.isEmpty {
+                    if cards.isEmpty, destinations?.pullRequests?.isEmpty != false {
                         Text("No review activity for this session.")
                             .foregroundStyle(Theme.muted)
                     }
