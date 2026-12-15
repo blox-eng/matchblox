@@ -82,18 +82,35 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(shown.more, 10)
     }
 
-    /// One line, edge to edge (#701): every dot that fits the width, then room for `+N`.
-    func testOneLineHoldsWhatFitsItsWidth() {
-        func fit(_ count: Int, left: Int = 0, width: Double, size: Double) -> Int {
-            IslandLook.lineFit(count: count, left: left, width: width, size: size, gap: size * 0.45, charWidth: 7.2)
+    func testSmallFacesFillTheFirstRowBeforeWrapping() {
+        for count in 1...26 {
+            let rows = IslandLook.dotRows(state(String(repeating: "b", count: count)), width: 158, small: true)
+            XCTAssertEqual(rows.first.count, min(count, 13))
+            XCTAssertEqual(rows.second.count, max(0, count - 13))
+            XCTAssertEqual(rows.more, 0)
         }
-        XCTAssertEqual(fit(40, width: 343, size: 9), 24, "a 375 pt lock screen")
-        XCTAssertEqual(fit(20, width: 150, size: 7), 12, "the Watch's Smart Stack")
-        XCTAssertEqual(fit(5, width: 150, size: 7), 5, "few sessions: all of them")
-        XCTAssertEqual(fit(5, left: 3, width: 150, size: 7), 5, "room for +3 beside them")
-        XCTAssertEqual(fit(66, left: 9, width: 343, size: 9), 24)
-        XCTAssertEqual(fit(0, width: 343, size: 9), 0)
-        XCTAssertEqual(fit(3, width: 0, size: 9), 0)
+    }
+
+    func testOverflowKeepsLateWaitsAndIncludesDeskOverflow() {
+        let s = state(String(repeating: "i", count: 39) + "w", more: 5)
+        let rows = IslandLook.dotRows(s, width: 158, small: true)
+        XCTAssertEqual(rows.first.count, 13)
+        XCTAssertEqual(rows.second.count, 11)
+        XCTAssertEqual(rows.second.last, .waits)
+        XCTAssertEqual(rows.more, 21)
+    }
+
+    func testPhoneBalancesTwoRows() {
+        let rows = IslandLook.dotRows(state(String(repeating: "i", count: 23)), width: 334, small: false)
+        XCTAssertEqual(rows.first.count, 12)
+        XCTAssertEqual(rows.second.count, 11)
+        XCTAssertEqual(rows.more, 0)
+    }
+
+    func testSummaryCountsSessionsBeforeHidingOverflow() {
+        let summary = IslandLook.sessionSummary(state("wwbbbid"))
+        XCTAssertEqual(summary.headline, "2 need you")
+        XCTAssertEqual(summary.detail, "3 working · 1 ended")
     }
 
     // MARK: the limit bars (owner, 2026-12-10: approach B)
@@ -105,39 +122,17 @@ final class IslandLookTests: XCTestCase {
         AccountUse(n: n, windows: [WindowUse(name: name, pct: pct, resets: resets), WindowUse(name: "wk", pct: 95)], lasts: true, idle: idle)
     }
 
-    func testEachSubscriptionWithAFiveHourWindowHasABar() {
-        var s = state("bi", burn: 1)
-        s.accounts = [account(1, 72, resets: noon), account(2, 40, name: "mo"), account(3, 91)]
-        XCTAssertEqual(IslandLook.limitBars(s), [.init(account: 1, pct: 72, resets: noon, hot: false),
-                                                 .init(account: 3, pct: 91, resets: nil, hot: true)])
-        s.accounts = []
-        XCTAssertEqual(IslandLook.limitBars(s), [], "no window: no bar")
-    }
-
-    func testABarAtNinetyIsRedAndASpentOneIsFull() {
-        var s = state("b", burn: 1)
-        var spent = WindowUse(name: "5h", pct: 100)
-        spent.spent = true
-        s.accounts = [account(1, 89), account(2, 90), AccountUse(n: 3, windows: [spent], lasts: false)]
-        XCTAssertEqual(IslandLook.limitBars(s).map(\.hot), [false, true, true])
-        XCTAssertEqual(IslandLook.limitBars(s).last?.pct, 100)
-    }
-
-    func testTheBarSaysItsNamePercentAndReset() {
-        let b = IslandLook.LimitBar(account: 1, pct: 72, resets: noon.addingTimeInterval(5 * 3600 + 40 * 60), hot: false)
-        XCTAssertEqual(IslandLook.barText(b, names: names, now: noon, zone: utc), "Max 72% · 17:40")
-        let late = IslandLook.LimitBar(account: 1, pct: 72, resets: noon.addingTimeInterval(13 * 3600 + 10 * 60), hot: false)
-        XCTAssertEqual(IslandLook.barText(late, names: names, now: noon, zone: utc), "Max 72% · Sat 01:10")
-        XCTAssertEqual(IslandLook.barText(.init(account: 9, pct: 5, resets: nil, hot: false), names: names, now: noon, zone: utc), "account 9 5%")
-    }
-
-    func testTheExpandedIslandShowsTwoBarsThenMore() {
-        var s = state("b", burn: 1)
-        s.accounts = [account(1, 10), account(2, 20), account(3, 30)]
-        let shown = IslandLook.barsShown(s, max: IslandLook.barsExpanded)
-        XCTAssertEqual(shown.bars.map(\.account), [1, 2])
-        XCTAssertEqual(shown.more, 1)
-        XCTAssertEqual(IslandLook.barsShown(s, max: IslandLook.barsSmall).more, 2)
+    func testGlancePercentagesIncludePlansWithoutFiveHourWindows() {
+        let accounts = [
+            account(1, 72, resets: noon),
+            AccountUse(n: 2, windows: [WindowUse(name: "mo", pct: 40)], lasts: true, idle: true),
+            AccountUse(n: 3, windows: [WindowUse(name: "wk", pct: 25)], lasts: true),
+            AccountUse(n: 4, windows: [WindowUse(name: "3d", pct: 91)], lasts: true),
+            account(5, 17),
+        ]
+        let windows = accounts.compactMap(IslandLook.glanceWindow)
+        XCTAssertEqual(windows.map(\.name), ["5h", "mo", "wk", "3d", "5h"])
+        XCTAssertEqual(windows.map(\.pct), [72, 40, 25, 91, 17])
     }
 
     func testTheGlanceCountsTheDesksCap() {
@@ -145,17 +140,17 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(IslandLook.dotsShown(s, max: IslandLook.glanceDots).more, 9, "the desk's cap shows as +9")
     }
 
-    /// The lock screen fits 160 pt: two bars a line, and one line who needs you less for each
+    /// The lock screen fits 160 pt: four accounts a line, and one line who needs you less for each
     /// line of bars.
-    func testTheLockScreenTradesLinesForBars() {
+    func testTheLockScreenMakesRoomForAccountRows() {
         var s = state("wwwb", burn: 1)
         s.needs = (1...3).map { IslandState.Need(n: $0, kind: "command") }
-        XCTAssertEqual(IslandLook.lockLines(s, names: names).count, 3, "no bars: three lines")
+        XCTAssertEqual(IslandLook.lockLines(s, names: names).count, 3, "no accounts: three lines")
         s.accounts = [account(1, 10)]
-        XCTAssertEqual(IslandLook.lockBarLines(s), 1)
+        XCTAssertEqual(IslandLook.lockAccountRows(s), 1)
         XCTAssertEqual(IslandLook.lockLines(s, names: names).count, 2)
-        s.accounts = [account(1, 10), account(2, 20), account(3, 30)]
-        XCTAssertEqual(IslandLook.lockBarLines(s), 2)
+        s.accounts = (1...6).map { account($0, 10) }
+        XCTAssertEqual(IslandLook.lockAccountRows(s), 2)
         XCTAssertEqual(IslandLook.lockLines(s, names: names).count, 1)
     }
 
@@ -379,16 +374,16 @@ final class IslandLookTests: XCTestCase {
         XCTAssertEqual(IslandLook.resets(s.accounts[0].windows[1], now: now, zone: utc), "Mon 09:00")
     }
 
-    /// The lock screen shows up to 4 accounts, one line each from 3 on; the expanded island 2.
-    func testTheLockScreenShowsUpToFourAccounts() throws {
+    func testOverflowAccountsCountTowardTheGridAndRoundTrip() throws {
         var s = try fixture()
-        XCTAssertEqual(IslandLook.shown(s, expanded: false).count, 2)
-        XCTAssertFalse(IslandLook.oneLine(s))
-        s.accounts = (1...5).map { AccountUse(n: $0, windows: s.accounts[1].windows, lasts: false) }
-        XCTAssertEqual(IslandLook.shown(s, expanded: false).map(\.n), [1, 2, 3, 4])
-        XCTAssertEqual(IslandLook.shown(s, expanded: true).map(\.n), [1, 2])
-        XCTAssertTrue(IslandLook.oneLine(s))
-        XCTAssertEqual(IslandLook.fullest(s.accounts[0]), s.accounts[1].windows.max { $0.pct < $1.pct })
+        XCTAssertEqual(s.moreAccounts, 0)
+        s.accounts = (1...8).map { account($0, 10) }
+        s.moreAccounts = 2
+        let decoded = try JSONDecoder().decode(IslandState.self, from: JSONEncoder().encode(s))
+        XCTAssertEqual(decoded.accounts.map(\.n), Array(1...8))
+        XCTAssertEqual(decoded.moreAccounts, 2)
+        XCTAssertEqual(IslandLook.lockAccountRows(decoded), 3)
+        XCTAssertTrue(IslandLook.lockLines(decoded, names: names).isEmpty)
     }
 
     func testTheFollowedHostIsComparedByItsEightCharacters() throws {

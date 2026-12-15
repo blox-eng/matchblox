@@ -24,12 +24,13 @@ Trust & Enable. Xcode asks only once.
 If the build says that the Metal Toolchain is missing, run
 `xcodebuild -downloadComponent MetalToolchain`. SwiftTerm needs it.
 
-The app has two extensions: MatchbloxIsland (the Live Activity) and
-MatchbloxBuzz (the buzz). Set your team on all three targets. The app needs
+The app has three extensions. MatchbloxIsland draws the Live Activity,
+MatchbloxBuzz opens the alert and MatchbloxPreview draws the expanded request.
+Set your team on all four targets. The app needs
 these capabilities: Push Notifications, App Attest, App Groups
 (`group.com.blox.matchblox`) and Keychain Sharing
 (`com.blox.matchblox`, the app's own and first, then
-`com.blox.matchblox.shared`). The extensions carry the App Group, and the
+`com.blox.matchblox.shared`). Island and Buzz carry the App Group, and the
 buzz also the shared keychain group, which holds only the notification key.
 
 If Xcode says that the bundle identifier is not available, give your
@@ -78,7 +79,7 @@ git tag ios-v0.2.0 && git push origin ios-v0.2.0
 The tag after `ios-v` is the marketing version (`CFBundleShortVersionString`).
 Or run the workflow by hand from the Actions tab and type a `marketing_version`.
 The build number (`CFBundleVersion`) is the next one after the latest on
-TestFlight, the same for the app and both extensions; the first ever build
+TestFlight, the same for the app and all three extensions; the first ever build
 is 1.
 
 A build from Xcode signs the `development` entitlements (push and App

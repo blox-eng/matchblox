@@ -12,7 +12,7 @@ enum IslandPreview {
         IslandModel(
             state: state,
             face: face(for: state, show: .auto, followed: state.host, now: now),
-            names: IslandNames(sessions: [3: "api", 4: "docs", 5: "migrate", 6: "question"], accounts: [1: "Max", 2: "Plus"]),
+            names: IslandNames(sessions: [3: "api", 4: "docs", 5: "migrate", 6: "question"], accounts: [1: "anthropic", 2: "openai", 3: "cursor", 4: "anthropic"]),
             label: "ws-1",
             now: now)
     }
@@ -78,6 +78,15 @@ enum IslandPreview {
         return s
     }
 
+    static var crowded: IslandState {
+        var s = fourteen
+        s.dots = "w" + String(repeating: "b", count: 19) + String(repeating: "i", count: 19) + "w"
+        s.burn = 19
+        s.accounts.append(AccountUse(n: 3, windows: [WindowUse(name: "mo", pct: 31)], lasts: true))
+        s.accounts.append(AccountUse(n: 4, windows: [WindowUse(name: "5h", pct: 46)], lasts: true))
+        return s
+    }
+
     /// The fixture: the stoker runs and `api` waits; its wait began 5 minutes ago, so the
     /// break-through is over and the face is Usage, with `╿ 1`.
     static var usage: IslandState {
@@ -119,6 +128,7 @@ enum IslandPreview {
     IslandPreview.quiet
     IslandPreview.limitHit
     IslandPreview.fourteen
+    IslandPreview.crowded
     IslandPreview.usage
     IslandPreview.usageBurns
     IslandPreview.breakThrough
@@ -132,6 +142,7 @@ enum IslandPreview {
     IslandPreview.quiet
     IslandPreview.limitHit
     IslandPreview.fourteen
+    IslandPreview.crowded
     IslandPreview.usage
     IslandPreview.usageNothingOn
 }
@@ -144,6 +155,7 @@ enum IslandPreview {
     IslandPreview.quiet
     IslandPreview.limitHit
     IslandPreview.fourteen
+    IslandPreview.crowded
     IslandPreview.usage
 }
 

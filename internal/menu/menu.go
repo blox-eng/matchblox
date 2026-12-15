@@ -56,6 +56,22 @@ func Sign(screen string) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
+// Preview returns the nonempty context lines covered by Sign, excluding the choices.
+func Preview(screen string) string {
+	options, top := read(screen)
+	if options == nil {
+		return ""
+	}
+	lines := strings.Split(ansi.Strip(screen), "\n")
+	var context []string
+	for _, line := range lines[max(0, top-signLines):top] {
+		if text := strings.TrimSpace(unboxed(line)); text != "" {
+			context = append(context, text)
+		}
+	}
+	return strings.Join(context, "\n")
+}
+
 // read is Read, and the index of the menu's first line in screen.
 func read(screen string) (map[int]string, int) {
 	lines := strings.Split(ansi.Strip(screen), "\n")

@@ -278,13 +278,13 @@ func TestWhatNeedsYouLeadsInOrder(t *testing.T) {
 	}
 }
 
-func TestUsageSkipsWhatItCannotName(t *testing.T) {
+func TestUsageIncludesMeasuredWindowsOfAnyLength(t *testing.T) {
 	n := openNumbers(t, t.TempDir())
 	a := limits.Account{Provider: "p", Account: "a", State: limits.Measured, Windows: []limits.Window{
 		{UsedPct: 10, Minutes: 3 * 24 * 60}, {UsedPct: 20, Minutes: 30 * 24 * 60}}}
 	un := limits.Account{Provider: "p", Account: "none", State: limits.Unmeasured}
 	got := Build(doc(nil, nil, un, a), fp, n, t0)
-	if len(got.Accounts) != 1 || len(got.Accounts[0].Windows) != 1 || got.Accounts[0].Windows[0].Name != "mo" {
+	if len(got.Accounts) != 1 || len(got.Accounts[0].Windows) != 2 || got.Accounts[0].Windows[0].Name != "3d" || got.Accounts[0].Windows[1].Name != "mo" {
 		t.Fatalf("got %+v", got.Accounts)
 	}
 }
@@ -301,7 +301,7 @@ func TestStokerOnIsInTheState(t *testing.T) {
 	}
 }
 
-func TestTheContentStateStaysUnder2KB(t *testing.T) {
+func TestTheContentStateIncludesMoreThanFourAccounts(t *testing.T) {
 	n := openNumbers(t, t.TempDir())
 	var as []limits.Account
 	for i := range 5 {
@@ -314,8 +314,8 @@ func TestTheContentStateStaysUnder2KB(t *testing.T) {
 	s.Progress = &sample.Progress{Pct: 95}
 	d := doc([]sample.Session{s}, []queue.Item{{SessionID: "a", State: queue.StatePermission, Since: t0}}, as...)
 	got := Build(d, fp, n, t0)
-	if len(got.Accounts) != 4 {
-		t.Fatalf("accounts = %d, want 4", len(got.Accounts))
+	if len(got.Accounts) != 5 || got.MoreAccounts != 0 {
+		t.Fatalf("accounts = %d, omitted = %d, want all five", len(got.Accounts), got.MoreAccounts)
 	}
 	for i := 1; i < len(got.Accounts); i++ {
 		if got.Accounts[i-1].N >= got.Accounts[i].N {

@@ -4,6 +4,15 @@ import XCTest
 import struct MatchbloxKit.Host
 
 final class BuzzTests: XCTestCase {
+    func testPreviewCarriesOnlyDisplayFields() throws {
+        let text = #"{"title":"Tests","agent":"codex","machine":"desk","chain":"Release","ask":"Run checks?","lines":["Ready"],"answer":{"ticket":"private"}}"#
+        let preview = try XCTUnwrap(BuzzPreview.read(text))
+        XCTAssertEqual(preview.subtitle, "Release · desk")
+        XCTAssertEqual(preview.lines, ["Ready"])
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(preview), as: UTF8.self).contains("ticket"))
+        XCTAssertNil(BuzzPreview.read("Earlier alert"))
+    }
+
     struct Vector: Decodable {
         let privateKey: Data
         let plain: String

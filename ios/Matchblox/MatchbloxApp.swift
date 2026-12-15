@@ -104,6 +104,9 @@ struct MatchbloxApp: App {
     init() {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-resetStokerPreference") {
+            UserDefaults.standard.removeObject(forKey: StokerDock.visibilityKey)
+        }
         // The UI test's empty store.
         if arguments.contains("-resetHosts") {
             try? FileManager.default.removeItem(at: HostStore.standard.file)

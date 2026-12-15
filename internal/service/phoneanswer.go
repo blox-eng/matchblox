@@ -77,7 +77,7 @@ func (s *Service) menuAnswer(pane string) (push.Answer, bool) {
 	if !ok {
 		return push.Answer{}, false
 	}
-	return push.Answer{Pane: pane, PID: x.PID, Start: x.Start, Sign: menu.Sign(screen),
+	return push.Answer{Pane: pane, PID: x.PID, Start: x.Start, Sign: menu.Sign(screen), Preview: menu.Preview(screen),
 		Approve: push.Pick(approve), Reject: push.Pick(reject)}, true
 }
 

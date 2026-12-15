@@ -80,7 +80,7 @@ jobs:
       - name: The app and its extensions hold their privacy manifests
         run: |
           app=ios/build/Build/Products/Debug-iphonesimulator/Matchblox.app
-          for m in "$app" "$app/PlugIns/MatchbloxIsland.appex" "$app/PlugIns/MatchbloxBuzz.appex"; do
+          for m in "$app" "$app/PlugIns/MatchbloxIsland.appex" "$app/PlugIns/MatchbloxBuzz.appex" "$app/PlugIns/MatchbloxPreview.appex"; do
             test -f "$m/PrivacyInfo.xcprivacy" || { echo "::error::$m has no PrivacyInfo.xcprivacy"; exit 1; }
             plutil -lint "$m/PrivacyInfo.xcprivacy"
           done

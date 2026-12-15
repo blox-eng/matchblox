@@ -197,3 +197,13 @@ func fixtureMenu(t *testing.T, name string) map[int]string {
 	}
 	return opts
 }
+
+func TestPreviewShowsTheSignedRequestWithoutTheMenu(t *testing.T) {
+	got := Preview(strings.Replace(permissionPrompt, "go test ./...", "\x1b[32mgo test ./...\x1b[0m", 1))
+	if !strings.HasSuffix(got, "go test ./...\nDo you want to proceed?") || strings.ContainsAny(got, "\x1b❯") {
+		t.Fatalf("preview = %q", got)
+	}
+	if Preview("type here") != "" {
+		t.Fatal("ordinary input became a menu preview")
+	}
+}

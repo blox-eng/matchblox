@@ -169,18 +169,32 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["sheet-name"].exists, "a long press opened the sheet")
     }
 
-    /// The match sits at the bottom of Needs you, one hold from the list, and settings has no
-    /// Stoker row to reach it by (design/0022, 2026-12-13).
     @MainActor
-    func testTheMatchSitsOnNeedsYou() {
-        let app = launched()
+    func testStokerIsOffByDefaultAndRemembersTheSetting() {
+        let app = launched(extra: ["-resetStokerPreference"])
         let match = app.descendants(matching: .any)["stoker-match"]
-        XCTAssertTrue(match.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(match.isHittable, "the match is covered")
+        XCTAssertFalse(match.exists)
+
+        let setting = app.descendants(matching: .any)["show-stoker"]
         app.buttons["settings"].tap()
-        XCTAssertTrue(app.buttons["Pair a host"].waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["Talk to the stoker"].exists, "settings still has a Stoker row")
-        XCTAssertFalse(app.descendants(matching: .any)["stoker-match"].exists, "the match shows on settings")
+        XCTAssertTrue(setting.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(setting.value as? String, "off")
+        setting.tap()
+        app.buttons["settings-back"].tap()
+        XCTAssertTrue(match.waitForExistence(timeout: 5))
+        XCTAssertTrue(match.isHittable)
+
+        app.terminate()
+        app.launchArguments = ["-openDemoHost"]
+        app.launch()
+        XCTAssertTrue(match.waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["settings"].tap()
+        XCTAssertTrue(setting.waitForExistence(timeout: 5))
+        XCTAssertEqual(setting.value as? String, "on")
+        setting.tap()
+        app.buttons["settings-back"].tap()
+        XCTAssertTrue(app.buttons["chip-all"].waitForExistence(timeout: 5))
+        XCTAssertFalse(match.exists)
     }
 
     /// A chain head with no pane opens nothing, and says so.
