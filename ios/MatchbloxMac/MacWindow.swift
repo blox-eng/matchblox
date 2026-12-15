@@ -5,6 +5,7 @@ import SwiftUI
 /// The list on the left, the selected session on the right.
 struct MacWindow: View {
     @Bindable var model: NeedsYouModel
+    let onDemo: () -> Void
     @State private var selection: NeedsYouModel.Row.ID?
     @State private var pane: MacPane?
     @State private var voice = MacVoice()
@@ -93,6 +94,7 @@ struct MacWindow: View {
             Text("Type in its pane, or tap ⌥Space to speak")
                 .font(MacType.small)
                 .foregroundStyle(Tokens.faint.opacity(0.7))
+            Button("Try chat demo", action: onDemo)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Tokens.bg)
