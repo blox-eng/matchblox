@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 
@@ -47,6 +49,7 @@ type Config struct {
 	Chains        Chains   `toml:"chains"`
 	Update        Update   `toml:"update"`
 	Review        Review   `toml:"review"`
+	Recover       Recover  `toml:"recover"`
 }
 
 const (
@@ -144,6 +147,21 @@ func validStop(gate string) error {
 		return nil
 	}
 	return errors.New(`is "` + gate + `": use off, sensitive, careful or every`)
+}
+
+// Recover says what matchblox does when an agent's session ends because the
+// OS killed it.
+type Recover struct {
+	Auto bool `toml:"auto"` // false: mark the session, and recover only on a request
+	// Causes are the ends that recover: "oom" (the OS killed it for memory)
+	// and "crash" (a signal, or an exit status other than 0 and 130).
+	Causes        []string `toml:"causes"`
+	MaxPerHour    int      `toml:"max_per_hour"`    // recoveries of one session in one hour; then recover is off for it
+	WaitForMemory int      `toml:"wait_for_memory"` // percent of memory in use; recover waits until use is below it
+	Delay         Duration `toml:"delay"`           // the wait after the kill
+	SamePane      bool     `toml:"same_pane"`       // open the dead pane again, not a new session
+	Nudge         string   `toml:"nudge"`           // a line typed to the agent once it is back; empty: none
+	Skip          []string `toml:"skip"`            // session names that never recover on their own
 }
 
 // Chains are the matches on one host, in any repo, that hear from each other.
@@ -295,6 +313,15 @@ func Default() Config {
 		Push:   Push{Relay: "https://matchblox.sh"},
 		Chains: Chains{Notice: true, Send: "chain"},
 		Review: Review{Gate: "sensitive"},
+		Recover: Recover{
+			Auto:          true,
+			Causes:        []string{"oom"},
+			MaxPerHour:    3,
+			WaitForMemory: 85,
+			Delay:         Duration{10 * time.Second},
+			SamePane:      true,
+			Skip:          []string{},
+		},
 	}
 }
 
@@ -344,6 +371,9 @@ func Load(path string) (Config, error) {
 			return c, errors.New(`review.repos."` + repo + `".gate ` + err.Error())
 		}
 	}
+	if err := c.Recover.valid(); err != nil {
+		return c, err
+	}
 	for i := range c.Groups {
 		re, err := regexp.Compile(c.Groups[i].Container)
 		if err != nil {
@@ -352,6 +382,27 @@ func Load(path string) (Config, error) {
 		c.Groups[i].re = re
 	}
 	return c, nil
+}
+
+func (r Recover) valid() error {
+	for _, cause := range r.Causes {
+		if cause != "oom" && cause != "crash" {
+			return errors.New(`recover.causes: "` + cause + `" is not "oom" or "crash"`)
+		}
+	}
+	if r.MaxPerHour < 1 {
+		return errors.New("recover.max_per_hour: " + strconv.Itoa(r.MaxPerHour) + " is less than 1: use 1 or more")
+	}
+	if r.WaitForMemory < 1 || r.WaitForMemory > 100 {
+		return errors.New("recover.wait_for_memory: " + strconv.Itoa(r.WaitForMemory) + " is not a percent from 1 to 100")
+	}
+	if r.Delay.Duration < 0 {
+		return errors.New("recover.delay: " + r.Delay.String() + ` is less than 0: use "0s" or more`)
+	}
+	if strings.ContainsFunc(r.Nudge, unicode.IsControl) {
+		return errors.New("recover.nudge: has a control character or a new line: write one line of plain text")
+	}
+	return nil
 }
 
 // safeRelay says whether the relay may get device tokens and grants: https,

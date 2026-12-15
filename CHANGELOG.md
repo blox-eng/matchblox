@@ -15,6 +15,12 @@ All notable changes to matchblox are in this file. The format follows
 - **Drag sessions into your own order.** In the Mac app, drag a session
   or a chain to its place in its group. Each machine keeps its sessions'
   places; the console and every phone show the same order.
+- **A memory kill comes back on its own.** When the OS kills an agent
+  for memory, matchblox opens the same conversation again within
+  seconds, in its own pane when tmux keeps that pane. You hear it once:
+  one alert, one buzz and `r1` on its row. It never brings back an agent
+  you ended. `[recover]` in the config sets it, and `b` on a row turns it
+  off for one session (#664).
 
 ### Changed
 
@@ -26,6 +32,12 @@ All notable changes to matchblox are in this file. The format follows
   pane drops its hint line.
 - **Chain heads count only their matches.** The stoker's own agent
   is no step and no match: `step 1 of 2 · 2`, not `step 3 of 3 · 3`.
+
+### Fixed
+
+- **A pane killed for memory stays in matchblox recover.** Before, a
+  pane that tmux kept dead on a live server left the recovery record,
+  and `matchblox recover <name>` said it had no such session (#565).
 
 ## [0.86.0] - 2026-12-14
 

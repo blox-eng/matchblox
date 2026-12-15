@@ -16,7 +16,7 @@ func paneLine(id, target string, pid int, tty string, dead bool) string {
 	if dead {
 		d = "1"
 	}
-	return fmt.Sprintf("%s\t%s\t%s\t%d\tsleep\t/\t\t\t\t\t%s\t%s\n", id, target, "win", pid, tty, d)
+	return fmt.Sprintf("%s\t%s\t%s\t%d\tsleep\t/\t\t\t\t\t%s\t%s\t\t\n", id, target, "win", pid, tty, d)
 }
 
 // startedPanes makes s.TmuxOut list one pane %42 for each session a new-session
@@ -82,7 +82,7 @@ func TestPaneOfPeerReadsBothServers(t *testing.T) {
 		if slices.Contains(argv, "mbtest") {
 			return "", nil
 		}
-		jump := "%3\tjump:0.0\twin\t" + fmt.Sprint(me) + "\tssh\t/\t\t\t1\t\t/dev/pts/3\t0\n"
+		jump := "%3\tjump:0.0\twin\t" + fmt.Sprint(me) + "\tssh\t/\t\t\t1\t\t/dev/pts/3\t0\t\t\n"
 		return paneLine("%2", "app:0.0", me, "/dev/pts/1", false) + jump, nil // the jump is last: it would win
 	}
 	if got := s.paneOfPeer(me); got != "%2" {

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
@@ -114,6 +116,48 @@ type Doc struct {
 	// Unheld is why the push of a match matchblox launched is not held,
 	// by session name: its hold could not arm.
 	Unheld map[string]string `json:"unheld,omitempty"`
+	// Recovered are the conversations the OS killed and matchblox recovers
+	// on its own, by conversation id.
+	Recovered map[string]Recovered `json:"recovered,omitempty"`
+	// RecoverOff are the conversations whose memory recover the builder
+	// turned off with b, by conversation id.
+	RecoverOff map[string]bool `json:"recover_off,omitempty"`
+}
+
+// The states of a Recovered.
+const (
+	RecoverBack    = "back"               // it opened again, Count times
+	RecoverWaiting = "waiting for memory" // Why says how much is in use
+	RecoverOff     = "off"                // too many kills in one hour, or b turned it off
+	RecoverMarked  = "marked"             // auto is off, or the session is skipped
+	RecoverUnknown = "cause unknown"      // Why is the error and its fix
+	RecoverFailed  = "failed"             // the reopen failed: Why says why
+)
+
+// Recovered is one conversation the OS killed: its tmux session and pane,
+// how often it came back, the last kill (for a cause unknown, when it
+// ended) and its state.
+type Recovered struct {
+	Name   string    `json:"name"`
+	Pane   string    `json:"pane"`
+	Count  int       `json:"count"`
+	Killed time.Time `json:"killed,omitzero"`
+	State  string    `json:"state"`
+	Why    string    `json:"why,omitempty"`
+	// Line is what the builder hears of it: its alert, and its buzz unless
+	// the builder turned its recover off.
+	Line string `json:"line,omitempty"`
+	// Switched: State is off because b turned recover off for it.
+	Switched bool `json:"switched,omitempty"`
+}
+
+// AlertKey is the key of r's alert, of conversation id: one for each
+// recovery and one for each other state, so each alerts once.
+func (r Recovered) AlertKey(id string) string {
+	if r.State == RecoverBack {
+		return "memkill:" + id + ":" + strconv.Itoa(r.Count)
+	}
+	return "memkill:" + id + ":" + strings.ReplaceAll(r.State, " ", "-")
 }
 
 // UpdateView is the [update] mode, this build's release and the latest one
@@ -167,15 +211,23 @@ type MateView struct {
 }
 
 // WaitView is a member that waits for recover: the name its mates knew, its
-// agent and conversation, when the recovery record last saw it (Since), and
-// when the record forgets it (Forget).
+// agent and conversation, when the recovery record last saw it (Since),
+// when the record forgets it (Forget), and why it waits (Why).
 type WaitView struct {
 	Name         string    `json:"name"`
 	Agent        string    `json:"agent"`
 	Conversation string    `json:"conversation"`
 	Since        time.Time `json:"since"`
 	Forget       time.Time `json:"forget"`
+	Why          string    `json:"why,omitempty"`
 }
+
+// Why a member waits for recover. "" is a tmux server that stopped: an
+// older service sends no why.
+const (
+	WaitKilled  = "killed"  // the OS killed its agent for memory
+	WaitStopped = "stopped" // its agent stopped, and its pane stays on a live server
+)
 
 // Focus is the session to open: its pane, or Gone when its number's
 // session ended.

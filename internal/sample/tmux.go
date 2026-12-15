@@ -78,10 +78,17 @@ type Pane struct {
 	// ServerStart is when the tmux server started (unix seconds): with
 	// Server, it tells a new server that took a lost one's pid apart.
 	ServerStart string `json:"server_start,omitempty"`
+	// Dead is a pane tmux kept after its program ended; DeadStatus and
+	// DeadSignal are how it ended (0: tmux gave none). DeadUntold: tmux
+	// gave neither, as for a program it has not reaped (a zombie).
+	Dead       bool `json:"dead,omitempty"`
+	DeadStatus int  `json:"dead_status,omitempty"`
+	DeadSignal int  `json:"dead_signal,omitempty"`
+	DeadUntold bool `json:"dead_untold,omitempty"`
 }
 
 // PaneFormat is the -F format ParsePanes expects; fields are tab separated.
-const PaneFormat = "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}\t#{socket_path}\t#{pid}\t#{" + JumpMark + "}\t#{start_time}"
+const PaneFormat = "#{pane_id}\t#{session_name}:#{window_index}.#{pane_index}\t#{window_name}\t#{pane_pid}\t#{pane_current_command}\t#{pane_current_path}\t#{socket_path}\t#{pid}\t#{" + JumpMark + "}\t#{start_time}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"
 
 // JumpMark is the session option that marks a jump's session on either
 // side (package remote sets it to 1): the sampler skips its panes.
@@ -104,10 +111,22 @@ func TmuxPanesOn(server string) ([]byte, error) {
 	var b strings.Builder
 	for _, p := range listed {
 		_, bare := mux.SplitPane(p.ID)
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			bare, p.Target, p.Window, p.PID, p.Command, p.Path, p.Socket, p.ServerPID, p.Jump, p.ServerStart)
+		status, signal := strconv.Itoa(p.DeadStatus), strconv.Itoa(p.DeadSignal)
+		if p.DeadUntold {
+			status, signal = "", ""
+		}
+		fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			bare, p.Target, p.Window, p.PID, p.Command, p.Path, p.Socket, p.ServerPID, p.Jump, p.ServerStart,
+			dead(p.Dead), status, signal)
 	}
 	return []byte(b.String()), nil
+}
+
+func dead(d bool) string {
+	if d {
+		return "1"
+	}
+	return "0"
 }
 
 // boundedRun runs a tmux step with the sampler's bound (cmdTimeout), so a
@@ -151,6 +170,12 @@ func ParsePanes(b []byte) []Pane {
 		}
 		if len(f) > 9 {
 			p.ServerStart = f[9]
+		}
+		if len(f) > 12 {
+			p.Dead = f[10] == "1"
+			p.DeadStatus, _ = strconv.Atoi(f[11])
+			p.DeadSignal, _ = strconv.Atoi(f[12])
+			p.DeadUntold = p.Dead && f[11] == "" && f[12] == ""
 		}
 		if k := [2]string{p.Server, p.ID}; !seen[k] {
 			seen[k] = true

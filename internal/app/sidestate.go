@@ -47,7 +47,7 @@ func (h sideState) String() string {
 func (m Model) sideStateOf(s sample.Session) sideState {
 	h, held := m.holdOf(s)
 	if p, ok := m.pendingOf(s); ok && p.kind == actPark { // a park sent shows at once
-		if p.park {
+		if p.want {
 			return sideHeld
 		}
 		held = false

@@ -61,14 +61,14 @@ func TestTmuxPanesOnUsesMuxList(t *testing.T) {
 	}
 
 	script(`printf '%s\n' "$*" > "$0.args"
-printf '%%7\tmain:1.2\tw\t42\tclaude\t/x\t/tmp/s\t9\t\t100\t/dev/pts/1\t0\n'
-printf '%%8\tmatchblox-jump-0a1b2c3d:1.1\tw\t43\tssh\t/y\t/tmp/s\t9\t1\t100\t/dev/pts/2\t0\n'
+printf '%%7\tmain:1.2\tw\t42\tclaude\t/x\t/tmp/s\t9\t\t100\t/dev/pts/1\t0\t\t\n'
+printf '%%8\tmatchblox-jump-0a1b2c3d:1.1\tw\t43\tssh\t/y\t/tmp/s\t9\t1\t100\t/dev/pts/2\t1\t\t9\n'
 `)
 	out, err := sample.TmuxPanesOn("matchblox")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "%7\tmain:1.2\tw\t42\tclaude\t/x\t/tmp/s\t9\t\t100\n%8\tmatchblox-jump-0a1b2c3d:1.1\tw\t43\tssh\t/y\t/tmp/s\t9\t1\t100\n"; string(out) != want {
+	if want := "%7\tmain:1.2\tw\t42\tclaude\t/x\t/tmp/s\t9\t\t100\t0\t0\t0\n%8\tmatchblox-jump-0a1b2c3d:1.1\tw\t43\tssh\t/y\t/tmp/s\t9\t1\t100\t1\t0\t9\n"; string(out) != want {
 		t.Fatalf("out = %q, want %q", out, want)
 	}
 	if got := sample.ParsePanes(out); len(got) != 1 || got[0].ID != "%7" || got[0].Server != "9" || got[0].ServerStart != "100" {
@@ -187,5 +187,60 @@ func TestAPersonsControlModeTerminalCounts(t *testing.T) {
 	t.Setenv("TMUX", sample.SocketPath(server)+",1,0")
 	if got := sample.ClientActivity(); got.IsZero() {
 		t.Fatal("ClientActivity is zero: a person's control-mode terminal is attached")
+	}
+}
+
+// TestParsePanesReadsDead: a pane line ends in the dead flag, the exit
+// status and the signal; an empty one is 0. A line from before them (10
+// fields) is a live pane.
+func TestParsePanesReadsDead(t *testing.T) {
+	got := sample.ParsePanes([]byte("%1\tw:1.1\tw\t10\tclaude\t/x\t/s\t7\t\t100\t1\t\t9\n" +
+		"%2\tw:1.2\tw\t11\tclaude\t/x\t/s\t7\t\t100\t1\t3\t\n" +
+		"%3\tw:1.3\tw\t12\tclaude\t/x\t/s\t7\t\t100\n"))
+	if len(got) != 3 {
+		t.Fatalf("got %+v", got)
+	}
+	if p := got[0]; !p.Dead || p.DeadStatus != 0 || p.DeadSignal != 9 {
+		t.Fatalf("killed: %+v", p)
+	}
+	if p := got[1]; !p.Dead || p.DeadStatus != 3 || p.DeadSignal != 0 {
+		t.Fatalf("exited: %+v", p)
+	}
+	if p := got[2]; p.Dead || p.DeadStatus != 0 || p.DeadSignal != 0 || p.ServerStart != "100" {
+		t.Fatalf("old line: %+v", p)
+	}
+}
+
+// TestTmuxPanesOnSeesADeadPane: a pane kept after its program died by a
+// signal lists as dead, with the signal and no exit status.
+func TestTmuxPanesOnSeesADeadPane(t *testing.T) {
+	server := tmuxtest.Server(t)
+	tmux := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("tmux", append([]string{"-L", server, "-f", os.DevNull}, args...)...).CombinedOutput(); err != nil { //nolint:gosec // test argv
+			t.Fatalf("tmux %q: %v\n%s", args, err, out)
+		}
+	}
+	tmux("new-session", "-d", "-s", "base", "sleep", "60")
+	tmux("set-option", "-g", "remain-on-exit", "failed")
+	tmux("new-window", "-d", "-t", "base", "sh", "-c", "kill -9 $$")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out, err := sample.TmuxPanesOn(server)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range sample.ParsePanes(out) {
+			if p.Dead {
+				if p.DeadSignal != 9 || p.DeadStatus != 0 {
+					t.Fatalf("dead pane: %+v", p)
+				}
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no dead pane in %q", out)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

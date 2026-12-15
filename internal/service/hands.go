@@ -15,7 +15,7 @@ import (
 )
 
 // paneActs are the acts that name a pane after the colon.
-var paneActs = []string{"message:", proto.PastePrefix, proto.PickPrefix, proto.ChoosePrefix, "answer:", "compact:", "hold:", "release:", "park:", proto.PlacePrefix, "kill:", "rename:", "switch:", proto.SwitchNowPrefix, proto.KeysPrefix}
+var paneActs = []string{"message:", proto.PastePrefix, proto.PickPrefix, proto.ChoosePrefix, "answer:", "compact:", "hold:", "release:", "park:", proto.PlacePrefix, memRecoverPrefix, "kill:", "rename:", "switch:", proto.SwitchNowPrefix, proto.KeysPrefix}
 
 // typedPane is the pane a message, a paste, an answer, a pick or a
 // choice types into.
@@ -87,6 +87,9 @@ func (s *Service) orderable(u *stokerUnit, a proto.Act) error {
 	}
 	if strings.HasPrefix(a.RecID, "park:") {
 		return errors.New("the stoker does not park: z is yours")
+	}
+	if strings.HasPrefix(a.RecID, memRecoverPrefix) {
+		return errors.New("the stoker does not switch memory recover: b is yours")
 	}
 	if a.RecID == proto.HostUpdateAct {
 		return errors.New("the stoker does not update matchblox: u on Hosts is yours")

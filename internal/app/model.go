@@ -423,6 +423,8 @@ type Model struct {
 	filter       string // the search of the open tab
 	searching    bool   // the search line takes the keys
 	holds        []proto.Hold
+	memRecovered map[string]state.Recovered
+	memOff       map[string]bool
 	keysAt       map[string]time.Time  // this owner's last give of the keys, by session id
 	turnEnded    map[paneKey]time.Time // when this console saw the pane's agent go from work to rest
 	gave         map[paneKey]time.Time // when this console gave the pane the keys: a session with no id has no KeysAt
@@ -1146,6 +1148,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.snap, m.git, m.recs, m.have, m.answered, m.silent, m.at = st.Snapshot, st.Git, st.Recommendations, true, true, false, m.now()
 		m.shipReport = st.Ships
 		m.holds, m.reasons, m.chains = st.Holds, st.Reasons, st.Chains
+		m.memRecovered, m.memOff = st.Recovered, st.RecoverOff
 		m.takeKeysAt(m.homeAll.sessions, st)
 		m.homeStart, m.reviewNote, m.homeReviews, m.homeRules = st.StartBranch, st.ReviewNote, st.Reviews, st.Proposals
 		m.homeUnheld = st.Unheld
@@ -1904,7 +1907,7 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.roomKey(k)
 	}
 	m.flash = ""
-	if s, ok := m.selectedSession(); ok && bkey.Matches(k, mk.Second, mk.Rename, mk.Switch, mk.Park) {
+	if s, ok := m.selectedSession(); ok && bkey.Matches(k, mk.Second, mk.Rename, mk.Switch, mk.Park, mk.MemRecover) {
 		if u, head := m.headRow(s); head { // its agent is the stoker's, not a session of the builder's
 			said := m.sayError("the stoker of chain " + u.Name + " is no session: " + m.quitStokerWhere())
 			return m, said
@@ -1956,6 +1959,21 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			id, cmd := m.sendToID(s.Host, proto.Act{RecID: "park:" + s.Pane})
 			m.expect(id, actPark, s, "", !held)
 			return m.pairActed(action{rec: "park:" + s.Pane, host: s.Host}), cmd
+		}
+	case bkey.Matches(k, mk.MemRecover):
+		if s, ok := m.selectedSession(); ok {
+			if s.Pane == "" {
+				m.sayError(s.Name + " is outside tmux: matchblox does not recover it")
+				break
+			}
+			if why := m.refusal(s.Host); why != "" {
+				m.sayError(why)
+				break
+			}
+			rec := "memrecover:" + s.Pane
+			id, cmd := m.sendToID(s.Host, proto.Act{RecID: rec})
+			m.expect(id, actMemRecover, s, "", !m.recoverOff(s))
+			return m.pairActed(action{rec: rec, host: s.Host}), cmd
 		}
 	case bkey.Matches(k, mk.Mark):
 		if m.tab == tabGit {
