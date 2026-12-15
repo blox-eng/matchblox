@@ -102,6 +102,75 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
     }
 
+    @MainActor
+    func testChatDemoKeepsTheConversationWhenTheHarnessChanges() {
+        let app = launched()
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+
+        let original = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Fix the retry loop.")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].isHittable)
+        XCTAssertTrue(app.buttons["chat-send"].isHittable)
+
+        let details = app.buttons["chat-context"]
+        XCTAssertTrue(details.isHittable)
+        XCTAssertEqual(details.frame.midY, mode.frame.midY, accuracy: 1)
+        XCTAssertFalse(app.buttons["chat-reload"].exists)
+        details.tap()
+        let sidebar = app.descendants(matching: .any).matching(identifier: "chat-context-sidebar").firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pull requests"].exists)
+        XCTAssertTrue(details.isHittable)
+        details.tap()
+        XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
+
+        mode.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 5))
+        mode.tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+
+        let harness = app.buttons["chat-harness"]
+        harness.tap()
+        let grok = app.buttons["chat-target-cursor-agent"]
+        XCTAssertTrue(grok.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-target-codex"].exists)
+        XCTAssertTrue(app.buttons["chat-target-opencode"].exists)
+
+        let picker = XCTAttachment(screenshot: app.screenshot())
+        picker.name = "Choose a handoff target"
+        picker.lifetime = .keepAlways
+        add(picker)
+
+        grok.tap()
+        app.buttons["Cancel"].tap()
+        let markers = app.descendants(matching: .any).matching(identifier: "chat-switch")
+        XCTAssertFalse(markers.firstMatch.exists)
+
+        harness.tap()
+        grok.tap()
+        app.buttons["chat-confirm-handoff"].tap()
+        XCTAssertTrue(markers.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(original.exists)
+
+        harness.tap()
+        XCTAssertTrue(app.buttons["chat-target-claude"].waitForExistence(timeout: 5))
+        app.buttons["chat-target-opencode"].tap()
+        app.buttons["chat-confirm-handoff"].tap()
+        XCTAssertTrue(markers.element(boundBy: 1).waitForExistence(timeout: 5))
+
+        app.buttons["chat-send"].tap()
+        let reply = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Add a test for HTTP 401.")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertTrue(markers.element(boundBy: 1).exists)
+        let conversation = XCTAttachment(screenshot: app.screenshot())
+        conversation.name = "Conversation after two handoffs"
+        conversation.lifetime = .keepAlways
+        add(conversation)
+    }
+
     /// The top bar shows the session's dot, as the desk names its state: pocket works.
     @MainActor
     func testTheTopBarShowsTheSessionsDot() {

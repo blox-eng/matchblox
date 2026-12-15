@@ -43,12 +43,23 @@ type PhoneState struct {
 // shows it once; Host8 is the id its pushes carry. Why says what keeps an
 // unreachable machine off the list.
 type PhoneHost struct {
-	Name      string       `json:"name"`
-	HostKeys  []string     `json:"host_keys,omitempty"`
-	Host8     string       `json:"host8,omitempty"`
-	Reachable bool         `json:"reachable"`
-	Why       string       `json:"why,omitempty"`
-	Meters    []PhoneMeter `json:"meters,omitempty"`
+	Name      string        `json:"name"`
+	HostKeys  []string      `json:"host_keys,omitempty"`
+	Host8     string        `json:"host8,omitempty"`
+	Reachable bool          `json:"reachable"`
+	Why       string        `json:"why,omitempty"`
+	Meters    []PhoneMeter  `json:"meters,omitempty"`
+	Machine   *PhoneMachine `json:"machine,omitempty"`
+}
+
+// PhoneMachine is the numeric subset of the host's footer. It omits paths.
+type PhoneMachine struct {
+	Load     float64  `json:"load"`
+	Cores    int      `json:"cores"`
+	CPU      float64  `json:"cpu"`
+	MemUsed  uint64   `json:"mem_used"`
+	MemTotal uint64   `json:"mem_total"`
+	Disk     *float64 `json:"disk,omitempty"`
 }
 
 // PhoneProposal is a rule card: the rule and the words of the three

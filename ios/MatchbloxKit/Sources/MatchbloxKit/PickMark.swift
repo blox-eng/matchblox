@@ -13,9 +13,11 @@ public struct PhoneAnswer: Codable, Equatable, Sendable {
 
 public struct PhoneChoice: Codable, Equatable, Sendable {
     public var picks: [Int]
+    public var text: String?
 
-    public init(picks: [Int]) {
+    public init(picks: [Int], text: String? = nil) {
         self.picks = picks
+        self.text = text
     }
 }
 

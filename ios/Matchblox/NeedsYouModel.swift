@@ -203,7 +203,7 @@ final class NeedsYouModel {
             feeds: links.map { HomeInputs.Feed(id: $0.id, state: $0.state, live: $0.phase == .live, list: $0.list, reviews: $0.reviews) }
         )
         if let home, home.inputs == inputs { return (home.lists, home.sections) }
-        let lists = buildLists()
+        let lists = buildLists(for: chip)
         let sections = buildSections(lists)
         home = (inputs, lists, sections)
         return (lists, sections)
@@ -215,23 +215,23 @@ final class NeedsYouModel {
 
     /// Only the links the chip shows take part: another link's copy of a session must not
     /// win the row and leave the picked machine's chip without it.
-    private func buildLists() -> [(link: Link, list: DeskList)] {
-        let once = OneRow.once(links.filter { deskChip(on: $0) != nil }.compactMap { link in
+    private func buildLists(for pick: Pick) -> [(link: Link, list: DeskList)] {
+        let once = OneRow.once(links.filter { deskChip(on: $0, for: pick) != nil }.compactMap { link in
             link.state.map { state in
                 OneRow.List(link: link.id, live: link.phase == .live,
                             sessions: state.sessions.filter { !pairing.hidden.contains(OnePairing.Source.of($0, link: link.id)) })
             }
         })
         return links.compactMap { link in
-            guard var shown = link.state, let chip = deskChip(on: link) else { return nil }
+            guard var shown = link.state, let chip = deskChip(on: link, for: pick) else { return nil }
             shown.sessions = once.first { $0.link == link.id }?.sessions ?? []
             return (link: link, list: DeskList(state: shown, chip: chip, list: link.list))
         }
     }
 
     /// The pick as `link`'s desk names it; nil when the pick is a machine of another link.
-    private func deskChip(on link: Link) -> DeskList.Chip? {
-        switch chip {
+    private func deskChip(on link: Link, for pick: Pick) -> DeskList.Chip? {
+        switch pick {
         case .all: return .all
         case .machine(let source) where source.link == link.id: return source.host.map(DeskList.Chip.machine) ?? .own
         case .machine: return nil
@@ -262,6 +262,24 @@ final class NeedsYouModel {
             out.items = group.ids.compactMap { byID[$0] }
             return out
         }
+    }
+
+    /// The Mac overview includes every paired machine even while the list shows just one.
+    var allSessionRows: [Row] {
+        let groups = chip == .all ? sections : buildSections(buildLists(for: .all))
+        return groups.flatMap(\.rows)
+    }
+
+    func statusHost(for row: Row?) -> PhoneHost? {
+        if let row, let active = link(row.link), active.phase == .live, let state = active.state {
+            return state.hosts.first { $0.name == (row.session.own ? state.host : row.session.host) }
+        }
+        if case .machine(let source) = chip, let active = link(source.link), active.phase == .live,
+           let state = active.state {
+            return state.hosts.first { $0.name == (source.host ?? state.host) }
+        }
+        return links.lazy.filter { $0.phase == .live }
+            .compactMap { $0.state?.hosts.first }.first
     }
 
     /// The order the list last showed, by group.

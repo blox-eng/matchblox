@@ -13,7 +13,29 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
 )
+
+func TestPhoneMachineUsesTheFullestDiskAndOmitsPaths(t *testing.T) {
+	m := phoneMachine(sample.Machine{
+		CPU: 35, Cores: []float64{20, 50}, Load: [3]float64{1.4},
+		MemTotal: 16, MemAvail: 4,
+		Disks: []sample.Disk{
+			{Path: "/work", Total: 100, Used: 62, Avail: 38},
+			{Path: "/", Total: 100, Used: 96, Avail: 4},
+		},
+	})
+	if m == nil || m.Cores != 2 || m.Load != 1.4 || m.CPU != 35 || m.MemUsed != 12 || m.Disk == nil || *m.Disk != 96 {
+		t.Fatalf("machine = %+v", m)
+	}
+	json, err := json.Marshal(m)
+	if err != nil || bytes.Contains(json, []byte("/work")) {
+		t.Fatalf("machine encoding = %s, %v", json, err)
+	}
+	if phoneMachine(sample.Machine{}) != nil {
+		t.Fatal("an empty snapshot showed machine metrics")
+	}
+}
 
 var phoneVectorOut = flag.String("phone-vector", "", "TestPhoneGoldenMatchesTheVector: write the phone vector to this file (it is testdata/phone/demo.json)")
 
