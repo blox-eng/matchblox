@@ -24,6 +24,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/limits"
+	"github.com/blox-eng/matchblox/internal/memkill"
 	"github.com/blox-eng/matchblox/internal/panes"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -60,6 +61,13 @@ func newTest(t *testing.T, interval time.Duration) *Service {
 	// No host key of this machine: two test services in one process are
 	// two machines, not one reached back by an alias.
 	s.HostKeyFiles = func() []string { return nil }
+	// No log or systemctl of this machine: every end reads calm.
+	s.MemKill = memkill.Reader{GOOS: "linux", Run: func(_ context.Context, argv []string) ([]byte, error) {
+		if argv[0] == "systemctl" {
+			return []byte("running\n"), nil
+		}
+		return []byte(`{"_TRANSPORT":"kernel","MESSAGE":"Linux version 6","__REALTIME_TIMESTAMP":"1"}` + "\n"), nil
+	}}
 	return s
 }
 

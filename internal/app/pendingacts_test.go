@@ -41,7 +41,7 @@ func TestAConfirmedKillIsPending(t *testing.T) {
 
 func TestAParkIsPending(t *testing.T) {
 	m := pressOn(listShot(t, boardFixture(t), 160, 38, "kindle-web"), "z")
-	if _, p := onlyPending(t, m); p.kind != actPark || !p.park {
+	if _, p := onlyPending(t, m); p.kind != actPark || !p.want {
 		t.Fatalf("pending %+v, want a park", p)
 	}
 }

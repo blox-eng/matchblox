@@ -127,14 +127,16 @@ step order, each with a link (`├`, the last `└`). The chain sits in the
 group of its most urgent member, and all its members draw under its head
 there. Each group's count counts only the matches in that state.
 
-A member whose tmux server stopped waits for `matchblox recover`. It
+A member whose tmux server stopped waits for `matchblox recover`. So does a member whose pane tmux keeps dead, one that the OS killed, and one whose end matchblox cannot read. It
 stays in its team, after the live members: `└ ◌ kindle-web    waits for
 recover`, in its own lavender color. The head counts it apart: `step 2
 of 3 · 2 + 1 wait`. A team whose members all wait reads `3 wait` and
 sits last in `QUIET`. A match that waits in two teams is one row, in the
-first team. `↑` `↓` choose a waiting row too. Its second line says when
-its server stopped and what the keys do: `its server stopped 22:14 · ⏎
-reopen · m menu` (a day, `19 Nov`, when it was not today). `⏎` reopens
+first team. `↑` `↓` choose a waiting row too. Its second line says why
+it waits, since when, and what the keys do: `its server stopped 22:14 · ⏎
+reopen · m menu` (a day, `19 Nov`, when it was not today). A member
+whose agent stopped on a live server reads `its agent stopped 22:14`,
+and one that the OS killed reads `killed for memory 22:14`. `⏎` reopens
 that one match, with no confirm, and a notice says the result:
 `kindle-web reopened`, or `kindle-web not reopened: <why>` with the fix.
 A waiting row is no session: `x`, `p`, `r`, `c`, typed text and `⏎` in
@@ -551,6 +553,7 @@ folder as `dir`. They need
 | `account_dir` | The account folder it runs on, or empty on the default sign-in. See [Agents](agents.md#accounts). |
 | `signing_in` | It runs on an account folder that is not signed in yet. |
 | `ship` | The pull request it drives (`repo`, `number`, `stage`, `kind`, `note`), or null. |
+| `recovered` | How many times matchblox brought its conversation back after the OS killed it for memory. The text line ends in `r1`. It is not there while it is 0. See [When the OS kills an agent for memory](#when-the-os-kills-an-agent-for-memory). |
 
 `matchblox peek api` prints what the session said last and what it asks,
 if anything: the question with its numbered options, or an approval that
@@ -627,7 +630,9 @@ until `matchblox recover` reopens it, or until the recovery record
 forgets it after 14 days. The list draws it as a waiting row (see
 [The list](#the-list)). Where the console draws the chat, the chat's
 place of a chosen waiting row says why it waits: `kindle-web  waits for
-recover · in login`, when its tmux server stopped, its saved
+recover · in login`, why it waits and since when (`Its tmux server
+stopped at 22:14.`, `Its agent stopped at 22:14.` or `Its agent was
+killed for memory at 22:14.`), its saved
 conversation (`claude c-3`), the day the record forgets it, the lines
 that wait for it (`✉ 1 line waits for it`), then `⏎ reopen it` and
 `m out of login`. On a desk the right side is the agent's own pane: the
@@ -692,8 +697,8 @@ took it and the answer never came.
 | `matchblox merge api` | Merges the pull request of the session's leading ship, the same as `p` and a typed `y` on the board. It runs only while that ship waits for your merge and the last read gave its merge words (`gh pr merge <n> --squash --match-head-commit <sha>`); the service checks both again when it runs. Otherwise it is refused: `no ship of api waits for a merge`. The stoker cannot run it: `the stoker does not merge: p is yours`. |
 | `matchblox switch api --agent codex` | Saves handover evidence, then replaces the agent in the same pane: same name, directory, park, ship and chain. The new agent starts on its last account, else `default`, with match awareness and a prompt to continue from the saved evidence. Codex starts with workspace trust and workspace-write network access. `--extra "<words>"` adds your instructions for this switch after that prompt, and they win over the handover; `--extra` with `--handoff` or `--preview` is refused before the service is asked. `--handoff "<line>"` replaces the prompt with your exact task; `--handoff ''` starts no task and captures no handover. While the match works or waits, `--anyway` switches it mid-turn. Inside tmux, your client jumps after the switch runs. An idle Claude Code or Codex agent is first asked to write its task record, and the switch waits up to 3 minutes for it, with a line on stderr; `Ctrl-C` switches now from the evidence, and `--no-refresh` skips the wait. |
 | `matchblox switch api --agent codex --preview` | Reads the current handover evidence. It sends no agent input, writes no context files, and replaces no process. |
-| `matchblox recover` | Lists the agents your tmux server ran, from the recovery record: each with its tmux session, agent, folder and state. **live**: an agent runs that conversation now. **can reopen**: its folder is there, on the branch it had, and its saved history is on disk. **cannot reopen**: the line says why and the fix (a folder that is gone, another branch or another repository, no saved history, an agent that is not installed, a conversation that another Claude Code process has open, or a session that ran on Bedrock, Vertex or an API key set in your shell: that sign-in came from your shell, so the line gives the command to run there instead of reopening it on your default sign-in). It changes nothing. The service keeps the record in `recover.v2.json` in its state folder while your agents run: the agent, its conversation (it follows `/clear` and `/resume`), its tmux session, folder, checkout and tmux server. An agent you quit leaves the record. The agents of a server that died stay in it for 14 days. The record holds no transcript, prompt or environment value. Claude Code, Codex and Grok Build are recorded; a Grok Build line says its history is not checked, as matchblox does not read Grok Build's history. `--json` prints the lines as JSON. |
-| `matchblox recover --all` | Reopens each conversation that can reopen, each in a tmux session of its name on your server (`api-2` when `api` is taken), in its folder and on its account: `claude --resume <id>`, `codex resume <id>` or `cursor-agent --resume <id>`. It sends no prompt and replays no command: each agent waits for your next prompt. It says reopened only for an agent that still runs a moment later, `remain-on-exit` or not; one that exited at once is a cannot line with the command to run to see why, and its session is closed. It runs no git command that changes anything. A conversation that runs is left alone, so a second `recover --all` starts nothing. A line that could not reopen fails the command, with its fix. `matchblox recover api web` reopens those sessions only. `matchblox recover api --dir ~/src/api-moved` reopens a session whose folder moved, when the new folder is a checkout of the same repository (the same `origin`, or the same first commit) on the same branch; a relative `--dir` is read from the folder you run it in. An agent's pane may list them, but only you reopen them. |
+| `matchblox recover` | Lists the agents your tmux server ran, from the recovery record: each with its tmux session, agent, folder and state. **live**: an agent runs that conversation now. **can reopen**: its folder is there, on the branch it had, and its saved history is on disk. **cannot reopen**: the line says why and the fix (a folder that is gone, another branch or another repository, no saved history, an agent that is not installed, a conversation that another Claude Code process has open, or a session that ran on Bedrock, Vertex or an API key set in your shell: that sign-in came from your shell, so the line gives the command to run there instead of reopening it on your default sign-in). It changes nothing. The service keeps the record in `recover.v2.json` in its state folder while your agents run: the agent, its conversation (it follows `/clear` and `/resume`), its tmux session, folder, checkout and tmux server. An agent you quit leaves the record. The agents of a server that died stay in it for 14 days. An agent whose pane tmux keeps dead on a live server stays in it too, and so does one that the OS killed, or whose end matchblox cannot read (see [When the OS kills an agent for memory](#when-the-os-kills-an-agent-for-memory)). The record holds no transcript, prompt or environment value. Claude Code, Codex and Grok Build are recorded; a Grok Build line says its history is not checked, as matchblox does not read Grok Build's history. `--json` prints the lines as JSON. |
+| `matchblox recover --all` | Reopens each conversation that can reopen. A conversation whose pane tmux keeps dead opens again in that pane. Each other one opens in a tmux session of its name on your server (`api-2` when `api` is taken), in its folder and on its account: `claude --resume <id>`, `codex resume <id>` or `cursor-agent --resume <id>`. It sends no prompt and replays no command: each agent waits for your next prompt. It says reopened only for an agent that still runs a moment later, `remain-on-exit` or not; one that exited at once is a cannot line with the command to run to see why, and its session is closed. It runs no git command that changes anything. A conversation that runs is left alone, so a second `recover --all` starts nothing. A line that could not reopen fails the command, with its fix. `matchblox recover api web` reopens those sessions only. `matchblox recover api --dir ~/src/api-moved` reopens a session whose folder moved, when the new folder is a checkout of the same repository (the same `origin`, or the same first commit) on the same branch; a relative `--dir` is read from the folder you run it in. An agent's pane may list them, but only you reopen them. |
 | `matchblox scan` | Finds the Git repositories in your home folder (the folder itself, `~/dev`, `~/src`, `~/code`, `~/projects`, `~/work`, and `[git] repos` and `scan_roots`), four folders deep, so N's `where` offers them. They never show in Machine's git view. Running it is your yes: the service scans again every 30 minutes. `matchblox scan ~/w ~/oss` scans those folders instead of the usual ones; `matchblox scan off` stops the scans and forgets the list. It reads files only, runs no git and calls nothing on the network; the list stays on this host and the devices paired with it. On a Mac it skips the folders macOS guards unless you name them, and it skips network folders below a root; it waits as long as a scan can take, then prints what it found, each folder it skipped with its reason, and any error. An agent's pane cannot say yes for you. |
 
 An act typed in a pane of the stoker's tmux session is the stoker's, and so
@@ -718,6 +723,115 @@ pane.
 | `matchblox stoker step 1 --state doing "told api to rebase"` | Logs a step of the plan to the card: `doing`, `done`, `failed` or `waits`, and prints `step 1 logged: doing`. `--needs merge:#4556` asks you for a go the step needs: the stoker only asks, and only your `y` gives it; a guarded command the guard denies lands on the card by itself. |
 | `matchblox stoker step 0 --rule "compact on PR" --state done "compacted api"` | Logs what a standing rule of your ways did. |
 | `matchblox stoker when --ship 4573 --stage merged send api "rebase on main"` | Sets a trigger matchblox fires itself, once: at a pull request's stage (`ci`, `green`, `merged`, `live`, `red`) or, with `--rest <who>`, at the end of a session's turn. The hand is `send`, `compact`, `release` or `hold <who> --why "…"`. `--list` prints the run's triggers, `--drop <id>` drops one. |
+
+## When the OS kills an agent for memory
+
+When the OS kills an agent for memory, matchblox opens the same
+conversation again within seconds. It types no prompt, so the agent waits
+for your next one. You hear about it once: one alert, one buzz to your
+phone, and `r1` after the session's name in the list. The service runs
+it. No console needs to be open.
+
+### What matchblox reads
+
+matchblox reads why an agent ended only when its session ends, never on a
+timer. It reads these logs:
+
+- **systemd-oomd**, in your user journal: the record that the agent's unit
+  failed with the result `oom-kill`, or that systemd-oomd killed processes
+  in it. Only a record from your systemd user manager counts. A program
+  that writes the same words to the journal does not count.
+- **The kernel OOM killer**, in the kernel log (`journalctl -k`, or `dmesg`
+  on a host with no journalctl): `Out of memory: Killed process <pid>`, for
+  the agent or for a process under it that the last sample saw.
+- **jetsam on macOS**, in the unified log: a jetsam or memorystatus record
+  from the kernel for the agent's pid. This reading is not yet tested on a
+  real Mac.
+
+Your user reads the kernel log only in the `systemd-journal` group. Run
+`sudo usermod -aG systemd-journal <you>`, then log in again. Until then,
+matchblox shows one alert for the host: `matchblox cannot read the kernel
+log, so it cannot tell a kernel memory kill from a quit: add your user to
+the systemd-journal group (sudo usermod -aG systemd-journal <you>), then
+log in again.` An end that the user journal does not explain counts as a
+quit. Only an agent whose pane tmux keeps dead by a signal, or with no
+exit status and no signal, reads as `cause unknown`.
+
+### What it recovers, and what it never recovers
+
+It recovers an agent that the OS killed for memory. With
+`causes = ["oom", "crash"]`, it also recovers a crash: an agent in a pane
+that tmux keeps dead, which ended by a signal or with an exit status other
+than 0 and 130.
+
+It never recovers a calm end:
+
+- the agent exits with status 0;
+- you press `Ctrl+C` (status 130);
+- `matchblox kill` ends it, or `matchblox recover` closes a session it
+  started;
+- you close its tmux session or pane (`tmux kill-session`), and no log
+  says that the OS killed it;
+- the host or your systemd user manager stops.
+
+### The same pane or a new session
+
+With `same_pane = true` (the default), the agent opens again in its own
+pane when tmux still keeps that pane dead. tmux keeps a dead pane only
+with `remain-on-exit` on (`set -g remain-on-exit failed` in your tmux
+config). When the pane is gone, the agent opens in a new tmux session of
+its name, in its folder (`web-2` when `web` is taken). With
+`same_pane = false`, it always opens in a new session. A held session
+comes back held, and a chain member comes back in its chain.
+
+### The settings
+
+The `[recover]` part of the config sets it: `auto`, `causes`,
+`max_per_hour`, `wait_for_memory`, `delay`, `same_pane`, `nudge` and
+`skip`. See [Every key](config.md#every-key) for each key and its default.
+By default, matchblox waits 10 s after the kill, waits until less than
+85 % of memory is in use, and recovers one session 3 times in one hour.
+
+With `nudge` set, matchblox types one line to the agent when it first
+waits at its prompt after it is back. A dialog makes the line wait. The
+line is `matchblox opened this conversation again: the OS killed it for
+memory at 01:39.`, then your `nudge` text. The default is no line.
+
+### What you see, and what to do
+
+Each state is one alert line. `matchblox status` has each state under
+`recovered`, and `matchblox sessions --json` has the count of each
+session as `recovered`.
+
+| State | The line | What to do |
+|---|---|---|
+| back | `web was killed for memory at 01:39 and is back (r1)` | Nothing. Check that its last step finished. The phone buzzes once. |
+| waiting for memory | `web was killed for memory at 01:39. Memory use is 91 %: recover waits until it is below 85 %.` | Close what uses memory. Recover runs by itself when use is below the limit. |
+| off, after `max_per_hour` | `web was killed for memory 4 times in 1 hour. Recover is off for it: matchblox recover web brings it back.` | Find what uses the memory. Then run `matchblox recover web`. The phone buzzes once. |
+| off, by `b` | `web was killed for memory at 01:39. Recover is off for it: matchblox recover web brings it back.` | Run `matchblox recover web`. When it runs again, `b` on its row turns recover on again. |
+| marked, by `auto = false` or `skip` | `web was killed for memory at 01:39. matchblox does not recover it on its own: matchblox recover web brings it back.` | Run `matchblox recover web`. |
+| cause unknown | `web ended at 01:39 and matchblox cannot read why: …` | Do the fix that the line gives, for example: add your user to the `systemd-journal` group, or run `sudo sysctl kernel.dmesg_restrict=0`. The session stays in `matchblox recover`. |
+| failed | `web was killed for memory at 01:39 and could not come back: <why>.` | Run `matchblox recover web`. Its line gives the fix. The phone buzzes once. |
+
+A crash reads `crashed` in place of `was killed for memory`.
+
+### One session's switch
+
+`b` on a row in the list turns automatic memory recover off for that
+session, and on again (see [Keys](keys.md)). While it is off, the row
+shows `r off` after the name (`r1 off` after one recovery). The switch stays with the conversation after a `/clear`, after a
+recover and after a restart of the service. A new agent that you start in
+its pane does not take the switch: the switch goes.
+
+### Bring it back yourself
+
+`matchblox recover <name>` brings back a session in each state, also one
+that recover left off or marked. When tmux keeps its pane dead, it opens
+in that pane. A pane that the OS killed for memory stays in
+`matchblox recover` until its conversation runs again, or for 14 days.
+
+The service keeps the kills of the last hour in `memkills.v1.json` and the
+switches in `memrecover-off.v1.json`, in its state folder.
 
 ## The match
 

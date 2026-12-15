@@ -70,7 +70,7 @@ func (m Model) chatPanel(w, h int) []string {
 }
 
 // waitChat is the chat's place of v, a member of chain c that waits for
-// recover: when its server stopped, what the record keeps, the lines that
+// recover: why it waits and since when, what the record keeps, the lines that
 // wait for it, and the keys that act on it.
 func (m Model) waitChat(v state.MateView, c chainKey, w int) []string {
 	st, team, blank := m.st, m.chainLabel(c), strings.Repeat(" ", w)
@@ -86,7 +86,14 @@ func (m Model) waitChat(v state.MateView, c chainKey, w int) []string {
 			lines = append(lines, fit(" "+ink.Render(l), w))
 		}
 	}
-	say(st.muted, "Its tmux server stopped "+at+".")
+	cause := "Its tmux server stopped"
+	switch v.Wait.Why {
+	case state.WaitKilled:
+		cause = "Its agent was killed for memory"
+	case state.WaitStopped:
+		cause = "Its agent stopped"
+	}
+	say(st.muted, cause+" "+at+".")
 	say(st.muted, "Its conversation is saved: "+v.Wait.Agent+" "+v.Wait.Conversation)
 	say(st.muted, "It stays in "+team+" until it is back, or until the record forgets it on "+v.Wait.Forget.Local().Format("2 Jan")+".")
 	switch {

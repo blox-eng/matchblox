@@ -256,8 +256,8 @@ func (m Model) listKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 			return m.answerKey(s, bkey.Matches(k, bk.Approve))
 		}
 		cmd = m.notice("no approval waits here")
-	case m.footAt > 0 && bkey.Matches(k, append([]bkey.Binding{mk.Park, bk.Copy, bk.Chain, bk.Menu}, m.rowActKeys()...)...):
-		cmd = m.notice(strings.Join([]string{mk.Park.Help().Key, bk.Copy.Help().Key, bk.Chain.Help().Key, bk.Menu.Help().Key}, " ") +
+	case m.footAt > 0 && bkey.Matches(k, append([]bkey.Binding{mk.Park, mk.MemRecover, bk.Copy, bk.Chain, bk.Menu}, m.rowActKeys()...)...):
+		cmd = m.notice(strings.Join([]string{mk.Park.Help().Key, mk.MemRecover.Help().Key, bk.Copy.Help().Key, bk.Chain.Help().Key, bk.Menu.Help().Key}, " ") +
 			" act on a session · " + sk.Up.Help().Key + " chooses one")
 	case bkey.Matches(k, sk.Up) && m.footAt > 0:
 		m.footAt--
@@ -302,7 +302,7 @@ func (m Model) listKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 		}
 	case bkey.Matches(k, bk.Menu) && (ok || m.chosenSide().waits()):
 		m = m.openMenuOnChosen()
-	case !ok && bkey.Matches(k, append(m.rowActKeys(), bk.Menu, bk.Copy, mk.Park)...):
+	case !ok && bkey.Matches(k, append(m.rowActKeys(), bk.Menu, bk.Copy, mk.Park, mk.MemRecover)...):
 		cmd = m.notice(m.noRowWhy())
 	case bkey.Matches(k, bk.Host):
 		if said := m.turnHost(); said != "" {
@@ -322,7 +322,7 @@ func (m Model) listKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 		cmd = m.boardChainOf(s, ok)
 	case bkey.Matches(k, bk.Copy):
 		cmd = m.boardCopy(s, ok)
-	case bkey.Matches(k, mk.Park) && ok:
+	case bkey.Matches(k, mk.Park, mk.MemRecover) && ok:
 		return m.onCard(s).key(k)
 	case bkey.Matches(k, m.rowActKeys()...) && ok:
 		return m.rowAct(k, s)

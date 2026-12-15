@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1454,5 +1455,78 @@ func TestAStokerHeldSessionDoesNotBuzz(t *testing.T) {
 	s.handle(d)
 	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
 		t.Fatalf("a session the stoker holds buzzed: %+v", ev)
+	}
+}
+
+// memDoc is web (c1) in %4, with its memory recovery row in state st.
+func memDoc(st string, count int) state.Doc {
+	x := sess("c1", false, t0)
+	x.Name = "web"
+	d := doc([]sample.Session{x}, nil)
+	line := fmt.Sprintf("web was killed for memory at 01:39 and is back (r%d)", count)
+	if st != state.RecoverBack {
+		line = "web was killed for memory at 01:39. Memory use is 91 %: recover waits until it is below 85 %."
+	}
+	d.Recovered = map[string]state.Recovered{"c1": {Name: "web", Pane: "%c1", Count: count, State: st, Line: line}}
+	return d
+}
+
+// TestRecoveryIsOneBuzz: a recovery buzzes once with its line; the next
+// doc does not buzz it again, the next recovery does, and a wait for
+// memory never buzzes.
+func TestRecoveryIsOneBuzz(t *testing.T) {
+	r := &fakeRelay{}
+	p, key := phone(t, "a", true, false)
+	c := &clock{t: t0}
+	s := newSender(t, r, c, p)
+	s.handle(memDoc(state.RecoverBack, 1))
+	ev := ofKind(r.take(), "device")
+	if len(ev) != 1 {
+		t.Fatalf("buzz events %+v, want one", ev)
+	}
+	var body buzzBody
+	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := openWith(t, key.Bytes(), body.Buzz.Sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "work-1 · web was killed for memory at 01:39 and is back (r1)"; string(plain) != want {
+		t.Fatalf("sealed %q, want %q", plain, want)
+	}
+	if body.Buzz.N != s.n.Session("c1") || strings.Contains(string(ev[0].Payload), "web") {
+		t.Fatalf("buzz %s, want c1's number and no name in clear", ev[0].Payload)
+	}
+	for i, step := range []struct {
+		st     string
+		count  int
+		buzzes int
+	}{
+		{state.RecoverBack, 1, 0},
+		{state.RecoverWaiting, 1, 0},
+		{state.RecoverBack, 2, 1},
+	} {
+		c.add(time.Minute)
+		s.handle(memDoc(step.st, step.count))
+		if got := len(ofKind(r.take(), "device")); got != step.buzzes {
+			t.Fatalf("step %d (%s r%d): %d buzzes, want %d", i, step.st, step.count, got, step.buzzes)
+		}
+	}
+}
+
+// TestRecoverOffDoesNotBuzz: a kill whose recover the builder turned off
+// (auto off, skip or b) tells the console only: no buzz.
+func TestRecoverOffDoesNotBuzz(t *testing.T) {
+	r := &fakeRelay{}
+	p, _ := phone(t, "a", true, false)
+	s := newSender(t, r, &clock{t: t0}, p)
+	d := memDoc(state.RecoverMarked, 0)
+	d.Recovered["c1"] = state.Recovered{Name: "web", Pane: "%c1", State: state.RecoverMarked, Line: "web was killed for memory at 01:39. matchblox does not recover it on its own: matchblox recover web brings it back."}
+	s.handle(d)
+	d.Recovered["c1"] = state.Recovered{Name: "web", Pane: "%c1", State: state.RecoverOff, Switched: true, Line: "web was killed for memory at 01:39. Recover is off for it: matchblox recover web brings it back."}
+	s.handle(d)
+	if ev := ofKind(r.take(), "device"); len(ev) != 0 {
+		t.Fatalf("buzzes %+v, want none", ev)
 	}
 }

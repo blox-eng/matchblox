@@ -375,11 +375,13 @@ func TestInputPastTheCapIsRefused(t *testing.T) {
 func TestInputSendsControlBytes(t *testing.T) {
 	server := tmuxtest.Server(t)
 	tmux := tmuxOn(t, server)
-	xa, a := agentOn(t, tmux, server, api, "trap 'echo STOPPED-BY-C-C' INT; sleep 30; exec cat")
+	xa, a := agentOn(t, tmux, server, api, "trap 'echo STOPPED-BY-C-C' INT; echo TRAP-SET; sleep 30; exec cat")
 	s := listed(t, xa)
 	c := helloOver(t, s, 0, proto.Hello{Client: proto.ClientPhone, Device: phone})
 	stream := openOver(t, c, "o1", proto.PaneOpen{ID: sample.PhoneID(xa), Cols: 40, Rows: 20}).Stream
 	repliesOf(c)
+	// A C-c before the trap ends the shell, and tmux closes its pane.
+	until(t, "the trap is set", func() bool { return strings.Contains(tmux("capture-pane", "-p", "-t", a), "TRAP-SET") })
 
 	_ = c.Send(proto.KindInput, "i1", proto.PaneInput{Stream: stream, Data: []byte("\x03")})
 	until(t, "the sleep ended by C-c", func() bool { return strings.Contains(tmux("capture-pane", "-p", "-t", a), "STOPPED-BY-C-C") })

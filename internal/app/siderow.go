@@ -66,7 +66,7 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	case !isPending:
 	case pending.kind == actKill:
 		says = "killing"
-	case pending.kind == actPark && pending.park:
+	case pending.kind == actPark && pending.want:
 		says = "parking"
 	case pending.kind == actPark:
 		says = "letting go"
@@ -112,8 +112,12 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if m.chainPlace(s) >= 0 {
 		left += m.st.accent.Render("▸") + " "
 	}
-	room := w - lipgloss.Width(left+right) - 1
-	line := spread(left+name.Render(ansi.Truncate(title, max(room, 1), "…")), right, w)
+	recMark := m.recoverMark(s)
+	if recMark != "" {
+		recMark = " " + m.st.faint.Render(recMark)
+	}
+	room := w - lipgloss.Width(left+right+recMark) - 1
+	line := spread(left+name.Render(ansi.Truncate(title, max(room, 1), "…"))+recMark, right, w)
 	if !two {
 		return []string{line}
 	}
@@ -277,7 +281,7 @@ func (m Model) chainHead(u sideUnit, w int, lit bool) string {
 
 // waitRow is the row of a chain member that waits for recover: the link,
 // ◌ and its name, and "waits for recover", in the wait color. The chosen
-// row has a second line: when its server stopped, and the keys. On a desk
+// row has a second line: why it waits and since when, and the keys. On a desk
 // the console draws no chat, so this line carries the facts.
 func (m Model) waitRow(v state.MateView, w int, link sideLink, chosen bool) []string {
 	ink := m.st.faint
@@ -297,9 +301,20 @@ func (m Model) waitRow(v state.MateView, w int, link sideLink, chosen bool) []st
 		return []string{line}
 	}
 	at, _ := m.stoppedAt(v.Wait.Since)
-	says := "its server stopped " + at + " · " + m.keys.side.Enter.Help().Key + " reopen · " + m.keys.board.Menu.Help().Key + " menu"
+	says := waitCause(v.Wait.Why) + " " + at + " · " + m.keys.side.Enter.Help().Key + " reopen · " + m.keys.board.Menu.Help().Key + " menu"
 	pad := "   " + ink.Render(rest) + "  "
 	return []string{line, fit(pad+m.st.faint.Render(ansi.Truncate(says, max(w-lipgloss.Width(pad), 0), "…")), w)}
+}
+
+// waitCause says why a member waits for recover, short for a row.
+func waitCause(why string) string {
+	switch why {
+	case state.WaitKilled:
+		return "killed for memory"
+	case state.WaitStopped:
+		return "its agent stopped"
+	}
+	return "its server stopped"
 }
 
 // stoppedAt is t in local time: the clock when t is today, else the day

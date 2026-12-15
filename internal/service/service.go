@@ -4,6 +4,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -35,6 +36,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/limits"
+	"github.com/blox-eng/matchblox/internal/memkill"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panestream"
@@ -130,6 +132,20 @@ type Service struct {
 	// Recovery is the record of the agents on the builder's tmux server,
 	// for matchblox recover (#215). Nil: none kept.
 	Recovery *recovery.Store
+	// Cgroup reads a process's cgroup path, for the unit an entry of
+	// Recovery keeps. Nil: /proc.
+	Cgroup func(pid int) string
+	// MemKill reads why an agent ended, and its Run runs systemctl too.
+	// Zero: the host's logs.
+	MemKill memkill.Reader
+	// RecoverConf says how an agent the OS killed comes back ([recover]).
+	RecoverConf config.Recover
+	// Kills are the memory kills of each conversation in the last hour.
+	// Nil: kept in memory.
+	Kills *KillLog
+	// MemOff are the conversations whose memory recover the builder turned
+	// off with b. Nil: kept in memory once b is pressed.
+	MemOff *MemOff
 	// NightEnds is when a night turns the stoker off ("07:00").
 	NightEnds string
 	// StokerServer is the tmux server (-L) matchblox keeps the stoker agent
@@ -332,6 +348,12 @@ type Service struct {
 	recovering  sync.Mutex
 	reopened    map[string]reopenedAt
 	unconfirmed map[string]unconfirmedAt
+	// units is the cgroup unit of each agent process, read once while it
+	// runs. Under mu.
+	units map[procAt]string
+	// mem is the state of the memory kills recover brings back (memkill.go).
+	mem   memState
+	memWG sync.WaitGroup
 	// settle is how long recover waits before it checks that each agent it
 	// reopened still runs (0: recoverSettle).
 	settle time.Duration
@@ -574,6 +596,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		ChainsNotice: cfg.Chains.Notice,
 		ChainsSend:   cfg.Chains.Send,
 		UpdateMode:   cfg.Update.ModeOr(),
+		RecoverConf:  cfg.Recover,
 	}
 	if s.interval <= 0 {
 		s.interval = 2 * time.Second
@@ -655,6 +678,7 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 	// timeout.
 	s.restRun.wait()
 	s.headRun.wait()
+	s.memWG.Wait()
 	if !s.typingActs.wait(typingWait) {
 		fmt.Fprintln(os.Stderr, "matchblox: an act still typed into a pane after", typingWait, "and was cut off")
 	}
@@ -871,6 +895,14 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		}
 		s.cur.Holds = s.Holds.List()
 	}
+	if s.MemOff != nil {
+		for _, x := range s.cur.Sessions {
+			if err := s.MemOff.Rebind(x); err != nil {
+				s.cur.Errors = append(s.cur.Errors, "memory recover switches: "+err.Error())
+			}
+		}
+		s.cur.RecoverOff = s.MemOff.IDs()
+	}
 	if s.Numbers != nil {
 		s.numberLocked(s.sampleMissedLocked())
 	}
@@ -886,9 +918,14 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	s.cur.Chains = chainsView(s.Chains, s.waiting)
 	var live []recovery.Entry
+	var dead map[string]bool
 	var alive map[string]string
 	if s.Recovery != nil {
-		live, alive = recordable(s.cur.Sessions, snap.Panes)
+		live, dead, alive = recordable(s.cur.Sessions, snap.Panes, s.unitsLocked(s.cur.Sessions))
+		read := cmp.Or(snap.Read, snap.At)
+		for i := range live {
+			live[i].Alive = read
+		}
 	}
 	s.expireFocus(s.now())
 	s.cur.Push = s.PushOff
@@ -904,9 +941,15 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.markMatches(snap.Sessions)
 	if s.Recovery != nil {
 		// Out of the lock: it reads the checkout of a new agent's folder.
-		if err := s.Recovery.Update(live, alive, s.now()); err != nil {
+		ended, err := s.Recovery.Update(live, dead, alive, s.now())
+		if err != nil {
 			doc.Errors = append(slices.Clip(doc.Errors), "recovery record: "+err.Error())
 		}
+		s.memEnded(ended, snap.Panes)
+		s.memSample(snap)
+		s.mu.Lock()
+		doc.Recovered, doc.Alerts = s.cur.Recovered, s.cur.Alerts
+		s.mu.Unlock()
 	}
 	rec(doc)
 	if s.Push != nil {

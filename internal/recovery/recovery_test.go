@@ -43,8 +43,8 @@ func ids(s *Store) string {
 func TestTheRecordFollowsTheConversation(t *testing.T) {
 	s := open(t, t.TempDir())
 	alive := map[string]string{"/tmp/tmux-501/default": "100@1"}
-	must(t, s.Update([]Entry{live("a")}, alive, t0))
-	must(t, s.Update([]Entry{live("b")}, alive, t0.Add(time.Second)))
+	must(t, update(s, []Entry{live("a")}, alive, t0))
+	must(t, update(s, []Entry{live("b")}, alive, t0.Add(time.Second)))
 	if got := ids(s); got != "b" {
 		t.Fatalf("after /clear the record holds %q, want b", got)
 	}
@@ -55,8 +55,8 @@ func TestTheRecordFollowsTheConversation(t *testing.T) {
 func TestAQuitAgentLeavesTheRecord(t *testing.T) {
 	s := open(t, t.TempDir())
 	alive := map[string]string{"/tmp/tmux-501/default": "100@1"}
-	must(t, s.Update([]Entry{live("a")}, alive, t0))
-	must(t, s.Update(nil, alive, t0.Add(time.Second)))
+	must(t, update(s, []Entry{live("a")}, alive, t0))
+	must(t, update(s, nil, alive, t0.Add(time.Second)))
 	if got := ids(s); got != "" {
 		t.Fatalf("a quit agent stays in the record: %q", got)
 	}
@@ -72,12 +72,12 @@ func TestALostServerKeepsItsAgents(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			s := open(t, dir)
-			must(t, s.Update([]Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
-			must(t, s.Update(nil, alive, t0.Add(time.Hour)))
+			must(t, update(s, []Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
+			must(t, update(s, nil, alive, t0.Add(time.Hour)))
 			if got := ids(open(t, dir)); got != "a" {
 				t.Fatalf("after the server loss the file holds %q, want a", got)
 			}
-			must(t, s.Update(nil, alive, t0.Add(ExpireAfter)))
+			must(t, update(s, nil, alive, t0.Add(ExpireAfter)))
 			if got := ids(s); got != "" {
 				t.Fatalf("an entry older than ExpireAfter stays: %q", got)
 			}
@@ -90,10 +90,10 @@ func TestALostServerKeepsItsAgents(t *testing.T) {
 // pane, and both entries stay.
 func TestANewServerDoesNotOverwriteTheLostOne(t *testing.T) {
 	s := open(t, t.TempDir())
-	must(t, s.Update([]Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
+	must(t, update(s, []Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
 	b := live("b")
 	b.ServerPID, b.ServerStart = "200", "2"
-	must(t, s.Update([]Entry{b}, map[string]string{"/tmp/tmux-501/default": "200@2"}, t0.Add(time.Minute)))
+	must(t, update(s, []Entry{b}, map[string]string{"/tmp/tmux-501/default": "200@2"}, t0.Add(time.Minute)))
 	if got := ids(s); got != "a,b" {
 		t.Fatalf("the record holds %q, want a,b", got)
 	}
@@ -104,10 +104,10 @@ func TestANewServerDoesNotOverwriteTheLostOne(t *testing.T) {
 // one live entry and nothing to reopen.
 func TestAReopenedConversationHasOneEntry(t *testing.T) {
 	s := open(t, t.TempDir())
-	must(t, s.Update([]Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
+	must(t, update(s, []Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
 	a := live("a")
 	a.ServerPID, a.ServerStart, a.Pane = "200", "2", "%0"
-	must(t, s.Update([]Entry{a}, map[string]string{"/tmp/tmux-501/default": "200@2"}, t0.Add(time.Minute)))
+	must(t, update(s, []Entry{a}, map[string]string{"/tmp/tmux-501/default": "200@2"}, t0.Add(time.Minute)))
 	if l := s.List(); len(l) != 1 || l[0].ServerPID != "200" {
 		t.Fatalf("the record holds %+v, want one entry on server 200", l)
 	}
@@ -117,7 +117,7 @@ func TestAReopenedConversationHasOneEntry(t *testing.T) {
 // branch of its folder, for recover to check before it reopens.
 func TestTheRecordKeepsTheCheckout(t *testing.T) {
 	s := open(t, t.TempDir())
-	must(t, s.Update([]Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
+	must(t, update(s, []Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0))
 	if l := s.List(); len(l) != 1 || l[0].Repo != "/src/api" || l[0].Branch != "main" || !l[0].Seen.Equal(t0) {
 		t.Fatalf("the entry is %+v", l)
 	}
@@ -165,8 +165,8 @@ func TestABrokenRecoveryRecordStays(t *testing.T) {
 // the lost agents stay.
 func TestARebootedServerWithTheLostPidKeepsTheRecord(t *testing.T) {
 	s := open(t, t.TempDir())
-	must(t, s.Update([]Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": Server("100", "1")}, t0))
-	must(t, s.Update(nil, map[string]string{"/tmp/tmux-501/default": Server("100", "9")}, t0.Add(time.Hour)))
+	must(t, update(s, []Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": Server("100", "1")}, t0))
+	must(t, update(s, nil, map[string]string{"/tmp/tmux-501/default": Server("100", "9")}, t0.Add(time.Hour)))
 	if got := ids(s); got != "a" {
 		t.Fatalf("a new server with the lost pid emptied the record: %q", got)
 	}
@@ -184,7 +184,7 @@ func TestAHungGitDoesNotHoldTheRecord(t *testing.T) {
 	done := make(chan error, 1)
 	start := time.Now()
 	go func() {
-		done <- s.Update([]Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0)
+		done <- update(s, []Entry{live("a")}, map[string]string{"/tmp/tmux-501/default": "100@1"}, t0)
 	}()
 	time.Sleep(100 * time.Millisecond)
 	listed := make(chan struct{})
@@ -211,15 +211,15 @@ func TestAHungGitDoesNotHoldTheRecord(t *testing.T) {
 func TestASlowGitKeepsTheCheckout(t *testing.T) {
 	s := open(t, t.TempDir())
 	alive := map[string]string{"/tmp/tmux-501/default": "100@1"}
-	must(t, s.Update([]Entry{live("a")}, alive, t0))
+	must(t, update(s, []Entry{live("a")}, alive, t0))
 	s.Git = func(string) Checkout { return Checkout{Unread: true} }
-	must(t, s.Update([]Entry{live("a")}, alive, t0.Add(2*refresh)))
+	must(t, update(s, []Entry{live("a")}, alive, t0.Add(2*refresh)))
 	if l := s.List(); len(l) != 1 || l[0].Repo != "/src/api" || l[0].Branch != "main" || l[0].Unread || !l[0].Seen.Equal(t0.Add(2*refresh)) {
 		t.Fatalf("after a slow git the entry is %+v", l)
 	}
 	b := live("b")
 	b.Pane = "%4"
-	must(t, s.Update([]Entry{live("a"), b}, alive, t0.Add(4*refresh)))
+	must(t, update(s, []Entry{live("a"), b}, alive, t0.Add(4*refresh)))
 	for _, e := range s.List() {
 		if e.ConversationID == "b" && (!e.Unread || e.Repo != "") {
 			t.Fatalf("a new entry git never answered for: %+v", e)
@@ -242,7 +242,7 @@ func TestAHungGitHoldsTheSampleOnce(t *testing.T) {
 		many = append(many, e)
 	}
 	start := time.Now()
-	must(t, s.Update(many, nil, t0))
+	must(t, update(s, many, nil, t0))
 	if d := time.Since(start); d > gitWait+2*time.Second {
 		t.Fatalf("five hung reads held Update %v", d)
 	}
@@ -302,7 +302,7 @@ func TestTheRecordKeepsNoOriginCredential(t *testing.T) {
 	must(t, err)
 	e := live("a")
 	e.Cwd = dir
-	must(t, s.Update([]Entry{e}, nil, t0))
+	must(t, update(s, []Entry{e}, nil, t0))
 	b, err := os.ReadFile(filepath.Join(rec, File))
 	must(t, err)
 	if strings.Contains(string(b), token) || strings.Contains(string(b), "x-access-token") {
@@ -323,5 +323,51 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// update is Update with no dead pane, for the tests that read only the
+// record.
+func update(s *Store, live []Entry, alive map[string]string, now time.Time) error {
+	_, err := s.Update(live, nil, alive, now)
+	return err
+}
+
+// TestADeadPaneKeepsItsAgent: the agent died and tmux kept its pane dead
+// on a server that still runs (#565). The record keeps the entry, marked
+// dead, in the file too, so recover finds it.
+func TestADeadPaneKeepsItsAgent(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	alive := map[string]string{"/tmp/tmux-501/default": "100@1"}
+	a := live("a")
+	must(t, update(s, []Entry{a}, alive, t0))
+	_, err := s.Update(nil, map[string]bool{a.key(): true}, alive, t0.Add(time.Second))
+	must(t, err)
+	for name, st := range map[string]*Store{"store": s, "reopened file": open(t, dir)} {
+		got := st.List()
+		if len(got) != 1 || got[0].ConversationID != "a" || !got[0].Dead {
+			t.Fatalf("%s: the record holds %+v, want a, dead", name, got)
+		}
+	}
+}
+
+// TestUpdateReturnsWhatEnded: an agent that was live and is not now, on a
+// server that still runs, ended in this sample, once.
+func TestUpdateReturnsWhatEnded(t *testing.T) {
+	s := open(t, t.TempDir())
+	alive := map[string]string{"/tmp/tmux-501/default": "100@1"}
+	a := live("a")
+	must(t, update(s, []Entry{a}, alive, t0))
+	dead := map[string]bool{a.key(): true}
+	ended, err := s.Update(nil, dead, alive, t0.Add(time.Second))
+	must(t, err)
+	if len(ended) != 1 || ended[0].ConversationID != "a" || !ended[0].Dead {
+		t.Fatalf("ended = %+v, want a, dead", ended)
+	}
+	ended, err = s.Update(nil, dead, alive, t0.Add(2*time.Second))
+	must(t, err)
+	if len(ended) != 0 {
+		t.Fatalf("the same state ended %+v again", ended)
 	}
 }

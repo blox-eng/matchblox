@@ -1230,3 +1230,37 @@ func TestSendResolvesAWaitingMate(t *testing.T) {
 		t.Fatalf("printed %q, err %v", buf.String(), err)
 	}
 }
+
+// TestSessionsJSONHasRecovered: a session matchblox recovered says how
+// often, in sessions --json, on its line and in status's JSON.
+func TestSessionsJSONHasRecovered(t *testing.T) {
+	var d state.Doc
+	d.Sessions = []sample.Session{{Name: "web", Pane: "%4", SessionID: "c1"}, {Name: "api", Pane: "%5", SessionID: "c2"}}
+	d.Recovered = map[string]state.Recovered{"c1": {Name: "web", Pane: "%4", Count: 1, State: state.RecoverBack}}
+	var b bytes.Buffer
+	if err := writeSessions(&b, d, true); err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(b.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0]["recovered"] != 1.0 || rows[1]["recovered"] != nil {
+		t.Fatalf("rows %v, want recovered 1 for web alone", rows)
+	}
+	b.Reset()
+	if err := writeSessions(&b, d, false); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	if !strings.HasSuffix(lines[0], " r1") || strings.HasSuffix(lines[1], " r1") {
+		t.Fatalf("%q, want web's line to end in r1", b.String())
+	}
+	st, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(st), `"recovered":{"c1":{"name":"web"`) {
+		t.Fatalf("status JSON %s, want recovered", st)
+	}
+}

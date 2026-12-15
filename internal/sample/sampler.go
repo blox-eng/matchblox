@@ -102,8 +102,11 @@ type Session struct {
 	Burn30m    int           `json:"burn_30m_tokens"`
 	CPU        float64       `json:"cpu_pct"` // whole process tree, 100 = one core
 	Procs      int           `json:"procs"`
-	Do         string        `json:"do,omitempty"` // compact | clear
-	Why        string        `json:"why,omitempty"`
+	// Tree are the pids under the agent's process in this sample: a
+	// kernel memory kill may name one of them.
+	Tree []int  `json:"-"`
+	Do   string `json:"do,omitempty"` // compact | clear
+	Why  string `json:"why,omitempty"`
 	// Progress is the bar the agent drew in its last reply with text.
 	Progress *Progress `json:"progress,omitempty"`
 	// LastLine and Asks are read from the pane of an agent without an
@@ -206,7 +209,10 @@ type Machine struct {
 }
 
 type Snapshot struct {
-	At       time.Time `json:"at"`
+	At time.Time `json:"at"`
+	// Read is when the process table that Sessions come from was read: a
+	// sample between two reads reuses the last one.
+	Read     time.Time `json:"-"`
 	Machine  Machine   `json:"machine"`
 	Sessions []Session `json:"sessions"`
 	// Children are agents another agent started, each under its Parent. They
@@ -499,6 +505,7 @@ func (s *Sampler) Sample() Snapshot {
 		s.scan(now)
 	}
 	l := s.last
+	snap.Read = s.procAt
 	snap.Sessions, snap.Children, snap.IdlePanes, snap.Orphans, snap.Top, snap.Exited = l.Sessions, l.Children, l.IdlePanes, l.Orphans, l.Top, l.Exited
 	snap.Heavy = l.Heavy
 	snap.Containers, snap.Groups, snap.GitPolling, snap.Limits, snap.Panes = l.Containers, l.Groups, l.GitPolling, l.Limits, l.Panes
@@ -787,11 +794,11 @@ func (s *Sampler) sampleSessions(snap *Snapshot, panes []Pane, procs map[int]pro
 		pane := byID[paneID]
 		hosting[paneID] = true
 
-		cpu, n := s.treeCPU(pid, procs, children, dt)
+		cpu, tree := s.treeCPU(pid, procs, children, dt)
 		_, cwd := s.readableAs(pid)
 		sess := Session{
 			PID: pid, Start: p.StartTime, Pane: paneID, Target: pane.Target, Tab: pane.Window, Cwd: cwd,
-			Agent: agent, Version: ref.version, VersionWhy: ref.versionWhy, CPU: cpu, Procs: n, Context: "unknown",
+			Agent: agent, Version: ref.version, VersionWhy: ref.versionWhy, CPU: cpu, Procs: len(tree) + 1, Tree: tree, Context: "unknown",
 		}
 		env := s.envOf(pid, key)
 		sess.MatchContext = env.matchContext
@@ -1387,24 +1394,27 @@ func (s *Sampler) ownerPane(pid int, key procKey, procs map[int]procfs.Proc, byP
 	return walked
 }
 
-func (s *Sampler) treeCPU(root int, procs map[int]procfs.Proc, children map[int][]int, dt float64) (float64, int) {
+// treeCPU is the CPU of root's process tree, and the pids under root.
+func (s *Sampler) treeCPU(root int, procs map[int]procfs.Proc, children map[int][]int, dt float64) (float64, []int) {
 	var ticks uint64
-	n := 0
+	var tree []int
 	stack := []int{root}
 	for len(stack) > 0 {
 		pid := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		p := procs[pid]
-		n++
+		if pid != root {
+			tree = append(tree, pid)
+		}
 		if prev, ok := s.prevProc[pid]; ok && prev.StartTime == p.StartTime && p.Ticks >= prev.Ticks {
 			ticks += p.Ticks - prev.Ticks
 		}
 		stack = append(stack, children[pid]...)
 	}
 	if dt == 0 {
-		return 0, n
+		return 0, tree
 	}
-	return 100 * float64(ticks) / procfs.ClockTicks / dt, n
+	return 100 * float64(ticks) / procfs.ClockTicks / dt, tree
 }
 
 func (s *Sampler) homeAs() string {

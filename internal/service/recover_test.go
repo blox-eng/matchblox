@@ -60,7 +60,7 @@ func publishOn(s *Service, pid string, sessions ...sample.Session) {
 		panes = append(panes, sample.Pane{ID: x.Pane, Target: x.Target, Socket: recSock, Server: pid, ServerStart: "1" + pid})
 	}
 	panes = append(panes, sample.Pane{ID: "%99", Target: "shell:1.0", Socket: recSock, Server: pid, ServerStart: "1" + pid})
-	s.publish(sample.Snapshot{At: time.Now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
 }
 
 // loseServer: the builder's server died, and a new one runs only a shell.
@@ -323,7 +323,7 @@ func TestRecoverTakesAFreeName(t *testing.T) {
 	s, ran := recoverTest(t)
 	api := agentIn(t, s, "claude", "c1", "api", "%3")
 	publishOn(s, "100", api)
-	s.publish(sample.Snapshot{At: time.Now(), Panes: []sample.Pane{{ID: "%0", Target: "api:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Panes: []sample.Pane{{ID: "%0", Target: "api:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
 	res := recoverAct(t, s, proto.Recover{All: true}, "")
 	if r := rows(res)["api"]; r.State != proto.RecoverReopened || r.As != "api-2" {
 		t.Fatalf("row %+v", r)
@@ -745,7 +745,7 @@ func TestRecoverRetryAfterListCTAListsAs(t *testing.T) {
 	s, ran := recoverTest(t)
 	web := agentIn(t, s, "codex", "x1", "web", "%4")
 	publishOn(s, "100", web)
-	s.publish(sample.Snapshot{At: time.Now(), Panes: []sample.Pane{{ID: "%0", Target: "web:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
+	s.publish(sample.Snapshot{At: s.now(), Panes: []sample.Pane{{ID: "%0", Target: "web:1.0", Socket: recSock, Server: "200"}}}, func(state.Doc) {})
 	s.TmuxOut = func([]string) (string, error) { return "", &exec.ExitError{} }
 	res := recoverAct(t, s, proto.Recover{All: true}, "")
 	if r := rows(res)["web"]; r.State != proto.RecoverCannot || r.As != "web-2" || r.Why != recoverListRetryWhy {
@@ -910,5 +910,159 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// deadOn samples the sessions on the builder's server "100", where pane
+// dead still shows, with its agent gone.
+func deadOn(s *Service, dead string, sessions ...sample.Session) {
+	panes := []sample.Pane{{ID: dead, Target: "web:1.0", Socket: recSock, Server: "100", ServerStart: "1100", Dead: true, DeadSignal: 9}}
+	for _, x := range sessions {
+		panes = append(panes, sample.Pane{ID: x.Pane, Target: x.Target, Socket: recSock, Server: "100", ServerStart: "1100"})
+	}
+	s.publish(sample.Snapshot{At: s.now(), Sessions: sessions, Panes: panes}, func(state.Doc) {})
+}
+
+// TestRecordableKeepsPIDAndUnit: the entry names the agent's process and
+// the cgroup unit it ran in, which tell later why it ended. The cgroup is
+// read once for a process, not at each sample.
+func TestRecordableKeepsPIDAndUnit(t *testing.T) {
+	s, _ := recoverTest(t)
+	reads := 0
+	s.Cgroup = func(pid int) string {
+		reads++
+		if pid != 4242 {
+			return ""
+		}
+		return "/user.slice/user-1000.slice/user@1000.service/app.slice/tmux-spawn-1.scope"
+	}
+	web := agentIn(t, s, "claude", "c1", "web", "%4")
+	web.PID, web.Start = 4242, 7
+	publishOn(s, "100", web)
+	publishOn(s, "100", web)
+	got := s.Recovery.List()
+	if len(got) != 1 || got[0].PID != 4242 || got[0].Unit != "tmux-spawn-1.scope" {
+		t.Fatalf("the record holds %+v, want pid 4242 in tmux-spawn-1.scope", got)
+	}
+	if reads != 1 {
+		t.Fatalf("the cgroup was read %d times, want 1", reads)
+	}
+}
+
+// TestRecoverFindsADeadPaneOnALiveServer: the agent in web died and tmux
+// kept its pane, on a server that still runs (#565). recover lists web as
+// ready, and recover web does not say it is not in the record.
+func TestRecoverFindsADeadPaneOnALiveServer(t *testing.T) {
+	s, _ := recoverTest(t)
+	web := agentIn(t, s, "claude", "c1", "web", "%4")
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	if r := rows(recoverAct(t, s, proto.Recover{}, ""))["web"]; r.State != proto.RecoverReady {
+		t.Fatalf("row %+v, want ready", r)
+	}
+	if res := recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""); strings.Contains(res.Err, "no session web") {
+		t.Fatalf("recover web: %s", res.Err)
+	}
+}
+
+// respawnCalls are the respawn-pane steps in ran.
+func respawnCalls(ran [][]string) [][]string {
+	var out [][]string
+	for _, argv := range ran {
+		if slices.Contains(argv, "respawn-pane") {
+			out = append(out, argv)
+		}
+	}
+	return out
+}
+
+// TestRecoverRespawnsADeadPane: the agent in web died and tmux kept its
+// pane %4. recover web opens the conversation again in %4, not in a new
+// session.
+func TestRecoverRespawnsADeadPane(t *testing.T) {
+	s, ran := recoverTest(t)
+	web := agentIn(t, s, "claude", "x1", "web", "%4")
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	respawned := false
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		respawned = respawned || slices.Contains(argv, "respawn-pane")
+		return run(argv)
+	}
+	s.TmuxOut = func([]string) (string, error) {
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", !respawned), nil
+	}
+	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
+	if r.State != proto.RecoverReopened || r.As != "web" {
+		t.Fatalf("row %+v, want reopened as web", r)
+	}
+	steps := respawnCalls(*ran)
+	if len(steps) != 1 {
+		t.Fatalf("respawn steps %q, want 1; ran %q", steps, *ran)
+	}
+	argv := steps[0]
+	i := slices.Index(argv, "respawn-pane")
+	if !slices.Equal(argv[i:i+6], []string{"respawn-pane", "-k", "-t", "%4", "-c", web.Cwd}) ||
+		!slices.Equal(argv[len(argv)-3:], []string{"claude", "--resume", "x1"}) {
+		t.Fatalf("respawn step %q", argv)
+	}
+	if n := newSessionCalls(*ran); n != 0 {
+		t.Fatalf("recover ran %d new-session steps, want 0: %q", n, *ran)
+	}
+}
+
+// TestRecoverDoesNotRespawnALivePane: the last sample saw %4 dead, but it
+// runs something again when recover looks right before the step. recover
+// respawns nothing there and says why.
+func TestRecoverDoesNotRespawnALivePane(t *testing.T) {
+	s, ran := recoverTest(t)
+	web := agentIn(t, s, "claude", "x1", "web", "%4")
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	s.TmuxOut = func([]string) (string, error) {
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", false), nil
+	}
+	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
+	if r.State != proto.RecoverCannot || !strings.Contains(r.Why, "%4 runs something again") {
+		t.Fatalf("row %+v, want cannot: the pane runs something again", r)
+	}
+	if steps := respawnCalls(*ran); len(steps) != 0 {
+		t.Fatalf("recover respawned a live pane: %q", steps)
+	}
+	if n := newSessionCalls(*ran); n != 0 {
+		t.Fatalf("recover ran %d new-session steps, want 0", n)
+	}
+}
+
+// TestRecoverUsesTheRecordedID: web ran x1 as pid 4242, then /clear moved it
+// to x2 before the next sample. The agent's own registry for 4242 says x2,
+// so recover resumes x2.
+func TestRecoverUsesTheRecordedID(t *testing.T) {
+	s, ran := recoverTest(t)
+	web := agentIn(t, s, "claude", "x1", "web", "%4")
+	agentIn(t, s, "claude", "x2", "web", "%4")
+	web.PID = 4242
+	publishOn(s, "100", web)
+	deadOn(s, "%4")
+	registry := filepath.Join(s.Home, ".claude", "sessions")
+	must(t, os.MkdirAll(registry, 0o700))
+	must(t, os.WriteFile(filepath.Join(registry, "4242.json"), []byte(`{"sessionId":"x2"}`), 0o600))
+	respawned := false
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		respawned = respawned || slices.Contains(argv, "respawn-pane")
+		return run(argv)
+	}
+	s.TmuxOut = func([]string) (string, error) {
+		return paneLine("%4", "web:1.0", 1, "/dev/pts/4", !respawned), nil
+	}
+	r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]
+	if r.State != proto.RecoverReopened {
+		t.Fatalf("row %+v, want reopened", r)
+	}
+	steps := respawnCalls(*ran)
+	if len(steps) != 1 || !slices.Equal(steps[0][len(steps[0])-3:], []string{"claude", "--resume", "x2"}) {
+		t.Fatalf("respawn steps %q, want one that resumes x2", steps)
 	}
 }

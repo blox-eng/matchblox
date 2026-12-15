@@ -67,6 +67,26 @@ type Entry struct {
 	ServerPID   string    `json:"server_pid"`
 	ServerStart string    `json:"server_start,omitempty"`
 	Seen        time.Time `json:"seen"`
+	// PID is the agent's process, and Unit the last part of its cgroup
+	// (a systemd scope): what tells later why the agent ended.
+	PID  int    `json:"pid,omitempty"`
+	Unit string `json:"unit,omitempty"`
+	// Children are the pids under the agent in the last sample that showed
+	// it: a kernel memory kill may name one. Alive is when that sample read
+	// the process table: Seen is stamped later, and only each refresh.
+	// Neither is kept on disk.
+	Children []int     `json:"-"`
+	Alive    time.Time `json:"-"`
+	// Started is when the agent's process started: where its unit's
+	// Started record is in the log.
+	Started time.Time `json:"started,omitzero"`
+	// Dead: the agent ended and tmux keeps its pane on a server that still
+	// runs (#565). Killed is when the OS killed it for memory.
+	Dead   bool      `json:"dead,omitempty"`
+	Killed time.Time `json:"killed,omitzero"`
+	// Unjudged: why the agent ended could not be read. It stays for
+	// matchblox recover, as a kill does.
+	Unjudged bool `json:"unjudged,omitempty"`
 }
 
 // Server is the identity of a tmux server, as Update's alive has it.
@@ -78,7 +98,10 @@ func (e Entry) server() string { return Server(e.ServerPID, e.ServerStart) }
 // socket the last sample read.
 func (e Entry) Lost(alive map[string]string) bool { return alive[e.Socket] != e.server() }
 
-func (e Entry) key() string { return e.Socket + "\x00" + e.server() + "\x00" + e.Pane }
+// Key names a pane of a tmux server, as Update's dead has it.
+func Key(socket, server, pane string) string { return socket + "\x00" + server + "\x00" + pane }
+
+func (e Entry) key() string { return Key(e.Socket, e.server(), e.Pane) }
 
 func (e Entry) conversation() string { return e.Agent + "\x00" + e.ConversationID }
 
@@ -99,6 +122,8 @@ type Store struct {
 	dir string
 	mu  sync.Mutex
 	by  map[string]Entry
+	// live are the keys of the entries live at the last Update.
+	live map[string]bool
 }
 
 type recordFile struct {
@@ -138,19 +163,23 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
-// Update takes the agents of one sample, and alive: the identity (Server)
+// Update takes the agents of one sample, dead: the keys (Key) of the panes
+// whose agent died while tmux keeps them, and alive: the identity (Server)
 // of each tmux server the sample read, by its socket. A live pane's entry
 // takes its conversation now, as after a /clear or a /resume. An entry not
 // live leaves the record when its server still runs (the builder quit the
-// agent), when its conversation runs in another pane (it was reopened), or
-// after ExpireAfter. A lost server's entries stay. The checkouts are read
-// without the lock, so List never waits on git.
-func (s *Store) Update(live []Entry, alive map[string]string, now time.Time) error {
+// agent) unless its pane is dead or the OS killed it, when its
+// conversation runs in another pane (it was reopened), or after
+// ExpireAfter. A lost server's entries stay. ended are the entries live at
+// the last Update that are not now, on a server that still runs. The
+// checkouts are read without the lock, so List never waits on git.
+func (s *Store) Update(live []Entry, dead map[string]bool, alive map[string]string, now time.Time) (ended []Entry, err error) {
 	s.mu.Lock()
 	var read []int
 	for i, l := range live {
 		old, had := s.by[l.key()]
 		if had && same(old, l) && now.Sub(old.Seen) < refresh {
+			old.Children, old.Alive = l.Children, l.Alive
 			live[i] = old
 			continue
 		}
@@ -196,21 +225,41 @@ func (s *Store) Update(live []Entry, alive map[string]string, now time.Time) err
 		if here[k] {
 			continue
 		}
-		if running[e.conversation()] || !e.Lost(alive) || now.Sub(e.Seen) >= ExpireAfter {
+		kept := dead[k] || !e.Killed.IsZero() || e.Unjudged
+		if dead[k] && !e.Dead {
+			e.Dead = true
+			s.by[k] = e
+			changed = true
+		}
+		if s.live[k] && !e.Lost(alive) {
+			ended = append(ended, e)
+		}
+		if running[e.conversation()] || !e.Lost(alive) && !kept || now.Sub(e.Seen) >= ExpireAfter {
 			delete(s.by, k)
 			changed = true
 		}
 	}
+	s.live = here
 	if !changed {
-		return nil
+		return ended, nil
 	}
-	return s.save()
+	return ended, s.save()
 }
 
-// same: b is the agent of a, in the same place.
+// same: b is the agent of a, in the same place, in the same process.
+// AliveAt is when a sample last read e's agent alive: Alive, or for an
+// entry read from disk the earliest time that its Seen allows.
+func (e Entry) AliveAt() time.Time {
+	if !e.Alive.IsZero() {
+		return e.Alive
+	}
+	return e.Seen.Add(-refresh)
+}
+
 func same(a, b Entry) bool {
 	return a.Agent == b.Agent && a.ConversationID == b.ConversationID && a.Session == b.Session &&
-		a.Cwd == b.Cwd && a.AccountDir == b.AccountDir && a.Provider == b.Provider && a.APIKey == b.APIKey
+		a.Cwd == b.Cwd && a.AccountDir == b.AccountDir && a.Provider == b.Provider && a.APIKey == b.APIKey &&
+		a.PID == b.PID && a.Unit == b.Unit && a.Started.Equal(b.Started) && a.Dead == b.Dead && a.Killed.Equal(b.Killed) && a.Unjudged == b.Unjudged
 }
 
 func (s *Store) git(dir string) Checkout {
@@ -282,6 +331,39 @@ func originPlace(raw string) string {
 		s = strings.ToLower(host) + path
 	}
 	return strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git")
+}
+
+// Reopened puts e into the record as live: recover started its agent in
+// e's pane, and the agent may end before a sample shows it. The next
+// Update that does not find it running then reports its end. Another entry
+// of its conversation goes: e is where it runs now.
+func (s *Store) Reopened(e Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, old := range s.by {
+		if old.conversation() == e.conversation() {
+			delete(s.by, k)
+		}
+	}
+	s.by[e.key()] = e
+	if s.live == nil {
+		s.live = map[string]bool{}
+	}
+	s.live[e.key()] = true
+	return s.save()
+}
+
+// Keep puts e back into the record when Update already let it go: an
+// agent the OS killed (Killed) or whose end could not be read (Unjudged).
+// It stays until its conversation runs again or ExpireAfter.
+func (s *Store) Keep(e Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old, had := s.by[e.key()]; had && old.conversation() != e.conversation() {
+		return nil // a new agent took the pane since
+	}
+	s.by[e.key()] = e
+	return s.save()
 }
 
 // List is every entry, by tmux session and conversation.

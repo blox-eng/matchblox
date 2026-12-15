@@ -1,0 +1,1 @@
+{"timestamp":"2026-12-14 03:39:00.123456+0200","messageType":"Default","processImagePath":"/usr/bin/logger","processID":777,"subsystem":"","category":"","eventMessage":"memorystatus: killing_specific_process pid 4242 [claude] (memorystatus-per-process-limit 0) 2097152KB - memorystatus_available_pages: 10240"}
