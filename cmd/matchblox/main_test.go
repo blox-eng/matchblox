@@ -1119,6 +1119,30 @@ func TestAStoreReadOnlyAtStartSaysRestart(t *testing.T) {
 	}
 }
 
+// TestABrokenSegmentFileIsReportedAndKept: a seats file that does not parse
+// stays as it is; the service runs with the agents' own names and says why.
+func TestABrokenSegmentFileIsReportedAndKept(t *testing.T) {
+	statefile.Build = "test"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "segments.v1.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &service.Service{}
+	var stderr bytes.Buffer
+	openStores(s, dir, &stderr)
+	want := "matchblox: session names follow the agents: segments.v1.json does not parse. Move it away, and matchblox starts it empty. Then restart the service.\n"
+	if !strings.Contains(stderr.String(), want) {
+		t.Fatalf("stderr %q lacks %q", stderr.String(), want)
+	}
+	if s.Segments != nil {
+		t.Fatal("seats are on with a broken file")
+	}
+	if b, _ := os.ReadFile(path); string(b) != "{" {
+		t.Fatalf("file = %q, want it untouched", b)
+	}
+}
+
 // TestBrokenHoldsAndRecoveryStayAndSayWhy: a holds or recovery file that
 // does not parse stays where it is; the service runs without parking or
 // the record, and says so with the file's words.

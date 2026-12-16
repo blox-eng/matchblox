@@ -69,6 +69,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/remote"
 	"github.com/blox-eng/matchblox/internal/retry"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/service"
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/ships"
@@ -1614,6 +1615,13 @@ func openStores(s *service.Service, dir string, stderr io.Writer) {
 		err = restartAfter(err)
 		_, _ = fmt.Fprintln(stderr, "matchblox: the order by hand is off:", err)
 		s.StoreOff("place", err)
+	}
+	if g, err := segments.Open(dir); err == nil {
+		s.Segments = g
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: session names follow the agents:", err)
+		s.StoreOff("segments", err)
 	}
 }
 

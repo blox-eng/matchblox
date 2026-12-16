@@ -48,6 +48,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -134,6 +135,9 @@ type Service struct {
 	// Place keeps the person's own order of sessions; nil: the order by
 	// hand is off.
 	Place *place.Store
+	// Segments keeps each session's matchblox name and its run of agents;
+	// nil: names follow the agents.
+	Segments *segments.Store
 	// Recovery is the record of the agents on the builder's tmux server,
 	// for matchblox recover (#215). Nil: none kept.
 	Recovery *recovery.Store
@@ -917,6 +921,9 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	if s.Use != nil {
 		s.useLocked(active)
+	}
+	if s.Segments != nil {
+		s.seatsLocked()
 	}
 	if s.Place != nil {
 		s.placesLocked()

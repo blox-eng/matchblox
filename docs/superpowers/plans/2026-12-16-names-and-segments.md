@@ -246,3 +246,6 @@ Run the final review of the executing skill (a fresh reviewer on the branch diff
 - 2026-12-16, Task 1: Matching rule 3 also covers the same process with a new session id (Claude's `/clear`). The seat stays and gets a new segment. Without this, a `/clear` dropped the matchblox name. Test: `TestANewConversationInTheSameProcessKeepsTheSeat`.
 - 2026-12-16, Task 1: Matching rule 1 fills the seat's pending segment when a switch resumes an old conversation, instead of leaving the pending segment and adding another. Found by `TestBackToAnOldConversationAppendsASegment`.
 - 2026-12-16, Task 1: Added `TestAnAgentWithNoIDKeepsItsSeatByProcess` for rule 3.
+- 2026-12-16, Task 2: `internal/service/names.go` and `names_test.go` already exist (the phone's names act). The seat code is `seats.go` and `seats_test.go`, and the method is `seatsLocked`.
+- 2026-12-16, Task 2: A broken `segments.v1.json` goes through `openStores` and `StoreOff("segments", …)`, as every other store does. It shows in the doc's `Off` lines, not in `Errors`, and stderr says "session names follow the agents". The test moved to `cmd/matchblox/main_test.go`. No `segmentsErr` field.
+- 2026-12-16, Task 2: Added `TestWithNoSeatsTheNamesAreTheAgents`: with the store off, names follow the agents as before.
