@@ -249,3 +249,4 @@ Run the final review of the executing skill (a fresh reviewer on the branch diff
 - 2026-12-16, Task 2: `internal/service/names.go` and `names_test.go` already exist (the phone's names act). The seat code is `seats.go` and `seats_test.go`, and the method is `seatsLocked`.
 - 2026-12-16, Task 2: A broken `segments.v1.json` goes through `openStores` and `StoreOff("segments", …)`, as every other store does. It shows in the doc's `Off` lines, not in `Errors`, and stderr says "session names follow the agents". The test moved to `cmd/matchblox/main_test.go`. No `segmentsErr` field.
 - 2026-12-16, Task 2: Added `TestWithNoSeatsTheNamesAreTheAgents`: with the store off, names follow the agents as before.
+- 2026-12-16, Task 3: The tests live in `seats_test.go` (see Task 2). The seat write and the at-once name are `nameSeat`, called by `doRename` after a rename that ran.
