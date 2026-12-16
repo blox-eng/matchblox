@@ -27,6 +27,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/engage"
 	"github.com/blox-eng/matchblox/internal/filestamp"
 	"github.com/blox-eng/matchblox/internal/gitremote"
@@ -40,6 +41,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panestream"
+	"github.com/blox-eng/matchblox/internal/place"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -129,6 +131,9 @@ type Service struct {
 	// Use is the record of the person's use of each session: the list's
 	// order inside a group. Nil: no use is counted.
 	Use *engage.Store
+	// Place keeps the person's own order of sessions; nil: the order by
+	// hand is off.
+	Place *place.Store
 	// Recovery is the record of the agents on the builder's tmux server,
 	// for matchblox recover (#215). Nil: none kept.
 	Recovery *recovery.Store
@@ -379,8 +384,12 @@ type Service struct {
 	listed   map[string]map[string]time.Time
 	ticketN  uint64
 
-	mu  sync.Mutex
-	cur state.Doc
+	mu sync.Mutex
+	// listSettle keeps the phones' order still while sessions work;
+	// settleArmed: a wake to send it again is on its way. Both under mu.
+	listSettle  desklist.Settle
+	settleArmed bool
+	cur         state.Doc
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
 	// the question tool's calls the hooks announced.
 	sampled []sample.Session
@@ -909,6 +918,9 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	if s.Use != nil {
 		s.useLocked(active)
 	}
+	if s.Place != nil {
+		s.placesLocked()
+	}
 	joined, err := s.joinNewLocked(s.now())
 	if err != nil {
 		s.cur.Errors = append(s.cur.Errors, "chains: "+err.Error())
@@ -1386,12 +1398,29 @@ func (s *Service) phoneStateFor(reviews bool, keys []string, host8 string) (prot
 	if !s.have {
 		return proto.PhoneState{}, false
 	}
-	p := phoneList(proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, s.cur, links)
+	p := phoneListSettled(proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, s.cur, links, s.settleList)
 	if reviews {
 		p.Reviews = proto.PhoneReviews(s.cur)
 		p.Proposals = proto.PhoneProposals(s.cur)
 	}
 	return p, true
+}
+
+// settleList is rows in the order the phones draw now (desklist.Settle),
+// with one wake to send the order again when its wait ends. It runs under
+// s.mu.
+func (s *Service) settleList(rows []desklist.Row) []desklist.Row {
+	out, wait := s.listSettle.Apply(rows, s.now())
+	if wait > 0 && !s.settleArmed {
+		s.settleArmed = true
+		time.AfterFunc(wait, func() {
+			s.mu.Lock()
+			s.settleArmed = false
+			s.mu.Unlock()
+			s.broadcast()
+		})
+	}
+	return out
 }
 
 // hostName is the host name in the hello and the phone's state.

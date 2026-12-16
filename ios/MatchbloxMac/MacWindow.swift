@@ -10,6 +10,8 @@ struct MacWindow: View {
     @State private var voice = MacVoice()
     /// The selected row asks a question: its answer shows until the person opens the session.
     @State private var answering: NeedsYouModel.Row?
+    /// The sidebar, folded away when a session opens; the toolbar's button brings it back.
+    @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
         split
@@ -48,7 +50,7 @@ struct MacWindow: View {
     }
 
     private var split: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             MacListView(model: model, selection: $selection)
                 .navigationSplitViewColumnWidth(min: 240, ideal: 300)
         } detail: {
@@ -80,7 +82,7 @@ struct MacWindow: View {
         return ""
     }
 
-    /// No selection: the mark, and what to do.
+    /// No selection: the mark, and the one thing to do.
     private var empty: some View {
         VStack(spacing: 14) {
             Image("mark")
@@ -90,9 +92,6 @@ struct MacWindow: View {
             Text("Select a session")
                 .font(MacType.body)
                 .foregroundStyle(Tokens.faint)
-            Text("Type in its pane, or tap ⌥Space to speak")
-                .font(MacType.small)
-                .foregroundStyle(Tokens.faint.opacity(0.7))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Tokens.bg)
@@ -137,6 +136,7 @@ struct MacWindow: View {
         answering = nil
         pane?.close()
         guard let target = model.target(of: row) else { return }
+        columns = .detailOnly // the session takes the window; a question kept the list
         pane = MacPane(target: target, link: model.link(for: target), machine: model.machine(of: target))
     }
 

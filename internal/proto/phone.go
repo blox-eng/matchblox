@@ -142,14 +142,23 @@ func PhoneToken(key []byte, s string) string {
 type PhoneSession struct {
 	// ID names the agent's process for as long as it runs. It keeps cards
 	// apart where the pane and the number do not: outside tmux, past 9.
-	ID       string    `json:"id"`
-	Number   int       `json:"number,omitempty"`
-	Pane     string    `json:"pane"`
-	Name     string    `json:"name"`
-	Agent    string    `json:"agent"`
-	Host     string    `json:"host"`
-	Repo     string    `json:"repo"`
-	Chain    string    `json:"chain,omitempty"`
+	ID     string `json:"id"`
+	Number int    `json:"number,omitempty"`
+	Pane   string `json:"pane"`
+	Name   string `json:"name"`
+	Agent  string `json:"agent"`
+	Host   string `json:"host"`
+	Repo   string `json:"repo"`
+	Chain  string `json:"chain,omitempty"`
+	// ChainID is the id of the session's chain on its host: the block it
+	// is drawn in, else the chain its tag names. InBlock: drawn in the
+	// block. Head: the chain's head row, its stoker's agent.
+	ChainID string `json:"chain_id,omitempty"`
+	InBlock bool   `json:"in_block,omitempty"`
+	Head    bool   `json:"head,omitempty"`
+	// Place is the person's own place for the session, higher first; 0:
+	// not placed. A drag sets a place between its new neighbours'.
+	Place    float64   `json:"place,omitempty"`
 	Word     string    `json:"word"`
 	Busy     bool      `json:"busy"`
 	Permits  bool      `json:"permits,omitempty"`
@@ -172,8 +181,17 @@ type PhoneSession struct {
 }
 
 type PhoneChain struct {
-	Name  string `json:"name"`
-	Count int    `json:"count"`
+	Name string `json:"name"`
+	// Count is the block's listed members that are not held.
+	Count int `json:"count"`
+	// ID and Host name the chain: ids repeat on two hosts. Step is the
+	// place of the block's first listed member, 1-based, in all Steps;
+	// Waits are its members not started yet.
+	ID    string `json:"id,omitempty"`
+	Host  string `json:"host,omitempty"`
+	Step  int    `json:"step,omitempty"`
+	Steps int    `json:"steps,omitempty"`
+	Waits int    `json:"waits,omitempty"`
 }
 
 // PhoneMeter is one window of one account's plan limits.
@@ -207,6 +225,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 			Ask:      s.Ask,
 			Said:     lastLines(s.Said, s.LastLine),
 			StatusAt: s.StatusAt,
+			Place:    s.Place,
 		}
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt

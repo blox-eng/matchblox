@@ -264,3 +264,100 @@ func TestPhoneListSinksAHeldChainMember(t *testing.T) {
 		}
 	}
 }
+
+func phoneRow(t *testing.T, st proto.PhoneState, name string) proto.PhoneSession {
+	t.Helper()
+	i := slices.IndexFunc(st.Sessions, func(p proto.PhoneSession) bool { return p.Name == name && p.Host == "desk" })
+	if i < 0 {
+		t.Fatalf("no row %s in %+v", name, st.Sessions)
+	}
+	return st.Sessions[i]
+}
+
+func chainOn(st proto.PhoneState, host, id string) (proto.PhoneChain, bool) {
+	i := slices.IndexFunc(st.Chains, func(c proto.PhoneChain) bool { return c.Host == host && c.ID == id })
+	if i < 0 {
+		return proto.PhoneChain{}, false
+	}
+	return st.Chains[i], true
+}
+
+// TestPhoneListSendsTheBlockAndItsStep: two free members of chain c1 are a
+// block; both rows name it and the chain carries its step.
+func TestPhoneListSendsTheBlockAndItsStep(t *testing.T) {
+	s := deskOfTwoHosts(t, liveBuildBox(t))
+	st, _ := s.phoneStateFor(false, nil, "")
+	for _, name := range []string{"chain-a", "chain-b"} {
+		if p := phoneRow(t, st, name); p.ChainID != "c1" || !p.InBlock {
+			t.Errorf("%s: chain_id %q in_block %v, want c1 in a block", name, p.ChainID, p.InBlock)
+		}
+	}
+	c, ok := chainOn(st, "desk", "c1")
+	if !ok {
+		t.Fatalf("no chain c1 on desk in %+v", st.Chains)
+	}
+	if c.Step < 1 || c.Steps < 2 || c.Step > c.Steps || c.Count != 2 {
+		t.Errorf("c1: %+v, want step 1..steps of 2 or more, count 2", c)
+	}
+}
+
+// TestPhoneListTagsTheHeldAndTheLoneMember: with one of two members held,
+// c1 is no block: no chain is sent and both rows carry only its tag.
+func TestPhoneListTagsTheHeldAndTheLoneMember(t *testing.T) {
+	s := deskOfTwoHosts(t, liveBuildBox(t))
+	s.mu.Lock()
+	s.cur.Holds = append(slices.Clone(s.cur.Holds), proto.Hold{SessionID: "sid-b", Pane: "%8", Name: "chain-b"})
+	s.mu.Unlock()
+	st, _ := s.phoneStateFor(false, nil, "")
+	if c, ok := chainOn(st, "desk", "c1"); ok {
+		t.Errorf("c1 sent as a block: %+v", c)
+	}
+	for _, name := range []string{"chain-a", "chain-b"} {
+		if p := phoneRow(t, st, name); p.ChainID != "c1" || p.InBlock {
+			t.Errorf("%s: chain_id %q in_block %v, want a c1 tag", name, p.ChainID, p.InBlock)
+		}
+	}
+	if g := phoneRow(t, st, "chain-b").Group; g != "HELD" {
+		t.Errorf("chain-b in %s, want HELD", g)
+	}
+}
+
+// TestPhoneListKeepsTheOldChainName: old apps and the island still read
+// the chain's name on its members.
+func TestPhoneListKeepsTheOldChainName(t *testing.T) {
+	s := deskOfTwoHosts(t, liveBuildBox(t))
+	st, _ := s.phoneStateFor(false, nil, "")
+	if p := phoneRow(t, st, "chain-a"); p.Chain != "chain-a" {
+		t.Errorf("chain-a's chain name is %q, want chain-a", p.Chain)
+	}
+}
+
+// TestPhoneListDrawsTheSettledOrder: the phone gets its rows in the order
+// the settle draws, not the desk's fresh one.
+func TestPhoneListDrawsTheSettledOrder(t *testing.T) {
+	d := twoHosts(t).Hosts[0].State.Doc
+	fresh := phoneList(proto.PhoneHost{Name: "desk"}, d, nil)
+	reversed := phoneListSettled(proto.PhoneHost{Name: "desk"}, d, nil, func(rows []desklist.Row) []desklist.Row {
+		out := slices.Clone(rows)
+		slices.Reverse(out)
+		return out
+	})
+	if len(fresh.Sessions) < 2 || reversed.Sessions[0].ID != fresh.Sessions[len(fresh.Sessions)-1].ID {
+		t.Fatalf("settled order not drawn: first %q, want %q", reversed.Sessions[0].Name, fresh.Sessions[len(fresh.Sessions)-1].Name)
+	}
+}
+
+// TestPhoneListCarriesThePlace: a placed session tells the phone its
+// place, so a drag can set the next one between its neighbours.
+func TestPhoneListCarriesThePlace(t *testing.T) {
+	d := twoHosts(t).Hosts[0].State.Doc
+	for i, s := range d.Sessions {
+		if s.Name == "cold" {
+			d.Sessions[i].Place = 2500
+		}
+	}
+	st := phoneList(proto.PhoneHost{Name: "desk"}, d, nil)
+	if p := phoneRow(t, st, "cold"); p.Place != 2500 {
+		t.Fatalf("cold's place is %v, want 2500", p.Place)
+	}
+}

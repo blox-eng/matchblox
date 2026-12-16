@@ -85,7 +85,18 @@ and cold is `QUIET`.
 Otherwise a match is in the first group whose rule holds. So a match the
 stoker holds is in `NEEDS YOU` while it asks, and the header counts it.
 
-Inside a group, the sessions you use most come first. Use is what you
+A held match of a chain also leaves a faint line where it sat in its
+chain's block: `Held until 23:30 · below`, or `Held · below`. A chain is
+a block while two or more of its matches are not held (a match that
+waits to start counts). The one match left is a plain row with its
+chain's tag, such as `≋ hearth`. A block's head line counts its matches
+and its step: `step 1 of 3 · 2`; the stoker's own agent is neither.
+
+Inside a group, your own order comes first: in the Mac app, drag a
+session, or a chain by its head, to its place in its group. Each
+machine keeps the places of its own sessions. A session that starts
+asking still goes up to `NEEDS YOU`, and goes back to its place when it
+stops. Then the sessions you use most come first. Use is what you
 type or send to a session from the console, Pocket or the Mac app, a
 pane you open on a phone, and the minutes your terminal shows its pane
 while you press keys. Use fades: it halves every two hours, so a session
@@ -94,10 +105,14 @@ yesterday's use is near nothing in the morning. Each machine counts the
 use of its own sessions and keeps it over a restart.
 
 The order moves in clear steps, at most every ten minutes, so two
-sessions you use about as much do not swap back and forth. While you
-press keys in the list, its rows keep their places; the new order shows
-five seconds after your last key. A session that starts asking still
-moves to `NEEDS YOU` at once.
+sessions you use about as much do not swap back and forth. A row that
+moves for any other reason, such as a session that starts or ends its
+work, waits until the list has been still for 3 seconds; each new move
+starts the wait again, so working sessions do not shuffle the list. While
+you press keys in the list, its rows keep their places; the new order
+shows five seconds after your last key. A session that starts asking
+still moves to `NEEDS YOU` at once, and so do a new session and your own
+drag.
 
 Sessions with the same use, and sessions you have not used, keep the
 need order: the oldest wait or the oldest start first, and `QUIET` the

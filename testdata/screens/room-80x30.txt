@@ -2,7 +2,7 @@
  SESSIONS 6    machine
 ────────────────────────────────────────────────────────────────────────────────
  NEEDS YOU · 3  −               │ CHAIN hearth
- ≋ hearth       step 2 of 3 · 3 │
+ ≋ hearth       step 1 of 3 · 3 │
    ├ ╿ kindle-web           2m ✻│ ≋ "ship the chain"
    │   waits: approval · Bash ·…│ ≋ hearth's stoker is quiet since 22:49 · ⏎ as…
 ▌  ├ ╿ hearth-api           8h ✻│   ✓ step

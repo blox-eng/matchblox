@@ -195,7 +195,7 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 
 // rowAct: a phone's act of prefix names its row's session by its id.
 func rowAct(prefix string) bool {
-	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:"
+	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix
 }
 
 // phonePaneActOf is phonePaneAct for a, as the phone names its host.
@@ -205,10 +205,11 @@ func phonePaneActOf(a proto.Act) (prefix, pane string, ok bool) {
 }
 
 // phonePaneAct is the prefix and pane of a phone's act on a listed
-// session, or "": a hold, a snooze or a kill anywhere, and an answer on
-// another machine (this machine's answers keep their own checks).
+// session, or "": a hold, a snooze, a kill or a place (a drag) anywhere,
+// and an answer on another machine (this machine's answers keep their own
+// checks).
 func phonePaneAct(recID string, relayed bool) (prefix, pane string) {
-	prefixes := []string{"park:", "snooze:", "kill:"}
+	prefixes := []string{"park:", "snooze:", "kill:", proto.PlacePrefix}
 	if relayed {
 		prefixes = append(prefixes, proto.PickPrefix, proto.ChoosePrefix)
 	}

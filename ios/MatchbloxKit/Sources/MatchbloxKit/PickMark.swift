@@ -67,6 +67,13 @@ public struct PhoneAct: Codable, Equatable, Sendable {
         PhoneAct(recID: "park:" + s.pane, text: on ? "on" : "off", confirm: "", id: s.id)
     }
 
+    /// Puts the row's session at the person's own place `at`, a number above 0, higher first.
+    public static func place(_ s: PhoneSession, at: Double) -> PhoneAct {
+        let text = at == at.rounded() && abs(at) < 1e15 ? String(Int64(at)) : String(format: "%.6f", at)
+            .replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+        return PhoneAct(recID: "place:" + s.pane, text: text, confirm: "", id: s.id)
+    }
+
     /// Holds the row's session until the snooze ends.
     public static func snooze(_ s: PhoneSession, _ end: Snooze) -> PhoneAct {
         PhoneAct(recID: "snooze:" + s.pane, text: end.rawValue, confirm: "", id: s.id)

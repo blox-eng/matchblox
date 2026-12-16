@@ -10,19 +10,35 @@ All notable changes to matchblox are in this file. The format follows
 
 - **Show Stoker** in Pocket settings brings the voice button back to
   Needs you. It starts off and remembers your choice.
-
 - **Pocket shows which sessions need you.** The Lock Screen, Watch and
   CarPlay show up to two rows of dots with a count of waiting sessions.
   Account icons and percentages include weekly and monthly plans. Expand
   a request on iPhone to read its context before answering. Finished
   turns update the Live Activity quietly.
-
+- **Chains show in Pocket's list.** A chain is one block, as in the
+  console: a head line with its step, its sessions linked under it, and a
+  faint line where a held session sat. `QUIET` folds into a quiet and an
+  ended line that open on a tap.
+- **Drag sessions into your own order.** In the Mac app, drag a session
+  or a chain to its place in its group. Each machine keeps its sessions'
+  places; the console and every phone show the same order.
 - **A memory kill comes back on its own.** When the OS kills an agent
   for memory, matchblox opens the same conversation again within
   seconds, in its own pane when tmux keeps that pane. You hear it once:
   one alert, one buzz and `r1` on its row. It never brings back an agent
   you ended. `[recover]` in the config sets it, and `b` on a row turns it
   off for one session (#664).
+
+### Changed
+
+- **The list stays still while agents work.** A row waits until the list
+  has been still for 3 seconds before it moves. A session that starts
+  asking still moves up at once.
+- **A tap folds the sidebar.** On an iPad and in the Mac app, a session
+  that asks nothing opens and the sidebar folds away. The Mac's empty
+  pane drops its hint line.
+- **Chain heads count only their matches.** The stoker's own agent
+  is no step and no match: `step 1 of 2 · 2`, not `step 3 of 3 · 3`.
 
 ### Fixed
 

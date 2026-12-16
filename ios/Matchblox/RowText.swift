@@ -13,9 +13,18 @@ enum RowText {
         [s.repo, s.host].filter { !$0.isEmpty }.joined(separator: " · ").uppercased()
     }
 
+    /// What a session that asks wants: its question; else `Asks you to approve a tool` for a
+    /// permission; else the last line it said.
+    static func askLine(_ s: PhoneSession) -> String {
+        if let q = s.ask?.questions.first?.question, !q.isEmpty { return q }
+        if s.permits { return "Asks you to approve a tool" }
+        return s.said.last ?? s.word
+    }
+
     /// The question it asks, else the last line it said.
     static func line(_ s: PhoneSession) -> String {
         if s.headless { return "Runs without a pane" }
+        if s.asks { return askLine(s) }
         if let q = s.ask?.questions.first?.question, !q.isEmpty { return q }
         if let until = s.heldUntil { return "Held until \(until.formatted(date: .omitted, time: .shortened))" }
         return s.said.last ?? s.word
@@ -38,6 +47,26 @@ enum RowText {
     static func ago(_ at: Date, now: Date) -> String {
         let age = age(at, now: now)
         return age == "now" ? "just now" : age + " ago"
+    }
+
+    /// `≋ hearth · step 1 of 3 · 2`: a chain block's head line.
+    static func chainHead(_ c: PhoneChain) -> String { c.headLine }
+
+    /// `≋ hearth`: the chain of a row drawn outside its block (a held or a lone member).
+    static func chainTag(_ s: PhoneSession) -> String? {
+        guard !s.inBlock, !s.chainID.isEmpty, let name = s.chain, !name.isEmpty else { return nil }
+        return "≋ " + name
+    }
+
+    /// `Held until 23:30 · below`, or `Held · below`: a held member's muted line in its chain.
+    static func heldLine(until: Date?) -> String {
+        guard let until else { return "Held · below" }
+        return "Held until \(until.formatted(date: .omitted, time: .shortened)) · below"
+    }
+
+    /// `3 quiet`, `1 ended`.
+    static func fold(_ kind: Fold, count: Int) -> String {
+        "\(count) \(kind.rawValue)"
     }
 
     static func age(_ at: Date?, now: Date) -> String {

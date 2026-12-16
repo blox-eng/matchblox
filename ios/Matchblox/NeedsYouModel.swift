@@ -79,6 +79,27 @@ final class NeedsYouModel {
         }
     }
 
+    /// One drawn line of a section: a line of a link's rows (`ListLine`), or a review.
+    enum Shown: Identifiable, Equatable {
+        case line(link: Int, ListLine)
+        case review(Review)
+        case ready(Review)
+
+        var id: String {
+            switch self {
+            case .review(let review): return "review " + review.id
+            case .ready(let review): return "ready " + review.id
+            case .line(let link, let line):
+                switch line {
+                case .row(let s), .member(let s, _): return "\(link) \(s.linkKey)"
+                case .chainHead(let c, _): return "\(link) chain-\(c.host)-\(c.id)"
+                case .heldLine(let s, _): return "\(link) held \(s.linkKey)"
+                case .fold(let kind, _): return "\(link) fold-\(kind.rawValue)"
+                }
+            }
+        }
+    }
+
     /// A group of the desk's list, with its rows in the desk's order.
     struct Section: Identifiable, Equatable {
         /// The name, made unique when the desk names a group twice.
@@ -262,6 +283,93 @@ final class NeedsYouModel {
             out.items = group.ids.compactMap { byID[$0] }
             return out
         }
+    }
+
+    /// The folds of QUIET the person opened, by link; closed at start.
+    var openFolds: [Int: Set<Fold>] = [:]
+
+    func isOpen(_ fold: Fold, link: Int) -> Bool { openFolds[link, default: []].contains(fold) }
+
+    func toggle(_ fold: Fold, link: Int) {
+        if isOpen(fold, link: link) { openFolds[link, default: []].remove(fold) } else { openFolds[link, default: []].insert(fold) }
+    }
+
+    /// A section's lines: each link's run of rows laid out with its desk's chains and HELD rows
+    /// (`ListLines`), and the reviews where they sit.
+    func shown(_ section: Section) -> [Shown] {
+        var out: [Shown] = []
+        var run: [PhoneSession] = []
+        var runLink = -1
+        func flush() {
+            guard !run.isEmpty else { return }
+            let chains = links.first { $0.id == runLink }?.state?.chains ?? []
+            let held = lists.first { $0.link.id == runLink }?.list.groups.first { $0.name == "HELD" }?.rows ?? []
+            out += ListLines.lines(group: section.name, rows: run, chains: chains, held: held, open: openFolds[runLink] ?? [])
+                .map { Shown.line(link: runLink, $0) }
+            run = []
+        }
+        for item in section.items {
+            switch item {
+            case .session(let row):
+                if row.link != runLink {
+                    flush()
+                    runLink = row.link
+                }
+                run.append(row.session)
+            case .review(let review):
+                flush()
+                out.append(.review(review))
+            case .ready(let review):
+                flush()
+                out.append(.ready(review))
+            }
+        }
+        flush()
+        return out
+    }
+
+    /// Whether a drawn line can be dragged: a session on its own, or a chain's head, which
+    /// carries its block.
+    static func movable(_ shown: Shown) -> Bool {
+        switch shown {
+        case .line(_, .row), .line(_, .chainHead): true
+        default: false
+        }
+    }
+
+    /// The person dropped the line at `from` at `to` (offsets into `shown(section)`, as `onMove`
+    /// gives them). Each unit of the section's link (a row, or a chain block) keeps a place; the
+    /// drop sets as few as it can (`Places.moves`), each through its session's desk. A block's
+    /// place is set on every member. Says why, when a desk refused.
+    func move(_ section: Section, from: IndexSet, to: Int) async -> String? {
+        let lines = shown(section)
+        guard let start = from.first, from.count == 1, Self.movable(lines[start]),
+              case .line(let link, _) = lines[start] else { return nil }
+        // The units of this link, each with its first line's offset and its sessions.
+        var units: [(at: Int, sessions: [PhoneSession])] = []
+        for (i, line) in lines.enumerated() {
+            guard case .line(let l, let kind) = line, l == link else { continue }
+            switch kind {
+            case .row(let s): units.append((i, [s]))
+            case .chainHead: units.append((i, []))
+            case .member(let s, _): if !units.isEmpty { units[units.count - 1].sessions.append(s) }
+            default: break
+            }
+        }
+        guard let u = units.firstIndex(where: { $0.at == start }) else { return nil }
+        let dest = units.filter { $0.at < to }.count
+        let places = units.map { $0.sessions.map(\.place).max() ?? 0 }
+        for (index, place) in Places.moves(places, from: u, to: dest) {
+            for s in units[index].sessions {
+                let outcome = await send(.place(s, at: place), for: Row(link: link, session: s), what: "move")
+                switch outcome {
+                case .sent: continue
+                case .gone: return "That session ended"
+                case .refused(let why): return why
+                }
+            }
+        }
+        return nil
     }
 
     /// The order the list last showed, by group.

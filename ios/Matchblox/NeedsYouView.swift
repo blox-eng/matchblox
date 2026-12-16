@@ -182,12 +182,10 @@ struct NeedsYouView: View {
             notices
             ForEach(model.sections) { section in
                 Section {
-                    ForEach(section.items) { item in
-                        switch item {
-                        case .session(let row): rowView(row)
-                        case .review(let review): reviewRow(review)
-                        case .ready(let review): reviewRow(review, quiet: true)
-                        }
+                    // No drag in Pocket: a hold opens the session (the owner, 2026-12-13: drag on
+                    // the Mac only). The order the Mac sets shows here too.
+                    ForEach(model.shown(section)) { shown in
+                        lineView(shown)
                     }
                 } header: {
                     if !section.name.isEmpty {
@@ -212,6 +210,7 @@ struct NeedsYouView: View {
         // swipe buttons, and without the session that opens over the list.
         .onScrollPhaseChange { _, phase in model.pointer(over: phase != .idle) }
         .animation(.snappy, value: model.holdReleases)
+        .animation(.snappy, value: model.openFolds)
         .refreshable { await model.refresh() }
         .rowAskDialogs(asks, model: model, onResult: swiped)
     }
@@ -248,17 +247,72 @@ struct NeedsYouView: View {
     /// row out again while a swipe holds it open, or it twitches up and down. The tap, the hold,
     /// VoiceOver's acts and the swipes sit on the list row itself, outside the words, as when
     /// the swipes worked on a phone (0.9.13): inside the words, a swipe went nowhere on a phone.
-    private func rowView(_ row: NeedsYouModel.Row) -> some View {
+    /// One drawn line: a session, a chain's head, a held member's muted line, a fold, a review.
+    @ViewBuilder private func lineView(_ shown: NeedsYouModel.Shown) -> some View {
+        switch shown {
+        case .review(let review):
+            reviewRow(review)
+        case .ready(let review):
+            reviewRow(review, quiet: true)
+        case .line(let link, .row(let s)):
+            rowView(NeedsYouModel.Row(link: link, session: s))
+        case .line(let link, .member(let s, let last)):
+            rowView(NeedsYouModel.Row(link: link, session: s), branch: last ? "└" : "├")
+        case .line(let link, .chainHead(let c, let head?)):
+            // The head row is the block's head: its line names the chain, and it opens, swipes
+            // and holds as the stoker's row always has.
+            rowView(NeedsYouModel.Row(link: link, session: head), chain: c)
+        case .line(_, .chainHead(let c, nil)):
+            Text(RowText.chainHead(c))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.muted)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .plainRow()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(RowText.chainHead(c))
+                .accessibilityIdentifier("chain-\(c.host)-\(c.id)")
+        case .line(_, .heldLine(let s, let last)):
+            HStack(spacing: 10) {
+                Text(last ? "└" : "├").foregroundStyle(Theme.faint)
+                Text("\(s.name) · \(RowText.heldLine(until: s.heldUntil))")
+                    .foregroundStyle(Theme.faint)
+                    .lineLimit(1)
+            }
+            .font(.footnote)
+            .plainRow()
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("held-line-\(s.name)")
+        case .line(let link, .fold(let kind, let count)):
+            Button { model.toggle(kind, link: link) } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: model.isOpen(kind, link: link) ? "chevron.down" : "chevron.right")
+                        .font(.caption2)
+                    Text(RowText.fold(kind, count: count))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.muted)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .plainRow()
+            .accessibilityValue(model.isOpen(kind, link: link) ? "open" : "closed")
+            .accessibilityIdentifier("fold-\(kind.rawValue)")
+        }
+    }
+
+    private func rowView(_ row: NeedsYouModel.Row, branch: String = "", chain: PhoneChain? = nil) -> some View {
         let s = row.session
         let line = RowText.line(s)
-        return SessionRow(row: row, place: RowText.place(s, now: model.now), away: model.away(row))
+        return SessionRow(row: row, place: RowText.place(s, now: model.now), away: model.away(row), branch: branch,
+                          chain: chain)
             .equatable()
             .contentShape(Rectangle())
             .onTapGesture { tap(row) }
             .onLongPressGesture(minimumDuration: 0.5) { open(row) }
             .plainRow()
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(s.name), \(s.host), \(line)")
+            .accessibilityLabel("\(chain.map(RowText.chainHead) ?? s.name), \(s.host), \(line)")
             .accessibilityHint(s.headless ? "Runs without a pane" : (s.asks ? "Opens the answer" : "Opens the session"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { tap(row) }
@@ -550,24 +604,41 @@ struct SessionRow: View, Equatable {
     let row: NeedsYouModel.Row
     let place: String
     let away: Bool
+    /// `├` or `└` for a member drawn in its chain's block; empty for a row on its own.
+    var branch = ""
+    /// The chain this row heads: its line names the chain, its step and count.
+    var chain: PhoneChain?
 
     nonisolated static func == (a: SessionRow, b: SessionRow) -> Bool {
-        a.row == b.row && a.place == b.place && a.away == b.away
+        a.row == b.row && a.place == b.place && a.away == b.away && a.branch == b.branch && a.chain == b.chain
     }
 
     var body: some View {
         let s = row.session
         let line = RowText.line(s)
         HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if !branch.isEmpty {
+                Text(branch)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.faint)
+                    .accessibilityHidden(true)
+            }
             RowText.mark(s.agent)
                 .font(.footnote)
                 .foregroundStyle(s.asks ? Theme.accent : Theme.faint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(s.name)
-                        .foregroundStyle(Theme.fg)
+                    Text(chain.map(RowText.chainHead) ?? s.name)
+                        .foregroundStyle(chain == nil ? Theme.fg : Theme.muted)
+                        .fontWeight(chain == nil ? nil : .semibold)
                         .lineLimit(1)
+                    if chain == nil, let tag = RowText.chainTag(s) {
+                        Text(tag)
+                            .font(.caption)
+                            .foregroundStyle(Theme.faint)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 8)
                     Text(place)
                         .font(.caption)

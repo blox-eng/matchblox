@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -112,12 +113,16 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if m.chainPlace(s) >= 0 {
 		left += m.st.accent.Render("▸") + " "
 	}
+	tag := ""
+	if k, ok := m.chainTag(s); ok {
+		tag = m.st.faint.Render(" ≋ " + m.chainLabel(k))
+	}
 	recMark := m.recoverMark(s)
 	if recMark != "" {
 		recMark = " " + m.st.faint.Render(recMark)
 	}
-	room := w - lipgloss.Width(left+right+recMark) - 1
-	line := spread(left+name.Render(ansi.Truncate(title, max(room, 1), "…"))+recMark, right, w)
+	room := w - lipgloss.Width(left+right+tag+recMark) - 1
+	line := spread(left+name.Render(ansi.Truncate(title, max(room, 1), "…"))+tag+recMark, right, w)
 	if !two {
 		return []string{line}
 	}
@@ -262,7 +267,11 @@ func (m Model) sideAge(s sample.Session) string {
 // "3 wait" when all wait.
 func (m Model) chainHead(u sideUnit, w int, lit bool) string {
 	n, of := u.step()
-	count := "step " + strconv.Itoa(n) + " of " + strconv.Itoa(of) + " · " + strconv.Itoa(len(u.members))
+	matches := len(u.members)
+	if u.of > 0 {
+		matches = u.matches
+	}
+	count := "step " + strconv.Itoa(n) + " of " + strconv.Itoa(of) + " · " + strconv.Itoa(matches)
 	waits := m.st.wait.Render(strconv.Itoa(len(u.waiting)) + " wait")
 	right := m.st.muted.Render(count)
 	switch {
@@ -277,6 +286,36 @@ func (m Model) chainHead(u sideUnit, w int, lit bool) string {
 	}
 	left := " " + name.Render(ansi.Truncate("≋ "+m.chainLabel(u.chain), max(w-lipgloss.Width(right)-2, 1), "…"))
 	return spread(left, right+" ", w)
+}
+
+// heldLine is the muted line a held member leaves in its chain: "Held
+// until 14:00 · below", or "Held · below" for a hold with no end. Its row
+// is in HELD.
+func (m Model) heldLine(s sample.Session, w int, link sideLink) string {
+	ink := m.st.faint
+	if link.lit {
+		ink = m.st.accent
+	}
+	first, _ := linkOf(link.i, link.n, false)
+	says := "Held · below"
+	if h, ok := desklist.HoldOf(m.stateOf(s.Host).Holds, s); ok && !h.Until.IsZero() {
+		at, _ := m.stoppedAt(h.Until)
+		says = "Held until " + at + " · below"
+	}
+	left := "   " + ink.Render(first) + " "
+	return fit(left+m.st.faint.Render(ansi.Truncate(says, max(w-lipgloss.Width(left), 0), "…")), w)
+}
+
+// chainTag is the chain of a row drawn outside its chain's block: a held
+// member, or the one member left.
+func (m Model) chainTag(s sample.Session) (chainKey, bool) {
+	key := desklist.KeyOf(s)
+	for _, r := range m.drawn {
+		if r.Key == key && r.Tag != "" {
+			return chainKey{s.Host, r.Tag}, true
+		}
+	}
+	return chainKey{}, false
 }
 
 // waitRow is the row of a chain member that waits for recover: the link,

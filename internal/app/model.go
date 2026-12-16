@@ -436,10 +436,13 @@ type Model struct {
 	homeRules    []review.Proposal     // this host's rules the owner's like comments ask for
 	rulePlace    map[string]int        // the place picked on each rule card, by its id; copied on write
 	chains       *state.ChainsView
-	chainIx      desklist.Index // worked out in refresh
-	drawn        []desklist.Row // the list as refresh last drew it
-	listKeyAt    time.Time      // the last key in the sessions list
-	room         *room          // the chain room on screen; nil when none
+	chainIx      desklist.Index  // worked out in refresh
+	drawn        []desklist.Row  // the list as refresh last drew it
+	listKeyAt    time.Time       // the last key in the sessions list
+	listSettle   desklist.Settle // the list's order waits until it is still
+	settleWait   time.Duration   // how long until the settled order may change
+	settleArmed  bool            // a settleMsg is on its way
+	room         *room           // the chain room on screen; nil when none
 	reasons      map[string]proto.IdleReason
 	agents       []string                          // the agents a new session can start on the host
 	renames      map[string]string                 // the names sessions take at their next rest, by pane
@@ -825,7 +828,26 @@ func (m *Model) sendOn(c transport.Conn, a proto.Act) (string, tea.Cmd) {
 	}
 }
 
+// settleMsg redraws the list when its settle wait ends.
+type settleMsg struct{}
+
+// Update is handle, then one timer for the list's settle wait, if it waits.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := m.handle(msg)
+	mm, ok := next.(Model)
+	if !ok || mm.settleWait <= 0 || mm.settleArmed {
+		return next, cmd
+	}
+	mm.settleArmed = true
+	return mm, tea.Batch(cmd, tea.Tick(mm.settleWait, func(time.Time) tea.Msg { return settleMsg{} }))
+}
+
+func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(settleMsg); ok {
+		m.settleArmed = false
+		m.refresh()
+		return m, nil
+	}
 	if apc, ok := msg.(uv.UnknownApcEvent); ok {
 		if tty, ok := strings.CutPrefix(string(apc), keycmd.MarkedPrefix); ok {
 			if tty, ok = strings.CutSuffix(tty, "\x1b\\"); ok && remote.ClientTTY(tty) {

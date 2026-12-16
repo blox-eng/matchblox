@@ -410,6 +410,11 @@ type ReviewComments struct {
 	For    *ReviewFor       `json:"for,omitempty"`
 }
 
+// PlacePrefix starts an act that puts the pane after it at the person's
+// own place in the list: Text is the place, a number above 0, higher
+// first.
+const PlacePrefix = "place:"
+
 // SwitchNowPrefix starts an act that switches the pane after it at once,
 // with no record refresh first.
 const SwitchNowPrefix = "switchnow:"

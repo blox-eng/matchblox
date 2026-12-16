@@ -586,6 +586,27 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(last(app), "snooze:%3 host=build-box text=asks confirm= id=16f9d9591599")
     }
 
+    /// A chain draws as one block under its head line, and QUIET folds into one line that opens
+    /// on a tap.
+    @MainActor
+    func testAChainDrawsAsABlockAndQuietFolds() {
+        let app = launched()
+        // c1's head row is the stoker's agent: the block's head line is that row.
+        let head = app.descendants(matching: .any)["row-desk-stoker-s1"]
+        XCTAssertTrue(head.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(head.label.contains("≋ chain-a") && head.label.contains("step"), head.label)
+        let fold = app.buttons["fold-quiet"]
+        for _ in 0..<10 where !(fold.exists && fold.isHittable) {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(fold.isHittable, app.debugDescription)
+        XCTAssertEqual(fold.value as? String, "closed")
+        XCTAssertFalse(app.descendants(matching: .any)["row-desk-cold"].exists, "a closed fold shows its rows")
+        fold.tap()
+        XCTAssertTrue(row(app, "desk", "cold").exists)
+        keep(app, "chain block and quiet fold")
+    }
+
     // MARK: Helpers
 
     /// A row by its machine and name, scrolled into view.

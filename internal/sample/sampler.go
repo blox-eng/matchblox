@@ -39,7 +39,11 @@ type Session struct {
 	// Use is how much the person uses the session, as its host publishes
 	// it (internal/engage): the list's order inside a group. 0: no use, or
 	// a host that does not count it.
-	Use    float64 `json:"use,omitempty"`
+	Use float64 `json:"use,omitempty"`
+	// Place is the person's own place for the session, as its host keeps
+	// it (internal/place): higher first, ahead of use inside a group. 0:
+	// not placed.
+	Place  float64 `json:"place,omitempty"`
 	PID    int     `json:"pid"`
 	Start  uint64  `json:"start_ticks"` // /proc/<pid>/stat field 22: tells a reused pid apart
 	Pane   string  `json:"pane"`

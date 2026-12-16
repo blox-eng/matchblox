@@ -15,7 +15,7 @@ import (
 )
 
 // paneActs are the acts that name a pane after the colon.
-var paneActs = []string{"message:", proto.PastePrefix, proto.PickPrefix, proto.ChoosePrefix, "answer:", "compact:", "hold:", "release:", "park:", memRecoverPrefix, "kill:", "rename:", "switch:", proto.SwitchNowPrefix, proto.KeysPrefix}
+var paneActs = []string{"message:", proto.PastePrefix, proto.PickPrefix, proto.ChoosePrefix, "answer:", "compact:", "hold:", "release:", "park:", proto.PlacePrefix, memRecoverPrefix, "kill:", "rename:", "switch:", proto.SwitchNowPrefix, proto.KeysPrefix}
 
 // typedPane is the pane a message, a paste, an answer, a pick or a
 // choice types into.
