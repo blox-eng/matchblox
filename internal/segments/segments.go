@@ -16,6 +16,9 @@ import (
 const (
 	MaxSegments = 256
 	Forget      = 30 * 24 * time.Hour
+	// PendingFor is how long a switch's pending segment waits for its
+	// agent. One older belongs to a switch whose agent never ran.
+	PendingFor = 10 * time.Minute
 )
 
 // Segment is one agent run in a seat. PID 0 marks a pending segment: a
@@ -108,11 +111,12 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 				if g.SessionID != o.SessionID {
 					continue
 				}
-				last := &st.Segments[len(st.Segments)-1]
+				if stillRuns(st, o) {
+					return st
+				}
 				switch {
-				case stillRuns(st, o):
-				case last.PID == 0:
-					s.fill(last, o)
+				case s.awaits(st, o, now):
+					s.fill(&st.Segments[len(st.Segments)-1], o)
 				case i != len(st.Segments)-1:
 					s.add(st, o, now)
 				case g.PID != o.PID:
@@ -124,14 +128,16 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 		}
 	}
 	if st := s.inPane(o.Pane); st != nil {
+		if stillRuns(st, o) {
+			return st
+		}
+		if s.awaits(st, o, now) {
+			s.fill(&st.Segments[len(st.Segments)-1], o)
+			return st
+		}
 		last := &st.Segments[len(st.Segments)-1]
 		switch {
-		case stillRuns(st, o):
-			return st
-		case last.PID == 0:
-			s.fill(last, o)
-			return st
-		case last.PID == o.PID && last.SessionID == "":
+		case last.PID == o.PID && (last.SessionID == "" || o.SessionID == ""):
 			if o.SessionID != "" {
 				last.SessionID = o.SessionID
 				s.dirty = true
@@ -154,6 +160,23 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 func stillRuns(st *Seat, o Obs) bool {
 	n := len(st.Segments)
 	return n > 1 && st.Segments[n-1].PID == 0 && st.Segments[n-2].PID == o.PID
+}
+
+// awaits says the seat's pending segment waits for o. A pending segment
+// for another agent, or one older than PendingFor, is dropped: its switch
+// never ran an agent that a sample saw.
+func (s *Store) awaits(st *Seat, o Obs, now time.Time) bool {
+	n := len(st.Segments)
+	last := st.Segments[n-1]
+	if last.PID != 0 || n < 2 {
+		return false
+	}
+	if last.Agent == o.Agent && now.Sub(last.Start) <= PendingFor {
+		return true
+	}
+	st.Segments = st.Segments[:n-1]
+	s.dirty = true
+	return false
 }
 
 // fill gives a pending segment the agent a sample saw. The sampled login

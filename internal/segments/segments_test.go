@@ -215,3 +215,37 @@ func TestTheOldAgentSeenMidSwitchLeavesThePendingSegment(t *testing.T) {
 		}
 	}
 }
+
+func TestAStalePendingSegmentIsNotInherited(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Switch("%1", Segment{Agent: "codex"}, t0)
+	later := t0.Add(48 * time.Hour)
+	st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "zzz", PID: 5, Name: "unrelated"}, later)
+	if st.Name != "unrelated" || len(st.Segments) != 1 {
+		t.Fatalf("new agent's seat = %+v", st)
+	}
+	if old := s.Observe(first(), later); len(old.Segments) != 1 {
+		t.Fatalf("old seat kept its stale pending segment: %+v", old.Segments)
+	}
+}
+
+func TestAPendingSegmentTakesOnlyItsAgent(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Switch("%1", Segment{Agent: "codex"}, t0)
+	st := s.Observe(Obs{Pane: "%1", Agent: "claude", SessionID: "zzz", PID: 5, Name: "unrelated"}, t0.Add(time.Second))
+	if st.Name != "unrelated" || len(st.Segments) != 1 {
+		t.Fatalf("seat = %+v", st)
+	}
+}
+
+func TestASampleWithoutTheIDAddsNoSegment(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Observe(Obs{Pane: "%1", Agent: "claude", PID: 10}, t0)
+	st := s.Observe(first(), t0)
+	if got := ids(st); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Fatalf("ids = %v", got)
+	}
+}
