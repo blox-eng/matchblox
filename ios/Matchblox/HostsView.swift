@@ -38,6 +38,7 @@ struct HostsView: View {
     /// First-run mark play start; nil after it finishes or when skipped.
     @State private var firstRunPlayStart: Date?
     @State private var flags = HomeFlags()
+    @AppStorage(StokerDock.visibilityKey) private var showStoker = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let sight = HostSight()
 
@@ -141,7 +142,15 @@ struct HostsView: View {
                 }
 
                 if !firstRun {
-                    rawConsoleRow
+                    preferenceRow("Show Stoker", id: "show-stoker", on: showStoker,
+                                  hint: "Hold the ball in Needs you to ask a question.") {
+                        showStoker.toggle()
+                    }
+                    preferenceRow("Raw console", id: "raw-console", on: raw,
+                                  hint: "A tap opens the computer's console on its list, the old way.") {
+                        raw.toggle()
+                        onRawConsole(raw)
+                    }
                 }
 
                 if UIApplication.shared.supportsAlternateIcons {
@@ -311,27 +320,24 @@ struct HostsView: View {
         .buttonStyle(.borderless)
     }
 
-    /// The old way, by choice: a tap opens the computer's console on its list.
-    private var rawConsoleRow: some View {
+    private func preferenceRow(_ title: String, id: String, on: Bool, hint: String,
+                               action: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                raw.toggle()
-                onRawConsole(raw)
-            } label: {
+            Button(action: action) {
                 HStack {
-                    Text("Raw console")
+                    Text(title)
                     Spacer()
-                    Text(raw ? "on" : "off")
+                    Text(on ? "on" : "off")
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .foregroundStyle(raw ? Theme.accent : Theme.muted)
-            .accessibilityLabel("Raw console")
-            .accessibilityValue(raw ? "on" : "off")
+            .foregroundStyle(on ? Theme.accent : Theme.muted)
+            .accessibilityLabel(title)
+            .accessibilityValue(on ? "on" : "off")
             .accessibilityAddTraits(.isToggle)
-            .accessibilityIdentifier("raw-console")
-            Text("A tap opens the computer's console on its list, the old way.")
+            .accessibilityIdentifier(id)
+            Text(hint)
                 .font(.footnote)
                 .foregroundStyle(Theme.faint)
         }

@@ -1,6 +1,7 @@
 package push
 
 import (
+	"encoding/json"
 	"math"
 	"slices"
 	"time"
@@ -13,9 +14,8 @@ import (
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
-// MaxAccounts is how many accounts a content state carries, which keeps it
-// under 2 KB.
-const MaxAccounts = 4
+// Account data leaves room for session status and the APNs start envelope.
+const accountBytesBudget = 2700
 
 // Build is the content state of one state.Doc: the counts, the session the
 // island leads with, the usage of each account, and the stoker. It holds
@@ -163,9 +163,6 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		})
 		au := AccountUse{N: n.Account(a.Provider, a.Account), Lasts: true, Idle: !works}
 		for _, u := range a.Uses(now) {
-			if u.Name != "5h" && u.Name != "wk" && u.Name != "mo" {
-				continue // a window the island has no name for
-			}
 			pct := min(100, max(0, int(math.Round(u.Pct))))
 			au.Windows = append(au.Windows, WindowUse{Name: u.Name, Pct: pct, Resets: u.Resets.UTC(), Spent: pct >= 100 && works})
 		}
@@ -178,10 +175,35 @@ func Build(doc state.Doc, hostFP string, n *Numbers, now time.Time) ContentState
 		cs.Accounts = append(cs.Accounts, au)
 	}
 	slices.SortFunc(cs.Accounts, func(a, b AccountUse) int { return a.N - b.N })
-	if len(cs.Accounts) > MaxAccounts {
-		cs.Accounts = cs.Accounts[:MaxAccounts]
-	}
+	cs.Accounts, cs.MoreAccounts = fitAccounts(cs.Accounts)
 	return cs
+}
+
+// Keep all the usage percentages if possible. If the account list grows too
+// large, leave out reset and forecast times before leaving out any accounts.
+func fitAccounts(accounts []AccountUse) ([]AccountUse, int) {
+	encoded, _ := json.Marshal(accounts)
+	if len(encoded) <= accountBytesBudget {
+		return accounts, 0
+	}
+	for i := range accounts {
+		accounts[i].RunsOut = time.Time{}
+		for j := range accounts[i].Windows {
+			accounts[i].Windows[j].Resets = time.Time{}
+		}
+	}
+	used := 2 // brackets
+	for i, account := range accounts {
+		encoded, _ := json.Marshal(account)
+		used += len(encoded)
+		if i > 0 {
+			used++ // comma
+		}
+		if used > accountBytesBudget {
+			return accounts[:i], len(accounts) - i
+		}
+	}
+	return accounts, 0
 }
 
 // topChain is the island's chain of the session sessionID of doc, whose

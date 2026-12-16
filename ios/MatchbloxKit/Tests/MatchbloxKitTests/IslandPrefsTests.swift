@@ -134,7 +134,7 @@ final class IslandPrefsTests: XCTestCase {
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: line) as? [String: Any])
         XCTAssertNil(obj["island"], "a host not followed gets no island, which clears it there")
         XCTAssertEqual(obj["notify_key"] as? String, "AQI=")
-        XCTAssertEqual(obj["reads"] as? [String], ["review"], "the host sends a review's buzz only to an app that reads it")
+        XCTAssertEqual(obj["reads"] as? [String], ["review", "preview"], "the phone reads reviews and expanded requests")
         XCTAssertEqual(try JSONDecoder().decode(RegisterRequest.self, from: line), req)
     }
 

@@ -7,10 +7,8 @@ public enum TopState: String, Equatable, Sendable {
     case idle
 }
 
-/// What the island shows, as plain values; the widget only draws them. Two things only
-/// (owner, 2026-12-05; bars for the match, 2026-12-10): one dot per session in the desk's
-/// order, and one named bar per subscription for its 5 h limit; the expanded island and the
-/// lock screen add who needs the owner next.
+/// What the island shows, as plain values: session dots in the desk's order,
+/// subscription usage, and who needs the owner next.
 public enum IslandLook {
     /// What the app's tray match draws: its state and where the front of the burn sits (0...1).
     public struct Match: Equatable, Sendable {
@@ -64,7 +62,7 @@ public enum IslandLook {
     public static let wideDots = 24
     public static let dotsPerRow = 12
     /// The lock screen, the expanded island, the Smart Stack and CarPlay: all the desk sends, as
-    /// one line of the dots that fit its width (`lineFit`), then `+N` (#701).
+    /// up to two rows of dots, then `+N`.
     public static let glanceDots = 66
 
     /// The halo of a dot that waits (red) or works (yellow), as its opacity; the others are flat.
@@ -140,67 +138,70 @@ public enum IslandLook {
     /// first two sit nearest it, and the row, top first.
     public static func compactSlot(_ i: Int) -> (column: Int, row: Int) { (i / 2, i % 2) }
 
-    /// How many of `count` dots one line of `width` holds: all of them when they fit and nothing
-    /// else is left out, else as many as leave room for `+N` (`left` more already left out), whose
-    /// text is `charWidth` a character (#701).
-    public static func lineFit(count: Int, left: Int = 0, width: Double, size: Double, gap: Double, charWidth: Double) -> Int {
-        guard count > 0, width > 0 else { return 0 }
+    public static func dotMetrics(small: Bool) -> (size: Double, gap: Double) {
+        small ? (8, 4) : (11, 5)
+    }
+
+    /// Small surfaces fill the first row. The phone balances two rows when all dots fit.
+    public static func dotRows(_ state: IslandState, width: Double, small: Bool)
+        -> (first: [Dot], second: [Dot], more: Int) {
+        let (size, gap) = dotMetrics(small: small)
         let pitch = size + gap
-        let all = Double(count) * pitch - gap
-        if left == 0, all <= width { return count }
-        let more = Double(String(count + left).count + 1) * charWidth + gap
-        if all + more <= width { return count }
-        return Swift.max(0, Int(((width - more + gap) / pitch).rounded(.down)))
+        let capacity = max(0, Int((width + gap) / pitch))
+        let all = dots(state)
+        let left = state.dots.isEmpty ? 0 : state.more
+        var slots = min(glanceDots, capacity * 2, all.count)
+        // Reserve the suffix only on the last row, including when its digit count changes.
+        while slots > capacity && slots < all.count + left {
+            let suffix = Double(String(all.count + left - slots).count + 1) * 7.5
+            if Double(slots - capacity) * pitch + suffix <= width { break }
+            slots -= 1
+        }
+        let shown = capped(all, max: slots)
+        let more = shown.more + left
+        let balance = !small && more == 0 && slots > capacity
+        let split = balance ? (slots + 1) / 2 : min(slots, capacity)
+        return (Array(shown.dots.prefix(split)), Array(shown.dots.dropFirst(split)), more)
+    }
+
+    public static func sessionSummary(_ state: IslandState) -> (headline: String, detail: String) {
+        let sessions = dots(state)
+        let waiting = max(state.wait, sessions.filter { $0 == .waits }.count)
+        let working = max(state.burn, sessions.filter { $0 == .works }.count)
+        let ended = sessions.filter { $0 == .done }.count
+        let limited = sessions.filter { $0 == .out }.count
+        let headline: String
+        if waiting > 0 {
+            headline = waiting == 1 ? "1 needs you" : "\(waiting) need you"
+        } else if limited > 0 {
+            headline = "\(limited) limited"
+        } else {
+            headline = working > 0 ? "\(working) working" : "All quiet"
+        }
+        var detail: [String] = []
+        if working > 0 && (waiting > 0 || limited > 0) { detail.append("\(working) working") }
+        if limited > 0 && waiting > 0 { detail.append("\(limited) limited") }
+        if ended > 0 { detail.append("\(ended) ended") }
+        return (headline, detail.joined(separator: " · "))
     }
 
     /// The muted count past the dots shown; nil for none.
     public static func moreText(_ n: Int) -> String? { n > 0 ? "+\(n)" : nil }
 
-    // MARK: the limit bars
+    // MARK: account usage
 
-    /// One subscription's 5 h window: how much is used (0...100), when it resets, and red from
-    /// 90 %. A window spent while work still runs shows full.
-    public struct LimitBar: Equatable, Sendable {
-        public var account: Int
-        public var pct: Int
-        public var resets: Date?
-        public var hot: Bool
-        public init(account: Int, pct: Int, resets: Date?, hot: Bool) {
-            self.account = account; self.pct = pct; self.resets = resets; self.hot = hot
-        }
+    /// One percentage per measured account. Prefer the five-hour window and use the
+    /// first reported window for plans with a different period.
+    public static func glanceWindow(_ account: AccountUse) -> WindowUse? {
+        account.windows.first { $0.name == "5h" } ?? account.windows.first
     }
 
-    /// The bars the expanded island fits on its line, and the Smart Stack's one; the lock screen
-    /// shows every bar the desk sends, `barsExpanded` a line.
-    public static let barsExpanded = 2
-    public static let barsSmall = 1
+    public static let lockAccountColumns = 4
 
-    /// The lines of bars on the lock screen. Each costs one line of who needs you, so the face
-    /// stays under the 160 pt the system gives it.
-    public static func lockBarLines(_ s: IslandState) -> Int {
-        (limitBars(s).count + barsExpanded - 1) / barsExpanded
-    }
-
-    /// A bar for each subscription with a 5 h window, in the desk's order.
-    public static func limitBars(_ s: IslandState) -> [LimitBar] {
-        s.accounts.compactMap { a in
-            a.windows.first { $0.name == "5h" }.map { w in
-                let pct = w.spent ? 100 : min(max(w.pct, 0), 100)
-                return LimitBar(account: a.n, pct: pct, resets: w.resets, hot: pct >= 90)
-            }
-        }
-    }
-
-    /// At most `max` bars, and how many are left out (the muted `+N`).
-    public static func barsShown(_ s: IslandState, max: Int) -> (bars: [LimitBar], more: Int) {
-        let all = limitBars(s)
-        return (Array(all.prefix(max)), Swift.max(0, all.count - max))
-    }
-
-    /// `work 72% · 17:40`: the subscription, the share used and when it resets.
-    public static func barText(_ b: LimitBar, names: IslandNames, now: Date, zone: TimeZone = .current) -> String {
-        let head = "\(names.account(b.account)) \(b.pct)%"
-        return b.resets.map { "\(head) · \(when($0, now: now, zone: zone, approx: false))" } ?? head
+    /// Leave space for the account grid before showing session details.
+    public static func lockAccountRows(_ s: IslandState) -> Int {
+        let count = s.accounts.count + (s.moreAccounts > 0 ? 1 : 0)
+        return (count + lockAccountColumns - 1) / lockAccountColumns
     }
 
     /// A limit stopped the agents: a session is out and none works.
@@ -286,11 +287,13 @@ public enum IslandLook {
         }
     }
 
-    /// The lock screen's lines: up to three sessions that need the owner, one less for each line
-    /// of bars, each with its machine and what it asks; else `api and 2 more work`, `Back at 17:00` or `All quiet`.
+    /// The lock screen's remaining lines name sessions that need the owner, or summarize
+    /// the sessions' state when none need attention.
     public static func lockLines(_ s: IslandState, names: IslandNames, zone: TimeZone = .current) -> [Line] {
+        let lines = Swift.max(0, 3 - lockAccountRows(s))
+        guard lines > 0 else { return [] }
         if !s.needs.isEmpty {
-            return s.needs.prefix(Swift.max(1, 3 - lockBarLines(s))).map { Line(name: names.session($0.n), machine: names.machine($0.host), detail: ask($0.kind)) }
+            return s.needs.prefix(lines).map { Line(name: names.session($0.n), machine: names.machine($0.host), detail: ask($0.kind)) }
         }
         var line = next(s, names: names, zone: zone)
         line.button = nil
@@ -300,9 +303,9 @@ public enum IslandLook {
         return [line]
     }
 
-    /// The one line of the Smart Stack and CarPlay: the lock screen's first.
+    /// The first session summary, including when the account grid fills the lock screen.
     public static func smallLine(_ s: IslandState, names: IslandNames, zone: TimeZone = .current) -> Line {
-        lockLines(s, names: names, zone: zone)[0]
+        lockLines(s, names: names, zone: zone).first ?? next(s, names: names, zone: zone)
     }
 
     private static func calm(_ s: IslandState, zone: TimeZone) -> Line {
@@ -322,18 +325,6 @@ public enum IslandLook {
         guard let w = tightest(s) else { return nil }
         return (s.wait > 0, "\(w.name) \(w.pct)%", w.pct)
     }
-
-    /// The accounts a face shows: up to 4 on the lock screen, 2 on the expanded island.
-    public static func shown(_ s: IslandState, expanded: Bool) -> [AccountUse] {
-        Array(s.accounts.prefix(expanded ? 2 : 4))
-    }
-
-    /// Whether the lock screen draws each account on one line: from 3 accounts on, as
-    /// full blocks would not fit its height.
-    public static func oneLine(_ s: IslandState) -> Bool { s.accounts.count > 2 }
-
-    /// The fullest window of one account, which its one line shows.
-    public static func fullest(_ a: AccountUse) -> WindowUse? { a.windows.max { $0.pct < $1.pct } }
 
     /// The forecast of one account: `lasts the week` (muted), `resets Dec 17` for a month (muted)
     /// or `out Fri ~20:00` (warn).

@@ -390,8 +390,11 @@ func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time
 	set := map[string]bool{}
 	var fresh *queue.Item
 	parked := heldIDs(doc)
+	notifyFinishes := slices.ContainsFunc(regs, func(r Registration) bool {
+		return r.Buzz && r.DeviceToken != "" && !slices.Contains(r.Reads, "preview")
+	})
 	for i, it := range doc.Queue {
-		if it.SessionID == "" || parked[it.SessionID] || !waits(it) && !freshFinish(it, now) {
+		if it.SessionID == "" || parked[it.SessionID] || !waits(it) && (!notifyFinishes || !freshFinish(it, now)) {
 			continue
 		}
 		// By session and kind: a finish that turns into a question buzzes again.
@@ -425,13 +428,23 @@ func (s *Sender) buzzFrom(o origin, doc state.Doc, regs []Registration, now time
 		if !r.Buzz || r.DeviceToken == "" {
 			continue
 		}
+		preview := slices.Contains(r.Reads, "preview")
+		if preview && !waits(*fresh) {
+			continue // the Live Activity reports completed turns
+		}
 		var answer *Answer
+		var context string
 		if answerable && r.Answers {
 			if a, ok := o.answer(fresh.SessionID, r.Device); ok {
+				context, a.Preview = a.Preview, ""
 				answer = &a
 			}
 		}
-		s.sendBuzz(r, b, collapseID(o.host8, x.Pane), sealedLine(line, o.name, answer))
+		plain := sealedLine(line, o.name, answer)
+		if preview {
+			plain = previewLine(line, o.name, answer, context, x, *fresh, doc.Chains)
+		}
+		s.sendBuzz(r, b, collapseID(o.host8, x.Pane), plain)
 	}
 }
 
@@ -775,7 +788,7 @@ func (s *Sender) island(doc state.Doc, regs []Registration, now time.Time) {
 		if pctOf(s.last) != pctOf(&cs) {
 			s.pctAt = now
 		}
-		if usageMoved(s.last.Accounts, cs.Accounts) {
+		if s.last.MoreAccounts != cs.MoreAccounts || usageMoved(s.last.Accounts, cs.Accounts) {
 			s.usageAt = now
 		}
 	}
@@ -827,7 +840,7 @@ func (s *Sender) due(cs ContentState, now time.Time) (int, bool) {
 	if pctOf(l) != pctOf(&cs) && now.Sub(s.pctAt) >= progressEvery {
 		return 10, true
 	}
-	if usageMoved(l.Accounts, cs.Accounts) && now.Sub(s.usageAt) >= usageEvery {
+	if (l.MoreAccounts != cs.MoreAccounts || usageMoved(l.Accounts, cs.Accounts)) && now.Sub(s.usageAt) >= usageEvery {
 		return 5, true
 	}
 	return 0, false

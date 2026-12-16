@@ -8,6 +8,13 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Added
 
+- **Show Stoker** in Pocket settings brings the voice button back to
+  Needs you. It starts off and remembers your choice.
+- **Pocket shows which sessions need you.** The Lock Screen, Watch and
+  CarPlay show up to two rows of dots with a count of waiting sessions.
+  Account icons and percentages include weekly and monthly plans. Expand
+  a request on iPhone to read its context before answering. Finished
+  turns update the Live Activity quietly.
 - **Chains show in Pocket's list.** A chain is one block, as in the
   console: a head line with its step, its sessions linked under it, and a
   faint line where a held session sat. `QUIET` folds into a quiet and an

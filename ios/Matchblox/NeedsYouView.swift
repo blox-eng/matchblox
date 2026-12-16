@@ -14,6 +14,7 @@ struct NeedsYouView: View {
     /// ⚙: Pocket's settings, pairing and the raw console.
     let onSettings: () -> Void
 
+    @AppStorage(StokerDock.visibilityKey) private var showStoker = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The review over home.
     @State private var review: NeedsYouModel.Review?
@@ -41,7 +42,9 @@ struct NeedsYouView: View {
             list
                 .overlay { loadingDots }
                 .animation(.easeOut(duration: 0.35), value: model.loading)
-                .safeAreaInset(edge: .bottom, spacing: 0) { StokerDock(model: model) }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if showStoker { StokerDock(model: model) }
+                }
         }
         .background(Theme.bg.ignoresSafeArea())
         .overlay(alignment: .top) { bannerView }
@@ -476,6 +479,8 @@ struct NeedsYouView: View {
         }
     }
 
+    private var overlayPadding: CGFloat { 24 + (showStoker ? StokerDock.restSide : 0) }
+
     @ViewBuilder
     private var noticeView: some View {
         if let notice {
@@ -486,7 +491,7 @@ struct NeedsYouView: View {
                 .padding(.vertical, 10)
                 .background(Theme.wash, in: Capsule())
                 .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
-                .padding(.bottom, 24 + StokerDock.restSide)
+                .padding(.bottom, overlayPadding)
                 .transition(.opacity)
                 .onTapGesture { self.notice = nil }
                 .task(id: notice) {
@@ -523,7 +528,7 @@ struct NeedsYouView: View {
             .padding(.horizontal, 16)
             .background(Theme.wash, in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.hair, lineWidth: 1))
-            .padding(.bottom, 24 + StokerDock.restSide)
+            .padding(.bottom, overlayPadding)
             .transition(.opacity)
             .task(id: undo) {
                 try? await Task.sleep(for: .seconds(5))

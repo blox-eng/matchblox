@@ -159,12 +159,13 @@ pushed `ios-v*` tag (see [ios/README.md](ios/README.md)).
 
 One-time setup on your Apple Developer account:
 
-1. Register three App IDs and enable the capabilities each needs:
+1. Register four App IDs and enable the capabilities each needs:
    - `com.blox.matchblox` — App Groups, Push Notifications, App Attest.
    - `com.blox.matchblox.island` — App Groups.
    - `com.blox.matchblox.buzz` — App Groups.
-2. Create the App Group `group.com.blox.matchblox` and attach it to all
-   three App IDs.
+   - The app ID with the `.preview` suffix — no additional capabilities.
+2. Create the App Group `group.com.blox.matchblox` and attach it to the
+   app, island and buzz IDs.
 3. Create the App Store Connect app record for `com.blox.matchblox`.
 4. Create an App Store Connect API key with the **Admin** role, and
    download its `.p8` once (Apple shows it only that one time). Admin,

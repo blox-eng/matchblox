@@ -5,8 +5,10 @@ import (
 	"crypto/hpke"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/blox-eng/matchblox/internal/queue"
+	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
@@ -74,4 +76,60 @@ func sealedLine(line, machine string, answer *Answer) []byte {
 		Answer  *Answer `json:"answer,omitempty"`
 	}{line, machine, answer}) // strings and numbers only: it cannot fail
 	return b
+}
+
+// previewLine keeps the session and pane text inside the encrypted part. The
+// envelope, HPKE overhead and base64 expansion must fit the 4096-byte alert.
+func previewLine(line, machine string, answer *Answer, context string, x sample.Session, item queue.Item, chains *state.ChainsView) []byte {
+	ask := strings.TrimSpace(item.LastLine)
+	if x.Ask != nil && len(x.Ask.Questions) > 0 {
+		ask = x.Ask.Questions[0].Question
+	}
+	if context != "" {
+		parts := strings.Split(context, "\n")
+		// Keep the command beside its confirmation question when the agent
+		// puts them on consecutive lines.
+		start := len(parts) - 1
+		if start > 0 && strings.HasSuffix(parts[start], "?") {
+			start--
+		}
+		ask = strings.Join(parts[start:], "\n")
+		context = strings.Join(parts[:start], "\n")
+	} else if answer == nil {
+		context = x.Said
+	}
+	if ask == "" {
+		ask = "Open the session to see the request."
+	}
+	chain := ""
+	if c, ok := chainOf(chains, item.SessionID); ok {
+		chain = chainName(c)
+	}
+	preview := struct {
+		Line    string   `json:"line"`
+		Machine string   `json:"machine,omitempty"`
+		Answer  *Answer  `json:"answer,omitempty"`
+		Title   string   `json:"title"`
+		Agent   string   `json:"agent"`
+		Chain   string   `json:"chain,omitempty"`
+		Ask     string   `json:"ask"`
+		Lines   []string `json:"lines"`
+	}{line, machine, answer, item.Name, x.Agent, chain, ask, []string{}}
+	lines := strings.Split(context, "\n")
+	for i := len(lines) - 1; i >= 0 && len(preview.Lines) < 11; i-- {
+		text := strings.TrimSpace(lines[i])
+		if text != "" && text != ask {
+			preview.Lines = append([]string{text}, preview.Lines...)
+		}
+	}
+	for {
+		plain, _ := json.Marshal(preview)
+		if len(plain) <= 2700 {
+			return plain
+		}
+		if len(preview.Lines) == 0 {
+			return sealedLine("Open the session to review this request.", machine, nil)
+		}
+		preview.Lines = preview.Lines[1:]
+	}
 }

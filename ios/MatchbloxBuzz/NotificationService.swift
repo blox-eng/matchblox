@@ -15,13 +15,22 @@ final class NotificationService: UNNotificationServiceExtension {
         withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
     ) {
         guard let key = Self.notifyKey(),
-              let opened = BuzzPayload.open(request.content.userInfo, open: { try openBuzz($0, key: key) }),
+              let event = BuzzPayload.event(request.content.userInfo),
+              let plain = try? openBuzz(event.sealed, key: key),
+              let opened = BuzzPayload.open(request.content.userInfo, open: { _ in plain }),
               let content = request.content.mutableCopy() as? UNMutableNotificationContent
         else {
             contentHandler(request.content)
             return
         }
         content.body = opened.body
+        content.threadIdentifier = "\(event.host).\(event.n)"
+        if let preview = BuzzPreview.read(plain), let data = try? JSONEncoder().encode(preview) {
+            content.title = preview.title
+            content.subtitle = preview.subtitle
+            content.body = preview.ask
+            content.userInfo[BuzzPreview.key] = String(decoding: data, as: UTF8.self)
+        }
         // A locked phone that hides previews shows the category's placeholder, not the line.
         // A buzz with an answer gets Approve and Decline, which need the unlock.
         content.categoryIdentifier = BuzzPayload.categoryIdentifier(opened.answer)

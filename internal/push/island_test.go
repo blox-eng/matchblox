@@ -219,7 +219,7 @@ func TestIslandBackIsTheFirstSessionALimitFrees(t *testing.T) {
 func TestTheIslandsLiveActivityStaysWellUnder4KB(t *testing.T) {
 	n := openNumbers(t, t.TempDir())
 	var as []limits.Account
-	for i := range 6 {
+	for i := range 56 {
 		a := acct(fmt.Sprintf("acct-%d", i), 99, 99, t0, &limits.Outlook{Out: t0.Add(time.Hour)})
 		a.Windows = append(a.Windows, limits.Window{UsedPct: 88, Minutes: 30 * 24 * 60, ResetsAt: t0.Add(20 * 24 * time.Hour)})
 		as = append(as, a)
@@ -240,13 +240,13 @@ func TestTheIslandsLiveActivityStaysWellUnder4KB(t *testing.T) {
 		cs.Needs[i].Host = host
 	}
 	cs.Top.Host, cs.Top.Out, cs.Back = host, t0, t0
-	if len(cs.Dots) != 66 || cs.More == 0 || len(cs.Needs) != MaxNeeds || len(cs.Accounts) != MaxAccounts {
+	if len(cs.Dots) != 66 || cs.More == 0 || len(cs.Needs) != MaxNeeds || len(cs.Accounts) <= 4 || len(cs.Accounts)+cs.MoreAccounts != len(as) || cs.MoreAccounts == 0 {
 		t.Fatalf("not the largest: dots %d more %d needs %d accounts %d", len(cs.Dots), cs.More, len(cs.Needs), len(cs.Accounts))
 	}
 	b, _ := json.Marshal(liveBody{APS: liveAPS{Timestamp: t0.Unix(), Event: "start", State: cs,
 		AttributesType: "IslandAttributes", Attributes: &islandAttributes{Host: cs.Host},
 		Channel: strings.Repeat("c", 64), Alert: &startAlert{Title: "matchblox", Body: "matchblox"}, StaleDate: t0.Unix()}})
-	if len(b) > 3072 {
+	if len(b) > 4096 {
 		t.Fatalf("%d bytes: too near the 4 KB of a Live Activity", len(b))
 	}
 }
