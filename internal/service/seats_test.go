@@ -2,11 +2,15 @@ package service
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/advice"
+	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -267,5 +271,23 @@ func TestANewAgentInANamedPaneTakesItsOwnName(t *testing.T) {
 	publishSessions(s, nil, sample.Session{Agent: "codex", PID: 99, Start: 4, Pane: "%1", SessionID: "z", Name: "other", Status: "idle"})
 	if got := nameAt(s, "%1"); got != "other" {
 		t.Fatalf("name = %q, want other", got)
+	}
+}
+
+// TestAJoinedChatIDIsRecorded: Cursor's sampler has no session file; its
+// hook names the chat, and the seat records that chat's id.
+func TestAJoinedChatIDIsRecorded(t *testing.T) {
+	dir := t.TempDir()
+	s := seatsTest(t, dir)
+	cur := sample.Session{PID: 30, Start: 3, Pane: "%2", Name: "cur", Agent: sample.CursorAgent, Status: "idle"}
+	publishSessions(s, nil, cur)
+	s.Hook(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%2", At: time.Now()})
+	publishSessions(s, nil, cur)
+	b, err := os.ReadFile(filepath.Join(dir, "segments.v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"session_id":"c1"`) {
+		t.Fatalf("segments.v1.json has no chat c1:\n%s", b)
 	}
 }
