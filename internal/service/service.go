@@ -397,6 +397,9 @@ type Service struct {
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
 	// the question tool's calls the hooks announced.
 	sampled []sample.Session
+	// seatNames is each pane's seat name, which a join between samples
+	// (mergeQueue) puts back over the agents' own names.
+	seatNames map[string]string
 	// flipMarked are the panes markMatches marked. Sample loop only.
 	flipMarked map[string]bool
 	have       bool
@@ -1055,6 +1058,7 @@ func (s *Service) mergeQueue() {
 	}
 	s.queue.Merge(s.sampled, now)
 	s.cur.Sessions = s.queue.WithJoined(s.queue.WithAsks(s.sampled))
+	s.applySeatNamesLocked()
 	s.cur.Queue = s.queue.Items()
 	s.cur.StokerServer = s.StokerServer
 	s.markUnread(now)

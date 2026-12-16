@@ -792,13 +792,11 @@ func (s *Service) doRename(ctx context.Context, pane string, x sample.Session, n
 func (s *Service) nameSeat(pane, name string) {
 	s.mu.Lock()
 	s.Segments.Rename(pane, name)
-	// A doc sent outside the lock may share this array: write a copy.
-	s.cur.Sessions = slices.Clone(s.cur.Sessions)
-	for i := range s.cur.Sessions {
-		if s.cur.Sessions[i].Pane == pane {
-			s.cur.Sessions[i].Name = name
-		}
+	if s.seatNames == nil {
+		s.seatNames = map[string]string{}
 	}
+	s.seatNames[pane] = name
+	s.applySeatNamesLocked()
 	err := s.Segments.Save()
 	if err != nil {
 		s.cur.Errors = append(s.cur.Errors, "segments: "+err.Error())

@@ -226,3 +226,46 @@ func TestASwitchSurvivesARestart(t *testing.T) {
 		t.Fatalf("segments after restart = %+v, want 2", st.Segments)
 	}
 }
+
+// rejoin runs what a hook event runs between samples: the sessions joined
+// again from the sampler's own copy, which holds the agents' names.
+func rejoin(s *Service) {
+	s.mu.Lock()
+	s.sampled = slices.Clone(s.sampled)
+	for i := range s.sampled {
+		if s.sampled[i].Pane == "%1" {
+			s.sampled[i].Name = "agent-name"
+		}
+	}
+	s.mergeQueue()
+	s.mu.Unlock()
+}
+
+func TestAHookKeepsTheSeatName(t *testing.T) {
+	s := seatsTest(t, "")
+	publishSessions(s, nil, claudeIn("%1", "a", "fix-login", 11))
+	rejoin(s)
+	if got := nameAt(s, "%1"); got != "fix-login" {
+		t.Fatalf("name after a hook = %q, want fix-login", got)
+	}
+}
+
+func TestAHookAfterARenameKeepsIt(t *testing.T) {
+	s, _ := seatLife(t)
+	if res := s.act(t.Context(), consoleAct("rename:%1", "auth")); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	rejoin(s)
+	if got := nameAt(s, "%1"); got != "auth" {
+		t.Fatalf("name after a hook = %q, want auth", got)
+	}
+}
+
+func TestANewAgentInANamedPaneTakesItsOwnName(t *testing.T) {
+	s := seatsTest(t, "")
+	publishSessions(s, nil, claudeIn("%1", "a", "fix-login", 11))
+	publishSessions(s, nil, sample.Session{Agent: "codex", PID: 99, Start: 4, Pane: "%1", SessionID: "z", Name: "other", Status: "idle"})
+	if got := nameAt(s, "%1"); got != "other" {
+		t.Fatalf("name = %q, want other", got)
+	}
+}
