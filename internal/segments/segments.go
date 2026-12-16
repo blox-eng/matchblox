@@ -1,0 +1,267 @@
+// Package segments keeps one seat per session: its place in a pane over
+// time, the name matchblox shows for it, and the run of agents and logins
+// it went through.
+package segments
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"sync"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/statefile"
+)
+
+const (
+	MaxSegments = 256
+	Forget      = 30 * 24 * time.Hour
+)
+
+// Segment is one agent run in a seat. PID 0 marks a pending segment: a
+// switch asked for it and no sample has seen it run yet.
+type Segment struct {
+	Agent     string    `json:"agent"`
+	Login     string    `json:"login,omitempty"`
+	SessionID string    `json:"session_id,omitempty"`
+	PID       int       `json:"pid,omitempty"`
+	Start     time.Time `json:"start"`
+}
+
+type Seat struct {
+	Name string `json:"name,omitempty"`
+	// NamedBy is "agent" until the builder renames the seat, then "builder".
+	NamedBy  string    `json:"named_by"`
+	Pane     string    `json:"pane"`
+	Segments []Segment `json:"segments"`
+	Seen     time.Time `json:"seen"`
+}
+
+// Obs is one session as a sample sees it.
+type Obs struct {
+	Pane, Agent, Login, SessionID, Name string
+	PID                                 int
+}
+
+// Store keeps segments.v1.json in a directory. An empty dir keeps the
+// record in memory.
+type Store struct {
+	dir   string
+	mu    sync.Mutex
+	seats []*Seat
+	dirty bool
+}
+
+type file struct {
+	statefile.Head
+	Seats map[string]*Seat `json:"seats"`
+}
+
+func (s *Store) file() statefile.File {
+	return statefile.File{Dir: s.dir, Name: "segments.v1.json", Format: 1}
+}
+
+// Open reads segments.v1.json. A missing file is an empty record. A newer
+// or broken one is an error and stays as it is.
+func Open(dir string) (*Store, error) {
+	s := &Store{dir: dir}
+	if dir == "" {
+		return s, nil
+	}
+	var f file
+	if err := s.file().Read(&f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, st := range f.Seats {
+		if st != nil && len(st.Segments) > 0 {
+			s.seats = append(s.seats, st)
+		}
+	}
+	return s, nil
+}
+
+// Observe finds or makes the seat of one sampled session and returns it.
+func (s *Store) Observe(o Obs, now time.Time) Seat {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.match(o, now)
+	if st.Name == "" && o.Name != "" {
+		st.Name = o.Name
+		s.dirty = true
+	}
+	if last := &st.Segments[len(st.Segments)-1]; last.Login == "" && o.Login != "" {
+		last.Login = o.Login
+		s.dirty = true
+	}
+	if st.Pane != o.Pane {
+		st.Pane = o.Pane
+		s.dirty = true
+	}
+	st.Seen = now
+	return copySeat(st)
+}
+
+func (s *Store) match(o Obs, now time.Time) *Seat {
+	if o.SessionID != "" {
+		for _, st := range s.seats {
+			for i, g := range st.Segments {
+				if g.SessionID != o.SessionID {
+					continue
+				}
+				last := &st.Segments[len(st.Segments)-1]
+				switch {
+				case last.PID == 0:
+					last.PID, last.SessionID = o.PID, o.SessionID
+					s.dirty = true
+				case i != len(st.Segments)-1:
+					s.add(st, o, now)
+				case g.PID != o.PID:
+					st.Segments[i].PID = o.PID
+					s.dirty = true
+				}
+				return st
+			}
+		}
+	}
+	if st := s.inPane(o.Pane); st != nil {
+		last := &st.Segments[len(st.Segments)-1]
+		switch {
+		case last.PID == 0:
+			last.PID, last.SessionID = o.PID, o.SessionID
+			if last.Login == "" {
+				last.Login = o.Login
+			}
+			s.dirty = true
+			return st
+		case last.PID == o.PID && last.SessionID == "":
+			if o.SessionID != "" {
+				last.SessionID = o.SessionID
+				s.dirty = true
+			}
+			return st
+		case last.PID == o.PID:
+			// The same process opened a new conversation (Claude's /clear).
+			s.add(st, o, now)
+			return st
+		}
+	}
+	st := &Seat{Name: o.Name, NamedBy: "agent", Pane: o.Pane}
+	s.add(st, o, now)
+	s.seats = append(s.seats, st)
+	return st
+}
+
+func (s *Store) add(st *Seat, o Obs, now time.Time) {
+	s.push(st, Segment{Agent: o.Agent, Login: o.Login, SessionID: o.SessionID, PID: o.PID, Start: now})
+}
+
+func (s *Store) push(st *Seat, g Segment) {
+	st.Segments = append(st.Segments, g)
+	if n := len(st.Segments) - MaxSegments; n > 0 {
+		st.Segments = append([]Segment(nil), st.Segments[n:]...)
+	}
+	s.dirty = true
+}
+
+// inPane is the seat seen last in the pane: the one running there now.
+func (s *Store) inPane(pane string) *Seat {
+	var got *Seat
+	for _, st := range s.seats {
+		if st.Pane == pane && (got == nil || !st.Seen.Before(got.Seen)) {
+			got = st
+		}
+	}
+	return got
+}
+
+// Switch adds a pending segment to the seat in pane. It is false when the
+// pane has no seat.
+func (s *Store) Switch(pane string, g Segment, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.inPane(pane)
+	if st == nil {
+		return false
+	}
+	g.PID, g.SessionID = 0, ""
+	if g.Start.IsZero() {
+		g.Start = now
+	}
+	s.push(st, g)
+	st.Seen = now
+	return true
+}
+
+// Unswitch drops the pending segment a failed switch left in pane.
+func (s *Store) Unswitch(pane string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.inPane(pane)
+	if st == nil || len(st.Segments) < 2 || st.Segments[len(st.Segments)-1].PID != 0 {
+		return
+	}
+	st.Segments = st.Segments[:len(st.Segments)-1]
+	s.dirty = true
+}
+
+// Rename gives the seat in pane the builder's name. It is false when the
+// pane has no seat.
+func (s *Store) Rename(pane, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.inPane(pane)
+	if st == nil {
+		return false
+	}
+	st.Name, st.NamedBy = name, "builder"
+	s.dirty = true
+	return true
+}
+
+// Prune forgets a seat not seen for Forget.
+func (s *Store) Prune(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.seats[:0]
+	for _, st := range s.seats {
+		if now.Sub(st.Seen) > Forget {
+			s.dirty = true
+			continue
+		}
+		kept = append(kept, st)
+	}
+	s.seats = kept
+}
+
+// Save writes the record when a seat changed or was forgotten. Seen times
+// alone do not write.
+func (s *Store) Save() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dir == "" || !s.dirty {
+		return nil
+	}
+	f := file{Seats: make(map[string]*Seat, len(s.seats))}
+	for _, st := range s.seats {
+		f.Seats[key(st)] = st
+	}
+	if err := s.file().Write(f); err != nil {
+		return err
+	}
+	s.dirty = false
+	return nil
+}
+
+func key(st *Seat) string {
+	g := st.Segments[0]
+	if g.SessionID != "" {
+		return g.SessionID
+	}
+	return fmt.Sprintf("pane:%s:%d:%d", st.Pane, g.PID, g.Start.UnixNano())
+}
+
+func copySeat(st *Seat) Seat {
+	c := *st
+	c.Segments = append([]Segment(nil), st.Segments...)
+	return c
+}

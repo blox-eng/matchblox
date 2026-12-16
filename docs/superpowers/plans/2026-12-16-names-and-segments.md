@@ -6,6 +6,10 @@
 
 **Architecture:** A new package `internal/segments` keeps one record per seat (a session's place in a pane over time) in `segments.v1.json` through `internal/statefile`. After each sample the service matches every session to its seat and shows the seat's name. `switchAgent` adds a pending segment that the next sample fills in. A builder rename writes the seat's name.
 
+**Plan approved:** yes (2026-12-16, by the builder; built natively in one session)
+
+**Test command:** `set -a; . <iso.env>; set +a; go test ./...`
+
 **Tech Stack:** Go, `internal/statefile`, existing service tests (`internal/service/*_test.go`, fake mux).
 
 **Spec:** `docs/superpowers/specs/2026-12-16-chat-decoders-design.md`, section 4 ("Segments and the matchblox name") and Delivery item 1.
@@ -236,3 +240,9 @@ Run the final review of the executing skill (a fresh reviewer on the branch diff
 
 - The sort order by hand (`useKey` in `internal/service/use.go`) is keyed by session id, so it also resets on an agent switch. Moving it to the seat key is a follow-up; it changes `place.v1.json` keys.
 - Login switch and its divider: PR 2 (#650). Chat dividers on screen: PR 3.
+
+## Changes during build
+
+- 2026-12-16, Task 1: Matching rule 3 also covers the same process with a new session id (Claude's `/clear`). The seat stays and gets a new segment. Without this, a `/clear` dropped the matchblox name. Test: `TestANewConversationInTheSameProcessKeepsTheSeat`.
+- 2026-12-16, Task 1: Matching rule 1 fills the seat's pending segment when a switch resumes an old conversation, instead of leaving the pending segment and adding another. Found by `TestBackToAnOldConversationAppendsASegment`.
+- 2026-12-16, Task 1: Added `TestAnAgentWithNoIDKeepsItsSeatByProcess` for rule 3.
