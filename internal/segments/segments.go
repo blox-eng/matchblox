@@ -110,9 +110,9 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 				}
 				last := &st.Segments[len(st.Segments)-1]
 				switch {
+				case stillRuns(st, o):
 				case last.PID == 0:
-					last.PID, last.SessionID = o.PID, o.SessionID
-					s.dirty = true
+					s.fill(last, o)
 				case i != len(st.Segments)-1:
 					s.add(st, o, now)
 				case g.PID != o.PID:
@@ -126,12 +126,10 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 	if st := s.inPane(o.Pane); st != nil {
 		last := &st.Segments[len(st.Segments)-1]
 		switch {
+		case stillRuns(st, o):
+			return st
 		case last.PID == 0:
-			last.PID, last.SessionID = o.PID, o.SessionID
-			if last.Login == "" {
-				last.Login = o.Login
-			}
-			s.dirty = true
+			s.fill(last, o)
 			return st
 		case last.PID == o.PID && last.SessionID == "":
 			if o.SessionID != "" {
@@ -149,6 +147,23 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 	s.add(st, o, now)
 	s.seats = append(s.seats, st)
 	return st
+}
+
+// stillRuns says o is the agent a switch is replacing: the seat waits for
+// the new one, and a sample may still see the old one.
+func stillRuns(st *Seat, o Obs) bool {
+	n := len(st.Segments)
+	return n > 1 && st.Segments[n-1].PID == 0 && st.Segments[n-2].PID == o.PID
+}
+
+// fill gives a pending segment the agent a sample saw. The sampled login
+// wins over the switch's label: one form for every segment.
+func (s *Store) fill(g *Segment, o Obs) {
+	g.PID, g.SessionID = o.PID, o.SessionID
+	if o.Login != "" {
+		g.Login = o.Login
+	}
+	s.dirty = true
 }
 
 func (s *Store) add(st *Seat, o Obs, now time.Time) {

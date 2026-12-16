@@ -2,10 +2,13 @@ package service
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/mux/muxtest"
+	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -116,5 +119,110 @@ func TestARefusedRenameLeavesTheSeat(t *testing.T) {
 	s.publish(lifeSnap(false), func(state.Doc) {})
 	if got := nameAt(s, "%1"); got != "work" {
 		t.Fatalf("name = %q, want work", got)
+	}
+}
+
+// seatSwitch is switchTest with seats kept in dir ("" keeps them in memory).
+func seatSwitch(t *testing.T, dir string) (*Service, *[][]string) {
+	t.Helper()
+	s, ran := switchTest(t)
+	st, err := segments.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Segments = st
+	s.publish(lifeSnap(false), func(state.Doc) {})
+	return s, ran
+}
+
+// withIn is lifeSnap with agent x in %1.
+func withIn(x sample.Session) sample.Snapshot {
+	snap := lifeSnap(false)
+	snap.Sessions[0] = x
+	snap.Panes[0].Command = x.Agent
+	return snap
+}
+
+var codexIn1 = sample.Session{Agent: "codex", PID: 201, Start: 9, Pane: "%1", Target: "app:1.1", Cwd: "/work/app", SessionID: "c1", Name: "codex", Status: "idle"}
+
+func seatOf(s *Service, x sample.Session) segments.Seat {
+	return s.Segments.Observe(segments.Obs{Pane: x.Pane, Agent: x.Agent, SessionID: x.SessionID, PID: x.PID}, s.now())
+}
+
+func segAgents(st segments.Seat) []string {
+	var out []string
+	for _, g := range st.Segments {
+		out = append(out, g.Agent)
+	}
+	return out
+}
+
+func TestASwitchKeepsTheNameAndAddsASegment(t *testing.T) {
+	s, _ := seatSwitch(t, "")
+	if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"})); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	s.publish(withIn(codexIn1), func(state.Doc) {})
+	if got := nameAt(s, "%1"); got != "work" {
+		t.Fatalf("name = %q, want work", got)
+	}
+	st := seatOf(s, codexIn1)
+	if got := segAgents(st); !slices.Equal(got, []string{"claude", "codex"}) {
+		t.Fatalf("agents = %v", got)
+	}
+	if got := st.Segments[1].Login; got != "default" {
+		t.Fatalf("codex login = %q, want default", got)
+	}
+}
+
+func TestASwitchAndBackKeepsOrder(t *testing.T) {
+	s, _ := seatSwitch(t, "")
+	s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"}))
+	s.publish(withIn(codexIn1), func(state.Doc) {})
+	if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "claude"})); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	back := sample.Session{Agent: "claude", PID: 301, Start: 11, Pane: "%1", Target: "app:1.1", Cwd: "/work/app", SessionID: "s9", Name: "claude-title", Status: "idle"}
+	s.publish(withIn(back), func(state.Doc) {})
+	if got := nameAt(s, "%1"); got != "work" {
+		t.Fatalf("name = %q, want work", got)
+	}
+	if got := segAgents(seatOf(s, back)); !slices.Equal(got, []string{"claude", "codex", "claude"}) {
+		t.Fatalf("agents = %v", got)
+	}
+}
+
+func TestAFailedSwitchAddsNoSegment(t *testing.T) {
+	for name, fail := range map[string]func(*Service){
+		"the respawn fails": func(s *Service) { s.Actions.Run = func([]string) error { return errors.New("tmux: no such pane") } },
+		"a guard stops it": func(s *Service) {
+			s.Actions.Check = func(advice.Guard) error { return errors.New("another process has pid 101 now") }
+		},
+	} {
+		s, _ := seatSwitch(t, "")
+		fail(s)
+		if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"})); res.Err == "" {
+			t.Fatalf("%s: the switch ran", name)
+		}
+		x, _ := s.sessionAt("%1")
+		if st := seatOf(s, x); len(st.Segments) != 1 {
+			t.Fatalf("%s: segments = %+v, want 1", name, st.Segments)
+		}
+	}
+}
+
+func TestASwitchSurvivesARestart(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := seatSwitch(t, dir)
+	if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"})); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	again := seatsTest(t, dir)
+	publishSessions(again, nil, codexIn1)
+	if got := nameAt(again, "%1"); got != "work" {
+		t.Fatalf("name after restart = %q, want work", got)
+	}
+	if st := seatOf(again, codexIn1); len(st.Segments) != 2 {
+		t.Fatalf("segments after restart = %+v, want 2", st.Segments)
 	}
 }

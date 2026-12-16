@@ -28,6 +28,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
 
@@ -530,6 +531,12 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	if err := s.moveChainsLocked(x, true); err != nil {
 		notes = append(notes, "chains: "+err.Error())
 	}
+	// The seat's next agent: the sample that sees it run fills it in.
+	if s.Segments != nil && s.Segments.Switch(pane, segments.Segment{Agent: n.Agent, Login: now}, s.now()) {
+		if err := s.Segments.Save(); err != nil {
+			notes = append(notes, "segments: "+err.Error())
+		}
+	}
 	s.mu.Unlock()
 	res := s.Actions.Do(ctx, act, "y")
 	release()
@@ -537,6 +544,12 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		s.mu.Lock()
 		if err := s.moveChainsLocked(x, false); err != nil {
 			res.Err = strings.TrimPrefix(res.Err+"; chains: "+err.Error(), "; ")
+		}
+		if s.Segments != nil {
+			s.Segments.Unswitch(pane)
+			if err := s.Segments.Save(); err != nil {
+				res.Err = strings.TrimPrefix(res.Err+"; segments: "+err.Error(), "; ")
+			}
 		}
 		s.mu.Unlock()
 		switch {

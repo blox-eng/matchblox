@@ -250,3 +250,6 @@ Run the final review of the executing skill (a fresh reviewer on the branch diff
 - 2026-12-16, Task 2: A broken `segments.v1.json` goes through `openStores` and `StoreOff("segments", …)`, as every other store does. It shows in the doc's `Off` lines, not in `Errors`, and stderr says "session names follow the agents". The test moved to `cmd/matchblox/main_test.go`. No `segmentsErr` field.
 - 2026-12-16, Task 2: Added `TestWithNoSeatsTheNamesAreTheAgents`: with the store off, names follow the agents as before.
 - 2026-12-16, Task 3: The tests live in `seats_test.go` (see Task 2). The seat write and the at-once name are `nameSeat`, called by `doRename` after a rename that ran.
+- 2026-12-16, Task 4: A pending segment takes the sampled login label when the sample has one, so every segment uses one form. The switch's `switchAccount` label stays only when the sample has none. Test: `TestTheSampledLoginReplacesTheSwitchLabel`.
+- 2026-12-16, Task 4: A sample of the old agent between the switch and the respawn leaves the pending segment alone (`stillRuns`). Without this, the old agent filled it and the new agent got a seat of its own. Test: `TestTheOldAgentSeenMidSwitchLeavesThePendingSegment`.
+- 2026-12-16, Task 4: The tests live in `seats_test.go`. `TestAFailedSwitchAddsNoSegment` covers a failed respawn and a guard that stops the switch.

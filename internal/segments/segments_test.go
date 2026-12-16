@@ -189,3 +189,29 @@ func TestUnswitchDropsOnlyAPendingSegment(t *testing.T) {
 		t.Fatalf("seat = %+v", st)
 	}
 }
+
+func TestTheSampledLoginReplacesTheSwitchLabel(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Switch("%1", Segment{Agent: "codex", Login: "default"}, t0)
+	st := s.Observe(Obs{Pane: "%1", Agent: "codex", Login: "work · Pro", SessionID: "b", PID: 11}, t0)
+	if got := st.Segments[1].Login; got != "work · Pro" {
+		t.Fatalf("login = %q, want the sampled label", got)
+	}
+}
+
+func TestTheOldAgentSeenMidSwitchLeavesThePendingSegment(t *testing.T) {
+	for name, old := range map[string]Obs{
+		"with an id": first(),
+		"with no id": {Pane: "%1", Agent: "claude", PID: 10},
+	} {
+		s := open(t, "")
+		s.Observe(old, t0)
+		s.Switch("%1", Segment{Agent: "codex"}, t0)
+		s.Observe(old, t0)
+		st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "b", PID: 11}, t0)
+		if got := agents(st); !reflect.DeepEqual(got, []string{"claude", "codex"}) || st.Segments[1].PID != 11 {
+			t.Fatalf("%s: segments = %+v", name, st.Segments)
+		}
+	}
+}
