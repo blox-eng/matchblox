@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-16
+
 ### Added
 
 - **Show Stoker** in Pocket settings brings the voice button back to
@@ -2833,7 +2835,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.86.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.87.0...HEAD
+[0.87.0]: https://github.com/blox-eng/matchblox/compare/v0.86.0...v0.87.0
 [0.86.0]: https://github.com/blox-eng/matchblox/compare/v0.85.0...v0.86.0
 [0.85.0]: https://github.com/blox-eng/matchblox/compare/v0.84.0...v0.85.0
 [0.84.0]: https://github.com/blox-eng/matchblox/compare/v0.83.1...v0.84.0
