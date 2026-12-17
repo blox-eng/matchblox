@@ -249,3 +249,25 @@ func TestASampleWithoutTheIDAddsNoSegment(t *testing.T) {
 		t.Fatalf("ids = %v", got)
 	}
 }
+
+// TestAResumedOlderChatAddsOneSegment: /resume of a chat from before a
+// /clear, sampled again and again, adds one segment, not one per sample.
+func TestAResumedOlderChatAddsOneSegment(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	b := first()
+	b.SessionID = "b"
+	s.Observe(b, t0.Add(time.Minute))
+	var st Seat
+	for i := range 3 {
+		st = s.Observe(first(), t0.Add(time.Duration(2+i)*time.Minute))
+	}
+	if got := ids(st); !reflect.DeepEqual(got, []string{"a", "b", "a"}) {
+		t.Fatalf("ids = %v, want [a b a]", got)
+	}
+	s.dirty = false
+	s.Observe(first(), t0.Add(10*time.Minute))
+	if s.dirty {
+		t.Fatal("a sample of the current chat writes the file")
+	}
+}

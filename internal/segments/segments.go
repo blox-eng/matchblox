@@ -107,7 +107,9 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 func (s *Store) match(o Obs, now time.Time) *Seat {
 	if o.SessionID != "" {
 		for _, st := range s.seats {
-			for i, g := range st.Segments {
+			// Newest first: a chat that came back is its latest segment.
+			for i := len(st.Segments) - 1; i >= 0; i-- {
+				g := st.Segments[i]
 				if g.SessionID != o.SessionID {
 					continue
 				}
