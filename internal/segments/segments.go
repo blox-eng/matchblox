@@ -47,7 +47,10 @@ type Seat struct {
 	Pane     string    `json:"pane"`
 	Segments []Segment `json:"segments"`
 	Seen     time.Time `json:"seen"`
-	saved    time.Time // Seen as the file holds it
+	// Began is the process the seat began with. Its oldest segments go
+	// past MaxSegments; a file from before it has none.
+	Began int       `json:"began,omitempty"`
+	saved time.Time // Seen as the file holds it
 }
 
 // Obs is one session as a sample sees it.
@@ -124,7 +127,14 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 // agent never renames the seat. A sample with no chat id may carry only the
 // stand-in, as a Claude Code that exits leaves before its process does.
 func follows(st *Seat, o Obs) bool {
-	return st.NamedBy == ByAgent && st.Segments[0].PID == o.PID && o.SessionID != ""
+	return st.NamedBy == ByAgent && began(st) == o.PID && o.SessionID != ""
+}
+
+func began(st *Seat) int {
+	if st.Began != 0 {
+		return st.Began
+	}
+	return st.Segments[0].PID
 }
 
 func (s *Store) match(o Obs, now time.Time) *Seat {
@@ -174,7 +184,7 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 			return st
 		}
 	}
-	st := &Seat{Name: o.Name, NamedBy: ByAgent, Pane: o.Pane}
+	st := &Seat{Name: o.Name, NamedBy: ByAgent, Pane: o.Pane, Began: o.PID}
 	s.add(st, o, now)
 	s.seats = append(s.seats, st)
 	return st

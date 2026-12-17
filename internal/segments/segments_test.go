@@ -361,6 +361,21 @@ func TestAStandInNameNeverRenamesTheSeat(t *testing.T) {
 	}
 }
 
+// TestTheFirstAgentStillNamesTheSeatAfterOldSegmentsGo: a seat drops its
+// oldest segments past MaxSegments. Found by review: the switched-in agent
+// then counted as the seat's first and renamed it.
+func TestTheFirstAgentStillNamesTheSeatAfterOldSegmentsGo(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	for i := range MaxSegments {
+		s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "x" + strconv.Itoa(i), Name: "codex", PID: 11}, t0)
+	}
+	if st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "y", Name: "codex-title", PID: 11}, t0); st.Name != "fix-login" {
+		t.Fatalf("name = %q, want fix-login", st.Name)
+	}
+}
+
 // TestAnEmptySeatInTheFileIsSkipped: a hand-edited or cut file with a
 // null seat or one with no segments opens, and a sample in its pane works.
 func TestAnEmptySeatInTheFileIsSkipped(t *testing.T) {
