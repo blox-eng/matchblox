@@ -55,7 +55,7 @@ func TestAFirstSightSeedsTheNameFromTheAgent(t *testing.T) {
 func TestASwitchAddsAPendingSegmentTheNextSightFills(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	if !s.Switch("%1", Segment{Agent: "codex", Login: "default"}, t0) {
+	if !s.Switch("%1", 10, Segment{Agent: "codex", Login: "default"}, t0) {
 		t.Fatal("Switch found no seat on %1")
 	}
 	st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "b", Name: "codex", PID: 11}, t0.Add(time.Second))
@@ -76,9 +76,9 @@ func TestASwitchAddsAPendingSegmentTheNextSightFills(t *testing.T) {
 func TestBackToAnOldConversationAppendsASegment(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	s.Switch("%1", Segment{Agent: "codex"}, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
 	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "b", PID: 11}, t0)
-	s.Switch("%1", Segment{Agent: "claude"}, t0)
+	s.Switch("%1", 11, Segment{Agent: "claude"}, t0)
 	st := s.Observe(Obs{Pane: "%1", Agent: "claude", SessionID: "a", PID: 12}, t0)
 	if got := agents(st); !reflect.DeepEqual(got, []string{"claude", "codex", "claude"}) {
 		t.Fatalf("agents = %v", got)
@@ -117,7 +117,7 @@ func TestAnAgentWithNoIDKeepsItsSeatByProcess(t *testing.T) {
 	s := open(t, "")
 	o := Obs{Pane: "%2", Agent: "grok", Name: "grok", PID: 20}
 	s.Observe(o, t0)
-	s.Rename("%2", "search")
+	s.Rename("%2", 0, "search")
 	if st := s.Observe(o, t0); st.Name != "search" || len(st.Segments) != 1 {
 		t.Fatalf("seat = %+v", st)
 	}
@@ -126,7 +126,7 @@ func TestAnAgentWithNoIDKeepsItsSeatByProcess(t *testing.T) {
 func TestABuilderRenameWinsAndTheAgentNameDoesNot(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	if !s.Rename("%1", "auth") {
+	if !s.Rename("%1", 0, "auth") {
 		t.Fatal("Rename found no seat on %1")
 	}
 	o := first()
@@ -142,7 +142,7 @@ func TestSegmentsCapAt256(t *testing.T) {
 	s.Observe(Obs{Pane: "%1", Agent: "claude", SessionID: "s0", PID: 1}, t0)
 	var st Seat
 	for i := 1; i <= 300; i++ {
-		s.Switch("%1", Segment{Agent: "codex"}, t0)
+		s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
 		st = s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "s" + strconv.Itoa(i), PID: 1 + i}, t0)
 	}
 	if len(st.Segments) != MaxSegments {
@@ -157,7 +157,7 @@ func TestTheRecordSurvivesReopen(t *testing.T) {
 	dir := t.TempDir()
 	s := open(t, dir)
 	s.Observe(first(), t0)
-	s.Switch("%1", Segment{Agent: "codex"}, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
 	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "b", PID: 11}, t0)
 	if err := s.Save(); err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestTheRecordSurvivesReopen(t *testing.T) {
 func TestPruneDropsSeatsUnseenFor30Days(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	s.Rename("%1", "auth")
+	s.Rename("%1", 0, "auth")
 	s.Prune(t0.Add(31 * 24 * time.Hour))
 	st := s.Observe(first(), t0.Add(31*24*time.Hour))
 	if st.Name != "fix-login" || st.NamedBy != "agent" {
@@ -182,9 +182,9 @@ func TestPruneDropsSeatsUnseenFor30Days(t *testing.T) {
 func TestUnswitchDropsOnlyAPendingSegment(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	s.Switch("%1", Segment{Agent: "codex"}, t0)
-	s.Unswitch("%1")
-	s.Unswitch("%1")
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	s.Unswitch("%1", 0)
+	s.Unswitch("%1", 0)
 	if st := s.Observe(first(), t0); len(st.Segments) != 1 || st.Segments[0].SessionID != "a" {
 		t.Fatalf("seat = %+v", st)
 	}
@@ -193,7 +193,7 @@ func TestUnswitchDropsOnlyAPendingSegment(t *testing.T) {
 func TestTheSampledLoginReplacesTheSwitchLabel(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	s.Switch("%1", Segment{Agent: "codex", Login: "default"}, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex", Login: "default"}, t0)
 	st := s.Observe(Obs{Pane: "%1", Agent: "codex", Login: "work · Pro", SessionID: "b", PID: 11}, t0)
 	if got := st.Segments[1].Login; got != "work · Pro" {
 		t.Fatalf("login = %q, want the sampled label", got)
@@ -207,7 +207,7 @@ func TestTheOldAgentSeenMidSwitchLeavesThePendingSegment(t *testing.T) {
 	} {
 		s := open(t, "")
 		s.Observe(old, t0)
-		s.Switch("%1", Segment{Agent: "codex"}, t0)
+		s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
 		s.Observe(old, t0)
 		st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "b", PID: 11}, t0)
 		if got := agents(st); !reflect.DeepEqual(got, []string{"claude", "codex"}) || st.Segments[1].PID != 11 {
@@ -219,7 +219,7 @@ func TestTheOldAgentSeenMidSwitchLeavesThePendingSegment(t *testing.T) {
 func TestAStalePendingSegmentIsNotInherited(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	s.Switch("%1", Segment{Agent: "codex"}, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
 	later := t0.Add(48 * time.Hour)
 	st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "zzz", PID: 5, Name: "unrelated"}, later)
 	if st.Name != "unrelated" || len(st.Segments) != 1 {
@@ -233,7 +233,7 @@ func TestAStalePendingSegmentIsNotInherited(t *testing.T) {
 func TestAPendingSegmentTakesOnlyItsAgent(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
-	s.Switch("%1", Segment{Agent: "codex"}, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
 	st := s.Observe(Obs{Pane: "%1", Agent: "claude", SessionID: "zzz", PID: 5, Name: "unrelated"}, t0.Add(time.Second))
 	if st.Name != "unrelated" || len(st.Segments) != 1 {
 		t.Fatalf("seat = %+v", st)
@@ -269,5 +269,31 @@ func TestAResumedOlderChatAddsOneSegment(t *testing.T) {
 	s.Observe(first(), t0.Add(10*time.Minute))
 	if s.dirty {
 		t.Fatal("a sample of the current chat writes the file")
+	}
+}
+
+// TestARenameAndASwitchTakeTheSeatOfTheirProcess: a pane can hold two
+// agents (a Claude Code stopped with Ctrl-Z, a Cursor in its shell). A
+// rename or a switch goes to the seat of the session acted on, also after
+// a restart, when both seats were seen in the same sample.
+func TestARenameAndASwitchTakeTheSeatOfTheirProcess(t *testing.T) {
+	for range 20 {
+		dir := t.TempDir()
+		s := open(t, dir)
+		cur := Obs{Pane: "%1", Agent: "cursor-agent", Name: "cur", PID: 30}
+		s.Observe(first(), t0)
+		s.Observe(cur, t0)
+		if err := s.Save(); err != nil {
+			t.Fatal(err)
+		}
+		r := open(t, dir)
+		r.Rename("%1", 10, "auth")
+		r.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+		if st := r.Observe(cur, t0); st.Name != "cur" || len(st.Segments) != 1 {
+			t.Fatalf("cursor seat = %q %v, want cur untouched", st.Name, agents(st))
+		}
+		if st := r.Observe(Obs{Pane: "%1", Agent: "codex", PID: 40}, t0); st.Name != "auth" || !reflect.DeepEqual(agents(st), []string{"claude", "codex"}) {
+			t.Fatalf("claude seat = %q %v, want auth [claude codex]", st.Name, agents(st))
+		}
 	}
 }

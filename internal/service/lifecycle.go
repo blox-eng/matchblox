@@ -532,7 +532,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		notes = append(notes, "chains: "+err.Error())
 	}
 	// The seat's next agent: the sample that sees it run fills it in.
-	if s.Segments != nil && s.Segments.Switch(pane, segments.Segment{Agent: n.Agent, Login: now}, s.now()) {
+	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: now}, s.now()) {
 		if err := s.Segments.Save(); err != nil {
 			notes = append(notes, "segments: "+err.Error())
 		}
@@ -546,7 +546,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 			res.Err = strings.TrimPrefix(res.Err+"; chains: "+err.Error(), "; ")
 		}
 		if s.Segments != nil {
-			s.Segments.Unswitch(pane)
+			s.Segments.Unswitch(pane, x.PID)
 			if err := s.Segments.Save(); err != nil {
 				res.Err = strings.TrimPrefix(res.Err+"; segments: "+err.Error(), "; ")
 			}
@@ -783,15 +783,15 @@ func (s *Service) doRename(ctx context.Context, pane string, x sample.Session, n
 	defer release()
 	res := s.Actions.Do(ctx, RenameAction(pane, x, name, one), "y")
 	if res.Err == "" && s.Segments != nil {
-		s.nameSeat(pane, name)
+		s.nameSeat(pane, x.PID, name)
 	}
 	return res
 }
 
-// nameSeat gives the seat in pane the builder's name and shows it at once.
-func (s *Service) nameSeat(pane, name string) {
+// nameSeat gives the seat of process pid in pane the builder's name and shows it at once.
+func (s *Service) nameSeat(pane string, pid int, name string) {
 	s.mu.Lock()
-	s.Segments.Rename(pane, name)
+	s.Segments.Rename(pane, pid, name)
 	if s.seatNames == nil {
 		s.seatNames = map[string]string{}
 	}

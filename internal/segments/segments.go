@@ -203,34 +203,52 @@ func (s *Store) push(st *Seat, g Segment) {
 	s.dirty = true
 }
 
-// inPane is the pane's seat whose process is pid, else the seat seen last
-// in the pane: the one running there now. A pane can hold two agents, as a
-// Claude Code stopped with Ctrl-Z and a Cursor started in its shell.
+// inPane is the pane's seat whose process is pid, else the one waiting for
+// a switch's agent, else the seat seen last in the pane: the one running
+// there now. A pane can hold two agents, as a Claude Code stopped with
+// Ctrl-Z and a Cursor started in its shell.
 func (s *Store) inPane(pane string, pid int) *Seat {
-	var got, last *Seat
+	var got, pending, last *Seat
+	newer := func(st, than *Seat) bool { return than == nil || !st.Seen.Before(than.Seen) }
 	for _, st := range s.seats {
 		if st.Pane != pane {
 			continue
 		}
-		if last == nil || !st.Seen.Before(last.Seen) {
+		if newer(st, last) {
 			last = st
 		}
-		if pid != 0 && st.Segments[len(st.Segments)-1].PID == pid && (got == nil || !st.Seen.Before(got.Seen)) {
+		if st.Segments[len(st.Segments)-1].PID == 0 && newer(st, pending) {
+			pending = st
+		}
+		if pid != 0 && runs(st) == pid && newer(st, got) {
 			got = st
 		}
 	}
-	if got != nil {
+	switch {
+	case got != nil:
 		return got
+	case pending != nil:
+		return pending
 	}
 	return last
 }
 
-// Switch adds a pending segment to the seat in pane. It is false when the
-// pane has no seat.
-func (s *Store) Switch(pane string, g Segment, now time.Time) bool {
+// runs is the process of the seat's agent: while a switch is pending, the
+// agent it replaces.
+func runs(st *Seat) int {
+	n := len(st.Segments)
+	if st.Segments[n-1].PID == 0 && n > 1 {
+		return st.Segments[n-2].PID
+	}
+	return st.Segments[n-1].PID
+}
+
+// Switch adds a pending segment to the seat of process pid in pane. It is
+// false when the pane has no seat.
+func (s *Store) Switch(pane string, pid int, g Segment, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.inPane(pane, 0)
+	st := s.inPane(pane, pid)
 	if st == nil {
 		return false
 	}
@@ -243,11 +261,12 @@ func (s *Store) Switch(pane string, g Segment, now time.Time) bool {
 	return true
 }
 
-// Unswitch drops the pending segment a failed switch left in pane.
-func (s *Store) Unswitch(pane string) {
+// Unswitch drops the pending segment a failed switch of process pid left
+// in pane.
+func (s *Store) Unswitch(pane string, pid int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.inPane(pane, 0)
+	st := s.inPane(pane, pid)
 	if st == nil || len(st.Segments) < 2 || st.Segments[len(st.Segments)-1].PID != 0 {
 		return
 	}
@@ -255,12 +274,12 @@ func (s *Store) Unswitch(pane string) {
 	s.dirty = true
 }
 
-// Rename gives the seat in pane the builder's name. It is false when the
-// pane has no seat.
-func (s *Store) Rename(pane, name string) bool {
+// Rename gives the seat of process pid in pane the builder's name. It is
+// false when the pane has no seat.
+func (s *Store) Rename(pane string, pid int, name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.inPane(pane, 0)
+	st := s.inPane(pane, pid)
 	if st == nil {
 		return false
 	}
