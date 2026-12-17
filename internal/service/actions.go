@@ -546,6 +546,9 @@ func (s *Service) message(ctx context.Context, pane string, a proto.Act) proto.R
 	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
 	}
+	if a.PID != 0 && !sameAgent(x, a) {
+		return refuseText(sessionEnded)
+	}
 	if err := s.messageable(pane, x.PID); err != nil {
 		return proto.Result{Err: err.Error()}
 	}

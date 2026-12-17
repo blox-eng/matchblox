@@ -516,6 +516,20 @@ public actor HostLinkCore {
         return session.host == helloHost || session.host == list.host ? "" : session.host
     }
 
+    /// Once the host accepts a handoff, find the new process in the same seat.
+    public func chatSuccessor(of id: String, pane: String, on host: String?, agent: String) -> String? {
+        guard case .state(let list)? = state, !pane.isEmpty else { return nil }
+        return list.sessions.first { row in
+            let machine = row.host == helloHost || row.host == list.host ? "" : row.host
+            return machine == (host ?? "") && row.pane == pane && row.agent == agent && row.id != id
+        }?.id
+    }
+
+    public func chatSession(id: String) -> PhoneSession? {
+        guard case .state(let list)? = state else { return nil }
+        return list.sessions.first { $0.id == id }
+    }
+
     private func key(of stream: String) -> Int? {
         panes.first(where: { $0.value.screen.stream == stream })?.key
     }

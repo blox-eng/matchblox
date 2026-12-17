@@ -34,6 +34,7 @@ final class SessionStream {
     let machine: String?
     /// The feed's name for the session: "" until the feed names it.
     private(set) var name: String
+    private(set) var sessionID: String
     /// The screen follows the pane's phase, not each byte it draws.
     private(set) var phase: PaneScreen.Phase
     @ObservationIgnored private var screen: PaneScreen
@@ -63,6 +64,7 @@ final class SessionStream {
         self.via = via
         self.machine = machine
         name = place.target.name
+        sessionID = place.target.id
         self.screen = screen
         phase = screen.phase
         let (typed, keys) = AsyncStream<PaneInput>.makeStream()
@@ -113,10 +115,11 @@ final class SessionStream {
     /// The terminal has its size: the pane opens at it, once.
     func open(cols: Int, rows: Int) {
         guard reading == nil, !closed, let core = core else { return }
-        let id = path.place.target.id
+        let id = sessionID
         let machine = machine
         reading = Task {
             for await event in await core.openPane(id: id, host: machine, cols: cols, rows: rows) {
+                guard !Task.isCancelled, sessionID == id else { break }
                 apply(event)
             }
         }
@@ -127,7 +130,7 @@ final class SessionStream {
     func resize(cols: Int, rows: Int) {
         sizing?.cancel()
         guard !closed, let core = core else { return }
-        let id = path.place.target.id
+        let id = sessionID
         sizing = Task {
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
@@ -148,6 +151,23 @@ final class SessionStream {
     func machine(reachable: Bool) {
         guard computer != via, !closed else { return }
         apply(reachable ? .machineBack : .machineDropped)
+    }
+
+    func followHandoff(to id: String) {
+        guard !closed, sessionID != id else { return }
+        suspendTerminal()
+        sessionID = id
+    }
+
+    func suspendTerminal() {
+        guard !closed else { return }
+        reading?.cancel()
+        reading = nil
+        sizing?.cancel()
+        screen = PaneScreen(name: name, host: computer, via: via)
+        phase = screen.phase
+        reach = nil
+        reconnecting = false
     }
 
     /// Ends the stream, which closes the session on its computer. No key goes after it.
@@ -192,6 +212,7 @@ struct SessionView: View {
     let stream: SessionStream
     /// The session's island dot, as the desk names it now: it changes with the session.
     var dot: IslandLook.Dot?
+    var agent: String?
     let onBack: () -> Void
     let onBox: () -> Void
     /// In `SessionDeck`, ☰ brings the list in place of `‹`, and the belt's `◂ matchblox` does too.
@@ -201,51 +222,65 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// An open that takes a moment says what it opens; a quick one draws with no line at all.
     @State private var saysOpening = false
+    @State private var chatMode: Bool?
+    @State private var chat = ChatDemo()
+    @State private var chatAgent: String?
+    @State private var showsChatContext = false
+    @State private var chatNeedsReload = false
+    @State private var chatReload = 0
+
+    private var isDemo: Bool { stream.path.place.target.host.isDemo }
+
+    private var offersChat: Bool {
+        if isDemo { return stream.name == "api-fix" }
+        return stream.core != nil && ChatDemo.Harness(rawValue: chatAgent ?? agent ?? "") != nil
+    }
+
+    private var showsChat: Bool { offersChat && (chatMode ?? !isDemo) }
+
+    private func toggleChat() {
+        setChat(!showsChat)
+    }
+
+    private func setChat(_ open: Bool) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        if open { stream.suspendTerminal() }
+        else { showsChatContext = false }
+        chatMode = open
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            ReviewBanner(core: stream.core, session: stream.path.place.target.id, onBox: onBox)
-            ZStack(alignment: .top) {
-                if case .refused(let line) = stream.phase {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(line)
-                            .foregroundStyle(Theme.fg)
-                        if stream.canTryAgain {
-                            Button("Try again") { stream.tryAgain() }
-                                .buttonStyle(.borderedProminent)
-                                .foregroundStyle(Theme.bg)
-                        }
+            if !showsChat {
+                ReviewBanner(core: stream.core, session: stream.sessionID, onBox: onBox)
+            }
+            ZStack {
+                if showsChat {
+                    if isDemo {
+                        ChatDemoView(chat: $chat, contextVisibility: $showsChatContext)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(16)
                 } else {
-                    SessionPane(stream: stream, onBack: back, onBox: onBox)
-                        .opacity(stream.phase == .dimmed ? 0.5 : 1)
+                    terminal
                 }
-                if stream.phase == .dimmed, let reach = stream.reach {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(reach)
-                            .foregroundStyle(Theme.fg)
-                        if stream.canTryAgain {
-                            Button("Try again") { stream.tryAgain() }
-                                .buttonStyle(.borderedProminent)
-                                .foregroundStyle(Theme.bg)
-                        }
+                if !isDemo, offersChat, let core = stream.core {
+                    ChatTranscriptView(
+                        core: core, session: stream.path.place.target.id, machine: stream.machine,
+                        agent: chatAgent ?? agent, visible: showsChat,
+                        contextVisibility: $showsChatContext, refreshRequest: chatReload,
+                        onReloadAvailability: { chatNeedsReload = $0 },
+                        onOpenTerminal: { setChat(false) }
+                    ) { id, next in
+                        chatAgent = next
+                        stream.followHandoff(to: id)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-                    .background(Theme.wash)
-                }
-                if saysOpening, stream.phase == .opening {
-                    Text(stream.openingLine)
-                        .foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
+                    .opacity(showsChat ? 1 : 0)
+                    .allowsHitTesting(showsChat)
+                    .accessibilityHidden(!showsChat)
                 }
             }
         }
-        .ignoresSafeArea(.keyboard)
+        .ignoresSafeArea(showsChat ? [] : .keyboard)
         .background(Theme.bg.ignoresSafeArea())
         .overlay {
             if scenePhase != .active {
@@ -266,6 +301,55 @@ struct SessionView: View {
         .task {
             try? await Task.sleep(for: .milliseconds(400))
             saysOpening = true
+        }
+        .onChange(of: agent, initial: true) { _, agent in
+            if chatAgent == nil { chatAgent = agent }
+        }
+        .onChange(of: showsChatContext) { _, open in
+            if open {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
+    }
+
+    private var terminal: some View {
+        ZStack(alignment: .top) {
+            if case .refused(let line) = stream.phase {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(line)
+                        .foregroundStyle(Theme.fg)
+                    if stream.canTryAgain {
+                        Button("Try again") { stream.tryAgain() }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(Theme.bg)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(16)
+            } else {
+                SessionPane(stream: stream, onBack: back, onBox: onBox)
+                    .opacity(stream.phase == .dimmed ? 0.5 : 1)
+            }
+            if stream.phase == .dimmed, let reach = stream.reach {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(reach)
+                        .foregroundStyle(Theme.fg)
+                    if stream.canTryAgain {
+                        Button("Try again") { stream.tryAgain() }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(Theme.bg)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .background(Theme.wash)
+            }
+            if saysOpening, stream.phase == .opening {
+                Text(stream.openingLine)
+                    .foregroundStyle(Theme.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            }
         }
     }
 
@@ -291,13 +375,40 @@ struct SessionView: View {
                     .accessibilityLabel(dot.spoken)
                     .accessibilityIdentifier("session-dot")
             }
-            if !stream.name.isEmpty {
-                Text(stream.name)
-                    .foregroundStyle(Theme.fg)
+            VStack(alignment: .leading, spacing: 1) {
+                if !stream.name.isEmpty {
+                    Text(stream.name).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.fg)
+                }
+                Text(stream.computer).font(.caption)
+                    .foregroundStyle(Theme.muted)
             }
-            Text(stream.computer)
-                .foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
+            if offersChat {
+                HStack(spacing: 0) {
+                    Button(action: toggleChat) {
+                        Image(systemName: "terminal")
+                            .frame(width: 44, height: 44)
+                            .background(showsChat ? Color.clear : Theme.wash, in: RoundedRectangle(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(showsChat ? "Open Terminal" : "Open Chat")
+                    .accessibilityValue(showsChat ? "Chat" : "Terminal")
+                    .accessibilityIdentifier("chat-mode")
+                    if showsChat {
+                        if chatNeedsReload {
+                            Button { chatReload += 1 } label: {
+                                Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Reload chat")
+                            .accessibilityIdentifier("chat-reload")
+                        }
+                        ChatContextButton(isOpen: $showsChatContext)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
+            }
         }
         .lineLimit(1)
         .padding(.horizontal, 4)

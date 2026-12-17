@@ -20,10 +20,12 @@ public actor PhoneStream {
     public struct Reply: Equatable, Sendable {
         public let err: String?
         public let body: Data?
+        public let outcome: ActOutcome?
 
-        public init(err: String?, body: Data?) {
+        public init(err: String?, body: Data?, outcome: ActOutcome? = nil) {
             self.err = err
             self.body = body
+            self.outcome = outcome
         }
     }
 
@@ -93,13 +95,11 @@ public actor PhoneStream {
     /// Sends one act and waits for its result, which comes back here and not as an event. Nil,
     /// and nothing sent, when the stream is not live; nil too when it ends before the result.
     public func ask(_ act: PhoneAct, id: String) async -> Reply? {
-        guard live else { return nil }
+        guard live, !Task.isCancelled else { return nil }
         let (replies, out) = AsyncStream<Reply>.makeStream()
         asks[id] = out
-        guard await say("act", act, id: id) else {
-            asks.removeValue(forKey: id)?.finish()
-            return nil
-        }
+        defer { asks.removeValue(forKey: id)?.finish() }
+        guard await say("act", act, id: id) else { return nil }
         for await reply in replies { return reply }
         return nil
     }
@@ -212,7 +212,7 @@ public actor PhoneStream {
             let actID = result.actID ?? head.id ?? ""
             if let asked = asks.removeValue(forKey: actID) {
                 let err = result.err.flatMap { $0.isEmpty ? nil : $0 }
-                asked.yield(Reply(err: err, body: err == nil ? Self.resultBody(line) : nil))
+                asked.yield(Reply(err: err, body: err == nil ? Self.resultBody(line) : nil, outcome: Self.outcome(result)))
                 asked.finish()
             } else {
                 out.yield(.result(actID: actID, Self.outcome(result)))
