@@ -121,9 +121,10 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 // follows says the agent's own name still names the seat: the builder has
 // not renamed it, and o is the process the seat began with. A fresh agent
 // is first seen under a stand-in (its tmux window or session); a switched-in
-// agent never renames the seat.
+// agent never renames the seat. A sample with no chat id may carry only the
+// stand-in, as a Claude Code that exits leaves before its process does.
 func follows(st *Seat, o Obs) bool {
-	return st.NamedBy == ByAgent && st.Segments[0].PID == o.PID
+	return st.NamedBy == ByAgent && st.Segments[0].PID == o.PID && o.SessionID != ""
 }
 
 func (s *Store) match(o Obs, now time.Time) *Seat {

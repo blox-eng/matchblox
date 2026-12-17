@@ -345,6 +345,22 @@ func TestAnAgentNamedSeatFollowsItsAgentUntilRenamed(t *testing.T) {
 	}
 }
 
+// TestAStandInNameNeverRenamesTheSeat: a Claude Code that exits during a
+// switch can lose its session file before its process. That one sample
+// names it by its tmux window and has no chat id. Found by review: the
+// seat then kept "api" for good, as the switched-in agent never renames it.
+func TestAStandInNameNeverRenamesTheSeat(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	if st := s.Observe(Obs{Pane: "%1", Agent: "claude", Name: "api", PID: 10}, t0); st.Name != "fix-login" {
+		t.Fatalf("name after a stand-in = %q, want fix-login", st.Name)
+	}
+	if st := s.Observe(Obs{Pane: "%1", Agent: "codex", Name: "codex", PID: 11}, t0); st.Name != "fix-login" {
+		t.Fatalf("name after the switch = %q, want fix-login", st.Name)
+	}
+}
+
 // TestAnEmptySeatInTheFileIsSkipped: a hand-edited or cut file with a
 // null seat or one with no segments opens, and a sample in its pane works.
 func TestAnEmptySeatInTheFileIsSkipped(t *testing.T) {
