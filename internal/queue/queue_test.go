@@ -808,8 +808,11 @@ func TestACursorKeepsItsChatWhenAClaudeInItsPaneSpokeLater(t *testing.T) {
 // one whose chat ended is not that chat.
 func TestARelaunchedCursorTakesNoEndedChat(t *testing.T) {
 	q := New()
-	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(0)})
-	q.Apply(hooks.Event{Name: "SessionEnd", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(1)})
+	// c0 is an older chat in the pane that has left: found by review, the
+	// new Cursor took it once c1 was set aside.
+	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c0", Pane: "%3", At: at(0)})
+	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(1)})
+	q.Apply(hooks.Event{Name: "SessionEnd", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(2)})
 	cursor := sample.Session{PID: 999, Pane: "%3", Agent: sample.CursorAgent, Status: "idle"}
 	if got := q.WithJoined([]sample.Session{cursor}); got[0].SessionID != "" {
 		t.Fatalf("the new Cursor took the ended chat %q", got[0].SessionID)
