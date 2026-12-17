@@ -127,7 +127,7 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 			}
 		}
 	}
-	if st := s.inPane(o.Pane); st != nil {
+	if st := s.inPane(o.Pane, o.PID); st != nil {
 		if stillRuns(st, o) {
 			return st
 		}
@@ -201,15 +201,26 @@ func (s *Store) push(st *Seat, g Segment) {
 	s.dirty = true
 }
 
-// inPane is the seat seen last in the pane: the one running there now.
-func (s *Store) inPane(pane string) *Seat {
-	var got *Seat
+// inPane is the pane's seat whose process is pid, else the seat seen last
+// in the pane: the one running there now. A pane can hold two agents, as a
+// Claude Code stopped with Ctrl-Z and a Cursor started in its shell.
+func (s *Store) inPane(pane string, pid int) *Seat {
+	var got, last *Seat
 	for _, st := range s.seats {
-		if st.Pane == pane && (got == nil || !st.Seen.Before(got.Seen)) {
+		if st.Pane != pane {
+			continue
+		}
+		if last == nil || !st.Seen.Before(last.Seen) {
+			last = st
+		}
+		if pid != 0 && st.Segments[len(st.Segments)-1].PID == pid && (got == nil || !st.Seen.Before(got.Seen)) {
 			got = st
 		}
 	}
-	return got
+	if got != nil {
+		return got
+	}
+	return last
 }
 
 // Switch adds a pending segment to the seat in pane. It is false when the
@@ -217,7 +228,7 @@ func (s *Store) inPane(pane string) *Seat {
 func (s *Store) Switch(pane string, g Segment, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.inPane(pane)
+	st := s.inPane(pane, 0)
 	if st == nil {
 		return false
 	}
@@ -234,7 +245,7 @@ func (s *Store) Switch(pane string, g Segment, now time.Time) bool {
 func (s *Store) Unswitch(pane string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.inPane(pane)
+	st := s.inPane(pane, 0)
 	if st == nil || len(st.Segments) < 2 || st.Segments[len(st.Segments)-1].PID != 0 {
 		return
 	}
@@ -247,7 +258,7 @@ func (s *Store) Unswitch(pane string) {
 func (s *Store) Rename(pane, name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st := s.inPane(pane)
+	st := s.inPane(pane, 0)
 	if st == nil {
 		return false
 	}

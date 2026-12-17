@@ -294,13 +294,16 @@ func TestAJoinedChatIDIsRecorded(t *testing.T) {
 }
 
 // TestTwoSessionsInOnePaneKeepTheirOwnIDs: a pane can hold two agents, as
-// a Claude Code that runs a Cursor in its shell. The Cursor has no id of
-// its own and never takes the Claude Code's.
+// a Claude Code stopped with Ctrl-Z and a Cursor started in its shell. The
+// Cursor has no id of its own, never takes the Claude Code's, and keeps
+// one seat over many samples.
 func TestTwoSessionsInOnePaneKeepTheirOwnIDs(t *testing.T) {
 	dir := t.TempDir()
 	s := seatsTest(t, dir)
 	cur := sample.Session{PID: 30, Start: 3, Pane: "%2", Name: "cur", Agent: sample.CursorAgent, Status: "idle"}
-	publishSessions(s, nil, claudeIn("%2", "a", "fix-login", 11), cur)
+	for range 3 {
+		publishSessions(s, nil, claudeIn("%2", "a", "fix-login", 11), cur)
+	}
 	b, err := os.ReadFile(filepath.Join(dir, "segments.v1.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -308,6 +311,9 @@ func TestTwoSessionsInOnePaneKeepTheirOwnIDs(t *testing.T) {
 	var rec struct{ Seats map[string]segments.Seat }
 	if err := json.Unmarshal(b, &rec); err != nil {
 		t.Fatal(err)
+	}
+	if len(rec.Seats) != 2 {
+		t.Fatalf("%d seats, want 2:\n%s", len(rec.Seats), b)
 	}
 	got := map[string]segments.Segment{}
 	for _, st := range rec.Seats {
