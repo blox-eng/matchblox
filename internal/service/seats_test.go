@@ -376,3 +376,21 @@ func TestARenameWithNoSeatShowsNoNameItCannotKeep(t *testing.T) {
 		t.Fatal("a name with no seat is shown as kept")
 	}
 }
+
+// TestASwitchWhoseSeatCannotBeSavedRunsAndSaysSo: a read-only state
+// folder does not stop the switch, and the result names the failed write.
+func TestASwitchWhoseSeatCannotBeSavedRunsAndSaysSo(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := seatSwitch(t, dir)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"}))
+	if res.Err != "" {
+		t.Fatalf("the switch stopped: %s", res.Err)
+	}
+	if !slices.ContainsFunc(res.Skipped, func(n string) bool { return strings.HasPrefix(n, "segments: ") }) {
+		t.Fatalf("notes %q name no failed seat write", res.Skipped)
+	}
+}

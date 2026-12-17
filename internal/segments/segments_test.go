@@ -1,7 +1,9 @@
 package segments
 
 import (
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"testing"
@@ -340,5 +342,41 @@ func TestAnAgentNamedSeatFollowsItsAgentUntilRenamed(t *testing.T) {
 	o.Name = "later"
 	if st := r.Observe(o, t0); st.Name != "auth" {
 		t.Fatalf("name after a rename = %q, want auth", st.Name)
+	}
+}
+
+// TestAnEmptySeatInTheFileIsSkipped: a hand-edited or cut file with a
+// null seat or one with no segments opens, and a sample in its pane works.
+func TestAnEmptySeatInTheFileIsSkipped(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	s.Observe(first(), t0)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "segments.v1.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]any
+	if err := json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	seats := f["seats"].(map[string]any)
+	seats["x"] = nil
+	seats["y"] = map[string]any{"pane": "%1", "segments": []any{}}
+	if b, err = json.Marshal(f); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := open(t, dir)
+	if st := r.Observe(Obs{Pane: "%1", Agent: "codex", PID: 50}, t0); len(st.Segments) != 1 {
+		t.Fatalf("seat = %+v", st)
+	}
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
 	}
 }
