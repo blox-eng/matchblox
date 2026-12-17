@@ -459,11 +459,12 @@ func (q *Queue) Items() []Item { return append([]Item(nil), q.items...) }
 // the hooked chat of its own agent that joins it by pane. Cursor has no
 // session file: its hooks name the chat, and park needs that id. Claude
 // Code's hooks name no agent: a quit chat's id never goes to the next agent
-// in its pane. sessions is not changed: a changed list is a copy.
+// in its pane, and an ended chat never goes to an agent relaunched there.
+// sessions is not changed: a changed list is a copy.
 func (q *Queue) WithJoined(sessions []sample.Session) []sample.Session {
 	byPane := map[string]string{}
 	for id, ev := range q.hooked {
-		if ev.Agent != "" {
+		if ev.Agent != "" && ev.Name != "SessionEnd" {
 			q.byNewer(byPane, ev.Pane, id)
 		}
 	}

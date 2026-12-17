@@ -803,3 +803,15 @@ func TestACursorKeepsItsChatWhenAClaudeInItsPaneSpokeLater(t *testing.T) {
 		t.Fatalf("cursor id %q, want c1", got[0].SessionID)
 	}
 }
+
+// TestARelaunchedCursorTakesNoEndedChat: a Cursor started in the pane of
+// one whose chat ended is not that chat.
+func TestARelaunchedCursorTakesNoEndedChat(t *testing.T) {
+	q := New()
+	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(0)})
+	q.Apply(hooks.Event{Name: "SessionEnd", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(1)})
+	cursor := sample.Session{PID: 999, Pane: "%3", Agent: sample.CursorAgent, Status: "idle"}
+	if got := q.WithJoined([]sample.Session{cursor}); got[0].SessionID != "" {
+		t.Fatalf("the new Cursor took the ended chat %q", got[0].SessionID)
+	}
+}
