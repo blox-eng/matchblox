@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -289,5 +290,32 @@ func TestAJoinedChatIDIsRecorded(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"session_id":"c1"`) {
 		t.Fatalf("segments.v1.json has no chat c1:\n%s", b)
+	}
+}
+
+// TestTwoSessionsInOnePaneKeepTheirOwnIDs: a pane can hold two agents, as
+// a Claude Code that runs a Cursor in its shell. The Cursor has no id of
+// its own and never takes the Claude Code's.
+func TestTwoSessionsInOnePaneKeepTheirOwnIDs(t *testing.T) {
+	dir := t.TempDir()
+	s := seatsTest(t, dir)
+	cur := sample.Session{PID: 30, Start: 3, Pane: "%2", Name: "cur", Agent: sample.CursorAgent, Status: "idle"}
+	publishSessions(s, nil, claudeIn("%2", "a", "fix-login", 11), cur)
+	b, err := os.ReadFile(filepath.Join(dir, "segments.v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec struct{ Seats map[string]segments.Seat }
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]segments.Segment{}
+	for _, st := range rec.Seats {
+		for _, g := range st.Segments {
+			got[g.Agent] = g
+		}
+	}
+	if c, x := got["claude"], got[sample.CursorAgent]; c.SessionID != "a" || c.PID != 11 || x.PID != 30 || x.SessionID != "" {
+		t.Fatalf("want claude a/11 and a Cursor 30 with no id:\n%s", b)
 	}
 }

@@ -8,29 +8,19 @@ import (
 
 // seatsLocked shows each session under its seat's name: the agent's own
 // name only names a seat that has none. Names come from the sampler's
-// copy, where they are still the agents' own; ids come from the joined
-// sessions, where a hook named a chat that has no session file (Cursor).
-// Hold s.mu.
+// copy, where they are still the agents' own; a Cursor's chat id comes
+// from its hooks, as it has no session file. Hold s.mu.
 func (s *Service) seatsLocked() {
 	now := s.now()
-	joined := map[string]string{}
-	for _, x := range s.cur.Sessions {
-		if x.Pane != "" && x.SessionID != "" {
-			joined[x.Pane] = x.SessionID
-		}
-	}
+	joined := s.queue.WithJoined(s.sampled)
 	s.seatNames = map[string]string{}
-	for _, x := range s.sampled {
+	for i, x := range s.sampled {
 		if x.Pane == "" {
 			continue
 		}
-		id := x.SessionID
-		if id == "" {
-			id = joined[x.Pane]
-		}
 		st := s.Segments.Observe(segments.Obs{
 			Pane: x.Pane, Agent: x.Agent, Login: x.Account,
-			SessionID: id, Name: x.Name, PID: x.PID,
+			SessionID: joined[i].SessionID, Name: x.Name, PID: x.PID,
 		}, now)
 		if st.Name != "" {
 			s.seatNames[x.Pane] = st.Name
