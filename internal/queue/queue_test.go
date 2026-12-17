@@ -776,3 +776,45 @@ func TestNewestIsThePaneLatestHookedSession(t *testing.T) {
 		t.Fatalf("Newest(%%1) = %q, want early after its newer event", id)
 	}
 }
+
+// TestAHandStartedAgentInAQuitClaudesPaneTakesNoChatID: Claude Code's hooks
+// name no agent. A codex, or a new Claude Code that has no session file
+// yet, started by hand where a Claude Code quit, is not that chat.
+func TestAHandStartedAgentInAQuitClaudesPaneTakesNoChatID(t *testing.T) {
+	q := New()
+	q.Apply(hooks.Event{Name: "Stop", SessionID: "old", Pane: "%3", At: at(0)})
+	for _, agent := range []string{"codex", "claude"} {
+		s := sample.Session{Pane: "%3", Agent: agent, Status: "idle"}
+		if got := q.WithJoined([]sample.Session{s}); got[0].SessionID != "" {
+			t.Errorf("%s took the quit chat's id %q", agent, got[0].SessionID)
+		}
+	}
+}
+
+// TestACursorKeepsItsChatWhenAClaudeInItsPaneSpokeLater: a Claude Code
+// stopped with Ctrl-Z shares the Cursor's pane. Its later hook does not
+// hide the Cursor's own chat.
+func TestACursorKeepsItsChatWhenAClaudeInItsPaneSpokeLater(t *testing.T) {
+	q := New()
+	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%6", At: at(0)})
+	q.Apply(hooks.Event{Name: "Stop", SessionID: "a", Pane: "%6", At: at(5)})
+	cursor := sample.Session{Pane: "%6", Agent: sample.CursorAgent, Status: "idle"}
+	if got := q.WithJoined([]sample.Session{cursor}); got[0].SessionID != "c1" {
+		t.Fatalf("cursor id %q, want c1", got[0].SessionID)
+	}
+}
+
+// TestARelaunchedCursorTakesNoEndedChat: a Cursor started in the pane of
+// one whose chat ended is not that chat.
+func TestARelaunchedCursorTakesNoEndedChat(t *testing.T) {
+	q := New()
+	// c0 is an older chat in the pane that has left: found by review, the
+	// new Cursor took it once c1 was set aside.
+	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c0", Pane: "%3", At: at(0)})
+	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(1)})
+	q.Apply(hooks.Event{Name: "SessionEnd", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%3", At: at(2)})
+	cursor := sample.Session{PID: 999, Pane: "%3", Agent: sample.CursorAgent, Status: "idle"}
+	if got := q.WithJoined([]sample.Session{cursor}); got[0].SessionID != "" {
+		t.Fatalf("the new Cursor took the ended chat %q", got[0].SessionID)
+	}
+}

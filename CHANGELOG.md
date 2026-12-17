@@ -6,6 +6,14 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Sessions keep their names across switches.** A name you give a
+  session in matchblox stays through an agent switch, a service restart
+  and the agent's own renames. Until you rename it, a session follows the
+  name its first agent gives itself; an agent you switch to never renames
+  it (#718).
+
 ## [0.87.0] - 2026-12-16
 
 ### Added

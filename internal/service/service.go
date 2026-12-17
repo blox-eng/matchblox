@@ -48,6 +48,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/setup"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -134,6 +135,9 @@ type Service struct {
 	// Place keeps the person's own order of sessions; nil: the order by
 	// hand is off.
 	Place *place.Store
+	// Segments keeps each session's matchblox name and its run of agents;
+	// nil: names follow the agents.
+	Segments *segments.Store
 	// Recovery is the record of the agents on the builder's tmux server,
 	// for matchblox recover (#215). Nil: none kept.
 	Recovery *recovery.Store
@@ -393,6 +397,9 @@ type Service struct {
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
 	// the question tool's calls the hooks announced.
 	sampled []sample.Session
+	// seatNames is each session's seat name, which a join between samples
+	// (mergeQueue) puts back over the agents' own names.
+	seatNames map[seatKey]string
 	// flipMarked are the panes markMatches marked. Sample loop only.
 	flipMarked map[string]bool
 	have       bool
@@ -918,6 +925,9 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	if s.Use != nil {
 		s.useLocked(active)
 	}
+	if s.Segments != nil {
+		s.seatsLocked()
+	}
 	if s.Place != nil {
 		s.placesLocked()
 	}
@@ -1048,6 +1058,7 @@ func (s *Service) mergeQueue() {
 	}
 	s.queue.Merge(s.sampled, now)
 	s.cur.Sessions = s.queue.WithJoined(s.queue.WithAsks(s.sampled))
+	s.applySeatNamesLocked()
 	s.cur.Queue = s.queue.Items()
 	s.cur.StokerServer = s.StokerServer
 	s.markUnread(now)

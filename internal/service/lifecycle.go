@@ -28,6 +28,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
 
@@ -472,9 +473,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	start.Cwd = work
 	// The account is held before the hold moves: a switch it refuses
 	// leaves the seat as it was.
-	now, acct := s.switchAccount(n.Agent)
-	if n.Account != "" && now != n.Account {
-		return refuseText(fmt.Sprintf("the last %s account is now %s: switch again", n.Agent, now))
+	login, acct := s.switchAccount(n.Agent)
+	if n.Account != "" && login != n.Account {
+		return refuseText(fmt.Sprintf("the last %s account is now %s: switch again", n.Agent, login))
 	}
 	var notes []string
 	if acct != nil {
@@ -530,6 +531,12 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	if err := s.moveChainsLocked(x, true); err != nil {
 		notes = append(notes, "chains: "+err.Error())
 	}
+	// The seat's next agent: the sample that sees it run fills it in.
+	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: login}, s.now()) {
+		if err := s.Segments.Save(); err != nil {
+			notes = append(notes, "segments: "+err.Error())
+		}
+	}
 	s.mu.Unlock()
 	res := s.Actions.Do(ctx, act, "y")
 	release()
@@ -537,6 +544,12 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		s.mu.Lock()
 		if err := s.moveChainsLocked(x, false); err != nil {
 			res.Err = strings.TrimPrefix(res.Err+"; chains: "+err.Error(), "; ")
+		}
+		if s.Segments != nil {
+			s.Segments.Unswitch(pane, x.PID)
+			if err := s.Segments.Save(); err != nil {
+				res.Err = strings.TrimPrefix(res.Err+"; segments: "+err.Error(), "; ")
+			}
 		}
 		s.mu.Unlock()
 		switch {
@@ -768,7 +781,30 @@ func (s *Service) doRename(ctx context.Context, pane string, x sample.Session, n
 	one := s.tmuxSessions(server)[x.TmuxSession()] == 1
 	release := s.holdPane(pane)
 	defer release()
-	return s.Actions.Do(ctx, RenameAction(pane, x, name, one), "y")
+	res := s.Actions.Do(ctx, RenameAction(pane, x, name, one), "y")
+	if res.Err == "" && s.Segments != nil {
+		s.nameSeat(pane, x.PID, name)
+	}
+	return res
+}
+
+// nameSeat gives the seat of process pid in pane the builder's name and shows it at once.
+func (s *Service) nameSeat(pane string, pid int, name string) {
+	s.mu.Lock()
+	if !s.Segments.Rename(pane, pid, name) {
+		s.mu.Unlock()
+		return
+	}
+	if s.seatNames == nil {
+		s.seatNames = map[seatKey]string{}
+	}
+	s.seatNames[seatKey{pane, pid}] = name
+	s.applySeatNamesLocked()
+	if err := s.Segments.Save(); err != nil {
+		s.cur.Errors = append(s.cur.Errors, "segments: "+err.Error())
+	}
+	s.mu.Unlock()
+	s.broadcast()
 }
 
 // RenameAction is what rename runs: the agent's /rename first, guarded
