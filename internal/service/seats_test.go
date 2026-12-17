@@ -41,22 +41,29 @@ func nameAt(s *Service, pane string) string {
 	return x.Name
 }
 
-func TestTheAgentsLaterNameDoesNotReplaceTheSeatName(t *testing.T) {
+func TestTheAgentsLaterNameFollowsUntilRenamed(t *testing.T) {
 	s := seatsTest(t, "")
+	publishSessions(s, nil, claudeIn("%1", "a", "main", 11))
 	publishSessions(s, nil, claudeIn("%1", "a", "fix-login", 11))
-	publishSessions(s, nil, claudeIn("%1", "a", "claude-generated-title", 11))
 	if got := nameAt(s, "%1"); got != "fix-login" {
-		t.Fatalf("name = %q, want fix-login", got)
+		t.Fatalf("name = %q, want the agent's own fix-login", got)
+	}
+	s.nameSeat("%1", 11, "auth")
+	publishSessions(s, nil, claudeIn("%1", "a", "claude-generated-title", 11))
+	if got := nameAt(s, "%1"); got != "auth" {
+		t.Fatalf("name after a rename = %q, want auth", got)
 	}
 }
 
 func TestTheNameSurvivesAServiceRestart(t *testing.T) {
 	dir := t.TempDir()
-	publishSessions(seatsTest(t, dir), nil, claudeIn("%1", "a", "fix-login", 11))
 	s := seatsTest(t, dir)
+	publishSessions(s, nil, claudeIn("%1", "a", "fix-login", 11))
+	s.nameSeat("%1", 11, "auth")
+	s = seatsTest(t, dir)
 	publishSessions(s, nil, claudeIn("%1", "a", "other", 11))
-	if got := nameAt(s, "%1"); got != "fix-login" {
-		t.Fatalf("name after restart = %q, want fix-login", got)
+	if got := nameAt(s, "%1"); got != "auth" {
+		t.Fatalf("name after restart = %q, want auth", got)
 	}
 }
 

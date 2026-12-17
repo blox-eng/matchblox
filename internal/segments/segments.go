@@ -34,9 +34,15 @@ type Segment struct {
 	Start     time.Time `json:"start"`
 }
 
+// NamedBy values: who gave a seat its name.
+const (
+	ByAgent   = "agent"
+	ByBuilder = "builder"
+)
+
 type Seat struct {
 	Name string `json:"name,omitempty"`
-	// NamedBy is "agent" until the builder renames the seat, then "builder".
+	// NamedBy is ByAgent until the builder renames the seat, then ByBuilder.
 	NamedBy  string    `json:"named_by"`
 	Pane     string    `json:"pane"`
 	Segments []Segment `json:"segments"`
@@ -93,7 +99,7 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.match(o, now)
-	if st.Name == "" && o.Name != "" {
+	if o.Name != "" && o.Name != st.Name && (st.Name == "" || follows(st, o)) {
 		st.Name = o.Name
 		s.dirty = true
 	}
@@ -110,6 +116,14 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 		s.dirty = true
 	}
 	return copySeat(st)
+}
+
+// follows says the agent's own name still names the seat: the builder has
+// not renamed it, and o is the process the seat began with. A fresh agent
+// is first seen under a stand-in (its tmux window or session); a switched-in
+// agent never renames the seat.
+func follows(st *Seat, o Obs) bool {
+	return st.NamedBy == ByAgent && st.Segments[0].PID == o.PID
 }
 
 func (s *Store) match(o Obs, now time.Time) *Seat {
@@ -159,7 +173,7 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 			return st
 		}
 	}
-	st := &Seat{Name: o.Name, NamedBy: "agent", Pane: o.Pane}
+	st := &Seat{Name: o.Name, NamedBy: ByAgent, Pane: o.Pane}
 	s.add(st, o, now)
 	s.seats = append(s.seats, st)
 	return st
@@ -291,7 +305,7 @@ func (s *Store) Rename(pane string, pid int, name string) bool {
 	if st == nil {
 		return false
 	}
-	st.Name, st.NamedBy = name, "builder"
+	st.Name, st.NamedBy = name, ByBuilder
 	s.dirty = true
 	return true
 }

@@ -47,7 +47,7 @@ func ids(st Seat) []string {
 
 func TestAFirstSightSeedsTheNameFromTheAgent(t *testing.T) {
 	st := open(t, "").Observe(first(), t0)
-	if st.Name != "fix-login" || st.NamedBy != "agent" || len(st.Segments) != 1 {
+	if st.Name != "fix-login" || st.NamedBy != ByAgent || len(st.Segments) != 1 {
 		t.Fatalf("seat = %+v", st)
 	}
 }
@@ -105,8 +105,8 @@ func TestANewConversationInTheSameProcessKeepsTheSeat(t *testing.T) {
 	s := open(t, "")
 	s.Observe(first(), t0)
 	st := s.Observe(Obs{Pane: "%1", Agent: "claude", SessionID: "c", PID: 10, Name: "cleared"}, t0)
-	if st.Name != "fix-login" {
-		t.Fatalf("name = %q, want fix-login", st.Name)
+	if st.Name != "cleared" {
+		t.Fatalf("name = %q, want the same process's cleared", st.Name)
 	}
 	if got := ids(st); !reflect.DeepEqual(got, []string{"a", "c"}) {
 		t.Fatalf("ids = %v", got)
@@ -132,7 +132,7 @@ func TestABuilderRenameWinsAndTheAgentNameDoesNot(t *testing.T) {
 	o := first()
 	o.Name = "something-else"
 	st := s.Observe(o, t0)
-	if st.Name != "auth" || st.NamedBy != "builder" {
+	if st.Name != "auth" || st.NamedBy != ByBuilder {
 		t.Fatalf("seat = %+v", st)
 	}
 }
@@ -174,7 +174,7 @@ func TestPruneDropsSeatsUnseenFor30Days(t *testing.T) {
 	s.Rename("%1", 0, "auth")
 	s.Prune(t0.Add(31 * 24 * time.Hour))
 	st := s.Observe(first(), t0.Add(31*24*time.Hour))
-	if st.Name != "fix-login" || st.NamedBy != "agent" {
+	if st.Name != "fix-login" || st.NamedBy != ByAgent {
 		t.Fatalf("seat = %+v, want a new one", st)
 	}
 }
@@ -315,5 +315,30 @@ func TestARestartKeepsASeatSeenLately(t *testing.T) {
 	r.Prune(t0.Add(41 * 24 * time.Hour))
 	if st := r.Observe(first(), t0.Add(41*24*time.Hour)); st.Name != "auth" {
 		t.Fatalf("name after restart = %q, want auth", st.Name)
+	}
+}
+
+// TestAnAgentNamedSeatFollowsItsAgentUntilRenamed: a fresh agent is first
+// seen under a stand-in (its tmux window or session). Its own later name,
+// a /rename typed in it, names the seat until the builder renames it in
+// matchblox. A switched-in agent never renames the seat.
+func TestAnAgentNamedSeatFollowsItsAgentUntilRenamed(t *testing.T) {
+	s := open(t, "")
+	o := first()
+	o.Name = "claude"
+	s.Observe(o, t0)
+	if st := s.Observe(first(), t0); st.Name != "fix-login" {
+		t.Fatalf("name = %q, want the agent's own fix-login", st.Name)
+	}
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	if st := s.Observe(Obs{Pane: "%1", Agent: "codex", Name: "codex", PID: 11}, t0); st.Name != "fix-login" {
+		t.Fatalf("name after a switch = %q, want fix-login", st.Name)
+	}
+	r := open(t, "")
+	r.Observe(first(), t0)
+	r.Rename("%1", 10, "auth")
+	o.Name = "later"
+	if st := r.Observe(o, t0); st.Name != "auth" {
+		t.Fatalf("name after a rename = %q, want auth", st.Name)
 	}
 }

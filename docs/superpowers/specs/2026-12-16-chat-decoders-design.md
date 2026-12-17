@@ -120,7 +120,7 @@ Each session keeps a list of its segments in the state folder: agent, login fold
 - A switch of agent or login adds a segment. The chat shows a divider with a stable id: "Switched from Claude to Codex", or "Claude · work → personal" for a login switch. (Orca shows no divider for a login switch; the owner asked for one.)
 - The chat reads the segments in order. The text handoff between agents stays the existing `switchAgent` handoff.
 - If the segment file cannot be read, the chat shows the current segment and a faint "earlier history unavailable" row, and the service logs why.
-- **Name (#718).** The shown name is the segment list's name. The agent's own name (Claude's session name, the tmux window) only names a session that has none. A rename in matchblox wins over the agent's name and survives a switch and a service restart. Today `internal/sample/sampler.go:1476` copies Claude's name over it.
+- **Name (#718).** The shown name is the segment list's name. The agent's own name (Claude's session name, the tmux window) names a session until the builder renames it, and only from the process the session began with: an agent switched in never renames it (ruling 2026-12-17, so a /rename typed inside the agent still shows). A rename in matchblox wins over the agent's name and survives a switch and a service restart. Today `internal/sample/sampler.go:1476` copies Claude's name over it.
 
 ### 5. Switching from everywhere
 
