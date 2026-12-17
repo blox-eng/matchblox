@@ -397,9 +397,9 @@ type Service struct {
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
 	// the question tool's calls the hooks announced.
 	sampled []sample.Session
-	// seatNames is each pane's seat name, which a join between samples
+	// seatNames is each session's seat name, which a join between samples
 	// (mergeQueue) puts back over the agents' own names.
-	seatNames map[string]string
+	seatNames map[seatKey]string
 	// flipMarked are the panes markMatches marked. Sample loop only.
 	flipMarked map[string]bool
 	have       bool

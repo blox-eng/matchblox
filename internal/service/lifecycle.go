@@ -793,9 +793,9 @@ func (s *Service) nameSeat(pane string, pid int, name string) {
 	s.mu.Lock()
 	s.Segments.Rename(pane, pid, name)
 	if s.seatNames == nil {
-		s.seatNames = map[string]string{}
+		s.seatNames = map[seatKey]string{}
 	}
-	s.seatNames[pane] = name
+	s.seatNames[seatKey{pane, pid}] = name
 	s.applySeatNamesLocked()
 	err := s.Segments.Save()
 	if err != nil {

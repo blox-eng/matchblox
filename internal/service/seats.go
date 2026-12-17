@@ -13,7 +13,7 @@ import (
 func (s *Service) seatsLocked() {
 	now := s.now()
 	joined := s.queue.WithJoined(s.sampled)
-	s.seatNames = map[string]string{}
+	s.seatNames = map[seatKey]string{}
 	for i, x := range s.sampled {
 		if x.Pane == "" {
 			continue
@@ -23,7 +23,7 @@ func (s *Service) seatsLocked() {
 			SessionID: joined[i].SessionID, Name: x.Name, PID: x.PID,
 		}, now)
 		if st.Name != "" {
-			s.seatNames[x.Pane] = st.Name
+			s.seatNames[seatKey{x.Pane, x.PID}] = st.Name
 		}
 	}
 	s.applySeatNamesLocked()
@@ -33,12 +33,18 @@ func (s *Service) seatsLocked() {
 	}
 }
 
+// seatKey is one session: a pane can hold two agents.
+type seatKey struct {
+	pane string
+	pid  int
+}
+
 // applySeatNamesLocked puts each seat's name on its session. A doc sent
 // outside the lock may share the array: it writes a copy. Hold s.mu.
 func (s *Service) applySeatNamesLocked() {
 	cloned := false
 	for i, x := range s.cur.Sessions {
-		name, ok := s.seatNames[x.Pane]
+		name, ok := s.seatNames[seatKey{x.Pane, x.PID}]
 		if !ok || x.Name == name {
 			continue
 		}

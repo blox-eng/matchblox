@@ -325,3 +325,26 @@ func TestTwoSessionsInOnePaneKeepTheirOwnIDs(t *testing.T) {
 		t.Fatalf("want claude a/11 and a Cursor 30 with no id:\n%s", b)
 	}
 }
+
+// TestTwoSessionsInOnePaneKeepTheirOwnNames: each session in a shared
+// pane shows its own seat's name, also after a hook re-joins them.
+func TestTwoSessionsInOnePaneKeepTheirOwnNames(t *testing.T) {
+	s := seatsTest(t, "")
+	cur := sample.Session{PID: 30, Start: 3, Pane: "%2", Name: "cur", Agent: sample.CursorAgent, Status: "idle"}
+	publishSessions(s, nil, claudeIn("%2", "a", "fix-login", 11), cur)
+	check := func(when string) {
+		t.Helper()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, x := range s.cur.Sessions {
+			if want := map[int]string{11: "fix-login", 30: "cur"}[x.PID]; x.Name != want {
+				t.Fatalf("%s: pid %d shows %q, want %q", when, x.PID, x.Name, want)
+			}
+		}
+	}
+	check("after a sample")
+	s.mu.Lock()
+	s.mergeQueue()
+	s.mu.Unlock()
+	check("after a hook")
+}
