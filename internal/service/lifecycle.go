@@ -473,9 +473,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	start.Cwd = work
 	// The account is held before the hold moves: a switch it refuses
 	// leaves the seat as it was.
-	now, acct := s.switchAccount(n.Agent)
-	if n.Account != "" && now != n.Account {
-		return refuseText(fmt.Sprintf("the last %s account is now %s: switch again", n.Agent, now))
+	login, acct := s.switchAccount(n.Agent)
+	if n.Account != "" && login != n.Account {
+		return refuseText(fmt.Sprintf("the last %s account is now %s: switch again", n.Agent, login))
 	}
 	var notes []string
 	if acct != nil {
@@ -532,7 +532,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		notes = append(notes, "chains: "+err.Error())
 	}
 	// The seat's next agent: the sample that sees it run fills it in.
-	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: now}, s.now()) {
+	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: login}, s.now()) {
 		if err := s.Segments.Save(); err != nil {
 			notes = append(notes, "segments: "+err.Error())
 		}
