@@ -1,7 +1,7 @@
 # Chat decoders, and switching from everywhere
 
-Date: 2026-12-16. Status: approved by the owner on 2026-12-16 ("lgtm").
-Issues: #650 (a session moves to a login with room), #718 (a session keeps its matchblox name). A new issue tracks the decoders.
+Date: 2026-12-16. Status: approved by the owner on 2026-12-16 ("lgtm"). Changed by the owner on 2026-12-17: see Rulings.
+Issues: #650 (a session moves to a login with room), #718 (a session keeps its matchblox name), #722 (the decoders and the live chat).
 
 ## Why
 
@@ -188,6 +188,14 @@ Three pull requests, in this order. (Builder's call: the owner asked for one PR 
 1. **Names and segments** (#718): the segment file, the name rule, dividers recorded on switch. Small, and the other two build on it.
 2. **Login switch everywhere** (#650): shared history and migration, the login switch on the desk, agent and login switch on Pocket and the Mac, the login and "which login has room" in each row.
 3. **Chat decoders, wave 1**: `internal/chat`, the chat stream, `matchblox chat`, the Pocket and Mac chat views and the view toggle.
+
+## Rulings
+
+- 2026-12-16: spec approved. Decided by: owner ("lgtm").
+- 2026-12-17: PR 3 (chat decoders) ships before PR 2 (#650). Decided by: owner ("otherwise i keep going back to the terminal always").
+- 2026-12-17: chat is the default view for Claude Code and Codex sessions on Pocket and the Mac, and the terminal is one tap away. This replaces §5's "Default: terminal" and §8. Decided by: owner.
+- 2026-12-17: PR 3 adds three things. A sent message shows at once as "sending" until the transcript has it, with Retry when the send fails. Dots blink while the session works. New entries stream in without a reload. Decided by: owner, after the TestFlight 0.9.43 first look.
+- 2026-12-17: streaming follows Orca's terminal-agent chat, block by block from the transcript. Orca's word-by-word headless mode is a later design, not this spec. Decided by: owner ("whatever orca.dev does").
 
 ## Left to the builder
 
