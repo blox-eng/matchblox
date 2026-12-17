@@ -297,3 +297,23 @@ func TestARenameAndASwitchTakeTheSeatOfTheirProcess(t *testing.T) {
 		}
 	}
 }
+
+// TestARestartKeepsASeatSeenLately: a seat unchanged for 40 days but seen
+// every day outlives a restart. Its last sighting reaches the file.
+func TestARestartKeepsASeatSeenLately(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	s.Observe(first(), t0)
+	s.Rename("%1", 10, "auth")
+	for day := range 41 {
+		s.Observe(first(), t0.Add(time.Duration(day)*24*time.Hour))
+		if err := s.Save(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := open(t, dir)
+	r.Prune(t0.Add(41 * 24 * time.Hour))
+	if st := r.Observe(first(), t0.Add(41*24*time.Hour)); st.Name != "auth" {
+		t.Fatalf("name after restart = %q, want auth", st.Name)
+	}
+}

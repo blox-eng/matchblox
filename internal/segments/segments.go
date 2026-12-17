@@ -19,6 +19,9 @@ const (
 	// PendingFor is how long a switch's pending segment waits for its
 	// agent. One older belongs to a switch whose agent never ran.
 	PendingFor = 10 * time.Minute
+	// SeenEvery is how often a seat's last sighting alone reaches the
+	// file, so that a restart forgets it Forget after it was last seen.
+	SeenEvery = 24 * time.Hour
 )
 
 // Segment is one agent run in a seat. PID 0 marks a pending segment: a
@@ -38,6 +41,7 @@ type Seat struct {
 	Pane     string    `json:"pane"`
 	Segments []Segment `json:"segments"`
 	Seen     time.Time `json:"seen"`
+	saved    time.Time // Seen as the file holds it
 }
 
 // Obs is one session as a sample sees it.
@@ -77,6 +81,7 @@ func Open(dir string) (*Store, error) {
 	}
 	for _, st := range f.Seats {
 		if st != nil && len(st.Segments) > 0 {
+			st.saved = st.Seen
 			s.seats = append(s.seats, st)
 		}
 	}
@@ -101,6 +106,9 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 		s.dirty = true
 	}
 	st.Seen = now
+	if !st.saved.IsZero() && now.Sub(st.saved) > SeenEvery {
+		s.dirty = true
+	}
 	return copySeat(st)
 }
 
@@ -304,7 +312,7 @@ func (s *Store) Prune(now time.Time) {
 }
 
 // Save writes the record when a seat changed or was forgotten. Seen times
-// alone do not write.
+// alone write once every SeenEvery.
 func (s *Store) Save() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -317,6 +325,9 @@ func (s *Store) Save() error {
 	}
 	if err := s.file().Write(f); err != nil {
 		return err
+	}
+	for _, st := range s.seats {
+		st.saved = st.Seen
 	}
 	s.dirty = false
 	return nil
