@@ -790,3 +790,16 @@ func TestAHandStartedAgentInAQuitClaudesPaneTakesNoChatID(t *testing.T) {
 		}
 	}
 }
+
+// TestACursorKeepsItsChatWhenAClaudeInItsPaneSpokeLater: a Claude Code
+// stopped with Ctrl-Z shares the Cursor's pane. Its later hook does not
+// hide the Cursor's own chat.
+func TestACursorKeepsItsChatWhenAClaudeInItsPaneSpokeLater(t *testing.T) {
+	q := New()
+	q.Apply(hooks.Event{Name: "Stop", Agent: hooks.CursorAgent, SessionID: "c1", Pane: "%6", At: at(0)})
+	q.Apply(hooks.Event{Name: "Stop", SessionID: "a", Pane: "%6", At: at(5)})
+	cursor := sample.Session{Pane: "%6", Agent: sample.CursorAgent, Status: "idle"}
+	if got := q.WithJoined([]sample.Session{cursor}); got[0].SessionID != "c1" {
+		t.Fatalf("cursor id %q, want c1", got[0].SessionID)
+	}
+}

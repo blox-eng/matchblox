@@ -463,7 +463,9 @@ func (q *Queue) Items() []Item { return append([]Item(nil), q.items...) }
 func (q *Queue) WithJoined(sessions []sample.Session) []sample.Session {
 	byPane := map[string]string{}
 	for id, ev := range q.hooked {
-		q.byNewer(byPane, ev.Pane, id)
+		if ev.Agent != "" {
+			q.byNewer(byPane, ev.Pane, id)
+		}
 	}
 	out, copied := sessions, false
 	for i, s := range sessions {
