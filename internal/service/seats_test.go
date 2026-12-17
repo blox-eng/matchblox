@@ -348,3 +348,24 @@ func TestTwoSessionsInOnePaneKeepTheirOwnNames(t *testing.T) {
 	s.mu.Unlock()
 	check("after a hook")
 }
+
+// TestARenameWithNoSeatShowsNoNameItCannotKeep: with no seat to keep it,
+// the name is the agent's /rename alone, which the next sample shows; the
+// service does not show one first that it never stored.
+func TestARenameWithNoSeatShowsNoNameItCannotKeep(t *testing.T) {
+	s, _ := seatLife(t)
+	empty, err := segments.Open("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Segments = empty
+	if res := s.act(t.Context(), consoleAct("rename:%1", "auth")); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	s.mu.Lock()
+	got := s.seatNames[seatKey{"%1", 101}]
+	s.mu.Unlock()
+	if got == "auth" {
+		t.Fatal("a name with no seat is shown as kept")
+	}
+}

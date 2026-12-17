@@ -791,14 +791,16 @@ func (s *Service) doRename(ctx context.Context, pane string, x sample.Session, n
 // nameSeat gives the seat of process pid in pane the builder's name and shows it at once.
 func (s *Service) nameSeat(pane string, pid int, name string) {
 	s.mu.Lock()
-	s.Segments.Rename(pane, pid, name)
+	if !s.Segments.Rename(pane, pid, name) {
+		s.mu.Unlock()
+		return
+	}
 	if s.seatNames == nil {
 		s.seatNames = map[seatKey]string{}
 	}
 	s.seatNames[seatKey{pane, pid}] = name
 	s.applySeatNamesLocked()
-	err := s.Segments.Save()
-	if err != nil {
+	if err := s.Segments.Save(); err != nil {
 		s.cur.Errors = append(s.cur.Errors, "segments: "+err.Error())
 	}
 	s.mu.Unlock()
