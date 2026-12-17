@@ -776,3 +776,17 @@ func TestNewestIsThePaneLatestHookedSession(t *testing.T) {
 		t.Fatalf("Newest(%%1) = %q, want early after its newer event", id)
 	}
 }
+
+// TestAHandStartedAgentInAQuitClaudesPaneTakesNoChatID: Claude Code's hooks
+// name no agent. A codex, or a new Claude Code that has no session file
+// yet, started by hand where a Claude Code quit, is not that chat.
+func TestAHandStartedAgentInAQuitClaudesPaneTakesNoChatID(t *testing.T) {
+	q := New()
+	q.Apply(hooks.Event{Name: "Stop", SessionID: "old", Pane: "%3", At: at(0)})
+	for _, agent := range []string{"codex", "claude"} {
+		s := sample.Session{Pane: "%3", Agent: agent, Status: "idle"}
+		if got := q.WithJoined([]sample.Session{s}); got[0].SessionID != "" {
+			t.Errorf("%s took the quit chat's id %q", agent, got[0].SessionID)
+		}
+	}
+}
