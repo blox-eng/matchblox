@@ -33,7 +33,7 @@ func rows(es []Entry) []string {
 
 func fileRows(t *testing.T, g segments.Segment, dec Decoder) []string {
 	t.Helper()
-	w, err := Tail(g.Transcript, int(g.Start.Unix()), 1000, dec)
+	w, err := Tail(g.Transcript, int(g.Start.UnixNano()), 1000, dec)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func fileRows(t *testing.T, g segments.Segment, dec Decoder) []string {
 }
 
 func dividerRow(g segments.Segment, text string) string {
-	k := strconv.FormatInt(g.Start.Unix(), 10)
+	k := strconv.FormatInt(g.Start.UnixNano(), 10)
 	return "divider:" + k + "|divider|" + text + "|" + k
 }
 
@@ -51,7 +51,10 @@ func walk(t *testing.T, h *History, n int) []Entry {
 	t.Helper()
 	w := h.Tail(n)
 	all := w.Entries
-	for w.More {
+	for pages := 0; w.More; pages++ {
+		if pages > 1000 {
+			t.Fatalf("the walk passed 1000 pages; it repeats %q", rows(w.Entries))
+		}
 		var err error
 		if w, err = h.Older(all[0].At, n); err != nil {
 			t.Fatal(err)
@@ -103,6 +106,52 @@ func TestALoginSwitchShowsLoginsInTheDivider(t *testing.T) {
 	t.Fatalf("no row %q in %q", want, got)
 }
 
+func TestANewConversationShowsADivider(t *testing.T) {
+	segs := []segments.Segment{
+		{Agent: "claude", Login: "work", SessionID: "a", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "text")},
+		{Agent: "claude", Login: "work", SessionID: "b", Start: h0.Add(time.Minute), Transcript: fixture(t, "claude", "2.1.352", "think")},
+	}
+	want := dividerRow(segs[1], "New conversation")
+	got := rows((&History{Segments: segs}).Tail(1000).Entries)
+	for _, r := range got {
+		if r == want {
+			return
+		}
+	}
+	t.Fatalf("no row %q in %q", want, got)
+}
+
+func TestSegmentsInOneSecondPageBackCleanly(t *testing.T) {
+	segs := []segments.Segment{
+		{Agent: "claude", SessionID: "a", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "shell")},
+		{Agent: "claude", SessionID: "b", Start: h0.Add(300 * time.Millisecond), Transcript: fixture(t, "claude", "2.1.352", "read")},
+	}
+	want := append(fileRows(t, segs[0], NewClaude(nil)), dividerRow(segs[1], "New conversation"))
+	want = append(want, fileRows(t, segs[1], NewClaude(nil))...)
+	h := &History{Segments: segs}
+	for _, n := range []int{1, 2, 5} {
+		if got := rows(walk(t, h, n)); !reflect.DeepEqual(got, want) {
+			t.Errorf("a walk back %d at a time:\n got %q\nwant %q", n, got, want)
+		}
+	}
+}
+
+func TestAFreshSegmentWithNoTranscriptYetGivesNoRow(t *testing.T) {
+	segs := []segments.Segment{
+		{Agent: "claude", SessionID: "a", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "text")},
+		{Agent: "codex", Start: h0.Add(time.Minute)},
+	}
+	logged := 0
+	h := &History{Segments: segs, Logf: func(string, ...any) { logged++ }}
+	want := append(fileRows(t, segs[0], NewClaude(nil)), dividerRow(segs[1], "Switched from Claude to Codex"))
+	if w := h.Tail(1000); !reflect.DeepEqual(rows(w.Entries), want) || w.More {
+		t.Fatalf("More=%v\n got %q\nwant %q", w.More, rows(w.Entries), want)
+	}
+	if logged != 0 {
+		t.Errorf("logged %d times, want 0", logged)
+	}
+}
+
 func TestAMissingEarlierFileShowsOneUnavailableRow(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "gone.jsonl")
 	early := h0.Add(time.Minute)
@@ -117,7 +166,7 @@ func TestAMissingEarlierFileShowsOneUnavailableRow(t *testing.T) {
 			Segments: append(before, codex),
 			Logf:     func(string, ...any) { logged++ },
 		}
-		k := strconv.FormatInt(early.Unix(), 10)
+		k := strconv.FormatInt(early.UnixNano(), 10)
 		want := append([]string{
 			"unavailable:" + k + "|unknown|Earlier history unavailable|" + k,
 			dividerRow(codex, "Switched from Claude to Codex"),
@@ -135,7 +184,7 @@ func TestAMissingEarlierFileShowsOneUnavailableRow(t *testing.T) {
 func TestAnAgentWithNoDecoderIsUnavailable(t *testing.T) {
 	g := segments.Segment{Agent: "cursor-agent", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "text")}
 	got := rows((&History{Segments: []segments.Segment{g}}).Tail(10).Entries)
-	k := strconv.FormatInt(h0.Unix(), 10)
+	k := strconv.FormatInt(h0.UnixNano(), 10)
 	if want := []string{"unavailable:" + k + "|unknown|Earlier history unavailable|" + k}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
@@ -143,7 +192,7 @@ func TestAnAgentWithNoDecoderIsUnavailable(t *testing.T) {
 
 func TestOlderRefusesACursorItDoesNotKnow(t *testing.T) {
 	h := &History{Segments: []segments.Segment{{Agent: "claude", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "text")}}}
-	for _, at := range []string{"", "x", "1:2", strconv.FormatInt(h0.Unix(), 10) + ":y"} {
+	for _, at := range []string{"", "x", "1:2", strconv.FormatInt(h0.UnixNano(), 10) + ":y"} {
 		if _, err := h.Older(at, 10); err == nil {
 			t.Errorf("Older(%q) gave no error", at)
 		}

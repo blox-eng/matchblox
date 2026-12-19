@@ -15,7 +15,8 @@ import (
 
 // History reads a seat's segments as one chat, oldest first, with a
 // divider at each switch of agent or login. A segment it cannot read
-// gives one "Earlier history unavailable" row, and nothing before it.
+// gives one "Earlier history unavailable" row, and nothing before it; the
+// newest segment with no transcript yet gives nothing.
 type History struct {
 	Segments []segments.Segment
 	// Logf hears why a segment could not be read. It may be nil.
@@ -62,7 +63,11 @@ func (h *History) walk(i int, before int64, n int) Window {
 		}
 		g := h.Segments[i]
 		w, err := h.read(g, before, n-count)
-		if err != nil {
+		switch {
+		case err == nil:
+		case g.Transcript == "" && i == len(h.Segments)-1:
+			// A fresh agent has written nothing yet.
+		default:
 			if h.Logf != nil {
 				h.Logf("chat: the %s segment from %s is unavailable: %v", g.Agent, g.Start.Format("2006-01-02 15:04:05"), err)
 			}
@@ -137,13 +142,16 @@ func firstLine(path string) ([]byte, error) {
 	return line, nil
 }
 
-// switched is a divider's text, or "" when the agent and the login stay.
+// switched is a divider's text, or "" when the agent, the login and the
+// conversation stay.
 func switched(from, to segments.Segment) string {
 	switch {
 	case from.Agent != to.Agent:
 		return "Switched from " + agentName(from.Agent) + " to " + agentName(to.Agent)
 	case from.Login != "" && to.Login != "" && from.Login != to.Login:
 		return agentName(to.Agent) + " · " + from.Login + " → " + to.Login
+	case from.SessionID != to.SessionID:
+		return "New conversation"
 	}
 	return ""
 }
@@ -166,9 +174,9 @@ func rowBefore(g segments.Segment, id string, kind Kind, text string) Entry {
 }
 
 // key is a segment's number in At and Entry.Segment: its start in unix
-// seconds, which stays when Prune drops older segments.
+// nanoseconds, which stays when Prune drops older segments.
 func key(g segments.Segment) int {
-	return int(g.Start.Unix())
+	return int(g.Start.UnixNano())
 }
 
 // join puts newest-first pages in file order.
