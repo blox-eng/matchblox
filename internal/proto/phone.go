@@ -239,6 +239,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 			Said:     lastLines(s.Said, s.LastLine),
 			StatusAt: s.StatusAt,
 			Place:    s.Place,
+			View:     s.View,
 		}
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt

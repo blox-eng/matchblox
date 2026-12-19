@@ -401,6 +401,8 @@ type Service struct {
 	// seatNames is each session's seat name, which a join between samples
 	// (mergeQueue) puts back over the agents' own names.
 	seatNames map[seatKey]string
+	// seatViews is each session's view the builder chose and its seat keeps.
+	seatViews map[seatKey]string
 	// flipMarked are the panes markMatches marked. Sample loop only.
 	flipMarked map[string]bool
 	have       bool
@@ -1069,7 +1071,7 @@ func (s *Service) mergeQueue() {
 	}
 	s.queue.Merge(s.sampled, now)
 	s.cur.Sessions = s.queue.WithJoined(s.queue.WithAsks(s.sampled))
-	s.applySeatNamesLocked()
+	s.applySeatsLocked()
 	s.cur.Queue = s.queue.Items()
 	s.cur.StokerServer = s.StokerServer
 	s.markUnread(now)
@@ -1658,7 +1660,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.FromKnown, placed = true, a.FromPlaced
 		}
 		switch a.RecID {
-		case proto.ChatSendAct, proto.ChatDestinationsAct, proto.ChatHandoffAct:
+		case proto.ChatSendAct, proto.ChatDestinationsAct, proto.ChatHandoffAct, proto.ChatViewAct:
 			go func(id string) {
 				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
 				res.ActID = id

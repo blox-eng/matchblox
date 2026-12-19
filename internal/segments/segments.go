@@ -52,7 +52,9 @@ type Seat struct {
 	Seen     time.Time `json:"seen"`
 	// Began is the process the seat began with. Its oldest segments go
 	// past MaxSegments; a file from before it has none.
-	Began int       `json:"began,omitempty"`
+	Began int `json:"began,omitempty"`
+	// View is the builder's chat or terminal view; "": the default.
+	View  string    `json:"view,omitempty"`
 	saved time.Time // Seen as the file holds it
 }
 
@@ -368,6 +370,20 @@ func (s *Store) Rename(pane string, pid int, name string) bool {
 		return false
 	}
 	st.Name, st.NamedBy = name, ByBuilder
+	s.dirty = true
+	return true
+}
+
+// SetView keeps the builder's view on the seat of process pid in pane. It
+// is false when the pane has no seat.
+func (s *Store) SetView(pane string, pid int, view string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.inPane(pane, pid)
+	if st == nil {
+		return false
+	}
+	st.View = view
 	s.dirty = true
 	return true
 }

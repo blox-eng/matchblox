@@ -30,6 +30,12 @@ type ChatPullRequest struct {
 // session in Act.ID.
 const ChatViewAct = "chat-view"
 
+// The views of a session with a chat: PhoneSession.View and ChatViewAct's text.
+const (
+	ViewChat     = "chat"
+	ViewTerminal = "terminal"
+)
+
 // The chat stream: a phone whose hello reads ReadChat opens one listed
 // session's chat and gets its entries over the phone's service connection.
 const (

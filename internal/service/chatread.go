@@ -28,6 +28,9 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	default:
 		return refuseText(notOnList)
 	}
+	if a.RecID == proto.ChatViewAct && a.Text != proto.ViewChat && a.Text != proto.ViewTerminal {
+		return refuseText("The view is chat or terminal.")
+	}
 
 	sessions, live := s.sessionsOn(host)
 	if !live {
@@ -36,6 +39,9 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	at := slices.IndexFunc(sessions, func(x sample.Session) bool { return sample.PhoneID(x) == a.ID })
 	if at < 0 {
 		return refuseText(sessionEnded)
+	}
+	if a.RecID == proto.ChatViewAct && viewOf(sessions[at].Agent, "") == "" {
+		return refuseText("This session has no chat.")
 	}
 	if host != "" {
 		s.mu.Lock()
@@ -104,7 +110,30 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		return s.switchAgent(ctx, x.Pane, proto.Act{
 			Text: string(switchBody), Confirm: a.Confirm, FromPlaced: true, Console: true,
 		})
+	case proto.ChatViewAct:
+		return s.keepView(x, a.Text)
 	default:
 		return refuseText("unknown action")
 	}
+}
+
+// keepView keeps the builder's view on x's seat and shows it at once.
+func (s *Service) keepView(x sample.Session, view string) proto.Result {
+	s.mu.Lock()
+	if s.Segments == nil || !s.Segments.SetView(x.Pane, x.PID, view) {
+		s.mu.Unlock()
+		return refuseText("This machine keeps no record of the session, so it cannot keep its view.")
+	}
+	if s.seatViews == nil {
+		s.seatViews = map[seatKey]string{}
+	}
+	s.seatViews[seatKey{x.Pane, x.PID}] = view
+	s.applySeatsLocked()
+	err := s.Segments.Save()
+	if err != nil {
+		s.cur.Errors = append(s.cur.Errors, "segments: "+err.Error())
+	}
+	s.mu.Unlock()
+	s.broadcast()
+	return proto.Result{}
 }

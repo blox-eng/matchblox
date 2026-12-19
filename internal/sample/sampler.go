@@ -157,6 +157,9 @@ type Session struct {
 	// TurnEnded is when the transcript's newest turn ended; zero while it
 	// runs. The service reads it, it never leaves the host.
 	TurnEnded time.Time `json:"-"`
+	// View is the session's chat or terminal view; "": it has no chat. The
+	// service sets it from the session's seat.
+	View string `json:"view,omitempty"`
 	// Transcript is a verified Claude Code or Codex session file, read back
 	// by the service after a step or for handover. It stays on the host.
 	Transcript string `json:"-"`

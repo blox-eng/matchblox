@@ -799,7 +799,7 @@ func (s *Service) nameSeat(pane string, pid int, name string) {
 		s.seatNames = map[seatKey]string{}
 	}
 	s.seatNames[seatKey{pane, pid}] = name
-	s.applySeatNamesLocked()
+	s.applySeatsLocked()
 	if err := s.Segments.Save(); err != nil {
 		s.cur.Errors = append(s.cur.Errors, "segments: "+err.Error())
 	}
