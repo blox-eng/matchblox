@@ -1,0 +1,191 @@
+package chat
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+)
+
+// codexQuiet are the response items Codex keeps for itself. They hold no chat.
+var codexQuiet = map[string]bool{"additional_tools": true}
+
+type codex struct {
+	version string
+	counts  *Counts
+}
+
+// NewCodex decodes the lines of a Codex rollout that version of Codex
+// wrote. It reads only the response items: the event messages repeat them.
+// It counts each item it cannot read in counts, under `codex/<version>`.
+func NewCodex(version string, counts *Counts) Decoder {
+	if version == "" {
+		version = "unknown"
+	}
+	return codex{version, counts}
+}
+
+// CodexVersion is the version of Codex that wrote a rollout, from its first
+// line, or "" when that line is not the session's meta.
+func CodexVersion(first []byte) string {
+	var meta struct {
+		Type    string `json:"type"`
+		Payload struct {
+			Version string `json:"cli_version"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(first, &meta) != nil || meta.Type != "session_meta" {
+		return ""
+	}
+	return meta.Payload.Version
+}
+
+type codexItem struct {
+	Type    string `json:"type"`
+	ID      string `json:"id"`
+	CallID  string `json:"call_id"`
+	Role    string `json:"role"`
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Summary []struct {
+		Text string `json:"text"`
+	} `json:"summary"`
+	Name      string          `json:"name"`
+	Arguments string          `json:"arguments"`
+	Input     string          `json:"input"`
+	Action    json.RawMessage `json:"action"`
+	Output    json.RawMessage `json:"output"`
+}
+
+func (c codex) Decode(rec []byte, at string) []Entry {
+	var row struct {
+		Type    string    `json:"type"`
+		Payload codexItem `json:"payload"`
+	}
+	if json.Unmarshal(rec, &row) != nil {
+		// Another record's payload may not fit an item's fields: only
+		// then is the line read a second time, for its type alone.
+		var head struct {
+			Type string `json:"type"`
+		}
+		key := "codex/" + c.version
+		if json.Unmarshal(rec, &head) != nil {
+			key = "codex/unknown"
+		} else if head.Type != "response_item" {
+			return nil
+		}
+		c.counts.Add(key)
+		return []Entry{{ID: at + "#0", At: at, Kind: KindUnknown}}
+	}
+	p := row.Payload
+	if row.Type != "response_item" || codexQuiet[p.Type] || p.Type == "message" && p.Role == "developer" {
+		return nil
+	}
+	base := p.ID
+	if base == "" {
+		base = p.CallID
+	}
+	if base == "" {
+		base = at
+	}
+	var out []Entry
+	add := func(i int, e Entry) {
+		if e.Kind == KindUnknown {
+			c.counts.Add("codex/" + c.version)
+		}
+		e.ID, e.At = base+"#"+strconv.Itoa(i), at
+		e.capText()
+		out = append(out, e)
+	}
+	switch p.Type {
+	case "message":
+		for i, b := range p.Content {
+			switch {
+			case b.Type == "input_text" && p.Role == "user":
+				if !HarnessText(b.Text) {
+					add(i, Entry{Kind: KindUser, Text: b.Text})
+				}
+			case b.Type == "output_text" && p.Role == "assistant":
+				add(i, Entry{Kind: KindAssistant, Text: b.Text})
+			default:
+				add(i, Entry{Kind: KindUnknown})
+			}
+		}
+	case "reasoning":
+		var texts []string
+		for _, s := range p.Summary {
+			texts = append(texts, s.Text)
+		}
+		add(0, Entry{Kind: KindThinking, Text: strings.Join(texts, "\n\n")})
+	case "function_call":
+		var args struct {
+			Input string `json:"input"`
+		}
+		if p.Name == "apply_patch" {
+			_ = json.Unmarshal([]byte(p.Arguments), &args)
+		}
+		add(0, codexTool(p.Name, p.CallID, p.Arguments, args.Input))
+	case "custom_tool_call":
+		add(0, codexTool(p.Name, p.CallID, p.Input, p.Input))
+	case "local_shell_call":
+		var action struct {
+			Command []string `json:"command"`
+		}
+		_ = json.Unmarshal(p.Action, &action)
+		var patch string
+		if len(action.Command) == 2 && action.Command[0] == "apply_patch" {
+			patch = action.Command[1]
+		}
+		add(0, codexTool("local_shell", p.CallID, string(p.Action), patch))
+	case "function_call_output", "custom_tool_call_output":
+		add(0, Entry{Kind: KindResult, Text: codexOutput(p.Output), Extra: map[string]string{"call": p.CallID}})
+	default:
+		add(0, Entry{Kind: KindUnknown})
+	}
+	return out
+}
+
+// codexTool is a tool call's entry. It is a diff when it applies a patch:
+// through the apply_patch tool, or from the code Codex's exec tool runs.
+func codexTool(name, call, text, patch string) Entry {
+	e := Entry{Kind: KindTool, Text: text, Extra: map[string]string{"name": name, "call": call}}
+	start := strings.Index(patch, "*** Begin Patch")
+	if start < 0 {
+		return e
+	}
+	patch = patch[start:]
+	if end := strings.Index(patch, "*** End Patch"); end >= 0 {
+		patch = patch[:end+len("*** End Patch")]
+	}
+	e.Kind, e.Text = KindDiff, patch
+	for _, l := range strings.Split(patch, "\n") {
+		for _, op := range []string{"*** Update File: ", "*** Add File: ", "*** Delete File: "} {
+			if path, ok := strings.CutPrefix(l, op); ok {
+				e.Extra["path"] = path
+				return e
+			}
+		}
+	}
+	return e
+}
+
+// codexOutput is a tool output's words: a string, or its text parts.
+func codexOutput(output json.RawMessage) string {
+	var plain string
+	if json.Unmarshal(output, &plain) == nil {
+		return plain
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(output, &parts)
+	var texts []string
+	for _, p := range parts {
+		if p.Type == "input_text" || p.Type == "output_text" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}

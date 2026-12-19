@@ -1,0 +1,10 @@
+[
+  {
+    "ID": "msg_01a287ed-c32b-74b2-bf65-b00ceee25ec0#0",
+    "At": "0:90689",
+    "Segment": 0,
+    "Kind": "user",
+    "Text": "Read fruit.txt and tell me how many lines it has.",
+    "Extra": null
+  }
+]

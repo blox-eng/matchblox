@@ -17,6 +17,7 @@ var update = flag.Bool("update", false, "rewrite the golden files")
 // decoders makes each agent's decoder for one recorded CLI version.
 var decoders = map[string]func(version string, counts *Counts) Decoder{
 	"claude": func(_ string, counts *Counts) Decoder { return NewClaude(counts) },
+	"codex":  NewCodex,
 }
 
 // TestConformance decodes every recorded fixture and compares the entries
