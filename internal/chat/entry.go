@@ -46,13 +46,20 @@ func (e *Entry) capText() {
 	if len(e.Text) <= TextCap {
 		return
 	}
-	n := TextCap
-	for n > 0 && !utf8.RuneStart(e.Text[n]) {
-		n--
-	}
 	if e.Extra == nil {
 		e.Extra = map[string]string{}
 	}
 	e.Extra["cut"] = strconv.Itoa(len(e.Text))
-	e.Text = e.Text[:n]
+	e.Text = cutOnRune(e.Text, TextCap)
+}
+
+// cutOnRune cuts s to at most n bytes, on a rune boundary.
+func cutOnRune(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
