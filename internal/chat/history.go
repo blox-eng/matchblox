@@ -37,7 +37,8 @@ func (h *History) Older(at string, n int) (Window, error) {
 	k, off, _ := strings.Cut(at, ":")
 	seg, err := strconv.Atoi(k)
 	before, err2 := strconv.ParseInt(off, 10, 64)
-	if err != nil || err2 != nil {
+	// Only a place this history gave out is read: no sign, no offset below -1.
+	if err != nil || err2 != nil || before < -1 || strings.ContainsRune(at, '+') {
 		return Window{}, fmt.Errorf("chat: no place %q", at)
 	}
 	for i := len(h.Segments) - 1; i >= 0; i-- {

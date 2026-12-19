@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -192,7 +193,8 @@ func TestAnAgentWithNoDecoderIsUnavailable(t *testing.T) {
 
 func TestOlderRefusesACursorItDoesNotKnow(t *testing.T) {
 	h := &History{Segments: []segments.Segment{{Agent: "claude", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "text")}}}
-	for _, at := range []string{"", "x", "1:2", strconv.FormatInt(h0.UnixNano(), 10) + ":y"} {
+	k := strconv.FormatInt(h0.UnixNano(), 10)
+	for _, at := range []string{"", "x", "1:2", k + ":y", k + ":-2", k + ":-9223372036854775808", "+" + k + ":5", k + ":+5"} {
 		if _, err := h.Older(at, 10); err == nil {
 			t.Errorf("Older(%q) gave no error", at)
 		}
@@ -208,6 +210,17 @@ func TestSegmentsWithOneStartPageBackCleanly(t *testing.T) {
 	}
 	h := &History{Segments: segs}
 	want := rows(h.Tail(1000).Entries)
+	if len(want) != len(fileRows(t, segs[0], NewClaude(nil)))+1+len(fileRows(t, segs[1], NewClaude(nil))) {
+		t.Fatalf("the tail holds %d rows, want both files and one divider: %q", len(want), want)
+	}
+	seen := map[string]bool{}
+	for _, r := range want {
+		if id, _, _ := strings.Cut(r, "|"); seen[id] {
+			t.Fatalf("the tail repeats %s", id)
+		} else {
+			seen[id] = true
+		}
+	}
 	for _, n := range []int{1, 2, 5} {
 		if got := rows(walk(t, h, n)); !reflect.DeepEqual(got, want) {
 			t.Errorf("a walk back %d at a time:\n got %q\nwant %q", n, got, want)
