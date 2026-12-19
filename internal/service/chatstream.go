@@ -33,9 +33,12 @@ type chatStream struct {
 	cl     *client
 	device string
 	x      sample.Session // the session as it was opened
-	// pid is the process the seat runs: a switch moves it. Only the
-	// stream's open, then its follow, read and change it.
+	// pid is the process the seat runs: a switch moves it; segs are the
+	// seat's segments last seen, kept when the seat is forgotten. Only the
+	// stream's open, then its follow, read and change them.
 	pid    int
+	segs   []segments.Segment
+	seq    uint64 // the stream's place in the order of opens
 	n      int
 	cancel context.CancelFunc
 	done   chan struct{} // closed when the follow ends
@@ -147,6 +150,8 @@ func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, r
 		}
 	}
 	s.streamMu.Lock()
+	s.chatSeq++
+	st.seq = s.chatSeq
 	s.chats[st.id] = st
 	s.streamMu.Unlock()
 	reply(out)
@@ -173,9 +178,9 @@ func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
 	h := &chat.History{Segments: segs, Logf: s.chatLogf}
 	last := len(segs) - 1
 	fol := chatFollow{path: segs[last].Transcript, seg: h.Key(last), after: -1}
-	if dec, err := chat.NewDecoder(segs[last], &s.chatCounts); err == nil {
-		fol.dec = dec
+	if loud, err := chat.NewDecoder(segs[last], &s.chatCounts); err == nil {
 		quiet, _ := chat.NewDecoder(segs[last], nil) // a tail counts nothing
+		fol.dec = countedDecoder{counts: func() bool { return s.countsFor(st) }, loud: loud, quiet: quiet}
 		if t, err := chat.Tail(fol.path, fol.seg, 1, quiet); err == nil {
 			fol.mark, fol.tailed = t.Mark, true
 		}
@@ -198,6 +203,7 @@ func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
 func (s *Service) chatSegments(st *chatStream) []segments.Segment {
 	if s.Segments != nil {
 		if seat, ok := s.Segments.Seat(st.x.Pane, st.pid); ok && len(seat.Segments) > 0 {
+			st.segs = seat.Segments
 			return seat.Segments
 		}
 		s.mu.Lock()
@@ -209,9 +215,12 @@ func (s *Service) chatSegments(st *chatStream) []segments.Segment {
 			}
 			seat, ok := s.Segments.Seat(y.Pane, y.PID)
 			if ok && slices.ContainsFunc(seat.Segments, func(g segments.Segment) bool { return g.PID == st.pid }) {
-				st.pid = y.PID
+				st.pid, st.segs = y.PID, seat.Segments
 				return seat.Segments
 			}
+		}
+		if st.segs != nil { // the seat was forgotten: its keys stay
+			return st.segs
 		}
 	}
 	return []segments.Segment{{Agent: st.x.Agent, SessionID: st.x.SessionID, Transcript: st.x.Transcript, Start: time.Unix(0, 0)}}
@@ -282,10 +291,10 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 		if !paired() {
 			return
 		}
-		fresh := es[:0]
+		fresh, after := es[:0], fol.after // a line's blocks share its offset
 		for _, e := range es {
 			off, ok := chatOffset(e, fol.seg)
-			if !ok || off > fol.after {
+			if !ok || off > after {
 				fresh = append(fresh, e)
 			}
 			if ok {
@@ -314,6 +323,9 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 			fol.dec = nil // no file to follow yet, or one that cannot be read: watch the seat
 		}
 		lacks, whole := movedOn(w, old, fol)
+		if ctx.Err() != nil || !paired() {
+			return
+		}
 		switch {
 		case errors.Is(err, chat.ErrChanged) && old.tailed, !whole:
 			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More, Replace: true})
@@ -321,6 +333,34 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(lacks)})
 		}
 	}
+}
+
+// countedDecoder counts unknown records with loud while counts says so,
+// and else decodes with quiet.
+type countedDecoder struct {
+	counts      func() bool
+	loud, quiet chat.Decoder
+}
+
+func (d countedDecoder) Decode(rec []byte, at string) []chat.Entry {
+	if d.counts() {
+		return d.loud.Decode(rec, at)
+	}
+	return d.quiet.Decode(rec, at)
+}
+
+// countsFor says st counts the unknown records of its pane's transcript:
+// it is the first open of the pane's streams, so a line two phones follow
+// counts once, and the next takes over when it ends.
+func (s *Service) countsFor(st *chatStream) bool {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	for _, o := range s.chats {
+		if o.x.Pane == st.x.Pane && o.seq < st.seq {
+			return false
+		}
+	}
+	return true
 }
 
 // waitMoved waits until moved, asked every chat.MovedEvery, says so.

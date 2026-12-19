@@ -573,6 +573,8 @@ type Service struct {
 	relayed  map[string]*relayStream
 	// chats are the open chat streams of every phone, by id.
 	chats map[string]*chatStream
+	// chatSeq numbers the chat opens.
+	chatSeq uint64
 	// chatCounts are the unknown transcript records the chats followed.
 	chatCounts chat.Counts
 	// relayOpening counts each phone's relayed opens that wait on their

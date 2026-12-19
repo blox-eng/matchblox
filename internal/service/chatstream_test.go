@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/segments"
@@ -479,5 +480,96 @@ func TestARevokedPhoneGetsNoMoreEntries(t *testing.T) {
 	case e := <-feed:
 		t.Fatalf("after the refused reply the phone got %+v", e)
 	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
+// TestFollowSendsEveryBlockOfALine: the blocks of one line share its
+// offset, and each of them goes out.
+func TestFollowSendsEveryBlockOfALine(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	c, _ := chatOpen(t, s, x, 40)
+	feed := chatFeed(c)
+	appendChat(t, x.Transcript, `{"type":"user","uuid":"m1","message":{"role":"user","content":[{"type":"text","text":"look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}}`+"\n")
+	if got := chatUntil(t, feed, 2); !slices.Equal(ids(got), []string{"m1#0", "m1#1"}) {
+		t.Fatalf("a line of two blocks sent %v, want m1#0 and m1#1", ids(got))
+	}
+}
+
+// TestARevokedPhoneGetsNoReplacedWindow: a file replaced after the revoke
+// sends the phone its one refusal, not the new file's entries.
+func TestARevokedPhoneGetsNoReplacedWindow(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	c, open := chatOpen(t, s, x, 40)
+	feed := chatFeed(c)
+	if err := os.WriteFile(filepath.Join(s.Home, ".ssh", "authorized_keys"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh := x.Transcript + ".new"
+	if err := os.WriteFile(fresh, []byte(chatLines(100, 103)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(fresh, x.Transcript); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(2*time.Second + 500*time.Millisecond)
+	for refused := false; !refused; {
+		select {
+		case e := <-feed:
+			if len(e.Entries) > 0 || e.Replace {
+				t.Fatalf("a revoked phone got %+v", e)
+			}
+			refused = e.Code == proto.CodeRefused && e.Stream == open.Stream
+		case <-deadline:
+			t.Fatal("no refused reply within 2 s of the revoke")
+		}
+	}
+	select {
+	case e := <-feed:
+		t.Fatalf("after the refused reply the phone got %+v", e)
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
+// TestTwoStreamsCountAnUnknownLineOnce: one seat's line is counted by one
+// of its streams; when that one ends, another counts.
+func TestTwoStreamsCountAnUnknownLineOnce(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	a, openA := chatOpen(t, s, x, 40)
+	b, _ := chatOpen(t, s, x, 40)
+	feedA, feedB := chatFeed(a), chatFeed(b)
+	appendChat(t, x.Transcript, `{"type":"mystery","uuid":"z1","version":"9.9.9"}`+"\n")
+	chatUntil(t, feedA, 1)
+	chatUntil(t, feedB, 1)
+	if n := s.chatCounts.Get("claude/9.9.9"); n != 1 {
+		t.Fatalf("two streams counted one unknown line %d times", n)
+	}
+
+	s.streamMu.Lock()
+	st := s.chats[openA.Stream]
+	s.streamMu.Unlock()
+	go func() { _ = a.Send(proto.KindChatClose, "close", proto.ChatClose{Stream: openA.Stream}) }()
+	<-st.done
+	appendChat(t, x.Transcript, `{"type":"mystery","uuid":"z2","version":"9.9.9"}`+"\n")
+	chatUntil(t, feedB, 1)
+	if n := s.chatCounts.Get("claude/9.9.9"); n != 2 {
+		t.Fatalf("after the counting stream closed the count is %d, want 2", n)
+	}
+}
+
+// TestAPrunedSeatKeepsPaging: a seat forgotten under a live stream keeps
+// its segments' keys, so the stream follows on and pages back.
+func TestAPrunedSeatKeepsPaging(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 60))
+	s.Segments.Observe(segments.Obs{Pane: x.Pane, Agent: "claude", SessionID: "s-api-2", PID: x.PID, Transcript: x.Transcript}, time.Now())
+	c, open := chatOpen(t, s, x, 40)
+	s.Segments.Prune(time.Now().Add(segments.Forget + time.Hour))
+	time.Sleep(chat.MovedEvery + 500*time.Millisecond) // the follow asks the seat
+	appendChat(t, x.Transcript, chatLine(60)+"\n")
+	if b := chatBatch(t, c); b.Replace || len(b.Entries) != 1 || b.Entries[0].ID != "u60#0" || b.Entries[0].Segment != open.Entries[39].Segment {
+		t.Fatalf("after the prune the follow sent %+v", b)
+	}
+	got := chatAsk(t, c, proto.KindChatOlder, "older", proto.ChatOlder{Stream: open.Stream, Before: open.Entries[0].At, N: 40})
+	if got.Err != "" || len(got.Entries) == 0 {
+		t.Fatalf("paging after the prune: %+v", got)
 	}
 }
