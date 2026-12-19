@@ -266,3 +266,32 @@ func appendTo(t *testing.T, path, s string) {
 		t.Fatal(err)
 	}
 }
+
+func TestABlankCRLFLineGivesNoRow(t *testing.T) {
+	w, err := Tail(writeLines(t, userLine(0)+"\r", "\r", userLine(1)+"\r"), 0, 40, NewClaude(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.Entries) != 2 || w.Entries[0].ID != "u0#0" || w.Entries[1].ID != "u1#0" {
+		t.Fatalf("got %+v, want u0 and u1 only", w.Entries)
+	}
+}
+
+func TestNoEntriesAskedStillGivesOne(t *testing.T) {
+	path := writeLines(t, userLines(0, 5)...)
+	for _, n := range []int{0, -5} {
+		w, err := Tail(path, 0, n, NewClaude(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(w.Entries) != 1 || !w.More {
+			t.Errorf("n=%d: got %d entries, More=%v; want 1 entry and More", n, len(w.Entries), w.More)
+		}
+	}
+}
+
+func TestAZeroMarkIsChanged(t *testing.T) {
+	if !Changed(writeLines(t, userLine(0)), Mark{}) {
+		t.Fatal("a zero Mark reads as unchanged")
+	}
+}

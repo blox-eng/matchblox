@@ -52,7 +52,7 @@ func Tail(path string, seg int, n int, dec Decoder) (Window, error) {
 	return w, err
 }
 
-// Older reads the entries of the records that start before the offset
+// Older reads the entries of the whole lines that end before the offset
 // before, as Tail reads the newest.
 func Older(path string, seg int, before int64, n int, dec Decoder) (Window, error) {
 	b, _, end, err := openBefore(path, before)
@@ -151,6 +151,7 @@ func (b *backward) record(start, end int64) ([]byte, error) {
 // page decodes the records that end before limit, newest first, until it
 // holds n entries, and looks one record further for More.
 func (b *backward) page(seg int, limit int64, n int, dec Decoder) (Window, error) {
+	n = max(n, 1)
 	var recs [][]Entry
 	count := 0
 	for limit > 0 {
@@ -186,6 +187,9 @@ func (b *backward) decode(start, end int64, at string, dec Decoder) ([]Entry, er
 		rec, err := b.record(start, end)
 		if err != nil {
 			return nil, err
+		}
+		if rec = bytes.TrimRight(rec, "\r"); len(rec) == 0 {
+			return nil, nil
 		}
 		return dec.Decode(rec, at), nil
 	}
