@@ -32,6 +32,9 @@ type Segment struct {
 	SessionID string    `json:"session_id,omitempty"`
 	PID       int       `json:"pid,omitempty"`
 	Start     time.Time `json:"start"`
+	// Transcript is the agent's session file. A segment saved before
+	// matchblox kept it has none.
+	Transcript string `json:"transcript,omitempty"`
 }
 
 // NamedBy values: who gave a seat its name.
@@ -55,8 +58,8 @@ type Seat struct {
 
 // Obs is one session as a sample sees it.
 type Obs struct {
-	Pane, Agent, Login, SessionID, Name string
-	PID                                 int
+	Pane, Agent, Login, SessionID, Name, Transcript string
+	PID                                             int
 }
 
 // Store keeps segments.v1.json in a directory. An empty dir keeps the
@@ -106,8 +109,14 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 		st.Name = o.Name
 		s.dirty = true
 	}
-	if last := &st.Segments[len(st.Segments)-1]; last.Login == "" && o.Login != "" {
+	last := &st.Segments[len(st.Segments)-1]
+	if last.Login == "" && o.Login != "" {
 		last.Login = o.Login
+		s.dirty = true
+	}
+	// A pending segment waits for its own agent's transcript.
+	if last.PID == o.PID && o.Transcript != "" && o.Transcript != last.Transcript {
+		last.Transcript = o.Transcript
 		s.dirty = true
 	}
 	if st.Pane != o.Pane {
@@ -274,6 +283,32 @@ func runs(st *Seat) int {
 		return st.Segments[n-2].PID
 	}
 	return st.Segments[n-1].PID
+}
+
+// Seat is the seat of process pid in pane: the one seen last, as a pane
+// can hold one agent stopped and another running.
+func (s *Store) Seat(pane string, pid int) (Seat, bool) {
+	return s.find(func(st *Seat) bool { return st.Pane == pane && runs(st) == pid })
+}
+
+// Named is the seat seen last with the name.
+func (s *Store) Named(name string) (Seat, bool) {
+	return s.find(func(st *Seat) bool { return st.Name == name })
+}
+
+func (s *Store) find(match func(*Seat) bool) (Seat, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var got *Seat
+	for _, st := range s.seats {
+		if match(st) && (got == nil || !st.Seen.Before(got.Seen)) {
+			got = st
+		}
+	}
+	if got == nil {
+		return Seat{}, false
+	}
+	return copySeat(got), true
 }
 
 // Switch adds a pending segment to the seat of process pid in pane. It is

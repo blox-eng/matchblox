@@ -411,3 +411,61 @@ func TestAnEmptySeatInTheFileIsSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestASegmentKeepsItsTranscriptPath(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	o := first()
+	s.Observe(o, t0)
+	o.Transcript = "/work/a.jsonl"
+	s.Observe(o, t0)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	st, ok := open(t, dir).Seat("%1", 10)
+	if !ok || st.Segments[0].Transcript != "/work/a.jsonl" {
+		t.Fatalf("after a reload: seat %+v, found %v", st, ok)
+	}
+}
+
+func TestANewConversationGetsItsOwnTranscript(t *testing.T) {
+	s := open(t, "")
+	o := first()
+	o.Transcript = "/work/a.jsonl"
+	s.Observe(o, t0)
+	o.SessionID, o.Transcript = "b", "/work/b.jsonl"
+	st := s.Observe(o, t0.Add(time.Second))
+	if len(st.Segments) != 2 || st.Segments[0].Transcript != "/work/a.jsonl" || st.Segments[1].Transcript != "/work/b.jsonl" {
+		t.Fatalf("segments = %+v", st.Segments)
+	}
+}
+
+func TestTheOldAgentMidSwitchGivesThePendingSegmentNoTranscript(t *testing.T) {
+	s := open(t, "")
+	old := first()
+	old.Transcript = "/work/a.jsonl"
+	s.Observe(old, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	st := s.Observe(old, t0)
+	if got := st.Segments[1].Transcript; got != "" {
+		t.Fatalf("the pending segment's transcript = %q, want none", got)
+	}
+}
+
+func TestSeatAndNamedFindASeat(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "z", Name: "other", PID: 20}, t0)
+	if st, ok := s.Seat("%1", 10); !ok || st.Name != "fix-login" {
+		t.Fatalf("Seat(%%1, 10) = %+v, %v", st, ok)
+	}
+	if st, ok := s.Named("other"); !ok || st.Segments[0].PID != 20 {
+		t.Fatalf("Named(other) = %+v, %v", st, ok)
+	}
+	if _, ok := s.Seat("%1", 99); ok {
+		t.Fatal("Seat(%1, 99) found a seat")
+	}
+	if _, ok := s.Named("nobody"); ok {
+		t.Fatal("Named(nobody) found a seat")
+	}
+}

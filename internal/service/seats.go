@@ -21,6 +21,7 @@ func (s *Service) seatsLocked() {
 		st := s.Segments.Observe(segments.Obs{
 			Pane: x.Pane, Agent: x.Agent, Login: x.Account,
 			SessionID: joined[i].SessionID, Name: x.Name, PID: x.PID,
+			Transcript: x.Transcript,
 		}, now)
 		if st.Name != "" {
 			s.seatNames[seatKey{x.Pane, x.PID}] = st.Name

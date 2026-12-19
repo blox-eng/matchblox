@@ -67,6 +67,17 @@ func TestTheNameSurvivesAServiceRestart(t *testing.T) {
 	}
 }
 
+func TestTheSeatRecordsTheTranscript(t *testing.T) {
+	s := seatsTest(t, "")
+	x := claudeIn("%1", "a", "fix-login", 11)
+	x.Transcript = "/work/a.jsonl"
+	publishSessions(s, nil, x)
+	st, ok := s.Segments.Seat("%1", 11)
+	if !ok || st.Segments[len(st.Segments)-1].Transcript != "/work/a.jsonl" {
+		t.Fatalf("seat = %+v, found %v; want the last segment to hold /work/a.jsonl", st, ok)
+	}
+}
+
 func TestWithNoSeatsTheNamesAreTheAgents(t *testing.T) {
 	s := newTest(t, time.Hour)
 	s.Mux = &muxtest.Fake{}
