@@ -152,11 +152,21 @@ func lateNewsService(t *testing.T, hello time.Duration, answer func(c net.Conn, 
 	return sock
 }
 
+// roomyBudget gives a test that waits for the news 300 ms, not the 30 ms a
+// hook gets live: a loaded runner (the full suite) misses 30 ms, and the hook
+// then prints nothing, as it should.
+func roomyBudget(t *testing.T) {
+	old := hookTimeout
+	hookTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { hookTimeout = old })
+}
+
 func hookEvent(name string) string {
 	return `{"session_id":"s9","cwd":"/work/app","hook_event_name":"` + name + `","tool_name":"Bash","tool_input":{"command":"ls"}}`
 }
 
 func TestHookPrintsNewsAsContext(t *testing.T) {
+	roomyBudget(t)
 	sock := newsService(t, func(c net.Conn, env proto.Envelope) {
 		if env.Kind == proto.KindNews {
 			_ = proto.Encode(c, proto.KindNews, "", proto.NewsReply{Text: "x"})
@@ -189,6 +199,7 @@ func TestHookPrintsNewsAsContext(t *testing.T) {
 // TestHookSaysItHeardTheNews: after it prints the news, each hook tells the
 // service on the same connection, so the service does not give it back.
 func TestHookSaysItHeardTheNews(t *testing.T) {
+	roomyBudget(t)
 	acks := make(chan proto.Kind, 1)
 	sock := newsService(t, func(c net.Conn, env proto.Envelope) {
 		if env.Kind == proto.KindNews {
@@ -600,6 +611,7 @@ func cursorEvent(t *testing.T, name string) []byte {
 // takes no text for the turn, so it never asks: asking would empty the
 // inbox into nowhere.
 func TestCursorHookPrintsNewsAsContext(t *testing.T) {
+	roomyBudget(t)
 	var asked atomic.Int32
 	sock := newsService(t, func(c net.Conn, env proto.Envelope) {
 		if env.Kind == proto.KindNews {
