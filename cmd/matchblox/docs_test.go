@@ -39,6 +39,7 @@ var commandFlags = map[string][]string{
 	"release":  {},
 	"stoker":   {"state", "needs", "rule", "ship", "stage", "rest", "why", "drop", "list", "chain", "go"},
 	"peek":     {"lines", "json"},
+	"chat":     {"json"},
 	"new":      {"where", "agent", "branch", "name", "account", "new-account", "setup"},
 	"rename":   {},
 	"kill":     {"anyway"},

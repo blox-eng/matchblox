@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,7 +63,7 @@ func cliRead(cmd string, w io.Writer, path string, asJSON bool) error {
 	case "ships":
 		return writeShips(w, doc, asJSON)
 	case "agents":
-		return writeAgents(w, doc, asJSON)
+		return writeAgents(w, doc, filepath.Dir(state.Path()), asJSON)
 	}
 	return writeUsage(w, doc, asJSON)
 }

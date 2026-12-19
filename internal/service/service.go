@@ -818,6 +818,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.workLoop(ctx)
 	go s.reviewsLoop(ctx)
 	go s.expireLoop(ctx)
+	go s.saveChatCounts(ctx, chatCountsEvery)
 	s.startLinks(ctx)
 	s.loadHistory()
 	t := time.NewTicker(s.interval)

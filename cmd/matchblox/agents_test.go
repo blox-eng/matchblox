@@ -38,8 +38,14 @@ func TestAConfigListingOnlyClaudeStillSamplesCodex(t *testing.T) {
 
 func agentsOut(t *testing.T, doc state.Doc, asJSON bool) string {
 	t.Helper()
+	return agentsIn(t, doc, t.TempDir(), asJSON)
+}
+
+// agentsIn is agentsOut with the state folder dir.
+func agentsIn(t *testing.T, doc state.Doc, dir string, asJSON bool) string {
+	t.Helper()
 	var buf bytes.Buffer
-	if err := writeAgents(&buf, doc, asJSON); err != nil {
+	if err := writeAgents(&buf, doc, dir, asJSON); err != nil {
 		t.Fatal(err)
 	}
 	return buf.String()
@@ -193,5 +199,29 @@ func TestAgentsIsACommand(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "\n  matchblox agents ") {
 		t.Errorf("--help does not list agents:\n%s", buf.String())
+	}
+}
+
+// TestAgentsShowsUnknownRecords: the chat's unreadable transcript records,
+// which the service keeps in chat-unknown.v1.json, show a line an agent
+// and version under the table. The unknown screens keep their own column.
+func TestAgentsShowsUnknownRecords(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{{Agent: "claude", Version: "2.1.3", UnknownScreen: true}}
+	dir := t.TempDir()
+	if out := agentsIn(t, doc, dir, false); strings.Contains(out, "unreadable chat record") {
+		t.Errorf("no file, and a line:\n%s", out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "chat-unknown.v1.json"), []byte(`{"format":1,"counts":{"claude/2.1.3":2,"codex/0.9.0":1}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out := agentsIn(t, doc, dir, false)
+	for _, want := range []string{"\nclaude 2.1.3: 2 unreadable chat records\n", "\ncodex 0.9.0: 1 unreadable chat record\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no line %q:\n%s", want, out)
+		}
+	}
+	if !hasRow(out, "Claude Code", "2.1.3", "1", "1") {
+		t.Errorf("the unknown screen lost its column:\n%s", out)
 	}
 }
