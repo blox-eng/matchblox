@@ -62,7 +62,12 @@ type chatFollow struct {
 func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
 	reply := func(e proto.ChatEntries) { _ = cl.c.Send(proto.KindChatEntries, env.ID, e) }
 	device := s.phoneOf(h, pid, cl.from)
-	if !cl.phone || !cl.chat || device == "" || !s.pairedPhone(device) {
+	if cl.relay {
+		// A desk's link asks for the desk's phones: the desk checked their
+		// pairing and listing, and checks the pairing on.
+		device = relayDevice + h.Host
+	}
+	if !cl.chat || !cl.relay && (!cl.phone || device == "" || !s.pairedPhone(device)) {
 		reply(proto.ChatEntries{Code: proto.CodeRefused})
 		return
 	}
@@ -76,6 +81,10 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 		if env.Kind == proto.KindChatOpen {
 			req.After = ""
 		}
+		if host := s.hostOf(req.Host); host != "" && !cl.relay {
+			s.relayChatOpen(connCtx, cl, device, host, env, req, reply)
+			return
+		}
 		s.chatOpen(connCtx, cl, device, req, reply)
 	case proto.KindChatOlder:
 		var req proto.ChatOlder
@@ -84,6 +93,9 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 			return
 		}
 		st := s.chatOf(cl, req.Stream)
+		if st == nil && s.relayChatPage(cl, env.ID, req) {
+			return
+		}
 		if st == nil {
 			reply(proto.ChatEntries{Stream: req.Stream, Err: errNoStream.Error()})
 			return
@@ -103,6 +115,10 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 			st.cancel()
 			return
 		}
+		if rc := s.relayChatOf(cl, req.Stream); rc != nil {
+			s.endRelayChat(rc)
+			return
+		}
 		_ = cl.c.Send(proto.KindError, env.ID, proto.Error{Text: errNoStream.Error()})
 	}
 }
@@ -112,7 +128,7 @@ func chatSize(n int) int { return min(max(n, 1), chatMax) }
 // chatOpen sends the newest entries of the listed session req names, or
 // what follows req.After when the newest hold it, and follows on.
 func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, req proto.ChatResume, reply func(proto.ChatEntries)) {
-	if s.hostOf(req.Host) != "" || !s.wasListed("", req.ID) {
+	if s.hostOf(req.Host) != "" || !cl.relay && !s.wasListed("", req.ID) {
 		reply(proto.ChatEntries{Code: proto.CodeNotListed})
 		return
 	}
@@ -123,12 +139,7 @@ func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, r
 	}
 	// Opens of one connection come one at a time: the count holds.
 	s.streamMu.Lock()
-	open := 0
-	for _, st := range s.chats {
-		if st.cl == cl {
-			open++
-		}
-	}
+	open := s.chatsOfLocked(cl)
 	s.streamMu.Unlock()
 	if open >= maxStreams {
 		reply(proto.ChatEntries{Code: proto.CodeFull, Err: fmt.Sprintf("a phone shows at most %d chats at once", maxStreams)})
@@ -280,7 +291,7 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 	send := func(e proto.ChatEntries) { _ = st.cl.c.Send(proto.KindChatEntries, "", e) } // a link that fails ends the connection
 	revoked := false
 	paired := func() bool {
-		if !revoked && !s.pairedPhone(st.device) {
+		if !revoked && !strings.HasPrefix(st.device, relayDevice) && !s.pairedPhone(st.device) {
 			revoked = true
 			send(proto.ChatEntries{Stream: st.id, Code: proto.CodeRefused, Err: notPaired})
 			st.cancel()
@@ -386,6 +397,23 @@ func (s *Service) endChat(st *chatStream) {
 	delete(s.chats, st.id)
 	s.streamMu.Unlock()
 	close(st.done)
+}
+
+// chatsOfLocked counts cl's chat streams, its own machine's and the
+// relayed ones. streamMu is held.
+func (s *Service) chatsOfLocked(cl *client) int {
+	n := 0
+	for _, st := range s.chats {
+		if st.cl == cl {
+			n++
+		}
+	}
+	for _, rc := range s.relayChats {
+		if rc.cl == cl {
+			n++
+		}
+	}
+	return n
 }
 
 // chatOf is the chat stream id names among cl's own.

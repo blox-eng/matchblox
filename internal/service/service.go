@@ -571,8 +571,10 @@ type Service struct {
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
 	relayed  map[string]*relayStream
-	// chats are the open chat streams of every phone, by id.
-	chats map[string]*chatStream
+	// chats are the open chat streams of every phone, by id, and
+	// relayChats the ones of other machines they show through the desk.
+	chats      map[string]*chatStream
+	relayChats map[string]*relayChat
 	// chatSeq numbers the chat opens.
 	chatSeq uint64
 	// chatCounts are the unknown transcript records the chats followed.
@@ -609,6 +611,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		streams:      map[string]*paneStream{},
 		relayed:      map[string]*relayStream{},
 		chats:        map[string]*chatStream{},
+		relayChats:   map[string]*relayChat{},
 		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
@@ -1485,7 +1488,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	keys, host8 := s.hostKeys()
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true, Panes: true, List: true, HostKeys: keys, Host8: host8,
+		Phone: true, Panes: true, List: true, HostKeys: keys, Host8: host8, Reads: []string{proto.ReadChat},
 	}); err != nil {
 		return err
 	}

@@ -150,7 +150,7 @@ func TestHostLinksDialEachHostInOrder(t *testing.T) {
 	}
 	for range 2 {
 		h := within(t, heard, "the link's hello")
-		if h.Client != proto.ClientConsole || !slices.Equal(h.Reads, []string{"review"}) || !h.Relay || h.Version != proto.Version {
+		if h.Client != proto.ClientConsole || !slices.Equal(h.Reads, []string{"review", "chat"}) || !h.Relay || h.Version != proto.Version {
 			t.Fatalf("the link said hello as %+v", h)
 		}
 	}
