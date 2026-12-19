@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -82,8 +83,9 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 	if row.Type != "response_item" || codexQuiet[p.Type] || p.Type == "message" && p.Role == "developer" {
 		return nil
 	}
+	// An output shares its call's call_id, so only a call falls back to it.
 	base := p.ID
-	if base == "" {
+	if base == "" && !strings.HasSuffix(p.Type, "_output") {
 		base = p.CallID
 	}
 	if base == "" {
@@ -106,6 +108,8 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 				if !HarnessText(b.Text) {
 					add(i, Entry{Kind: KindUser, Text: b.Text})
 				}
+			case b.Type == "input_image" && p.Role == "user":
+				add(i, Entry{Kind: KindUser, Text: "Image", Extra: map[string]string{"image": "1"}})
 			case b.Type == "output_text" && p.Role == "assistant":
 				add(i, Entry{Kind: KindAssistant, Text: b.Text})
 			default:
@@ -138,6 +142,8 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 			patch = action.Command[1]
 		}
 		add(0, codexTool("local_shell", p.CallID, string(p.Action), patch))
+	case "web_search_call":
+		add(0, codexTool("web_search", p.CallID, string(p.Action), ""))
 	case "function_call_output", "custom_tool_call_output":
 		add(0, Entry{Kind: KindResult, Text: codexOutput(p.Output), Extra: map[string]string{"call": p.CallID}})
 	default:
@@ -158,6 +164,9 @@ func codexTool(name, call, text, patch string) Entry {
 	if end := strings.Index(patch, "*** End Patch"); end >= 0 {
 		patch = patch[:end+len("*** End Patch")]
 	}
+	if !strings.Contains(patch, "\n") { // held in the exec code as an escaped string
+		patch = strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\"`, `"`).Replace(patch)
+	}
 	e.Kind, e.Text = KindDiff, patch
 	for _, l := range strings.Split(patch, "\n") {
 		for _, op := range []string{"*** Update File: ", "*** Add File: ", "*** Delete File: "} {
@@ -172,8 +181,9 @@ func codexTool(name, call, text, patch string) Entry {
 
 // codexOutput is a tool output's words: a string, or its text parts.
 func codexOutput(output json.RawMessage) string {
-	var plain string
-	if json.Unmarshal(output, &plain) == nil {
+	if t := bytes.TrimLeft(output, " \t\r\n"); len(t) > 0 && t[0] == '"' {
+		var plain string
+		_ = json.Unmarshal(output, &plain)
 		return plain
 	}
 	var parts []struct {

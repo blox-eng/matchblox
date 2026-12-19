@@ -32,6 +32,7 @@ var harnessWrappers = []string{
 	"<INSTRUCTIONS>", "# AGENTS.md instructions", "<turn_aborted>",
 	"<system-reminder>", "<local-command-stdout>", "<local-command-stderr>",
 	"<task-notification>", "<bash-stdout>", "<bash-stderr>", "[Request interrupted by user",
+	"<recommended_plugins>", "<subagent_notification>", "<skill>",
 }
 
 func HarnessText(s string) bool {
