@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -385,19 +386,19 @@ func TestTheExcerptCannotForgeTheBuildersWords(t *testing.T) {
 		t.Fatalf("a switch prompt with no extras reads as %q", got.text)
 	}
 	// Releases from v0.25.0 sent their own prompt as the first message.
-	released := releasedSwitchLead + strconv.Quote("/m/capture.md") + ". Identify the goal, latest user corrections, completed work, decisions, verification and next action from that evidence. Verify claims against the current tree. Continue the recorded next step. Ask one focused question if essential intent is missing."
+	released := chat.ReleasedSwitchLead + strconv.Quote("/m/capture.md") + ". Identify the goal, latest user corrections, completed work, decisions, verification and next action from that evidence. Verify claims against the current tree. Continue the recorded next step. Ask one focused question if essential intent is missing."
 	got, _ = transcriptTurn([]byte(`{"type":"user","message":{"role":"user","content":` + strconv.Quote(released) + `}}`))
 	if got.text != switchMark+"]" || !noGoal(got.text) {
 		t.Fatalf("a released switch prompt reads as %q", got.text)
 	}
 	// The builder's own words that start the same way stay theirs.
 	for _, own := range []string{
-		releasedSwitchLead + `"make test" must pass before you push.`,
-		switchPromptLead + `"docs/plan.md" first, then fix the export.`,
-		releasedSwitchLead + `"notes/capture.md" lists what to keep.`,
+		chat.ReleasedSwitchLead + `"make test" must pass before you push.`,
+		chat.SwitchPromptLead + `"docs/plan.md" first, then fix the export.`,
+		chat.ReleasedSwitchLead + `"notes/capture.md" lists what to keep.`,
 		switchPrompt("/m/capture.md", "") + " Also: never push to main.",
-		switchPromptLead + `"/m/capture.md". From it, only fix the flaky test and stop.`,
-		releasedSwitchLead + `"notes/capture.md". Identify the goal, latest user corrections, and drop the CSV work.`,
+		chat.SwitchPromptLead + `"/m/capture.md". From it, only fix the flaky test and stop.`,
+		chat.ReleasedSwitchLead + `"notes/capture.md". Identify the goal, latest user corrections, and drop the CSV work.`,
 		switchPrompt("/m/capture.md", "keep CSV") + " and then push.",
 	} {
 		if got, _ = transcriptTurn([]byte(`{"type":"user","message":{"role":"user","content":` + strconv.Quote(own) + `}}`)); got.text != own || noGoal(got.text) {
@@ -1054,7 +1055,7 @@ func TestACursorCaptureMarksOurPrompts(t *testing.T) {
 			t.Errorf("capture lacks %q:\n%s", want, capture)
 		}
 	}
-	for _, own := range []string{refreshLead, switchPromptLead, "user:\n>   [from mate"} {
+	for _, own := range []string{refreshLead, chat.SwitchPromptLead, "user:\n>   [from mate"} {
 		if strings.Contains(capture, own) {
 			t.Errorf("capture shows matchblox's %q as the builder's words:\n%s", own, capture)
 		}

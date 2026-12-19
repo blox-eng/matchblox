@@ -1,0 +1,47 @@
+[
+  {
+    "ID": "023fa4b0-b78a-46c2-b814-c6ac035fb444#0",
+    "At": "0:853",
+    "Segment": 0,
+    "Kind": "user",
+    "Text": "Run git log --oneline and tell me the commit message.",
+    "Extra": null
+  },
+  {
+    "ID": "309b047c-39f9-497e-972b-0ef1a6a2e5d0#0",
+    "At": "0:26625",
+    "Segment": 0,
+    "Kind": "tool",
+    "Text": "{\"command\":\"git log --oneline\",\"description\":\"Show commit history\"}",
+    "Extra": {
+      "call": "toolu_01Su22P6AGR6C8oDoH1WpiKw",
+      "name": "Bash"
+    }
+  },
+  {
+    "ID": "3e11acd6-eebf-49a3-b5b9-3d551c838c33#0",
+    "At": "0:28469",
+    "Segment": 0,
+    "Kind": "result",
+    "Text": "ebbd298 init",
+    "Extra": {
+      "call": "toolu_01Su22P6AGR6C8oDoH1WpiKw"
+    }
+  },
+  {
+    "ID": "1a79edb5-fd6c-4a8d-8138-d15258521864#0",
+    "At": "0:41775",
+    "Segment": 0,
+    "Kind": "thinking",
+    "Text": "",
+    "Extra": null
+  },
+  {
+    "ID": "e25a8157-fb10-4fd7-b489-2029bf72a8b3#0",
+    "At": "0:44198",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "There's one commit, `ebbd298`, and its message is **\"init\"**.\n\n`calc.py` also has uncommitted changes.",
+    "Extra": null
+  }
+]

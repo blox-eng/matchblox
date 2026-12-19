@@ -1,0 +1,18 @@
+[
+  {
+    "ID": "6e0c0a73-ec27-47b5-a780-cd610a931e46#0",
+    "At": "0:846",
+    "Segment": 0,
+    "Kind": "user",
+    "Text": "Say hello in one short sentence. Use no tools.",
+    "Extra": null
+  },
+  {
+    "ID": "c8c49b3f-6abb-49a2-abfc-8ff52732c75a#0",
+    "At": "0:26333",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "Hello, I'm ready to help with whatever you need.",
+    "Extra": null
+  }
+]

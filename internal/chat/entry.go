@@ -1,0 +1,58 @@
+// Package chat reads agent transcripts as chat entries.
+package chat
+
+import (
+	"strconv"
+	"unicode/utf8"
+)
+
+type Kind string
+
+const (
+	KindUser      Kind = "user"
+	KindAssistant Kind = "assistant"
+	KindThinking  Kind = "thinking"
+	KindTool      Kind = "tool"
+	KindResult    Kind = "result"
+	KindDiff      Kind = "diff"
+	KindQuestion  Kind = "question"
+	KindDivider   Kind = "divider"
+	KindUnknown   Kind = "unknown"
+	KindCut       Kind = "cut"
+)
+
+// Entry is one block of a transcript record, as the chat shows it.
+// At is the record's place, `<segment>:<offset>`, opaque to the apps.
+type Entry struct {
+	ID      string
+	At      string
+	Segment int
+	Kind    Kind
+	Text    string
+	Extra   map[string]string
+}
+
+// Decoder turns one transcript record into its entries, in block order.
+type Decoder interface {
+	Decode(rec []byte, at string) []Entry
+}
+
+// TextCap is the most of an entry's text the chat carries.
+const TextCap = 16 << 10
+
+// capText cuts a text over TextCap on a rune boundary and marks the cut
+// with the original size.
+func (e *Entry) capText() {
+	if len(e.Text) <= TextCap {
+		return
+	}
+	n := TextCap
+	for n > 0 && !utf8.RuneStart(e.Text[n]) {
+		n--
+	}
+	if e.Extra == nil {
+		e.Extra = map[string]string{}
+	}
+	e.Extra["cut"] = strconv.Itoa(len(e.Text))
+	e.Text = e.Text[:n]
+}
