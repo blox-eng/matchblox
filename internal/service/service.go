@@ -26,6 +26,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/actions"
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/engage"
@@ -570,6 +571,10 @@ type Service struct {
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
 	relayed  map[string]*relayStream
+	// chats are the open chat streams of every phone, by id.
+	chats map[string]*chatStream
+	// chatCounts are the unknown transcript records the chats followed.
+	chatCounts chat.Counts
 	// relayOpening counts each phone's relayed opens that wait on their
 	// host: each holds a slot of its cap.
 	relayOpening map[string]int
@@ -601,6 +606,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		openCtl:      panestream.Open,
 		streams:      map[string]*paneStream{},
 		relayed:      map[string]*relayStream{},
+		chats:        map[string]*chatStream{},
 		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
@@ -1261,6 +1267,8 @@ type client struct {
 	phone bool
 	// reviews: the hello reads reviews. Else its snapshots hold none.
 	reviews bool
+	// chat: the hello reads chat. Else it opens no chat stream.
+	chat bool
 	// device: a phone's paired id, from its gate's key line.
 	device string
 	from   proto.Act
@@ -1565,7 +1573,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	actCtx := context.WithValue(ctx, connKey{}, connCtx)
 	console := h.Client == proto.ClientConsole
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: console, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
+		console: console, phone: phone, reviews: h.ReadsReview(), chat: h.ReadsChat(), device: h.Device, from: from,
 		streams: map[string]*paneStream{}, relays: map[string]*relayStream{}, list: console && h.List, relay: console && h.Relay && !s.inAgentsPane(pid, from)}
 	if console {
 		cl.viewer, cl.out = "v"+strconv.FormatUint(s.viewers.Add(1), 10), newOutbox(connCtx, c)
@@ -1627,6 +1635,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
 			s.paneKind(ctx, connCtx, cl, h, pid, env)
 			continue
+		case proto.KindChatOpen, proto.KindChatResume, proto.KindChatOlder, proto.KindChatClose:
+			s.chatKind(connCtx, cl, h, pid, env)
+			continue
 		}
 		if env.Kind != proto.KindAct {
 			continue
@@ -1642,7 +1653,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.FromKnown, placed = true, a.FromPlaced
 		}
 		switch a.RecID {
-		case proto.ChatReadAct, proto.ChatSendAct, proto.ChatDestinationsAct, proto.ChatHandoffAct:
+		case proto.ChatSendAct, proto.ChatDestinationsAct, proto.ChatHandoffAct:
 			go func(id string) {
 				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
 				res.ActID = id

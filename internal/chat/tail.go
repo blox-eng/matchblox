@@ -197,11 +197,17 @@ func (b *backward) decode(start, end int64, at string, dec Decoder) ([]Entry, er
 	if err != nil {
 		return nil, err
 	}
-	return []Entry{{
+	return []Entry{cutEntry(head, end-start, at)}, nil
+}
+
+// cutEntry stands for a record of size bytes over RecordCap: it holds the
+// record's first TextCap bytes, from head.
+func cutEntry(head []byte, size int64, at string) Entry {
+	return Entry{
 		ID: at + "#0", At: at, Kind: KindCut,
-		Text:  cutOnRune(string(head), TextCap),
-		Extra: map[string]string{"cut": strconv.FormatInt(end-start, 10)},
-	}}, nil
+		Text:  cutOnRune(string(head[:min(len(head), TextCap+1)]), TextCap),
+		Extra: map[string]string{"cut": strconv.FormatInt(size, 10)},
+	}
 }
 
 // flatten puts newest-first records in file order and marks their segment.

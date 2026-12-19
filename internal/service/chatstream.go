@@ -1,0 +1,255 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/chat"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
+)
+
+// chatEvery is how often an open chat stats its transcript, and how long
+// it gathers new entries into one batch.
+const chatEvery = 100 * time.Millisecond
+
+// chatMax is the most entries an open, a resume or a page asks for.
+const chatMax = 300
+
+// chatStream is one session's chat a phone shows: its history, and a
+// follow of the newest transcript that ends with the phone's connection.
+type chatStream struct {
+	id     string
+	cl     *client
+	x      sample.Session // the session as it was opened
+	n      int
+	cancel context.CancelFunc
+	done   chan struct{} // closed when the follow ends
+	mu     sync.Mutex
+	hist   *chat.History // under mu: a replaced file replaces it
+}
+
+// chatFollow is where a stream follows its newest transcript. Entries at
+// or before after, in segment seg, are in the window the phone has.
+type chatFollow struct {
+	path   string
+	seg    int
+	mark   chat.Mark
+	dec    chat.Decoder
+	after  int64
+	tailed bool // the file's tail was read
+}
+
+// chatKind serves a chat stream's message. Only a paired phone whose hello
+// reads chat gets a chat, and only of a session it was listed.
+func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, pid int, env proto.Envelope) {
+	reply := func(e proto.ChatEntries) { _ = cl.c.Send(proto.KindChatEntries, env.ID, e) }
+	device := s.phoneOf(h, pid, cl.from)
+	if !cl.phone || !cl.chat || device == "" || !s.pairedPhone(device) {
+		reply(proto.ChatEntries{Code: proto.CodeRefused})
+		return
+	}
+	switch env.Kind {
+	case proto.KindChatOpen, proto.KindChatResume:
+		var req proto.ChatResume // a ChatOpen is a resume after nothing
+		if json.Unmarshal(env.Body, &req) != nil {
+			reply(proto.ChatEntries{Err: "bad open"})
+			return
+		}
+		if env.Kind == proto.KindChatOpen {
+			req.After = ""
+		}
+		s.chatOpen(connCtx, cl, req, reply)
+	case proto.KindChatOlder:
+		var req proto.ChatOlder
+		if json.Unmarshal(env.Body, &req) != nil {
+			reply(proto.ChatEntries{Err: "bad page"})
+			return
+		}
+		st := s.chatOf(cl, req.Stream)
+		if st == nil {
+			reply(proto.ChatEntries{Stream: req.Stream, Err: errNoStream.Error()})
+			return
+		}
+		st.mu.Lock()
+		w, err := st.hist.Older(req.Before, chatSize(req.N))
+		st.mu.Unlock()
+		if err != nil {
+			reply(proto.ChatEntries{Stream: st.id, Err: err.Error()})
+			return
+		}
+		reply(proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More, Older: true})
+	case proto.KindChatClose:
+		var req proto.ChatClose
+		_ = json.Unmarshal(env.Body, &req)
+		if st := s.chatOf(cl, req.Stream); st != nil {
+			st.cancel()
+			return
+		}
+		_ = cl.c.Send(proto.KindError, env.ID, proto.Error{Text: errNoStream.Error()})
+	}
+}
+
+func chatSize(n int) int { return min(max(n, 1), chatMax) }
+
+// chatOpen sends the newest entries of the listed session req names, or
+// what follows req.After when the newest hold it, and follows on.
+func (s *Service) chatOpen(connCtx context.Context, cl *client, req proto.ChatResume, reply func(proto.ChatEntries)) {
+	if s.hostOf(req.Host) != "" || !s.wasListed("", req.ID) {
+		reply(proto.ChatEntries{Code: proto.CodeNotListed})
+		return
+	}
+	x, ok := s.sessionOfPhoneID(req.ID)
+	if !ok {
+		reply(proto.ChatEntries{Code: proto.CodeGone})
+		return
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
+	ctx, cancel := context.WithCancel(connCtx)
+	st := &chatStream{id: hex.EncodeToString(b), cl: cl, x: x, n: chatSize(req.N), cancel: cancel, done: make(chan struct{})}
+	w, fol := s.chatTail(st)
+	out := proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More}
+	if at, id, ok := strings.Cut(req.After, "|"); ok {
+		out.Replace = true
+		for i, e := range w.Entries {
+			if e.At == at && e.ID == id {
+				out = proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries[i+1:])}
+				break
+			}
+		}
+	}
+	s.streamMu.Lock()
+	s.chats[st.id] = st
+	s.streamMu.Unlock()
+	reply(out)
+	go s.followChat(ctx, st, fol)
+}
+
+// sessionOfPhoneID is this machine's session of the phone id.
+func (s *Service) sessionOfPhoneID(id string) (sample.Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, x := range s.cur.Sessions {
+		if sample.PhoneID(x) == id {
+			return x, true
+		}
+	}
+	return sample.Session{}, false
+}
+
+// chatTail reads st's history afresh and gives its newest n entries, and
+// where to follow on. The follow's mark is taken first: a line written
+// between the two is in the window and the follow drops it.
+func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
+	// With no seat (its store is off), the session is the one segment.
+	segs := []segments.Segment{{Agent: st.x.Agent, SessionID: st.x.SessionID, Transcript: st.x.Transcript, Start: time.Unix(0, 0)}}
+	if s.Segments != nil {
+		if seat, ok := s.Segments.Seat(st.x.Pane, st.x.PID); ok && len(seat.Segments) > 0 {
+			segs = seat.Segments
+		}
+	}
+	h := &chat.History{Segments: segs, Logf: s.chatLogf}
+	last := len(segs) - 1
+	fol := chatFollow{path: segs[last].Transcript, seg: h.Key(last), after: -1}
+	if dec, err := chat.NewDecoder(segs[last], &s.chatCounts); err == nil {
+		fol.dec = dec
+		quiet, _ := chat.NewDecoder(segs[last], nil) // a tail counts nothing
+		if t, err := chat.Tail(fol.path, fol.seg, 1, quiet); err == nil {
+			fol.mark, fol.tailed = t.Mark, true
+		}
+	}
+	st.mu.Lock()
+	st.hist = h
+	w := h.Tail(st.n)
+	st.mu.Unlock()
+	for _, e := range w.Entries {
+		if off, ok := chatOffset(e, fol.seg); ok {
+			fol.after = max(fol.after, off)
+		}
+	}
+	return w, fol
+}
+
+// chatOffset is the offset of e's record when e is of segment seg.
+func chatOffset(e chat.Entry, seg int) (int64, bool) {
+	k, off, _ := strings.Cut(e.At, ":")
+	if k != strconv.Itoa(seg) {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(off, 10, 64)
+	return n, err == nil
+}
+
+// followChat sends st's phone each batch of new entries. A replaced file
+// sends a fresh tail in place of the window. It ends with ctx: the close,
+// or the phone's connection.
+func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow) {
+	defer s.endChat(st)
+	send := func(e proto.ChatEntries) { _ = st.cl.c.Send(proto.KindChatEntries, "", e) } // a link that fails ends the connection
+	for fol.dec != nil {
+		err := chat.Follow(ctx, fol.path, fol.seg, fol.mark, fol.dec, chatEvery, func(es []chat.Entry) {
+			fresh := es[:0]
+			for _, e := range es {
+				if off, ok := chatOffset(e, fol.seg); !ok || off > fol.after {
+					fresh = append(fresh, e)
+				}
+			}
+			if len(fresh) > 0 {
+				send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(fresh)})
+			}
+		})
+		if !errors.Is(err, chat.ErrChanged) {
+			return
+		}
+		var w chat.Window
+		w, fol = s.chatTail(st)
+		send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More, Replace: true})
+		if !fol.tailed { // a file there and not readable: no follow to wait on
+			break
+		}
+	}
+	<-ctx.Done()
+}
+
+// endChat drops st once its follow has ended.
+func (s *Service) endChat(st *chatStream) {
+	st.cancel()
+	s.streamMu.Lock()
+	delete(s.chats, st.id)
+	s.streamMu.Unlock()
+	close(st.done)
+}
+
+// chatOf is the chat stream id names among cl's own.
+func (s *Service) chatOf(cl *client, id string) *chatStream {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if st := s.chats[id]; st != nil && st.cl == cl {
+		return st
+	}
+	return nil
+}
+
+// chatLogf logs why a segment of a chat could not be read: never an
+// entry's text.
+func (s *Service) chatLogf(format string, args ...any) {
+	_, _ = fmt.Fprintf(s.reviewLogger(), "matchblox: "+format+"\n", args...)
+}
+
+func wireEntries(es []chat.Entry) []proto.ChatEntry {
+	out := make([]proto.ChatEntry, len(es))
+	for i, e := range es {
+		out[i] = proto.ChatEntry{ID: e.ID, At: e.At, Kind: string(e.Kind), Text: e.Text, Extra: e.Extra, Segment: e.Segment}
+	}
+	return out
+}

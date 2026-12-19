@@ -42,7 +42,7 @@ func (h *History) Older(at string, n int) (Window, error) {
 		return Window{}, fmt.Errorf("chat: no place %q", at)
 	}
 	for i := len(h.Segments) - 1; i >= 0; i-- {
-		if h.key(i) != seg {
+		if h.Key(i) != seg {
 			continue
 		}
 		if before < 0 { // a row before the segment: the segment is read
@@ -99,34 +99,39 @@ func (h *History) read(i int, before int64, n int) (Window, error) {
 	if err != nil {
 		return Window{}, err
 	}
-	return Older(g.Transcript, h.key(i), before, n, dec)
+	return Older(g.Transcript, h.Key(i), before, n, dec)
 }
 
 // decoder reads the segment's agent. It counts no unknown record: only a
 // follow sees each line once.
 func (h *History) decoder(i int) (Decoder, error) {
-	g := h.Segments[i]
-	if dec, ok := h.decs[h.key(i)]; ok {
+	if dec, ok := h.decs[h.Key(i)]; ok {
 		return dec, nil
 	}
-	var dec Decoder
+	dec, err := NewDecoder(h.Segments[i], nil)
+	if err != nil {
+		return nil, err
+	}
+	if h.decs == nil {
+		h.decs = map[int]Decoder{}
+	}
+	h.decs[h.Key(i)] = dec
+	return dec, nil
+}
+
+// NewDecoder reads the transcript of g's agent, counting into counts.
+func NewDecoder(g segments.Segment, counts *Counts) (Decoder, error) {
 	switch g.Agent {
 	case "claude":
-		dec = NewClaude(nil)
+		return NewClaude(counts), nil
 	case "codex":
 		first, err := firstLine(g.Transcript)
 		if err != nil {
 			return nil, err
 		}
-		dec = NewCodex(CodexVersion(first), nil)
-	default:
-		return nil, fmt.Errorf("matchblox reads no %s transcript", g.Agent)
+		return NewCodex(CodexVersion(first), counts), nil
 	}
-	if h.decs == nil {
-		h.decs = map[int]Decoder{}
-	}
-	h.decs[h.key(i)] = dec
-	return dec, nil
+	return nil, fmt.Errorf("matchblox reads no %s transcript", g.Agent)
 }
 
 // firstLine is the file's first line, read forward, at most one chunk.
@@ -172,16 +177,16 @@ func agentName(agent string) string {
 // rowBefore is a row of matchblox's own before the segment's first record.
 // Its place, offset -1, sends Older on to the segment before.
 func (h *History) rowBefore(i int, id string, kind Kind, text string) Entry {
-	k := h.key(i)
+	k := h.Key(i)
 	ks := strconv.Itoa(k)
 	return Entry{ID: id + ":" + ks, At: ks + ":-1", Segment: k, Kind: kind, Text: text}
 }
 
-// key is segment i's number in At and Entry.Segment: its start in unix
+// Key is segment i's number in At and Entry.Segment: its start in unix
 // nanoseconds, which stays when Prune drops older segments. A start that is
 // not after the one before (a save that kept only seconds) takes the next
 // nanosecond, so no two segments share a number and paging always ends.
-func (h *History) key(i int) int {
+func (h *History) Key(i int) int {
 	k := 0
 	for j := 0; j <= i; j++ {
 		s := int(h.Segments[j].Start.UnixNano())

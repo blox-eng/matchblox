@@ -1,0 +1,325 @@
+package service
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
+	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/blox-eng/matchblox/internal/transport"
+)
+
+// chatHello is a paired phone that reads chat.
+var chatHello = proto.Hello{Client: proto.ClientPhone, Device: pocketDevice, Reads: []string{proto.ReadReview, proto.ReadChat}}
+
+func chatLine(i int) string {
+	return fmt.Sprintf(`{"type":"user","uuid":"u%d","message":{"role":"user","content":"hello %d"}}`, i, i)
+}
+
+func chatLines(from, to int) string {
+	var b strings.Builder
+	for i := from; i < to; i++ {
+		b.WriteString(chatLine(i) + "\n")
+	}
+	return b.String()
+}
+
+// chatDesk lists one Claude session whose transcript holds rows, to a
+// phone paired with the service.
+func chatDesk(t *testing.T, rows string) (*Service, sample.Session) {
+	t.Helper()
+	s := newTest(t, time.Hour)
+	return s, chatOn(t, s, rows)
+}
+
+// chatOn lists on s one Claude session whose transcript holds rows, to a
+// phone paired with s.
+func chatOn(t *testing.T, s *Service, rows string) sample.Session {
+	t.Helper()
+	x := sample.Session{Name: "api", Pane: "%3", PID: 41, Start: 9, Agent: "claude", SessionID: "s-api",
+		Transcript: filepath.Join(t.TempDir(), "transcript.jsonl")}
+	if err := os.WriteFile(x.Transcript, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{x}
+	s.mu.Unlock()
+	if s.Segments == nil {
+		s.Segments, _ = segments.Open("")
+	}
+	s.Segments.Observe(segments.Obs{Pane: x.Pane, Agent: x.Agent, SessionID: x.SessionID, PID: x.PID, Transcript: x.Transcript}, time.Now())
+	s.noteListed(proto.PhoneState{Sessions: []proto.PhoneSession{{ID: sample.PhoneID(x)}}})
+	s.Home = t.TempDir()
+	pairPocket(t, s.Home)
+	return x
+}
+
+// chatAsk sends body as kind under envID and gives the chat-entries that
+// answers it.
+func chatAsk(t *testing.T, c transport.Conn, kind proto.Kind, envID string, body any) proto.ChatEntries {
+	t.Helper()
+	go func() { _ = c.Send(kind, envID, body) }()
+	for {
+		env := next(t, c, proto.KindChatEntries)
+		if env.ID != envID {
+			continue
+		}
+		var got proto.ChatEntries
+		if err := json.Unmarshal(env.Body, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+}
+
+// chatBatch is the next chat-entries the service sends unasked.
+func chatBatch(t *testing.T, c transport.Conn) proto.ChatEntries {
+	t.Helper()
+	for {
+		env := next(t, c, proto.KindChatEntries)
+		if env.ID != "" {
+			continue
+		}
+		var got proto.ChatEntries
+		if err := json.Unmarshal(env.Body, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+}
+
+func appendChat(t *testing.T, path, rows string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(rows); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAnUnpairedDeviceCannotOpenAChat: a phone whose key line is gone gets
+// no chat of a listed session, and a paired phone gets none of a session
+// it was never shown.
+func TestAnUnpairedDeviceCannotOpenAChat(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+
+	stranger := chatHello
+	stranger.Device = "ba9876543210"
+	c := helloOver(t, s, 0, stranger)
+	got := chatAsk(t, c, proto.KindChatOpen, "o1", proto.ChatOpen{ID: sample.PhoneID(x), N: 40})
+	if got.Code != proto.CodeRefused || len(got.Entries) != 0 || got.Stream != "" {
+		t.Fatalf("an unpaired device's open: %+v", got)
+	}
+
+	c = helloOver(t, s, 0, chatHello)
+	never := sample.PhoneID(sample.Session{Pane: "%0", PID: 7})
+	got = chatAsk(t, c, proto.KindChatOpen, "o2", proto.ChatOpen{ID: never, N: 40})
+	if got.Code != proto.CodeNotListed || len(got.Entries) != 0 || got.Stream != "" {
+		t.Fatalf("an id never listed: %+v", got)
+	}
+	got = chatAsk(t, c, proto.KindChatResume, "o3", proto.ChatResume{ID: never, N: 40, After: "0:0|u0#0"})
+	if got.Code != proto.CodeNotListed || len(got.Entries) != 0 {
+		t.Fatalf("a resume of an id never listed: %+v", got)
+	}
+}
+
+func ids(es []proto.ChatEntry) []string {
+	out := make([]string, len(es))
+	for i, e := range es {
+		out[i] = e.ID
+	}
+	return out
+}
+
+// chatOpen opens x's chat on a fresh connection of a paired phone.
+func chatOpen(t *testing.T, s *Service, x sample.Session, n int) (transport.Conn, proto.ChatEntries) {
+	t.Helper()
+	c := helloOver(t, s, 0, chatHello)
+	return c, chatAsk(t, c, proto.KindChatOpen, "open", proto.ChatOpen{ID: sample.PhoneID(x), N: n})
+}
+
+func TestChatOpenSendsTheTail(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 60))
+	c, got := chatOpen(t, s, x, 40)
+	if got.Code != "" || got.Stream == "" || !got.More || got.Replace || len(got.Entries) != 40 {
+		t.Fatalf("open: code %q stream %q more %v replace %v, %d entries", got.Code, got.Stream, got.More, got.Replace, len(got.Entries))
+	}
+	first, last := got.Entries[0], got.Entries[39]
+	if first.ID != "u20#0" || last.ID != "u59#0" || last.Kind != "user" || last.Text != "hello 59" || last.At == "" {
+		t.Fatalf("the window runs %+v to %+v, want u20 to u59", first, last)
+	}
+
+	appendChat(t, x.Transcript, chatLine(60)+"\n")
+	if b := chatBatch(t, c); b.Stream != got.Stream || b.Replace || len(b.Entries) != 1 || b.Entries[0].ID != "u60#0" {
+		t.Fatalf("the follow sent %+v, want u60 on the stream", b)
+	}
+}
+
+func TestTheChatOpenSizeIsClamped(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 400))
+	if _, got := chatOpen(t, s, x, 1000000); len(got.Entries) != chatMax || !got.More {
+		t.Errorf("N=1000000 gave %d entries, want %d", len(got.Entries), chatMax)
+	}
+	if _, got := chatOpen(t, s, x, 0); len(got.Entries) != 1 || got.Entries[0].ID != "u399#0" {
+		t.Errorf("N=0 gave %v, want the newest entry", ids(got.Entries))
+	}
+}
+
+// resume reopens x's chat after its entry last, as an app does after a
+// reconnect.
+func resume(t *testing.T, s *Service, x sample.Session, last proto.ChatEntry, n int) proto.ChatEntries {
+	t.Helper()
+	c := helloOver(t, s, 0, chatHello)
+	return chatAsk(t, c, proto.KindChatResume, "resume", proto.ChatResume{ID: sample.PhoneID(x), N: n, After: last.At + "|" + last.ID})
+}
+
+func TestResumeAfterAKnownIDSendsWhatFollows(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 50))
+	c, open := chatOpen(t, s, x, 40)
+	c.Close()
+	appendChat(t, x.Transcript, chatLines(50, 60))
+	got := resume(t, s, x, open.Entries[len(open.Entries)-1], 40)
+	if got.Replace || got.Stream == "" || len(got.Entries) != 10 || got.Entries[0].ID != "u50#0" || got.Entries[9].ID != "u59#0" {
+		t.Fatalf("resume: replace %v, %v; want u50 to u59 after the window", got.Replace, ids(got.Entries))
+	}
+}
+
+func TestAResumeFarBehindGetsTheTail(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 50))
+	c, open := chatOpen(t, s, x, 40)
+	c.Close()
+	appendChat(t, x.Transcript, chatLines(50, 550))
+	got := resume(t, s, x, open.Entries[len(open.Entries)-1], 40)
+	if !got.Replace || !got.More || len(got.Entries) != 40 || got.Entries[0].ID != "u510#0" || got.Entries[39].ID != "u549#0" {
+		t.Fatalf("resume 500 behind: replace %v more %v, %v; want the newest 40", got.Replace, got.More, ids(got.Entries))
+	}
+}
+
+func TestResumeWithAMissingIDSendsANewTail(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 50))
+	got := resume(t, s, x, proto.ChatEntry{ID: "gone#0", At: "0:5"}, 40)
+	if !got.Replace || !got.More || len(got.Entries) != 40 || got.Entries[39].ID != "u49#0" {
+		t.Fatalf("resume after an unknown id: replace %v, %v; want a new tail", got.Replace, ids(got.Entries))
+	}
+}
+
+func TestARotatedFileSendsReplace(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 50))
+	c, open := chatOpen(t, s, x, 40)
+	fresh := x.Transcript + ".new"
+	if err := os.WriteFile(fresh, []byte(chatLines(100, 103)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(fresh, x.Transcript); err != nil {
+		t.Fatal(err)
+	}
+	got := chatBatch(t, c)
+	if got.Stream != open.Stream || !got.Replace || got.More || len(got.Entries) != 3 || got.Entries[0].ID != "u100#0" {
+		t.Fatalf("after a rotation: %+v, want a replace with u100 to u102", got)
+	}
+	appendChat(t, x.Transcript, chatLine(103)+"\n")
+	if b := chatBatch(t, c); len(b.Entries) != 1 || b.Entries[0].ID != "u103#0" {
+		t.Fatalf("the follow after a rotation sent %v, want u103", ids(b.Entries))
+	}
+}
+
+func TestChatOlderPagesBack(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 50))
+	c, open := chatOpen(t, s, x, 40)
+	got := chatAsk(t, c, proto.KindChatOlder, "older", proto.ChatOlder{Stream: open.Stream, Before: open.Entries[0].At, N: 40})
+	if !got.Older || got.More || len(got.Entries) != 10 || got.Entries[0].ID != "u0#0" || got.Entries[9].ID != "u9#0" {
+		t.Fatalf("older: %+v, want u0 to u9", got)
+	}
+	other := helloOver(t, s, 0, chatHello)
+	if got := chatAsk(t, other, proto.KindChatOlder, "theirs", proto.ChatOlder{Stream: open.Stream, Before: open.Entries[0].At, N: 40}); len(got.Entries) != 0 || got.Err == "" {
+		t.Fatalf("another connection paged a stream not its own: %+v", got)
+	}
+}
+
+func TestAnOldHelloGetsNoChatFrames(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 5))
+	c := helloOver(t, s, 0, pocketHello)
+	got := chatAsk(t, c, proto.KindChatOpen, "o1", proto.ChatOpen{ID: sample.PhoneID(x), N: 40})
+	if got.Code != proto.CodeRefused || len(got.Entries) != 0 || got.Stream != "" {
+		t.Fatalf("a hello without chat opened one: %+v", got)
+	}
+}
+
+func TestPushPayloadsCarryNoEntryText(t *testing.T) {
+	r := &pushRelay{}
+	s, clock := pushService(t, r, islandPhone())
+	log := &syncBuffer{}
+	s.reviewLog = log
+	x := chatOn(t, s, chatLines(0, 3))
+	c, _ := chatOpen(t, s, x, 40)
+
+	canary := `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"canary-7f3"}]}}`
+	appendChat(t, x.Transcript, canary+"\n")
+	if b := chatBatch(t, c); len(b.Entries) != 1 || b.Entries[0].Text != "canary-7f3" {
+		t.Fatalf("the chat did not carry the canary: %+v", b)
+	}
+	busy := x
+	busy.Busy, busy.Status = true, "busy"
+	s.publish(sample.Snapshot{At: clock.now(), Sessions: []sample.Session{busy}}, func(state.Doc) {})
+	for _, e := range r.waitFor(t, 1) {
+		if strings.Contains(string(e.Payload), "canary-7f3") || strings.Contains(fmt.Sprint(e), "canary-7f3") {
+			t.Errorf("a push holds the entry text: %s", e.Payload)
+		}
+	}
+	if strings.Contains(log.String(), "canary-7f3") {
+		t.Errorf("the log holds the entry text: %s", log.String())
+	}
+}
+
+func TestTheChatStreamEndsWithThePhone(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 5))
+	stream := func(id string) *chatStream {
+		s.streamMu.Lock()
+		defer s.streamMu.Unlock()
+		return s.chats[id]
+	}
+	ended := func(st *chatStream, how string) {
+		t.Helper()
+		select {
+		case <-st.done:
+		case <-time.After(waitLimit):
+			t.Fatalf("the follow did not end after %s", how)
+		}
+		if stream(st.id) != nil {
+			t.Fatalf("the stream is still kept after %s", how)
+		}
+	}
+
+	c, open := chatOpen(t, s, x, 40)
+	st := stream(open.Stream)
+	if st == nil {
+		t.Fatal("no stream kept for the open")
+	}
+	go func() { _ = c.Send(proto.KindChatClose, "close", proto.ChatClose{Stream: open.Stream}) }()
+	ended(st, "a close")
+
+	c, open = chatOpen(t, s, x, 40)
+	st = stream(open.Stream)
+	c.Close()
+	ended(st, "a disconnect")
+}
+
+// With its segment store off, a session's chat is its own transcript.
+func TestAChatWithNoSeatReadsTheSession(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 5))
+	s.Segments = nil
+	_, got := chatOpen(t, s, x, 40)
+	if len(got.Entries) != 5 || got.Entries[0].Segment != 0 || got.Entries[0].At != "0:0" {
+		t.Fatalf("open with no seat: %+v", got)
+	}
+}
