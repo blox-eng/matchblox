@@ -40,3 +40,69 @@ type ChatMessage struct {
 	Role string `json:"role"`
 	Text string `json:"text"`
 }
+
+// ChatViewAct keeps the chat or terminal view, in Act.Text, for the listed
+// session in Act.ID.
+const ChatViewAct = "chat-view"
+
+// The chat stream: a phone whose hello reads ReadChat opens one listed
+// session's chat and gets its entries over the phone's service connection.
+const (
+	KindChatOpen    Kind = "chat-open"
+	KindChatResume  Kind = "chat-resume"
+	KindChatOlder   Kind = "chat-older"
+	KindChatClose   Kind = "chat-close"
+	KindChatEntries Kind = "chat-entries"
+)
+
+// ChatOpen asks for the newest N entries of the listed session ID.
+type ChatOpen struct {
+	ID string `json:"id"`
+	// Host is the machine the desk relays the open to; "": the desk.
+	Host string `json:"host,omitempty"`
+	N    int    `json:"n"`
+}
+
+// ChatResume opens a chat again after a reconnect. After is the last
+// entry's At and ID as "<At>|<ID>".
+type ChatResume struct {
+	ID    string `json:"id"`
+	Host  string `json:"host,omitempty"`
+	N     int    `json:"n"`
+	After string `json:"after"`
+}
+
+// ChatOlder asks for N entries before the At in Before.
+type ChatOlder struct {
+	Stream string `json:"stream"`
+	Before string `json:"before"`
+	N      int    `json:"n"`
+}
+
+type ChatClose struct {
+	Stream string `json:"stream"`
+}
+
+// ChatEntries is the service's reply to an open, a resume or an older page,
+// and each batch it follows. The first reply names the Stream. Replace: the
+// entries take the window's place. Older: they go before it. More: older
+// entries exist.
+type ChatEntries struct {
+	Stream  string      `json:"stream"`
+	Entries []ChatEntry `json:"entries"`
+	More    bool        `json:"more,omitempty"`
+	Replace bool        `json:"replace,omitempty"`
+	Older   bool        `json:"older,omitempty"`
+	Code    string      `json:"code,omitempty"`
+	Err     string      `json:"err,omitempty"`
+}
+
+// ChatEntry is one row of the chat. At is opaque: the app sends it back.
+type ChatEntry struct {
+	ID      string            `json:"id"`
+	At      string            `json:"at"`
+	Kind    string            `json:"kind"`
+	Text    string            `json:"text"`
+	Extra   map[string]string `json:"extra,omitempty"`
+	Segment int               `json:"segment"`
+}

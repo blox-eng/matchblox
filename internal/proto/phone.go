@@ -189,6 +189,8 @@ type PhoneSession struct {
 	// HeldUntil is when a snoozed hold lifts itself; zero: held until
 	// released, or not held.
 	HeldUntil time.Time `json:"held_until,omitzero"`
+	// View is the session's chat or terminal view; "": it has no chat.
+	View string `json:"view,omitempty"`
 }
 
 type PhoneChain struct {
