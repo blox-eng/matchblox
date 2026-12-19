@@ -2,8 +2,10 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -18,7 +20,7 @@ func TestFollowBatchesNewEntries(t *testing.T) {
 	batches := make(chan []Entry, 100)
 	done := make(chan error, 1)
 	go func() {
-		done <- Follow(ctx, path, 7, w.Mark, NewClaude(nil), 100*time.Millisecond, func(b []Entry) { batches <- b })
+		done <- Follow(ctx, path, 7, w.Mark, NewClaude(nil), 100*time.Millisecond, func(b []Entry) { batches <- b }, nil)
 	}()
 
 	for i := 3; i < 8; i++ {
@@ -92,7 +94,7 @@ func TestFollowWaitsForALineAndCutsABigOne(t *testing.T) {
 	defer cancel()
 	batches := make(chan []Entry, 100)
 	go func() {
-		_ = Follow(ctx, path, 0, w.Mark, NewClaude(nil), 10*time.Millisecond, func(b []Entry) { batches <- b })
+		_ = Follow(ctx, path, 0, w.Mark, NewClaude(nil), 10*time.Millisecond, func(b []Entry) { batches <- b }, nil)
 	}()
 
 	head, tail := `{"type":"user","uuid":"big","message":{"role":"user","content":"`, `"}}`
@@ -111,5 +113,47 @@ func TestFollowWaitsForALineAndCutsABigOne(t *testing.T) {
 	}
 	if got[0].Kind != KindCut || got[0].Extra["cut"] != "3145728" || len(got[0].Text) != TextCap || got[1].ID != "u1#0" {
 		t.Fatalf("got %v (%s, cut %q, %d bytes), want a cut of 3145728 bytes, then u1", ids(got), got[0].Kind, got[0].Extra["cut"], len(got[0].Text))
+	}
+}
+
+// Follow asks moved about once a second. When it says yes, Follow hands
+// out what it read, and ends with ErrMoved.
+func TestFollowEndsWhenMoved(t *testing.T) {
+	path := writeLines(t, userLine(0))
+	w, err := Tail(path, 0, 40, NewClaude(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	var gone atomic.Bool
+	moved := func() bool { asked.Add(1); return gone.Load() }
+	batches := make(chan []Entry, 100)
+	done := make(chan error, 1)
+	go func() {
+		done <- Follow(t.Context(), path, 0, w.Mark, NewClaude(nil), 10*time.Millisecond, func(b []Entry) { batches <- b }, moved)
+	}()
+	time.Sleep(time.Second + 100*time.Millisecond)
+	if n := asked.Load(); n < 1 || n > 2 {
+		t.Fatalf("moved was asked %d times in a second, want about once", n)
+	}
+	for len(batches) > 0 {
+		<-batches
+	}
+	appendTo(t, path, userLine(1)+"\n")
+	gone.Store(true)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrMoved) {
+			t.Fatalf("Follow ended with %v, want ErrMoved", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Follow did not end when moved")
+	}
+	var got []Entry
+	for len(batches) > 0 {
+		got = append(got, <-batches...)
+	}
+	if len(got) != 1 || got[0].ID != "u1#0" {
+		t.Fatalf("before it ended Follow handed out %v, want u1", ids(got))
 	}
 }

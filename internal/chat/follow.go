@@ -13,19 +13,28 @@ import (
 // takes the window's place.
 var ErrChanged = errors.New("chat: the transcript was replaced")
 
+// ErrMoved: moved said the chat goes on elsewhere.
+var ErrMoved = errors.New("chat: the chat moved on")
+
+// MovedEvery is how often Follow asks moved.
+const MovedEvery = time.Second
+
 // Follow reads the whole lines written to the transcript at path after m,
 // as segment seg, and hands their entries to emit: what each poll every
 // `every` finds, gathered over one more poll, so lines written close
 // together come as one batch. A poll is a stat; the file is read only when
-// it grew or moved. A gone file is waited for. Follow ends with ctx, or
-// with ErrChanged when the file is not the one m was read from.
-func Follow(ctx context.Context, path string, seg int, m Mark, dec Decoder, every time.Duration, emit func([]Entry)) error {
+// it grew or moved. A gone file is waited for. Follow ends with ctx, with
+// ErrChanged when the file is not the one m was read from, or with
+// ErrMoved, after handing out what it read, when moved (asked every
+// MovedEvery; nil: never) says so.
+func Follow(ctx context.Context, path string, seg int, m Mark, dec Decoder, every time.Duration, emit func([]Entry), moved func() bool) error {
 	f := follower{path: path, seg: seg, m: m, seen: m.file, dec: dec}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	var batch []Entry
 	held := false
-	for {
+	perAsk := max(int(MovedEvery/every), 1)
+	for polls := 1; ; polls++ {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -36,6 +45,12 @@ func Follow(ctx context.Context, path string, seg int, m Mark, dec Decoder, ever
 			return err
 		}
 		batch = append(batch, got...)
+		if moved != nil && polls%perAsk == 0 && moved() {
+			if len(batch) > 0 {
+				emit(batch)
+			}
+			return ErrMoved
+		}
 		switch {
 		case held:
 			emit(batch)

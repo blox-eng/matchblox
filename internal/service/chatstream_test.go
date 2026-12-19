@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +49,13 @@ func chatOn(t *testing.T, s *Service, rows string) sample.Session {
 	if err := os.WriteFile(x.Transcript, []byte(rows), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	chatSeat(t, s, x)
+	return x
+}
+
+// chatSeat lists x on s, in a seat, to a phone paired with s.
+func chatSeat(t *testing.T, s *Service, x sample.Session) {
+	t.Helper()
 	s.mu.Lock()
 	s.cur.Sessions = []sample.Session{x}
 	s.mu.Unlock()
@@ -58,7 +66,6 @@ func chatOn(t *testing.T, s *Service, rows string) sample.Session {
 	s.noteListed(proto.PhoneState{Sessions: []proto.PhoneSession{{ID: sample.PhoneID(x)}}})
 	s.Home = t.TempDir()
 	pairPocket(t, s.Home)
-	return x
 }
 
 // chatAsk sends body as kind under envID and gives the chat-entries that
@@ -321,5 +328,156 @@ func TestAChatWithNoSeatReadsTheSession(t *testing.T) {
 	_, got := chatOpen(t, s, x, 40)
 	if len(got.Entries) != 5 || got.Entries[0].Segment != 0 || got.Entries[0].At != "0:0" {
 		t.Fatalf("open with no seat: %+v", got)
+	}
+}
+
+// chatFeed gives each chat-entries c gets unasked, from now on.
+func chatFeed(c transport.Conn) <-chan proto.ChatEntries {
+	feed := make(chan proto.ChatEntries, 64)
+	go func() {
+		for {
+			env, err := c.Recv()
+			if err != nil {
+				return
+			}
+			var e proto.ChatEntries
+			if env.Kind == proto.KindChatEntries && env.ID == "" && json.Unmarshal(env.Body, &e) == nil {
+				feed <- e
+			}
+		}
+	}()
+	return feed
+}
+
+// chatUntil reads feed until it holds n entries, none of them a replace.
+func chatUntil(t *testing.T, feed <-chan proto.ChatEntries, n int) []proto.ChatEntry {
+	t.Helper()
+	var got []proto.ChatEntry
+	for len(got) < n {
+		select {
+		case e := <-feed:
+			if e.Replace || e.Code != "" {
+				t.Fatalf("got %+v, want entries appended", e)
+			}
+			got = append(got, e.Entries...)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("got %v, want %d entries", ids(got), n)
+		}
+	}
+	return got
+}
+
+func rowsOf(es []proto.ChatEntry) []string {
+	out := make([]string, len(es))
+	for i, e := range es {
+		out[i] = e.Kind + " " + e.Text
+	}
+	return out
+}
+
+func writeChat(t *testing.T, rows string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "next.jsonl")
+	if err := os.WriteFile(path, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestAClearMidStreamShowsANewConversation(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	c, _ := chatOpen(t, s, x, 40)
+	feed := chatFeed(c)
+	next := writeChat(t, chatLines(100, 102))
+	s.Segments.Observe(segments.Obs{Pane: x.Pane, Agent: "claude", SessionID: "s-api-2", PID: x.PID, Transcript: next}, time.Now())
+	got := chatUntil(t, feed, 3)
+	if want := []string{"divider New conversation", "user hello 100", "user hello 101"}; !slices.Equal(rowsOf(got), want) {
+		t.Fatalf("after a /clear the chat got %q, want %q", rowsOf(got), want)
+	}
+	appendChat(t, next, chatLine(102)+"\n")
+	if got := chatUntil(t, feed, 1); got[0].ID != "u102#0" {
+		t.Fatalf("the follow after a /clear sent %v, want u102", ids(got))
+	}
+}
+
+func TestAFreshSessionStreamsOnceItsPathAppears(t *testing.T) {
+	s := newTest(t, time.Hour)
+	x := sample.Session{Name: "api", Pane: "%3", PID: 41, Start: 9, Agent: "claude", SessionID: "s-api"}
+	chatSeat(t, s, x)
+	c, open := chatOpen(t, s, x, 40)
+	if len(open.Entries) != 0 || open.Code != "" {
+		t.Fatalf("a fresh session opened with %+v", open)
+	}
+	feed := chatFeed(c)
+	path := writeChat(t, chatLines(0, 2))
+	s.Segments.Observe(segments.Obs{Pane: x.Pane, Agent: "claude", SessionID: "s-api", PID: x.PID, Transcript: path}, time.Now())
+	if got := chatUntil(t, feed, 2); !slices.Equal(ids(got), []string{"u0#0", "u1#0"}) {
+		t.Fatalf("the fresh session streamed %v, want u0 and u1", ids(got))
+	}
+}
+
+func TestAnAgentSwitchStreamsTheCodexFile(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	c, _ := chatOpen(t, s, x, 40)
+	feed := chatFeed(c)
+	if !s.Segments.Switch(x.Pane, x.PID, segments.Segment{Agent: "codex"}, time.Now()) {
+		t.Fatal("no seat to switch")
+	}
+	codex := writeChat(t, `{"type":"session_meta","payload":{"id":"c1","cli_version":"0.177.4"}}`+"\n"+
+		`{"type":"response_item","payload":{"type":"message","id":"msg_1","role":"assistant","content":[{"type":"output_text","text":"Codex here."}]}}`+"\n")
+	y := sample.Session{Name: "api", Pane: x.Pane, PID: 77, Start: 12, Agent: "codex", SessionID: "c1", Transcript: codex}
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{y}
+	s.mu.Unlock()
+	s.Segments.Observe(segments.Obs{Pane: y.Pane, Agent: y.Agent, SessionID: y.SessionID, PID: y.PID, Transcript: codex}, time.Now())
+	got := chatUntil(t, feed, 2)
+	if want := []string{"divider Switched from Claude to Codex", "assistant Codex here."}; !slices.Equal(rowsOf(got), want) {
+		t.Fatalf("after a switch the chat got %q, want %q", rowsOf(got), want)
+	}
+}
+
+func TestChatStreamsArePerConnectionCapped(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	c := helloOver(t, s, 0, chatHello)
+	for i := range maxStreams {
+		if got := chatAsk(t, c, proto.KindChatOpen, fmt.Sprint("o", i), proto.ChatOpen{ID: sample.PhoneID(x), N: 40}); got.Stream == "" {
+			t.Fatalf("open %d: %+v", i, got)
+		}
+	}
+	got := chatAsk(t, c, proto.KindChatOpen, "over", proto.ChatOpen{ID: sample.PhoneID(x), N: 40})
+	if got.Code != proto.CodeFull || got.Stream != "" || len(got.Entries) != 0 {
+		t.Fatalf("an open over the cap: %+v", got)
+	}
+	if _, got := chatOpen(t, s, x, 40); got.Stream == "" {
+		t.Fatalf("another connection's open was capped: %+v", got)
+	}
+}
+
+func TestARevokedPhoneGetsNoMoreEntries(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	c, open := chatOpen(t, s, x, 40)
+	feed := chatFeed(c)
+	if err := os.WriteFile(filepath.Join(s.Home, ".ssh", "authorized_keys"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appendChat(t, x.Transcript, chatLine(3)+"\n")
+	deadline := time.After(2*time.Second + 500*time.Millisecond)
+	refused := false
+	for !refused {
+		select {
+		case e := <-feed:
+			if len(e.Entries) > 0 {
+				t.Fatalf("a revoked phone got %v", ids(e.Entries))
+			}
+			refused = e.Code == proto.CodeRefused && e.Err == notPaired && e.Stream == open.Stream
+		case <-deadline:
+			t.Fatal("no refused reply within 2 s of the revoke")
+		}
+	}
+	appendChat(t, x.Transcript, chatLine(4)+"\n")
+	select {
+	case e := <-feed:
+		t.Fatalf("after the refused reply the phone got %+v", e)
+	case <-time.After(1500 * time.Millisecond):
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,7 +31,11 @@ const chatMax = 300
 type chatStream struct {
 	id     string
 	cl     *client
+	device string
 	x      sample.Session // the session as it was opened
+	// pid is the process the seat runs: a switch moves it. Only the
+	// stream's open, then its follow, read and change it.
+	pid    int
 	n      int
 	cancel context.CancelFunc
 	done   chan struct{} // closed when the follow ends
@@ -68,7 +73,7 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 		if env.Kind == proto.KindChatOpen {
 			req.After = ""
 		}
-		s.chatOpen(connCtx, cl, req, reply)
+		s.chatOpen(connCtx, cl, device, req, reply)
 	case proto.KindChatOlder:
 		var req proto.ChatOlder
 		if json.Unmarshal(env.Body, &req) != nil {
@@ -103,7 +108,7 @@ func chatSize(n int) int { return min(max(n, 1), chatMax) }
 
 // chatOpen sends the newest entries of the listed session req names, or
 // what follows req.After when the newest hold it, and follows on.
-func (s *Service) chatOpen(connCtx context.Context, cl *client, req proto.ChatResume, reply func(proto.ChatEntries)) {
+func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, req proto.ChatResume, reply func(proto.ChatEntries)) {
 	if s.hostOf(req.Host) != "" || !s.wasListed("", req.ID) {
 		reply(proto.ChatEntries{Code: proto.CodeNotListed})
 		return
@@ -113,10 +118,23 @@ func (s *Service) chatOpen(connCtx context.Context, cl *client, req proto.ChatRe
 		reply(proto.ChatEntries{Code: proto.CodeGone})
 		return
 	}
+	// Opens of one connection come one at a time: the count holds.
+	s.streamMu.Lock()
+	open := 0
+	for _, st := range s.chats {
+		if st.cl == cl {
+			open++
+		}
+	}
+	s.streamMu.Unlock()
+	if open >= maxStreams {
+		reply(proto.ChatEntries{Code: proto.CodeFull, Err: fmt.Sprintf("a phone shows at most %d chats at once", maxStreams)})
+		return
+	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
 	ctx, cancel := context.WithCancel(connCtx)
-	st := &chatStream{id: hex.EncodeToString(b), cl: cl, x: x, n: chatSize(req.N), cancel: cancel, done: make(chan struct{})}
+	st := &chatStream{id: hex.EncodeToString(b), cl: cl, device: device, x: x, pid: x.PID, n: chatSize(req.N), cancel: cancel, done: make(chan struct{})}
 	w, fol := s.chatTail(st)
 	out := proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More}
 	if at, id, ok := strings.Cut(req.After, "|"); ok {
@@ -151,13 +169,7 @@ func (s *Service) sessionOfPhoneID(id string) (sample.Session, bool) {
 // where to follow on. The follow's mark is taken first: a line written
 // between the two is in the window and the follow drops it.
 func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
-	// With no seat (its store is off), the session is the one segment.
-	segs := []segments.Segment{{Agent: st.x.Agent, SessionID: st.x.SessionID, Transcript: st.x.Transcript, Start: time.Unix(0, 0)}}
-	if s.Segments != nil {
-		if seat, ok := s.Segments.Seat(st.x.Pane, st.x.PID); ok && len(seat.Segments) > 0 {
-			segs = seat.Segments
-		}
-	}
+	segs := s.chatSegments(st)
 	h := &chat.History{Segments: segs, Logf: s.chatLogf}
 	last := len(segs) - 1
 	fol := chatFollow{path: segs[last].Transcript, seg: h.Key(last), after: -1}
@@ -180,6 +192,65 @@ func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
 	return w, fol
 }
 
+// chatSegments are the segments of st's seat. A switch moves the seat to
+// the process of its new agent, and st.pid with it. With no seat (its
+// store is off), the session is the one segment.
+func (s *Service) chatSegments(st *chatStream) []segments.Segment {
+	if s.Segments != nil {
+		if seat, ok := s.Segments.Seat(st.x.Pane, st.pid); ok && len(seat.Segments) > 0 {
+			return seat.Segments
+		}
+		s.mu.Lock()
+		sessions := s.cur.Sessions
+		s.mu.Unlock()
+		for _, y := range sessions {
+			if y.Pane != st.x.Pane || y.PID == st.pid {
+				continue
+			}
+			seat, ok := s.Segments.Seat(y.Pane, y.PID)
+			if ok && slices.ContainsFunc(seat.Segments, func(g segments.Segment) bool { return g.PID == st.pid }) {
+				st.pid = y.PID
+				return seat.Segments
+			}
+		}
+	}
+	return []segments.Segment{{Agent: st.x.Agent, SessionID: st.x.SessionID, Transcript: st.x.Transcript, Start: time.Unix(0, 0)}}
+}
+
+// moved says the seat's newest segment is not the one fol follows: a new
+// segment, or a transcript path that appeared or changed.
+func (s *Service) moved(st *chatStream, fol chatFollow) bool {
+	segs := s.chatSegments(st)
+	last := len(segs) - 1
+	h := chat.History{Segments: segs}
+	return h.Key(last) != fol.seg || segs[last].Transcript != fol.path
+}
+
+// movedOn picks from w, a fresh window after a follow of old moved on,
+// the entries the phone lacks: those of later segments, and those of old's
+// segment past what it was sent (all its file's, when the file changed).
+// whole: w holds every one of them.
+func movedOn(w chat.Window, old, now chatFollow) (lacks []chat.Entry, whole bool) {
+	after := old.after
+	if now.seg == old.seg && now.path != old.path {
+		after = -1
+	}
+	whole = !w.More
+	for _, e := range w.Entries {
+		lack := e.Segment > old.seg
+		if e.Segment == old.seg {
+			off, ok := chatOffset(e, old.seg)
+			lack = ok && off > after
+		}
+		if lack {
+			lacks = append(lacks, e)
+		} else {
+			whole = true
+		}
+	}
+	return lacks, whole
+}
+
 // chatOffset is the offset of e's record when e is of segment seg.
 func chatOffset(e chat.Entry, seg int) (int64, bool) {
 	k, off, _ := strings.Cut(e.At, ":")
@@ -190,35 +261,82 @@ func chatOffset(e chat.Entry, seg int) (int64, bool) {
 	return n, err == nil
 }
 
-// followChat sends st's phone each batch of new entries. A replaced file
-// sends a fresh tail in place of the window. It ends with ctx: the close,
-// or the phone's connection.
+// followChat sends st's phone each batch of new entries. It follows the
+// seat on to its newest transcript, appending a divider when the history
+// gives one; a replaced file sends a fresh tail in place of the window. A
+// phone no longer paired gets one refusal and nothing after it. It ends
+// with ctx: the close, or the phone's connection.
 func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow) {
 	defer s.endChat(st)
 	send := func(e proto.ChatEntries) { _ = st.cl.c.Send(proto.KindChatEntries, "", e) } // a link that fails ends the connection
-	for fol.dec != nil {
-		err := chat.Follow(ctx, fol.path, fol.seg, fol.mark, fol.dec, chatEvery, func(es []chat.Entry) {
-			fresh := es[:0]
-			for _, e := range es {
-				if off, ok := chatOffset(e, fol.seg); !ok || off > fol.after {
-					fresh = append(fresh, e)
-				}
-			}
-			if len(fresh) > 0 {
-				send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(fresh)})
-			}
-		})
-		if !errors.Is(err, chat.ErrChanged) {
+	revoked := false
+	paired := func() bool {
+		if !revoked && !s.pairedPhone(st.device) {
+			revoked = true
+			send(proto.ChatEntries{Stream: st.id, Code: proto.CodeRefused, Err: notPaired})
+			st.cancel()
+		}
+		return !revoked
+	}
+	emit := func(es []chat.Entry) {
+		if !paired() {
 			return
 		}
-		var w chat.Window
-		w, fol = s.chatTail(st)
-		send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More, Replace: true})
-		if !fol.tailed { // a file there and not readable: no follow to wait on
-			break
+		fresh := es[:0]
+		for _, e := range es {
+			off, ok := chatOffset(e, fol.seg)
+			if !ok || off > fol.after {
+				fresh = append(fresh, e)
+			}
+			if ok {
+				fol.after = max(fol.after, off)
+			}
+		}
+		if len(fresh) > 0 {
+			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(fresh)})
 		}
 	}
-	<-ctx.Done()
+	moved := func() bool { return !paired() || s.moved(st, fol) }
+	for {
+		var err error
+		if fol.dec != nil {
+			err = chat.Follow(ctx, fol.path, fol.seg, fol.mark, fol.dec, chatEvery, emit, moved)
+		} else {
+			err = waitMoved(ctx, moved)
+		}
+		if revoked || ctx.Err() != nil || !errors.Is(err, chat.ErrChanged) && !errors.Is(err, chat.ErrMoved) {
+			return
+		}
+		old := fol
+		var w chat.Window
+		w, fol = s.chatTail(st)
+		if !fol.tailed {
+			fol.dec = nil // no file to follow yet, or one that cannot be read: watch the seat
+		}
+		lacks, whole := movedOn(w, old, fol)
+		switch {
+		case errors.Is(err, chat.ErrChanged) && old.tailed, !whole:
+			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More, Replace: true})
+		case len(lacks) > 0:
+			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(lacks)})
+		}
+	}
+}
+
+// waitMoved waits until moved, asked every chat.MovedEvery, says so.
+func waitMoved(ctx context.Context, moved func() bool) error {
+	tick := time.NewTicker(chat.MovedEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+			if moved() {
+				return chat.ErrMoved
+			}
+		}
+	}
 }
 
 // endChat drops st once its follow has ended.
