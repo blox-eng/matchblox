@@ -110,11 +110,11 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 		s.dirty = true
 	}
 	last := &st.Segments[len(st.Segments)-1]
-	if last.Login == "" && o.Login != "" {
+	// A pending segment waits for its own agent's login and transcript.
+	if last.PID == o.PID && last.Login == "" && o.Login != "" {
 		last.Login = o.Login
 		s.dirty = true
 	}
-	// A pending segment waits for its own agent's transcript.
 	if last.PID == o.PID && o.Transcript != "" && o.Transcript != last.Transcript {
 		last.Transcript = o.Transcript
 		s.dirty = true
@@ -161,7 +161,7 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 				switch {
 				case s.awaits(st, o, now):
 					s.fill(&st.Segments[len(st.Segments)-1], o)
-				case i != len(st.Segments)-1:
+				case i != len(st.Segments)-1 && !switchedFrom(st, i, o):
 					s.add(st, o, now)
 				case g.PID != o.PID:
 					st.Segments[i].PID = o.PID
@@ -197,6 +197,22 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 	s.add(st, o, now)
 	s.seats = append(s.seats, st)
 	return st
+}
+
+// switchedFrom says o is the process of segment i, and a switch has since
+// filled a later segment with another process: the old agent on its way
+// out, seen in the same sample as the new one. A return is a new process,
+// or the same one with no switch since (Claude's /resume).
+func switchedFrom(st *Seat, i int, o Obs) bool {
+	if st.Segments[i].PID != o.PID {
+		return false
+	}
+	for _, g := range st.Segments[i+1:] {
+		if g.PID != 0 && g.PID != o.PID {
+			return true
+		}
+	}
+	return false
 }
 
 // stillRuns says o is the agent a switch is replacing: the seat waits for

@@ -469,3 +469,55 @@ func TestSeatAndNamedFindASeat(t *testing.T) {
 		t.Fatal("Named(nobody) found a seat")
 	}
 }
+
+// TestTheOldAgentSeenAfterTheSwitchFilledAddsNoSegment: one sample can see
+// the new agent and then the old one on its way out. Found by review: the
+// old chat came back as a third segment, so the chat showed it twice.
+func TestTheOldAgentSeenAfterTheSwitchFilledAddsNoSegment(t *testing.T) {
+	s := open(t, "")
+	old := first()
+	old.Transcript = "/work/a.jsonl"
+	s.Observe(old, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "x", PID: 30}, t0.Add(time.Second))
+	st := s.Observe(old, t0.Add(time.Second))
+	if got := ids(st); !reflect.DeepEqual(got, []string{"a", "x"}) {
+		t.Fatalf("ids = %v, want [a x]", got)
+	}
+	if got := st.Segments[1].Transcript; got != "" {
+		t.Fatalf("codex segment's transcript = %q, want none", got)
+	}
+}
+
+// TestAClearedChatResumedInTheOldProcessAfterASwitchAddsNoSegment: the old
+// process's older chat, seen after a switch filled, is not a return either.
+func TestAClearedChatResumedInTheOldProcessAfterASwitchAddsNoSegment(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	b := first()
+	b.SessionID = "b"
+	s.Observe(b, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "x", PID: 30}, t0)
+	st := s.Observe(first(), t0)
+	if got := ids(st); !reflect.DeepEqual(got, []string{"a", "b", "x"}) {
+		t.Fatalf("ids = %v, want [a b x]", got)
+	}
+}
+
+// TestTheOldAgentGivesThePendingSegmentNoLogin: the pending segment takes
+// its login from its own agent, not from the one it replaces.
+func TestTheOldAgentGivesThePendingSegmentNoLogin(t *testing.T) {
+	s := open(t, "")
+	old := first()
+	old.Login = "work · Max"
+	s.Observe(old, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	if st := s.Observe(old, t0); st.Segments[1].Login != "" {
+		t.Fatalf("pending segment's login = %q, want none", st.Segments[1].Login)
+	}
+	st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "x", PID: 30}, t0)
+	if got := st.Segments[1].Login; got != "" {
+		t.Fatalf("codex segment's login = %q, want none", got)
+	}
+}
