@@ -10,7 +10,7 @@ if bookkeeping then
   | walk(if type == "string" then "redacted" else . end)
   | reduce (keep[] as $k | select($o | has($k)) | $k) as $k (.; .[$k] = $o[$k])
   | if $o.attachment.type? then .attachment.type = $o.attachment.type else . end
-# Codex names the login's account in its first record.
-elif .type == "session_meta" and .payload.creator_account_id? then
-  .payload.creator_account_id = "redacted"
+# Codex names the login's account and user in its first record.
+elif .type == "session_meta" then
+  reduce ("creator_account_id", "creator_user_id") as $k (.; if .payload[$k]? then .payload[$k] = "redacted" else . end)
 else . end

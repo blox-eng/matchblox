@@ -65,6 +65,8 @@ record_claude() {
 		[ -n "$file" ] || { echo "claude $name: no transcript" >&2; exit 1; }
 		mkdir -p "$out/claude/$version"
 		clean "$file" >"$out/claude/$version/$name.jsonl"
+		jq -e 'select(.type == "assistant")' "$out/claude/$version/$name.jsonl" >/dev/null ||
+			{ echo "claude $name: the transcript holds no reply (a usage limit?); record again later" >&2; exit 1; }
 	done
 }
 
@@ -89,6 +91,8 @@ record_codex() {
 		[ -n "$after" ] || { echo "codex $name: no rollout" >&2; exit 1; }
 		mkdir -p "$out/codex/$version"
 		clean "$after" >"$out/codex/$version/$name.jsonl"
+		jq -e 'select(.type == "response_item" and .payload.type == "message" and .payload.role == "assistant")' "$out/codex/$version/$name.jsonl" >/dev/null ||
+			{ echo "codex $name: the rollout holds no reply (a usage limit?); record again later" >&2; exit 1; }
 	done
 }
 
