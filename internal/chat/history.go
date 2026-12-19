@@ -41,7 +41,7 @@ func (h *History) Older(at string, n int) (Window, error) {
 		return Window{}, fmt.Errorf("chat: no place %q", at)
 	}
 	for i := len(h.Segments) - 1; i >= 0; i-- {
-		if key(h.Segments[i]) != seg {
+		if h.key(i) != seg {
 			continue
 		}
 		if before < 0 { // a row before the segment: the segment is read
@@ -62,7 +62,7 @@ func (h *History) walk(i int, before int64, n int) Window {
 			return Window{Entries: join(pages, count), More: true}
 		}
 		g := h.Segments[i]
-		w, err := h.read(g, before, n-count)
+		w, err := h.read(i, before, n-count)
 		switch {
 		case err == nil:
 		case g.Transcript == "" && i == len(h.Segments)-1:
@@ -71,7 +71,7 @@ func (h *History) walk(i int, before int64, n int) Window {
 			if h.Logf != nil {
 				h.Logf("chat: the %s segment from %s is unavailable: %v", g.Agent, g.Start.Format("2006-01-02 15:04:05"), err)
 			}
-			pages = append(pages, []Entry{rowBefore(g, "unavailable", KindUnknown, "Earlier history unavailable")})
+			pages = append(pages, []Entry{h.rowBefore(i, "unavailable", KindUnknown, "Earlier history unavailable")})
 			return Window{Entries: join(pages, count+1)}
 		}
 		pages = append(pages, w.Entries)
@@ -81,7 +81,7 @@ func (h *History) walk(i int, before int64, n int) Window {
 		}
 		if i > 0 {
 			if text := switched(h.Segments[i-1], g); text != "" {
-				pages = append(pages, []Entry{rowBefore(g, "divider", KindDivider, text)})
+				pages = append(pages, []Entry{h.rowBefore(i, "divider", KindDivider, text)})
 				count++
 			}
 		}
@@ -89,21 +89,23 @@ func (h *History) walk(i int, before int64, n int) Window {
 	return Window{Entries: join(pages, count)}
 }
 
-func (h *History) read(g segments.Segment, before int64, n int) (Window, error) {
+func (h *History) read(i int, before int64, n int) (Window, error) {
+	g := h.Segments[i]
 	if g.Transcript == "" {
 		return Window{}, errors.New("it has no transcript path")
 	}
-	dec, err := h.decoder(g)
+	dec, err := h.decoder(i)
 	if err != nil {
 		return Window{}, err
 	}
-	return Older(g.Transcript, key(g), before, n, dec)
+	return Older(g.Transcript, h.key(i), before, n, dec)
 }
 
 // decoder reads the segment's agent. It counts no unknown record: only a
 // follow sees each line once.
-func (h *History) decoder(g segments.Segment) (Decoder, error) {
-	if dec, ok := h.decs[key(g)]; ok {
+func (h *History) decoder(i int) (Decoder, error) {
+	g := h.Segments[i]
+	if dec, ok := h.decs[h.key(i)]; ok {
 		return dec, nil
 	}
 	var dec Decoder
@@ -122,7 +124,7 @@ func (h *History) decoder(g segments.Segment) (Decoder, error) {
 	if h.decs == nil {
 		h.decs = map[int]Decoder{}
 	}
-	h.decs[key(g)] = dec
+	h.decs[h.key(i)] = dec
 	return dec, nil
 }
 
@@ -168,15 +170,26 @@ func agentName(agent string) string {
 
 // rowBefore is a row of matchblox's own before the segment's first record.
 // Its place, offset -1, sends Older on to the segment before.
-func rowBefore(g segments.Segment, id string, kind Kind, text string) Entry {
-	k := strconv.Itoa(key(g))
-	return Entry{ID: id + ":" + k, At: k + ":-1", Segment: key(g), Kind: kind, Text: text}
+func (h *History) rowBefore(i int, id string, kind Kind, text string) Entry {
+	k := h.key(i)
+	ks := strconv.Itoa(k)
+	return Entry{ID: id + ":" + ks, At: ks + ":-1", Segment: k, Kind: kind, Text: text}
 }
 
-// key is a segment's number in At and Entry.Segment: its start in unix
-// nanoseconds, which stays when Prune drops older segments.
-func key(g segments.Segment) int {
-	return int(g.Start.UnixNano())
+// key is segment i's number in At and Entry.Segment: its start in unix
+// nanoseconds, which stays when Prune drops older segments. A start that is
+// not after the one before (a save that kept only seconds) takes the next
+// nanosecond, so no two segments share a number and paging always ends.
+func (h *History) key(i int) int {
+	k := 0
+	for j := 0; j <= i; j++ {
+		s := int(h.Segments[j].Start.UnixNano())
+		if j > 0 && s <= k {
+			s = k + 1
+		}
+		k = s
+	}
+	return k
 }
 
 // join puts newest-first pages in file order.

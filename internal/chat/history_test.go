@@ -198,3 +198,19 @@ func TestOlderRefusesACursorItDoesNotKnow(t *testing.T) {
 		}
 	}
 }
+
+// Two segments may share a start: a save from an older build keeps only
+// seconds. Paging back must still end, with each entry once.
+func TestSegmentsWithOneStartPageBackCleanly(t *testing.T) {
+	segs := []segments.Segment{
+		{Agent: "claude", SessionID: "a", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "shell")},
+		{Agent: "claude", SessionID: "b", Start: h0, Transcript: fixture(t, "claude", "2.1.352", "read")},
+	}
+	h := &History{Segments: segs}
+	want := rows(h.Tail(1000).Entries)
+	for _, n := range []int{1, 2, 5} {
+		if got := rows(walk(t, h, n)); !reflect.DeepEqual(got, want) {
+			t.Errorf("a walk back %d at a time:\n got %q\nwant %q", n, got, want)
+		}
+	}
+}
