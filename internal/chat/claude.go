@@ -12,6 +12,7 @@ var claudeQuiet = map[string]bool{
 	"api-request": true, "api-request-route": true, "api-request-shape": true, "api-request-blob": true,
 	"queue-operation": true, "data-flow-records": true, "atis-latch": true, "last-prompt": true,
 	"tools-used": true, "call-started": true, "cost-state": true,
+	"system": true, // compact_boundary, turn_duration, stop_hook_summary, init
 }
 
 type claude struct{ counts *Counts }
@@ -34,6 +35,7 @@ type claudeBlock struct {
 
 func (c claude) Decode(rec []byte, at string) []Entry {
 	var row struct {
+		RowFlags
 		Type    string `json:"type"`
 		UUID    string `json:"uuid"`
 		Version string `json:"version"`
@@ -42,11 +44,10 @@ func (c claude) Decode(rec []byte, at string) []Entry {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
-	var flags map[string]any
-	if json.Unmarshal(rec, &row) != nil || json.Unmarshal(rec, &flags) != nil {
-		return c.unknown(at, at, row.Version)
+	if json.Unmarshal(rec, &row) != nil {
+		return c.unknown(at, at, "unknown")
 	}
-	if claudeQuiet[row.Type] || SkipRow(flags) {
+	if claudeQuiet[row.Type] || SkipRow(row.RowFlags) {
 		return nil
 	}
 	if row.Type != "user" && row.Type != "assistant" {
@@ -57,10 +58,14 @@ func (c claude) Decode(rec []byte, at string) []Entry {
 		base = at
 	}
 	var blocks []claudeBlock
-	var plain string
-	if json.Unmarshal(row.Message.Content, &plain) == nil {
+	content := row.Message.Content
+	if len(content) > 0 && content[0] == '"' {
+		var plain string
+		if json.Unmarshal(content, &plain) != nil {
+			return c.unknown(base, at, row.Version)
+		}
 		blocks = []claudeBlock{{Type: "text", Text: plain}}
-	} else if json.Unmarshal(row.Message.Content, &blocks) != nil {
+	} else if json.Unmarshal(content, &blocks) != nil {
 		return c.unknown(base, at, row.Version)
 	}
 	var out []Entry
@@ -85,13 +90,18 @@ func claudeEntry(role string, b claudeBlock) (Entry, bool) {
 		if HarnessText(b.Text) {
 			return Entry{}, false
 		}
+		if cmd, ok := SlashCommand(b.Text); ok {
+			return Entry{Kind: KindUser, Text: cmd}, cmd != ""
+		}
 		if _, ok := IsSwitchPrompt(b.Text); ok {
 			return Entry{Kind: KindDivider, Text: "Switch prompt from matchblox"}, true
 		}
 		return Entry{Kind: KindUser, Text: b.Text}, true
 	case b.Type == "text":
 		return Entry{Kind: KindAssistant, Text: b.Text}, true
-	case b.Type == "thinking":
+	case b.Type == "image" && role == "user":
+		return Entry{Kind: KindUser, Text: "Image", Extra: map[string]string{"image": "1"}}, true
+	case b.Type == "thinking", b.Type == "redacted_thinking":
 		return Entry{Kind: KindThinking, Text: b.Thinking}, true
 	case b.Type == "tool_use":
 		return toolEntry(b), true

@@ -1261,3 +1261,10 @@ func TestEarlierRefreshKnowsTheLastRelease(t *testing.T) {
 		}
 	}
 }
+
+// A skip flag that is not a bool fails the row's decode, and the row drops.
+func TestANonBoolFlagDropsTheRow(t *testing.T) {
+	if got, ok := transcriptTurn([]byte(`{"type":"user","isMeta":"yes","message":{"role":"user","content":"x"}}`)); ok {
+		t.Fatalf("the row reads as %q", got.text)
+	}
+}

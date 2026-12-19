@@ -753,12 +753,12 @@ func bigPrompt(start, end []byte) bool {
 
 func transcriptTurn(line []byte) (turn, bool) {
 	var row struct {
+		chat.RowFlags
 		Type    string          `json:"type"`
 		Message json.RawMessage `json:"message"`
 		Payload json.RawMessage `json:"payload"`
 	}
-	var flags map[string]any
-	if len(line) == 0 || json.Unmarshal(line, &row) != nil || json.Unmarshal(line, &flags) != nil || chat.SkipRow(flags) {
+	if len(line) == 0 || json.Unmarshal(line, &row) != nil || chat.SkipRow(row.RowFlags) {
 		return turn{}, false
 	}
 	var msg struct {
@@ -802,9 +802,9 @@ func transcriptTurn(line []byte) (turn, bool) {
 		if chat.HarnessText(t) {
 			continue
 		}
-		if cmd, ok := slashCommand(t); ok {
+		if cmd, ok := chat.SlashCommand(t); ok {
 			t = cmd // empty for a command row with no name: it holds no words
-		} else if cmd, ok := tagText(t, "bash-input"); ok && strings.HasPrefix(strings.TrimSpace(t), "<bash-input>") {
+		} else if cmd, ok := chat.TagText(t, "bash-input"); ok && strings.HasPrefix(strings.TrimSpace(t), "<bash-input>") {
 			t = "! " + cmd // the builder's shell line, as typed
 		}
 		b.WriteString(t + "\n")
@@ -866,23 +866,6 @@ func (s *Service) cursorConversation(pane string) string {
 	return head + quoteEvidence(pickTurns(turns, conversationBudget))
 }
 
-// slashCommand renders a Claude command row as the builder typed it: its
-// arguments are often the task itself. Only a row that starts with a command
-// tag counts, so wrapped or pasted tags keep their own handling. A command
-// row with no name gives no text.
-func slashCommand(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "<command-name>") && !strings.HasPrefix(s, "<command-message>") {
-		return "", false
-	}
-	name, ok := tagText(s, "command-name")
-	if !ok {
-		return "", true
-	}
-	args, _ := tagText(s, "command-args")
-	return strings.TrimSpace(name + " " + args), true
-}
-
 // settingCommands change the session, not the task.
 var settingCommands = []string{"/model", "/effort", "/fast", "/config", "/theme", "/login", "/logout", "/status", "/cost", "/permissions", "/mcp", "/resume", "/clear", "/compact"}
 
@@ -897,15 +880,6 @@ func noGoal(s string) bool {
 	}
 	name, _, _ := strings.Cut(s, " ")
 	return !strings.ContainsAny(s, " \n") || slices.Contains(settingCommands, name)
-}
-
-func tagText(s, tag string) (string, bool) {
-	_, rest, ok := strings.Cut(s, "<"+tag+">")
-	if !ok {
-		return "", false
-	}
-	text, _, ok := strings.Cut(rest, "</"+tag+">")
-	return strings.TrimSpace(text), ok
 }
 
 // pickTurns keeps the first prompt (the goal), the last three replies and

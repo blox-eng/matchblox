@@ -9,16 +9,20 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 )
 
+// RowFlags are a transcript row's skip flags. A row type embeds them, so
+// one decode reads both. A flag that is not a bool fails that decode.
+type RowFlags struct {
+	IsMeta                    bool `json:"isMeta"`
+	IsCompactSummary          bool `json:"isCompactSummary"`
+	IsVisibleInTranscriptOnly bool `json:"isVisibleInTranscriptOnly"`
+	IsSidechain               bool `json:"isSidechain"`
+}
+
 // SkipRow names a transcript row that is not part of the conversation: the
 // harness's meta rows, a compaction summary (the harness's words, written as
 // a user row), rows only the transcript view shows, and a subagent's rows.
-func SkipRow(rec map[string]any) bool {
-	for _, flag := range []string{"isMeta", "isCompactSummary", "isVisibleInTranscriptOnly", "isSidechain"} {
-		if rec[flag] == true {
-			return true
-		}
-	}
-	return false
+func SkipRow(f RowFlags) bool {
+	return f.IsMeta || f.IsCompactSummary || f.IsVisibleInTranscriptOnly || f.IsSidechain
 }
 
 // harnessWrappers open the user-role text an agent's harness injects
@@ -33,6 +37,33 @@ var harnessWrappers = []string{
 func HarnessText(s string) bool {
 	s = strings.TrimSpace(s)
 	return slices.ContainsFunc(harnessWrappers, func(w string) bool { return strings.HasPrefix(s, w) })
+}
+
+// SlashCommand renders a Claude command row as the builder typed it: its
+// arguments are often the task itself. Only a row that starts with a command
+// tag counts, so wrapped or pasted tags keep their own handling. A command
+// row with no name gives no text.
+func SlashCommand(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "<command-name>") && !strings.HasPrefix(s, "<command-message>") {
+		return "", false
+	}
+	name, ok := TagText(s, "command-name")
+	if !ok {
+		return "", true
+	}
+	args, _ := TagText(s, "command-args")
+	return strings.TrimSpace(name + " " + args), true
+}
+
+// TagText is the trimmed text inside the first <tag>...</tag> in s.
+func TagText(s, tag string) (string, bool) {
+	_, rest, ok := strings.Cut(s, "<"+tag+">")
+	if !ok {
+		return "", false
+	}
+	text, _, ok := strings.Cut(rest, "</"+tag+">")
+	return strings.TrimSpace(text), ok
 }
 
 // The switch prompt: a receiving match's first message, which matchblox

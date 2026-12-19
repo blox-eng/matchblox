@@ -87,29 +87,93 @@ func TestAnUnknownClaudeRecordIsAFaintRow(t *testing.T) {
 }
 
 func TestALongTextIsCappedOnARune(t *testing.T) {
-	long := strings.Repeat("é", 20480)
+	long := "x" + strings.Repeat("é", 20480) // the cap falls inside a rune
 	got := NewClaude(&Counts{}).Decode([]byte(`{"type":"user","uuid":"u1","message":{"role":"user","content":`+strconv.Quote(long)+`}}`), "0:0")
 	if len(got) != 1 {
 		t.Fatalf("want one entry: %d", len(got))
 	}
-	if e := got[0]; len(e.Text) > TextCap || !utf8.ValidString(e.Text) || e.Extra["cut"] != "40960" {
+	if e := got[0]; len(e.Text) > TextCap || !utf8.ValidString(e.Text) || e.Extra["cut"] != "40961" {
 		t.Errorf("cap: %d bytes, valid %v, cut %q", len(e.Text), utf8.ValidString(e.Text), e.Extra["cut"])
 	}
 }
 
 func TestSkippedRows(t *testing.T) {
 	for name, row := range map[string]string{
-		"meta":            `{"type":"user","uuid":"u","isMeta":true,"message":{"role":"user","content":"x"}}`,
-		"sidechain":       `{"type":"assistant","uuid":"u","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"x"}]}}`,
-		"transcript only": `{"type":"user","uuid":"u","isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"x"}}`,
-		"compact summary": `{"type":"user","uuid":"u","isCompactSummary":true,"message":{"role":"user","content":"x"}}`,
-		"summary":         `{"type":"summary","summary":"x","leafUuid":"u"}`,
-		"harness text":    `{"type":"user","uuid":"u","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}`,
+		"meta":              `{"type":"user","uuid":"u","isMeta":true,"message":{"role":"user","content":"x"}}`,
+		"sidechain":         `{"type":"assistant","uuid":"u","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"x"}]}}`,
+		"transcript only":   `{"type":"user","uuid":"u","isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"x"}}`,
+		"compact summary":   `{"type":"user","uuid":"u","isCompactSummary":true,"message":{"role":"user","content":"x"}}`,
+		"summary":           `{"type":"summary","summary":"x","leafUuid":"u"}`,
+		"harness text":      `{"type":"user","uuid":"u","message":{"role":"user","content":"<system-reminder>x</system-reminder>"}}`,
+		"compact boundary":  `{"type":"system","subtype":"compact_boundary","uuid":"u","version":"2.1.352","content":"Conversation compacted"}`,
+		"turn duration":     `{"type":"system","subtype":"turn_duration","uuid":"u","version":"2.1.352","durationMs":1200}`,
+		"stop hook summary": `{"type":"system","subtype":"stop_hook_summary","uuid":"u","version":"2.1.352","hookCount":1}`,
+		"init":              `{"type":"system","subtype":"init","uuid":"u","version":"2.1.352"}`,
 	} {
 		counts := &Counts{}
 		if got := NewClaude(counts).Decode([]byte(row), "0:0"); len(got) != 0 {
 			t.Errorf("%s gives %+v", name, got)
 		}
+		if n := counts.Get("claude/2.1.352") + counts.Get("claude/"); n != 0 {
+			t.Errorf("%s counts %d unknown", name, n)
+		}
+	}
+}
+
+func TestARowWithNoUUIDTakesItsPlace(t *testing.T) {
+	got := NewClaude(&Counts{}).Decode([]byte(`{"type":"user","message":{"role":"user","content":"hi"}}`), "2:300")
+	if len(got) != 1 || got[0].ID != "2:300#0" || got[0].Kind != KindUser {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestImagesAndRedactedThinkingShow(t *testing.T) {
+	counts := &Counts{}
+	got := decodeAll(NewClaude(counts),
+		`{"type":"user","uuid":"u1","version":"2.1.352","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}},{"type":"text","text":"what is this?"}]}}`,
+		`{"type":"assistant","uuid":"u2","version":"2.1.352","message":{"role":"assistant","content":[{"type":"redacted_thinking","data":"opaque"}]}}`,
+	)
+	if len(got) != 3 {
+		t.Fatalf("want 3 entries: %+v", got)
+	}
+	if e := got[0]; e.Kind != KindUser || e.Text != "Image" || e.Extra["image"] != "1" || e.ID != "u1#0" {
+		t.Errorf("image: %+v", e)
+	}
+	if e := got[2]; e.Kind != KindThinking || e.Text != "" {
+		t.Errorf("redacted thinking: %+v", e)
+	}
+	if n := counts.Get("claude/2.1.352"); n != 0 {
+		t.Errorf("%d unknown", n)
+	}
+}
+
+func TestASlashCommandShowsAsTyped(t *testing.T) {
+	row := `{"type":"user","uuid":"u1","message":{"role":"user","content":"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>the export</command-args>"}}`
+	got := NewClaude(&Counts{}).Decode([]byte(row), "0:0")
+	if len(got) != 1 || got[0].Kind != KindUser || got[0].Text != "/review the export" {
+		t.Fatalf("a slash command gives %+v", got)
+	}
+}
+
+func TestALineThatIsNotJSONCountsAsUnknown(t *testing.T) {
+	counts := &Counts{}
+	got := NewClaude(counts).Decode([]byte(`{"type":"user",`), "0:0")
+	if len(got) != 1 || got[0].Kind != KindUnknown {
+		t.Fatalf("got %+v", got)
+	}
+	if n := counts.Get("claude/unknown"); n != 1 {
+		t.Errorf("claude/unknown = %d, want 1", n)
+	}
+}
+
+func TestNilCountsAreSafe(t *testing.T) {
+	var c *Counts
+	c.Add("claude/1")
+	if n := c.Get("claude/1"); n != 0 {
+		t.Errorf("nil counts give %d", n)
+	}
+	if got := NewClaude(nil).Decode([]byte(`{"type":"future-thing"}`), "0:0"); len(got) != 1 {
+		t.Errorf("got %+v", got)
 	}
 }
 
