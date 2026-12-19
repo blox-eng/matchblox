@@ -618,11 +618,18 @@ func (l *HostLinks) unlinkedOpens(k *hostLink) {
 	k.opens = map[string]*openWait{}
 }
 
+// relayChatQueue is the most batches the desk holds for a phone that does
+// not read its relayed chat. A host sends at most one batch per two polls
+// of 100 ms, so it is some 13 s of a phone that reads nothing; a resume
+// reads the tail again, so ending the chat loses the phone nothing.
+const relayChatQueue = 64
+
 // relayChat is a chat of another machine a phone shows through the desk.
 // Its pump alone sends the phone what the host sent, in order, so a slow
 // phone holds up no link. It ends with the phone's connection.
 type relayChat struct {
 	id, host, device string
+	openID           string // the phone's open's envelope id
 	cl               *client
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -630,9 +637,15 @@ type relayChat struct {
 
 	mu sync.Mutex
 	// remote is the stream's id on the host, "" until it opened; q is
-	// what the pump has yet to send, each under its envelope id.
+	// what the pump has yet to send, each under its envelope id; behind:
+	// q passed relayChatQueue, and the chat ends.
 	remote string
 	q      []chatOut
+	behind bool
+	// answered: the phone got its open's reply. Only the pump uses it.
+	answered bool
+	// fellBehind ends the chat when q passes relayChatQueue.
+	fellBehind func()
 }
 
 type chatOut struct {
@@ -646,7 +659,20 @@ func (rc *relayChat) put(envID string, e proto.ChatEntries) {
 		e.Stream = rc.id
 	}
 	rc.mu.Lock()
+	if rc.behind {
+		rc.mu.Unlock()
+		return
+	}
 	rc.q = append(rc.q, chatOut{envID, e})
+	if len(rc.q) > relayChatQueue {
+		rc.behind = true
+		full := chatOut{"", proto.ChatEntries{Stream: rc.id, Code: proto.CodeFull, Err: "this chat fell behind · open it again"}}
+		if rc.q[0].envID == rc.openID { // the open's reply is not out yet: this is it
+			full.envID, full.e.Stream = rc.openID, ""
+		}
+		rc.q = []chatOut{full}
+		go rc.fellBehind() // put may run under the links' lock
+	}
 	rc.mu.Unlock()
 	select {
 	case rc.kick <- struct{}{}:
@@ -685,8 +711,9 @@ func (s *Service) relayChatOpen(connCtx context.Context, cl *client, device, hos
 	}
 	b := make([]byte, 16)
 	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
-	rc := &relayChat{id: hex.EncodeToString(b), host: host, device: device, cl: cl, kick: make(chan struct{}, 1)}
+	rc := &relayChat{id: hex.EncodeToString(b), host: host, device: device, openID: env.ID, cl: cl, kick: make(chan struct{}, 1)}
 	rc.ctx, rc.cancel = context.WithCancel(connCtx)
+	rc.fellBehind = func() { s.endRelayChat(rc) }
 	s.relayChats[rc.id] = rc
 	s.streamMu.Unlock()
 	go s.relayChatPump(rc)
@@ -737,10 +764,17 @@ func (s *Service) relayChatPump(rc *relayChat) {
 		rc.q = nil
 		rc.mu.Unlock()
 		if !s.pairedPhone(rc.device) {
-			_ = rc.cl.c.Send(proto.KindChatEntries, "", proto.ChatEntries{Stream: rc.id, Code: proto.CodeRefused, Err: notPaired})
+			// An open still waiting gets its answer under its own id.
+			refused := proto.ChatEntries{Code: proto.CodeRefused, Err: notPaired}
+			envID := rc.openID
+			if rc.answered {
+				refused.Stream, envID = rc.id, ""
+			}
+			_ = rc.cl.c.Send(proto.KindChatEntries, envID, refused)
 			return
 		}
 		for _, o := range out {
+			rc.answered = rc.answered || o.envID == rc.openID
 			_ = rc.cl.c.Send(proto.KindChatEntries, o.envID, o.e) // a link that fails ends the connection
 		}
 		if ended {

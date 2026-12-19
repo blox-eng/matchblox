@@ -514,3 +514,150 @@ func TestAFarMachineKeepsItsChatGuards(t *testing.T) {
 		t.Fatalf("a desk's link's open: %+v", got)
 	}
 }
+
+// floodRemote is build-box's service, listing x and reading chat, that
+// answers a chat open with its stream "box-1" and then sends n batches of
+// it at once. Each chat frame it gets goes to chats.
+func floodRemote(ctx context.Context, c transport.Conn, x sample.Session, n int, chats chan<- proto.Envelope) {
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	if c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: "build-box", Reads: []string{proto.ReadReview, proto.ReadChat}}) != nil {
+		return
+	}
+	if _, err := c.Recv(); err != nil {
+		return
+	}
+	var d state.Doc
+	d.At, d.Sessions = time.Now(), []sample.Session{x}
+	if c.Send(proto.KindSnapshot, "", proto.State{Doc: d}) != nil {
+		return
+	}
+	for {
+		env, err := c.Recv()
+		if err != nil {
+			return
+		}
+		switch env.Kind {
+		case proto.KindChatOpen:
+			_ = c.Send(proto.KindChatEntries, env.ID, proto.ChatEntries{Stream: "box-1"})
+			go func() {
+				for i := range n {
+					e := proto.ChatEntry{ID: fmt.Sprintf("u%d#0", i), At: fmt.Sprintf("0:%d", i), Kind: "user", Text: "flood"}
+					if c.Send(proto.KindChatEntries, "", proto.ChatEntries{Stream: "box-1", Entries: []proto.ChatEntry{e}}) != nil {
+						return
+					}
+				}
+			}()
+		case proto.KindChatClose, proto.KindChatOlder:
+			chats <- env
+		}
+	}
+}
+
+// A phone that stops reading its relayed chat loses the chat, not the
+// desk's memory: past relayChatQueue batches the stream ends on both
+// machines, and the phone is told why.
+func TestARelayedChatThatFallsBehindEnds(t *testing.T) {
+	x := flint()
+	chats := make(chan proto.Envelope, 8)
+	desk, _ := holdsTest(t)
+	desk.Host = "desk"
+	desk.Home = t.TempDir()
+	pairPocket(t, desk.Home)
+	desk.HostsPath = filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(desk.HostsPath, []byte("build-box\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flood := 4 * relayChatQueue
+	desk.DialHost = func(ctx context.Context, host string) (transport.Conn, error) {
+		a, b := net.Pipe()
+		go floodRemote(ctx, transport.NewConn(b), x, flood, chats)
+		return transport.NewConn(a), nil
+	}
+	run(t, desk)
+	eventually(t, "build-box live", func() bool {
+		st := desk.hostsState().Hosts
+		return len(st) == 1 && st[0].Status == linkLive && st[0].State != nil
+	})
+	c := helloOver(t, desk, 0, chatHello)
+	listedOver(t, c, "build-box", sample.PhoneID(x))
+	open := chatAsk(t, c, proto.KindChatOpen, "o1", proto.ChatOpen{ID: sample.PhoneID(x), Host: "build-box", N: 40})
+	if open.Stream == "" {
+		t.Fatalf("the relayed open: %+v", open)
+	}
+
+	// The phone reads nothing now.
+	select {
+	case env := <-chats:
+		if env.Kind != proto.KindChatClose || !strings.Contains(string(env.Body), `"box-1"`) {
+			t.Fatalf("build-box got %s %s, want the close of box-1", env.Kind, env.Body)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("build-box's stream was not closed when the phone fell behind")
+	}
+	if _, n := chatsOn(desk); n != 0 {
+		t.Fatalf("the desk still holds %d relayed chats", n)
+	}
+
+	got := 0
+	for {
+		var e proto.ChatEntries
+		if err := json.Unmarshal(next(t, c, proto.KindChatEntries).Body, &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Code == "" {
+			got++
+			continue
+		}
+		if e.Code != proto.CodeFull || e.Err != "this chat fell behind · open it again" || e.Stream != open.Stream || len(e.Entries) != 0 {
+			t.Fatalf("the phone was told %+v", e)
+		}
+		break
+	}
+	if got > relayChatQueue+1 {
+		t.Fatalf("the phone got %d batches, more than the desk may hold (%d) and the one in flight", got, relayChatQueue)
+	}
+}
+
+// A revoke while a relayed open waits on its host answers that open, under
+// its own id, and the host's late stream is closed there.
+func TestARevokeAnswersAWaitingRelayedOpen(t *testing.T) {
+	x := flint()
+	gate := make(chan struct{})
+	chats := make(chan proto.Envelope, 8)
+	desk := slowChatDesk(t, x, gate, chats)
+	c := helloOver(t, desk, 0, chatHello)
+	listedOver(t, c, "build-box", sample.PhoneID(x))
+	go func() {
+		_ = c.Send(proto.KindChatOpen, "o1", proto.ChatOpen{ID: sample.PhoneID(x), Host: "build-box", N: 40})
+	}()
+	if env := <-chats; env.Kind != proto.KindChatOpen {
+		t.Fatalf("build-box got %s, want the open", env.Kind)
+	}
+	if err := os.WriteFile(filepath.Join(desk.Home, ".ssh", "authorized_keys"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got proto.ChatEntries
+	for env := next(t, c, proto.KindChatEntries); ; env = next(t, c, proto.KindChatEntries) {
+		if env.ID == "o1" {
+			_ = json.Unmarshal(env.Body, &got)
+			break
+		}
+	}
+	if got.Code != proto.CodeRefused || len(got.Entries) != 0 {
+		t.Fatalf("the waiting open was answered %+v", got)
+	}
+	close(gate)
+	select {
+	case env := <-chats:
+		if env.Kind != proto.KindChatClose {
+			t.Fatalf("build-box got %s, want the close of its late stream", env.Kind)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("build-box's late stream was not closed")
+	}
+	if _, n := chatsOn(desk); n != 0 {
+		t.Fatalf("the desk still holds %d relayed chats", n)
+	}
+}
