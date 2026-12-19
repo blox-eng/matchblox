@@ -153,6 +153,7 @@ type Session struct {
 	Via    string    `json:"via,omitempty"`    // process | env: how the link was proven
 	Shells []Shell   `json:"shells,omitempty"`
 	turnAt time.Time // the newest real turn of the transcript
+	plan   string    // the plan its plan tool waits to have approved
 	outAt  time.Time // when the refusal that set Out was written
 	// TurnEnded is when the transcript's newest turn ended; zero while it
 	// runs. The service reads it, it never leaves the host.
@@ -160,6 +161,11 @@ type Session struct {
 	// View is the session's chat or terminal view; "": it has no chat. The
 	// service sets it from the session's seat.
 	View string `json:"view,omitempty"`
+	// Prompt is the menu the agent draws now, read from its pane, or the
+	// question tool's call it waits on; Mode is its permission mode, read
+	// from its footer, else from its transcript. "": not known.
+	Prompt *said.Prompt `json:"prompt,omitempty"`
+	Mode   string       `json:"mode,omitempty"`
 	// Transcript is a verified Claude Code or Codex session file, read back
 	// by the service after a step or for handover. It stays on the host.
 	Transcript string `json:"-"`
@@ -1291,6 +1297,7 @@ func (s *Sampler) readPanes(sessions []Session, idx []int, now time.Time) {
 		var kind said.Kind
 		sess.LastLine, kind = said.Screen(t)
 		sess.Wait, sess.WaitTool = waitOf(t)
+		readPrompt(sess, t)
 		if sess.Reported {
 			continue // the agent's own report says if it works or what it waits for
 		}
@@ -1329,6 +1336,28 @@ func (s *Sampler) readMenus(sessions []Session, idx []int) {
 			sess.Permits, sess.LastLine = true, line
 		}
 		sess.Wait, sess.WaitTool = waitOf(text[sess.Pane])
+		if t, ok := text[sess.Pane]; ok {
+			readPrompt(sess, t)
+		}
+	}
+}
+
+// readPrompt reads what sess asks the person from its screen: the question
+// tool's call it waits on, else the menu it draws, with the plan a plan
+// menu asks to approve. The mode its footer shows wins over its
+// transcript's.
+func readPrompt(sess *Session, screen string) {
+	switch p := said.PromptOf(screen, sess.Agent); {
+	case sess.Ask != nil:
+		sess.Prompt = &said.Prompt{Kind: said.PromptQuestion, Questions: sess.Ask.Questions, Ask: sess.Ask.ID, Typed: true}
+	case p != nil && p.Kind == said.PromptPlan:
+		p.Plan = sess.plan
+		sess.Prompt = p
+	default:
+		sess.Prompt = p
+	}
+	if m := said.Mode(screen, sess.Agent); m != "" {
+		sess.Mode = m
 	}
 }
 
@@ -1497,6 +1526,7 @@ func (s *Sampler) claudeSession(sess *Session, pid int, p procfs.Proc, key procK
 	}
 	sess.Progress, sess.LastLine, sess.Asks, sess.turnAt = u.Progress, u.LastLine, u.Asks, u.At
 	sess.Said, sess.Ask, sess.TurnEnded, sess.Failed = u.Said, u.Ask, u.Ended, u.Failed
+	sess.plan, sess.Mode = u.Plan, u.Mode
 	if !u.Ended.IsZero() && sess.Busy {
 		// Claude Code's registry says busy while background work runs; the
 		// transcript says whether a turn does. A subagent still working

@@ -41,6 +41,10 @@ type Usage struct {
 	Said     string `json:"said,omitempty"`
 	// Ask is the question tool's call that waits for its answer.
 	Ask *said.Ask `json:"ask,omitempty"`
+	// Plan is the plan the plan tool's call waits to have approved, and
+	// Mode the permission mode of the newest row that names one.
+	Plan string `json:"plan,omitempty"`
+	Mode string `json:"mode,omitempty"`
 	// Out: the newest turn was refused by the plan's limit, which resets here.
 	Out       time.Time `json:"out,omitzero"`
 	OutWindow string    `json:"out_window,omitempty"` // 5h or wk, as the refusal names it
@@ -306,6 +310,8 @@ func lastUsage(path string, size int64) (Usage, bool) {
 		}
 	}
 	u.Ask = pendingAsk(lines)
+	u.Plan = pendingPlan(lines)
+	u.Mode = newestMode(lines)
 	u.Failed = failedTurn(lines)
 	return u, found
 }
@@ -436,6 +442,36 @@ func words(text string) bool {
 // pendingAsk is the question tool's call when it is the newest tool call
 // of the main thread and no result answers it yet.
 func pendingAsk(lines [][]byte) *said.Ask {
+	id, name, input := pendingCall(lines)
+	var ask said.Ask
+	if name != said.AskTool || json.Unmarshal(input, &ask) != nil || len(ask.Questions) == 0 {
+		return nil
+	}
+	ask = ask.Clean()
+	ask.ID = id
+	return &ask
+}
+
+// planTool is Claude Code's tool that ends plan mode: it shows the plan and
+// waits for the person's approval.
+const planTool = "ExitPlanMode"
+
+// pendingPlan is the plan the plan tool's call asks to approve, when it is
+// the newest tool call of the main thread and no result answers it yet.
+func pendingPlan(lines [][]byte) string {
+	_, name, input := pendingCall(lines)
+	var in struct {
+		Plan string `json:"plan"`
+	}
+	if name != planTool || json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	return said.Clean(in.Plan)
+}
+
+// pendingCall is the newest tool call of the main thread, its id, name and
+// input, when no result answers it yet.
+func pendingCall(lines [][]byte) (id, name string, input json.RawMessage) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		l := lines[i]
 		if !bytes.Contains(l, []byte(`"tool_use"`)) || !bytes.Contains(l, []byte(`"assistant"`)) {
@@ -446,10 +482,10 @@ func pendingAsk(lines [][]byte) *said.Ask {
 			IsSidechain bool   `json:"isSidechain"`
 			Message     struct {
 				Content []struct {
-					Type  string   `json:"type"`
-					ID    string   `json:"id"`
-					Name  string   `json:"name"`
-					Input said.Ask `json:"input"`
+					Type  string          `json:"type"`
+					ID    string          `json:"id"`
+					Name  string          `json:"name"`
+					Input json.RawMessage `json:"input"`
 				} `json:"content"`
 			} `json:"message"`
 		}
@@ -457,22 +493,41 @@ func pendingAsk(lines [][]byte) *said.Ask {
 			continue
 		}
 		for _, c := range t.Message.Content {
-			if c.Type != "tool_use" || c.Name != said.AskTool || c.ID == "" || len(c.Input.Questions) == 0 {
+			if c.Type != "tool_use" || c.ID == "" {
 				continue
 			}
 			answer := []byte(`"tool_use_id":"` + c.ID + `"`)
 			for _, later := range lines[i+1:] {
 				if bytes.Contains(later, answer) {
-					return nil
+					return "", "", nil
 				}
 			}
-			ask := c.Input.Clean()
-			ask.ID = c.ID
-			return &ask
+			return c.ID, c.Name, c.Input
 		}
-		return nil
+		return "", "", nil
 	}
-	return nil
+	return "", "", nil
+}
+
+// newestMode is the permission mode the newest transcript row that names
+// one gives, or "": Claude Code writes it on each prompt.
+func newestMode(lines [][]byte) string {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !bytes.Contains(lines[i], []byte(`"permissionMode"`)) {
+			continue
+		}
+		var t struct {
+			PermissionMode string `json:"permissionMode"`
+		}
+		if json.Unmarshal(lines[i], &t) != nil {
+			continue
+		}
+		if said.IsMode("claude", t.PermissionMode) {
+			return t.PermissionMode
+		}
+		return ""
+	}
+	return ""
 }
 
 // turnEnd reads one line, newest first, until it tells whether the turn

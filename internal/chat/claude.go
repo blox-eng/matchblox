@@ -98,7 +98,7 @@ func claudeEntry(role string, b claudeBlock) (Entry, bool) {
 		}
 		return Entry{Kind: KindUser, Text: b.Text}, true
 	case b.Type == "text":
-		return Entry{Kind: KindAssistant, Text: b.Text}, true
+		return withProgress(Entry{Kind: KindAssistant, Text: b.Text}), true
 	case b.Type == "image" && role == "user":
 		return Entry{Kind: KindUser, Text: "Image", Extra: map[string]string{"image": "1"}}, true
 	case b.Type == "thinking", b.Type == "redacted_thinking":
@@ -137,6 +137,9 @@ func toolEntry(b claudeBlock) Entry {
 	if in.FilePath != "" {
 		e.Extra["path"] = in.FilePath
 	}
+	if todo, ok := claudeTodo(b.Name, b.Input, e); ok {
+		return todo
+	}
 	switch b.Name {
 	case "Edit":
 		e.Kind, e.Text = KindDiff, diffText(in.OldString, in.NewString)
@@ -157,6 +160,12 @@ func toolEntry(b claudeBlock) Entry {
 			}
 		}
 		e.Kind, e.Text = KindQuestion, strings.Join(lines, "\n")
+	case "ExitPlanMode":
+		var plan struct {
+			Plan string `json:"plan"`
+		}
+		_ = json.Unmarshal(b.Input, &plan)
+		e.Kind, e.Text = KindPlan, plan.Plan
 	}
 	return e
 }

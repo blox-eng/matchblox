@@ -30,6 +30,11 @@ type ChatPullRequest struct {
 // session in Act.ID.
 const ChatViewAct = "chat-view"
 
+// ModePrefix starts the act that switches the agent in the pane after it,
+// the listed session in Act.ID, to the mode in Act.Text: a name of
+// PhoneSession.Mode. The service presses Shift+Tab until the pane shows it.
+const ModePrefix = "mode:"
+
 // The views of a session with a chat: PhoneSession.View and ChatViewAct's text.
 const (
 	ViewChat     = "chat"

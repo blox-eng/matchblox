@@ -111,7 +111,7 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 			case b.Type == "input_image" && p.Role == "user":
 				add(i, Entry{Kind: KindUser, Text: "Image", Extra: map[string]string{"image": "1"}})
 			case b.Type == "output_text" && p.Role == "assistant":
-				add(i, Entry{Kind: KindAssistant, Text: b.Text})
+				add(i, withProgress(Entry{Kind: KindAssistant, Text: b.Text}))
 			default:
 				add(i, Entry{Kind: KindUnknown})
 			}
@@ -129,7 +129,11 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 		if p.Name == "apply_patch" {
 			_ = json.Unmarshal([]byte(p.Arguments), &args)
 		}
-		add(0, codexTool(p.Name, p.CallID, p.Arguments, args.Input))
+		e := codexTool(p.Name, p.CallID, p.Arguments, args.Input)
+		if p.Name == "update_plan" {
+			e = codexTodo(p.Arguments, e)
+		}
+		add(0, e)
 	case "custom_tool_call":
 		add(0, codexTool(p.Name, p.CallID, p.Input, p.Input))
 	case "local_shell_call":

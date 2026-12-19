@@ -16,6 +16,8 @@ const (
 	KindResult    Kind = "result"
 	KindDiff      Kind = "diff"
 	KindQuestion  Kind = "question"
+	KindTodo      Kind = "todo"
+	KindPlan      Kind = "plan"
 	KindDivider   Kind = "divider"
 	KindUnknown   Kind = "unknown"
 	KindCut       Kind = "cut"

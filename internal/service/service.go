@@ -1660,8 +1660,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown, placed = true, a.FromPlaced
 		}
-		switch a.RecID {
-		case proto.ChatSendAct, proto.ChatDestinationsAct, proto.ChatHandoffAct, proto.ChatViewAct:
+		switch {
+		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,
+			a.RecID == proto.ChatViewAct, strings.HasPrefix(a.RecID, proto.ModePrefix):
 			go func(id string) {
 				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
 				res.ActID = id

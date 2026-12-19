@@ -191,6 +191,10 @@ type PhoneSession struct {
 	HeldUntil time.Time `json:"held_until,omitzero"`
 	// View is the session's chat or terminal view; "": it has no chat.
 	View string `json:"view,omitempty"`
+	// Prompt is what the agent asks the person now; Mode is its permission
+	// mode, a name ModePrefix's act takes. Older apps ignore both.
+	Prompt *said.Prompt `json:"prompt,omitempty"`
+	Mode   string       `json:"mode,omitempty"`
 }
 
 type PhoneChain struct {
@@ -240,6 +244,8 @@ func Phone(doc state.Doc, host string) PhoneState {
 			StatusAt: s.StatusAt,
 			Place:    s.Place,
 			View:     s.View,
+			Prompt:   s.Prompt,
+			Mode:     s.Mode,
 		}
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
@@ -43,6 +45,13 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	if a.RecID == proto.ChatViewAct && viewOf(sessions[at].Agent, "") == "" {
 		return refuseText("This session has no chat.")
 	}
+	modePane, mode := strings.CutPrefix(a.RecID, proto.ModePrefix)
+	if mode && modePane != sessions[at].Pane {
+		return refuseText(notOnList)
+	}
+	if mode && !said.IsMode(sessions[at].Agent, a.Text) {
+		return refuseText("That is not a mode of " + sessions[at].Agent + ".")
+	}
 	if host != "" {
 		s.mu.Lock()
 		links := s.links
@@ -56,6 +65,9 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	x := sessions[at]
 	if x.Pane == "" || x.PID <= 0 {
 		return refuseText(sessionEnded)
+	}
+	if mode {
+		return s.switchMode(ctx, x, a.Text)
 	}
 	switch a.RecID {
 	case proto.ChatDestinationsAct:

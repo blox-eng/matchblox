@@ -6,6 +6,10 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/blox-eng/matchblox/internal/said"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // TestChatFramesRoundTrip pins each chat frame's kind and JSON keys, which
@@ -94,5 +98,37 @@ func TestHelloReadsChat(t *testing.T) {
 	}
 	if ReadChat != "chat" {
 		t.Errorf("ReadChat = %q, want chat", ReadChat)
+	}
+}
+
+// TestPhoneCarriesThePromptAndTheMode: a session's prompt and mode reach
+// the phone as the sampler read them, and an older app sees no new key
+// when there is neither.
+func TestPhoneCarriesThePromptAndTheMode(t *testing.T) {
+	prompt := &said.Prompt{Kind: said.PromptPermission, Tool: "Bash", Detail: "rm -rf build", Title: "Do you want to proceed?",
+		Options: []said.PromptOption{{N: 1, Text: "Yes"}, {N: 2, Text: "No, and tell Claude what to do differently (esc)", Typed: true}}, Sign: "0a1b2c3d4e5f6a7b"}
+	doc := state.Doc{Sessions: []sample.Session{
+		{PID: 11, Start: 3, Pane: "%1", Agent: "claude", Prompt: prompt, Mode: "acceptEdits"},
+		{PID: 12, Start: 3, Pane: "%2", Agent: "claude"},
+	}}
+	p := Phone(doc, "desk")
+	if got := p.Sessions[0]; got.Prompt != prompt || got.Mode != "acceptEdits" {
+		t.Fatalf("got prompt %+v, mode %q", got.Prompt, got.Mode)
+	}
+	b, err := json.Marshal(p.Sessions[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"mode":"acceptEdits"`, `"prompt":{"kind":"permission","tool":"Bash","detail":"rm -rf build","title":"Do you want to proceed?","options":[{"n":1,"text":"Yes"},{"n":2,"text":"No, and tell Claude what to do differently (esc)","typed":true}],"sign":"0a1b2c3d4e5f6a7b"}`} {
+		if !bytes.Contains(b, []byte(want)) {
+			t.Errorf("the session writes %s, want %s in it", b, want)
+		}
+	}
+	b, err = json.Marshal(p.Sessions[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte(`"prompt"`)) || bytes.Contains(b, []byte(`"mode"`)) {
+		t.Errorf("a session with no prompt or mode writes %s", b)
 	}
 }
