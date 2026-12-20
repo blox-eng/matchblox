@@ -201,8 +201,8 @@ struct MacWindow: View {
                                     self.pane?.close()
                                     self.pane = MacPane(target: target, link: (core, target.host.label), machine: pane.machine)
                                 }
-                                chatSession = id
-                                chatAgent = next
+                                self.chatSession = id
+                                self.chatAgent = next
                             }
                             .opacity(showsTranscript ? 1 : 0)
                             .allowsHitTesting(showsTranscript)
