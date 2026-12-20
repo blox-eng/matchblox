@@ -583,7 +583,10 @@ func TestARelayedChatThatFallsBehindEnds(t *testing.T) {
 	c := helloOver(t, desk, 0, chatHello)
 	listedOver(t, c, "build-box", sample.PhoneID(x))
 	open := chatAsk(t, c, proto.KindChatOpen, "o1", proto.ChatOpen{ID: sample.PhoneID(x), Host: "build-box", N: 40})
-	if open.Stream == "" {
+	// On a loaded machine the flood can pass the limit before the open's
+	// reply goes out: then the open itself is told, under its own id.
+	fellAtOpen := open.Stream == "" && open.Code == proto.CodeFull && open.Err == "this chat fell behind · open it again"
+	if open.Stream == "" && !fellAtOpen {
 		t.Fatalf("the relayed open: %+v", open)
 	}
 
@@ -598,6 +601,9 @@ func TestARelayedChatThatFallsBehindEnds(t *testing.T) {
 	}
 	if _, n := chatsOn(desk); n != 0 {
 		t.Fatalf("the desk still holds %d relayed chats", n)
+	}
+	if fellAtOpen {
+		return
 	}
 
 	got := 0

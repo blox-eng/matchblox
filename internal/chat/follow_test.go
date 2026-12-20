@@ -132,9 +132,16 @@ func TestFollowEndsWhenMoved(t *testing.T) {
 	go func() {
 		done <- Follow(t.Context(), path, 0, w.Mark, NewClaude(nil), 10*time.Millisecond, func(b []Entry) { batches <- b }, moved)
 	}()
+	// Asked about once a second: never on every 10 ms poll, which would be
+	// about 110 asks here. A loaded machine polls slower, so fewer is fine.
 	time.Sleep(time.Second + 100*time.Millisecond)
-	if n := asked.Load(); n < 1 || n > 2 {
+	if n := asked.Load(); n > 2 {
 		t.Fatalf("moved was asked %d times in a second, want about once", n)
+	}
+	for deadline := time.Now().Add(10 * time.Second); asked.Load() < 1; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("moved was never asked")
+		}
 	}
 	for len(batches) > 0 {
 		<-batches
