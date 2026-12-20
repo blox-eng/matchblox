@@ -1605,8 +1605,15 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			case <-cl.kick:
 			}
 			if phone {
-				st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device), keys, host8)
-				if !ok || !cl.changed(st) {
+				paired := s.pairedPhone(cl.device)
+				st, ok := s.phoneStateFor(cl.reviews && paired, keys, host8)
+				if !ok {
+					continue
+				}
+				if paired {
+					s.ticketPrompts(&st, cl.device)
+				}
+				if !cl.changed(st) {
 					continue
 				}
 				s.noteListed(st)

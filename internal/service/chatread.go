@@ -52,6 +52,9 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	if mode && !said.IsMode(sessions[at].Agent, a.Text) {
 		return refuseText("That is not a mode of " + sessions[at].Agent + ".")
 	}
+	if mode && said.Widens(a.Text) && a.Confirm != "y" {
+		return refuseText("Runs without asking. Confirm to switch.")
+	}
 	if host != "" {
 		s.mu.Lock()
 		links := s.links

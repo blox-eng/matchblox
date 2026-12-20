@@ -39,6 +39,9 @@ type Prompt struct {
 	Plan string `json:"plan,omitempty"`
 	// Sign is menu.Sign of the screen the options were read from.
 	Sign string `json:"sign,omitempty"`
+	// Ticket lets the paired phone whose snapshot carries it pick any
+	// option of this menu once, with choose:. The service sets it.
+	Ticket string `json:"ticket,omitempty"`
 }
 
 // PromptOption is one option of a menu, by its number, in its own words.

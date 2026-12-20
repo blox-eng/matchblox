@@ -20,6 +20,8 @@ var footers = map[string]string{
 	"default":     "⏸ manual mode on",
 	"acceptEdits": "⏵⏵ accept edits on (shift+tab to cycle)",
 	"plan":        "⏸ plan mode on (shift+tab to cycle)",
+	// Not captured: the words follow the others'.
+	"bypassPermissions": "⏵⏵ bypass permissions on (shift+tab to cycle)",
 }
 
 func footerScreen(mode string) string {
@@ -138,13 +140,13 @@ func TestASwitchThatNeverArrivesStopsAfterFivePresses(t *testing.T) {
 
 func TestTheModeSwitchStopsAtItsTarget(t *testing.T) {
 	_, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
-	if got := p.act(t, "edits", modeAct(viewAPI.Pane, viewAPI, "acceptEdits")); got.Err != "" {
+	if got := p.act(t, "edits", confirmed(modeAct(viewAPI.Pane, viewAPI, "acceptEdits"))); got.Err != "" {
 		t.Fatalf("to accept edits: %q", got.Err)
 	}
 	if n := m.pressed(); n != 2 {
 		t.Fatalf("%d presses from auto to accept edits, want 2", n)
 	}
-	if got := p.act(t, "again", modeAct(viewAPI.Pane, viewAPI, "acceptEdits")); got.Err != "" || m.pressed() != 2 {
+	if got := p.act(t, "again", confirmed(modeAct(viewAPI.Pane, viewAPI, "acceptEdits"))); got.Err != "" || m.pressed() != 2 {
 		t.Fatalf("the mode it is in: %q after %d presses", got.Err, m.pressed())
 	}
 }
@@ -161,5 +163,42 @@ func TestAModeSwitchPressesNothingAtAMenu(t *testing.T) {
 	}
 	if n := m.pressed(); n != 0 {
 		t.Fatalf("%d presses at a menu", n)
+	}
+}
+
+func confirmed(a proto.Act) proto.Act {
+	a.Confirm = "y"
+	return a
+}
+
+// TestAWideningModeNeedsConfirm: accept edits, auto and bypass run
+// without asking, so the phone confirms them; plan and default need not.
+func TestAWideningModeNeedsConfirm(t *testing.T) {
+	for _, mode := range []string{"acceptEdits", "auto", "bypassPermissions"} {
+		_, p, m := modeDesk(t, "plan", "default", "acceptEdits", "auto", "bypassPermissions")
+		if got := p.act(t, "bare", modeAct(viewAPI.Pane, viewAPI, mode)); got.Err != "Runs without asking. Confirm to switch." {
+			t.Fatalf("%s without confirm: %q", mode, got.Err)
+		}
+		if n := m.pressed(); n != 0 {
+			t.Fatalf("%s without confirm: %d presses", mode, n)
+		}
+		if got := p.act(t, "confirmed", confirmed(modeAct(viewAPI.Pane, viewAPI, mode))); got.Err != "" {
+			t.Fatalf("%s with confirm: %q", mode, got.Err)
+		}
+		if got := m.screen(); !strings.Contains(got, footers[mode]) && mode != "bypassPermissions" {
+			t.Fatalf("%s with confirm: the pane shows %q", mode, got)
+		}
+	}
+}
+
+func TestANarrowingModeNeedsNoConfirm(t *testing.T) {
+	_, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	for _, mode := range []string{"plan", "default"} {
+		if got := p.act(t, mode, modeAct(viewAPI.Pane, viewAPI, mode)); got.Err != "" {
+			t.Fatalf("%s: %q", mode, got.Err)
+		}
+		if got := m.screen(); !strings.Contains(got, footers[mode]) {
+			t.Fatalf("%s: the pane shows %q", mode, got)
+		}
 	}
 }

@@ -70,6 +70,12 @@ func IsMode(agent, mode string) bool {
 	return false
 }
 
+// Widens tells if mode lets the agent run without asking: accept edits,
+// auto and bypass. A switch to one is confirmed first.
+func Widens(mode string) bool {
+	return mode == "acceptEdits" || mode == "auto" || mode == "bypassPermissions"
+}
+
 // ModeLabel is a mode in words a person reads: "plan mode".
 func ModeLabel(mode string) string {
 	for _, c := range claudeModes {

@@ -177,9 +177,11 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		return res, true
 	}
 	if prefix == proto.ChoosePrefix {
-		if !s.takeTicket(host, pane, a) {
+		t, ok := s.takeTicket(host, pane, a)
+		if !ok {
 			return proto.Result{Err: "not sent: only the console or your paired phone answers a menu"}, true
 		}
+		a.PID, a.Start = t.pid, t.start
 		// The desk checked the ticket; build-box checks its menu as it
 		// does a console's pick.
 		a.Ticket, a.Confirm = "", "y"
