@@ -92,10 +92,10 @@ func (s *Service) addAccount(ctx context.Context, n proto.AccountAct) proto.Resu
 	notes := prepareNotes(acct, rep, nil)
 	if n.Agent == "claude" && acct.mode != accounts.Empty {
 		if _, err := accounts.CopyMCP(s.home(), "", acct.folder); err != nil {
-			notes = append(notes, "MCP servers not copied: "+err.Error())
+			notes = append(notes, proto.NotCopied+"MCP servers: "+err.Error())
 		}
 		if err := accounts.ShareFirstRun(s.home(), acct.folder); err != nil {
-			notes = append(notes, "first run not shared: "+err.Error())
+			notes = append(notes, proto.NotCopied+"the first run: "+err.Error())
 		}
 	}
 	notes = append(notes, s.shareTrust(n.Agent, acct)...)
@@ -116,7 +116,7 @@ func (s *Service) shareTrust(agent string, acct *onAccount) []string {
 		return nil
 	}
 	if err := accounts.ShareTrust(s.home(), acct.folder); err != nil {
-		return []string{"folder trust not shared: " + err.Error()}
+		return []string{proto.NotCopied + "folder trust: " + err.Error()}
 	}
 	return nil
 }

@@ -195,3 +195,13 @@ func TestAnAgentMovesNoSession(t *testing.T) {
 		}
 	}
 }
+
+// A note on what did not come along is no failure: the start ran.
+func TestAStartWithNoTrustToShareRanAllTheSame(t *testing.T) {
+	s, _, _, work := moveTest(t)
+	writeTest(t, filepath.Join(work, ".claude.json"), "{")
+	res := s.act(t.Context(), newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"}))
+	if notes, ran := proto.StartNotes(res); !ran || len(notes) != 1 || !strings.Contains(notes[0], "folder trust") {
+		t.Errorf("%+v reads as %q, ran %v", res, notes, ran)
+	}
+}
