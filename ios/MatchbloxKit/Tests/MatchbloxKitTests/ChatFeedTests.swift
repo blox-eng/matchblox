@@ -213,6 +213,36 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(chat.state, .failed("Can't open this chat. Open the terminal."))
     }
 
+    func testAWindowAfterTheOpenWaitStillPages() {
+        let chat = feed()
+        clock.advance(5)
+        chat.tick()
+        XCTAssertEqual(chat.state, .failed("Can't open this chat. Open the terminal."))
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")], more: true))
+        XCTAssertEqual(chat.state, .live)
+        XCTAssertTrue(chat.more)
+    }
+
+    func testTheDotsStopWhenTheTurnEndedBeforeTheConfirm() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        await chat.send("fix the test").value
+        chat.session(busy: true)
+        chat.session(busy: false)
+        XCTAssertTrue(chat.working, "the transcript lacks the message yet")
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u2#0", "user", "fix the test")]))
+        XCTAssertFalse(chat.working)
+    }
+
+    func testTheDotsStopWhenASendIsNotConfirmed() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        await chat.send("fix the test").value
+        clock.advance(60)
+        chat.tick()
+        XCTAssertFalse(chat.working)
+    }
+
     func testEmpty() {
         let chat = feed()
         chat.receive(ChatEntries(stream: "c1"))

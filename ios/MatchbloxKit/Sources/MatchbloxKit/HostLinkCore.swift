@@ -476,7 +476,14 @@ public actor HostLinkCore {
             } else if !request.isEmpty, let key = chats.first(where: { $0.value.request == request })?.key {
                 deliverChat(key, frame, answers: true)
             } else if !frame.stream.isEmpty, let key = chats.first(where: { $0.value.stream == frame.stream })?.key {
-                deliverChat(key, frame, answers: false)
+                if request.isEmpty, !frame.err.isEmpty, frame.code.isEmpty, frame.entries.isEmpty {
+                    // The desk lost the machine the chat ran on and ended its stream.
+                    chats[key]?.stream = nil
+                    chats[key]?.request = nil
+                    await sendChatOpen(key)
+                } else {
+                    deliverChat(key, frame, answers: false)
+                }
             }
         case .pong, .reaching:
             break

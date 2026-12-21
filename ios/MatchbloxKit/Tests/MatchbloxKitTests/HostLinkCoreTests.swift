@@ -255,6 +255,62 @@ final class HostLinkCoreTests: XCTestCase {
         withExtendedLifetime(chat) {}
     }
 
+    /// The desk lost the machine a relayed chat ran on: the chat opens again after the newest
+    /// entry it holds, and the dead stream's line never reaches it.
+    func testARelayedChatThatEndsResumes() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        var chat = await core.openChat(id: id, host: "build-box", n: 40).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        await until("the chat open") { await sent("chat-open", on: link).count == 1 }
+        let opens = await sent("chat-open", on: link)
+        let request = try XCTUnwrap(opens.first?["id"] as? String)
+        let window = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u1#0", at: "7:0", kind: "user", text: "hi", segment: 7)])
+        await link.say(try envelope("chat-entries", id: request, window))
+        let first = await chat.next()
+        XCTAssertEqual(first, window)
+
+        await link.say(try envelope("chat-entries", ChatEntries(stream: "c1", err: "build-box: the link ended")))
+        await until("the resume") { await sent("chat-resume", on: link).count == 1 }
+        let resumes = await sent("chat-resume", on: link)
+        let resume = try XCTUnwrap(resumes.first?["body"] as? [String: Any])
+        XCTAssertEqual(resume["after"] as? String, "7:0|u1#0")
+        XCTAssertEqual(resume["host"] as? String, "build-box")
+
+        let resumed = ChatEntries(stream: "c2", entries: [ChatEntry(id: "u2#0", at: "7:40", kind: "assistant", text: "back", segment: 7)])
+        let again = try XCTUnwrap(resumes.first?["id"] as? String)
+        await link.say(try envelope("chat-entries", id: again, resumed))
+        let next = await chat.next()
+        XCTAssertEqual(next, resumed, "the chat hears the resume, not the dead stream's line")
+        let resumesAfter = await sent("chat-resume", on: link)
+        XCTAssertEqual(resumesAfter.count, 1)
+    }
+
+    /// A chat left before its answer: the host opened it anyway, so its stream closes once.
+    func testLeavingAChatWhileOpeningClosesItsStream() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        let leaving = await core.openChat(id: id, n: 40)
+        let reading = Task { for await _ in leaving {} }
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("the chat open") { await sent("chat-open", on: link).count == 1 }
+        reading.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+
+        let opens = await sent("chat-open", on: link)
+        let request = try XCTUnwrap(opens.first?["id"] as? String)
+        await link.say(try envelope("chat-entries", id: request, ChatEntries(stream: "c1")))
+        await until("the close") { await sent("chat-close", on: link).count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        let closes = await sent("chat-close", on: link)
+        XCTAssertEqual(closes.count, 1)
+        XCTAssertEqual((closes.first?["body"] as? [String: Any])?["stream"] as? String, "c1")
+    }
+
     func testAChangedHostKeyNeverRedials() async throws {
         let link = FakeLink(failures: [.hostKeyChanged, .hostKeyChanged])
         let core = HostLinkCore(transport: link, label: "desk")

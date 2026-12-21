@@ -59,6 +59,10 @@ public final class ChatFeed {
 
     private var busy: Bool = false
     private var waiting: Bool = false
+    /// The snapshot said busy since the last send: a not-busy one now means the turn ended.
+    private var sawBusy: Bool = false
+    /// A window came: later frames add to it.
+    private var hasWindow: Bool = false
     private var stream: String = ""
     private let n: Int
     private let link: ChatLink
@@ -88,20 +92,23 @@ public final class ChatFeed {
             anchor = entries.first?.id
             entries = Self.unique(frame.entries.filter { !known.contains($0.id) } + entries)
             more = frame.more
-        } else if frame.replace || state == .loading {
+        } else if frame.replace || !hasWindow {
             entries = Self.unique(frame.entries)
             more = frame.more
+            hasWindow = true
         } else {
             entries = Self.unique(entries + frame.entries)
         }
         confirm(frame.older ? [] : frame.entries.filter { $0.kind == "user" && !known.contains($0.id) })
         state = entries.isEmpty ? .empty : .live
+        if sawBusy { settle() }
     }
 
     /// The snapshot's `busy` for this session.
     public func session(busy: Bool) {
         self.busy = busy
-        if !busy, !sending.contains(where: { $0.phase == .sending }) { waiting = false }
+        if busy { sawBusy = true }
+        settle()
     }
 
     /// Shows the message at once as `.sending`, then sends it.
@@ -110,6 +117,7 @@ public final class ChatFeed {
         let bubble = Sending(id: UUID(), text: text, at: now(), phase: .sending)
         sending.append(bubble)
         waiting = true
+        sawBusy = false
         return deliver(bubble.id)
     }
 
@@ -120,6 +128,7 @@ public final class ChatFeed {
             sending[i].phase = .sending
             sending[i].at = now()
             waiting = true
+            sawBusy = false
         }
         return deliver(id)
     }
@@ -136,9 +145,12 @@ public final class ChatFeed {
         if state == .loading, at.timeIntervalSince(opened) >= Self.openWait {
             state = .failed(Self.openFailed)
         }
+        var lapsed = false
         for i in sending.indices where sending[i].phase == .sending && at.timeIntervalSince(sending[i].at) >= Self.confirmWait {
             sending[i].phase = .unconfirmed(Self.notConfirmed)
+            lapsed = true
         }
+        if lapsed || sawBusy { settle() }
     }
 
     /// Forgets every entry and message.
@@ -157,9 +169,14 @@ public final class ChatFeed {
             } catch {
                 guard let i = sending.firstIndex(where: { $0.id == id }) else { return }
                 sending[i].phase = .failed(Self.notSent)
-                if !sending.contains(where: { $0.phase == .sending }) { waiting = false }
+                settle()
             }
         }
+    }
+
+    /// The dots stop once the agent is not busy and no message waits for the transcript.
+    private func settle() {
+        if !busy, !sending.contains(where: { $0.phase == .sending }) { waiting = false }
     }
 
     /// A new user entry with a message's words, inside a minute of its send, takes its place.
