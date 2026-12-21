@@ -49,3 +49,21 @@ func ShareTrust(home, folder string) error {
 		return true, o.set("projects", to)
 	})
 }
+
+const firstRunKey = "hasCompletedOnboarding"
+
+// ShareFirstRun marks Claude Code's first run as done on an account when it
+// is done on the default, so its first session opens on the prompt.
+func ShareFirstRun(home, folder string) error {
+	src, _, err := readObject(claudeConfig(home, ""))
+	if err != nil || string(src[firstRunKey]) != "true" {
+		return err
+	}
+	return changeObject(claudeConfig(home, folder), func(o object) (bool, error) {
+		if string(o[firstRunKey]) == "true" {
+			return false, nil
+		}
+		o[firstRunKey] = []byte("true")
+		return true, nil
+	})
+}

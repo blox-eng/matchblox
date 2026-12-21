@@ -161,6 +161,9 @@ func (a *accounts) claudeAccount(e agentEnv) string {
 	return v
 }
 
+// LoginLabel is a login as a session's Account and a limit's Account name it.
+func LoginLabel(l acct.Login) string { return label(l.Email, l.Plan) }
+
 // loginLabel is a login's email and plan as a label: "" for a file that
 // does not read.
 func loginLabel(read func([]byte) (acct.Login, error)) func([]byte) string {
@@ -169,7 +172,7 @@ func loginLabel(read func([]byte) (acct.Login, error)) func([]byte) string {
 		if err != nil {
 			return ""
 		}
-		return label(l.Email, l.Plan)
+		return LoginLabel(l)
 	}
 }
 

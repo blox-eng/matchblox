@@ -221,6 +221,11 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: scanRefused}
 		}
 	}
+	if strings.HasPrefix(a.RecID, proto.AccountPrefix) { // nor does it sign in: no stoker order allows it
+		if _, ok := s.sessionAt(a.From); agent || ok || a.Phone != "" {
+			return proto.Result{Err: noAccounts}
+		}
+	}
 	if personsOwn(a.RecID) && !agent { // likewise for a door and an update: they change the person's files
 		if _, ok := s.sessionAt(a.From); ok {
 			if a.RecID == proto.HostUpdateAct {
@@ -265,16 +270,17 @@ func yours(recID string) bool {
 }
 
 // personsOwn are the acts that change the person's own files or binary: a
-// door, and the update of a host. No agent's pane sends them, whatever
+// door, an account, and the update of a host. No agent's pane sends them, whatever
 // its hello says.
 func personsOwn(recID string) bool {
-	return strings.HasPrefix(recID, "door:") || recID == proto.HostUpdateAct
+	return strings.HasPrefix(recID, "door:") || strings.HasPrefix(recID, proto.AccountPrefix) || recID == proto.HostUpdateAct
 }
 
 const (
 	noPaste      = "only you paste, at a console"
 	noDoor       = "only you open or close a door, at a console"
 	noHostUpdate = "only you update matchblox, at a console"
+	noAccounts   = "only you manage accounts, at a console"
 )
 
 func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
@@ -298,6 +304,9 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 	}
 	if host, ok := strings.CutPrefix(a.RecID, redialPrefix); ok {
 		return s.redial(host)
+	}
+	if strings.HasPrefix(a.RecID, proto.AccountPrefix) {
+		return s.accountAct(ctx, a)
 	}
 	if verb, ok := strings.CutPrefix(a.RecID, "stoker:"); ok {
 		switch verb {

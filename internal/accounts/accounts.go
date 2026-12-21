@@ -265,3 +265,28 @@ func Under(root, dir string) bool {
 	rel, err := filepath.Rel(resolve(root), resolve(dir))
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
+
+// SignInArgv is the command that signs agent's folder ("" for the default)
+// in, without a session: the agent's own sign-in, in the terminal it runs
+// in. bin is the agent's binary.
+func SignInArgv(agent, bin, folder string) []string {
+	argv := []string{"env"}
+	for _, name := range SignIn(agent) {
+		argv = append(argv, "-u", name)
+	}
+	var args []string
+	switch {
+	case folder != "":
+		argv = append(argv, Env(agent, folder, false)...)
+		args = Args(agent)
+	case canon(agent) == "claude": // a tmux server can carry another folder
+		argv = append(argv, "-u", "CLAUDE_CONFIG_DIR")
+	case canon(agent) == "codex":
+		argv = append(argv, "-u", "CODEX_HOME")
+	}
+	argv = append(append(argv, bin), args...)
+	if canon(agent) == "codex" {
+		return append(argv, "login", "--device-auth") // no port: it works over ssh
+	}
+	return append(argv, "auth", "login")
+}

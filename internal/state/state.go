@@ -17,6 +17,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/idle"
+	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -24,6 +25,24 @@ import (
 	"github.com/blox-eng/matchblox/internal/statefile"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
+
+// Login is one account folder of an agent and the login it holds.
+type Login struct {
+	Agent string `json:"agent"`
+	Name  string `json:"name"`          // as Accounts lists it
+	Dir   string `json:"dir,omitempty"` // empty: the default
+	// Login is the email and the plan. Empty: not signed in.
+	Login string `json:"login,omitempty"`
+	// Same is the earlier account of the agent that holds the same login.
+	Same string `json:"same,omitempty"`
+	Live int    `json:"live,omitempty"` // the sessions that run on it
+	// SignIn is the tmux session a sign-in of it is open in.
+	SignIn string `json:"sign_in,omitempty"`
+	Err    string `json:"err,omitempty"` // why the login did not read
+	// Windows are the login's last reading, taken At. Nil: none yet.
+	At      time.Time       `json:"at,omitzero"`
+	Windows []limits.Window `json:"windows,omitempty"`
+}
 
 // Doc is everything the console knows at one moment.
 type Doc struct {
@@ -57,6 +76,10 @@ type Doc struct {
 	// sessions run on (by path, "~/" for one under home). Agents without
 	// accounts have no entry.
 	Accounts map[string][]string `json:"accounts,omitempty"`
+	// Logins are the accounts of Claude Code and Codex, each with the login
+	// its folder holds: the rows of the Accounts view. Nil: a service older
+	// than the view.
+	Logins []Login `json:"logins,omitempty"`
 	// AccountsSkipped are, per agent, the folders under matchblox's root that
 	// Accounts does not list, each with why: a name that fails the rule, or
 	// the root itself when it cannot be read. The new-session form says so.
