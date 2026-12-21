@@ -1,7 +1,6 @@
 package sample
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -137,20 +136,9 @@ func readCached[T any](m map[string]cached[T], path string, parse func([]byte) T
 	return v
 }
 
-var claudePlans = map[string]string{"claude_max": "Max", "claude_pro": "Pro", "claude_team": "Team", "claude_enterprise": "Enterprise"}
-
 // IsPlan reports whether word is a plan an account label can end in: "Max",
 // "Pro", never a team's name.
-func IsPlan(word string) bool {
-	for _, plans := range []map[string]string{claudePlans, codexPlans} {
-		for _, p := range plans {
-			if p == word {
-				return true
-			}
-		}
-	}
-	return false
-}
+func IsPlan(word string) bool { return acct.IsPlan(word) }
 
 // claudeProvider serves a Claude Code session: a cloud, else Anthropic.
 func claudeProvider(e agentEnv) string {
@@ -166,25 +154,24 @@ func (a *accounts) claudeAccount(e agentEnv) string {
 	if e.cloud != "" || e.claudeJSON == "" {
 		return ""
 	}
-	v := readCached(a.labels, e.claudeJSON, func(b []byte) string {
-		var f struct {
-			OAuth *struct {
-				Email   string `json:"emailAddress"`
-				OrgType string `json:"organizationType"`
-			} `json:"oauthAccount"`
-		}
-		if json.Unmarshal(b, &f) != nil || f.OAuth == nil || f.OAuth.Email == "" {
-			return ""
-		}
-		return label(f.OAuth.Email, claudePlans[f.OAuth.OrgType])
-	})
+	v := readCached(a.labels, e.claudeJSON, loginLabel(acct.ClaudeLogin))
 	if v == "" && e.apiKey {
 		return "API key"
 	}
 	return v
 }
 
-var codexPlans = map[string]string{"free": "Free", "go": "Go", "plus": "Plus", "pro": "Pro", "team": "Team", "business": "Business", "enterprise": "Enterprise", "edu": "Edu"}
+// loginLabel is a login's email and plan as a label: "" for a file that
+// does not read.
+func loginLabel(read func([]byte) (acct.Login, error)) func([]byte) string {
+	return func(b []byte) string {
+		l, err := read(b)
+		if err != nil {
+			return ""
+		}
+		return label(l.Email, l.Plan)
+	}
+}
 
 // codexAccount reads auth.json: a ChatGPT login shows the email and plan
 // from the claims of its id token (decoded, never verified or kept); an API
@@ -193,53 +180,11 @@ func (a *accounts) codexAccount(e agentEnv) string {
 	if e.codexHome == "" { // another home: its auth.json decides, not its environment
 		return ""
 	}
-	v := readCached(a.labels, joinIn(e.codexHome, "auth.json"), func(b []byte) string {
-		var f struct {
-			Mode   string          `json:"auth_mode"`
-			Key    json.RawMessage `json:"OPENAI_API_KEY"`
-			Tokens *struct {
-				ID string `json:"id_token"`
-			} `json:"tokens"`
-		}
-		if json.Unmarshal(b, &f) != nil {
-			return ""
-		}
-		if f.Mode != "apikey" && f.Tokens != nil {
-			if email, plan := idClaims(f.Tokens.ID); email != "" {
-				return label(email, codexPlans[plan])
-			}
-		}
-		if f.Mode == "apikey" || (len(f.Key) > 0 && string(f.Key) != "null" && string(f.Key) != `""`) {
-			return "API key"
-		}
-		return ""
-	})
+	v := readCached(a.labels, joinIn(e.codexHome, "auth.json"), loginLabel(acct.CodexLogin))
 	if v == "" && e.apiKey {
 		return "API key"
 	}
 	return v
-}
-
-// idClaims returns the email and the ChatGPT plan from a JWT's payload.
-func idClaims(jwt string) (email, plan string) {
-	parts := strings.Split(jwt, ".")
-	if len(parts) != 3 {
-		return "", ""
-	}
-	b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return "", ""
-	}
-	var c struct {
-		Email string `json:"email"`
-		Auth  struct {
-			Plan string `json:"chatgpt_plan_type"`
-		} `json:"https://api.openai.com/auth"`
-	}
-	if json.Unmarshal(b, &c) != nil {
-		return "", ""
-	}
-	return c.Email, c.Auth.Plan
 }
 
 // cursorAccount reads the login Cursor's CLI keeps in its cli-config.json:
