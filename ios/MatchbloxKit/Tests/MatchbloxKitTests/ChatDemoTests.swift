@@ -110,4 +110,26 @@ final class ChatDemoTests: XCTestCase {
         chat.handoff(to: .claude)
         XCTAssertEqual(chat.mode, .default)
     }
+
+    /// While the demo's Claude works, a picked mode waits for its turn to end; the running
+    /// mode cancels it.
+    func testTheDemosClaudeQueuesAModeWhileItWorks() {
+        var chat = ChatDemo()
+        XCTAssertTrue(chat.send())
+        XCTAssertTrue(chat.working)
+        XCTAssertTrue(chat.switchMode(to: .plan))
+        XCTAssertEqual(chat.mode, .default, "the running mode stays")
+        XCTAssertEqual(chat.next, .plan)
+        XCTAssertFalse(chat.switchMode(to: .auto), "a widening pick still asks")
+        XCTAssertEqual(chat.next, .plan)
+        XCTAssertTrue(chat.switchMode(to: .default))
+        XCTAssertNil(chat.next, "the running mode cancels")
+        XCTAssertTrue(chat.switchMode(to: .plan))
+        chat.endTurn()
+        XCTAssertFalse(chat.working)
+        XCTAssertEqual(chat.mode, .plan)
+        XCTAssertNil(chat.next)
+        XCTAssertTrue(chat.switchMode(to: .default))
+        XCTAssertEqual(chat.mode, .default, "an idle agent switches at once")
+    }
 }

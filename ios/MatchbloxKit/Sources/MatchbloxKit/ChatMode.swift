@@ -52,6 +52,12 @@ public enum ChatMode: String, CaseIterable, Sendable {
         tint == .amber ? "Runs without asking" : nil
     }
 
+    /// The chip's words for the mode while it waits for the agent's turn to end.
+    public var queuedLabel: String { label + " · after this turn" }
+
+    /// The line over the input while the mode waits for the agent's turn to end.
+    public var queuedNote: String { label + " applies after this turn." }
+
     /// The word on an edit's row.
     public var editLabel: String {
         self == .acceptEdits ? "Applied" : "Changed"

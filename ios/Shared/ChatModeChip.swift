@@ -23,9 +23,12 @@ extension ChatMode {
 }
 
 /// The agent's mode, as a chip by the input with a menu of the modes. A mode that runs without
-/// asking is picked only after "Runs without asking. Switch?".
+/// asking is picked only after "Runs without asking. Switch?". A mode picked while the agent
+/// works shows beside it as "after this turn"; picking the running mode then cancels it.
 struct ChatModeChip: View {
     let mode: ChatMode
+    /// The mode that waits for the agent's turn to end.
+    var next: ChatMode?
     /// The person picked a mode; `confirmed` is their yes to one that runs without asking.
     let onSwitch: (ChatMode, _ confirmed: Bool) -> Void
 
@@ -41,6 +44,8 @@ struct ChatModeChip: View {
                 } label: {
                     if choice == mode {
                         Label(choice.label, systemImage: "checkmark")
+                    } else if choice == next {
+                        Label(choice.queuedLabel, systemImage: "clock")
                     } else {
                         Text(choice.label)
                     }
@@ -50,6 +55,12 @@ struct ChatModeChip: View {
             HStack(spacing: 5) {
                 Image(systemName: mode.symbol).imageScale(.small)
                 Text(mode.label).lineLimit(1)
+                if let next {
+                    Text(next.queuedLabel)
+                        .lineLimit(1)
+                        .foregroundStyle(Theme.muted)
+                        .transition(.opacity)
+                }
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(mode.color ?? Theme.muted)
@@ -60,12 +71,13 @@ struct ChatModeChip: View {
             .frame(minHeight: 44)
             .contentShape(Rectangle())
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.3, dampingFraction: 0.85), value: mode)
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.3, dampingFraction: 0.85), value: next)
         }
         .menuIndicator(.hidden)
         .buttonStyle(.plain)
         .fixedSize()
         .accessibilityLabel("Mode")
-        .accessibilityValue(mode.label)
+        .accessibilityValue(next.map { "\(mode.label), \($0.label) after this turn" } ?? mode.label)
         .accessibilityIdentifier("agent-mode")
         .confirmationDialog(ChatMode.widenQuestion, isPresented: Binding {
             widening != nil
@@ -84,8 +96,8 @@ struct ChatModeChip: View {
     }
 
     private func pick(_ choice: ChatMode) {
-        guard choice != mode else { return }
-        if choice.widens {
+        guard choice != next, choice != mode || next != nil else { return }
+        if choice.widens, choice != mode {
             widening = choice
         } else {
             onSwitch(choice, false)

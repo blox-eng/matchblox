@@ -213,10 +213,10 @@ struct ChatDemoView: View {
             if command || commandPrefix != nil {
                 commandMenu
             }
-            if let note = chat.mode?.note {
+            if let note = chat.next?.queuedNote ?? chat.mode?.note {
                 Text(note)
                     .font(.caption)
-                    .foregroundStyle(Theme.warn)
+                    .foregroundStyle(chat.next == nil ? Theme.warn : Theme.muted)
                     .padding(.horizontal, 8)
                     .transition(.opacity)
             }
@@ -236,7 +236,7 @@ struct ChatDemoView: View {
                 }
                 .accessibilityLabel("Commands and skills")
                 if let mode = chat.mode {
-                    ChatModeChip(mode: mode) { next, confirmed in
+                    ChatModeChip(mode: mode, next: chat.next) { next, confirmed in
                         _ = chat.switchMode(to: next, confirmed: confirmed)
                     }
                 }
@@ -258,7 +258,13 @@ struct ChatDemoView: View {
                 .accessibilityLabel("Hand off, current agent \(chat.harness.name), \(chat.account)")
                 .accessibilityIdentifier("chat-harness")
                 Button {
-                    if chat.send() { command = false }
+                    if chat.send() {
+                        command = false
+                        Task {
+                            try? await Task.sleep(for: .seconds(2))
+                            chat.endTurn()
+                        }
+                    }
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.body.weight(.semibold))
@@ -279,6 +285,7 @@ struct ChatDemoView: View {
             RoundedRectangle(cornerRadius: 10).strokeBorder(chat.mode?.color?.opacity(0.5) ?? Theme.hair).allowsHitTesting(false)
         }
         .animation(motion, value: chat.mode)
+        .animation(motion, value: chat.next)
         .frame(maxWidth: 620)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

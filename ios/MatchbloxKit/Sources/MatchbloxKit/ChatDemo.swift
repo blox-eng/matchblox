@@ -111,6 +111,10 @@ public struct ChatDemo {
     public private(set) var prompt: PhonePrompt?
     /// The agent's permission mode: Claude's, from manual; nil for an agent with none.
     public private(set) var mode: ChatMode? = .default
+    /// The agent works on its turn: a mode picked now waits for the turn's end.
+    public private(set) var working = false
+    /// The mode picked while the agent works, which it switches to when its turn ends.
+    public private(set) var next: ChatMode?
 
     public var handoffTargets: [Harness] {
         Harness.allCases.filter { $0 != harness }
@@ -141,6 +145,7 @@ public struct ChatDemo {
         harness = next
         account = nextAccount
         mode = next == .claude ? ChatMode.default : nil
+        self.next = nil
         atLimit = false
         if resume { entries.append(.resumed(next, nextAccount)) }
     }
@@ -160,12 +165,26 @@ public struct ChatDemo {
     }
 
     /// Switches the agent's mode, as a machine does: a mode that runs without asking only with
-    /// the person's confirm.
+    /// the person's confirm. While the agent works, the mode waits for its turn to end, and
+    /// the running mode cancels a waiting one.
     @discardableResult
     public mutating func switchMode(to next: ChatMode, confirmed: Bool = false) -> Bool {
-        guard mode != nil, !next.widens || confirmed else { return false }
-        mode = next
+        guard mode != nil, !next.widens || confirmed || working && next == mode else { return false }
+        if working {
+            self.next = next == mode ? nil : next
+        } else {
+            mode = next
+        }
         return true
+    }
+
+    /// The agent's turn ends, and a mode picked during it switches.
+    public mutating func endTurn() {
+        working = false
+        if let next {
+            mode = next
+            self.next = nil
+        }
     }
 
     public mutating func attach(_ names: [String]) {
@@ -225,6 +244,7 @@ public struct ChatDemo {
             ? "Add a test for HTTP 401. It should make one request, because the earlier change retries only timeouts. The three-attempt cap still applies to timeouts."
             : "Try asking “\(Self.followUp)” to see how this demo carries the earlier change forward."
         entries.append(.message(harness, reply))
+        working = true
         draft = ""
         files = []
         skill = nil

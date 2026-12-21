@@ -150,7 +150,18 @@ public final class ChatFeed {
     /// The agent's permission mode: one switched to from here until the snapshot shows it, else
     /// the snapshot's. Nil for an agent with no modes, or a mode this app does not know.
     public var mode: ChatMode? { switching?.to ?? ChatMode(rawValue: snapshotMode) }
-    /// Why the last switch from here was refused, in the service's words, for a few seconds.
+    /// The mode a pick made while the agent works switches to when its turn ends: one picked
+    /// from here until the snapshot shows it, else the snapshot's. Nil when none waits.
+    public var next: ChatMode? {
+        if let queuing { return queuing.to }
+        return ChatMode(rawValue: snapshotNext)
+    }
+    /// The chip's words for the mode that waits for the turn's end.
+    public var nextLabel: String? { next?.queuedLabel }
+    /// The line over the input while a mode waits for the turn's end.
+    public var nextNote: String? { next?.queuedNote }
+    /// Why the last switch from here was refused, or a switch that waited for the turn's end
+    /// failed, in the service's words, for a few seconds.
     public private(set) var modeRefusal: String?
     /// The snapshot says the agent works, or a message sent from here waits for its turn to end.
     public var working: Bool { busy || waiting }
@@ -164,8 +175,13 @@ public final class ChatFeed {
     private var stream: String = ""
     private var followUp: FollowUp?
     private var snapshotMode = ""
+    private var snapshotNext = ""
+    private var snapshotFailed = ""
     /// A switch from here: the mode it went to, and when the service said it is done.
     private var switching: (to: ChatMode, done: Date?)?
+    /// A pick from here while the agent works: the mode it waits to switch to, nil for a cancel,
+    /// and when the service said it took it.
+    private var queuing: (to: ChatMode?, done: Date?)?
     private var refusedAt: Date?
     private let n: Int
     private let link: ChatLink
@@ -236,25 +252,47 @@ public final class ChatFeed {
         prompt = next.map { PromptCard(id: UUID(), prompt: $0, phase: .open, after: entries.last?.id) }
     }
 
-    /// The snapshot's mode for this session. A switch from here settles when the snapshot shows
-    /// its mode, or gives way to the snapshot a moment after the service said it is done.
-    public func session(mode next: String) {
-        snapshotMode = next
-        guard let switched = switching else { return }
-        if switched.to.rawValue == next {
-            switching = nil
-        } else if let done = switched.done, now().timeIntervalSince(done) > Self.redrawWait {
-            switching = nil
+    /// The snapshot's mode for this session, the mode that waits for its turn's end, and why
+    /// the last such switch failed. A switch or a pick from here settles when the snapshot shows
+    /// it, or gives way to the snapshot a moment after the service said it took it.
+    public func session(mode running: String, next waiting: String = "", failed: String = "") {
+        snapshotMode = running
+        snapshotNext = waiting
+        if let switched = switching {
+            if switched.to.rawValue == running {
+                switching = nil
+            } else if let done = switched.done, now().timeIntervalSince(done) > Self.redrawWait {
+                switching = nil
+            }
         }
+        if let queued = queuing {
+            let target = queued.to?.rawValue ?? ""
+            if target == waiting || waiting.isEmpty && target == running {
+                queuing = nil
+            } else if let done = queued.done, now().timeIntervalSince(done) > Self.redrawWait {
+                queuing = nil
+            }
+        }
+        if !failed.isEmpty, failed != snapshotFailed {
+            modeRefusal = failed
+            refusedAt = now()
+        }
+        snapshotFailed = failed
     }
 
     /// Switches the agent to `to`, shown at once. A mode that runs without asking goes only with
-    /// the person's `confirmed`, given in that moment, and carries it. Nil, and nothing sent, for
-    /// a session with no mode, the mode it is in, a switch on its way, or no confirm.
+    /// the person's `confirmed`, given in that moment, and carries it. While the agent works,
+    /// the pick waits for its turn to end, and picking the running mode cancels a waiting one.
+    /// Nil, and nothing sent, for a session with no mode, the mode it is in or already waits
+    /// for, a switch on its way, or no confirm.
     @discardableResult
     public func switchMode(to next: ChatMode, confirmed: Bool = false) -> Task<Void, Never>? {
-        guard let current = mode, current != next, switching == nil || switching?.done != nil,
-              !next.widens || confirmed else { return nil }
+        guard let current = mode, switching == nil || switching?.done != nil,
+              queuing == nil || queuing?.done != nil else { return nil }
+        if working {
+            return queue(next == current ? nil : next, confirmed: confirmed)
+        }
+        guard current != next, !next.widens || confirmed else { return nil }
         switching = (next, nil)
         modeRefusal = nil
         refusedAt = nil
@@ -266,6 +304,28 @@ public final class ChatFeed {
             } catch {
                 guard switching?.to == next else { return }
                 switching = nil
+                modeRefusal = (error as? LocalizedError)?.errorDescription ?? Self.notSwitched
+                refusedAt = now()
+            }
+        }
+    }
+
+    /// Sends a pick made while the agent works: `to` waits for the turn's end, nil cancels the
+    /// mode that waits. The act names the mode picked, the running one for a cancel.
+    private func queue(_ to: ChatMode?, confirmed: Bool) -> Task<Void, Never>? {
+        guard to != self.next, !(to?.widens ?? false) || confirmed,
+              let picked = to ?? mode else { return nil }
+        queuing = (to, nil)
+        modeRefusal = nil
+        refusedAt = nil
+        return Task {
+            do {
+                try await link.mode(picked.rawValue, picked.widens)
+                guard let queued = queuing, queued.to == to, queued.done == nil else { return }
+                if snapshotNext == (to?.rawValue ?? "") { queuing = nil } else { queuing?.done = now() }
+            } catch {
+                guard let queued = queuing, queued.to == to, queued.done == nil else { return }
+                queuing = nil
                 modeRefusal = (error as? LocalizedError)?.errorDescription ?? Self.notSwitched
                 refusedAt = now()
             }
@@ -358,6 +418,7 @@ public final class ChatFeed {
         chosen = []
         followUp = nil
         switching = nil
+        queuing = nil
         modeRefusal = nil
         refusedAt = nil
     }

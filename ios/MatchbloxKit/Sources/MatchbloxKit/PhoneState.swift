@@ -109,6 +109,11 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     /// `auto`, `bypassPermissions`); empty for an agent with none, as Codex, or from an older
     /// machine.
     public var mode = ""
+    /// The mode a pick made while the agent works switches to when its turn ends; empty when
+    /// none waits, or from an older machine.
+    public var next = ""
+    /// Why the last switch that waited for the turn's end did not run, in the service's words.
+    public var modeFailed = ""
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 
@@ -170,7 +175,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         case heldUntil = "held_until"
         case chainID = "chain_id"
         case inBlock = "in_block"
-        case head, place, view, prompt, mode
+        case head, place, view, prompt, mode, next
+        case modeFailed = "mode_failed"
     }
 
     public init(from decoder: Decoder) throws {
@@ -203,6 +209,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         view = try c.decodeIfPresent(String.self, forKey: .view) ?? ""
         prompt = try c.decodeIfPresent(PhonePrompt.self, forKey: .prompt)
         mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
+        next = try c.decodeIfPresent(String.self, forKey: .next) ?? ""
+        modeFailed = try c.decodeIfPresent(String.self, forKey: .modeFailed) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -234,6 +242,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if !view.isEmpty { try c.encode(view, forKey: .view) }
         try c.encodeIfPresent(prompt, forKey: .prompt)
         if !mode.isEmpty { try c.encode(mode, forKey: .mode) }
+        if !next.isEmpty { try c.encode(next, forKey: .next) }
+        if !modeFailed.isEmpty { try c.encode(modeFailed, forKey: .modeFailed) }
     }
 }
 

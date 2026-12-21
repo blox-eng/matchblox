@@ -665,4 +665,99 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(ChatMode.allCases.filter(\.widens), [.acceptEdits, .auto, .bypassPermissions])
         XCTAssertEqual(ChatMode.widenQuestion, "Runs without asking. Switch?")
     }
+
+    /// A pick while the agent works waits for its turn to end: the chip keeps the running mode
+    /// and shows the picked one as "after this turn", and the snapshot settles it.
+    func testAPickMidTurnShowsAfterThisTurn() async throws {
+        let chat = feed()
+        chat.session(busy: true)
+        chat.session(mode: "default")
+        let picking = try XCTUnwrap(chat.switchMode(to: .plan))
+        XCTAssertEqual(chat.mode, .default, "the running mode stays until the turn ends")
+        XCTAssertEqual(chat.next, .plan, "the pick shows at once")
+        XCTAssertEqual(chat.nextLabel, "Plan · after this turn")
+        XCTAssertEqual(chat.nextNote, "Plan applies after this turn.")
+        await picking.value
+        XCTAssertEqual(host.modes, [ModeAct(mode: "plan", confirmed: false)])
+
+        chat.session(mode: "default", next: "")
+        XCTAssertEqual(chat.next, .plan, "a snapshot from before the pick keeps it")
+        chat.session(mode: "default", next: "plan")
+        XCTAssertEqual(chat.next, .plan)
+        chat.session(busy: false)
+        chat.session(mode: "plan", next: "")
+        XCTAssertEqual(chat.mode, .plan)
+        XCTAssertNil(chat.next, "the turn ended and the switch ran")
+        XCTAssertNil(chat.nextNote)
+    }
+
+    /// The latest pick mid-turn replaces a queued one; the queued mode again sends nothing.
+    func testTheLatestPickMidTurnReplacesTheQueuedOne() async throws {
+        let chat = feed()
+        chat.session(busy: true)
+        chat.session(mode: "default", next: "plan")
+        XCTAssertNil(chat.switchMode(to: .plan), "the mode already queued")
+        await chat.switchMode(to: .acceptEdits, confirmed: true)?.value
+        XCTAssertEqual(chat.next, .acceptEdits)
+        XCTAssertEqual(host.modes, [ModeAct(mode: "acceptEdits", confirmed: true)])
+        chat.session(mode: "default", next: "acceptEdits")
+        XCTAssertEqual(chat.next, .acceptEdits)
+    }
+
+    /// Picking the running mode mid-turn cancels the queued one, with no confirm: it widens
+    /// nothing. With nothing queued it sends nothing.
+    func testPickingTheRunningModeMidTurnCancels() async throws {
+        let chat = feed()
+        chat.session(busy: true)
+        chat.session(mode: "auto")
+        XCTAssertNil(chat.switchMode(to: .auto), "nothing queued, nothing to cancel")
+        chat.session(mode: "auto", next: "plan")
+        let cancelling = try XCTUnwrap(chat.switchMode(to: .auto))
+        XCTAssertNil(chat.next, "the cancel shows at once")
+        XCTAssertEqual(chat.mode, .auto)
+        await cancelling.value
+        XCTAssertEqual(host.modes, [ModeAct(mode: "auto", confirmed: true)])
+        chat.session(mode: "auto", next: "plan")
+        XCTAssertNil(chat.next, "a snapshot from before the cancel keeps it cancelled")
+        chat.session(mode: "auto", next: "")
+        XCTAssertNil(chat.next)
+    }
+
+    /// A widening pick mid-turn still needs the person's confirm when it is picked.
+    func testAWideningPickMidTurnNeedsTheConfirm() async throws {
+        let chat = feed()
+        chat.session(busy: true)
+        chat.session(mode: "plan")
+        XCTAssertNil(chat.switchMode(to: .auto))
+        XCTAssertNil(chat.next)
+        XCTAssertTrue(host.modes.isEmpty, "an unconfirmed widening sent an act")
+        await chat.switchMode(to: .auto, confirmed: true)?.value
+        XCTAssertEqual(chat.next, .auto)
+        XCTAssertEqual(host.modes, [ModeAct(mode: "auto", confirmed: true)])
+    }
+
+    /// A refused pick mid-turn shows the service's words and queues nothing.
+    func testARefusedPickMidTurnQueuesNothing() async throws {
+        let chat = feed()
+        chat.session(busy: true)
+        chat.session(mode: "default")
+        host.refuse(true, with: Said(errorDescription: "This session ended."))
+        await chat.switchMode(to: .plan)?.value
+        XCTAssertNil(chat.next)
+        XCTAssertEqual(chat.modeRefusal, "This session ended.")
+    }
+
+    /// A queued switch that failed at the turn's end says why for a while, once.
+    func testAQueuedSwitchThatFailedSaysWhy() {
+        let chat = feed()
+        let words = "Couldn't switch to plan mode. Switch it in the terminal."
+        chat.session(mode: "default", next: "", failed: words)
+        XCTAssertEqual(chat.modeRefusal, words)
+        XCTAssertNil(chat.next)
+        clock.advance(6)
+        chat.tick()
+        XCTAssertNil(chat.modeRefusal)
+        chat.session(mode: "default", next: "", failed: words)
+        XCTAssertNil(chat.modeRefusal, "the same failure again is not news")
+    }
 }

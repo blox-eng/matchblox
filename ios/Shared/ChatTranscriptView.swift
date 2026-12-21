@@ -165,7 +165,7 @@ struct ChatTranscriptView: View {
         let row = await core.chatSession(id: id)
         next.session(busy: row?.busy ?? false)
         next.session(prompt: row?.prompt)
-        next.session(mode: row?.mode ?? "")
+        next.session(mode: row?.mode ?? "", next: row?.next ?? "", failed: row?.modeFailed ?? "")
         let frames = Task {
             for await frame in await core.openChat(id: id, host: machine, n: n) {
                 next.receive(frame)
@@ -467,7 +467,7 @@ struct ChatTranscriptView: View {
         guard id == activeID, !Task.isCancelled else { return }
         feed?.session(busy: row?.busy ?? false)
         feed?.session(prompt: row?.prompt)
-        feed?.session(mode: row?.mode ?? "")
+        feed?.session(mode: row?.mode ?? "", next: row?.next ?? "", failed: row?.modeFailed ?? "")
         needsPermission = row?.permits == true && row?.prompt == nil
     }
 
@@ -477,18 +477,24 @@ struct ChatTranscriptView: View {
         return row.id == after || row.result?.id == after
     }
 
+    /// The line over the input: a refused switch, the mode that waits for the turn's end, or
+    /// the mode's own note.
+    private var modeLine: String? {
+        feed?.modeRefusal ?? feed?.nextNote ?? feed?.mode?.note
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if let line = feed?.modeRefusal ?? feed?.mode?.note {
+            if let line = modeLine {
                 Text(line)
                     .font(.caption)
-                    .foregroundStyle(feed?.modeRefusal != nil ? Theme.muted : Theme.warn)
+                    .foregroundStyle(line == feed?.mode?.note ? Theme.warn : Theme.muted)
                     .transition(.opacity)
                     .accessibilityIdentifier("chat-mode-line")
             }
             HStack(spacing: 8) {
                 if let feed, let mode = feed.mode {
-                    ChatModeChip(mode: mode) { next, confirmed in
+                    ChatModeChip(mode: mode, next: feed.next) { next, confirmed in
                         _ = feed.switchMode(to: next, confirmed: confirmed)
                     }
                 }
@@ -517,7 +523,7 @@ struct ChatTranscriptView: View {
             .modifier(ChatModeTint(color: feed?.mode?.color))
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.85),
-                   value: feed?.modeRefusal ?? feed?.mode?.note)
+                   value: modeLine)
         .buttonStyle(.plain)
         .disabled(operationInProgress || waitingFor != nil)
         .padding(.horizontal, 12)
