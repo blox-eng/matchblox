@@ -53,7 +53,7 @@ struct ChatEntryRow: View {
                         .foregroundStyle(Theme.muted)
                         .accessibilityRepresentation { Text(AgentMark.name(agent) ?? agent) }
                 }
-                Text(Self.markdown(entry.text))
+                Text(ChatText.markdown(entry.text))
                     .font(.body)
                     .lineSpacing(3)
                     .textSelection(.enabled)
@@ -112,7 +112,7 @@ struct ChatEntryRow: View {
         default:
             // todo and plan, until they get their own cards, and kinds newer than this app.
             VStack(alignment: .leading, spacing: 4) {
-                Text(Self.markdown(entry.text))
+                Text(ChatText.markdown(entry.text))
                     .font(.footnote)
                     .foregroundStyle(Theme.muted)
                     .textSelection(.enabled)
@@ -124,10 +124,9 @@ struct ChatEntryRow: View {
 
     private var failed: Bool { row.result?.extra["error"] == "true" }
 
-    /// A call with no path names its first line, as `npm test`.
+    /// A call with no path names what it runs, as `npm test`.
     private var summary: String? {
-        let line = entry.text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(120)) }
-        return entry.kind == "tool" ? line : nil
+        entry.kind == "tool" ? ChatText.toolSummary(entry.text) : nil
     }
 
     @ViewBuilder private var cutLine: some View {
@@ -141,13 +140,6 @@ struct ChatEntryRow: View {
             .font(.footnote)
             .foregroundStyle(Theme.faint)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The text as inline markdown: emphasis, code and links. A text that is no markdown shows
-    /// as it is.
-    static func markdown(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 
     /// "3.1 MB" for "3100000".
@@ -230,7 +222,7 @@ struct ChatFold<Label: View>: View {
                     if !detail.isEmpty {
                         Image(systemName: "chevron.right")
                             .font(.caption2)
-                            .rotationEffect(.degrees(open ? 90 : 0))
+                            .rotationEffect(.degrees(open && !reduceMotion ? 90 : 0))
                             .accessibilityHidden(true)
                     }
                 }
@@ -251,7 +243,7 @@ struct ChatFold<Label: View>: View {
             }
         }
         .foregroundStyle(error ? Theme.neg : Theme.muted)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: open)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.2), value: open)
     }
 }
 

@@ -1,5 +1,10 @@
 import MatchbloxKit
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 /// A Claude Code or Codex session as a chat: its entries as its machine streams them, each
 /// message sent from here until the transcript has it, and dots while the agent works.
@@ -44,6 +49,8 @@ struct ChatTranscriptView: View {
     @State private var hasNewMessages = false
     @State private var jumpToLatest = 0
     @State private var askedOlder = false
+    /// A web link in the chat, shown in full before it opens.
+    @State private var linkToOpen: URL?
     /// New entries spring in once the first window has shown.
     @State private var animatesEntries = false
     @State private var needsPermission = false
@@ -106,7 +113,7 @@ struct ChatTranscriptView: View {
         }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
-        .task(id: opened ? activeID + "#" + String(revision) : nil) {
+        .task(id: opened ? "\(activeID)#\(revision)" : nil) {
             guard opened else { return }
             await follow(activeID)
         }
@@ -333,6 +340,11 @@ struct ChatTranscriptView: View {
                     if choosingDestination && !needsAnswer { handoffChoices }
                     Color.clear.frame(height: 1).id("live-chat-end")
                 }
+                .environment(\.openURL, OpenURLAction { url in
+                    guard ChatText.isWebLink(url) else { return .discarded }
+                    linkToOpen = url
+                    return .handled
+                })
                 .animation(animatesEntries ? entryMotion : nil, value: feed.entries.last?.id)
                 .animation(entryMotion, value: feed.sending.map(\.id))
                 .animation(entryMotion, value: feed.working)
@@ -341,6 +353,16 @@ struct ChatTranscriptView: View {
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom)
+            .confirmationDialog("Open this link?", isPresented: Binding {
+                linkToOpen != nil
+            } set: { shown in
+                if !shown { linkToOpen = nil }
+            }, titleVisibility: .visible, presenting: linkToOpen) { url in
+                Button("Open") { Self.openOutside(url) }
+                Button("Cancel", role: .cancel) {}
+            } message: { url in
+                Text(url.absoluteString)
+            }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .idle {
                     followsLatest = context.geometry.visibleRect.maxY >= context.geometry.contentSize.height - 44
@@ -389,6 +411,15 @@ struct ChatTranscriptView: View {
                 if id != nil { reader.scrollTo("live-chat-end", anchor: .bottom) }
             }
         }
+    }
+
+    /// Opens a web link the person confirmed, in the system's browser.
+    private static func openOutside(_ url: URL) {
+        #if os(iOS)
+        UIApplication.shared.open(url)
+        #elseif os(macOS)
+        _ = NSWorkspace.shared.open(url)
+        #endif
     }
 
     private func loadOlder(_ feed: ChatFeed) {
