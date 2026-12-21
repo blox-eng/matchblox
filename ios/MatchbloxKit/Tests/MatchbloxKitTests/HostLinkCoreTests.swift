@@ -239,7 +239,8 @@ final class HostLinkCoreTests: XCTestCase {
         let request = try XCTUnwrap(requests.last?["id"] as? String)
         await link.say(#"{"kind":"result","id":"\#(request)","body":{"body":{"pane":"%1","choices":[{"agent":"codex","account":"Work"}]}}}"#)
         let received = try await next.value
-        XCTAssertEqual(received.choices, [ChatDestination(agent: "codex", account: "Work")])
+        XCTAssertEqual(received.choices.map(\.agent), ["codex"])
+        XCTAssertEqual(received.choices.map(\.account), ["Work"])
     }
 
     /// A chat's frames reach it by the open's id, then by its stream; after a drop it resumes
