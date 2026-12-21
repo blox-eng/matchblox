@@ -485,10 +485,19 @@ the head's speckles stand still; its heat colour still shows.
   screen (error prevention); the words are on the keys (recognition over
   recall); `Reject` is always beside `Approve` (user control).
 - **Machine:** the other tab, a list of rows: `stoker`, `git`, `history`,
-  `panes` (`⏎` opens the view over the body, `esc` comes back to its row),
+  `panes`, `accounts` (`⏎` opens the view over the body, `esc` comes back to its row),
   then usage, the machine, the detached busy loops (their rows, `⏎` and
   `x`), the top processes, `DEVICES`, and over several hosts a row for
   each host (`⏎` opens Hosts).
+- **Accounts** (owner 2026-12-21, #650): `ACCOUNTS · N`, a sheet over the
+  body in every layout, as the desk has no Machine tab. `a` opens it from
+  Machine and from the desk's `,` sheet. A row is the account's name, its
+  login, its last usage with its age when no session keeps it fresh, and its
+  live sessions; under 80 columns it takes two lines. An account that holds
+  the login of an earlier one says `same login as <name>` in `warn`. No
+  reading says `no reading yet`, never a zero. Its questions run on a typed
+  `y`, and what an act came to stays over the keys. A move is `A` with the
+  session's own agent: the form keeps the account line only.
 - **Regions:** a small uppercase label in `faint`, a hairline and space.
   Panels have no boxes.
 - **Pull requests** (owner, 2026-10-08): the open pull request of an

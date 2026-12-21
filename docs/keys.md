@@ -49,7 +49,7 @@ the line empty and a question on the screen; else it types.
 | `N` | In the list, opens **New session**: where it starts (a path, or `←` `→` through your repositories and worktrees, then the ones found on the host, the most recent first), a branch for a new worktree beside the repository (blank: none), its name, the agent (`←` `→`, from the installed Claude Code, Codex, OpenCode and Grok Build, formerly Cursor), for Claude Code, Codex and Grok Build the account (see below), and a first message (blank: it waits for your first prompt; a new account has none). `Tab` goes to the next line. |
 | `x` | In the list, kills the chosen session: a box shows the commands, and they run on a typed `y`. A session that works or needs you asks for a second `y`. |
 | `r` | In the list, renames the chosen session: its tmux window, its tmux session when it is that session's one window, and Claude Code's own name (`/rename`), all alike. A Claude Code session that works takes its new name when it rests. |
-| `A` | In the list, switches the agent of the chosen session: choose another installed agent (`←` `→`), how it starts (`←` `→` or a tap: **continue** from the handover, or **no task**), and any extra instructions for this switch. The confirm names the switch, its account and its launch settings. A session that works or waits needs a second `y`. A switch that continues first asks an idle Claude Code or Codex agent to write its task record and waits up to 3 minutes, showing the wait in the bottom rows; `Esc` switches now. |
+| `A` | In the list, switches the agent of the chosen session: choose another installed agent (`←` `→`), how it starts (`←` `→` or a tap: **continue** from the handover, or **no task**), and any extra instructions for this switch. With two or more accounts, the account line (`←` `→`) picks the one to start on. A Claude Code session can pick `claude` too: it moves to the other account, and the same conversation goes on. The confirm names the switch, its account and its launch settings. A session that works or waits needs a second `y`. A switch that continues first asks an idle Claude Code or Codex agent to write its task record and waits up to 3 minutes, showing the wait in the bottom rows; `Esc` switches now. |
 | `p` | In the list, merges the pull request of the chosen session when it waits for your merge. A box shows the command, and it runs on a typed `y`. |
 | `y` | In the list, gives the go that a stoker step waits for on the chosen session. On Pocket the first `y` only arms it, and a second `y` gives it. |
 | `f` | In the list, on the host of the chosen session, turns [the stoker](stoker.md) off while it is on. While it rests, turns it back on. Otherwise opens the launch sheet for a day run. |
@@ -118,7 +118,7 @@ at the right. Under 100 columns, and on Pocket, the sidebar stays, and
 | Key | What it does |
 |---|---|
 | `?` | Opens the keys over the list. The agent's pane stays. |
-| `,` | Opens Machine over the list. In the agent's pane, `,` types. |
+| `,` | Opens Machine over the list. `a` there opens [accounts](#accounts). In the agent's pane, `,` types. |
 | `t` | Opens a shell under the agent, in its folder. `t` again moves to that shell. In the agent's pane, `t` types. |
 | `D` | Opens the review of the change in the agent seat. |
 | `g` | Tiles the chain's agents in the agent seat, up to four. The header and the bar stay. |
@@ -316,6 +316,20 @@ The key line shows `RUN` and the exact command.
 | `↓` or `j` | Scrolls a long change. `y` works only after its last line was on the screen. |
 | `m` | Turns the choice of a setup step on or off: the tmux mouse, in "Add the way back". |
 | `Esc` | Cancels. Any other key cancels too. |
+
+## Accounts
+
+`a` on Machine, or `⏎` on its `accounts` row, opens the accounts of this
+machine. See [Accounts](agents.md#accounts).
+
+| Key | What it does |
+|---|---|
+| `↑`, `↓` | Choose an account, or `+ add an account`. |
+| `Enter` | Signs the chosen account in, or in again: a box asks for a typed `y`. While it signs in, goes to its tmux session. |
+| `n` | Adds an account. `Tab` goes through the agent, the name and the setup, and `Enter` opens the sign-in. |
+| `c` | Copies the MCP servers and sign-ins of the chosen Claude Code account to the others: a box says what each one gets, and asks for a typed `y`. |
+| `x` | Removes the chosen account: a box asks for a typed `y`. |
+| `Esc` | Goes back to Machine. |
 
 ## New session, Rename and Switch agent
 

@@ -437,7 +437,7 @@ usage reads that account's `<folder>/home/.cursor/auth.json` only (see
 
 Claude Code, Codex and Grok Build can run on more than one sign-in at a time.
 Each extra sign-in is an account. The sign-in you already have is the
-account `default`. matchblox never writes it. OpenCode has no accounts.
+account `default`. It changes only when you sign it in again. OpenCode has no accounts.
 Grok Build accounts run on macOS only for now: on Linux, Grok Build keeps its
 sign-in under `~/.config`, which the account's `HOME` links.
 
@@ -460,11 +460,45 @@ own last agent. The agent the service remembers, which a CLI start can
 change, opens only a console that has started nothing yet, for example
 after a restart.
 
+### See and manage them
+
+**accounts** on Machine lists each account of Claude Code and Codex with the
+login it holds, its last usage and its live sessions. On the desk, press `,`
+and then `a`; else press `Tab`, and `⏎` on the row, or `a`. `matchblox
+accounts` prints the same. Two accounts that hold one login say so.
+
+| Key | What it does |
+|---|---|
+| `⏎` | Signs the account in, or in again, `default` too, on a typed `y`. The agent's own sign-in opens in a tmux session `signin-<name>`, which ends with it. On an account that signs in now, `⏎` goes to that session. Sessions that run on the account may need a restart. |
+| `n` | Adds an account: its agent, a name and a setup. The list stays open for the next one. |
+| `c` | Copies the MCP servers of a Claude Code account, and their sign-ins, to the other ones. The box says what each one gets, and `y` copies. It adds only what is missing. |
+| `x` | Removes the account, on a typed `y`. Its sign-in is deleted, and the rest moves to `~/.matchblox/removed/<agent>/<name>`, with its conversations. An account that a session runs on stays. |
+
+A copied MCP sign-in can end when its server renews the other copy. Sign in
+to that server again then. On macOS, Claude Code keeps its sign-ins in the
+Keychain, so a copy there carries the servers only.
+
+A new account that is not `empty` starts with the default's MCP servers and
+their sign-ins. Each start on an account also trusts the folders the default
+trusts, so Claude Code does not ask again.
+
+### Switch and move
+
 Switch agent (`A`, or `matchblox switch`) starts the new agent on the
 account you last started that agent on, while it is still there; else on
-`default`. In the console, the confirm line names the account. A switch
-never makes an account, and does not change the account `N` opens on. A
-switch on a second real sign-in is not tested yet.
+`default`. With two or more accounts, the account line picks another. In
+the console, the confirm line names the account. A switch never makes an
+account, and does not change the account `N` opens on.
+
+To move a Claude Code session to another account, press `A`, pick `claude`
+and the account, or run `matchblox switch api --account work`. The same
+conversation goes on in the same pane, in the folder it was launched in.
+matchblox copies the conversation to the other account; the first account
+keeps its copy. No prompt is sent. A move is refused when the account is not
+signed in, or holds the same login. When the agent ends with an error within
+10 seconds, the conversation goes on again on the account it came from, and
+matchblox says why. Codex conversations do not move yet. A move between two
+real logins is not tested yet.
 
 Where an account lives:
 
@@ -473,7 +507,7 @@ Where an account lives:
 - A name is 1 to 10 characters: lowercase letters, digits and dashes.
   `default` is not a folder. Codex keeps a socket in the folder, and a
   socket path has a length cap: with a long home path, use a shorter name.
-- Remove an account: delete its folder.
+- Remove an account with `x` in **accounts**.
 - A Claude Code or Codex folder you made by hand, such as
   `~/.claude-work`, is listed while a session of that agent runs on it.
   matchblox never makes such a folder, and its row never says

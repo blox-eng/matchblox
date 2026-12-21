@@ -113,7 +113,9 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
   on, else on `default`. The new agent gets saved handover evidence and a
   guide to its workspace and neighboring matches. Codex launches include
   workspace trust and workspace-write network access.
-  `matchblox switch` does it from the shell.
+  On a Claude Code session, `A` also picks another of your accounts, and the
+  same conversation goes on there. `matchblox switch` does both from the
+  shell.
 - **Get your agents back after tmux dies**: while your agents run, the
   service records each one's conversation, tmux session, folder, branch
   and server. When the server dies, `matchblox recover` lists them, and
@@ -123,7 +125,9 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
   account, a folder beside your default sign-in, or makes a new one: like
   your default, an empty one, or a copy of it that is cloned and its own,
   and a start says what stays shared with the default. You
-  finish the sign-in in the session. `N` opens on the agent and the
+  finish the sign-in in the session. **accounts** on Machine lists them with
+  the login each one holds, signs them in again, and copies MCP servers
+  between them. `N` opens on the agent and the
   account you last started. Grok Build accounts run on macOS only for now.
   [Accounts](https://docs.matchblox.com/agents/#accounts).
 - **Start where you work**: `N` starts an agent in a tmux session of its
@@ -177,7 +181,7 @@ to the agent's own pane, and `ctrl+q` flips them.
 | `g` | In the list, shows only the chain of the chosen session. `Esc` shows all. With the agent beside the list, it shows the chain's agents side by side, and `G` opens the chain's room. |
 | `s` | In the list, shows the next host, then all hosts. |
 | `N` | In the list, starts a new session: where, the agent, its account and a first message (none on a new account). |
-| `A` | In the list, switches the chosen session to another agent in the same pane. |
+| `A` | In the list, switches the chosen session to another agent, or a Claude Code session to another account, in the same pane. |
 | `Tab` | On the sidebar, goes to Machine, or back. On the desk, it does nothing: `,` opens Machine. |
 | `?` | On the desk, and on Pocket's belt, opens the keys over the list. |
 | `,` | On the desk, and on Pocket's belt, opens Machine over the list. In the agent's pane, it types. |
