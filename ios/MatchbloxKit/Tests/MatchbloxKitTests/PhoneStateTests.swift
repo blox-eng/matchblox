@@ -75,6 +75,17 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertNil(row.heldUntil)
     }
 
+    /// The desk names each session's view: chat or terminal, and none for an agent with no chat.
+    func testASessionCarriesTheDesksView() throws {
+        let json = #"{"host":"desk","sessions":[{"id":"a","pane":"%1","name":"api-fix","host":"desk","word":"idle","view":"terminal"},{"id":"b","pane":"%2","name":"docs","host":"desk","word":"idle"}]}"#
+        let state = try PhoneState.decode(Data(json.utf8))
+        XCTAssertEqual(state.sessions.map(\.view), ["terminal", ""])
+        let again = try PhoneState.decode(JSONEncoder().encode(state))
+        XCTAssertEqual(again.sessions.map(\.view), ["terminal", ""])
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state.sessions[1])) as? [String: Any]
+        XCTAssertNil(plain?["view"])
+    }
+
     /// The phone writes the list's fields back as the desk does, and leaves out the empty ones.
     func testTheListsFieldsRoundTrip() throws {
         let desk = try PhoneState.decodeList(testdata("phone/demo.json"))[0]

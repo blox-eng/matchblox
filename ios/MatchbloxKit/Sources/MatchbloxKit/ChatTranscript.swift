@@ -1,21 +1,5 @@
 import Foundation
 
-/// The latest visible messages of the selected session, as its host read them.
-public struct ChatTranscript: Decodable, Equatable, Sendable {
-    public struct Message: Decodable, Equatable, Sendable {
-        public let role: String
-        public let text: String
-    }
-
-    public let agent: String
-    public let messages: [Message]
-    public let truncated: Bool?
-
-    public static func supports(agent: String) -> Bool {
-        agent == "claude" || agent == "codex"
-    }
-}
-
 public struct ChatReadError: LocalizedError, Sendable {
     public let errorDescription: String?
     public let requiresHostUpdate: Bool
@@ -80,6 +64,12 @@ extension HostLinkCore {
             throw ChatReadError("The host sent unreadable handoff options.")
         }
         return destinations
+    }
+
+    /// Keeps the session's chat or terminal view on its machine: the next open, here or on the
+    /// Mac, shows it.
+    public func keepChatView(_ view: String, id: String, machine: String?) async throws {
+        _ = try await chatAsk("chat-view", id: id, machine: machine, text: view)
     }
 
     public func sendChat(_ line: String, id: String, machine: String?) async throws {

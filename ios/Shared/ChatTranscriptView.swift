@@ -1,10 +1,14 @@
 import MatchbloxKit
 import SwiftUI
 
+/// A Claude Code or Codex session as a chat: its entries as its machine streams them, each
+/// message sent from here until the transcript has it, and dots while the agent works.
 struct ChatTranscriptView: View {
     let core: HostLinkCore
     let session: String
     let machine: String?
+    /// The newest entries the open asks for: Pocket 40, the Mac 300.
+    let n: Int
     var agent: String? = nil
     var visible = true
     var contextVisibility: Binding<Bool>? = nil
@@ -13,18 +17,20 @@ struct ChatTranscriptView: View {
     var onOpenTerminal: (() -> Void)? = nil
     var onHandoff: (String, String) -> Void = { _, _ in }
 
-    @State private var transcript: ChatTranscript?
-    @State private var issue: String?
-    @State private var loading = true
+    static let needsUpdate = "This machine needs a matchblox update to show chat."
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var feed: ChatFeed?
+    /// The chat opens the first time it shows, and stays open while the screen does.
+    @State private var opened = false
     @State private var revision = 0
     @State private var localContext = false
-    @State private var readError: ChatReadError?
     @State private var operationNeedsUpdate = false
     @State private var reviews: ReviewSnapshot?
     @State private var currentID: String?
     @State private var currentAgent: String?
-    @State private var prior: [ChatTranscript] = []
     @State private var draft = ""
+    @State private var sent = 0
     @State private var operationIssue: String?
     @State private var operationInProgress = false
     @State private var choosingDestination = false
@@ -37,6 +43,9 @@ struct ChatTranscriptView: View {
     @State private var followsLatest = true
     @State private var hasNewMessages = false
     @State private var jumpToLatest = 0
+    @State private var askedOlder = false
+    /// New entries spring in once the first window has shown.
+    @State private var animatesEntries = false
     @State private var needsPermission = false
     @State private var answers: [Int: PhoneChoice] = [:]
     @State private var answeredID: String?
@@ -45,7 +54,19 @@ struct ChatTranscriptView: View {
     private var needsAnswer: Bool { asked != nil || needsPermission }
 
     private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
-    private var canReload: Bool { visible && readError?.canRetry == true }
+    private var canReload: Bool {
+        guard visible, case .failed? = feed?.state else { return false }
+        return true
+    }
+
+    /// A new entry springs up from below; with Reduce Motion it fades in.
+    private var entryMotion: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.85)
+    }
+
+    private var entryTransition: AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,7 +85,7 @@ struct ChatTranscriptView: View {
                 Divider()
             }
             ChatContextLayout(isOpen: contextOpen) {
-                transcriptPane
+                conversation
             } context: {
                 context
             }
@@ -80,22 +101,21 @@ struct ChatTranscriptView: View {
             }
         }
         .onChange(of: canReload, initial: true) { _, available in onReloadAvailability(available) }
+        .onChange(of: visible, initial: true) { _, shown in
+            if shown { opened = true }
+        }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
-        .task(id: visible ? revision : nil) {
-            guard visible else { return }
-            while !Task.isCancelled {
-                if waitingFor != nil { await followHandoff() }
-                if Task.isCancelled { break }
-                if waitingFor == nil { await read() }
-                try? await Task.sleep(for: readError?.requiresHostUpdate == true ? .seconds(30) : .seconds(2))
-            }
+        .task(id: opened ? activeID + "#" + String(revision) : nil) {
+            guard opened else { return }
+            await follow(activeID)
         }
         .task(id: session) {
             reviews = nil
             for await snapshot in core.reviewFeed() {
                 if Task.isCancelled { break }
                 reviews = snapshot
+                if waitingFor != nil { await followHandoff() }
                 await readQuestion()
             }
         }
@@ -122,23 +142,35 @@ struct ChatTranscriptView: View {
         }
     }
 
-    private var transcriptPane: some View {
-        VStack(spacing: 0) {
-            if let issue {
-                chatNotice(issue, terminalFallback: readError?.requiresHostUpdate == true)
+    /// Opens the session's chat and follows it, a tick a second for the feed's waits, until the
+    /// view leaves or the session changes. Leaving forgets every entry.
+    private func follow(_ id: String) async {
+        let next = ChatFeed(n: n, link: core.chatLink(id: id, machine: machine))
+        feed = next
+        animatesEntries = false
+        next.session(busy: await core.chatSession(id: id)?.busy ?? false)
+        let frames = Task {
+            for await frame in await core.openChat(id: id, host: machine, n: n) {
+                next.receive(frame)
             }
-            if !prior.isEmpty || transcript?.messages.isEmpty == false || choosingDestination || needsAnswer {
-                messages
-            } else if loading && transcript == nil {
-                ProgressView()
-                    .accessibilityLabel("Reading transcript")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if issue == nil {
-                Text("There are no messages yet.")
-                    .foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(1))
+            next.tick()
+        }
+        frames.cancel()
+        next.close()
+    }
+
+    private var conversation: some View {
+        VStack(spacing: 0) {
+            if let feed, !feed.entries.isEmpty || !feed.sending.isEmpty || feed.working || choosingDestination || needsAnswer {
+                messages(feed)
+                if let line = stateLine(feed.state) {
+                    chatNotice(line, terminalFallback: true)
+                }
             } else {
-                Spacer()
+                placeholder
             }
             if let operationIssue {
                 chatNotice(operationIssue, terminalFallback: operationNeedsUpdate)
@@ -150,17 +182,51 @@ struct ChatTranscriptView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
-            if !needsAnswer && readError?.requiresHostUpdate != true {
+            if !needsAnswer && feed?.state != .needsUpdate {
                 composer.fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    /// The words of a chat that cannot show: nil while it can.
+    private func stateLine(_ state: ChatFeed.State) -> String? {
+        switch state {
+        case .failed(let words): return words
+        case .needsUpdate: return Self.needsUpdate
+        case .loading, .live, .empty: return nil
+        }
+    }
+
+    /// The chat before its first entry: opening, empty, or the words of why it cannot show.
+    @ViewBuilder private var placeholder: some View {
+        let state = feed?.state ?? .loading
+        VStack(spacing: 12) {
+            switch state {
+            case .loading, .live:
+                Text("Opening chat…").foregroundStyle(Theme.muted)
+            case .empty:
+                Text("No messages yet. Say something below.").foregroundStyle(Theme.muted)
+            case .failed, .needsUpdate:
+                Text(stateLine(state) ?? "").foregroundStyle(Theme.muted)
+                if let onOpenTerminal {
+                    Button("Open terminal", action: onOpenTerminal)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("chat-terminal-fallback")
+                }
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-state")
     }
 
     private func chatNotice(_ message: String, terminalFallback: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(message).foregroundStyle(Theme.muted)
             if terminalFallback, let onOpenTerminal {
-                Button("Open Terminal", action: onOpenTerminal)
+                Button("Open terminal", action: onOpenTerminal)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("chat-terminal-fallback")
             }
@@ -180,7 +246,7 @@ struct ChatTranscriptView: View {
     private var context: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let agent = currentAgent ?? transcript?.agent ?? agent {
+                if let agent = currentAgent ?? agent {
                     Text("Current agent").font(.headline)
                     HStack {
                         ChatAgentMark(agent: agent)
@@ -233,15 +299,32 @@ struct ChatTranscriptView: View {
         .background(Theme.bg)
     }
 
-    private var messages: some View {
+    private func messages(_ feed: ChatFeed) -> some View {
         ScrollViewReader { reader in
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    ForEach(Array(prior.enumerated()), id: \.offset) { _, snapshot in
-                        transcriptRows(snapshot)
-                        Divider()
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if feed.more {
+                        ProgressView()
+                            .frame(maxWidth: .infinity)
+                            .accessibilityLabel("Loading earlier messages")
+                            .onAppear { loadOlder(feed) }
+                            .onDisappear { askedOlder = false }
                     }
-                    if let transcript { transcriptRows(transcript) }
+                    ForEach(ChatRow.rows(feed.entries)) { row in
+                        ChatEntryRow(row: row, agent: currentAgent ?? agent)
+                            .id(row.id)
+                            .transition(entryTransition)
+                    }
+                    ForEach(feed.sending) { bubble in
+                        ChatUserBubble(text: bubble.text, phase: bubble.phase) {
+                            feed.retry(bubble.id)
+                            sent += 1
+                        }
+                        .transition(entryTransition)
+                    }
+                    if feed.working {
+                        ChatWorkingDots().transition(.opacity)
+                    }
                     if let asked { questionCard(asked) }
                     if needsPermission {
                         Text("Open Terminal to see the command and answer its permission prompt.")
@@ -250,6 +333,9 @@ struct ChatTranscriptView: View {
                     if choosingDestination && !needsAnswer { handoffChoices }
                     Color.clear.frame(height: 1).id("live-chat-end")
                 }
+                .animation(animatesEntries ? entryMotion : nil, value: feed.entries.last?.id)
+                .animation(entryMotion, value: feed.sending.map(\.id))
+                .animation(entryMotion, value: feed.working)
                 .frame(maxWidth: 620, alignment: .leading)
                 .padding(22)
                 .frame(maxWidth: .infinity)
@@ -263,13 +349,25 @@ struct ChatTranscriptView: View {
                     followsLatest = false
                 }
             }
-            .onChange(of: transcript) {
-                guard transcript?.messages.isEmpty == false else { return }
+            .onChange(of: feed.entries.last?.id) {
                 if followsLatest {
                     reader.scrollTo("live-chat-end", anchor: .bottom)
                 } else {
                     hasNewMessages = true
                 }
+            }
+            .onChange(of: feed.entries.first?.id) {
+                // An older page went in above: the entry that was first stays where it was.
+                if !followsLatest, let anchor = feed.anchor { reader.scrollTo(anchor, anchor: .top) }
+            }
+            .onChange(of: feed.state, initial: true) { _, state in
+                if state != .loading { animatesEntries = true }
+            }
+            .onChange(of: feed.sending.count) { _, _ in
+                reader.scrollTo("live-chat-end", anchor: .bottom)
+            }
+            .onChange(of: feed.working) { _, working in
+                if working, followsLatest { reader.scrollTo("live-chat-end", anchor: .bottom) }
             }
             .onChange(of: jumpToLatest) {
                 reader.scrollTo("live-chat-end", anchor: .bottom)
@@ -291,6 +389,12 @@ struct ChatTranscriptView: View {
                 if id != nil { reader.scrollTo("live-chat-end", anchor: .bottom) }
             }
         }
+    }
+
+    private func loadOlder(_ feed: ChatFeed) {
+        guard !askedOlder else { return }
+        askedOlder = true
+        Task { await feed.older() }
     }
 
     private func questionCard(_ ask: PhoneAsk) -> some View {
@@ -346,10 +450,12 @@ struct ChatTranscriptView: View {
         .background(Theme.wash, in: RoundedRectangle(cornerRadius: 8))
     }
 
+    /// The snapshot's question, permission prompt and busy state of the session.
     private func readQuestion() async {
         let id = activeID
         let row = await core.chatSession(id: id)
         guard id == activeID, !Task.isCancelled else { return }
+        feed?.session(busy: row?.busy ?? false)
         let next = row?.ask.flatMap { $0.questions.isEmpty ? nil : $0 }
         if next?.id != asked?.id {
             answers = [:]
@@ -374,23 +480,11 @@ struct ChatTranscriptView: View {
         }
     }
 
-    @ViewBuilder private func transcriptRows(_ transcript: ChatTranscript) -> some View {
-        if transcript.truncated == true {
-            Text("Showing recent messages").font(.footnote).foregroundStyle(Theme.muted)
-        }
-        ForEach(transcript.messages.indices, id: \.self) { index in
-            let message = transcript.messages[index]
-            ChatMessageView(author: author(message, agent: transcript.agent),
-                            agent: message.role == "assistant" ? transcript.agent : nil,
-                            isUser: message.role == "user", text: message.text)
-        }
-    }
-
     private var composer: some View {
         HStack(spacing: 8) {
             TextField("Message", text: $draft)
                 .textFieldStyle(.roundedBorder)
-                .onSubmit { Task { await send() } }
+                .onSubmit(send)
             Button {
                 if choosingDestination {
                     choosingDestination = false
@@ -403,17 +497,18 @@ struct ChatTranscriptView: View {
                 Image(systemName: "arrow.left.arrow.right").frame(minWidth: 36, minHeight: 44)
             }
             .accessibilityLabel("Hand off")
-            Button {
-                Task { await send() }
-            } label: {
+            Button(action: send) {
                 Image(systemName: "arrow.up").frame(minWidth: 36, minHeight: 44)
             }
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(feed == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityLabel("Send message")
         }
         .buttonStyle(.plain)
         .disabled(operationInProgress || waitingFor != nil)
         .padding(.horizontal, 12)
+        #if os(iOS)
+        .sensoryFeedback(.impact(weight: .light), trigger: sent)
+        #endif
     }
 
     private var handoffChoices: some View {
@@ -498,15 +593,10 @@ struct ChatTranscriptView: View {
 
     private func followSelectedSession(_ next: String) {
         guard currentID != next else { return }
-        if let transcript, !transcript.messages.isEmpty { prior.append(transcript) }
         currentID = next
         currentAgent = nil
-        transcript = nil
         destinations = nil
         destination = nil
-        issue = nil
-        readError = nil
-        revision += 1
     }
 
     private func followHandoff() async {
@@ -514,74 +604,27 @@ struct ChatTranscriptView: View {
               let successor = await core.chatSuccessor(of: activeID, pane: pane, on: machine, agent: waitingFor.agent),
               !Task.isCancelled,
               self.waitingFor != nil else { return }
-        if let transcript { prior.append(transcript) }
-        transcript = nil
         currentID = successor
         handoffSourceID = nil
         pendingSelectedSession = nil
         currentAgent = waitingFor.agent
         self.waitingFor = nil
         destinations = nil
-        issue = nil
-        readError = nil
         onHandoff(successor, waitingFor.agent)
         await readQuestion()
-        revision += 1
     }
 
-    private func send() async {
+    /// Shows the message at once as sending, and follows the chat down to it.
+    private func send() {
         let line = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !line.isEmpty, !operationInProgress, waitingFor == nil, !needsAnswer else { return }
-        operationInProgress = true
-        operationIssue = nil
-        defer { operationInProgress = false }
-        do {
-            try await core.sendChat(line, id: activeID, machine: machine)
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines) == line { draft = "" }
-            followsLatest = true
-            jumpToLatest += 1
-            revision += 1
-        } catch {
-            showOperationError(error)
-        }
-    }
-
-    private func author(_ message: ChatTranscript.Message, agent: String) -> String {
-        switch message.role {
-        case "user": "You"
-        case "assistant": AgentMark.name(agent) ?? agent
-        default: "Another session"
-        }
-    }
-
-    private func read() async {
-        let id = activeID
-        if let agent = currentAgent ?? agent, !ChatTranscript.supports(agent: agent) {
-            issue = "Transcript reading is unavailable for " + (AgentMark.name(agent) ?? agent) + "."
-            readError = nil
-            loading = false
-            return
-        }
-        loading = true
-        defer { loading = false }
-        do {
-            let next = try await core.chatTranscript(id: id, machine: machine)
-            guard !Task.isCancelled, id == activeID, waitingFor == nil else { return }
-            transcript = next
-            issue = nil
-            readError = nil
-        } catch {
-            guard !Task.isCancelled, id == activeID, waitingFor == nil else { return }
-            if error.localizedDescription == "This session has no transcript yet" {
-                issue = nil
-                readError = nil
-            } else {
-                issue = error.localizedDescription
-                readError = error as? ChatReadError
-            }
-        }
+        guard let feed, !line.isEmpty, waitingFor == nil, !needsAnswer else { return }
+        draft = ""
+        feed.send(line)
+        sent += 1
+        jumpToLatest += 1
     }
 }
+
 
 
 struct ChatContextButton: View {

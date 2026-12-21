@@ -213,6 +213,9 @@ struct SessionView: View {
     /// The session's island dot, as the desk names it now: it changes with the session.
     var dot: IslandLook.Dot?
     var agent: String?
+    /// The session's view as its machine keeps it (`PhoneSession.view`); nil while the list
+    /// lacks the session, as just after a handoff.
+    var view: String?
     let onBack: () -> Void
     let onBox: () -> Void
     /// In `SessionDeck`, ☰ brings the list in place of `‹`, and the belt's `◂ matchblox` does too.
@@ -222,7 +225,10 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// An open that takes a moment says what it opens; a quick one draws with no line at all.
     @State private var saysOpening = false
+    /// The toggle's choice on this screen; nil follows the machine's view.
     @State private var chatMode: Bool?
+    /// The machine's last view of the session, kept while the list lacks it.
+    @State private var lastView = ""
     @State private var chat = ChatDemo()
     @State private var chatAgent: String?
     @State private var showsChatContext = false
@@ -231,21 +237,30 @@ struct SessionView: View {
 
     private var isDemo: Bool { stream.path.place.target.host.isDemo }
 
+    /// The demo's chat is api-fix's. A session shows its chat as its machine says: chat first for
+    /// Claude Code and Codex, and none for an agent with no chat or a machine older than the chat.
     private var offersChat: Bool {
         if isDemo { return stream.name == "api-fix" }
-        return stream.core != nil && ChatDemo.Harness(rawValue: chatAgent ?? agent ?? "") != nil
+        return stream.core != nil && !machineView.isEmpty
     }
 
-    private var showsChat: Bool { offersChat && (chatMode ?? !isDemo) }
+    private var machineView: String { view ?? lastView }
 
+    private var showsChat: Bool { offersChat && (chatMode ?? (isDemo || machineView == "chat")) }
+
+    /// Shows the other view at once, and keeps the choice on the session's machine.
     private func toggleChat() {
-        setChat(!showsChat)
+        let open = !showsChat
+        setChat(open)
+        guard !isDemo, let core = stream.core else { return }
+        let id = stream.sessionID
+        let machine = stream.machine
+        Task { try? await core.keepChatView(open ? "chat" : "terminal", id: id, machine: machine) }
     }
 
     private func setChat(_ open: Bool) {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        if open { stream.suspendTerminal() }
-        else { showsChatContext = false }
+        if !open { showsChatContext = false }
         chatMode = open
     }
 
@@ -266,7 +281,7 @@ struct SessionView: View {
                 if !isDemo, offersChat, let core = stream.core {
                     ChatTranscriptView(
                         core: core, session: stream.path.place.target.id, machine: stream.machine,
-                        agent: chatAgent ?? agent, visible: showsChat,
+                        n: 40, agent: chatAgent ?? agent, visible: showsChat,
                         contextVisibility: $showsChatContext, refreshRequest: chatReload,
                         onReloadAvailability: { chatNeedsReload = $0 },
                         onOpenTerminal: { setChat(false) }
@@ -304,6 +319,12 @@ struct SessionView: View {
         }
         .onChange(of: agent, initial: true) { _, agent in
             if chatAgent == nil { chatAgent = agent }
+        }
+        .onChange(of: view, initial: true) { _, view in
+            if let view { lastView = view }
+        }
+        .onChange(of: showsChat) { _, open in
+            if open { stream.suspendTerminal() }
         }
         .onChange(of: showsChatContext) { _, open in
             if open {

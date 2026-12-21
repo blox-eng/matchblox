@@ -189,6 +189,34 @@ final class HostLinkCoreTests: XCTestCase {
         }
     }
 
+    /// The toggle keeps the view on the session's machine, and a refusal comes back in its words.
+    func testAViewChoiceGoesToTheSessionsMachine() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let kept = Task { try await core.keepChatView("terminal", id: session, machine: "build-box") }
+        await until("the act") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "chat-view")
+        XCTAssertEqual(body["text"] as? String, "terminal")
+        XCTAssertEqual(body["id"] as? String, session)
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(try envelope("result", id: request, ["err": "This session has no chat."]))
+        do {
+            try await kept.value
+            XCTFail("the host refused the view")
+        } catch let error as ChatReadError {
+            XCTAssertEqual(error.errorDescription, "This session has no chat.")
+        }
+    }
+
     func testChatCanReadAgainAfterAnUnansweredRequest() async throws {
         let link = FakeLink()
         let core = HostLinkCore(transport: link, label: "desk")

@@ -49,11 +49,7 @@ struct MacWindow: View {
             .toolbar {
                 if chatSession != nil {
                     Menu {
-                        Button(showsTranscript ? "Open Terminal" : "Open Chat") {
-                            voice.cancel()
-                            voice.window?.makeFirstResponder(nil)
-                            showsTranscript.toggle()
-                        }
+                        Button(showsTranscript ? "Open Terminal" : "Open Chat", action: toggleChat)
                     } label: {
                         Image(systemName: "ellipsis")
                     }
@@ -193,7 +189,7 @@ struct MacWindow: View {
                             .accessibilityHidden(showsTranscript)
                         if let chatSession, let core = pane.core {
                             ChatTranscriptView(core: core, session: chatSession, machine: pane.machine,
-                                               agent: chatAgent, visible: showsTranscript,
+                                               n: 300, agent: chatAgent, visible: showsTranscript,
                                                onOpenTerminal: { showsTranscript = false }) { id, next in
                                 if self.pane?.target.id != id {
                                     let target = SessionTarget(host: pane.target.host, id: id,
@@ -291,11 +287,23 @@ struct MacWindow: View {
         guard let target = model.target(of: row) else { return }
         columns = .detailOnly // the session takes the window; a question kept the list
         pane = MacPane(target: target, link: model.link(for: target), machine: model.machine(of: target))
-        showsTranscript = pane?.core != nil && ChatDemo.Harness(rawValue: row.session.agent) != nil
-        if showsTranscript {
-            chatAgent = row.session.agent
-            chatSession = target.id
-        }
+        // The machine keeps the view: chat first for Claude Code and Codex, none for an agent
+        // with no chat.
+        showsTranscript = false
+        guard pane?.core != nil, !row.session.view.isEmpty else { return }
+        chatAgent = row.session.agent
+        chatSession = target.id
+        showsTranscript = row.session.view == "chat"
+    }
+
+    /// Shows the other view at once, and keeps the choice on the session's machine.
+    private func toggleChat() {
+        voice.cancel()
+        voice.window?.makeFirstResponder(nil)
+        showsTranscript.toggle()
+        guard let pane, let core = pane.core, let chatSession else { return }
+        let view = showsTranscript ? "chat" : "terminal"
+        Task { try? await core.keepChatView(view, id: chatSession, machine: pane.machine) }
     }
 
     private var selected: NeedsYouModel.Row? {

@@ -102,6 +102,50 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
     }
 
+    /// A Claude or Codex session opens in its chat, the terminal one tap away (the owner,
+    /// 2026-12-17). A session of any other agent opens in its terminal, with no toggle.
+    @MainActor
+    func testDefaultView() {
+        let app = launched()
+        row(app, "api-fix").press(forDuration: 1.0)
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(mode.value as? String, "Chat")
+        XCTAssertTrue(chatOpening(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, "the terminal opened under the chat")
+
+        app.buttons["back-needs-you"].tap()
+        expectNeedsYou(app)
+        _ = openSession(app, "pocket")
+        XCTAssertFalse(app.buttons["chat-mode"].exists, "a session with no chat offers one")
+    }
+
+    /// Chat and terminal are two views of one running agent: each shows at once, the pane goes
+    /// on ticking, and the chat comes back as it was, with no opening line.
+    @MainActor
+    func testTheToggleKeepsTheAgentRunning() {
+        let app = launched()
+        row(app, "api-fix").press(forDuration: 1.0)
+        let said = chatOpening(app)
+        XCTAssertTrue(said.waitForExistence(timeout: 10), app.debugDescription)
+
+        app.toTheTerminal()
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        let seen = newestTick(in: terminal, after: 0, timeout: 20)
+        XCTAssertGreaterThan(seen, 0, "the pane never ticked: \(terminal.value ?? "nil")")
+
+        let mode = app.buttons["chat-mode"]
+        mode.tap()
+        XCTAssertTrue(said.waitForExistence(timeout: 1), "the chat did not come back at once: \(app.debugDescription)")
+        XCTAssertFalse(app.staticTexts["Opening chat…"].exists, "the chat opened again")
+
+        mode.tap()
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertGreaterThan(newestTick(in: terminal, after: seen, timeout: 20), seen,
+                             "the agent's pane stopped: \(terminal.value ?? "nil")")
+    }
+
     @MainActor
     func testChatDemoKeepsTheConversationWhenTheHarnessChanges() {
         let app = launched()
@@ -305,6 +349,7 @@ final class SessionTests: XCTestCase {
     func testRemoteSessionOpensAndGoesBack() {
         let app = launched()
         row(app, "api-fix", on: "build-box").tap()
+        app.toTheTerminal()
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "api-fix · billing · build-box")
@@ -393,6 +438,7 @@ final class SessionTests: XCTestCase {
     func testAnOldComputerSaysUpdate() {
         let app = launched(extra: ["-demoNoPanes"])
         row(app, "api-fix").press(forDuration: 1.0)
+        app.toTheTerminal()
         let line = app.staticTexts["Update matchblox on desk to open sessions in Pocket"]
         XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["back-needs-you"].isHittable, app.debugDescription)
@@ -658,15 +704,22 @@ final class SessionTests: XCTestCase {
         return row
     }
 
-    /// Opens the session with a long press on its row, which opens a row that asks too, and
-    /// waits for its pane's first line.
+    /// Opens the session's terminal with a long press on its row, which opens a row that asks
+    /// too, and waits for its pane's first line. api-fix, the demo's chat, opens in its chat.
     @MainActor
     private func openSession(_ app: XCUIApplication, _ name: String, on machine: String = "desk") -> XCUIElement {
         row(app, name, on: machine).press(forDuration: 1.0)
+        if name == "api-fix" { app.toTheTerminal() }
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "\(name) · ")
         return terminal
+    }
+
+    /// The demo chat's first message.
+    @MainActor
+    private func chatOpening(_ app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Fix the retry loop.")).firstMatch
     }
 
     /// Raw console on: home's ⚙, then the demo computer, opens its console.

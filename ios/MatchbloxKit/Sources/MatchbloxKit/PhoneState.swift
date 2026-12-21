@@ -99,6 +99,9 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var head: Bool
     /// The person's own place for the session, higher first; 0: not placed.
     public var place: Double = 0
+    /// The session's view, as its machine keeps it: `chat` or `terminal`; empty for an agent
+    /// with no chat, or from a machine older than the chat.
+    public var view = ""
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 
@@ -159,7 +162,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         case heldUntil = "held_until"
         case chainID = "chain_id"
         case inBlock = "in_block"
-        case head, place
+        case head, place, view
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +192,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         inBlock = try c.decodeIfPresent(Bool.self, forKey: .inBlock) ?? false
         head = try c.decodeIfPresent(Bool.self, forKey: .head) ?? false
         place = try c.decodeIfPresent(Double.self, forKey: .place) ?? 0
+        view = try c.decodeIfPresent(String.self, forKey: .view) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -217,6 +221,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if inBlock { try c.encode(inBlock, forKey: .inBlock) }
         if head { try c.encode(head, forKey: .head) }
         if place != 0 { try c.encode(place, forKey: .place) }
+        if !view.isEmpty { try c.encode(view, forKey: .view) }
     }
 }
 
