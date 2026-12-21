@@ -86,6 +86,37 @@ func TestAccountActsNeverLeaveTheMachine(t *testing.T) {
 	}
 }
 
+// Over the socket the service marks each console as placed: who it is has to
+// be checked before that.
+func TestAccountActsOverTheSocketNeedAPlacedConsole(t *testing.T) {
+	s, ran, _, work := moveTest(t)
+	s.PeerPane = func(pid int) string { return map[int]string{100: "%2", 300: "%4"}[pid] }
+	s.TTYPane = func(int) (string, bool) { return "", false }
+	acts := []proto.Act{moveTo(t, "%1", "work")}
+	for _, id := range accountActIDs {
+		acts = append(acts, accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"}))
+	}
+	for _, a := range acts {
+		a.Console = false
+		for who, pid := range map[string]int{"an agent's pane": 100, "a process with no place": 777} {
+			if res := actOver(t, s, pid, proto.ClientConsole, a); res.Err == "" || len(*ran) != 0 {
+				t.Errorf("%s from %s: %+v ran %q", a.RecID, who, res, *ran)
+			}
+			a.Host = "desk"
+			if res := actOver(t, s, pid, proto.ClientConsole, a); res.Err != accountRefused && res.Err != ownAccounts && res.Err != consoleOnly {
+				t.Errorf("%s for another host from %s: %+v", a.RecID, who, res)
+			}
+			a.Host = ""
+		}
+	}
+	if _, err := os.Stat(work); err != nil {
+		t.Errorf("work: %v", err)
+	}
+	if res := actOver(t, s, 300, proto.ClientConsole, acts[len(acts)-1]); res.Err != "" {
+		t.Errorf("a console in a pane of no agent is refused: %+v", res)
+	}
+}
+
 func TestAccountActsNeedY(t *testing.T) {
 	s, ran, home := accountTest(t)
 	signedIn(t, filepath.Join(home, ".claude.json"), "alice@home.example", "a1")

@@ -1705,8 +1705,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			// A console in a pane the stoker drove, or in the stoker's own,
 			// is an agent that says it is one.
 			a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
-			if a.Console && ownersAct(a.RecID) && !placed {
-				a.Console = false // a review or a rule: only a caller with a pane or a terminal of no agent's
+			if a.Console && !placed && (ownersAct(a.RecID) || onAccounts(a)) {
+				a.Console = false // a review, a rule or an account: only a caller with a pane or a terminal of no agent's
 			}
 			a.Phone = s.phoneOf(h, pid, a)
 			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""

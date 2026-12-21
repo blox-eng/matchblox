@@ -112,10 +112,23 @@ func picksAccount(text string) bool {
 	return n.NewAccount || (n.Account != "" && n.Account != "default")
 }
 
-// movesAccount reports whether a switch's text picks the account itself.
-func movesAccount(text string) bool {
+// picksInSwitch tells if a is a switch that names the account to go on on.
+func picksInSwitch(a proto.Act) bool {
 	var n proto.SwitchAgent
-	return json.Unmarshal([]byte(text), &n) == nil && n.On != ""
+	return strings.HasPrefix(a.RecID, "switch:") && json.Unmarshal([]byte(a.Text), &n) == nil && n.On != ""
+}
+
+// onAccounts tells if a manages the person's accounts or picks one in a
+// switch: no agent does, so a caller that may be one is refused.
+func onAccounts(a proto.Act) bool {
+	return strings.HasPrefix(a.RecID, proto.AccountPrefix) || picksInSwitch(a)
+}
+
+// hidesAgent tells if a's caller runs in an agent's pane, or is a process
+// the service cannot place, which could be an agent's.
+func (s *Service) hidesAgent(a proto.Act) bool {
+	_, agent := s.sessionAt(a.From)
+	return agent || a.FromKnown && !a.FromPlaced
 }
 
 // typesInto tells if act a types into a pane: a send, an answer, a pick or keys.
@@ -230,7 +243,7 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 	if strings.HasPrefix(a.RecID, proto.AccountPrefix) {
 		// No agent signs in, whatever its hello or the stoker's orders say,
 		// and a caller with no place could be one.
-		if _, ok := s.sessionAt(a.From); agent || ok || a.Phone != "" || a.Person || a.FromKnown && !a.FromPlaced {
+		if agent || a.Phone != "" || a.Person || s.hidesAgent(a) {
 			return proto.Result{Err: noAccounts}
 		}
 	}
@@ -242,7 +255,10 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: noDoor}
 		}
 	}
-	if a.Console && (a.RecID == NewSessionID && picksAccount(a.Text) || strings.HasPrefix(a.RecID, "switch:") && movesAccount(a.Text)) { // likewise for an account
+	if picksInSwitch(a) && s.hidesAgent(a) {
+		return proto.Result{Err: accountRefused}
+	}
+	if a.RecID == NewSessionID && a.Console && picksAccount(a.Text) { // likewise for an account
 		if _, ok := s.sessionAt(a.From); ok {
 			return proto.Result{Err: accountRefused}
 		}
