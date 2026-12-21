@@ -21,11 +21,13 @@ private final class FeedClock: @unchecked Sendable {
 
 private struct Refused: Error {}
 
-/// The host the test plays: it keeps each send and each older page, and refuses sends while told to.
+/// The host the test plays: it keeps each send, older page and answer, and refuses sends and
+/// answers while told to.
 private final class FeedHost: @unchecked Sendable {
     private let lock = NSLock()
     private var sentLines: [String] = []
     private var pages: [ChatOlder] = []
+    private var answered: [ChatAnswer] = []
     private var refusing = false
 
     func refuse(_ on: Bool) {
@@ -46,13 +48,29 @@ private final class FeedHost: @unchecked Sendable {
         return pages
     }
 
+    var answers: [ChatAnswer] {
+        lock.lock()
+        defer { lock.unlock() }
+        return answered
+    }
+
     var link: ChatLink {
         ChatLink(
             send: { line in
                 if self.take(line) { throw Refused() }
             },
-            older: { stream, before, n in self.page(ChatOlder(stream: stream, before: before, n: n)) }
+            older: { stream, before, n in self.page(ChatOlder(stream: stream, before: before, n: n)) },
+            answer: { answer in
+                if self.take(answer) { throw Refused() }
+            }
         )
+    }
+
+    private func take(_ answer: ChatAnswer) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        answered.append(answer)
+        return refusing
     }
 
     private func take(_ line: String) -> Bool {
@@ -297,5 +315,150 @@ final class ChatFeedTests: XCTestCase {
                 XCTAssertNil(bytes.range(of: needle), "\(url.lastPathComponent) holds an entry")
             }
         }
+    }
+
+    // MARK: Prompts
+
+    private let yes = PhonePromptOption(n: 1, text: "Yes")
+    private let always = PhonePromptOption(n: 2, text: "Yes, and don't ask again for go test commands")
+    private let tellIt = PhonePromptOption(n: 3, text: "No, and tell Claude what to do differently", typed: true)
+
+    private func permission(ticket: String = "t1", sign: String = "s1") -> PhonePrompt {
+        PhonePrompt(
+            kind: "permission", tool: "Bash", detail: "go test ./...", title: "Do you want to proceed?",
+            options: [yes, always, tellIt], sign: sign, ticket: ticket
+        )
+    }
+
+    private func questions() -> PhonePrompt {
+        PhonePrompt(kind: "question", questions: [
+            PhoneQuestion(question: "Which cases?", options: [PhoneOption(label: "HTTP 401"), PhoneOption(label: "Timeout")], multiSelect: true),
+            PhoneQuestion(question: "Where?", options: [PhoneOption(label: "retry_test.go"), PhoneOption(label: "client_test.go")]),
+        ], ask: "toolu_1", typed: true)
+    }
+
+    /// A tap shows the answer at once, before the host replies; the card settles into its line
+    /// when the snapshot no longer shows the prompt, under the entry it came after.
+    func testAnAnswerShowsAtOnceAndSettlesWhenThePromptClears() async throws {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "tool", #"{"command":"go test ./..."}"#)]))
+        chat.session(prompt: permission())
+        XCTAssertEqual(chat.prompt?.phase, .open)
+        XCTAssertEqual(chat.prompt?.after, "u1#0")
+
+        let answered = try XCTUnwrap(chat.choose(yes))
+        XCTAssertEqual(chat.prompt?.phase, .answering("Yes"), "the answer shows before any reply")
+        await answered.value
+        XCTAssertEqual(host.answers, [.choose(yes, sign: "s1")])
+
+        chat.session(prompt: permission(ticket: "t2"))
+        XCTAssertEqual(chat.prompt?.phase, .answering("Yes"), "the same menu, before its redraw, keeps the answer")
+        XCTAssertNil(chat.choose(always), "an answered card takes no second answer")
+
+        chat.session(prompt: nil)
+        XCTAssertNil(chat.prompt)
+        XCTAssertEqual(chat.chosen.map(\.text), ["Yes"])
+        XCTAssertEqual(chat.chosen.first?.after, "u1#0")
+        XCTAssertEqual(host.answers.count, 1)
+    }
+
+    /// A refused answer brings the card back with its words; the next snapshot's ticket goes
+    /// with the next tap.
+    func testARefusedAnswerBringsTheCardBack() async throws {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        chat.session(prompt: permission())
+        host.refuse(true)
+        await chat.choose(yes)?.value
+        XCTAssertEqual(chat.prompt?.phase, .failed("Not sent. Tap to try again."))
+        XCTAssertTrue(chat.chosen.isEmpty)
+
+        chat.session(prompt: permission(ticket: "t2"))
+        XCTAssertEqual(chat.prompt?.prompt.ticket, "t2")
+        XCTAssertEqual(chat.prompt?.phase, .failed("Not sent. Tap to try again."), "a new ticket is not an answer")
+
+        host.refuse(false)
+        await chat.choose(always)?.value
+        XCTAssertEqual(chat.prompt?.phase, .answering(always.text))
+        XCTAssertEqual(host.answers.count, 2)
+    }
+
+    /// The person answered in the terminal first: the card goes, with no error and no line.
+    func testAPromptTheTerminalAnsweredClosesTheCard() {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        chat.session(prompt: permission())
+        chat.session(prompt: nil)
+        XCTAssertNil(chat.prompt)
+        XCTAssertTrue(chat.chosen.isEmpty)
+        XCTAssertTrue(host.answers.isEmpty)
+    }
+
+    /// An answer whose refusal comes after the prompt cleared leaves no line that says it went.
+    func testAnAnswerRefusedAfterThePromptClearedLeavesNoLine() async {
+        let chat = feed()
+        chat.session(prompt: permission())
+        host.refuse(true)
+        let answered = chat.choose(yes)
+        chat.session(prompt: nil)
+        await answered?.value
+        XCTAssertNil(chat.prompt)
+        XCTAssertTrue(chat.chosen.isEmpty)
+    }
+
+    /// A typed option takes the person's line; the line goes to the agent as a message once its
+    /// screen no longer shows the menu.
+    func testATypedOptionSendsItsLineOnceThePromptIsGone() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        chat.session(prompt: permission())
+        XCTAssertNil(chat.choose(tellIt), "a typed option needs its line")
+        XCTAssertNil(chat.choose(tellIt, typed: "  \n"))
+        XCTAssertTrue(host.answers.isEmpty)
+
+        await chat.choose(tellIt, typed: " run only the retry tests ")?.value
+        XCTAssertEqual(host.answers, [.choose(tellIt, sign: "s1")])
+        XCTAssertTrue(chat.sending.isEmpty, "the line waits until the menu is gone")
+
+        chat.session(prompt: nil)
+        XCTAssertEqual(chat.sending.map(\.text), ["run only the retry tests"])
+        XCTAssertEqual(chat.chosen.map(\.text), [tellIt.text])
+    }
+
+    /// Questions are stepped through on the phone and go in one pick: each question's picks and
+    /// typed line, as `said.Answer` takes them.
+    func testQuestionsGoInOnePick() async throws {
+        let chat = feed()
+        chat.session(prompt: questions())
+        XCTAssertNil(chat.pick([PhoneChoice(picks: [1])]), "every question needs its answer")
+        XCTAssertNil(chat.pick([PhoneChoice(picks: [1]), PhoneChoice(picks: [1, 2])]), "a single choice takes one answer")
+        XCTAssertNil(chat.pick([PhoneChoice(picks: [3]), PhoneChoice(picks: [1])]), "an option the question lacks")
+        XCTAssertNil(chat.choose(yes), "a question is answered by a pick, not a menu choice")
+
+        let choices = [PhoneChoice(picks: [1, 2]), PhoneChoice(picks: [], text: "integration_test.go")]
+        let picked = try XCTUnwrap(chat.pick(choices))
+        XCTAssertEqual(chat.prompt?.phase, .answering("HTTP 401, Timeout · integration_test.go"))
+        await picked.value
+        XCTAssertEqual(host.answers, [.pick(PhoneAnswer(id: "toolu_1", choices: choices))])
+    }
+
+    /// A menu whose snapshot gave this phone no ticket is answered in the terminal: nothing is sent.
+    func testAMenuWithNoTicketSendsNothing() {
+        let chat = feed()
+        chat.session(prompt: permission(ticket: ""))
+        XCTAssertNil(chat.choose(yes))
+        XCTAssertEqual(chat.prompt?.phase, .open)
+        XCTAssertTrue(host.answers.isEmpty)
+    }
+
+    /// A new menu in place of the answered one settles the answer and opens its own card.
+    func testANewPromptSettlesTheAnsweredOne() async {
+        let chat = feed()
+        chat.session(prompt: permission())
+        await chat.choose(yes)?.value
+        chat.session(prompt: permission(sign: "s2"))
+        XCTAssertEqual(chat.chosen.map(\.text), ["Yes"])
+        XCTAssertEqual(chat.prompt?.phase, .open)
+        XCTAssertEqual(chat.prompt?.prompt.sign, "s2")
     }
 }

@@ -32,7 +32,68 @@ public struct ChatDemo {
         case files([String])
         case skill(String)
         case question(Harness, String, [String])
+        /// The person's answer to a prompt, in one line.
+        case chose(String)
     }
+
+    /// One prompt of each kind, as a machine sends them: a permission, two questions, a plan, the
+    /// folder trust prompt and another menu.
+    public static let prompts: [PhonePrompt] = [
+        PhonePrompt(
+            kind: "permission", tool: "Bash", detail: "go test ./internal/retry/...", title: "Do you want to proceed?",
+            options: [
+                PhonePromptOption(n: 1, text: "Yes"),
+                PhonePromptOption(n: 2, text: "Yes, and don't ask again for go test commands in this folder"),
+                PhonePromptOption(n: 3, text: "No, and tell Claude what to do differently", typed: true),
+            ],
+            sign: "demo-permission", ticket: "demo"
+        ),
+        PhonePrompt(
+            kind: "question",
+            questions: [
+                PhoneQuestion(question: "Which cases should the retry test cover?", header: "Cases", options: [
+                    PhoneOption(label: "HTTP 401", description: "One request, no retry"),
+                    PhoneOption(label: "Timeout", description: "Three attempts, then the error"),
+                    PhoneOption(label: "Connection reset"),
+                ], multiSelect: true),
+                PhoneQuestion(question: "Where should the test live?", header: "File", options: [
+                    PhoneOption(label: "retry_test.go"),
+                    PhoneOption(label: "client_test.go"),
+                ]),
+            ],
+            ask: "demo-ask", typed: true
+        ),
+        PhonePrompt(
+            kind: "plan", title: "Would you like to proceed?",
+            options: [
+                PhonePromptOption(n: 1, text: "Yes, and auto-accept edits"),
+                PhonePromptOption(n: 2, text: "Yes, and manually approve edits"),
+                PhonePromptOption(n: 3, text: "No, keep planning"),
+            ],
+            plan: """
+            **Retry timeouts only**
+
+            1. Retry a request only when it times out.
+            2. Keep the limit of three attempts.
+            3. Add a test for HTTP 401: one request, no retry.
+            """,
+            sign: "demo-plan", ticket: "demo"
+        ),
+        PhonePrompt(
+            kind: "trust", detail: "projects/api", title: "Do you trust the files in this folder?",
+            options: [PhonePromptOption(n: 1, text: "Yes, proceed"), PhonePromptOption(n: 2, text: "No, exit")],
+            sign: "demo-trust", ticket: "demo"
+        ),
+        PhonePrompt(
+            kind: "menu", title: "Pick a branch to compare",
+            options: [
+                PhonePromptOption(n: 1, text: "main"),
+                PhonePromptOption(n: 2, text: "release-1.2"),
+                PhonePromptOption(n: 3, text: "api-fix-retry"),
+            ],
+            sign: "demo-menu", ticket: "demo"
+        ),
+    ]
 
     public static let followUp = "What still needs a test?"
 
@@ -46,6 +107,8 @@ public struct ChatDemo {
     public var autoResume = true
     public private(set) var atLimit = false
     public private(set) var needsAnswer = false
+    /// What the agent asks now, as a card.
+    public private(set) var prompt: PhonePrompt?
 
     public var handoffTargets: [Harness] {
         Harness.allCases.filter { $0 != harness }
@@ -113,6 +176,25 @@ public struct ChatDemo {
         needsAnswer = false
         entries.append(.message(nil, text))
         entries.append(.message(harness, "I’ll use that answer for the next test."))
+    }
+
+    /// The agent puts a prompt to the person.
+    public mutating func ask(_ prompt: PhonePrompt) {
+        guard !needsAnswer, !atLimit else { return }
+        needsAnswer = true
+        self.prompt = prompt
+    }
+
+    /// The person answered the prompt: the line of what they chose, the line they typed, and
+    /// the agent goes on.
+    public mutating func answerPrompt(_ chosen: String, typed: String = "") {
+        guard prompt != nil else { return }
+        prompt = nil
+        needsAnswer = false
+        entries.append(.chose(chosen))
+        let line = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !line.isEmpty { entries.append(.message(nil, line)) }
+        entries.append(.message(harness, line.isEmpty ? "Thanks. I’ll go on." : "Understood. I’ll do that instead."))
     }
 
     public var canSend: Bool {

@@ -54,7 +54,8 @@ extension HostLinkCore {
     public nonisolated func chatLink(id: String, machine: String?) -> ChatLink {
         ChatLink(
             send: { line in try await self.sendChat(line, id: id, machine: machine) },
-            older: { stream, before, n in _ = await self.olderChat(stream: stream, before: before, n: n) }
+            older: { stream, before, n in _ = await self.olderChat(stream: stream, before: before, n: n) },
+            answer: { answer in try await self.answerChat(answer, id: id, machine: machine) }
         )
     }
 
@@ -81,12 +82,31 @@ extension HostLinkCore {
         _ = try await chatAsk("chat-handoff", id: id, machine: machine, text: text, confirmed: true)
     }
 
-    public func answerChat(_ answer: PhoneAnswer, id: String, machine: String?) async throws {
-        guard let session = chatSession(id: id), session.ask?.id == answer.id, !session.pane.isEmpty else {
+    /// Answers the session's prompt as the snapshot shows it now: a question with `pick:` and its
+    /// call, a menu with `choose:` and the ticket and sign of this snapshot, never a card's old
+    /// ones. A menu that changed under the card, or that gave this phone no ticket, sends nothing.
+    public func answerChat(_ answer: ChatAnswer, id: String, machine: String?) async throws {
+        guard let session = chatSession(id: id), !session.pane.isEmpty, let prompt = session.prompt else {
             throw ChatReadError("This question is no longer open.")
         }
-        let text = try String(decoding: JSONEncoder().encode(answer), as: UTF8.self)
-        let act = PhoneAct(recID: "pick:" + session.pane, text: text, confirm: "y", host: machine ?? "")
+        let act: PhoneAct
+        switch answer {
+        case .pick(let picked):
+            guard prompt.kind == "question", !prompt.ask.isEmpty, prompt.ask == picked.id else {
+                throw ChatReadError("This question is no longer open.")
+            }
+            let text = try String(decoding: JSONEncoder().encode(picked), as: UTF8.self)
+            act = PhoneAct(recID: "pick:" + session.pane, text: text, confirm: "y", host: machine ?? "")
+        case .choose(let option, let sign):
+            guard prompt.kind != "question", prompt.sign == sign, prompt.options.contains(option) else {
+                throw ChatReadError(Self.questionChanged)
+            }
+            guard prompt.answerable else {
+                throw ChatReadError("Answer this in the terminal.")
+            }
+            let pick = "\(option.n)\u{0}\(option.text)\u{0}\(prompt.sign)"
+            act = PhoneAct(recID: "choose:" + session.pane, text: pick, confirm: "", host: machine ?? "", ticket: prompt.ticket)
+        }
         guard let reply = await ask(act, id: UUID().uuidString) else {
             throw ChatReadError("No confirmation from the host. Check the question before retrying.")
         }
@@ -96,6 +116,9 @@ extension HostLinkCore {
         case nil: throw ChatReadError(reply.err ?? "The host did not confirm the answer.")
         }
     }
+
+    /// The service's words for a pick on a menu that changed (`proto.QuestionChanged`).
+    static let questionChanged = "The question changed. Open the match to see it."
 
     private func chatAsk(_ action: String, id: String, machine: String?, text: String = "", confirmed: Bool = false) async throws -> Data? {
         let act = PhoneAct(recID: action, text: text, confirm: confirmed ? "y" : "", host: machine ?? "", id: id)

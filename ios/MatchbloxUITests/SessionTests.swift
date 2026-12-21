@@ -215,6 +215,130 @@ final class SessionTests: XCTestCase {
         add(conversation)
     }
 
+    /// A permission is a card under the chat, with the agent's own options: Allow, Allow always,
+    /// and Deny with a typed reason, which goes to the agent as a message.
+    @MainActor
+    func testAPermissionIsAnsweredInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent asks a permission")
+        XCTAssertTrue(app.staticTexts["go test ./internal/retry/..."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["chat-send"].exists, "the composer shows under a prompt")
+        app.buttons["prompt-option-1"].tap()
+        expectChosen(app, "Yes")
+
+        preview(app, "Agent asks a permission")
+        app.buttons["prompt-option-2"].tap()
+        expectChosen(app, "Yes, and don't ask again for go test commands in this folder")
+
+        preview(app, "Agent asks a permission")
+        app.buttons["prompt-option-3"].tap()
+        let reason = app.descendants(matching: .any)["prompt-typed"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 5), app.debugDescription)
+        reason.tap()
+        reason.typeText("Run only the retry tests")
+        app.buttons["prompt-send"].tap()
+        expectChosen(app, "No, and tell Claude what to do differently")
+        XCTAssertTrue(app.staticTexts["Run only the retry tests"].waitForExistence(timeout: 5), "the reason did not go as a message")
+        snapshot(app, "A permission answered three ways")
+    }
+
+    /// Two questions are stepped through on the card: several answers to the first, a typed
+    /// "Other" answer to the second, then one send.
+    @MainActor
+    func testTwoQuestionsAreSteppedThroughInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent asks two questions")
+        XCTAssertTrue(app.staticTexts["Question 1 of 2"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-1"].tap()
+        app.buttons["prompt-option-2"].tap()
+        XCTAssertTrue(app.buttons["prompt-option-2"].isSelected)
+        app.buttons["prompt-next"].tap()
+
+        XCTAssertTrue(app.staticTexts["Where should the test live?"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Which cases should the retry test cover?"].waitForNonExistence(timeout: 5),
+                      "the first question did not give way")
+        XCTAssertTrue(app.staticTexts["Question 2 of 2"].exists)
+        app.buttons["prompt-other"].tap()
+        let other = app.descendants(matching: .any)["prompt-other-text"]
+        XCTAssertTrue(other.waitForExistence(timeout: 5), app.debugDescription)
+        other.tap()
+        other.typeText("integration_test.go")
+        app.buttons["prompt-next"].tap()
+        expectChosen(app, "HTTP 401, Timeout · integration_test.go")
+        snapshot(app, "Two questions answered")
+    }
+
+    /// The plan shows in the card in the agent's words, and one tap approves it.
+    @MainActor
+    func testThePlanIsApprovedInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent shows its plan")
+        let plan = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Retry timeouts only")).firstMatch
+        XCTAssertTrue(plan.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-2"].tap()
+        expectChosen(app, "Yes, and manually approve edits")
+        snapshot(app, "The plan approved")
+    }
+
+    /// The folder trust prompt and any other menu are cards with their own options too.
+    @MainActor
+    func testTheTrustPromptAndAMenuAreAnsweredInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent asks to trust the folder")
+        XCTAssertTrue(app.staticTexts["Do you trust the files in this folder?"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-1"].tap()
+        expectChosen(app, "Yes, proceed")
+
+        preview(app, "Agent shows a menu")
+        XCTAssertTrue(app.staticTexts["Pick a branch to compare"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-2"].tap()
+        expectChosen(app, "release-1.2")
+        snapshot(app, "The trust prompt and a menu answered")
+    }
+
+    /// Opens api-fix, the demo's chat.
+    @MainActor
+    private func openChat(_ app: XCUIApplication) {
+        row(app, "api-fix").press(forDuration: 1.0)
+        XCTAssertTrue(chatOpening(app).waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// Has the demo's agent put a prompt, from the chat's details, once the last answer settled.
+    @MainActor
+    private func preview(_ app: XCUIApplication, _ title: String) {
+        XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 10), "the composer did not come back: " + app.debugDescription)
+        app.buttons["chat-context"].tap()
+        let menu = app.buttons["Preview a session state"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+        menu.tap()
+        let item = app.buttons[title]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["prompt-card"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// The card turned into the one line of the answer.
+    @MainActor
+    private func expectChosen(_ app: XCUIApplication, _ answer: String) {
+        XCTAssertTrue(app.staticTexts["You chose " + answer].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    @MainActor
+    private func snapshot(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// The top bar shows the session's dot, as the desk names its state: pocket works.
     @MainActor
     func testTheTopBarShowsTheSessionsDot() {

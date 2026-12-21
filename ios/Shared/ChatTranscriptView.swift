@@ -44,7 +44,6 @@ struct ChatTranscriptView: View {
     @State private var waitingFor: ChatDestination?
     @State private var handoffSourceID: String?
     @State private var pendingSelectedSession: String?
-    @State private var asked: PhoneAsk?
     @State private var followsLatest = true
     @State private var hasNewMessages = false
     @State private var jumpToLatest = 0
@@ -53,12 +52,20 @@ struct ChatTranscriptView: View {
     @State private var linkToOpen: URL?
     /// New entries spring in once the first window has shown.
     @State private var animatesEntries = false
+    /// The agent waits on a permission whose menu its machine could not read.
     @State private var needsPermission = false
-    @State private var answers: [Int: PhoneChoice] = [:]
-    @State private var answeredID: String?
 
     private var activeID: String { handoffSourceID ?? currentID ?? session }
-    private var needsAnswer: Bool { asked != nil || needsPermission }
+    private var needsAnswer: Bool {
+        if let feed, Self.asks(feed) { return true }
+        return needsPermission
+    }
+
+    /// The agent waits on its prompt: the card shows, and nothing is answered from here yet.
+    private static func asks(_ feed: ChatFeed) -> Bool {
+        guard let card = feed.prompt else { return false }
+        return !card.answering
+    }
 
     private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
     private var canReload: Bool {
@@ -123,7 +130,7 @@ struct ChatTranscriptView: View {
                 if Task.isCancelled { break }
                 reviews = snapshot
                 if waitingFor != nil { await followHandoff() }
-                await readQuestion()
+                await readSession()
             }
         }
         .task(id: visible && contextOpen.wrappedValue ? activeID : nil) {
@@ -155,7 +162,9 @@ struct ChatTranscriptView: View {
         let next = ChatFeed(n: n, link: core.chatLink(id: id, machine: machine))
         feed = next
         animatesEntries = false
-        next.session(busy: await core.chatSession(id: id)?.busy ?? false)
+        let row = await core.chatSession(id: id)
+        next.session(busy: row?.busy ?? false)
+        next.session(prompt: row?.prompt)
         let frames = Task {
             for await frame in await core.openChat(id: id, host: machine, n: n) {
                 next.receive(frame)
@@ -171,7 +180,8 @@ struct ChatTranscriptView: View {
 
     private var conversation: some View {
         VStack(spacing: 0) {
-            if let feed, !feed.entries.isEmpty || !feed.sending.isEmpty || feed.working || choosingDestination || needsAnswer {
+            if let feed, !feed.entries.isEmpty || !feed.sending.isEmpty || feed.working || feed.prompt != nil
+                || !feed.chosen.isEmpty || choosingDestination || needsPermission {
                 messages(feed)
                 if let line = stateLine(feed.state) {
                     chatNotice(line, terminalFallback: true)
@@ -317,10 +327,21 @@ struct ChatTranscriptView: View {
                             .onAppear { loadOlder(feed) }
                             .onDisappear { askedOlder = false }
                     }
-                    ForEach(ChatRow.rows(feed.entries)) { row in
+                    let rows = ChatRow.rows(feed.entries)
+                    ForEach(rows) { row in
                         ChatEntryRow(row: row, agent: currentAgent ?? agent)
                             .id(row.id)
                             .transition(entryTransition)
+                        ForEach(feed.chosen.filter { Self.holds(row, $0.after) }) { chosen in
+                            ChatChoiceRow(text: chosen.text, settled: true)
+                                .id(chosen.id)
+                                .transition(.opacity)
+                        }
+                    }
+                    ForEach(feed.chosen.filter { chosen in !rows.contains { Self.holds($0, chosen.after) } }) { chosen in
+                        ChatChoiceRow(text: chosen.text, settled: true)
+                            .id(chosen.id)
+                            .transition(.opacity)
                     }
                     ForEach(feed.sending) { bubble in
                         ChatUserBubble(text: bubble.text, phase: bubble.phase) {
@@ -329,10 +350,18 @@ struct ChatTranscriptView: View {
                         }
                         .transition(entryTransition)
                     }
-                    if feed.working {
+                    if let card = feed.prompt {
+                        ChatPromptCard(prompt: card.prompt, phase: card.phase) { option, line in
+                            _ = feed.choose(option, typed: line)
+                        } onPick: { choices in
+                            _ = feed.pick(choices)
+                        }
+                        .id(card.id)
+                        .transition(.asymmetric(insertion: entryTransition, removal: .opacity))
+                    }
+                    if feed.working && !Self.asks(feed) {
                         ChatWorkingDots().transition(.opacity)
                     }
-                    if let asked { questionCard(asked) }
                     if needsPermission {
                         Text("Open Terminal to see the command and answer its permission prompt.")
                             .foregroundStyle(Theme.muted)
@@ -348,6 +377,8 @@ struct ChatTranscriptView: View {
                 .animation(animatesEntries ? entryMotion : nil, value: feed.entries.last?.id)
                 .animation(entryMotion, value: feed.sending.map(\.id))
                 .animation(entryMotion, value: feed.working)
+                .animation(entryMotion, value: feed.prompt?.id)
+                .animation(entryMotion, value: feed.chosen.map(\.id))
                 .frame(maxWidth: 620, alignment: .leading)
                 .padding(22)
                 .frame(maxWidth: .infinity)
@@ -407,7 +438,7 @@ struct ChatTranscriptView: View {
             .onChange(of: choosingDestination) { _, open in
                 if open { reader.scrollTo("live-chat-end", anchor: .bottom) }
             }
-            .onChange(of: asked?.id) { _, id in
+            .onChange(of: feed.prompt?.id) { _, id in
                 if id != nil { reader.scrollTo("live-chat-end", anchor: .bottom) }
             }
         }
@@ -428,87 +459,20 @@ struct ChatTranscriptView: View {
         Task { await feed.older() }
     }
 
-    private func questionCard(_ ask: PhoneAsk) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(ask.questions.enumerated()), id: \.offset) { index, question in
-                Text(question.question).font(.headline)
-                ForEach(Array(question.options.enumerated()), id: \.offset) { optionIndex, option in
-                    let number = optionIndex + 1
-                    let selected = answers[index]?.picks.contains(number) == true
-                    Button {
-                        let picks = answers[index]?.picks ?? []
-                        if question.multiSelect {
-                            let next = selected ? picks.filter { $0 != number } : (picks + [number]).sorted()
-                            answers[index] = PhoneChoice(picks: next, text: answers[index]?.text)
-                        } else {
-                            answers[index] = PhoneChoice(picks: [number])
-                        }
-                    } label: {
-                        HStack(alignment: .top) {
-                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(option.label)
-                                if let description = option.description {
-                                    Text(description).font(.footnote).foregroundStyle(Theme.muted)
-                                }
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                }
-                TextField("Write an answer", text: Binding {
-                    answers[index]?.text ?? ""
-                } set: { text in
-                    let line = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
-                    answers[index] = PhoneChoice(picks: question.multiSelect ? answers[index]?.picks ?? [] : [], text: line)
-                })
-                .textFieldStyle(.roundedBorder)
-            }
-            Button("Send answer") { Task { await sendAnswer(ask) } }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(operationInProgress || answeredID == ask.id || !ask.questions.indices.allSatisfy {
-                    guard let answer = answers[$0] else { return false }
-                    return !answer.picks.isEmpty || answer.text != nil
-                })
-        }
-        .padding(12)
-        .background(Theme.wash, in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    /// The snapshot's question, permission prompt and busy state of the session.
-    private func readQuestion() async {
+    /// The snapshot's prompt and busy state of the session.
+    private func readSession() async {
         let id = activeID
         let row = await core.chatSession(id: id)
         guard id == activeID, !Task.isCancelled else { return }
         feed?.session(busy: row?.busy ?? false)
-        let next = row?.ask.flatMap { $0.questions.isEmpty ? nil : $0 }
-        if next?.id != asked?.id {
-            answers = [:]
-            answeredID = nil
-        }
-        asked = next
-        needsPermission = row?.permits == true
+        feed?.session(prompt: row?.prompt)
+        needsPermission = row?.permits == true && row?.prompt == nil
     }
 
-    private func sendAnswer(_ ask: PhoneAsk) async {
-        guard !operationInProgress, asked?.id == ask.id, answeredID != ask.id else { return }
-        let choices = ask.questions.indices.compactMap { answers[$0] }
-        guard choices.count == ask.questions.count else { return }
-        operationInProgress = true
-        operationIssue = nil
-        defer { operationInProgress = false }
-        do {
-            try await core.answerChat(PhoneAnswer(id: ask.id, choices: choices), id: activeID, machine: machine)
-            answeredID = ask.id
-        } catch {
-            showOperationError(error)
-        }
+    /// The row an answer's line goes under: the entry it came after, or the call that folds it in.
+    private static func holds(_ row: ChatRow, _ after: String?) -> Bool {
+        guard let after else { return false }
+        return row.id == after || row.result?.id == after
     }
 
     private var composer: some View {
@@ -642,7 +606,7 @@ struct ChatTranscriptView: View {
         self.waitingFor = nil
         destinations = nil
         onHandoff(successor, waitingFor.agent)
-        await readQuestion()
+        await readSession()
     }
 
     /// Shows the message at once as sending, and follows the chat down to it.

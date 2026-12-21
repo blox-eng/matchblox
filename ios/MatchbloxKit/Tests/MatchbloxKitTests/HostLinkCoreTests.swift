@@ -217,6 +217,72 @@ final class HostLinkCoreTests: XCTestCase {
         }
     }
 
+    /// The session's snapshot, with the prompt its agent shows: `prompt` is its JSON.
+    private func asking(_ prompt: String) -> String {
+        #"{"kind":"snapshot","body":{"host":"desk","sessions":[{"id":"\#(id)","host":"desk","pane":"%1","name":"api-fix","word":"idle","prompt":\#(prompt)}]}}"#
+    }
+
+    /// A menu is answered with `choose:` and the ticket and sign of the snapshot now, never with
+    /// a card's old ones; a question with `pick:` and its call. A changed menu, or one with no
+    /// ticket for this phone, sends nothing.
+    func testAChatAnswerCarriesTheSnapshotsTicketAndSign() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let no = PhonePromptOption(n: 2, text: "No, and tell Claude what to do differently", typed: true)
+        await link.say(asking(#"{"kind":"permission","options":[{"n":1,"text":"Yes"},{"n":2,"text":"No, and tell Claude what to do differently","typed":true}],"sign":"s1","ticket":"t1"}"#))
+        await until("the prompt") { await core.chatSession(id: session)?.prompt?.ticket == "t1" }
+
+        let chosen = Task { try await core.answerChat(.choose(no, sign: "s1"), id: session, machine: "build-box") }
+        await until("the choice") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "choose:%1")
+        XCTAssertEqual(body["text"] as? String, "2\u{0}No, and tell Claude what to do differently\u{0}s1")
+        XCTAssertEqual(body["ticket"] as? String, "t1")
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        XCTAssertNil(body["pid"], "the app sends no pid")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(try envelope("result", id: request, [String: String]()))
+        try await chosen.value
+
+        do {
+            try await core.answerChat(.choose(no, sign: "s0"), id: session, machine: nil)
+            XCTFail("a card of a menu that changed answered it")
+        } catch let error as ChatReadError {
+            XCTAssertEqual(error.errorDescription, "The question changed. Open the match to see it.")
+        }
+
+        await link.say(asking(#"{"kind":"permission","options":[{"n":1,"text":"Yes"}],"sign":"s2"}"#))
+        await until("the menu with no ticket") { await core.chatSession(id: session)?.prompt?.sign == "s2" }
+        do {
+            try await core.answerChat(.choose(PhonePromptOption(n: 1, text: "Yes"), sign: "s2"), id: session, machine: nil)
+            XCTFail("a menu with no ticket was answered")
+        } catch is ChatReadError {}
+        let afterRefusals = await sent("act", on: link)
+        XCTAssertEqual(afterRefusals.count, 1, "a refused answer sent an act")
+
+        await link.say(asking(#"{"kind":"question","ask":"toolu_1","typed":true,"questions":[{"question":"Which cases?","options":[{"label":"HTTP 401"}]}]}"#))
+        await until("the question") { await core.chatSession(id: session)?.prompt?.ask == "toolu_1" }
+        let answer = PhoneAnswer(id: "toolu_1", choices: [PhoneChoice(picks: [1])])
+        let picked = Task { try await core.answerChat(.pick(answer), id: session, machine: nil) }
+        await until("the pick") { await sent("act", on: link).count == 2 }
+        let picks = await sent("act", on: link)
+        let pick = try XCTUnwrap(picks.last?["body"] as? [String: Any])
+        XCTAssertEqual(pick["rec_id"] as? String, "pick:%1")
+        XCTAssertEqual(pick["confirm"] as? String, "y")
+        let text = try XCTUnwrap(pick["text"] as? String)
+        XCTAssertEqual(try JSONDecoder().decode(PhoneAnswer.self, from: Data(text.utf8)), answer)
+        let pickRequest = try XCTUnwrap(picks.last?["id"] as? String)
+        await link.say(try envelope("result", id: pickRequest, [String: String]()))
+        try await picked.value
+    }
+
     func testChatCanReadAgainAfterAnUnansweredRequest() async throws {
         let link = FakeLink()
         let core = HostLinkCore(transport: link, label: "desk")

@@ -67,4 +67,29 @@ final class ChatDemoTests: XCTestCase {
         XCTAssertEqual(chat.draft, ChatDemo.followUp)
         XCTAssertTrue(chat.send())
     }
+
+    /// The demo's agent puts each kind of prompt; an answer leaves the line of what was chosen,
+    /// then the typed line, and the composer comes back.
+    func testEachPromptKindIsAnsweredWithTheLineOfTheChoice() {
+        XCTAssertEqual(ChatDemo.prompts.map(\.kind), ["permission", "question", "plan", "trust", "menu"])
+        for prompt in ChatDemo.prompts {
+            XCTAssertTrue(prompt.answerable, prompt.kind)
+        }
+        var chat = ChatDemo()
+        let before = chat.entries
+        chat.ask(ChatDemo.prompts[0])
+        XCTAssertEqual(chat.prompt, ChatDemo.prompts[0])
+        XCTAssertTrue(chat.needsAnswer)
+        XCTAssertFalse(chat.canSend)
+
+        chat.answerPrompt("No, and tell Claude what to do differently", typed: " Run only the retry tests ")
+        XCTAssertNil(chat.prompt)
+        XCTAssertFalse(chat.needsAnswer)
+        XCTAssertEqual(Array(chat.entries.dropFirst(before.count).prefix(2)), [
+            .chose("No, and tell Claude what to do differently"), .message(nil, "Run only the retry tests"),
+        ])
+        guard case .message(.claude?, _) = chat.entries.last else {
+            return XCTFail("the agent goes on after the answer")
+        }
+    }
 }

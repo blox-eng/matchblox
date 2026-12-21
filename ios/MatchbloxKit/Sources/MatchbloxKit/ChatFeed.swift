@@ -1,17 +1,54 @@
 import Foundation
 import Observation
 
-/// What a chat feed asks of its host: send a line to the agent, and ask for an older page.
+/// What a chat feed asks of its host: send a line to the agent, ask for an older page, and
+/// answer the agent's prompt.
 public struct ChatLink: Sendable {
     public var send: @Sendable (String) async throws -> Void
     public var older: @Sendable (_ stream: String, _ before: String, _ n: Int) async -> Void
+    public var answer: @Sendable (ChatAnswer) async throws -> Void
 
     public init(
         send: @escaping @Sendable (String) async throws -> Void,
-        older: @escaping @Sendable (_ stream: String, _ before: String, _ n: Int) async -> Void
+        older: @escaping @Sendable (_ stream: String, _ before: String, _ n: Int) async -> Void,
+        answer: @escaping @Sendable (ChatAnswer) async throws -> Void = { _ in }
     ) {
         self.send = send
         self.older = older
+        self.answer = answer
+    }
+}
+
+/// An answer to the agent's prompt: an option of a menu, with the sign of the menu the card
+/// showed, or the picks of a question tool's call.
+public enum ChatAnswer: Equatable, Sendable {
+    case choose(PhonePromptOption, sign: String)
+    case pick(PhoneAnswer)
+}
+
+extension PhoneAnswer {
+    /// What the person picked and typed, in one line: each question's answers, then the next
+    /// question's after a dot.
+    public func words(_ questions: [PhoneQuestion]) -> String {
+        zip(choices, questions).map { choice, question in
+            let labels = choice.picks.compactMap { question.options.indices.contains($0 - 1) ? question.options[$0 - 1].label : nil }
+            let typed = (choice.text?.trimmingCharacters(in: .whitespacesAndNewlines)).map { [$0] } ?? []
+            return (labels + typed.filter { !$0.isEmpty }).joined(separator: ", ")
+        }
+        .joined(separator: " · ")
+    }
+
+    /// It answers each question of the call, with options the question has, and one answer
+    /// where the question takes one.
+    func fits(_ questions: [PhoneQuestion]) -> Bool {
+        guard choices.count == questions.count else { return false }
+        return zip(choices, questions).allSatisfy { choice, question in
+            let picks = Set(choice.picks)
+            guard picks.count == choice.picks.count, picks.allSatisfy({ $0 >= 1 && $0 <= question.options.count }) else { return false }
+            let typed = choice.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let count = picks.count + (typed ? 1 : 0)
+            return question.multiSelect ? count >= 1 : count == 1
+        }
     }
 }
 
@@ -47,6 +84,45 @@ public final class ChatFeed {
     static let openFailed = "Can't open this chat. Open the terminal."
     static let notSent = "Not sent. Tap to retry."
     static let notConfirmed = "Not in the chat yet. Tap to retry."
+    static let notAnswered = "Not sent. Tap to try again."
+
+    /// The agent's prompt as the chat shows it: open, answered from here until the snapshot no
+    /// longer shows it, or refused.
+    public struct PromptCard: Identifiable, Equatable, Sendable {
+        public enum Phase: Equatable, Sendable {
+            case open
+            /// The answer, in words, shows at once in place of the card.
+            case answering(String)
+            case failed(String)
+        }
+
+        public let id: UUID
+        public fileprivate(set) var prompt: PhonePrompt
+        public fileprivate(set) var phase: Phase
+        /// The newest entry when the prompt came: its answer stays under it.
+        public let after: String?
+
+        /// An answer went from here, and the card waits for the snapshot to clear it.
+        public var answering: Bool {
+            if case .answering = phase { return true }
+            return false
+        }
+    }
+
+    /// A prompt answered from here, as one line under the entry it came after.
+    public struct Chosen: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let text: String
+        public let after: String?
+    }
+
+    /// The line of a typed option: it goes as a message once the answer went and the menu is gone.
+    private struct FollowUp {
+        let card: UUID
+        let text: String
+        var delivered = false
+        var cleared = false
+    }
 
     public private(set) var entries: [ChatEntry] = []
     public private(set) var sending: [Sending] = []
@@ -54,6 +130,10 @@ public final class ChatFeed {
     public private(set) var state: State = .loading
     /// The entry that was first before the last older page went in: the view keeps it in place.
     public private(set) var anchor: String? = nil
+    /// What the agent asks now, from the snapshot.
+    public private(set) var prompt: PromptCard?
+    /// The prompts answered from here while the chat is open.
+    public private(set) var chosen: [Chosen] = []
     /// The snapshot says the agent works, or a message sent from here waits for its turn to end.
     public var working: Bool { busy || waiting }
 
@@ -64,6 +144,7 @@ public final class ChatFeed {
     /// A window came: later frames add to it.
     private var hasWindow: Bool = false
     private var stream: String = ""
+    private var followUp: FollowUp?
     private let n: Int
     private let link: ChatLink
     private let now: @Sendable () -> Date
@@ -109,6 +190,47 @@ public final class ChatFeed {
         self.busy = busy
         if busy { sawBusy = true }
         settle()
+    }
+
+    /// The snapshot's prompt for this session. A new one shows as a card; the same menu takes its
+    /// new ticket. When it is gone, an answer sent from here settles into its line, and a card the
+    /// terminal answered goes with no word.
+    public func session(prompt next: PhonePrompt?) {
+        if let next, var card = prompt, Self.same(card.prompt, next) {
+            card.prompt = next
+            prompt = card
+            return
+        }
+        settlePrompt()
+        prompt = next.map { PromptCard(id: UUID(), prompt: $0, phase: .open, after: entries.last?.id) }
+    }
+
+    /// Answers the menu with one of its options, shown at once. A typed option takes the
+    /// person's line, which goes to the agent once its menu is gone. Nil, and nothing sent, for
+    /// a card that cannot take it.
+    @discardableResult
+    public func choose(_ option: PhonePromptOption, typed line: String = "") -> Task<Void, Never>? {
+        guard var card = prompt, card.prompt.kind != "question", card.prompt.answerable, !card.answering,
+              card.prompt.options.contains(option) else { return nil }
+        let words = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !option.typed || !words.isEmpty else { return nil }
+        card.phase = .answering(option.text)
+        prompt = card
+        followUp = option.typed ? FollowUp(card: card.id, text: words) : nil
+        return deliver(.choose(option, sign: card.prompt.sign), card: card.id)
+    }
+
+    /// Answers every question of the question tool's call at once, shown at once. Nil, and
+    /// nothing sent, for an answer that does not fit the questions.
+    @discardableResult
+    public func pick(_ choices: [PhoneChoice]) -> Task<Void, Never>? {
+        guard var card = prompt, card.prompt.kind == "question", card.prompt.answerable, !card.answering else { return nil }
+        let answer = PhoneAnswer(id: card.prompt.ask, choices: choices)
+        guard answer.fits(card.prompt.questions) else { return nil }
+        card.phase = .answering(answer.words(card.prompt.questions))
+        prompt = card
+        followUp = nil
+        return deliver(.pick(answer), card: card.id)
     }
 
     /// Shows the message at once as `.sending`, then sends it.
@@ -159,6 +281,57 @@ public final class ChatFeed {
         sending = []
         anchor = nil
         waiting = false
+        prompt = nil
+        chosen = []
+        followUp = nil
+    }
+
+    private func deliver(_ answer: ChatAnswer, card id: UUID) -> Task<Void, Never> {
+        Task {
+            do {
+                try await link.answer(answer)
+                if var next = followUp, next.card == id {
+                    next.delivered = true
+                    followUp = next
+                    sendFollowUp()
+                }
+            } catch {
+                if followUp?.card == id { followUp = nil }
+                if let i = chosen.firstIndex(where: { $0.id == id }) {
+                    chosen.remove(at: i)
+                } else if var card = prompt, card.id == id {
+                    card.phase = .failed(Self.notAnswered)
+                    prompt = card
+                }
+            }
+        }
+    }
+
+    /// The prompt is gone: its answer from here stays as a line.
+    private func settlePrompt() {
+        guard let card = prompt else { return }
+        prompt = nil
+        guard case .answering(let words) = card.phase else {
+            if followUp?.card == card.id { followUp = nil }
+            return
+        }
+        chosen.append(Chosen(id: card.id, text: words, after: card.after))
+        if var next = followUp, next.card == card.id {
+            next.cleared = true
+            followUp = next
+            sendFollowUp()
+        }
+    }
+
+    private func sendFollowUp() {
+        guard let next = followUp, next.delivered, next.cleared else { return }
+        followUp = nil
+        send(next.text)
+    }
+
+    /// One prompt across snapshots: a question by its call, a menu by its screen's sign.
+    private static func same(_ a: PhonePrompt, _ b: PhonePrompt) -> Bool {
+        a.kind == b.kind && (a.kind == "question" ? a.ask == b.ask : a.sign == b.sign)
     }
 
     private func deliver(_ id: UUID) -> Task<Void, Never> {

@@ -37,6 +37,9 @@ struct ChatDemoView: View {
     @State private var fileIssue: String?
     @State private var command = false
     @State private var answer = ""
+    /// The demo's prompt card turns into its answer at once, and the agent takes it a moment later.
+    @State private var promptPhase: ChatFeed.PromptCard.Phase = .open
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
 
@@ -78,6 +81,14 @@ struct ChatDemoView: View {
                         ForEach(chat.entries.indices, id: \.self) { index in
                             row(chat.entries[index], last: index == chat.entries.count - 1)
                         }
+                        if let prompt = chat.prompt {
+                            ChatPromptCard(prompt: prompt, phase: promptPhase) { option, line in
+                                answerPrompt(option.text, typed: line)
+                            } onPick: { choices in
+                                answerPrompt(PhoneAnswer(id: prompt.ask, choices: choices).words(prompt.questions))
+                            }
+                            .transition(.asymmetric(insertion: arrival, removal: .opacity))
+                        }
                         if choosingHarness { handoff }
                         Color.clear.frame(height: 1).id("composer-edge")
                     }
@@ -86,7 +97,12 @@ struct ChatDemoView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .defaultScrollAnchor(.bottom)
+                .animation(motion, value: chat.prompt)
+                .animation(motion, value: chat.entries.count)
                 .onChange(of: chat.entries.count) { _, _ in reader.scrollTo("composer-edge", anchor: .bottom) }
+                .onChange(of: chat.prompt) { _, prompt in
+                    if prompt != nil { reader.scrollTo("composer-edge", anchor: .bottom) }
+                }
                 .onChange(of: choosingHarness) { _, open in
                     if open { reader.scrollTo("composer-edge", anchor: .bottom) }
                 }
@@ -138,6 +154,9 @@ struct ChatDemoView: View {
             ForEach(names, id: \.self) { Label($0, systemImage: "paperclip").font(.footnote) }
         case let .skill(name):
             Text("/" + name).font(.footnote.monospaced())
+        case let .chose(text):
+            ChatChoiceRow(text: text, settled: true)
+                .transition(.opacity)
         case let .question(harness, prompt, choices):
             VStack(alignment: .leading, spacing: 8) {
                 ChatMessageView(author: harness.name, agent: harness.rawValue, isUser: false, text: prompt)
@@ -156,6 +175,24 @@ struct ChatDemoView: View {
             }
             .padding(12)
             .background(Theme.wash, in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    private var motion: Animation {
+        reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.85)
+    }
+
+    private var arrival: AnyTransition {
+        reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
+    }
+
+    /// Shows the answer at once; the demo's agent takes it as a machine would, a moment later.
+    private func answerPrompt(_ chosen: String, typed: String = "") {
+        promptPhase = .answering(chosen)
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            chat.answerPrompt(chosen, typed: typed)
+            promptPhase = .open
         }
     }
 
@@ -337,6 +374,16 @@ struct ChatDemoView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private static func preview(_ kind: String) -> String {
+        switch kind {
+        case "permission": "Agent asks a permission"
+        case "question": "Agent asks two questions"
+        case "plan": "Agent shows its plan"
+        case "trust": "Agent asks to trust the folder"
+        default: "Agent shows a menu"
+        }
+    }
+
     private var context: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -358,6 +405,16 @@ struct ChatDemoView: View {
                 Divider()
                 Toggle("Resume automatically", isOn: $chat.autoResume)
                 Menu("Preview a session state") {
+                    ForEach(ChatDemo.prompts, id: \.kind) { prompt in
+                        Button(Self.preview(prompt.kind)) {
+                            closeHandoff()
+                            promptPhase = .open
+                            chat.ask(prompt)
+                            #if os(iOS)
+                            contextOpen.wrappedValue = false
+                            #endif
+                        }
+                    }
                     Button("Agent asks a question") {
                         closeHandoff()
                         chat.askQuestion()

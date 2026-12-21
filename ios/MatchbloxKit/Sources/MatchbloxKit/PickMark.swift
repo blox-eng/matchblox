@@ -24,25 +24,28 @@ public struct PhoneChoice: Codable, Equatable, Sendable {
 /// An act the phone sends (`proto.Act`). `host` names the machine of a row the desk relays;
 /// empty for the desk itself, and then left out of the wire. `id` is the phone id of the row a
 /// hold, a snooze or a kill acts on: the desk acts only while that session is the one in the
-/// pane. Empty for an answer, and then left out too.
+/// pane. Empty for an answer, and then left out too. `ticket` is the one-use ticket a `choose:`
+/// carries, from the snapshot's prompt; empty, and left out, for every other act.
 public struct PhoneAct: Codable, Equatable, Sendable {
     public var recID: String
     public var text: String
     public var confirm: String
     public var host: String
     public var id: String
+    public var ticket: String
 
-    public init(recID: String, text: String, confirm: String, host: String = "", id: String = "") {
+    public init(recID: String, text: String, confirm: String, host: String = "", id: String = "", ticket: String = "") {
         self.recID = recID
         self.text = text
         self.confirm = confirm
         self.host = host
         self.id = id
+        self.ticket = ticket
     }
 
     enum CodingKeys: String, CodingKey {
         case recID = "rec_id"
-        case text, confirm, host, id
+        case text, confirm, host, id, ticket
     }
 
     public init(from decoder: Decoder) throws {
@@ -52,6 +55,7 @@ public struct PhoneAct: Codable, Equatable, Sendable {
         confirm = try c.decodeIfPresent(String.self, forKey: .confirm) ?? ""
         host = try c.decodeIfPresent(String.self, forKey: .host) ?? ""
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        ticket = try c.decodeIfPresent(String.self, forKey: .ticket) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -61,6 +65,7 @@ public struct PhoneAct: Codable, Equatable, Sendable {
         try c.encode(confirm, forKey: .confirm)
         if !host.isEmpty { try c.encode(host, forKey: .host) }
         if !id.isEmpty { try c.encode(id, forKey: .id) }
+        if !ticket.isEmpty { try c.encode(ticket, forKey: .ticket) }
     }
 
     /// Holds the row's session (`on`) or lets it go (`off`): a phone never toggles, so a hold
