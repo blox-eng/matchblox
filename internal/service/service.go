@@ -454,6 +454,9 @@ type Service struct {
 	// headRun reads the HEADs of chained worktrees, restRun types the lines
 	// that wait for a rest: each one run at a time, out of the sample loop.
 	headRun, restRun lone
+	// nextModes are the mode switches picked while a turn ran, by pane:
+	// restRun runs each at its turn's end. Under mu.
+	nextModes map[string]nextMode
 	// typingActs are the acts that type into a pane now: Serve lets them
 	// finish before it returns.
 	typingActs inFlight
@@ -834,7 +837,10 @@ func (s *Service) Run(ctx context.Context) {
 		s.stoke(ctx, s.now())
 		s.deliverBriefs(ctx)
 		now := s.now()
-		s.restRun.start(func() { s.deliverAtRest(now) })
+		s.restRun.start(func() {
+			s.deliverAtRest(now)
+			s.switchModesAtRest(ctx)
+		})
 		if first {
 			s.rescanGit()
 			s.shipKick <- struct{}{}
@@ -945,6 +951,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	if s.Place != nil {
 		s.placesLocked()
 	}
+	s.applyNextModesLocked()
 	joined, err := s.joinNewLocked(s.now())
 	if err != nil {
 		s.cur.Errors = append(s.cur.Errors, "chains: "+err.Error())

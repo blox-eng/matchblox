@@ -70,7 +70,7 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		return refuseText(sessionEnded)
 	}
 	if mode {
-		return s.switchMode(ctx, x, a.Text)
+		return s.pickMode(ctx, x, a.Text)
 	}
 	switch a.RecID {
 	case proto.ChatDestinationsAct:

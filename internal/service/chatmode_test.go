@@ -202,3 +202,190 @@ func TestANarrowingModeNeedsNoConfirm(t *testing.T) {
 		}
 	}
 }
+
+// working is x while its turn runs.
+func working(x sample.Session) sample.Session {
+	x.Status, x.Busy = "busy", true
+	return x
+}
+
+// nextOf is the mode queued for x's pane, and why the last queued switch
+// failed, as the service's doc gives them.
+func nextOf(s *Service, x sample.Session) (next, failed string) {
+	for _, ps := range proto.Phone(s.State().Doc, "").Sessions {
+		if ps.Pane == x.Pane {
+			return ps.Next, ps.ModeFailed
+		}
+	}
+	return "", ""
+}
+
+// endTurn lists x at rest and runs the rest runner's mode switches.
+func endTurn(t *testing.T, s *Service, x sample.Session) {
+	t.Helper()
+	publishSessions(s, nil, x, viewWeb, viewCursor)
+	s.switchModesAtRest(t.Context())
+}
+
+func TestAModePickedMidTurnWaitsForTheTurnToEnd(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+
+	got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan"))
+	if got.Err != "" || got.Note != "plan mode after this turn" {
+		t.Fatalf("a pick mid-turn: %+v", got)
+	}
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses mid-turn", n)
+	}
+	if next, _ := nextOf(s, viewAPI); next != "plan" {
+		t.Fatalf("queued %q, want plan", next)
+	}
+	eventually(t, "the phone sees the queued mode", func() bool {
+		states := p.states()
+		for _, ps := range states[len(states)-1].Sessions {
+			if ps.Pane == viewAPI.Pane {
+				return ps.Next == "plan"
+			}
+		}
+		return false
+	})
+
+	s.switchModesAtRest(t.Context())
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses while the turn still runs", n)
+	}
+
+	endTurn(t, s, viewAPI)
+	if got := m.screen(); !strings.Contains(got, footers["plan"]) {
+		t.Fatalf("after the turn the pane shows %q", got)
+	}
+	if next, failed := nextOf(s, viewAPI); next != "" || failed != "" {
+		t.Fatalf("after the switch: next %q, failed %q", next, failed)
+	}
+	s.switchModesAtRest(t.Context())
+	if n := m.pressed(); n != 3 {
+		t.Fatalf("%d presses, want the 3 from auto to plan once", n)
+	}
+}
+
+func TestTheLatestPickMidTurnWins(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	for _, mode := range []string{"plan", "default"} {
+		if got := p.act(t, mode, modeAct(viewAPI.Pane, viewAPI, mode)); got.Err != "" {
+			t.Fatalf("%s: %q", mode, got.Err)
+		}
+	}
+	if next, _ := nextOf(s, viewAPI); next != "default" {
+		t.Fatalf("queued %q, want default", next)
+	}
+	endTurn(t, s, viewAPI)
+	if got := m.screen(); !strings.Contains(got, footers["default"]) || m.pressed() != 1 {
+		t.Fatalf("after %d presses the pane shows %q", m.pressed(), got)
+	}
+}
+
+func TestPickingTheRunningModeMidTurnCancels(t *testing.T) {
+	s, p, m := modeDesk(t, "default", "acceptEdits", "plan", "auto")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != "" {
+		t.Fatalf("plan: %q", got.Err)
+	}
+	if got := p.act(t, "back", modeAct(viewAPI.Pane, viewAPI, "default")); got.Err != "" {
+		t.Fatalf("the running mode: %q", got.Err)
+	}
+	if next, _ := nextOf(s, viewAPI); next != "" {
+		t.Fatalf("queued %q after picking the running mode", next)
+	}
+	endTurn(t, s, viewAPI)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses after a cancel", n)
+	}
+}
+
+// TestAWideningPickMidTurnNeedsConfirm: the confirm is asked at the pick,
+// never again when the queued switch runs.
+func TestAWideningPickMidTurnNeedsConfirm(t *testing.T) {
+	s, p, m := modeDesk(t, "default", "acceptEdits", "plan", "auto")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "bare", modeAct(viewAPI.Pane, viewAPI, "auto")); got.Err != "Runs without asking. Confirm to switch." {
+		t.Fatalf("auto without confirm: %q", got.Err)
+	}
+	if next, _ := nextOf(s, viewAPI); next != "" {
+		t.Fatalf("queued %q without confirm", next)
+	}
+	if got := p.act(t, "confirmed", confirmed(modeAct(viewAPI.Pane, viewAPI, "auto"))); got.Err != "" {
+		t.Fatalf("auto with confirm: %q", got.Err)
+	}
+	if next, _ := nextOf(s, viewAPI); next != "auto" {
+		t.Fatalf("queued %q, want auto", next)
+	}
+	endTurn(t, s, viewAPI)
+	if got := m.screen(); !strings.Contains(got, footers["auto"]) {
+		t.Fatalf("after the turn the pane shows %q", got)
+	}
+}
+
+func TestAQueuedModeDiesWithItsAgent(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != "" {
+		t.Fatalf("plan: %q", got.Err)
+	}
+	restarted := viewAPI
+	restarted.PID = 99
+	endTurn(t, s, restarted)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses into a new agent", n)
+	}
+	if next, _ := nextOf(s, restarted); next != "" {
+		t.Fatalf("queued %q for a new agent", next)
+	}
+}
+
+// TestAQueuedSwitchThatFailsSaysSo: at a menu the footer is gone, so the
+// switch presses nothing and the session carries the service's words.
+func TestAQueuedSwitchThatFailsSaysSo(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != "" {
+		t.Fatalf("plan: %q", got.Err)
+	}
+	s.ScreenOf = func(string) (string, bool, bool) {
+		return " Bash command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n", false, true
+	}
+	endTurn(t, s, viewAPI)
+	next, failed := nextOf(s, viewAPI)
+	if next != "" || failed != "Couldn't switch to plan mode. Switch it in the terminal." {
+		t.Fatalf("next %q, failed %q", next, failed)
+	}
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses at a menu", n)
+	}
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if _, failed := nextOf(s, viewAPI); failed != "" {
+		t.Fatalf("a new turn still shows %q", failed)
+	}
+}
+
+func TestAStrangerCannotQueueAMode(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	stranger := chatHello
+	stranger.Device = "ba9876543210"
+	other := readPhone(helloOver(t, s, 0, stranger))
+	if got := other.act(t, "q1", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != notPaired {
+		t.Fatalf("an unpaired device: %q", got.Err)
+	}
+	if got := p.act(t, "q2", modeAct("%9", viewAPI, "plan")); got.Err != notOnList {
+		t.Fatalf("a pane the phone was not shown: %q", got.Err)
+	}
+	if next, _ := nextOf(s, viewAPI); next != "" {
+		t.Fatalf("queued %q", next)
+	}
+	endTurn(t, s, viewAPI)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses", n)
+	}
+}

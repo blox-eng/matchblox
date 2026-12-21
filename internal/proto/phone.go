@@ -195,6 +195,10 @@ type PhoneSession struct {
 	// mode, a name ModePrefix's act takes. Older apps ignore both.
 	Prompt *said.Prompt `json:"prompt,omitempty"`
 	Mode   string       `json:"mode,omitempty"`
+	// Next is the mode a pick made while the turn ran switches to when it
+	// ends; ModeFailed, why the last such switch did not run.
+	Next       string `json:"next,omitempty"`
+	ModeFailed string `json:"mode_failed,omitempty"`
 }
 
 type PhoneChain struct {
@@ -228,24 +232,26 @@ func Phone(doc state.Doc, host string) PhoneState {
 	p := PhoneState{Host: host, At: doc.At, Sessions: []PhoneSession{}}
 	for _, s := range doc.Sessions {
 		ps := PhoneSession{
-			ID:       sample.PhoneID(s),
-			Number:   s.Number,
-			Pane:     s.Pane,
-			Name:     s.Name,
-			Agent:    s.Agent,
-			Host:     host,
-			Repo:     phoneRepo(doc, s.Cwd),
-			Chain:    phoneChain(doc, s),
-			Word:     phoneWord(doc, s),
-			Busy:     s.Busy,
-			Permits:  s.Permits,
-			Ask:      s.Ask,
-			Said:     lastLines(s.Said, s.LastLine),
-			StatusAt: s.StatusAt,
-			Place:    s.Place,
-			View:     s.View,
-			Prompt:   s.Prompt,
-			Mode:     s.Mode,
+			ID:         sample.PhoneID(s),
+			Number:     s.Number,
+			Pane:       s.Pane,
+			Name:       s.Name,
+			Agent:      s.Agent,
+			Host:       host,
+			Repo:       phoneRepo(doc, s.Cwd),
+			Chain:      phoneChain(doc, s),
+			Word:       phoneWord(doc, s),
+			Busy:       s.Busy,
+			Permits:    s.Permits,
+			Ask:        s.Ask,
+			Said:       lastLines(s.Said, s.LastLine),
+			StatusAt:   s.StatusAt,
+			Place:      s.Place,
+			View:       s.View,
+			Prompt:     s.Prompt,
+			Mode:       s.Mode,
+			Next:       s.Next,
+			ModeFailed: s.ModeFailed,
 		}
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt

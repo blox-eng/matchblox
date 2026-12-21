@@ -1,7 +1,9 @@
 package service
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/advice"
@@ -65,5 +67,109 @@ func (s *Service) awaitMode(ctx context.Context, x sample.Session, was string) s
 			return now
 		case <-time.After(20 * time.Millisecond):
 		}
+	}
+}
+
+// nextMode is a mode switch picked while a turn ran, for the agent with
+// pid and start: it runs when the turn ends. failed is why such a switch
+// did not run, kept until the next pick, turn or agent.
+type nextMode struct {
+	mode, failed string
+	pid          int
+	start        uint64
+}
+
+// atRest tells if x's turn has ended: a mode switch presses at once.
+func atRest(x sample.Session) bool { return x.Resting() && !x.Works() }
+
+// pickMode switches x's pane to mode now if x rests, else at its turn's
+// end. The latest pick replaces a waiting one; the running mode cancels it.
+func (s *Service) pickMode(ctx context.Context, x sample.Session, mode string) proto.Result {
+	if atRest(x) {
+		s.setNextMode(x, nextMode{})
+		return s.switchMode(ctx, x, mode)
+	}
+	if mode == cmp.Or(s.paneMode(x), x.Mode) {
+		s.setNextMode(x, nextMode{})
+		return proto.Result{}
+	}
+	s.setNextMode(x, nextMode{mode: mode})
+	return proto.Result{Note: said.ModeLabel(mode) + " after this turn"}
+}
+
+// setNextMode keeps next for x's pane, or forgets the pane's for a zero
+// next, and shows it at once.
+func (s *Service) setNextMode(x sample.Session, next nextMode) {
+	s.mu.Lock()
+	if next == (nextMode{}) {
+		delete(s.nextModes, x.Pane)
+	} else {
+		if s.nextModes == nil {
+			s.nextModes = map[string]nextMode{}
+		}
+		next.pid, next.start = x.PID, x.Start
+		s.nextModes[x.Pane] = next
+	}
+	s.applyNextModesLocked()
+	s.mu.Unlock()
+	s.broadcast()
+}
+
+// applyNextModesLocked puts each pane's waiting mode, or its failure, on
+// its session, and forgets those whose agent is gone and failures a new
+// turn passed. A doc sent outside the lock may share the array: it writes
+// a copy. Hold s.mu.
+func (s *Service) applyNextModesLocked() {
+	missed := s.sampleMissedLocked()
+	shown := map[string]bool{}
+	cloned := false
+	for i, x := range s.cur.Sessions {
+		next, ok := s.nextModes[x.Pane]
+		if ok && (next.pid != x.PID || next.start != x.Start || next.mode == "" && !atRest(x)) {
+			delete(s.nextModes, x.Pane)
+			next = nextMode{}
+		}
+		shown[x.Pane] = true
+		if x.Next == next.mode && x.ModeFailed == next.failed {
+			continue
+		}
+		if !cloned {
+			s.cur.Sessions, cloned = slices.Clone(s.cur.Sessions), true
+		}
+		s.cur.Sessions[i].Next, s.cur.Sessions[i].ModeFailed = next.mode, next.failed
+	}
+	if missed { // every pane would look gone
+		return
+	}
+	for pane := range s.nextModes {
+		if !shown[pane] {
+			delete(s.nextModes, pane)
+		}
+	}
+}
+
+// switchModesAtRest runs each waiting mode switch whose agent now rests.
+// A switch that fails leaves its words on the session.
+func (s *Service) switchModesAtRest(ctx context.Context) {
+	type due struct {
+		x    sample.Session
+		mode string
+	}
+	var dues []due
+	s.mu.Lock()
+	for _, x := range s.cur.Sessions {
+		next, ok := s.nextModes[x.Pane]
+		if ok && next.mode != "" && next.pid == x.PID && next.start == x.Start && atRest(x) {
+			delete(s.nextModes, x.Pane)
+			dues = append(dues, due{x, next.mode})
+		}
+	}
+	s.mu.Unlock()
+	for _, d := range dues {
+		var after nextMode
+		if res := s.switchMode(ctx, d.x, d.mode); res.Err != "" {
+			after.failed = res.Err
+		}
+		s.setNextMode(d.x, after)
 	}
 }

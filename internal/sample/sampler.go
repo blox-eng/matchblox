@@ -166,6 +166,11 @@ type Session struct {
 	// from its footer, else from its transcript. "": not known.
 	Prompt *said.Prompt `json:"prompt,omitempty"`
 	Mode   string       `json:"mode,omitempty"`
+	// Next is the mode picked while the turn ran, which the service
+	// switches to at the turn's end; ModeFailed, why that switch did not
+	// run. The service sets both.
+	Next       string `json:"next,omitempty"`
+	ModeFailed string `json:"mode_failed,omitempty"`
 	// Transcript is a verified Claude Code or Codex session file, read back
 	// by the service after a step or for handover. It stays on the host.
 	Transcript string `json:"-"`
