@@ -66,12 +66,12 @@ public struct ChatPullRequest: Decodable, Hashable, Sendable {
 }
 
 extension HostLinkCore {
-    public func chatTranscript(id: String, machine: String?) async throws -> ChatTranscript {
-        let body = try await chatAsk("chat-read", id: id, machine: machine)
-        guard let body, let transcript = try? JSONDecoder().decode(ChatTranscript.self, from: body) else {
-            throw ChatReadError("The host sent an unreadable transcript.", canRetry: true)
-        }
-        return transcript
+    /// What a `ChatFeed` of this session sends through.
+    public nonisolated func chatLink(id: String, machine: String?) -> ChatLink {
+        ChatLink(
+            send: { line in try await self.sendChat(line, id: id, machine: machine) },
+            older: { stream, before, n in _ = await self.olderChat(stream: stream, before: before, n: n) }
+        )
     }
 
     public func chatDestinations(id: String, machine: String?) async throws -> ChatDestinations {

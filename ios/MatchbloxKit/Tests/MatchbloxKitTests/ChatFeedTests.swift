@@ -1,0 +1,271 @@
+import XCTest
+import MatchbloxKit
+
+/// The feed's clock, which a test moves past a wait at once.
+private final class FeedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var at = Date(timeIntervalSince1970: 1_765_900_000)
+
+    func advance(_ seconds: TimeInterval) {
+        lock.lock()
+        at += seconds
+        lock.unlock()
+    }
+
+    var now: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return at
+    }
+}
+
+private struct Refused: Error {}
+
+/// The host the test plays: it keeps each send and each older page, and refuses sends while told to.
+private final class FeedHost: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sentLines: [String] = []
+    private var pages: [ChatOlder] = []
+    private var refusing = false
+
+    func refuse(_ on: Bool) {
+        lock.lock()
+        refusing = on
+        lock.unlock()
+    }
+
+    var sent: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return sentLines
+    }
+
+    var older: [ChatOlder] {
+        lock.lock()
+        defer { lock.unlock() }
+        return pages
+    }
+
+    var link: ChatLink {
+        ChatLink(
+            send: { line in
+                if self.take(line) { throw Refused() }
+            },
+            older: { stream, before, n in self.page(ChatOlder(stream: stream, before: before, n: n)) }
+        )
+    }
+
+    private func take(_ line: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        sentLines.append(line)
+        return refusing
+    }
+
+    private func page(_ older: ChatOlder) {
+        lock.lock()
+        pages.append(older)
+        lock.unlock()
+    }
+}
+
+@MainActor
+final class ChatFeedTests: XCTestCase {
+    private let clock = FeedClock()
+    private let host = FeedHost()
+
+    private func feed(n: Int = 40) -> ChatFeed {
+        let clock = clock
+        return ChatFeed(n: n, link: host.link, now: { clock.now })
+    }
+
+    private func entry(_ id: String, _ kind: String = "assistant", _ text: String? = nil) -> ChatEntry {
+        ChatEntry(id: id, at: "1765900000000000000:\(id)", kind: kind, text: text ?? "text of \(id)", segment: 1_765_900_000_000_000_000)
+    }
+
+    private func ids(_ feed: ChatFeed) -> [String] {
+        feed.entries.map(\.id)
+    }
+
+    func testOpenShowsTheWindow() {
+        let chat = feed()
+        XCTAssertEqual(chat.state, .loading)
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "user"), entry("u2#0")], more: true))
+        XCTAssertEqual(chat.state, .live)
+        XCTAssertEqual(ids(chat), ["u1#0", "u2#0"])
+        XCTAssertTrue(chat.more)
+    }
+
+    func testAppendKeepsOrderAndDropsDuplicates() {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0"), entry("u2#0")], more: true))
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u2#0"), entry("u3#0")]))
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u4#0")]))
+        XCTAssertEqual(ids(chat), ["u1#0", "u2#0", "u3#0", "u4#0"])
+        XCTAssertTrue(chat.more, "a batch that follows says nothing of older entries")
+    }
+
+    func testReplaceSwapsTheWindow() {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0"), entry("u2#0")], more: true))
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("v1#0"), entry("v2#0")], replace: true))
+        XCTAssertEqual(ids(chat), ["v1#0", "v2#0"])
+        XCTAssertFalse(chat.more)
+    }
+
+    func testOlderPrependsAndKeepsTheAnchor() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u3#0"), entry("u4#0")], more: true))
+        let first = chat.entries[0].at
+        await chat.older()
+        XCTAssertEqual(host.older, [ChatOlder(stream: "c1", before: first, n: 40)])
+
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0"), entry("u2#0"), entry("u3#0")], older: true))
+        XCTAssertEqual(ids(chat), ["u1#0", "u2#0", "u3#0", "u4#0"])
+        XCTAssertEqual(chat.anchor, "u3#0", "the entry on screen stays in place")
+        XCTAssertFalse(chat.more)
+
+        await chat.older()
+        XCTAssertEqual(host.older.count, 1, "with no older entries, nothing is asked")
+    }
+
+    func testASentMessageShowsAtOnceAsSending() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        let sent = chat.send("fix the test")
+        XCTAssertEqual(chat.sending.map(\.text), ["fix the test"])
+        XCTAssertEqual(chat.sending.first?.phase, .sending)
+        await sent.value
+        XCTAssertEqual(host.sent, ["fix the test"])
+        XCTAssertEqual(chat.sending.first?.phase, .sending, "it waits for the transcript")
+    }
+
+    func testTheTranscriptConfirmsTheSendingBubble() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "user", "fix the test")]))
+        await chat.send("fix the test").value
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "user", "fix the test")], replace: true))
+        XCTAssertEqual(chat.sending.count, 1, "an entry the chat had before the send confirms nothing")
+
+        clock.advance(30)
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u9#0", "user", "  fix the test\n")]))
+        XCTAssertTrue(chat.sending.isEmpty)
+        XCTAssertEqual(chat.entries.filter { $0.text.contains("fix the test") }.count, 2)
+    }
+
+    func testAFailedSendShowsRetry() async throws {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        host.refuse(true)
+        await chat.send("fix the test").value
+        let bubble = try XCTUnwrap(chat.sending.first)
+        XCTAssertEqual(bubble.phase, .failed("Not sent. Tap to retry."))
+
+        host.refuse(false)
+        let again = chat.retry(bubble.id)
+        XCTAssertEqual(chat.sending.first?.phase, .sending)
+        await again.value
+        XCTAssertEqual(host.sent, ["fix the test", "fix the test"])
+        XCTAssertEqual(chat.sending.count, 1, "a retry keeps one bubble")
+        XCTAssertEqual(chat.sending.first?.phase, .sending)
+    }
+
+    func testAnUnconfirmedSendSaysSoAfter60s() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        await chat.send("fix the test").value
+        clock.advance(59)
+        chat.tick()
+        XCTAssertEqual(chat.sending.first?.phase, .sending)
+        clock.advance(1)
+        chat.tick()
+        XCTAssertEqual(chat.sending.first?.phase, .unconfirmed("Not in the chat yet. Tap to retry."))
+    }
+
+    func testWorkingFromSendUntilTheTurnEnds() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        XCTAssertFalse(chat.working)
+        let sent = chat.send("fix the test")
+        XCTAssertTrue(chat.working, "the dots show at once")
+        await sent.value
+        chat.session(busy: false)
+        XCTAssertTrue(chat.working, "the agent has not taken the message yet")
+        chat.session(busy: true)
+        XCTAssertTrue(chat.working)
+
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u2#0", "user", "fix the test")]))
+        XCTAssertTrue(chat.working, "the agent still works on it")
+        chat.session(busy: false)
+        XCTAssertFalse(chat.working)
+
+        chat.session(busy: true)
+        XCTAssertTrue(chat.working, "a turn the terminal started shows too")
+    }
+
+    func testOpenTimesOut() {
+        let chat = feed()
+        clock.advance(4)
+        chat.tick()
+        XCTAssertEqual(chat.state, .loading)
+        clock.advance(1)
+        chat.tick()
+        XCTAssertEqual(chat.state, .failed("Can't open this chat. Open the terminal."))
+    }
+
+    func testEmpty() {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1"))
+        XCTAssertEqual(chat.state, .empty)
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "user")]))
+        XCTAssertEqual(chat.state, .live)
+    }
+
+    func testAnOldHostShowsTheUpdateLine() {
+        let chat = feed()
+        chat.receive(ChatEntries(code: PaneCode.old, err: "This machine needs a matchblox update to show chat."))
+        XCTAssertEqual(chat.state, .needsUpdate)
+
+        let refused = feed()
+        refused.receive(ChatEntries(code: PaneCode.notListed))
+        XCTAssertEqual(refused.state, .failed("Can't open this chat. Open the terminal."))
+    }
+
+    /// Entries live only in memory: after a close, no file Pocket can write, and no default, holds
+    /// their text.
+    func testEntriesAreNeverStored() async throws {
+        let start = Date().addingTimeInterval(-1)
+        let secret = "entry-\(UUID().uuidString)"
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "user", "ask \(secret)"), entry("u2#0", "assistant", secret)]))
+        await chat.send("again \(secret)").value
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u3#0", "user", "again \(secret)")]))
+        chat.close()
+        XCTAssertTrue(chat.entries.isEmpty)
+        XCTAssertTrue(chat.sending.isEmpty)
+
+        UserDefaults.standard.synchronize()
+        let defaults = UserDefaults.standard.dictionaryRepresentation().values.map { "\($0)" }
+        XCTAssertFalse(defaults.contains { $0.contains(secret) }, "a default holds an entry")
+
+        let files = FileManager.default
+        var roots = [files.temporaryDirectory]
+        if let bundle = Bundle.main.bundleIdentifier {
+            for place in [FileManager.SearchPathDirectory.cachesDirectory, .applicationSupportDirectory] {
+                roots += files.urls(for: place, in: .userDomainMask).map { $0.appendingPathComponent(bundle) }
+            }
+        }
+        let needle = Data(secret.utf8)
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
+        for root in roots {
+            guard let walk = files.enumerator(at: root, includingPropertiesForKeys: keys, errorHandler: { _, _ in true }) else { continue }
+            for case let url as URL in walk {
+                guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+                      let changed = values.contentModificationDate, changed >= start,
+                      (values.fileSize ?? 0) < 8 << 20,
+                      let bytes = try? Data(contentsOf: url) else { continue }
+                XCTAssertNil(bytes.range(of: needle), "\(url.lastPathComponent) holds an entry")
+            }
+        }
+    }
+}

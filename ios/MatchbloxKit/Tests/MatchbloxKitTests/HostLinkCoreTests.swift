@@ -174,7 +174,7 @@ final class HostLinkCoreTests: XCTestCase {
         let session = id
         for (index, refusal) in refusals.enumerated() {
             let (reason, needsUpdate) = refusal
-            let read = Task { try await core.chatTranscript(id: session, machine: nil) }
+            let read = Task { try await core.chatDestinations(id: session, machine: nil) }
             await until("the chat read") { await sent("act", on: link).count > index }
             let requests = await sent("act", on: link)
             let request = try XCTUnwrap(requests[index]["id"] as? String)
@@ -198,20 +198,61 @@ final class HostLinkCoreTests: XCTestCase {
         _ = await feed.next()
 
         do {
-            _ = try await core.chatTranscript(id: id, machine: nil)
+            _ = try await core.chatDestinations(id: id, machine: nil)
             XCTFail("the host did not answer the first request")
         } catch let error as ChatReadError {
             XCTAssertTrue(error.canRetry)
         }
 
         let session = id
-        let next = Task { try await core.chatTranscript(id: session, machine: nil) }
-        await until("the next transcript read") { await sent("act", on: link).count == 2 }
+        let next = Task { try await core.chatDestinations(id: session, machine: nil) }
+        await until("the next read") { await sent("act", on: link).count == 2 }
         let requests = await sent("act", on: link)
         let request = try XCTUnwrap(requests.last?["id"] as? String)
-        await link.say(#"{"kind":"result","id":"\#(request)","body":{"body":{"agent":"codex","messages":[{"role":"assistant","text":"Newest reply"}]}}}"#)
+        await link.say(#"{"kind":"result","id":"\#(request)","body":{"body":{"pane":"%1","choices":[{"agent":"codex","account":"Work"}]}}}"#)
         let received = try await next.value
-        XCTAssertEqual(received.messages.last?.text, "Newest reply")
+        XCTAssertEqual(received.choices, [ChatDestination(agent: "codex", account: "Work")])
+    }
+
+    /// A chat's frames reach it by the open's id, then by its stream; after a drop it resumes
+    /// after the newest entry it holds.
+    func testAChatFollowsItsStreamAndResumesAfterADrop() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50))
+        var feed = core.feed().makeAsyncIterator()
+        var chat = await core.openChat(id: id, n: 40).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        await until("the chat open") { await sent("chat-open", on: link).count == 1 }
+        let opens = await sent("chat-open", on: link)
+        let open = try XCTUnwrap(opens.first)
+        let body = try XCTUnwrap(open["body"] as? [String: Any])
+        XCTAssertEqual(body["id"] as? String, id)
+        XCTAssertEqual(body["n"] as? Int, 40)
+        XCTAssertNil(body["host"])
+        let request = try XCTUnwrap(open["id"] as? String)
+        let window = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u1#0", at: "7:0", kind: "user", text: "hi", segment: 7)], more: true)
+        await link.say(try envelope("chat-entries", id: request, window))
+        let first = await chat.next()
+        XCTAssertEqual(first, window)
+
+        let batch = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u2#0", at: "7:90", kind: "assistant", text: "hello", segment: 7)])
+        await link.say(try envelope("chat-entries", batch))
+        let followed = await chat.next()
+        XCTAssertEqual(followed, batch)
+
+        await link.close()
+        _ = await feed.next()
+        await until("the second dial") { await link.dials == 2 }
+        await link.say(hello())
+        await until("the resume") { await sent("chat-resume", on: link).count == 1 }
+        let resumes = await sent("chat-resume", on: link)
+        let resume = try XCTUnwrap(resumes.first?["body"] as? [String: Any])
+        XCTAssertEqual(resume["id"] as? String, id)
+        XCTAssertEqual(resume["after"] as? String, "7:90|u2#0")
+        withExtendedLifetime(chat) {}
     }
 
     func testAChangedHostKeyNeverRedials() async throws {

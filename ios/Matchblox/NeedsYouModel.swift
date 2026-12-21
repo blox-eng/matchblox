@@ -887,7 +887,7 @@ final class NeedsYouModel {
             refreshPairing()
             let label = links[id].label
             finishAll(link: link) { "Can't reach \(label) yet; the \($0) was not sent" }
-        case .opened, .output, .ended, .pong:
+        case .opened, .output, .ended, .chat, .pong:
             break
         }
     }
