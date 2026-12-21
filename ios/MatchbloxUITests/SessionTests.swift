@@ -311,12 +311,13 @@ final class SessionTests: XCTestCase {
         let app = launched()
         openChat(app)
 
-        let chip = app.buttons["chat-mode"]
+        let chip = app.buttons["agent-mode"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(chip.value as? String, "Manual")
         pickMode(app, "Plan")
         XCTAssertTrue(waitForValue(chip, "Plan"), app.debugDescription)
-        XCTAssertEqual(app.descendants(matching: .any)["chat-draft"].placeholderValue, "Plan with Claude…")
+        let draft = app.descendants(matching: .any)["chat-draft"]
+        XCTAssertEqual(draft.placeholderValue ?? draft.value as? String, "Plan with Claude…")
 
         pickMode(app, "Auto")
         XCTAssertTrue(app.staticTexts["Runs without asking. Switch?"].waitForExistence(timeout: 5), app.debugDescription)
@@ -334,7 +335,7 @@ final class SessionTests: XCTestCase {
 
     @MainActor
     private func pickMode(_ app: XCUIApplication, _ label: String) {
-        app.buttons["chat-mode"].tap()
+        app.buttons["agent-mode"].tap()
         let item = app.buttons[label].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
         item.tap()

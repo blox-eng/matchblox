@@ -66,7 +66,7 @@ struct ChatModeChip: View {
         .fixedSize()
         .accessibilityLabel("Mode")
         .accessibilityValue(mode.label)
-        .accessibilityIdentifier("chat-mode")
+        .accessibilityIdentifier("agent-mode")
         .confirmationDialog(ChatMode.widenQuestion, isPresented: Binding {
             widening != nil
         } set: { shown in
