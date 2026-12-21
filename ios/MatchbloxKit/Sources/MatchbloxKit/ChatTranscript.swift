@@ -11,6 +11,11 @@ public struct ChatReadError: LocalizedError, Sendable {
         self.canRetry = canRetry
     }
 
+    /// The words of a pick on a menu that changed (`proto.QuestionChanged`), and of a menu that
+    /// gave this phone no ticket.
+    static let questionChanged = "The question changed. Open the match to see it."
+    static let answerInTerminal = "Answer this in the terminal."
+
     static func refused(_ reason: String) -> Self {
         if reason.hasPrefix("a phone answers questions") || reason == "unknown action" {
             return Self("Update the host to use this chat feature.", requiresHostUpdate: true)
@@ -99,10 +104,10 @@ extension HostLinkCore {
             act = PhoneAct(recID: "pick:" + session.pane, text: text, confirm: "y", host: machine ?? "")
         case .choose(let option, let sign):
             guard prompt.kind != "question", prompt.sign == sign, prompt.options.contains(option) else {
-                throw ChatReadError(Self.questionChanged)
+                throw ChatReadError(ChatReadError.questionChanged)
             }
             guard prompt.answerable else {
-                throw ChatReadError("Answer this in the terminal.")
+                throw ChatReadError(ChatReadError.answerInTerminal)
             }
             let pick = "\(option.n)\u{0}\(option.text)\u{0}\(prompt.sign)"
             act = PhoneAct(recID: "choose:" + session.pane, text: pick, confirm: "", host: machine ?? "", ticket: prompt.ticket)
@@ -116,9 +121,6 @@ extension HostLinkCore {
         case nil: throw ChatReadError(reply.err ?? "The host did not confirm the answer.")
         }
     }
-
-    /// The service's words for a pick on a menu that changed (`proto.QuestionChanged`).
-    static let questionChanged = "The question changed. Open the match to see it."
 
     private func chatAsk(_ action: String, id: String, machine: String?, text: String = "", confirmed: Bool = false) async throws -> Data? {
         let act = PhoneAct(recID: action, text: text, confirm: confirmed ? "y" : "", host: machine ?? "", id: id)

@@ -86,6 +86,48 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertNil(plain?["view"])
     }
 
+    /// The desk names what the agent asks now, with every key of `said.Prompt` and
+    /// `said.Question` as Go writes them. A session that asks nothing has none.
+    func testASessionCarriesItsPrompt() throws {
+        let json = #"""
+        {"host":"desk","sessions":[
+          {"id":"a","pane":"%1","name":"api-fix","host":"desk","word":"idle","prompt":{"kind":"plan","tool":"Bash","detail":"go test ./...","title":"Would you like to proceed?","options":[{"n":1,"text":"Yes"},{"n":2,"text":"No, and tell Claude what to do differently","typed":true}],"questions":[{"question":"Which cases?","header":"Cases","options":[{"label":"HTTP 401","description":"One request"},{"label":"Timeout"}],"multiSelect":true}],"ask":"toolu_1","typed":true,"plan":"Retry timeouts only.","sign":"s1","ticket":"t1"}},
+          {"id":"b","pane":"%2","name":"docs","host":"desk","word":"idle"}
+        ]}
+        """#
+        let state = try PhoneState.decode(Data(json.utf8))
+        let prompt = try XCTUnwrap(state.sessions[0].prompt)
+        XCTAssertEqual(prompt.kind, "plan")
+        XCTAssertEqual(prompt.tool, "Bash")
+        XCTAssertEqual(prompt.detail, "go test ./...")
+        XCTAssertEqual(prompt.title, "Would you like to proceed?")
+        XCTAssertEqual(prompt.options, [
+            PhonePromptOption(n: 1, text: "Yes"),
+            PhonePromptOption(n: 2, text: "No, and tell Claude what to do differently", typed: true),
+        ])
+        XCTAssertEqual(prompt.questions, [
+            PhoneQuestion(question: "Which cases?", header: "Cases", options: [
+                PhoneOption(label: "HTTP 401", description: "One request"), PhoneOption(label: "Timeout"),
+            ], multiSelect: true),
+        ])
+        XCTAssertEqual(prompt.ask, "toolu_1")
+        XCTAssertTrue(prompt.typed)
+        XCTAssertEqual(prompt.plan, "Retry timeouts only.")
+        XCTAssertEqual(prompt.sign, "s1")
+        XCTAssertEqual(prompt.ticket, "t1")
+        XCTAssertTrue(prompt.answerable)
+        XCTAssertNil(state.sessions[1].prompt)
+
+        var unticketed = prompt
+        unticketed.ticket = ""
+        XCTAssertFalse(unticketed.answerable, "a menu with no ticket of this phone's is answered in the terminal")
+        let question = PhonePrompt(kind: "question", questions: prompt.questions, ask: "toolu_1")
+        XCTAssertTrue(question.answerable, "a question is answered by its call, with no ticket")
+
+        let again = try PhoneState.decode(JSONEncoder().encode(state))
+        XCTAssertEqual(again.sessions.map(\.prompt), state.sessions.map(\.prompt))
+    }
+
     /// The phone writes the list's fields back as the desk does, and leaves out the empty ones.
     func testTheListsFieldsRoundTrip() throws {
         let desk = try PhoneState.decodeList(testdata("phone/demo.json"))[0]

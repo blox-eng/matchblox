@@ -85,6 +85,9 @@ public final class ChatFeed {
     static let notSent = "Not sent. Tap to retry."
     static let notConfirmed = "Not in the chat yet. Tap to retry."
     static let notAnswered = "Not sent. Tap to try again."
+    /// A snapshot this long after an answer that still shows the same menu, with a fresh ticket,
+    /// asks again: the menu before its redraw comes sooner.
+    static let redrawWait: TimeInterval = 2
 
     /// The agent's prompt as the chat shows it: open, answered from here until the snapshot no
     /// longer shows it, or refused.
@@ -99,8 +102,12 @@ public final class ChatFeed {
         public let id: UUID
         public fileprivate(set) var prompt: PhonePrompt
         public fileprivate(set) var phase: Phase
-        /// The newest entry when the prompt came: its answer stays under it.
-        public let after: String?
+        /// The newest entry when the prompt came, or of the first window when it came before
+        /// one: its answer stays under it.
+        public fileprivate(set) var after: String?
+        /// The ticket of the menu the answer went to, and when it went.
+        fileprivate var answeredTicket = ""
+        fileprivate var answeredAt: Date?
 
         /// An answer went from here, and the card waits for the snapshot to clear it.
         public var answering: Bool {
@@ -176,6 +183,10 @@ public final class ChatFeed {
         } else if frame.replace || !hasWindow {
             entries = Self.unique(frame.entries)
             more = frame.more
+            if !hasWindow, var card = prompt, card.after == nil {
+                card.after = entries.last?.id
+                prompt = card
+            }
             hasWindow = true
         } else {
             entries = Self.unique(entries + frame.entries)
@@ -198,6 +209,11 @@ public final class ChatFeed {
     public func session(prompt next: PhonePrompt?) {
         if let next, var card = prompt, Self.same(card.prompt, next) {
             card.prompt = next
+            if card.answering, next.kind != "question", next.ticket != card.answeredTicket,
+               let at = card.answeredAt, now().timeIntervalSince(at) > Self.redrawWait {
+                card.phase = .open
+                if followUp?.card == card.id { followUp = nil }
+            }
             prompt = card
             return
         }
@@ -215,6 +231,8 @@ public final class ChatFeed {
         let words = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !option.typed || !words.isEmpty else { return nil }
         card.phase = .answering(option.text)
+        card.answeredTicket = card.prompt.ticket
+        card.answeredAt = now()
         prompt = card
         followUp = option.typed ? FollowUp(card: card.id, text: words) : nil
         return deliver(.choose(option, sign: card.prompt.sign), card: card.id)
@@ -299,8 +317,8 @@ public final class ChatFeed {
                 if followUp?.card == id { followUp = nil }
                 if let i = chosen.firstIndex(where: { $0.id == id }) {
                     chosen.remove(at: i)
-                } else if var card = prompt, card.id == id {
-                    card.phase = .failed(Self.notAnswered)
+                } else if var card = prompt, card.id == id, card.answering {
+                    card.phase = .failed(Self.refusal(error))
                     prompt = card
                 }
             }
@@ -327,6 +345,13 @@ public final class ChatFeed {
         guard let next = followUp, next.delivered, next.cleared else { return }
         followUp = nil
         send(next.text)
+    }
+
+    /// A refusal that tells the person what to do says so in its own words; any other, the
+    /// generic ones.
+    private static func refusal(_ error: any Error) -> String {
+        let words = (error as? LocalizedError)?.errorDescription ?? ""
+        return [ChatReadError.questionChanged, ChatReadError.answerInTerminal].contains(words) ? words : notAnswered
     }
 
     /// One prompt across snapshots: a question by its call, a menu by its screen's sign.

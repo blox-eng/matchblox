@@ -21,6 +21,11 @@ private final class FeedClock: @unchecked Sendable {
 
 private struct Refused: Error {}
 
+/// A refusal in the host's own words, as `HostLinkCore.answerChat` throws them.
+private struct Said: LocalizedError {
+    let errorDescription: String?
+}
+
 /// The host the test plays: it keeps each send, older page and answer, and refuses sends and
 /// answers while told to.
 private final class FeedHost: @unchecked Sendable {
@@ -29,11 +34,19 @@ private final class FeedHost: @unchecked Sendable {
     private var pages: [ChatOlder] = []
     private var answered: [ChatAnswer] = []
     private var refusing = false
+    private var refusal: any Error = Refused()
 
-    func refuse(_ on: Bool) {
+    func refuse(_ on: Bool, with error: any Error = Refused()) {
         lock.lock()
         refusing = on
+        refusal = error
         lock.unlock()
+    }
+
+    private var currentRefusal: any Error {
+        lock.lock()
+        defer { lock.unlock() }
+        return refusal
     }
 
     var sent: [String] {
@@ -61,7 +74,7 @@ private final class FeedHost: @unchecked Sendable {
             },
             older: { stream, before, n in self.page(ChatOlder(stream: stream, before: before, n: n)) },
             answer: { answer in
-                if self.take(answer) { throw Refused() }
+                if self.take(answer) { throw self.currentRefusal }
             }
         )
     }
@@ -460,5 +473,60 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(chat.chosen.map(\.text), ["Yes"])
         XCTAssertEqual(chat.prompt?.phase, .open)
         XCTAssertEqual(chat.prompt?.prompt.sign, "s2")
+    }
+
+    /// A prompt that shows before the chat's first window still keeps its answer's line under
+    /// the entry it answered: the window's newest.
+    func testAPromptBeforeTheWindowKeepsItsLineUnderTheWindowsNewest() async {
+        let chat = feed()
+        chat.session(prompt: permission())
+        XCTAssertNil(chat.prompt?.after)
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "user"), entry("u2#0", "tool")]))
+        XCTAssertEqual(chat.prompt?.after, "u2#0")
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u3#0")]))
+        XCTAssertEqual(chat.prompt?.after, "u2#0", "a later batch does not move it")
+
+        await chat.choose(yes)?.value
+        chat.session(prompt: nil)
+        XCTAssertEqual(chat.chosen.first?.after, "u2#0")
+    }
+
+    /// A refusal that says what to do shows its own words; any other, the generic ones.
+    func testARefusalWithItsOwnWordsShowsThem() async {
+        let chat = feed()
+        chat.session(prompt: permission())
+        host.refuse(true, with: Said(errorDescription: "The question changed. Open the match to see it."))
+        await chat.choose(yes)?.value
+        XCTAssertEqual(chat.prompt?.phase, .failed("The question changed. Open the match to see it."))
+
+        host.refuse(true, with: Said(errorDescription: "Answer this in the terminal."))
+        await chat.choose(yes)?.value
+        XCTAssertEqual(chat.prompt?.phase, .failed("Answer this in the terminal."))
+
+        host.refuse(true, with: Said(errorDescription: "pane %1 cannot be read"))
+        await chat.choose(yes)?.value
+        XCTAssertEqual(chat.prompt?.phase, .failed("Not sent. Tap to try again."))
+    }
+
+    /// The same menu again, with a fresh ticket more than 2 s after the answer, is a new ask the
+    /// answer did not end: the card opens again. Sooner, it is the menu before its redraw.
+    func testTheSameMenuWithAFreshTicketLaterOpensTheCardAgain() async {
+        let chat = feed()
+        chat.session(prompt: permission(ticket: "t1"))
+        await chat.choose(tellIt, typed: "run only the retry tests")?.value
+        clock.advance(1)
+        chat.session(prompt: permission(ticket: "t2"))
+        XCTAssertEqual(chat.prompt?.phase, .answering(tellIt.text))
+
+        clock.advance(1.5)
+        chat.session(prompt: permission(ticket: "t1"))
+        XCTAssertEqual(chat.prompt?.phase, .answering(tellIt.text), "the ticket it answered with is no fresh one")
+        chat.session(prompt: permission(ticket: "t3"))
+        XCTAssertEqual(chat.prompt?.phase, .open)
+        XCTAssertEqual(chat.prompt?.prompt.ticket, "t3")
+
+        chat.session(prompt: nil)
+        XCTAssertTrue(chat.chosen.isEmpty, "an answer the menu outlived leaves no line")
+        XCTAssertTrue(chat.sending.isEmpty, "nor sends its typed line")
     }
 }
