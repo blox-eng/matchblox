@@ -16,10 +16,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
-// moveReport is how long a move waits for its pane to say that it went back
-// to the account it came from.
-const moveReport = 3 * time.Second
-
 // claudeFolder is a Claude Code account's config folder, dir as a session
 // has it: "" for the default.
 func (s *Service) claudeFolder(dir string) string {
@@ -74,15 +70,15 @@ func (s *Service) checkMove(x sample.Session, name string, acct *onAccount) erro
 
 // moveLaunch copies x's conversation to acct and gives the command its pane
 // runs in the old agent's place: it goes on with the conversation there,
-// with the match's own brief and record, and sends no prompt. report is
-// the file that command writes when it went back.
-func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (argv []string, report string, err error) {
+// with the match's own brief and record, and sends no prompt. dir is the
+// move's own folder, where that command says what came of it.
+func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (argv []string, dir string, err error) {
 	exe := s.guardLink()
 	if exe == "" {
 		return nil, "", errors.New("matchblox cannot find its own program to run the move")
 	}
 	m := accounts.Move{Conversation: x.SessionID, FromName: s.accountName(x.AccountDir), ToName: name,
-		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(acct.folderOrEmpty())}
+		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(acct.folderOrEmpty()), OldPID: x.PID}
 	if err := accounts.CopyConversation(m.From, m.To, m.Conversation, s.now()); err != nil {
 		return nil, "", fmt.Errorf("the conversation did not copy: %w. %s stays on %s", err, x.Name, m.FromName)
 	}
@@ -109,46 +105,51 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, "", err
 	}
-	dir, err := os.MkdirTemp(root, "move-")
+	dir, err = os.MkdirTemp(root, "move-")
 	if err != nil {
 		return nil, "", err
 	}
-	m.Report = filepath.Join(dir, "report")
+	m.Report, m.Up = moveSays(dir)
 	spec := filepath.Join(dir, "move.json")
 	if err := m.Save(spec); err != nil {
 		return nil, "", errors.Join(err, os.RemoveAll(dir))
 	}
-	return []string{exe, accounts.MoveRun, spec}, m.Report, nil
+	return []string{exe, accounts.MoveRun, spec}, dir, nil
 }
 
-// moved waits a moment for the pane's word that the move went back, and is
-// what it says: "" when the agent runs on the new account.
-func (s *Service) moved(ctx context.Context, report string) string {
-	wait := moveReport
+// moveSays are the files in a move's folder that its pane writes: why it
+// went back, or that the agent is up on the new account.
+func moveSays(dir string) (report, up string) {
+	return filepath.Join(dir, "report"), filepath.Join(dir, "up")
+}
+
+// moved waits for the word of the move in dir, and is why it did not go
+// through: "" when the agent is up on the new account.
+func (s *Service) moved(ctx context.Context, dir, name, to string) string {
+	limit := accounts.MoveLimit
 	if s.settle > 0 {
-		wait = s.settle
+		limit = s.settle
 	}
-	end := time.NewTimer(wait)
+	end := time.NewTimer(limit)
 	defer end.Stop()
-	look := time.NewTicker(100 * time.Millisecond)
+	look := time.NewTicker(50 * time.Millisecond)
 	defer look.Stop()
-	read := func() string {
-		b, err := os.ReadFile(report)
-		if err != nil {
+	report, up := moveSays(dir)
+	for {
+		if b, err := os.ReadFile(report); err == nil && len(b) > 0 {
+			_ = os.RemoveAll(dir)
+			return strings.TrimSpace(string(b))
+		}
+		if _, err := os.Stat(up); err == nil {
+			_ = os.RemoveAll(dir)
 			return ""
 		}
-		return strings.TrimSpace(string(b))
-	}
-	for {
 		select {
 		case <-ctx.Done():
-			return read()
+			return name + " has not said if it runs on " + to + ": look at its pane"
 		case <-end.C:
-			return read()
+			return name + " has not said if it runs on " + to + ": look at its pane"
 		case <-look.C:
-			if why := read(); why != "" {
-				return why
-			}
 		}
 	}
 }

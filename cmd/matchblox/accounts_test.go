@@ -128,3 +128,14 @@ func TestSwitchActAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchedWordsNameAMove(t *testing.T) {
+	for want, o := range map[string]switchOpts{"moved api to work": {agent: "claude", account: "work"}, "switched api to codex": {agent: "codex"}, "switched api to codex on side": {agent: "codex", account: "side"}} {
+		if got := switchedWords("api", "claude", o); got != want {
+			t.Errorf("%+v: %q, want %q", o, got, want)
+		}
+	}
+	if got := switchedWords("api", "claude", switchOpts{account: "work"}); got != "moved api to work" {
+		t.Errorf("no agent named: %q", got)
+	}
+}

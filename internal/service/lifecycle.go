@@ -513,10 +513,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		notes = append(notes, refresh)
 	}
 	var argv []string
-	var bundle, report string
+	var bundle string
 	if move {
-		argv, report, err = s.moveLaunch(x, login, acct)
-		bundle = filepath.Dir(report)
+		argv, bundle, err = s.moveLaunch(x, login, acct)
 	} else {
 		argv, bundle, err = s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh)
 	}
@@ -605,7 +604,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	s.cur.Queue = s.queue.Items()
 	s.mu.Unlock()
 	if move {
-		res.Err = s.moved(ctx, report)
+		res.Err = s.moved(ctx, bundle, x.Name, login)
 	}
 	s.sampleSoon()
 	return res

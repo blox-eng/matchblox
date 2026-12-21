@@ -25,8 +25,9 @@ type accountSheet struct {
 	plus        bool
 	ask         *accountAsk
 	add         *accountAdd
-	act, rec    string // the act in flight, and what it is
-	said        string // what the last act came to
+	act, rec    string    // the act in flight, and what it is
+	counted     proto.Act // a copy's count: the act its question sends
+	said        string    // what the last act came to
 	bad         bool
 }
 
@@ -109,6 +110,9 @@ func (m Model) accountsKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, m.addKey(&s, k)
 	}
 	mk, ak := m.keys.main, m.keys.accounts
+	if s.act != "" && !bkey.Matches(k, mk.Back) {
+		return m, nil // its answer is on its way, and is about the rows as they are
+	}
 	s.said, s.bad = "", false
 	l, chosen := m.chosenAccount()
 	switch {
@@ -139,14 +143,14 @@ func (m Model) accountsKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		s.ask = &accountAsk{title: "Remove " + l.Name, danger: true, act: accountActOf(proto.AccountRemove, l.Agent, l.Name, ""),
-			lines: []string{"its sign-in is deleted", "its conversations move to ~/.matchblox/removed"}}
+			lines: []string{"its sign-in file is deleted", "its conversations move to ~/.matchblox/removed"}}
 	case bkey.Matches(k, ak.Copy):
 		if l.Agent != "claude" {
 			s.said, s.bad = "only Claude Code's MCP servers are copied: codex accounts share the default's config", true
 			break
 		}
 		a := accountActOf(proto.AccountCopyMCP, l.Agent, l.Name, "")
-		a.Confirm = "" // it counts first
+		s.counted, a.Confirm = a, "" // it counts first
 		return m, m.sendAccount(&s, a)
 	}
 	return m, nil
@@ -311,9 +315,10 @@ func (m Model) askCopy(r proto.Result) (string, *accountAsk) {
 	if err := json.Unmarshal(r.Body, &copies); err != nil {
 		return "the count of the MCP servers does not read: " + err.Error(), nil
 	}
-	l, ok := m.chosenAccount()
-	if !ok {
-		return "", nil
+	act := m.accountSheet.counted
+	var from proto.AccountAct
+	if err := json.Unmarshal([]byte(act.Text), &from); err != nil {
+		return "the account does not read: " + err.Error(), nil
 	}
 	var lines []string
 	some := false
@@ -323,9 +328,9 @@ func (m Model) askCopy(r proto.Result) (string, *accountAsk) {
 		lines = append(lines, pad(c.Name, 11)+words)
 	}
 	if !some {
-		return "nothing to add: the other accounts have every MCP server and sign-in of " + l.Name, nil
+		return "nothing to add: the other accounts have every MCP server and sign-in of " + from.Name, nil
 	}
-	return "", &accountAsk{title: "Copy MCP servers from " + l.Name, lines: append(lines, "", MCPRisk), act: accountActOf(proto.AccountCopyMCP, l.Agent, l.Name, "")}
+	return "", &accountAsk{title: "Copy MCP servers from " + from.Name, lines: append(lines, "", MCPRisk), act: act}
 }
 
 // paintAccounts draws the sheet over the body: the rows, what the last act

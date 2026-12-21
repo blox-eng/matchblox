@@ -57,6 +57,9 @@ func readObject(path string) (object, []byte, error) {
 	if err := json.Unmarshal(b, &o); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if o == nil { // the file holds null
+		o = object{}
+	}
 	return o, b, nil
 }
 

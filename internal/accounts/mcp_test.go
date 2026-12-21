@@ -176,3 +176,12 @@ func TestCopyMCPToANewAccount(t *testing.T) {
 		t.Error("the new account got a login")
 	}
 }
+
+func TestCopyMCPIntoAFileOfNull(t *testing.T) {
+	home, to := twoAccounts(t)
+	put(t, filepath.Join(to, ".claude.json"), "null")
+	put(t, filepath.Join(to, ".credentials.json"), `{"mcpOAuth":null}`)
+	if n, err := CopyMCP(home, "", to); err != nil || n != (MCPCount{Servers: 3, SignIns: 2}) {
+		t.Errorf("copy = %+v, %v", n, err)
+	}
+}

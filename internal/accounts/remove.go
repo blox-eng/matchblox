@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,7 +16,13 @@ var signInFiles = map[string][]string{
 	"codex":  {"auth.json"},
 }
 
-// Remove takes the account name of agent away: its sign-in is deleted, and
+// KeychainItem is the item macOS keeps the sign-in of a Claude Code folder
+// in.
+func KeychainItem(folder string) string {
+	return fmt.Sprintf("Claude Code-credentials-%x", sha256.Sum256([]byte(folder)))[:len("Claude Code-credentials-")+8]
+}
+
+// Remove takes the account name of agent away: its sign-in file is deleted, and
 // the rest of the folder moves to ~/.matchblox/removed, where its
 // conversations stay. It returns the folder's new place.
 func Remove(home, agent, name string, now time.Time) (string, error) {

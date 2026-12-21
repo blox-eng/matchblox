@@ -43,17 +43,21 @@ command.
   You finish the sign-in. The default sign-in changes in one way only: you
   open **accounts**, press `⏎` on `default` and type `y`. The agent's own
   sign-in command then writes it, not matchblox.
+  matchblox writes the default's files only when you copy MCP servers to it.
 - A copy of MCP servers (`c` in **accounts**, `matchblox accounts copy-mcp`,
   or a new account that is not `empty`) also copies their sign-ins, which
   are tokens, from one account's `.credentials.json` to another's on this
   machine, mode 0600. It never replaces a sign-in that works, never copies
   the login of the account, and shows names and counts only.
+  Claude Code writes the same files while it runs. matchblox reads a file
+  again right before it replaces it, but a write of a running session in
+  that same moment can be lost: copy while the sessions rest.
 - To name an account's login, matchblox reads the email, the plan and the
   account ids from `.claude.json` or `auth.json`. The ids never leave the
   service.
-- Only you add, sign in or remove an account, or move a session to one, at
-  a console of that machine. An agent, the stoker, a phone and another host
-  are refused.
+- Only you add, sign in or remove an account, at a console of that machine.
+  An agent, the stoker, a phone and another host are refused. An agent also
+  moves no session to an account.
 - A start or a switch on an account drops the agent's sign-in environment
   (tokens and API keys, listed in [Agents](agents.md)), so the account's
   own sign-in is used and not one the tmux server passes on.

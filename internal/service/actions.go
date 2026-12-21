@@ -121,12 +121,6 @@ func picksOne(a proto.Act) bool {
 	return strings.HasPrefix(a.RecID, "switch:") && json.Unmarshal([]byte(a.Text), &n) == nil && n.On != ""
 }
 
-// onAccounts tells if a manages the person's accounts or picks one: no
-// agent does, so a caller that may be one is refused.
-func onAccounts(a proto.Act) bool {
-	return strings.HasPrefix(a.RecID, proto.AccountPrefix) || picksOne(a)
-}
-
 // hidesAgent tells if a's caller runs in an agent's pane, or is a process
 // the service cannot place, which could be an agent's.
 func (s *Service) hidesAgent(a proto.Act) bool {
@@ -258,8 +252,12 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: noDoor}
 		}
 	}
-	if !agent && picksOne(a) && s.hidesAgent(a) { // likewise for an account
-		return proto.Result{Err: accountRefused}
+	if !agent && picksOne(a) { // likewise for an account
+		// Not for a caller with no place: the console of another machine is
+		// one, through ssh, and picks an account as at home.
+		if _, ok := s.sessionAt(a.From); ok {
+			return proto.Result{Err: accountRefused}
+		}
 	}
 	if !agent && !strings.HasPrefix(a.RecID, "stoker:") {
 		s.touchStoker(s.now()) // the builder acts: a stoker that rests goes on resting

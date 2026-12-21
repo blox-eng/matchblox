@@ -378,6 +378,17 @@ func sessionOf(ran [][]string) string {
 	return "the session"
 }
 
+// switchedWords say what a switch of who, which ran the agent from, did.
+func switchedWords(who, from string, o switchOpts) string {
+	switch {
+	case o.account == "":
+		return "switched " + who + " to " + o.agent
+	case o.agent == "" || o.agent == from:
+		return "moved " + who + " to " + o.account
+	}
+	return "switched " + who + " to " + o.agent + " on " + o.account
+}
+
 // cliSwitch switches the session's agent and, when jump is not nil, takes
 // the tmux client to its pane: only after the switch ran.
 func cliSwitch(words []string, o switchOpts, w io.Writer, path string, jump func(argv []string) error) error {
@@ -419,11 +430,11 @@ func cliSwitch(words []string, o switchOpts, w io.Writer, path string, jump func
 	if err != nil || res.Err != "" || len(res.Ran) == 0 {
 		return handOutcome(w, "switch", words[0], res, err)
 	}
-	say := "switched " + words[0] + " to " + o.agent
-	if o.agent == "" {
-		say = "moved " + words[0] + " to " + o.account
+	from := ""
+	if sess, err := resolve(doc, words[0]); err == nil {
+		from = sess.Agent
 	}
-	if _, err := fmt.Fprintln(w, say); err != nil {
+	if _, err := fmt.Fprintln(w, switchedWords(words[0], from, o)); err != nil {
 		return err
 	}
 	for _, note := range res.Skipped {

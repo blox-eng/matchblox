@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -15,9 +17,14 @@ import (
 // MoveRun is the hidden command that a moved session's pane runs.
 const MoveRun = "move-run"
 
-// moveSettle is how long the agent of a move must run before it counts as
-// moved: one that ends sooner, with an error, goes back.
-const moveSettle = 10 * time.Second
+// moveTimes bound a move: an agent that never says it is up counts as up
+// after settle, and the old one has end to end.
+type moveTimes struct{ settle, end time.Duration }
+
+var moveLimits = moveTimes{settle: 10 * time.Second, end: 20 * time.Second}
+
+// MoveLimit is how long a move can take to say what came of it.
+const MoveLimit = 45 * time.Second
 
 // Move is a session's move to another account, as its pane carries it out
 // once the old agent has ended: the copy is made complete, and the agent
@@ -31,7 +38,9 @@ type Move struct {
 	ToName       string   `json:"to_name"`
 	New          []string `json:"new"` // the commands that resume it
 	Old          []string `json:"old"`
-	Report       string   `json:"report"` // the file a move that went back writes why to
+	OldPID       int      `json:"old_pid"` // the agent the move takes over from
+	Report       string   `json:"report"`  // the file a move that went back writes why to
+	Up           string   `json:"up"`      // the file it makes once the agent is up on To
 }
 
 // Save writes m for RunMove, readable by its owner only.
@@ -67,47 +76,116 @@ func RunMove(path string) int {
 		fmt.Fprintln(os.Stderr, "matchblox:", err)
 		return 1
 	}
-	return m.run(os.Stdin, os.Stdout, os.Stderr, moveSettle)
+	return m.run(os.Stdin, os.Stdout, os.Stderr, moveLimits)
 }
 
-func (m Move) run(in io.Reader, out, errOut io.Writer, settle time.Duration) int {
+func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	// The agent has the terminal's signals; this process only waits for it.
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(sigs)
-	agent := func(argv []string) (int, time.Duration) {
-		cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the service wrote the command
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
-		began := time.Now()
-		err := cmd.Run()
-		if err != nil && cmd.ProcessState == nil {
+	say := func(why string) {
+		fmt.Fprintln(errOut, "matchblox:", why)
+		if err := os.WriteFile(m.Report, []byte(why), 0o600); err != nil {
 			fmt.Fprintln(errOut, "matchblox:", err)
-			return 127, 0
 		}
-		return cmd.ProcessState.ExitCode(), time.Since(began)
+	}
+	// The pane closes with this process: how to go on stays on the screen
+	// until a key.
+	leave := func(code int) int {
+		fmt.Fprintf(errOut, "matchblox: go on with: claude --resume %s\nEnter closes this pane.\n", m.Conversation)
+		_, _ = in.Read(make([]byte, 1))
+		return code
 	}
 
+	if !waitEnd(m.OldPID, limit.end) {
+		say(fmt.Sprintf("the agent on %s has not ended (pid %d), so none was started on %s: end it first", m.FromName, m.OldPID, m.ToName))
+		return leave(1)
+	}
 	why := ""
 	if err := CopyConversation(m.From, m.To, m.Conversation, time.Now()); err != nil {
 		why = "the conversation did not copy: " + err.Error()
 	} else {
-		code, ran := agent(m.New)
-		if code == 0 || ran >= settle {
+		code, up := m.agent(m.New, m.To, in, out, errOut, limit.settle, m.Up)
+		if up || code == 0 {
 			return code
 		}
 		why = fmt.Sprintf("claude ended at once on %s (exit %d)", m.ToName, code)
 	}
-	why += ": the conversation goes on on " + m.FromName
-	fmt.Fprintln(errOut, "matchblox:", why)
-	if err := os.WriteFile(m.Report, []byte(why), 0o600); err != nil {
+	say(why + ": the conversation goes on on " + m.FromName)
+	code, up := m.agent(m.Old, m.From, in, out, errOut, limit.settle, "")
+	if up || code == 0 {
+		return code
+	}
+	fmt.Fprintf(errOut, "matchblox: it ended there too (exit %d)\n", code)
+	return leave(code)
+}
+
+// agent runs argv in this terminal until it ends, and tells if it was up:
+// Claude Code writes sessions/<pid>.json in its config folder when it is,
+// and one that ran for settle counts too. It makes the file mark then, or
+// when the agent ended well.
+func (m Move) agent(argv []string, folder string, in io.Reader, out, errOut io.Writer, settle time.Duration, mark string) (code int, up bool) {
+	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the service wrote the command
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
+	began := time.Now()
+	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(errOut, "matchblox:", err)
+		return 127, false
 	}
-	code, ran := agent(m.Old)
-	if code != 0 && ran < settle {
-		// The pane closes with this process: the way on stays on the screen
-		// until a key.
-		fmt.Fprintf(errOut, "matchblox: it ended there too (exit %d). Go on with: claude --resume %s\nEnter closes this pane.\n", code, m.Conversation)
-		_, _ = in.Read(make([]byte, 1))
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // its status is read below
+		close(ended)
+	}()
+	said := false
+	markUp := func() {
+		if up = true; mark != "" && !said {
+			said = true
+			if err := os.WriteFile(mark, nil, 0o600); err != nil {
+				fmt.Fprintln(errOut, "matchblox:", err)
+			}
+		}
 	}
-	return code
+	file := filepath.Join(folder, "sessions", strconv.Itoa(cmd.Process.Pid)+".json")
+	look := time.NewTicker(100 * time.Millisecond)
+	defer look.Stop()
+	for {
+		select {
+		case <-ended:
+			if code = cmd.ProcessState.ExitCode(); code == 0 {
+				markUp()
+			}
+			return code, up
+		case <-look.C:
+			if up {
+				continue
+			}
+			// An older process of this pid can have left its file.
+			if fi, err := os.Stat(file); err == nil && fi.ModTime().After(began.Add(-time.Second)) || time.Since(began) >= settle {
+				markUp()
+			}
+		}
+	}
+}
+
+// waitEnd waits until process pid has ended, up to limit: an agent whose
+// pane is gone still writes the end of its turn. One that takes over a
+// third of that is asked to end.
+func waitEnd(pid int, limit time.Duration) bool {
+	if pid <= 0 {
+		return true
+	}
+	began, asked := time.Now(), false
+	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		switch waited := time.Since(began); {
+		case waited >= limit:
+			return false
+		case waited >= limit/3 && !asked:
+			asked = true
+			_ = syscall.Kill(pid, syscall.SIGTERM)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return true
 }

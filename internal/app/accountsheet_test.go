@@ -304,3 +304,30 @@ func TestAccountsReadWell(t *testing.T) {
 		t.Errorf("a narrow sheet cuts the warning:\n%s", s)
 	}
 }
+
+// The count of a copy is of the account it was asked for: the keys wait for
+// it, and the question names that account.
+func TestAccountsCopyKeepsTheAccountItCounted(t *testing.T) {
+	m, f := onAccounts(t, 100, loginsState())
+	m = pressSend(m, "c")
+	for _, k := range []string{"down", "x", "enter", "n"} {
+		m = pressSend(m, k)
+	}
+	if m.accountSheet.ask != nil || m.accountSheet.add != nil || len(f.acts()) != 1 {
+		t.Fatalf("a key acted while the count was on its way: %+v", m.accountSheet)
+	}
+	st := loginsState()
+	st.Logins = st.Logins[1:] // default leaves the list meanwhile
+	next, _ := m.Update(stateMsg(st))
+	m = answerOf(t, next.(Model), proto.Result{Body: json.RawMessage(`[{"name":"work","servers":2,"sign_ins":1}]`)})
+	if !strings.Contains(screen(m), "Copy MCP servers from default") {
+		t.Fatalf("the box names another account:\n%s", screen(m))
+	}
+	pressSend(m, "y")
+	if acts := f.acts(); len(acts) != 2 || acts[1].Text != acts[0].Text {
+		t.Errorf("sent %+v", acts)
+	}
+	if closed := pressOn(pressSend(m, "esc"), "c", "esc"); closed.accountSheet != nil {
+		t.Error("esc does not close the sheet while an answer is on its way")
+	}
+}

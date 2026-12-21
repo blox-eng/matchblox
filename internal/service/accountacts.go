@@ -151,7 +151,11 @@ func (s *Service) removeAccount(n proto.AccountAct) proto.Result {
 		return proto.Result{Err: err.Error()}
 	}
 	s.sampleSoon()
-	return proto.Result{Note: fmt.Sprintf("%s is removed: its conversations are in %s", n.Name, s.folderLabel(to))}
+	note := fmt.Sprintf("%s is removed: its conversations are in %s", n.Name, s.folderLabel(to))
+	if n.Agent == "claude" && s.goos() == "darwin" {
+		note += "; its sign-in stays in the Keychain, as " + accounts.KeychainItem(acct.folder) + ": delete it there"
+	}
+	return proto.Result{Note: note}
 }
 
 // liveOn is how many sessions and their children run on an account's folder.

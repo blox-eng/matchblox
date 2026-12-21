@@ -3,6 +3,7 @@ package accounts
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,13 +15,13 @@ func moveOf(t *testing.T, newAgent, oldAgent string) (Move, *bytes.Buffer) {
 	t.Helper()
 	dir := t.TempDir()
 	m := Move{Conversation: conv, From: filepath.Join(dir, "from"), To: filepath.Join(dir, "to"), FromName: "default", ToName: "work",
-		New: []string{"sh", "-c", newAgent}, Old: []string{"sh", "-c", oldAgent}, Report: filepath.Join(dir, "report")}
+		New: []string{"sh", "-c", newAgent}, Old: []string{"sh", "-c", oldAgent}, Report: filepath.Join(dir, "report"), Up: filepath.Join(dir, "up")}
 	put(t, filepath.Join(m.From, "projects", "-src", conv+".jsonl"), "one\n")
 	return m, &bytes.Buffer{}
 }
 
 func run(m Move, out *bytes.Buffer) int {
-	return m.run(strings.NewReader(""), out, out, 300*time.Millisecond)
+	return m.run(strings.NewReader(""), out, out, moveTimes{settle: 300 * time.Millisecond, end: 3 * time.Second})
 }
 
 func TestMoveRunsTheAgentOnTheNewAccount(t *testing.T) {
@@ -33,6 +34,55 @@ func TestMoveRunsTheAgentOnTheNewAccount(t *testing.T) {
 	}
 	if _, err := os.Stat(m.Report); !os.IsNotExist(err) {
 		t.Error("a move that went through reports a failure")
+	}
+}
+
+// The old agent writes the end of its turn after its pane is gone: the new
+// one starts with that too.
+func TestMoveWaitsForTheOldAgentsLastWords(t *testing.T) {
+	m, out := moveOf(t, "sleep 0.5", "echo on old")
+	file := filepath.Join(m.From, "projects", "-src", conv+".jsonl")
+	old := exec.Command("sh", "-c", "sleep 0.5; echo last-turn >> "+file)
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = old.Wait() }()
+	m.OldPID = old.Process.Pid
+	if code := run(m, out); code != 0 {
+		t.Fatalf("code %d, said %q", code, out)
+	}
+	if got := read(t, filepath.Join(m.To, "projects", "-src", conv+".jsonl")); got != "one\nlast-turn\n" {
+		t.Errorf("the new account goes on without the last turn: %q", got)
+	}
+}
+
+func TestMoveStartsNoSecondAgentWhileTheOldOneRuns(t *testing.T) {
+	m, out := moveOf(t, "echo on new", "echo on old")
+	old := exec.Command("sh", "-c", "trap '' TERM; while :; do sleep 0.1; done")
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = old.Wait(); close(ended) }()
+	t.Cleanup(func() { _ = old.Process.Kill(); <-ended })
+	m.OldPID = old.Process.Pid
+	code := m.run(strings.NewReader(""), out, out, moveTimes{settle: 300 * time.Millisecond, end: 600 * time.Millisecond})
+	if code == 0 || strings.Contains(out.String(), "on new") || strings.Contains(out.String(), "on old") || !strings.Contains(out.String(), "claude --resume "+conv) {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := read(t, m.Report); !strings.Contains(got, "has not ended") {
+		t.Errorf("report %q", got)
+	}
+}
+
+func TestMoveSaysItIsUpWhenTheAgentIs(t *testing.T) {
+	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 0.4; exit 1`, "echo on old")
+	t.Setenv("TO", m.To)
+	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, end: time.Second}); code != 1 || strings.Contains(out.String(), "on old") {
+		t.Errorf("an agent that was up went back: code %d, said %q", code, out)
+	}
+	if _, err := os.Stat(m.Up); err != nil {
+		t.Errorf("it never said it is up: %v", err)
 	}
 }
 

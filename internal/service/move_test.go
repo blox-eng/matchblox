@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -22,14 +23,47 @@ func moveTest(t *testing.T) (s *Service, ran *[][]string, home, work string) {
 	t.Helper()
 	s, ran, home = accountTest(t)
 	s.IsDir = func(path string) bool { return path == "/work/app" || path == "/work/tree" }
-	s.StatePath, s.Exe, s.settle = filepath.Join(home, "state", "state.json"), "/usr/bin/matchblox", 1
+	s.StatePath, s.Exe, s.settle = filepath.Join(home, "state", "state.json"), "/usr/bin/matchblox", 5*time.Second
 	signedIn(t, filepath.Join(home, ".claude.json"), "alice@home.example", "a1")
 	writeTest(t, filepath.Join(home, ".claude", "projects", "-work-app", moveID+".jsonl"), "one\n")
 	work = prepared(t, home, "claude", "work")
 	signedIn(t, filepath.Join(work, ".claude.json"), "alice@work.example", "a2")
 	s.publish(moveSnap(), func(state.Doc) {})
+	standInPane(s)
+	paneWord = func(m accounts.Move) (string, string) { return m.Up, "" }
 	return s, ran, home, work
 }
+
+// paneWord is what the pane of a move says, and the file it says it in.
+var paneWord func(accounts.Move) (path, text string)
+
+// standInPane stands in for the command a move runs in its pane.
+func standInPane(s *Service) {
+	inner := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		if len(argv) > 1 && argv[len(argv)-2] == accounts.MoveRun {
+			b, err := os.ReadFile(argv[len(argv)-1])
+			if err != nil {
+				return err
+			}
+			var m accounts.Move
+			if err := json.Unmarshal(b, &m); err != nil {
+				return err
+			}
+			if path, text := paneWord(m); path != "" {
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					return err
+				}
+			}
+			moves[argv[len(argv)-1]] = m
+		}
+		return inner(argv)
+	}
+}
+
+// moves are the moves the panes of these tests ran, by their file, which is
+// gone once a move is answered.
+var moves = map[string]accounts.Move{}
 
 func moveSnap() sample.Snapshot {
 	snap := lifeSnap(false)
@@ -58,13 +92,12 @@ func TestMoveKeepsTheConversation(t *testing.T) {
 	if i := slices.Index(step, "-c"); !slices.Contains(step, "respawn-pane") || i < 0 || step[i+1] != "/work/app" || step[len(step)-2] != "move-run" {
 		t.Fatalf("ran %q", step)
 	}
-	b, err := os.ReadFile(step[len(step)-1])
-	if err != nil {
-		t.Fatal(err)
+	m, ok := moves[step[len(step)-1]]
+	if !ok || m.OldPID != 101 {
+		t.Fatalf("the pane's move = %+v", m)
 	}
-	var m accounts.Move
-	if err := json.Unmarshal(b, &m); err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(filepath.Dir(step[len(step)-1])); !os.IsNotExist(err) {
+		t.Errorf("the move's folder stays: %v", err)
 	}
 	now, before := strings.Join(m.New, " "), strings.Join(m.Old, " ")
 	for _, want := range []string{"CLAUDE_CONFIG_DIR=" + work, "-u ANTHROPIC_API_KEY", "claude --resume " + moveID, "MATCHBLOX_CONTEXT=" + snap.Sessions[0].MatchContext, "--add-dir " + bundle} {
@@ -137,22 +170,20 @@ func TestMoveCopyFailureLeavesTheAgent(t *testing.T) {
 
 func TestMoveSaysWhenItFellBack(t *testing.T) {
 	s, _, _, _ := moveTest(t)
-	inner := s.Actions.Run
-	s.Actions.Run = func(argv []string) error { // the pane's command, which fails at once
-		b, err := os.ReadFile(argv[len(argv)-1])
-		if err != nil {
-			return err
-		}
-		var m accounts.Move
-		if err := json.Unmarshal(b, &m); err != nil {
-			return err
-		}
-		if err := os.WriteFile(m.Report, []byte("claude ended at once on work: it goes on on default"), 0o600); err != nil {
-			return err
-		}
-		return inner(argv)
+	paneWord = func(m accounts.Move) (string, string) {
+		return m.Report, "claude ended at once on work: it goes on on default"
 	}
 	if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "it goes on on default") || res.Refused {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// No word from the pane is no success.
+func TestMoveWithNoWordIsNoSuccess(t *testing.T) {
+	s, _, _, _ := moveTest(t)
+	s.settle = 50 * time.Millisecond
+	paneWord = func(accounts.Move) (string, string) { return "", "" }
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "has not said") {
 		t.Fatalf("%+v", res)
 	}
 }

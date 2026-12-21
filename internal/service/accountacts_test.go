@@ -92,7 +92,18 @@ func TestAccountActsOverTheSocketNeedAPlacedConsole(t *testing.T) {
 	s, ran, _, work := moveTest(t)
 	s.PeerPane = func(pid int) string { return map[int]string{100: "%2", 300: "%4"}[pid] }
 	s.TTYPane = func(int) (string, bool) { return "", false }
-	acts := []proto.Act{moveTo(t, "%1", "work"), newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"})}
+	picks := []proto.Act{newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"}), moveTo(t, "%1", "work")}
+	for _, a := range picks {
+		a.Console = false
+		if res := actOver(t, s, 100, proto.ClientConsole, a); res.Err == "" || len(*ran) != 0 {
+			t.Errorf("%s from an agent's pane: %+v ran %q", a.RecID, res, *ran)
+		}
+		a.Host = "desk"
+		if res := actOver(t, s, 100, proto.ClientConsole, a); res.Err != accountRefused {
+			t.Errorf("%s for another host from an agent's pane: %+v", a.RecID, res)
+		}
+	}
+	var acts []proto.Act
 	for _, id := range accountActIDs {
 		acts = append(acts, accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"}))
 	}
@@ -114,6 +125,31 @@ func TestAccountActsOverTheSocketNeedAPlacedConsole(t *testing.T) {
 	}
 	if res := actOver(t, s, 300, proto.ClientConsole, acts[len(acts)-1]); res.Err != "" {
 		t.Errorf("a console in a pane of no agent is refused: %+v", res)
+	}
+}
+
+// A console of another machine comes through ssh and serve --stdio: a
+// process with no pane and no terminal. It starts and moves sessions on this
+// host's accounts, as it did, and manages none.
+func TestARemoteConsolePicksAnAccount(t *testing.T) {
+	for _, a := range []proto.Act{newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"}), moveTo(t, "%1", "work")} {
+		s, ran, _, _ := moveTest(t)
+		s.PeerPane = func(int) string { return "" }
+		s.TTYPane = func(int) (string, bool) { return "", false }
+		a.Console, a.Person = false, true
+		if res := actOver(t, s, 777, proto.ClientConsole, a); res.Err != "" || len(*ran) != 1 {
+			t.Errorf("%s: %+v ran %q", a.RecID, res, *ran)
+		}
+	}
+}
+
+func TestAccountRemoveOnAMacNamesTheKeychain(t *testing.T) {
+	s, _, home := accountTest(t)
+	s.GOOS = "darwin"
+	prepared(t, home, "claude", "work")
+	res := s.act(t.Context(), accountAct(t, proto.AccountRemove, proto.AccountAct{Agent: "claude", Name: "work"}))
+	if res.Err != "" || !strings.Contains(res.Note, "Keychain") || !strings.Contains(res.Note, "Claude Code-credentials-") {
+		t.Errorf("%+v", res)
 	}
 }
 

@@ -472,11 +472,12 @@ accounts` prints the same. Two accounts that hold one login say so.
 | `⏎` | Signs the account in, or in again, `default` too, on a typed `y`. The agent's own sign-in opens in a tmux session `signin-<name>`, which ends with it. On an account that signs in now, `⏎` goes to that session. Sessions that run on the account may need a restart. |
 | `n` | Adds an account: its agent, a name and a setup. The list stays open for the next one. |
 | `c` | Copies the MCP servers of a Claude Code account, and their sign-ins, to the other ones. The box says what each one gets, and `y` copies. It adds only what is missing. |
-| `x` | Removes the account, on a typed `y`. Its sign-in is deleted, and the rest moves to `~/.matchblox/removed/<agent>/<name>`, with its conversations. An account that a session runs on stays. |
+| `x` | Removes the account, on a typed `y`. Its sign-in file is deleted, and the rest moves to `~/.matchblox/removed/<agent>/<name>`, with its conversations. An account that a session runs on stays. |
 
 A copied MCP sign-in can end when its server renews the other copy. Sign in
 to that server again then. On macOS, Claude Code keeps its sign-ins in the
-Keychain, so a copy there carries the servers only.
+Keychain, so a copy there carries the servers only, and an account you
+remove leaves its sign-in there: matchblox names the item to delete.
 
 A new account that is not `empty` starts with the default's MCP servers and
 their sign-ins. Each start on an account also trusts the folders the default
@@ -495,9 +496,11 @@ and the account, or run `matchblox switch api --account work`. The same
 conversation goes on in the same pane, in the folder it was launched in.
 matchblox copies the conversation to the other account; the first account
 keeps its copy. No prompt is sent. A move is refused when the account is not
-signed in, or holds the same login. When the agent ends with an error within
-10 seconds, the conversation goes on again on the account it came from, and
-matchblox says why. Codex conversations do not move yet. A move between two
+signed in, or holds the same login. matchblox waits for the old agent to
+end, so the last words of a turn come along. When the new one ends with an
+error before it is up, the conversation goes on again on the account it came
+from, and matchblox says why. A moved session starts with your settings;
+flags it was started with, such as `--model`, are not kept. Codex conversations do not move yet. A move between two
 real logins is not tested yet.
 
 Where an account lives:
