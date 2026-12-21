@@ -27,6 +27,11 @@ var modeSettle = 500 * time.Millisecond
 func (s *Service) switchMode(ctx context.Context, x sample.Session, mode string) proto.Result {
 	unlock := s.holdPane(x.Pane)
 	defer unlock()
+	return s.switchModeHeld(ctx, x, mode)
+}
+
+// switchModeHeld is switchMode for a caller that holds x's pane.
+func (s *Service) switchModeHeld(ctx context.Context, x sample.Session, mode string) proto.Result {
 	defer s.kickScreens(x.Pane)
 	failed := refuseText("Couldn't switch to " + said.ModeLabel(mode) + ". Switch it in the terminal.")
 	now := s.paneMode(x)
@@ -89,12 +94,21 @@ func (s *Service) pickMode(ctx context.Context, x sample.Session, mode string) p
 		s.setNextMode(x, nextMode{})
 		return s.switchMode(ctx, x, mode)
 	}
-	if mode == cmp.Or(s.paneMode(x), x.Mode) {
+	if mode == s.runningMode("", x) {
 		s.setNextMode(x, nextMode{})
 		return proto.Result{}
 	}
 	s.setNextMode(x, nextMode{mode: mode})
 	return proto.Result{Note: said.ModeLabel(mode) + " after this turn"}
+}
+
+// runningMode is the mode x runs now: its pane's footer on this machine,
+// else the mode x's host sampled.
+func (s *Service) runningMode(host string, x sample.Session) string {
+	if host != "" {
+		return x.Mode
+	}
+	return cmp.Or(s.paneMode(x), x.Mode)
 }
 
 // setNextMode keeps next for x's pane, or forgets the pane's for a zero
@@ -151,25 +165,40 @@ func (s *Service) applyNextModesLocked() {
 // switchModesAtRest runs each waiting mode switch whose agent now rests.
 // A switch that fails leaves its words on the session.
 func (s *Service) switchModesAtRest(ctx context.Context) {
-	type due struct {
-		x    sample.Session
-		mode string
-	}
-	var dues []due
+	dues := map[string]nextMode{}
 	s.mu.Lock()
 	for _, x := range s.cur.Sessions {
 		next, ok := s.nextModes[x.Pane]
 		if ok && next.mode != "" && next.pid == x.PID && next.start == x.Start && atRest(x) {
-			delete(s.nextModes, x.Pane)
-			dues = append(dues, due{x, next.mode})
+			dues[x.Pane] = next
 		}
 	}
 	s.mu.Unlock()
-	for _, d := range dues {
-		var after nextMode
-		if res := s.switchMode(ctx, d.x, d.mode); res.Err != "" {
-			after.failed = res.Err
-		}
-		s.setNextMode(d.x, after)
+	for pane, pick := range dues {
+		s.runNextMode(ctx, pane, pick)
 	}
+}
+
+// runNextMode runs pick, the switch queued for pane, in the pane's hold:
+// only while pick is still the latest and its agent still rests, else it
+// keeps whatever is queued now. A newer pick made while it presses stays.
+func (s *Service) runNextMode(ctx context.Context, pane string, pick nextMode) {
+	unlock := s.holdPane(pane)
+	defer unlock()
+	s.mu.Lock()
+	x, ok := s.sessionAtLocked(pane)
+	if !ok || s.nextModes[pane] != pick || x.PID != pick.pid || x.Start != pick.start || !atRest(x) {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.nextModes, pane)
+	s.mu.Unlock()
+	res := s.switchModeHeld(ctx, x, pick.mode)
+	s.mu.Lock()
+	if _, newer := s.nextModes[pane]; !newer && res.Err != "" {
+		s.nextModes[pane] = nextMode{failed: res.Err, pid: x.PID, start: x.Start}
+	}
+	s.applyNextModesLocked()
+	s.mu.Unlock()
+	s.broadcast()
 }

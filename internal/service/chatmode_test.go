@@ -389,3 +389,125 @@ func TestAStrangerCannotQueueAMode(t *testing.T) {
 		t.Fatalf("%d presses", n)
 	}
 }
+
+// TestAQueuedModeRunsBeforeAWaitingLine: a mate's line starts a turn, so
+// the switch picked for the end of the last one presses first, and never
+// after the line.
+func TestAQueuedModeRunsBeforeAWaitingLine(t *testing.T) {
+	mate := busyMate
+	mate.PID, mate.Start = 21, 3
+	h := newSendHost(t, mate)
+	m := &modePane{cycle: []string{"default", "acceptEdits", "plan"}}
+	h.s.ScreenOf = func(pane string) (string, bool, bool) {
+		if pane != "%2" {
+			return "", false, false
+		}
+		return m.screen(), false, true
+	}
+	run := h.s.Actions.Run
+	h.s.Actions.Run = func(argv []string) error {
+		if slices.Contains(argv, "BTab") {
+			m.press()
+		}
+		return run(argv)
+	}
+	x, _ := h.s.sessionAt("%2")
+	if got := h.s.pickMode(t.Context(), x, "plan"); got.Err != "" {
+		t.Fatalf("plan: %q", got.Err)
+	}
+	if res := h.send(t, "%2", "hi"); !strings.HasPrefix(res.Note, "queued for mate") {
+		t.Fatalf("%+v", res)
+	}
+	idle := idleMate
+	idle.PID, idle.Start = 21, 3
+	h.publish(idle)
+	h.s.restWork(t.Context(), night0)
+
+	line, presses := -1, []int{}
+	for i, argv := range h.keys() {
+		switch {
+		case slices.Contains(argv, "BTab"):
+			presses = append(presses, i)
+		case slices.Contains(argv, "-l") && line < 0:
+			line = i
+		}
+	}
+	if line < 0 || len(presses) != 2 {
+		t.Fatalf("line at %d, presses at %v: %q", line, presses, h.keys())
+	}
+	if presses[len(presses)-1] > line {
+		t.Fatalf("a press came after the line: presses %v, line %d", presses, line)
+	}
+}
+
+// TestAQueuedSwitchWaitsWhileTheTurnRuns: the agent took a new turn
+// between the rest the runner saw and the press: the switch waits.
+func TestAQueuedSwitchWaitsWhileTheTurnRuns(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != "" {
+		t.Fatalf("plan: %q", got.Err)
+	}
+	pick := queuedOn(s, viewAPI.Pane)
+	s.runNextMode(t.Context(), viewAPI.Pane, pick)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses mid-turn", n)
+	}
+	if next, _ := nextOf(s, viewAPI); next != "plan" {
+		t.Fatalf("queued %q, want plan kept", next)
+	}
+}
+
+// TestANewerPickOvertakesTheOneTheRunnerSaw: a pick that replaced the
+// queued mode after the runner collected it wins; the old one never
+// presses.
+func TestANewerPickOvertakesTheOneTheRunnerSaw(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != "" {
+		t.Fatalf("plan: %q", got.Err)
+	}
+	seen := queuedOn(s, viewAPI.Pane)
+	if got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default")); got.Err != "" {
+		t.Fatalf("default: %q", got.Err)
+	}
+	publishSessions(s, nil, viewAPI, viewWeb, viewCursor)
+	s.runNextMode(t.Context(), viewAPI.Pane, seen)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("the overtaken pick pressed %d times", n)
+	}
+	s.switchModesAtRest(t.Context())
+	if got := m.screen(); !strings.Contains(got, footers["default"]) || m.pressed() != 1 {
+		t.Fatalf("after %d presses the pane shows %q", m.pressed(), got)
+	}
+}
+
+// TestACancelMidTurnNeedsNoConfirm: picking the running mode while the
+// turn runs only clears the queue, so a widening running mode needs no
+// confirm; at rest the same act is refused and presses nothing.
+func TestACancelMidTurnNeedsNoConfirm(t *testing.T) {
+	s, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != "" {
+		t.Fatalf("plan: %q", got.Err)
+	}
+	if got := p.act(t, "cancel", modeAct(viewAPI.Pane, viewAPI, "auto")); got.Err != "" {
+		t.Fatalf("a cancel mid-turn: %q", got.Err)
+	}
+	if next, _ := nextOf(s, viewAPI); next != "" {
+		t.Fatalf("queued %q after the cancel", next)
+	}
+	publishSessions(s, nil, viewAPI, viewWeb, viewCursor)
+	if got := p.act(t, "rest", modeAct(viewAPI.Pane, viewAPI, "auto")); got.Err != "Runs without asking. Confirm to switch." {
+		t.Fatalf("at rest without confirm: %q", got.Err)
+	}
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses", n)
+	}
+}
+
+func queuedOn(s *Service, pane string) nextMode {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextModes[pane]
+}

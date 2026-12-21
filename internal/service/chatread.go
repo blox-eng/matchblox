@@ -52,7 +52,9 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	if mode && !said.IsMode(sessions[at].Agent, a.Text) {
 		return refuseText("That is not a mode of " + sessions[at].Agent + ".")
 	}
-	if mode && said.Widens(a.Text) && a.Confirm != "y" {
+	// A pick of the running mode mid-turn only cancels a queued switch.
+	if mode && said.Widens(a.Text) && a.Confirm != "y" &&
+		(atRest(sessions[at]) || a.Text != s.runningMode(host, sessions[at])) {
 		return refuseText("Runs without asking. Confirm to switch.")
 	}
 	if host != "" {

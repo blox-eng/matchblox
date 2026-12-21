@@ -837,10 +837,7 @@ func (s *Service) Run(ctx context.Context) {
 		s.stoke(ctx, s.now())
 		s.deliverBriefs(ctx)
 		now := s.now()
-		s.restRun.start(func() {
-			s.deliverAtRest(now)
-			s.switchModesAtRest(ctx)
-		})
+		s.restRun.start(func() { s.restWork(ctx, now) })
 		if first {
 			s.rescanGit()
 			s.shipKick <- struct{}{}
@@ -858,6 +855,13 @@ func (s *Service) Run(ctx context.Context) {
 		case <-s.sampleKick:
 		}
 	}
+}
+
+// restWork is what waits for a session's rest. A queued mode switch goes
+// first: a line typed then starts a turn, and the mode applies to it.
+func (s *Service) restWork(ctx context.Context, now time.Time) {
+	s.switchModesAtRest(ctx)
+	s.deliverAtRest(now)
 }
 
 func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
