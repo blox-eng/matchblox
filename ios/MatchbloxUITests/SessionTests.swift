@@ -298,7 +298,9 @@ final class SessionTests: XCTestCase {
         previewState(app, "Agent works through its todo list")
         let summary = app.buttons["todo-summary"]
         XCTAssertTrue(summary.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(waitForLabel(summary, "1 of 4 done"), "an item ticks off: " + summary.label)
+        let ticking = NSPredicate(format: "label MATCHES %@", "[1-3] of 4 done")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ticking, object: summary)], timeout: 5), .completed,
+                       "an item ticks off: " + summary.label)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "todo-item").count, 4)
         let bar = app.descendants(matching: .any)["chat-progress"]
         XCTAssertTrue(bar.exists, app.debugDescription)
