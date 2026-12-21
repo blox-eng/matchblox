@@ -112,16 +112,19 @@ func picksAccount(text string) bool {
 	return n.NewAccount || (n.Account != "" && n.Account != "default")
 }
 
-// picksInSwitch tells if a is a switch that names the account to go on on.
-func picksInSwitch(a proto.Act) bool {
+// picksOne tells if a starts or moves a session on an account it names.
+func picksOne(a proto.Act) bool {
+	if a.RecID == NewSessionID {
+		return picksAccount(a.Text)
+	}
 	var n proto.SwitchAgent
 	return strings.HasPrefix(a.RecID, "switch:") && json.Unmarshal([]byte(a.Text), &n) == nil && n.On != ""
 }
 
-// onAccounts tells if a manages the person's accounts or picks one in a
-// switch: no agent does, so a caller that may be one is refused.
+// onAccounts tells if a manages the person's accounts or picks one: no
+// agent does, so a caller that may be one is refused.
 func onAccounts(a proto.Act) bool {
-	return strings.HasPrefix(a.RecID, proto.AccountPrefix) || picksInSwitch(a)
+	return strings.HasPrefix(a.RecID, proto.AccountPrefix) || picksOne(a)
 }
 
 // hidesAgent tells if a's caller runs in an agent's pane, or is a process
@@ -255,13 +258,8 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: noDoor}
 		}
 	}
-	if picksInSwitch(a) && s.hidesAgent(a) {
+	if !agent && picksOne(a) && s.hidesAgent(a) { // likewise for an account
 		return proto.Result{Err: accountRefused}
-	}
-	if a.RecID == NewSessionID && a.Console && picksAccount(a.Text) { // likewise for an account
-		if _, ok := s.sessionAt(a.From); ok {
-			return proto.Result{Err: accountRefused}
-		}
 	}
 	if !agent && !strings.HasPrefix(a.RecID, "stoker:") {
 		s.touchStoker(s.now()) // the builder acts: a stoker that rests goes on resting

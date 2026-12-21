@@ -83,7 +83,7 @@ func cliCopyMCP(words []string, home string, in io.Reader, out io.Writer, termin
 		return errors.New("copy-mcp copies to another account: " + usage)
 	}
 	if !terminal {
-		return errors.New("copy-mcp copies sign-ins: run it in a terminal, and answer it there")
+		return errors.New("copy-mcp copies sign-ins: run it in a terminal of your own, not an agent's, and answer it there")
 	}
 	folder := func(name string) string {
 		if name == "default" {

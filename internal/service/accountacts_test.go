@@ -92,7 +92,7 @@ func TestAccountActsOverTheSocketNeedAPlacedConsole(t *testing.T) {
 	s, ran, _, work := moveTest(t)
 	s.PeerPane = func(pid int) string { return map[int]string{100: "%2", 300: "%4"}[pid] }
 	s.TTYPane = func(int) (string, bool) { return "", false }
-	acts := []proto.Act{moveTo(t, "%1", "work")}
+	acts := []proto.Act{moveTo(t, "%1", "work"), newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"})}
 	for _, id := range accountActIDs {
 		acts = append(acts, accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"}))
 	}

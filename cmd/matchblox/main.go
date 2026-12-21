@@ -241,7 +241,7 @@ func run(args []string) error {
 			if err != nil {
 				return err
 			}
-			return cliCopyMCP(words[1:], home, os.Stdin, os.Stdout, isTerminal(os.Stdout))
+			return cliCopyMCP(words[1:], home, os.Stdin, os.Stdout, isTerminal(os.Stdout) && os.Getenv("MATCHBLOX_CONTEXT") == "")
 		}
 		if len(words) > 0 {
 			return fmt.Errorf("accounts takes no %q: matchblox accounts, or matchblox accounts copy-mcp <from> [<to>…]", words[0])
