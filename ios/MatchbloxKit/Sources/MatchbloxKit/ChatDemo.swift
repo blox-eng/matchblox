@@ -34,7 +34,17 @@ public struct ChatDemo {
         case question(Harness, String, [String])
         /// The person's answer to a prompt, in one line.
         case chose(String)
+        /// The plan the agent put up, as the transcript keeps it.
+        case plan(String)
     }
+
+    /// The demo agent's todo list, worked through one item at a time.
+    public static let todoSteps = [
+        "Read the retry loop",
+        "Retry timeouts only",
+        "Add the HTTP 401 test",
+        "Run the tests",
+    ]
 
     /// One prompt of each kind, as a machine sends them: a permission, two questions, a plan, the
     /// folder trust prompt and another menu.
@@ -115,6 +125,9 @@ public struct ChatDemo {
     public private(set) var working = false
     /// The mode picked while the agent works, which it switches to when its turn ends.
     public private(set) var next: ChatMode?
+    /// The agent's todo list, and the Progress line its replies end on.
+    public private(set) var todo: ChatTodo?
+    public private(set) var progress: ChatProgress?
 
     public var handoffTargets: [Harness] {
         Harness.allCases.filter { $0 != harness }
@@ -209,11 +222,36 @@ public struct ChatDemo {
         entries.append(.message(harness, "I’ll use that answer for the next test."))
     }
 
-    /// The agent puts a prompt to the person.
+    /// The agent puts a prompt to the person. A plan goes into the chat first, as the transcript
+    /// keeps it.
     public mutating func ask(_ prompt: PhonePrompt) {
         guard !needsAnswer, !atLimit else { return }
         needsAnswer = true
+        if prompt.kind == "plan" { entries.append(.plan(prompt.plan)) }
         self.prompt = prompt
+    }
+
+    /// The agent writes its todo list and starts on the first item.
+    public mutating func startTodo() {
+        let items = Self.todoSteps.enumerated().map { index, text in
+            ChatTodo.Item(id: text, text: text, state: index == 0 ? .working : .pending)
+        }
+        setTodo(ChatTodo(items: items))
+    }
+
+    /// The agent finishes the item it works on and starts the next. False when none was left.
+    @discardableResult
+    public mutating func tickTodo() -> Bool {
+        guard var list = todo, let at = list.items.firstIndex(where: { $0.state == .working }) else { return false }
+        list.items[at].state = .done
+        if list.items.indices.contains(at + 1) { list.items[at + 1].state = .working }
+        setTodo(list)
+        return true
+    }
+
+    private mutating func setTodo(_ list: ChatTodo) {
+        todo = list
+        progress = ChatProgress(done: list.done, total: list.items.count, step: list.current?.text)
     }
 
     /// The person answered the prompt: the line of what they chose, the line they typed, and

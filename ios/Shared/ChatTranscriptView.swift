@@ -181,6 +181,10 @@ struct ChatTranscriptView: View {
 
     private var conversation: some View {
         VStack(spacing: 0) {
+            if let progress = feed?.progress {
+                ChatProgressBar(progress: progress)
+                    .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .top).combined(with: .opacity))
+            }
             if let feed, !feed.entries.isEmpty || !feed.sending.isEmpty || feed.working || feed.prompt != nil
                 || !feed.chosen.isEmpty || choosingDestination || needsPermission {
                 messages(feed)
@@ -200,10 +204,20 @@ struct ChatTranscriptView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12)
             }
+            if let todo = feed?.todo {
+                ChatTodoCard(todo: todo)
+                    .frame(maxWidth: 620)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity)
+                    .transition(entryTransition)
+            }
             if !needsAnswer && feed?.state != .needsUpdate {
                 composer.fixedSize(horizontal: false, vertical: true)
             }
         }
+        .animation(entryMotion, value: feed?.progress == nil)
+        .animation(entryMotion, value: feed?.todo == nil)
     }
 
     /// The words of a chat that cannot show: nil while it can.
@@ -330,9 +344,12 @@ struct ChatTranscriptView: View {
                     }
                     let rows = ChatRow.rows(feed.entries)
                     ForEach(rows) { row in
-                        ChatEntryRow(row: row, agent: currentAgent ?? agent, editLabel: feed.mode?.editLabel ?? "Changed")
-                            .id(row.id)
-                            .transition(entryTransition)
+                        ChatEntryRow(
+                            row: row, agent: currentAgent ?? agent, editLabel: feed.mode?.editLabel ?? "Changed",
+                            planWaits: feed.prompt?.prompt.kind == "plan"
+                        )
+                        .id(row.id)
+                        .transition(entryTransition)
                         ForEach(feed.chosen.filter { Self.holds(row, $0.after) }) { chosen in
                             ChatChoiceRow(text: chosen.text, settled: true)
                                 .id(chosen.id)

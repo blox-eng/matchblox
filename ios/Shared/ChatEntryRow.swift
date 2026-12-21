@@ -11,7 +11,8 @@ struct ChatRow: Identifiable {
 
     var id: String { entry.id }
 
-    /// The rows of a window: a result whose call is in the window folds into the call's row.
+    /// The rows of a window: a result whose call is in the window folds into the call's row. A
+    /// todo entry has no row: the pinned list shows where the list stands.
     static func rows(_ entries: [ChatEntry]) -> [ChatRow] {
         let calls = Set(entries.filter(\.isCall).compactMap { $0.extra["call"] })
         var results: [String: ChatEntry] = [:]
@@ -21,6 +22,7 @@ struct ChatRow: Identifiable {
         var rows: [ChatRow] = []
         var previous: String?
         for entry in entries {
+            if entry.kind == "todo" { continue }
             if entry.kind == "result", let call = entry.extra["call"], calls.contains(call) { continue }
             let result = entry.isCall ? entry.extra["call"].flatMap { results[$0] } : nil
             let startsTurn = entry.kind == "assistant" && (previous == nil || previous == "user" || previous == "divider")
@@ -32,7 +34,7 @@ struct ChatRow: Identifiable {
 }
 
 private extension ChatEntry {
-    var isCall: Bool { (kind == "tool" || kind == "diff") && extra["call"] != nil }
+    var isCall: Bool { ["tool", "diff", "todo", "plan"].contains(kind) && extra["call"] != nil }
 }
 
 /// An entry as the chat draws it, by its kind.
@@ -41,6 +43,8 @@ struct ChatEntryRow: View {
     let agent: String?
     /// The word on an edit's row: "Applied" while the agent accepts edits.
     var editLabel = "Changed"
+    /// A plan prompt waits, and its card shows the plan.
+    var planWaits = false
 
     private var entry: ChatEntry { row.entry }
 
@@ -107,12 +111,14 @@ struct ChatEntryRow: View {
                 Rectangle().fill(Theme.hair).frame(height: 1)
             }
             .accessibilityElement(children: .combine)
+        case "plan":
+            ChatPlanCard(text: entry.text, waits: planWaits)
         case "unknown":
             faint(entry.text.isEmpty ? "Couldn't read this entry" : entry.text)
         case "cut":
             faint("Cut: " + Self.size(entry.extra["cut"] ?? ""))
         default:
-            // todo and plan, until they get their own cards, and kinds newer than this app.
+            // Kinds newer than this app.
             VStack(alignment: .leading, spacing: 4) {
                 Text(ChatText.markdown(entry.text))
                     .font(.footnote)

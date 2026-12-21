@@ -165,6 +165,10 @@ public final class ChatFeed {
     public private(set) var modeRefusal: String?
     /// The snapshot says the agent works, or a message sent from here waits for its turn to end.
     public var working: Bool { busy || waiting }
+    /// The agent's todo list as the window leaves it, pinned above the input.
+    public private(set) var todo: ChatTodo?
+    /// The window's newest Progress line, pinned at the top.
+    public private(set) var progress: ChatProgress?
 
     private var busy: Bool = false
     private var waiting: Bool = false
@@ -222,6 +226,9 @@ public final class ChatFeed {
         } else {
             entries = Self.unique(entries + frame.entries)
         }
+        let list = ChatTodo.current(entries), bar = ChatProgress.latest(entries)
+        if list != todo { todo = list }
+        if bar != progress { progress = bar }
         confirm(frame.older ? [] : frame.entries.filter { $0.kind == "user" && !known.contains($0.id) })
         state = entries.isEmpty ? .empty : .live
         if sawBusy { settle() }
@@ -411,6 +418,8 @@ public final class ChatFeed {
     /// Forgets every entry and message.
     public func close() {
         entries = []
+        todo = nil
+        progress = nil
         sending = []
         anchor = nil
         waiting = false

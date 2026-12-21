@@ -39,6 +39,8 @@ struct ChatDemoView: View {
     @State private var answer = ""
     /// The demo's prompt card turns into its answer at once, and the agent takes it a moment later.
     @State private var promptPhase: ChatFeed.PromptCard.Phase = .open
+    /// The demo's agent working through its todo list.
+    @State private var todoWork: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
@@ -75,6 +77,10 @@ struct ChatDemoView: View {
 
     private var conversation: some View {
         VStack(spacing: 0) {
+            if let progress = chat.progress {
+                ChatProgressBar(progress: progress)
+                    .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .top).combined(with: .opacity))
+            }
             ScrollViewReader { reader in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
@@ -122,8 +128,17 @@ struct ChatDemoView: View {
                 .font(.footnote)
                 .padding(8)
             }
+            if let todo = chat.todo {
+                ChatTodoCard(todo: todo)
+                    .frame(maxWidth: 620)
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity)
+                    .transition(arrival)
+            }
             if !chat.needsAnswer { composer }
         }
+        .animation(motion, value: chat.progress == nil)
+        .animation(motion, value: chat.todo == nil)
     }
 
     @ViewBuilder
@@ -157,6 +172,8 @@ struct ChatDemoView: View {
         case let .chose(text):
             ChatChoiceRow(text: text, settled: true)
                 .transition(.opacity)
+        case let .plan(text):
+            ChatPlanCard(text: text, waits: chat.prompt?.kind == "plan")
         case let .question(harness, prompt, choices):
             VStack(alignment: .leading, spacing: 8) {
                 ChatMessageView(author: harness.name, agent: harness.rawValue, isUser: false, text: prompt)
@@ -193,6 +210,18 @@ struct ChatDemoView: View {
             try? await Task.sleep(for: .milliseconds(600))
             chat.answerPrompt(chosen, typed: typed)
             promptPhase = .open
+        }
+    }
+
+    /// The demo's agent writes its todo list, then finishes an item every second and a half.
+    private func workTodo() {
+        todoWork?.cancel()
+        chat.startTodo()
+        todoWork = Task {
+            repeat {
+                try? await Task.sleep(for: .seconds(1.5))
+                if Task.isCancelled { return }
+            } while chat.tickTodo()
         }
     }
 
@@ -435,6 +464,13 @@ struct ChatDemoView: View {
                             contextOpen.wrappedValue = false
                             #endif
                         }
+                    }
+                    Button("Agent works through its todo list") {
+                        closeHandoff()
+                        workTodo()
+                        #if os(iOS)
+                        contextOpen.wrappedValue = false
+                        #endif
                     }
                     Button("Agent asks a question") {
                         closeHandoff()

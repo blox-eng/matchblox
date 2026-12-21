@@ -286,6 +286,52 @@ final class SessionTests: XCTestCase {
         snapshot(app, "The plan approved")
     }
 
+    /// The agent's todo list is pinned above the input and ticks off as it works; a tap folds
+    /// it to "n of 4 done". Its Progress line is a slim bar at the top that names the step.
+    @MainActor
+    func testTheTodoListAndProgressArePinnedInTheChat() {
+        let app = launched()
+        openChat(app)
+        XCTAssertFalse(app.descendants(matching: .any)["todo-card"].exists, "no list before the agent writes one")
+        XCTAssertFalse(app.descendants(matching: .any)["chat-progress"].exists, "no bar before a Progress line")
+
+        previewState(app, "Agent works through its todo list")
+        let summary = app.buttons["todo-summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitForLabel(summary, "1 of 4 done"), "an item ticks off: " + summary.label)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "todo-item").count, 4)
+        let bar = app.descendants(matching: .any)["chat-progress"]
+        XCTAssertTrue(bar.exists, app.debugDescription)
+        let filled = bar.value as? String ?? ""
+        XCTAssertTrue(filled.contains(" of 4, "), "the bar counts and names the step: " + filled)
+        snapshot(app, "The todo list and the bar")
+
+        summary.tap()
+        XCTAssertTrue(waitForValue(summary, "Folded"), app.debugDescription)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "todo-item").count, 0, "a folded list shows one line")
+        XCTAssertTrue(waitForLabel(summary, "4 of 4 done", timeout: 10), "the folded line still counts: " + summary.label)
+        snapshot(app, "The todo list folded and done")
+    }
+
+    /// The agent's plan is a card in the chat. While its prompt asks to approve it, the card
+    /// folds to its first line; once answered, it opens with the plan.
+    @MainActor
+    func testThePlanIsACardInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent shows its plan")
+        let fold = app.buttons["plan-card-fold"]
+        XCTAssertTrue(fold.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitForValue(fold, "Folded"), "the prompt card shows the plan meanwhile")
+        app.buttons["prompt-option-2"].tap()
+        expectChosen(app, "Yes, and manually approve edits")
+        XCTAssertTrue(waitForValue(fold, "Open"), app.debugDescription)
+        let step = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Keep the limit of three attempts")).firstMatch
+        XCTAssertTrue(step.waitForExistence(timeout: 5), app.debugDescription)
+        snapshot(app, "The plan card")
+    }
+
     /// The folder trust prompt and any other menu are cards with their own options too.
     @MainActor
     func testTheTrustPromptAndAMenuAreAnsweredInTheChat() {
@@ -357,6 +403,13 @@ final class SessionTests: XCTestCase {
     /// Has the demo's agent put a prompt, from the chat's details, once the last answer settled.
     @MainActor
     private func preview(_ app: XCUIApplication, _ title: String) {
+        previewState(app, title)
+        XCTAssertTrue(app.descendants(matching: .any)["prompt-card"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Picks a session state for the demo's agent, from the chat's details.
+    @MainActor
+    private func previewState(_ app: XCUIApplication, _ title: String) {
         XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 10), "the composer did not come back: " + app.debugDescription)
         app.buttons["chat-context"].tap()
         let menu = app.buttons["Preview a session state"]
@@ -365,7 +418,12 @@ final class SessionTests: XCTestCase {
         let item = app.buttons[title]
         XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
         item.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["prompt-card"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    @MainActor
+    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 5) -> Bool {
+        let match = NSPredicate(format: "label == %@", label)
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: match, object: element)], timeout: timeout) == .completed
     }
 
     /// The card turned into the one line of the answer.
