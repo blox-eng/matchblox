@@ -54,33 +54,39 @@ func CopyConversation(from, to, id string, now time.Time) error {
 }
 
 // copyBeside copies the regular files of the folder a conversation keeps
-// beside its file, when it has one.
-func copyBeside(from, to string) error {
-	err := filepath.WalkDir(from, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(from, path)
-		if err != nil {
-			return err
-		}
-		switch at := filepath.Join(to, rel); {
-		case d.IsDir():
-			return os.MkdirAll(at, 0o700)
-		case !d.Type().IsRegular():
-			return nil
-		default:
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			return os.WriteFile(at, b, 0o600)
-		}
-	})
+// beside its file, when it has one. It leaves neither folder by a link.
+func copyBeside(from, to string) (err error) {
+	src, err := os.OpenRoot(from)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, src.Close()) }()
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	dst, err := os.OpenRoot(to)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dst.Close()) }()
+	return fs.WalkDir(src.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir():
+			return dst.MkdirAll(path, 0o700)
+		case !d.Type().IsRegular():
+			return nil
+		}
+		b, err := src.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return dst.WriteFile(path, b, 0o600)
+	})
 }
 
 // putConversation puts b at path in one step. What is there is kept beside

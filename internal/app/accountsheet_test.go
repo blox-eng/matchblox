@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
@@ -281,7 +280,6 @@ func TestAccountsKeepTheChosenRowAsTheyChange(t *testing.T) {
 	if l, ok := next.(Model).chosenAccount(); !ok || l.Name != "work" {
 		t.Errorf("the row went to %+v", l)
 	}
-	var _ tea.Model = next
 }
 
 // What the first look at the drawn sheet found.

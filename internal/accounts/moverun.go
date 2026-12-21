@@ -84,21 +84,24 @@ func RunMove(path string) int {
 	return m.run(os.Stdin, os.Stdout, os.Stderr, moveLimits)
 }
 
+// tell says text in the pane. A pane that takes no text has nobody to tell.
+func tell(w io.Writer, text string) { _, _ = fmt.Fprintln(w, "matchblox: "+text) }
+
 func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	// The agent has the terminal's signals; this process only waits for it.
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(sigs)
 	say := func(why string) {
-		fmt.Fprintln(errOut, "matchblox:", why)
+		tell(errOut, why)
 		if err := os.WriteFile(m.Report, []byte(why), 0o600); err != nil {
-			fmt.Fprintln(errOut, "matchblox:", err)
+			tell(errOut, err.Error())
 		}
 	}
 	// The pane closes with this process: how to go on stays on the screen
 	// until a key.
 	leave := func(code int) int {
-		fmt.Fprintf(errOut, "matchblox: go on with: claude --resume %s\nEnter closes this pane.\n", m.Conversation)
+		tell(errOut, "go on with: claude --resume "+m.Conversation+"\nEnter closes this pane.")
 		_, _ = in.Read(make([]byte, 1))
 		return code
 	}
@@ -122,7 +125,7 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	if up || code == 0 {
 		return code
 	}
-	fmt.Fprintf(errOut, "matchblox: it ended there too (exit %d)\n", code)
+	tell(errOut, fmt.Sprintf("it ended there too (exit %d)", code))
 	return leave(code)
 }
 
@@ -136,7 +139,7 @@ func (m Move) agent(argv []string, folder string, in io.Reader, out, errOut io.W
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
 	began := time.Now()
 	if err := cmd.Start(); err != nil {
-		fmt.Fprintln(errOut, "matchblox:", err)
+		tell(errOut, err.Error())
 		return 127, false
 	}
 	ended := make(chan struct{})
@@ -149,7 +152,7 @@ func (m Move) agent(argv []string, folder string, in io.Reader, out, errOut io.W
 		if up = true; mark != "" && !said {
 			said = true
 			if err := os.WriteFile(mark, nil, 0o600); err != nil {
-				fmt.Fprintln(errOut, "matchblox:", err)
+				tell(errOut, err.Error())
 			}
 		}
 	}
@@ -199,7 +202,9 @@ func waitEnd(pid int, start uint64, limit time.Duration) bool {
 			return false
 		case waited >= limit/3 && !asked:
 			asked = true
-			_ = syscall.Kill(pid, syscall.SIGTERM)
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Signal(syscall.SIGTERM)
+			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
