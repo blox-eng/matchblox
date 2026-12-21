@@ -318,7 +318,8 @@ public final class ChatFeed {
     }
 
     /// Sends a pick made while the agent works: `to` waits for the turn's end, nil cancels the
-    /// mode that waits. The act names the mode picked, the running one for a cancel.
+    /// mode that waits. The act names the mode picked, the running one for a cancel, which
+    /// carries no confirm: it widens nothing, and the service refuses it once the turn ended.
     private func queue(_ to: ChatMode?, confirmed: Bool) -> Task<Void, Never>? {
         guard to != self.next, !(to?.widens ?? false) || confirmed,
               let picked = to ?? mode else { return nil }
@@ -327,7 +328,7 @@ public final class ChatFeed {
         refusedAt = nil
         return Task {
             do {
-                try await link.mode(picked.rawValue, picked.widens)
+                try await link.mode(picked.rawValue, to?.widens ?? false)
                 guard let queued = queuing, queued.to == to, queued.done == nil else { return }
                 if snapshotNext == (to?.rawValue ?? "") { queuing = nil } else { queuing?.done = now() }
             } catch {

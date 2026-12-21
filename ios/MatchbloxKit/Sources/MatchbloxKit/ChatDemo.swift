@@ -123,6 +123,8 @@ public struct ChatDemo {
     public private(set) var mode: ChatMode? = .default
     /// The agent works on its turn: a mode picked now waits for the turn's end.
     public private(set) var working = false
+    /// The number of the agent's latest turn: only its end ends the work.
+    public private(set) var turn = 0
     /// The mode picked while the agent works, which it switches to when its turn ends.
     public private(set) var next: ChatMode?
     /// The agent's todo list, and the Progress line its replies end on.
@@ -191,8 +193,10 @@ public struct ChatDemo {
         return true
     }
 
-    /// The agent's turn ends, and a mode picked during it switches.
-    public mutating func endTurn() {
+    /// The agent's turn `number` ends, and a mode picked during it switches. The end of an
+    /// earlier turn changes nothing.
+    public mutating func endTurn(_ number: Int) {
+        guard working, number == turn else { return }
         working = false
         if let next {
             mode = next
@@ -283,6 +287,7 @@ public struct ChatDemo {
             : "Try asking “\(Self.followUp)” to see how this demo carries the earlier change forward."
         entries.append(.message(harness, reply))
         working = true
+        turn += 1
         draft = ""
         files = []
         skill = nil

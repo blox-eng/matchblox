@@ -289,9 +289,10 @@ struct ChatDemoView: View {
                 Button {
                     if chat.send() {
                         command = false
+                        let turn = chat.turn
                         Task {
                             try? await Task.sleep(for: .seconds(2))
-                            chat.endTurn()
+                            chat.endTurn(turn)
                         }
                     }
                 } label: {

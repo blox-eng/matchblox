@@ -716,7 +716,7 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertNil(chat.next, "the cancel shows at once")
         XCTAssertEqual(chat.mode, .auto)
         await cancelling.value
-        XCTAssertEqual(host.modes, [ModeAct(mode: "auto", confirmed: true)])
+        XCTAssertEqual(host.modes, [ModeAct(mode: "auto", confirmed: false)], "a cancel carries no confirm")
         chat.session(mode: "auto", next: "plan")
         XCTAssertNil(chat.next, "a snapshot from before the cancel keeps it cancelled")
         chat.session(mode: "auto", next: "")

@@ -125,11 +125,28 @@ final class ChatDemoTests: XCTestCase {
         XCTAssertTrue(chat.switchMode(to: .default))
         XCTAssertNil(chat.next, "the running mode cancels")
         XCTAssertTrue(chat.switchMode(to: .plan))
-        chat.endTurn()
+        chat.endTurn(chat.turn)
         XCTAssertFalse(chat.working)
         XCTAssertEqual(chat.mode, .plan)
         XCTAssertNil(chat.next)
         XCTAssertTrue(chat.switchMode(to: .default))
         XCTAssertEqual(chat.mode, .default, "an idle agent switches at once")
+    }
+
+    /// A second send starts a new turn: the end of the first one does not end it.
+    func testAnEarlierTurnsEndLeavesTheNextTurnRunning() {
+        var chat = ChatDemo()
+        XCTAssertTrue(chat.send())
+        let first = chat.turn
+        chat.draft = "and the 403 case"
+        XCTAssertTrue(chat.send())
+        XCTAssertTrue(chat.switchMode(to: .plan))
+        chat.endTurn(first)
+        XCTAssertTrue(chat.working, "the second turn still runs")
+        XCTAssertEqual(chat.mode, .default)
+        XCTAssertEqual(chat.next, .plan)
+        chat.endTurn(chat.turn)
+        XCTAssertFalse(chat.working)
+        XCTAssertEqual(chat.mode, .plan)
     }
 }
