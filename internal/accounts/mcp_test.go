@@ -111,6 +111,20 @@ func TestCopyMCPLeavesASignInOfAnotherAddress(t *testing.T) {
 	}
 }
 
+// A sign-in that names no address goes by the servers' own: docs is another
+// server in the target.
+func TestCopyMCPLeavesASignInWithNoAddressForAnotherServer(t *testing.T) {
+	home, to := twoAccounts(t)
+	put(t, filepath.Join(to, ".credentials.json"), `{"mcpOAuth":{}}`)
+	if n, err := CopyMCP(home, "", to); err != nil || n.SignIns != 1 {
+		t.Fatalf("copy = %+v, %v, want the sign-in of issues only", n, err)
+	}
+	creds := readBack(t, filepath.Join(to, ".credentials.json"))
+	if at(creds, "mcpOAuth", "docs|1") != nil || at(creds, "mcpOAuth", "issues|1") == nil {
+		t.Errorf("sign-ins = %v", at(creds, "mcpOAuth"))
+	}
+}
+
 func TestCopyMCPNeverCarriesTheLogin(t *testing.T) {
 	home, to := twoAccounts(t)
 	if _, err := CopyMCP(home, "", to); err != nil {

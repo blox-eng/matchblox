@@ -3,6 +3,7 @@ package accounts
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 )
 
@@ -55,7 +56,11 @@ func copyMCP(home, from, to string, write bool) (MCPCount, error) {
 	if err != nil {
 		return MCPCount{}, err
 	}
-	if n.SignIns, err = addSignIns(srcSignIns, dstSignIns, urls); err != nil || !write {
+	fromURLs, err := serverURLs(src)
+	if err != nil {
+		return MCPCount{}, err
+	}
+	if n.SignIns, err = addSignIns(srcSignIns, dstSignIns, fromURLs, urls); err != nil || !write {
 		return n, err
 	}
 	if n.Servers > 0 {
@@ -70,7 +75,7 @@ func copyMCP(home, from, to string, write bool) (MCPCount, error) {
 	}
 	if n.SignIns > 0 {
 		err = changeObject(signInsFile(home, to), func(o object) (bool, error) {
-			added, err := addSignIns(srcSignIns, o, urls)
+			added, err := addSignIns(srcSignIns, o, fromURLs, urls)
 			n.SignIns = added
 			return added > 0, err
 		})
@@ -192,8 +197,9 @@ func (s mcpSignIn) works() bool { return s.Access != "" || s.Refresh != "" }
 
 // addSignIns adds to dst the sign-ins of src that hold a token, where dst
 // has none that does. One for a name that has another address in dst stays
-// out: that server is not the one the token is for.
-func addSignIns(src, dst object, urls map[string]map[string]bool) (int, error) {
+// out: that server is not the one the token is for. A sign-in that names no
+// address is for the addresses its name has in src.
+func addSignIns(src, dst object, fromURLs, urls map[string]map[string]bool) (int, error) {
 	from, errFrom := src.in("mcpOAuth")
 	to, errTo := dst.in("mcpOAuth")
 	if err := errors.Join(errFrom, errTo); err != nil {
@@ -213,8 +219,14 @@ func addSignIns(src, dst object, urls map[string]map[string]bool) (int, error) {
 		if !have.works() || there.works() {
 			continue
 		}
-		if at, named := urls[have.Name]; named && have.URL != "" && !at[have.URL] {
-			continue
+		if at, named := urls[have.Name]; named {
+			theirs := at[have.URL]
+			if have.URL == "" {
+				theirs = maps.Equal(at, fromURLs[have.Name])
+			}
+			if !theirs {
+				continue
+			}
 		}
 		to[key] = raw
 		n++
