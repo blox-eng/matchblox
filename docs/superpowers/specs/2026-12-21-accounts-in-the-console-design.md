@@ -37,11 +37,11 @@ Machine (`,` on the desk, `Tab` elsewhere) gets a row `accounts`. `Enter` opens 
 - Two folders of one agent with one login say so on the later row, in `warn`.
 - A login with no reading says `no reading yet`, never 0%.
 
-**Add (`n`, or the last row).** The builder picks the agent, types a name and picks the setup, with the words `N` uses today. The sign-in opens in a tmux session of its own, and the builder finishes it in the browser. The row then shows the login. The view stays open, so the next account follows at once.
+**Add (`n`, or the last row).** The builder picks the agent, types a name and picks the setup, with the words `N` uses today. The sign-in opens in a tmux session of its own, and the builder finishes it in the browser. The row says `signing in`, and `Enter` on it goes to that session, which shows the link too. The session closes when the sign-in ends, and the row then shows the login. A sign-in the builder stops leaves the folder `not signed in`. The view stays open, so the next account follows at once.
 
 **Sign in again (`Enter`).** The same sign-in, on a folder that exists, `default` too. A box names the folder, its login now and how many live sessions use it, and runs on a typed `y`. When the new login is one another folder holds, the row says so at once.
 
-**Remove (`x`).** Refused while a session runs on the account: `7 sessions run on work: move or end them first`. Else a typed `y` moves the folder to `~/.matchblox/removed/` and deletes its sign-in file. The conversations stay there. `default` cannot be removed.
+**Remove (`x`).** Refused while a session runs on the account: `7 sessions run on work: move or end them first`. Else a typed `y` moves the folder to `~/.matchblox/removed/` and deletes its sign-in file. The conversations stay there. A second folder of that name gets the date behind it. `default` and a folder made by hand cannot be removed. A folder made by hand has a row while a session runs on it, as in `N` today.
 
 ### Move a session
 
@@ -53,19 +53,25 @@ Machine (`,` on the desk, `Tab` elsewhere) gets a row `accounts`. `Enter` opens 
 
 - Same agent, another account: the conversation goes on. The `start` and extras lines go away, as nothing is handed over. The box says `move api to work: the same conversation goes on in %3`, and runs on a typed `y`.
 - Another agent: as today, but on the account the line shows.
-- `A` still opens on the first other agent, so today's keys do the same thing.
+- `A` still opens on the first other agent, so today's keys do the same thing. With no other agent installed it opens on the session's own agent, on the first account with another login.
+- A session of another agent than Claude Code does not offer its own agent. The command says `only Claude Code conversations move between accounts`.
+- The moved session starts in the folder it was launched in, as Claude Code files the conversation under it.
+- No record is written first, and no prompt is sent.
+- A move or a pick in `A` does not change the account `N` opens on.
 - A session that works or needs you takes a second `y`.
 - `matchblox switch <who> --account work` does the same. `--agent` may be left out.
 
-When it goes wrong, nothing moves and the notice says the fix:
+When it goes wrong, the notice says the fix. Before the old agent ends, nothing has moved:
 
 - The session has no conversation yet: `api has no conversation to move: start a new one with N`.
 - The target holds the same login: `work holds the same login as default: sign it in to another first`.
 - The target is not signed in: `work is not signed in: sign in under Machine › accounts`.
 - The conversation does not copy: `the conversation did not copy: <why>. api stays on default`.
-- The agent ends at once after the move: matchblox starts the conversation again on the account it came from, and says so.
+- After the old agent ended, the last copy fails or the new agent ends within a few seconds: matchblox starts the conversation again in the same pane, on the account it came from, and says why.
 
-A folder the default login trusts is trusted on every account (#719).
+**Folder trust (#719).** Before Claude Code starts on an account, matchblox adds to that account's `.claude.json` each folder the default login trusts (`projects.<path>.hasTrustDialogAccepted`). It only adds, in every setup, and it touches no other key. A default file that does not read changes nothing, and the log says why.
+
+**One login** is one account in one organization: the account and organization ids of Claude Code's `.claude.json`, and the account id of Codex's sign-in. Two folders with one email in two organizations are two logins.
 
 ## Non-goals
 
@@ -85,7 +91,7 @@ A folder the default login trusts is trusted on every account (#719).
 
 ## Surfaces
 
-- Credentials: matchblox runs the agent's own sign-in and never reads a token. It reads the login's email, plan and account id, and never sends the id to a client.
+- Credentials: the builder may now sign `default` in again from matchblox, on a typed `y`. Until now matchblox never wrote the default sign-in, and `docs/safety.md` says so: that line changes. matchblox runs the agent's own sign-in and never reads a token. It reads the login's email, plan and account id, and never sends the id to a client.
 - Deletion: remove deletes only the sign-in file; the rest moves.
 - Process control: a move ends an agent. The pid and start guard of today's switch applies.
 
@@ -105,7 +111,8 @@ A folder the default login trusts is trusted on every account (#719).
 
 ## Left to the builder
 
-- The copy carries the conversation's file and the folder beside it, if there is one. The last copy is made after the old agent ended, and an older copy at the target is kept beside it, never overwritten.
+- The copy carries the conversation's file and the folder beside it, if there is one. It is made and checked before the old agent ends, and made complete in the pane after it ended, before the new agent starts. An older copy at the target is kept beside it, never overwritten.
+- How the pane outlives an agent that ends at once, and how long the check waits (`recover` has such a wait).
 - New code goes in new files where it can: another branch changes `service.go`, `actions.go` and `lifecycle.go` now.
 
 ## Calls to check
@@ -118,6 +125,18 @@ A folder the default login trusts is trusted on every account (#719).
 - Two folders with one login show it.
 - A builder moves an idle Claude Code session to another login with `A`, and the agent's next answer knows the conversation.
 - The same works with `matchblox switch <who> --account <name>`.
-- With no `y`, nothing changes.
+- In the console, any key but `y` changes nothing.
+- An idle move sends no turn: the conversation's file has no new prompt.
+- With a copy that fails, and with a new agent that ends at once, the session goes on where it was (tests with a fake agent).
+- A move to a folder with the same login is refused.
+- Sign in again on `default` changes the login its row shows.
+- Remove is refused while a session runs, and else leaves the conversations in `~/.matchblox/removed/`.
+- A move to an account that never opened a folder the default trusts shows no trust question.
 - A move to a folder that is not signed in is refused, and the session still runs.
-- The landing page, `docs/keys.md`, `docs/agents.md` and `DESIGN.md` say the same.
+- `docs/keys.md` has the `accounts` row and the account line of `A`; `docs/agents.md` and `docs/safety.md` no longer say that matchblox never writes the default sign-in; `DESIGN.md` names the view; the landing page says a builder can move a session to another account.
+
+The checks with two real logins are run by hand, with the owner. The rest are tests.
+
+## Cold read
+
+2026-12-21, one fresh reader: 1 blocker, 10 major, 4 nits. All are fixed in the text above, but one: the mock's rows leave usage out where a login repeats (declined, a nit). Second read: none, as the owner waited for the mockup.
