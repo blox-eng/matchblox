@@ -1,0 +1,539 @@
+package app
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	bkey "charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/blox-eng/matchblox/internal/limits"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
+)
+
+// accountSheet is the accounts of this console's host over the screen: the
+// login each folder holds, and the acts on them. It opens from Machine, as
+// a tab and as the desk's sheet, and esc goes back there.
+type accountSheet struct {
+	agent, name string // the chosen account; plus is the last row
+	plus        bool
+	ask         *accountAsk
+	add         *accountAdd
+	act, rec    string // the act in flight, and what it is
+	said        string // what the last act came to
+	bad         bool
+}
+
+// accountAsk is the question in the sheet's box: y sends act.
+type accountAsk struct {
+	title  string
+	lines  []string
+	danger bool
+	act    proto.Act
+}
+
+// accountAdd is the Add an account form.
+type accountAdd struct {
+	at                 int // the field the cursor is on
+	agent, name, setup string
+	err                string
+}
+
+const (
+	addAgent = iota
+	addName
+	addSetup
+	addFields
+)
+
+// addAgents are the agents an account can be added for here.
+var addAgents = []string{"claude", "codex"}
+
+// openAccounts opens the sheet on its first row. A service that lists no
+// accounts opens none.
+func (m Model) openAccounts() Model {
+	if len(m.folderLogins) == 0 {
+		m.sayError("this host's service lists no accounts: update matchblox there")
+		return m
+	}
+	m.accountSheet = &accountSheet{agent: m.folderLogins[0].Agent, name: m.folderLogins[0].Name}
+	return m
+}
+
+// accountsNote is what Machine's row says: how many there are, and when two
+// hold one login.
+func (m Model) accountsNote() string {
+	note := fmt.Sprintf("%d · %s opens", len(m.folderLogins), m.keys.accounts.Open.Help().Key)
+	if slices.ContainsFunc(m.folderLogins, func(l state.Login) bool { return l.Same != "" }) {
+		note += " · two hold one login"
+	}
+	return note
+}
+
+// accountRow is the chosen row: a login's, or the one past them, which adds.
+func (m Model) accountRow() int {
+	s := m.accountSheet
+	if s.plus {
+		return len(m.folderLogins)
+	}
+	return max(slices.IndexFunc(m.folderLogins, func(l state.Login) bool { return l.Agent == s.agent && l.Name == s.name }), 0)
+}
+
+func (m Model) chosenAccount() (state.Login, bool) {
+	if i := m.accountRow(); i < len(m.folderLogins) {
+		return m.folderLogins[i], true
+	}
+	return state.Login{}, false
+}
+
+// accountsKey is k while the sheet is open.
+func (m Model) accountsKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	s := *m.accountSheet
+	m.accountSheet = &s
+	switch {
+	case s.ask != nil:
+		ask := *s.ask
+		s.ask = nil
+		if bkey.Matches(k, m.keys.confirm.Yes) {
+			return m, m.sendAccount(&s, ask.act)
+		}
+		s.said, s.bad = "cancelled", false
+		return m, nil
+	case s.add != nil:
+		return m, m.addKey(&s, k)
+	}
+	mk, ak := m.keys.main, m.keys.accounts
+	s.said, s.bad = "", false
+	l, chosen := m.chosenAccount()
+	switch {
+	case bkey.Matches(k, mk.Back):
+		m.accountSheet = nil
+	case bkey.Matches(k, mk.Up, mk.Down):
+		by := 1
+		if bkey.Matches(k, mk.Up) {
+			by = -1
+		}
+		at := min(max(m.accountRow()+by, 0), len(m.folderLogins))
+		if s.plus = at == len(m.folderLogins); !s.plus {
+			s.agent, s.name = m.folderLogins[at].Agent, m.folderLogins[at].Name
+		}
+	case bkey.Matches(k, ak.Add), bkey.Matches(k, mk.Open) && !chosen:
+		s.add = &accountAdd{at: addName, agent: addAgents[0], setup: setups[0].id}
+		if chosen {
+			s.add.agent = l.Agent
+		}
+	case !chosen:
+	case bkey.Matches(k, mk.Open) && l.SignIn != "":
+		return m.toSignIn(l)
+	case bkey.Matches(k, mk.Open):
+		s.ask = askSignIn(l)
+	case bkey.Matches(k, mk.Second):
+		if l.Name == "default" {
+			s.said, s.bad = "default is the sign-in you already have: it stays", true
+			break
+		}
+		s.ask = &accountAsk{title: "Remove " + l.Name, danger: true, act: accountActOf(proto.AccountRemove, l.Agent, l.Name, ""),
+			lines: []string{"its sign-in is deleted", "its conversations move to ~/.matchblox/removed"}}
+	case bkey.Matches(k, ak.Copy):
+		if l.Agent != "claude" {
+			s.said, s.bad = "only Claude Code's MCP servers are copied: codex accounts share the default's config", true
+			break
+		}
+		a := accountActOf(proto.AccountCopyMCP, l.Agent, l.Name, "")
+		a.Confirm = "" // it counts first
+		return m, m.sendAccount(&s, a)
+	}
+	return m, nil
+}
+
+func accountActOf(rec, agent, name, setup string) proto.Act {
+	b, _ := json.Marshal(proto.AccountAct{Agent: agent, Name: name, Setup: setup})
+	return proto.Act{RecID: rec, Confirm: "y", Text: string(b)}
+}
+
+func askSignIn(l state.Login) *accountAsk {
+	ask := &accountAsk{title: "Sign in to " + l.Name, act: accountActOf(proto.AccountSignIn, l.Agent, l.Name, ""), lines: []string{"now not signed in"}}
+	if l.Login != "" {
+		ask.title, ask.lines = "Sign in again · "+l.Name, []string{"now " + l.Login}
+	}
+	if l.Live > 0 {
+		use := "use"
+		if l.Live == 1 {
+			use = "uses"
+		}
+		ask.lines = append(ask.lines, plural(l.Live, "session")+" "+use+" it, and may need a restart")
+	}
+	ask.lines = append(ask.lines, l.Agent+"'s own sign-in opens in a tmux session")
+	return ask
+}
+
+// toSignIn goes to the tmux session l signs in in.
+func (m Model) toSignIn(l state.Login) (tea.Model, tea.Cmd) {
+	i := slices.IndexFunc(m.snap.Panes, func(p sample.Pane) bool { return strings.HasPrefix(p.Target, l.SignIn+":") })
+	if i < 0 {
+		m.accountSheet.said, m.accountSheet.bad = "the sign-in of "+l.Name+" just ended", false
+		return m, nil
+	}
+	a := m.jumpOn(m.opt.Host, m.snap.Panes[i].ID)
+	if a == nil {
+		m.accountSheet.said, m.accountSheet.bad = "go to the tmux session "+l.SignIn+" to finish", true
+		return m, nil
+	}
+	return m.confirm(*a)
+}
+
+// sendAccount sends a and waits for its answer in s.
+func (m *Model) sendAccount(s *accountSheet, a proto.Act) tea.Cmd {
+	why := m.refusal(m.opt.Host)
+	switch {
+	case m.opt.Demo != "":
+		why = m.opt.Demo
+	case why == "" && (m.conn == nil || m.lost):
+		why = "not sent, no connection"
+	}
+	if why != "" {
+		s.said, s.bad = why, true
+		if s.add != nil {
+			s.add.err = why
+		}
+		return nil
+	}
+	id, cmd := m.sendToID(m.opt.Host, a)
+	s.act, s.rec = id, a.RecID
+	if a.Confirm == "" {
+		s.rec = ""
+	}
+	s.said, s.bad = "one moment…", false
+	return cmd
+}
+
+// addKey is k in the Add an account form.
+func (m *Model) addKey(s *accountSheet, k tea.KeyPressMsg) tea.Cmd {
+	f := *s.add
+	s.add = &f
+	fk := m.keys.form
+	step := func(n, by int) int { return (n + by + addFields) % addFields }
+	switch {
+	case bkey.Matches(k, fk.Close):
+		s.add = nil
+		return nil
+	case s.act != "" && s.rec == proto.AccountAdd: // its answer is on its way
+		return nil
+	case bkey.Matches(k, fk.Enter):
+		if f.err = m.addWhy(f); f.err != "" {
+			f.at = addName
+			return nil
+		}
+		return m.sendAccount(s, accountActOf(proto.AccountAdd, f.agent, f.name, f.setup))
+	case bkey.Matches(k, fk.Next, fk.Down):
+		f.at = step(f.at, 1)
+	case bkey.Matches(k, fk.Prev, fk.Up):
+		f.at = step(f.at, -1)
+	case f.at == addName:
+		f.err = ""
+		switch {
+		case bkey.Matches(k, fk.Erase):
+			f.name = trimLast(f.name)
+		case k.Text != "" && len(f.name) < maxField:
+			f.name += k.Text
+		}
+	case bkey.Matches(k, fk.Left, fk.Right):
+		by := 1
+		if bkey.Matches(k, fk.Left) {
+			by = -1
+		}
+		if f.at == addAgent {
+			f.agent = addAgents[(slices.Index(addAgents, f.agent)+by+len(addAgents))%len(addAgents)]
+		} else {
+			f.setup = setups[(setupAt(f.setup)+by+len(setups))%len(setups)].id
+		}
+	}
+	return nil
+}
+
+// addWhy is why the form does not go: "" when it does.
+func (m *Model) addWhy(f accountAdd) string {
+	if err := checkAccountName(f.name); err != nil {
+		return "a name: " + err.Error()
+	}
+	if slices.ContainsFunc(m.folderLogins, func(l state.Login) bool { return l.Agent == f.agent && l.Name == f.name }) {
+		return f.name + " is there already"
+	}
+	return ""
+}
+
+// accountResult takes the answer of an act the sheet sent.
+func (m Model) accountResult(r proto.Result) (Model, bool) {
+	if m.accountSheet == nil || r.ActID == "" || r.ActID != m.accountSheet.act {
+		return m, false
+	}
+	s := *m.accountSheet
+	m.accountSheet = &s
+	rec := s.rec
+	s.act, s.rec, s.said, s.bad = "", "", "", false
+	notes, ran := proto.StartNotes(r)
+	why := r.Err
+	if why == "" && len(r.Skipped) > 0 && !ran {
+		why = r.Skipped[len(r.Skipped)-1]
+	}
+	if why != "" {
+		s.said, s.bad = tilde(why), true
+		if s.add != nil && rec == proto.AccountAdd {
+			s.add = &accountAdd{at: addName, agent: s.add.agent, name: s.add.name, setup: s.add.setup, err: s.said}
+		}
+		return m, true
+	}
+	if rec == "" { // the count of a copy: ask with it
+		s.said, s.ask = m.askCopy(r)
+		s.bad = s.ask == nil && s.said == ""
+		return m, true
+	}
+	if rec == proto.AccountAdd {
+		if s.add != nil {
+			s.agent, s.name, s.plus = s.add.agent, s.add.name, false
+		}
+		s.add = nil
+	}
+	s.said = tilde(strings.Join(append([]string{r.Note}, notes...), "; "))
+	return m, true
+}
+
+// askCopy is the question of a copy of MCP servers, with what each account
+// gets; or what to say when there is nothing to ask.
+func (m Model) askCopy(r proto.Result) (string, *accountAsk) {
+	var copies []proto.MCPCopy
+	if err := json.Unmarshal(r.Body, &copies); err != nil {
+		return "the count of the MCP servers does not read: " + err.Error(), nil
+	}
+	l, ok := m.chosenAccount()
+	if !ok {
+		return "", nil
+	}
+	var lines []string
+	some := false
+	for _, c := range copies {
+		words := MCPWords(c.MCPCount)
+		some = some || c.Servers > 0 || c.SignIns > 0
+		lines = append(lines, pad(c.Name, 11)+words)
+	}
+	if !some {
+		return "nothing to add: the other accounts have every MCP server and sign-in of " + l.Name, nil
+	}
+	return "", &accountAsk{title: "Copy MCP servers from " + l.Name, lines: append(lines, "", MCPRisk), act: accountActOf(proto.AccountCopyMCP, l.Agent, l.Name, "")}
+}
+
+// paintAccounts draws the sheet over the body: the rows, what the last act
+// came to, the keys, and the box or the form over them.
+func (m Model) paintAccounts(sc *drawn, w int) {
+	top := min(max(sc.bodyTop, 0), len(sc.lines))
+	room := len(sc.lines) - top
+	foot := m.accountsFoot(w)
+	list := windowed(m.accountsBody(w), max(room-len(foot), 1), m.accountRow())
+	for i := range room {
+		line := ""
+		switch at := i - (room - len(foot)); {
+		case at >= 0:
+			line = foot[at]
+		case i < len(list.lines):
+			line = list.lines[i]
+		}
+		sc.lines[top+i] = fit(line, w)
+	}
+	bw := min(66, w)
+	if w > 74 {
+		bw = min(66, w-8)
+	}
+	var box []string
+	switch s := m.accountSheet; {
+	case s.ask != nil:
+		box = m.accountAskBox(*s.ask, bw)
+	case s.add != nil:
+		box = m.accountAddBox(*s.add, bw)
+	default:
+		return
+	}
+	for i := top; i < len(sc.lines); i++ {
+		sc.lines[i] = m.st.faint.Render(ansi.Strip(sc.lines[i]))
+	}
+	left, at := strings.Repeat(" ", max((w-bw)/2, 0)), top+max((room-len(box))/2, 0)
+	for i, l := range box {
+		if at+i < len(sc.lines) {
+			sc.lines[at+i] = left + l
+		}
+	}
+}
+
+func (m Model) accountAskBox(a accountAsk, bw int) []string {
+	st := m.st
+	var how []string
+	for _, l := range a.lines {
+		for _, x := range wrapPlain(l, bw-4-2*consentPad) {
+			how = append(how, st.text.Render(x))
+		}
+		if l == "" {
+			how = append(how, "")
+		}
+	}
+	ink := st.accent
+	if a.danger {
+		ink = st.neg
+	}
+	box, _ := boxFrame(st.hair, ink.Bold(true).Render(ansi.Truncate(a.title, bw-6, "…")), padded([][]string{how}, bw),
+		[]footPart{st.footKey(m.keys.confirm.Yes, "run", "", ink), {st.muted.Render("any other key cancels"), "", " ─ "}}, bw)
+	return box
+}
+
+func (m Model) accountAddBox(f accountAdd, bw int) []string {
+	st := m.st
+	room := bw - 4 - 9
+	lead := func(at int, label string) string {
+		if f.at == at {
+			return st.muted.Render(pad(label, 7)) + st.accent.Render("› ")
+		}
+		return st.faint.Render(pad(label, 7)) + "  "
+	}
+	pick := func(word string) string { return st.accent.Render("‹ " + word + " ›") }
+	name := st.text.Render(ansi.Truncate(f.name, room-1, "…"))
+	if f.name == "" {
+		name = st.faint.Render("a name, up to 10")
+	}
+	if f.at == addName {
+		name += st.accent.Render("▏")
+	}
+	setup := setups[setupAt(f.setup)]
+	lines := []string{"", lead(addAgent, "agent") + pick(f.agent), lead(addName, "name") + name, lead(addSetup, "setup") + pick(setup.label)}
+	for _, l := range wrapPlain(setup.help, room) {
+		lines = append(lines, strings.Repeat(" ", 9)+st.faint.Render(l))
+	}
+	if f.agent == "claude" && f.setup != "empty" {
+		for _, l := range wrapPlain("it starts with the default's MCP servers and their sign-ins", room) {
+			lines = append(lines, strings.Repeat(" ", 9)+st.faint.Render(l))
+		}
+	}
+	lines = append(lines, "")
+	for _, l := range wrapPlain(f.err, bw-6) {
+		if l != "" {
+			lines = append(lines, st.warn.Render("! ")+st.text.Render(l))
+		}
+	}
+	fk := m.keys.form
+	box, _ := boxFrame(st.hair, st.accent.Bold(true).Render("Add an account"), lines,
+		[]footPart{st.footFor(fk.Enter, "sign in", ""), st.footFor(fk.Next, "", " ─ "), st.footFor(fk.Close, "close", " ─ ")}, bw)
+	return box
+}
+
+// accountsFoot is what the last act came to and the keys, at the bottom.
+func (m Model) accountsFoot(w int) []string {
+	st, s := m.st, m.accountSheet
+	out := []string{""}
+	ink := st.text
+	if s.bad {
+		ink = st.warn
+	}
+	if s.said != "" {
+		for _, l := range wrapPlain(s.said, w-2) {
+			out = append(out, " "+ink.Render(l))
+		}
+	}
+	mk, ak := m.keys.main, m.keys.accounts
+	hints := []hint{hintFor(mk.Open, "add"), hintFor(mk.Back, "back")}
+	if l, ok := m.chosenAccount(); ok {
+		open := "sign in again"
+		switch {
+		case l.SignIn != "":
+			open = "go to it"
+		case l.Login == "":
+			open = "sign in"
+		}
+		hints = []hint{hintFor(mk.Open, open), hintFor(ak.Add, ""), hintFor(ak.Copy, ""), hintFor(mk.Second, "remove"), hintFor(mk.Back, "back")}
+	}
+	words := make([]string, len(hints))
+	for i, h := range hints {
+		words[i] = plainHints(h)
+	}
+	for _, l := range wrapPlain(strings.Join(words, " · "), w-2) {
+		out = append(out, " "+st.muted.Render(l))
+	}
+	return out
+}
+
+// staleReading is how old a reading may be before its row names its age.
+const staleReading = 5 * time.Minute
+
+// accountsBody is a row for each account under its agent, then the row
+// that adds one. A narrow sheet gives each two lines.
+func (m Model) accountsBody(w int) body {
+	st := m.st
+	var b body
+	b.add(-1, st.label.Render(fmt.Sprintf(" ACCOUNTS · %d", len(m.folderLogins))))
+	sel, agent := m.accountRow(), ""
+	for i, l := range m.folderLogins {
+		if l.Agent != agent {
+			agent = l.Agent
+			b.add(-1, "", " "+st.faint.Render(agent))
+		}
+		on := i == sel
+		mark := " "
+		if on {
+			mark = "▌"
+		}
+		name := st.ink(on).Render(mark + pad(l.Name, 11))
+		login, use, note := m.accountWords(l)
+		switch {
+		case w < 80:
+			parts := []string{use, note}
+			if l.Same != "" { // the one to read first, where both do not fit
+				slices.Reverse(parts)
+			}
+			parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
+			b.addRow(i, on, w, st, name+login, "   "+strings.Join(parts, st.faint.Render(" · ")))
+		default:
+			b.addRow(i, on, w, st, name+pad(login, 36)+pad(use, 28)+note)
+		}
+	}
+	b.add(-1, "")
+	mark := " "
+	if sel == len(m.folderLogins) {
+		mark = "▌"
+	}
+	b.addRow(len(m.folderLogins), sel == len(m.folderLogins), w, st, st.accent.Render(mark+"+ add an account"))
+	return b
+}
+
+// accountWords are a row's login, its last usage, and the one thing to know
+// of it.
+func (m Model) accountWords(l state.Login) (login, use, note string) {
+	st := m.st
+	if l.Live > 0 {
+		note = st.muted.Render(plural(l.Live, "session"))
+	}
+	switch {
+	case l.SignIn != "":
+		return st.accent.Render("signing in"), "", st.muted.Render("finish in your browser")
+	case l.Err != "":
+		return st.warn.Render("not read"), "", st.muted.Render(tilde(l.Err))
+	case l.Login == "":
+		return st.muted.Render("not signed in"), "", note
+	}
+	if l.Same != "" {
+		note = st.warn.Render("same login as " + l.Same)
+	}
+	now := m.now()
+	var words []string
+	for _, u := range (limits.Account{Windows: l.Windows}).Uses(now) {
+		words = append(words, fmt.Sprintf("%s %.0f%%", u.Name, u.Pct))
+	}
+	switch old := now.Sub(l.At); {
+	case len(words) == 0:
+		words = []string{"no reading yet"}
+	case old >= staleReading:
+		words = append(words, brief(old)+" ago")
+	}
+	return st.text.Render(l.Login), st.muted.Render(strings.Join(words, "  ")), note
+}

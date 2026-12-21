@@ -73,6 +73,18 @@ type machineView struct {
 // Machine" for Git, History and Panes until Machine's own plan).
 var machineViews = []machineView{{"stoker", tabStoker}, {"git", tabGit}, {"history", tabHistory}, {"panes", tabPanes}}
 
+// accountsRow opens the accounts sheet, over any screen: it has no tab.
+var accountsRow = machineView{"accounts", -1}
+
+// machineViews are the views Machine lists: the accounts too, when the
+// service lists them.
+func (m Model) machineViews() []machineView {
+	if m.folderLogins == nil {
+		return machineViews
+	}
+	return append(slices.Clone(machineViews), accountsRow)
+}
+
 // The kinds of Machine's rows, in their screen order.
 const (
 	rowViews = iota
@@ -90,7 +102,7 @@ func (m Model) rowBase(kind int) int {
 	for k := range kind {
 		switch k {
 		case rowViews:
-			n += len(machineViews)
+			n += len(m.machineViews())
 		case rowMachines:
 			n += m.machineCount()
 		case rowOrphans:
@@ -136,7 +148,7 @@ func (m Model) machineIndex() int {
 			return m.rowBase(rowMachines) + i
 		}
 	}
-	if i := slices.IndexFunc(machineViews, func(v machineView) bool { return v.name == m.viewPick }); i >= 0 {
+	if i := slices.IndexFunc(m.machineViews(), func(v machineView) bool { return v.name == m.viewPick }); i >= 0 {
 		return i
 	}
 	if i := slices.IndexFunc(m.snap.Orphans, func(o sample.Orphan) bool { return o.PID == m.orphanPID }); i >= 0 {
@@ -150,7 +162,7 @@ func (m *Model) machinePick(i int) {
 	m.viewPick, m.machineHost, m.machineHostPicked, m.orphanPID, m.devPick, m.hostPicked = "", "", false, 0, "", false
 	switch {
 	case i < machines:
-		m.viewPick = machineViews[i].name
+		m.viewPick = m.machineViews()[i].name
 	case i < orphans:
 		m.machineHostPicked, m.machineHost = true, m.machineList()[i-machines].host
 	case i < devices:
@@ -165,7 +177,7 @@ func (m *Model) machinePick(i int) {
 // selectedMachineView is the view row under the cursor.
 func (m Model) selectedMachineView() (machineView, bool) {
 	if i := m.machineIndex(); i < m.rowBase(rowMachines) {
-		return machineViews[i], true
+		return m.machineViews()[i], true
 	}
 	return machineView{}, false
 }
@@ -189,6 +201,9 @@ func (m Model) openTab() int {
 
 // openView is ⏎ on a view row: its screen, as today.
 func (m Model) openView(v machineView) Model {
+	if v == accountsRow {
+		return m.openAccounts()
+	}
 	m.setTab(v.tab)
 	return m
 }
@@ -209,7 +224,7 @@ func (m Model) viewsBody(w int) body {
 	st := m.st
 	var b body
 	sel := m.machineIndex()
-	for i, v := range machineViews {
+	for i, v := range m.machineViews() {
 		on := i == sel
 		b.addRow(i, on, w, st, " "+st.ink(on).Render(pad(v.name, 10))+st.faint.Render(m.viewNote(v)))
 	}
@@ -220,6 +235,9 @@ func (m Model) viewsBody(w int) body {
 // viewNote is what a view row says after its name: the stoker's state
 // and how many of its steps wait for the builder.
 func (m Model) viewNote(v machineView) string {
+	if v == accountsRow {
+		return m.accountsNote()
+	}
 	if v.tab != tabStoker {
 		return ""
 	}
