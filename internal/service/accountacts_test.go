@@ -50,7 +50,7 @@ func TestAccountActsAreTheBuilders(t *testing.T) {
 		for name, change := range who {
 			a := accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"})
 			change(&a)
-			if res := s.act(t.Context(), a); res.Err == "" {
+			if res := s.act(t.Context(), a); !strings.Contains(res.Err, "machine itself") && res.Err != "only you do this, at the console" {
 				t.Errorf("%s from %s ran", id, name)
 			}
 		}

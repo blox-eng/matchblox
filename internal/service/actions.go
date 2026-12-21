@@ -300,7 +300,7 @@ const (
 	noPaste      = "only you paste, at a console"
 	noDoor       = "only you open or close a door, at a console"
 	noHostUpdate = "only you update matchblox, at a console"
-	noAccounts   = "only you manage accounts, at a console"
+	noAccounts   = "only you manage accounts, at a console on the machine itself"
 	ownAccounts  = "a console manages the accounts of its own machine: open one there"
 )
 

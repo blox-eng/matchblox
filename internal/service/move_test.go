@@ -93,7 +93,7 @@ func TestMoveKeepsTheConversation(t *testing.T) {
 		t.Fatalf("ran %q", step)
 	}
 	m, ok := moves[step[len(step)-1]]
-	if !ok || m.OldPID != 101 {
+	if !ok || m.OldPID != 101 || m.OldStart != 7 {
 		t.Fatalf("the pane's move = %+v", m)
 	}
 	if _, err := os.Stat(filepath.Dir(step[len(step)-1])); !os.IsNotExist(err) {

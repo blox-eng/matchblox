@@ -57,7 +57,8 @@ command.
   service.
 - Only you add, sign in or remove an account, at a console of that machine.
   An agent, the stoker, a phone and another host are refused. An agent also
-  moves no session to an account.
+  moves no session to an account from its own pane. A process that left its
+  pane and terminal looks like the console of another machine, which may.
 - A start or a switch on an account drops the agent's sign-in environment
   (tokens and API keys, listed in [Agents](agents.md)), so the account's
   own sign-in is used and not one the tmux server passes on.

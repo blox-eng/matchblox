@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func moveOf(t *testing.T, newAgent, oldAgent string) (Move, *bytes.Buffer) {
 }
 
 func run(m Move, out *bytes.Buffer) int {
-	return m.run(strings.NewReader(""), out, out, moveTimes{settle: 300 * time.Millisecond, end: 3 * time.Second})
+	return m.run(strings.NewReader(""), out, out, moveTimes{settle: 300 * time.Millisecond, steady: 200 * time.Millisecond, end: 3 * time.Second})
 }
 
 func TestMoveRunsTheAgentOnTheNewAccount(t *testing.T) {
@@ -75,14 +76,67 @@ func TestMoveStartsNoSecondAgentWhileTheOldOneRuns(t *testing.T) {
 	}
 }
 
-func TestMoveSaysItIsUpWhenTheAgentIs(t *testing.T) {
-	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 0.4; exit 1`, "echo on old")
+// Claude Code writes sessions/<pid>.json before it has opened the
+// conversation: the file alone is not up.
+func TestMoveGoesBackWhenTheAgentEndsRightAfterItsFile(t *testing.T) {
+	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 0.3; exit 1`, "echo on old")
 	t.Setenv("TO", m.To)
-	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, end: time.Second}); code != 1 || strings.Contains(out.String(), "on old") {
+	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, steady: 2 * time.Second, end: time.Second}); code != 0 || !strings.Contains(out.String(), "on old") {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if _, err := os.Stat(m.Up); !os.IsNotExist(err) {
+		t.Errorf("it said it is up: %v", err)
+	}
+	if got := read(t, m.Report); !strings.Contains(got, "ended at once on work") {
+		t.Errorf("report %q", got)
+	}
+}
+
+func TestMoveSaysItIsUpWhenTheAgentStays(t *testing.T) {
+	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 1.2; exit 1`, "echo on old")
+	t.Setenv("TO", m.To)
+	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, steady: 300 * time.Millisecond, end: time.Second}); code != 1 || strings.Contains(out.String(), "on old") {
 		t.Errorf("an agent that was up went back: code %d, said %q", code, out)
 	}
 	if _, err := os.Stat(m.Up); err != nil {
 		t.Errorf("it never said it is up: %v", err)
+	}
+}
+
+// An agent that has ended but is not reaped yet writes no more.
+func TestMoveTakesAZombieForEnded(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only /proc tells a zombie apart")
+	}
+	old := exec.Command("true")
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Wait() })
+	if began := time.Now(); !waitEnd(old.Process.Pid, 0, 2*time.Second) || time.Since(began) > time.Second {
+		t.Errorf("waited %v for a zombie", time.Since(began))
+	}
+}
+
+// Another process of the old agent's pid is not the old agent.
+func TestMoveNeverEndsAnotherProcessOfThePid(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only /proc gives the start")
+	}
+	other := exec.Command("sleep", "30")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = other.Wait(); close(ended) }()
+	t.Cleanup(func() { _ = other.Process.Kill(); <-ended })
+	if !waitEnd(other.Process.Pid, 1, 300*time.Millisecond) {
+		t.Error("waited for a process that is not the old agent")
+	}
+	select {
+	case <-ended:
+		t.Error("ended a process that is not the old agent")
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

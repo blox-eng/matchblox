@@ -78,7 +78,7 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 		return nil, "", errors.New("matchblox cannot find its own program to run the move")
 	}
 	m := accounts.Move{Conversation: x.SessionID, FromName: s.accountName(x.AccountDir), ToName: name,
-		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(acct.folderOrEmpty()), OldPID: x.PID}
+		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(acct.folderOrEmpty()), OldPID: x.PID, OldStart: x.Start}
 	if err := accounts.CopyConversation(m.From, m.To, m.Conversation, s.now()); err != nil {
 		return nil, "", fmt.Errorf("the conversation did not copy: %w. %s stays on %s", err, x.Name, m.FromName)
 	}
