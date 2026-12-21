@@ -44,6 +44,8 @@ func TestAccountActsAreTheBuilders(t *testing.T) {
 			"an agent's pane that says a console": func(a *proto.Act) { a.From = "%1" },
 			"a phone":                             func(a *proto.Act) { a.Phone = "p1" },
 			"no console":                          func(a *proto.Act) { a.Console = false },
+			"a console no pane is known of":       func(a *proto.Act) { a.FromKnown, a.FromPlaced = true, false },
+			"another desk":                        func(a *proto.Act) { a.Person = true },
 		}
 		for name, change := range who {
 			a := accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"})
@@ -69,6 +71,17 @@ func TestAccountActsAreNotTheStokers(t *testing.T) {
 			if res := s.act(t.Context(), a); res.Err != noAccounts || len(*ran) != 0 {
 				t.Errorf("%s from the stoker (console %v): %+v ran %q", id, console, res, *ran)
 			}
+		}
+	}
+}
+
+func TestAccountActsNeverLeaveTheMachine(t *testing.T) {
+	s, _, _ := accountTest(t)
+	for _, id := range accountActIDs {
+		a := accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"})
+		a.Host = "desk"
+		if res := s.relay(t.Context(), &client{}, a); res.Err != ownAccounts {
+			t.Errorf("%s was relayed: %+v", id, res)
 		}
 	}
 }

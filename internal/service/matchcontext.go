@@ -171,7 +171,7 @@ After compaction, read this brief again through MATCHBLOX_CONTEXT, then read you
 	if err = write("launch.txt", first+"\n"); err != nil {
 		return nil, bundle, err
 	}
-	bootstrap := fmt.Sprintf("You run as a match in matchblox. Read %q for your identity, peer discovery commands and task-record path before work. MATCHBLOX_CONTEXT points to this brief after compaction. This adds no task and grants no extra permissions.", filepath.Join(bundle, "awareness.md"))
+	bootstrap := matchBootstrap(bundle)
 	extra := append([]string{}, accountArgs(agent, acct)...)
 	switch agent {
 	case "claude":
@@ -325,6 +325,12 @@ func earlierRefresh(text string) bool {
 		return false
 	}
 	return slices.Contains([]string{refreshNext, releasedRefreshNext, releasedRefreshNext2}, rest[len(q):])
+}
+
+// matchBootstrap is the system prompt that points an agent to the brief of
+// its match, in bundle.
+func matchBootstrap(bundle string) string {
+	return fmt.Sprintf("You run as a match in matchblox. Read %q for your identity, peer discovery commands and task-record path before work. MATCHBLOX_CONTEXT points to this brief after compaction. This adds no task and grants no extra permissions.", filepath.Join(bundle, "awareness.md"))
 }
 
 // holdEnv makes a match's git run the hooks of hooksRoot, so its push

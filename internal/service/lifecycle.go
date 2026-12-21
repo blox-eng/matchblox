@@ -414,10 +414,11 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	}
 	x, ok := s.sessionAt(pane)
 	_, own := s.unitOf(proto.Act{From: pane})
+	move := ok && n.On != "" && x.Agent == n.Agent
 	switch {
 	case ok && n.ExpectedPID != 0 && (n.ExpectedPID != x.PID || n.ExpectedStart != x.Start):
 		return refuseText("the session changed since this switch read it: switch again")
-	case ok && x.Agent == n.Agent:
+	case ok && x.Agent == n.Agent && !move:
 		return refuseText(x.Name + " runs " + n.Agent + " already")
 	case !slices.Contains(Startable, n.Agent):
 		return refuseText(n.Agent + " is not an agent matchblox starts: claude, codex, opencode or cursor-agent")
@@ -438,7 +439,18 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	if x.Cwd == "" {
 		return refuseText(hiddenFolder(x.Name))
 	}
-	if work, _ := s.switchFolder(ctx, x); !s.isDir(work) {
+	if move {
+		// Claude Code keeps a conversation under the folder it was launched
+		// in: the move starts there, and hands nothing over.
+		n.Handoff, n.ExpectedFolder = "", ""
+		_, acct, err := s.pickedAccount(n)
+		if err == nil {
+			err = s.checkMove(x, n.On, acct)
+		}
+		if err != nil {
+			return refuseUnlessRead(err)
+		}
+	} else if work, _ := s.switchFolder(ctx, x); !s.isDir(work) {
 		return refuseText("no directory " + work)
 	}
 	word := ""
@@ -460,7 +472,10 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	defer unmark()
 	// The refresh may have moved the record: the new agent starts where it
 	// says now, and only where the sender's confirm named.
-	work, workRefused := s.switchFolder(ctx, x)
+	work, workRefused := x.Cwd, ""
+	if !move {
+		work, workRefused = s.switchFolder(ctx, x)
+	}
 	switch {
 	case n.ExpectedFolder != "" && work != n.ExpectedFolder:
 		// The console showed a cached answer: the next merge asks Git again.
@@ -473,7 +488,10 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	start.Cwd = work
 	// The account is held before the hold moves: a switch it refuses
 	// leaves the seat as it was.
-	login, acct := s.switchAccount(n.Agent)
+	login, acct, err := s.pickedAccount(n)
+	if err != nil {
+		return refuseUnlessRead(err)
+	}
 	if n.Account != "" && login != n.Account {
 		return refuseText(fmt.Sprintf("the last %s account is now %s: switch again", n.Agent, login))
 	}
@@ -489,11 +507,19 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 			rep, err := accounts.Prepare(s.home(), n.Agent, acct.folder, acct.mode)
 			notes = prepareNotes(acct, rep, err)
 		}
+		notes = append(notes, s.shareTrust(n.Agent, acct)...)
 	}
 	if refresh != "" {
 		notes = append(notes, refresh)
 	}
-	argv, bundle, err := s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh)
+	var argv []string
+	var bundle, report string
+	if move {
+		argv, report, err = s.moveLaunch(x, login, acct)
+		bundle = filepath.Dir(report)
+	} else {
+		argv, bundle, err = s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh)
+	}
 	if err != nil {
 		return refuse(err)
 	}
@@ -511,7 +537,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		}
 		return refuseText(x.Name + " started a turn while this switch read it: switch again")
 	}
-	if acct != nil {
+	if acct != nil && !move {
 		argv = slices.Concat(accounts.EnvArgv(n.Agent, acct.folder, false), argv)
 	}
 	h, held := s.heldIn(pane, x)
@@ -578,10 +604,10 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	s.queue.Forget(old, s.now())
 	s.cur.Queue = s.queue.Items()
 	s.mu.Unlock()
-	select {
-	case s.sampleKick <- struct{}{}:
-	default: // a sample is asked for already
+	if move {
+		res.Err = s.moved(ctx, report)
 	}
+	s.sampleSoon()
 	return res
 }
 
@@ -929,6 +955,9 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 	case acct != nil && acct.again:
 		rep, err := accounts.Prepare(s.home(), n.Agent, acct.folder, acct.mode)
 		notes = prepareNotes(acct, rep, err)
+	}
+	if a.Confirm == "y" {
+		notes = append(notes, s.shareTrust(n.Agent, acct)...)
 	}
 	if a.Confirm == "y" {
 		prepared, _, err := s.matchLaunch(ctx, n.Agent, name, dir, n.Branch, first, !cloned, acct, nil, "")

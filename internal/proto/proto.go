@@ -809,6 +809,10 @@ type SwitchAgent struct {
 	// included). The service refuses the switch when it would pick another
 	// now. Empty, from an older client, takes whichever it picks.
 	Account string `json:"account,omitempty"`
+	// On is the account the builder picked. With the agent the session runs,
+	// the session moves: the same conversation goes on there. Empty, from
+	// an older client, starts Agent on its last account.
+	On string `json:"on,omitempty"`
 	// NoRefresh skips the record refresh before the switch. Empty, from an
 	// older client, keeps the refresh.
 	NoRefresh bool `json:"no_refresh,omitempty"`

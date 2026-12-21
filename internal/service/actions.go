@@ -112,6 +112,12 @@ func picksAccount(text string) bool {
 	return n.NewAccount || (n.Account != "" && n.Account != "default")
 }
 
+// movesAccount reports whether a switch's text picks the account itself.
+func movesAccount(text string) bool {
+	var n proto.SwitchAgent
+	return json.Unmarshal([]byte(text), &n) == nil && n.On != ""
+}
+
 // typesInto tells if act a types into a pane: a send, an answer, a pick or keys.
 func typesInto(a proto.Act) bool {
 	_, send := isSend(a)
@@ -221,8 +227,10 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: scanRefused}
 		}
 	}
-	if strings.HasPrefix(a.RecID, proto.AccountPrefix) { // nor does it sign in: no stoker order allows it
-		if _, ok := s.sessionAt(a.From); agent || ok || a.Phone != "" {
+	if strings.HasPrefix(a.RecID, proto.AccountPrefix) {
+		// No agent signs in, whatever its hello or the stoker's orders say,
+		// and a caller with no place could be one.
+		if _, ok := s.sessionAt(a.From); agent || ok || a.Phone != "" || a.Person || a.FromKnown && !a.FromPlaced {
 			return proto.Result{Err: noAccounts}
 		}
 	}
@@ -234,7 +242,7 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: noDoor}
 		}
 	}
-	if a.RecID == NewSessionID && a.Console && picksAccount(a.Text) { // likewise for an account
+	if a.Console && (a.RecID == NewSessionID && picksAccount(a.Text) || strings.HasPrefix(a.RecID, "switch:") && movesAccount(a.Text)) { // likewise for an account
 		if _, ok := s.sessionAt(a.From); ok {
 			return proto.Result{Err: accountRefused}
 		}
@@ -281,6 +289,7 @@ const (
 	noDoor       = "only you open or close a door, at a console"
 	noHostUpdate = "only you update matchblox, at a console"
 	noAccounts   = "only you manage accounts, at a console"
+	ownAccounts  = "a console manages the accounts of its own machine: open one there"
 )
 
 func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {

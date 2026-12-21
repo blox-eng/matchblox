@@ -1,0 +1,89 @@
+package accounts
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// moveOf is a move from one folder to another whose agents are scripts.
+func moveOf(t *testing.T, newAgent, oldAgent string) (Move, *bytes.Buffer) {
+	t.Helper()
+	dir := t.TempDir()
+	m := Move{Conversation: conv, From: filepath.Join(dir, "from"), To: filepath.Join(dir, "to"), FromName: "default", ToName: "work",
+		New: []string{"sh", "-c", newAgent}, Old: []string{"sh", "-c", oldAgent}, Report: filepath.Join(dir, "report")}
+	put(t, filepath.Join(m.From, "projects", "-src", conv+".jsonl"), "one\n")
+	return m, &bytes.Buffer{}
+}
+
+func run(m Move, out *bytes.Buffer) int {
+	return m.run(strings.NewReader(""), out, out, 300*time.Millisecond)
+}
+
+func TestMoveRunsTheAgentOnTheNewAccount(t *testing.T) {
+	m, out := moveOf(t, "echo on new; sleep 0.5; exit 3", "echo on old")
+	if code := run(m, out); code != 3 || out.String() != "on new\n" {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if read(t, filepath.Join(m.To, "projects", "-src", conv+".jsonl")) != "one\n" {
+		t.Error("the conversation is not at the new account")
+	}
+	if _, err := os.Stat(m.Report); !os.IsNotExist(err) {
+		t.Error("a move that went through reports a failure")
+	}
+}
+
+func TestMoveAnAgentThatQuitsCleanlyStaysEnded(t *testing.T) {
+	m, out := moveOf(t, "exit 0", "echo on old")
+	if code := run(m, out); code != 0 || out.String() != "" {
+		t.Errorf("code %d, said %q", code, out)
+	}
+}
+
+func TestMoveFallsBackWhenTheNewAgentEndsAtOnce(t *testing.T) {
+	m, out := moveOf(t, "exit 1", "echo on old; sleep 0.5")
+	if code := run(m, out); code != 0 || !strings.Contains(out.String(), "on old") {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := read(t, m.Report); !strings.Contains(got, "ended at once on work") || !strings.Contains(got, "default") {
+		t.Errorf("report %q", got)
+	}
+}
+
+func TestMoveFallsBackWhenTheCopyFails(t *testing.T) {
+	m, out := moveOf(t, "echo on new", "echo on old; sleep 0.5")
+	put(t, m.To, "a file where the folder goes")
+	if code := run(m, out); code != 0 || strings.Contains(out.String(), "on new") || !strings.Contains(out.String(), "on old") {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := read(t, m.Report); !strings.Contains(got, "did not copy") {
+		t.Errorf("report %q", got)
+	}
+}
+
+func TestMoveThatRunsNowhereSaysHowToGoOn(t *testing.T) {
+	m, out := moveOf(t, "exit 1", "exit 2")
+	if code := run(m, out); code != 2 || !strings.Contains(out.String(), "claude --resume "+conv) {
+		t.Errorf("code %d, said %q", code, out)
+	}
+}
+
+func TestMoveSpecRoundTrip(t *testing.T) {
+	m, _ := moveOf(t, "true", "true")
+	path := filepath.Join(t.TempDir(), "move.json")
+	if err := m.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, %v", fi.Mode(), err)
+	}
+	if got, err := loadMove(path); err != nil || got.Conversation != conv || len(got.New) != 3 {
+		t.Errorf("read %+v, %v", got, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("the spec stays after it is read")
+	}
+}

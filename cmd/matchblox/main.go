@@ -41,6 +41,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/actions"
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/app"
@@ -187,6 +188,9 @@ func run(args []string) error {
 		}
 		// The agent's own status is this process's: tmux and the service read it.
 		os.Exit(guard.Main(argv, os.Getenv(guard.SessionEnv), os.Stdin, os.Stdout))
+	}
+	if len(args) == 2 && args[0] == accounts.MoveRun {
+		os.Exit(accounts.RunMove(args[1])) // the agent's own status, as the guard's
 	}
 	if len(args) > 2 && args[0] == "hook" && args[1] == "statusline" && args[2] == "--cursor" {
 		return cursorStatusLine(args[3:], os.Stdin, os.Stdout, os.Getenv, filepath.Dir(state.Path()), time.Now())
@@ -381,7 +385,7 @@ func run(args []string) error {
 // prompt, not a word that run dispatches.
 func askpassMode(args []string, env func(string) string) bool {
 	return len(args) == 1 && env(askpass.EnvSocket) != "" && env(askpass.EnvToken) != "" &&
-		!slices.Contains(commands, args[0]) && !slices.Contains([]string{"gate", "authorize", "push", "hook", "guard"}, args[0])
+		!slices.Contains(commands, args[0]) && !slices.Contains([]string{"gate", "authorize", "push", "hook", "guard", accounts.MoveRun}, args[0])
 }
 
 // askpassMain prints the console's answer to the prompt for ssh, and

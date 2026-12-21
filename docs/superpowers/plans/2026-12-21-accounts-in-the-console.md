@@ -129,6 +129,14 @@ Each file `x.go` has its tests in `x_test.go`.
 ### Task 13: the review
 - `builder:review` on the whole branch, with the spec and the test command. Then the live check with two real logins, with the owner.
 
+## Changes during build
+
+- Tasks 6 and 7 are one commit: the rows and the acts share the name of the sign-in session.
+- Task 7: an act of an account is refused from a caller with no known pane, from another desk and over a link. A security review of the commit named the first and the last.
+- Task 7: a new account also gets the default's first-run mark, so its first session opens on the prompt.
+- Task 8: the pane's part of a move is `internal/accounts/moverun.go`, beside the copy it finishes. It goes back when the agent ends with an error within 10 s, not 5 s: a busy machine starts an agent slowly.
+- Task 9: `accounts copy-mcp` works on the files itself. The service takes account acts from a console only.
+
 ## Lens findings
 
 - Engineering: more than eight files. Each new file holds one job, and the shared ones get a few lines, as another branch changes them now. No change.

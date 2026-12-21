@@ -301,6 +301,9 @@ func (s *Service) relay(ctx context.Context, cl *client, a proto.Act) proto.Resu
 	if !a.Console {
 		return refuseText(consoleOnly)
 	}
+	if strings.HasPrefix(a.RecID, proto.AccountPrefix) {
+		return refuseText(ownAccounts)
+	}
 	s.mu.Lock()
 	l := s.links
 	s.mu.Unlock()
