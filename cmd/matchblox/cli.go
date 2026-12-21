@@ -63,6 +63,8 @@ func cliRead(cmd string, w io.Writer, path string, asJSON bool) error {
 		return writeShips(w, doc, asJSON)
 	case "agents":
 		return writeAgents(w, doc, asJSON)
+	case "accounts":
+		return writeAccounts(w, doc, asJSON)
 	}
 	return writeUsage(w, doc, asJSON)
 }
