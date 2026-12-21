@@ -1,21 +1,24 @@
 import Foundation
 import Observation
 
-/// What a chat feed asks of its host: send a line to the agent, ask for an older page, and
-/// answer the agent's prompt.
+/// What a chat feed asks of its host: send a line to the agent, ask for an older page, answer
+/// the agent's prompt, and switch its mode, with the person's confirm or without.
 public struct ChatLink: Sendable {
     public var send: @Sendable (String) async throws -> Void
     public var older: @Sendable (_ stream: String, _ before: String, _ n: Int) async -> Void
     public var answer: @Sendable (ChatAnswer) async throws -> Void
+    public var mode: @Sendable (_ mode: String, _ confirmed: Bool) async throws -> Void
 
     public init(
         send: @escaping @Sendable (String) async throws -> Void,
         older: @escaping @Sendable (_ stream: String, _ before: String, _ n: Int) async -> Void,
-        answer: @escaping @Sendable (ChatAnswer) async throws -> Void = { _ in }
+        answer: @escaping @Sendable (ChatAnswer) async throws -> Void = { _ in },
+        mode: @escaping @Sendable (_ mode: String, _ confirmed: Bool) async throws -> Void = { _, _ in }
     ) {
         self.send = send
         self.older = older
         self.answer = answer
+        self.mode = mode
     }
 }
 
@@ -88,6 +91,9 @@ public final class ChatFeed {
     /// A snapshot this long after an answer that still shows the same menu, with a fresh ticket,
     /// asks again: the menu before its redraw comes sooner.
     static let redrawWait: TimeInterval = 2
+    /// How long a refused mode switch says why.
+    static let refusalShows: TimeInterval = 6
+    static let notSwitched = "Not switched. Switch it in the terminal."
 
     /// The agent's prompt as the chat shows it: open, answered from here until the snapshot no
     /// longer shows it, or refused.
@@ -141,6 +147,11 @@ public final class ChatFeed {
     public private(set) var prompt: PromptCard?
     /// The prompts answered from here while the chat is open.
     public private(set) var chosen: [Chosen] = []
+    /// The agent's permission mode: one switched to from here until the snapshot shows it, else
+    /// the snapshot's. Nil for an agent with no modes, or a mode this app does not know.
+    public var mode: ChatMode? { switching?.to ?? ChatMode(rawValue: snapshotMode) }
+    /// Why the last switch from here was refused, in the service's words, for a few seconds.
+    public private(set) var modeRefusal: String?
     /// The snapshot says the agent works, or a message sent from here waits for its turn to end.
     public var working: Bool { busy || waiting }
 
@@ -152,6 +163,10 @@ public final class ChatFeed {
     private var hasWindow: Bool = false
     private var stream: String = ""
     private var followUp: FollowUp?
+    private var snapshotMode = ""
+    /// A switch from here: the mode it went to, and when the service said it is done.
+    private var switching: (to: ChatMode, done: Date?)?
+    private var refusedAt: Date?
     private let n: Int
     private let link: ChatLink
     private let now: @Sendable () -> Date
@@ -219,6 +234,42 @@ public final class ChatFeed {
         }
         settlePrompt()
         prompt = next.map { PromptCard(id: UUID(), prompt: $0, phase: .open, after: entries.last?.id) }
+    }
+
+    /// The snapshot's mode for this session. A switch from here settles when the snapshot shows
+    /// its mode, or gives way to the snapshot a moment after the service said it is done.
+    public func session(mode next: String) {
+        snapshotMode = next
+        guard let switched = switching else { return }
+        if switched.to.rawValue == next {
+            switching = nil
+        } else if let done = switched.done, now().timeIntervalSince(done) > Self.redrawWait {
+            switching = nil
+        }
+    }
+
+    /// Switches the agent to `to`, shown at once. A mode that runs without asking goes only with
+    /// the person's `confirmed`, given in that moment, and carries it. Nil, and nothing sent, for
+    /// a session with no mode, the mode it is in, a switch on its way, or no confirm.
+    @discardableResult
+    public func switchMode(to next: ChatMode, confirmed: Bool = false) -> Task<Void, Never>? {
+        guard let current = mode, current != next, switching == nil || switching?.done != nil,
+              !next.widens || confirmed else { return nil }
+        switching = (next, nil)
+        modeRefusal = nil
+        refusedAt = nil
+        return Task {
+            do {
+                try await link.mode(next.rawValue, next.widens)
+                guard switching?.to == next else { return }
+                if snapshotMode == next.rawValue { switching = nil } else { switching?.done = now() }
+            } catch {
+                guard switching?.to == next else { return }
+                switching = nil
+                modeRefusal = (error as? LocalizedError)?.errorDescription ?? Self.notSwitched
+                refusedAt = now()
+            }
+        }
     }
 
     /// Answers the menu with one of its options, shown at once. A typed option takes the
@@ -291,6 +342,10 @@ public final class ChatFeed {
             lapsed = true
         }
         if lapsed || sawBusy { settle() }
+        if let refusedAt, at.timeIntervalSince(refusedAt) >= Self.refusalShows {
+            modeRefusal = nil
+            self.refusedAt = nil
+        }
     }
 
     /// Forgets every entry and message.
@@ -302,6 +357,9 @@ public final class ChatFeed {
         prompt = nil
         chosen = []
         followUp = nil
+        switching = nil
+        modeRefusal = nil
+        refusedAt = nil
     }
 
     private func deliver(_ answer: ChatAnswer, card id: UUID) -> Task<Void, Never> {

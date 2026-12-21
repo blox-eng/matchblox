@@ -283,6 +283,51 @@ final class HostLinkCoreTests: XCTestCase {
         try await picked.value
     }
 
+    /// A mode switch goes to the session's pane on its machine, with the confirm only when the
+    /// person gave it; a refusal comes back in the service's words.
+    func testAModeSwitchGoesToTheSessionsPane() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        await link.say(#"{"kind":"snapshot","body":{"host":"desk","sessions":[{"id":"\#(id)","host":"desk","pane":"%1","name":"api-fix","agent":"claude","word":"idle","mode":"default"}]}}"#)
+        await until("the mode") { await core.chatSession(id: session)?.mode == "default" }
+
+        let planned = Task { try await core.switchChatMode("plan", confirmed: false, id: session, machine: "build-box") }
+        await until("the switch") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "mode:%1")
+        XCTAssertEqual(body["id"] as? String, session)
+        XCTAssertEqual(body["text"] as? String, "plan")
+        XCTAssertEqual(body["confirm"] as? String, "")
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        let words = "Couldn't switch to plan mode. Switch it in the terminal."
+        await link.say(try envelope("result", id: request, ["err": words]))
+        do {
+            try await planned.value
+            XCTFail("the service refused the switch")
+        } catch let error as ChatReadError {
+            XCTAssertEqual(error.errorDescription, words)
+        }
+
+        let auto = Task { try await core.switchChatMode("auto", confirmed: true, id: session, machine: nil) }
+        await until("the confirmed switch") { await sent("act", on: link).count == 2 }
+        let autoActs = await sent("act", on: link)
+        let confirmed = try XCTUnwrap(autoActs.last?["body"] as? [String: Any])
+        XCTAssertEqual(confirmed["text"] as? String, "auto")
+        XCTAssertEqual(confirmed["confirm"] as? String, "y")
+        XCTAssertNil(confirmed["host"], "the desk's own session names no machine")
+        let autoRequest = try XCTUnwrap(autoActs.last?["id"] as? String)
+        await link.say(try envelope("result", id: autoRequest, [String: String]()))
+        try await auto.value
+    }
+
     func testChatCanReadAgainAfterAnUnansweredRequest() async throws {
         let link = FakeLink()
         let core = HostLinkCore(transport: link, label: "desk")

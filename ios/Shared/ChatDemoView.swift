@@ -213,7 +213,14 @@ struct ChatDemoView: View {
             if command || commandPrefix != nil {
                 commandMenu
             }
-            TextField("Message or type / for skills", text: $chat.draft, axis: .vertical)
+            if let note = chat.mode?.note {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(Theme.warn)
+                    .padding(.horizontal, 8)
+                    .transition(.opacity)
+            }
+            TextField(chat.mode?.placeholder ?? "Message or type / for skills", text: $chat.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .lineLimit(1...4)
                 .focused($composing)
@@ -228,6 +235,11 @@ struct ChatDemoView: View {
                     Text("/").font(.body.monospaced()).frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Commands and skills")
+                if let mode = chat.mode {
+                    ChatModeChip(mode: mode) { next, confirmed in
+                        _ = chat.switchMode(to: next, confirmed: confirmed)
+                    }
+                }
                 Spacer(minLength: 2)
                 Button {
                     if choosingHarness { closeHandoff() } else { openHandoff() }
@@ -261,10 +273,12 @@ struct ChatDemoView: View {
             .buttonStyle(.plain)
         }
         .padding(8)
+        .modifier(ChatModeTint(color: chat.mode?.color))
         .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10))
         .overlay {
-            RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hair).allowsHitTesting(false)
+            RoundedRectangle(cornerRadius: 10).strokeBorder(chat.mode?.color?.opacity(0.5) ?? Theme.hair).allowsHitTesting(false)
         }
+        .animation(motion, value: chat.mode)
         .frame(maxWidth: 620)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

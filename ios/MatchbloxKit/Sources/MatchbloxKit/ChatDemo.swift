@@ -109,6 +109,8 @@ public struct ChatDemo {
     public private(set) var needsAnswer = false
     /// What the agent asks now, as a card.
     public private(set) var prompt: PhonePrompt?
+    /// The agent's permission mode: Claude's, from manual; nil for an agent with none.
+    public private(set) var mode: ChatMode? = .default
 
     public var handoffTargets: [Harness] {
         Harness.allCases.filter { $0 != harness }
@@ -138,6 +140,7 @@ public struct ChatDemo {
         selectedAccounts[harness] = account
         harness = next
         account = nextAccount
+        mode = next == .claude ? ChatMode.default : nil
         atLimit = false
         if resume { entries.append(.resumed(next, nextAccount)) }
     }
@@ -154,6 +157,15 @@ public struct ChatDemo {
         account = next
         atLimit = false
         entries.append(.resumed(harness, next))
+    }
+
+    /// Switches the agent's mode, as a machine does: a mode that runs without asking only with
+    /// the person's confirm.
+    @discardableResult
+    public mutating func switchMode(to next: ChatMode, confirmed: Bool = false) -> Bool {
+        guard mode != nil, !next.widens || confirmed else { return false }
+        mode = next
+        return true
     }
 
     public mutating func attach(_ names: [String]) {

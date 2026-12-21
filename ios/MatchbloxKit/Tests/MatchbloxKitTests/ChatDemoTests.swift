@@ -92,4 +92,22 @@ final class ChatDemoTests: XCTestCase {
             return XCTFail("the agent goes on after the answer")
         }
     }
+
+    /// The demo's Claude has a mode that switches; widening asks first; another agent has none.
+    func testTheDemosClaudeSwitchesModesAndOtherAgentsHaveNone() {
+        var chat = ChatDemo()
+        XCTAssertEqual(chat.mode, .default)
+        XCTAssertTrue(chat.switchMode(to: .plan))
+        XCTAssertEqual(chat.mode, .plan)
+        XCTAssertFalse(chat.switchMode(to: .auto), "a widening switch with no confirm")
+        XCTAssertEqual(chat.mode, .plan)
+        XCTAssertTrue(chat.switchMode(to: .auto, confirmed: true))
+        XCTAssertEqual(chat.mode, .auto)
+
+        chat.handoff(to: .codex)
+        XCTAssertNil(chat.mode, "Codex has no modes")
+        XCTAssertFalse(chat.switchMode(to: .plan))
+        chat.handoff(to: .claude)
+        XCTAssertEqual(chat.mode, .default)
+    }
 }

@@ -38,6 +38,7 @@ targets:
       - path: Shared/ChatTranscriptView.swift
       - path: Shared/ChatEntryRow.swift
       - path: Shared/ChatPromptCard.swift
+      - path: Shared/ChatModeChip.swift
       # The console's command table. testdata/keys/commands.json links to this file.
       - path: ../internal/keycmd/commands.json
         buildPhase: resources
@@ -148,6 +149,7 @@ targets:
       - path: Shared/ChatTranscriptView.swift
       - path: Shared/ChatEntryRow.swift
       - path: Shared/ChatPromptCard.swift
+      - path: Shared/ChatModeChip.swift
       # Speech to text on the device, shared with Pocket's Stoker screen.
       - path: Shared/Listening.swift
     info:

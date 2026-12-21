@@ -26,13 +26,20 @@ private struct Said: LocalizedError {
     let errorDescription: String?
 }
 
-/// The host the test plays: it keeps each send, older page and answer, and refuses sends and
-/// answers while told to.
+/// A mode switch as the feed asked its host for it.
+private struct ModeAct: Equatable {
+    let mode: String
+    let confirmed: Bool
+}
+
+/// The host the test plays: it keeps each send, older page, answer and mode switch, and
+/// refuses sends, answers and switches while told to.
 private final class FeedHost: @unchecked Sendable {
     private let lock = NSLock()
     private var sentLines: [String] = []
     private var pages: [ChatOlder] = []
     private var answered: [ChatAnswer] = []
+    private var switched: [ModeAct] = []
     private var refusing = false
     private var refusal: any Error = Refused()
 
@@ -67,6 +74,12 @@ private final class FeedHost: @unchecked Sendable {
         return answered
     }
 
+    var modes: [ModeAct] {
+        lock.lock()
+        defer { lock.unlock() }
+        return switched
+    }
+
     var link: ChatLink {
         ChatLink(
             send: { line in
@@ -75,8 +88,18 @@ private final class FeedHost: @unchecked Sendable {
             older: { stream, before, n in self.page(ChatOlder(stream: stream, before: before, n: n)) },
             answer: { answer in
                 if self.take(answer) { throw self.currentRefusal }
+            },
+            mode: { mode, confirmed in
+                if self.take(ModeAct(mode: mode, confirmed: confirmed)) { throw self.currentRefusal }
             }
         )
+    }
+
+    private func take(_ act: ModeAct) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        switched.append(act)
+        return refusing
     }
 
     private func take(_ answer: ChatAnswer) -> Bool {
@@ -528,5 +551,118 @@ final class ChatFeedTests: XCTestCase {
         chat.session(prompt: nil)
         XCTAssertTrue(chat.chosen.isEmpty, "an answer the menu outlived leaves no line")
         XCTAssertTrue(chat.sending.isEmpty, "nor sends its typed line")
+    }
+
+    /// The chip shows the snapshot's mode; a session with no mode, or one this app does not
+    /// know, shows none.
+    func testTheChipShowsTheSessionsMode() {
+        let chat = feed()
+        XCTAssertNil(chat.mode, "no snapshot, no chip")
+        chat.session(mode: "acceptEdits")
+        XCTAssertEqual(chat.mode, .acceptEdits)
+        chat.session(mode: "")
+        XCTAssertNil(chat.mode, "a Codex session has no mode")
+        chat.session(mode: "dream")
+        XCTAssertNil(chat.mode, "a mode newer than this app shows no chip")
+    }
+
+    /// A pick shows the new mode before any reply, sends the `mode:` act, and settles on the
+    /// snapshot: an older snapshot does not flip it back, the snapshot's own mode does.
+    func testASwitchShowsAtOnceAndSettlesOnTheSnapshot() async throws {
+        let chat = feed()
+        chat.session(mode: "default")
+        let switching = try XCTUnwrap(chat.switchMode(to: .plan))
+        XCTAssertEqual(chat.mode, .plan, "the new mode shows before any reply")
+        XCTAssertNil(chat.switchMode(to: .default), "one switch at a time")
+        await switching.value
+        XCTAssertEqual(host.modes, [ModeAct(mode: "plan", confirmed: false)])
+
+        chat.session(mode: "default")
+        XCTAssertEqual(chat.mode, .plan, "a snapshot from before the switch keeps the new mode")
+        chat.session(mode: "plan")
+        XCTAssertEqual(chat.mode, .plan)
+        chat.session(mode: "default")
+        XCTAssertEqual(chat.mode, .default, "once settled, the snapshot wins: the terminal switched it back")
+    }
+
+    /// A switch the snapshot never shows gives way to the snapshot after a moment.
+    func testASwitchTheSnapshotNeverShowsGivesWay() async throws {
+        let chat = feed()
+        chat.session(mode: "default")
+        await chat.switchMode(to: .plan)?.value
+        clock.advance(3)
+        chat.session(mode: "default")
+        XCTAssertEqual(chat.mode, .default)
+    }
+
+    /// A refused switch puts the chip back and says why, in the service's words, for a while.
+    func testARefusedSwitchShowsTheWordsAndGoesBack() async throws {
+        let chat = feed()
+        chat.session(mode: "default")
+        let words = "Couldn't switch to plan mode. Switch it in the terminal."
+        host.refuse(true, with: Said(errorDescription: words))
+        await chat.switchMode(to: .plan)?.value
+        XCTAssertEqual(chat.mode, .default, "the chip goes back")
+        XCTAssertEqual(chat.modeRefusal, words)
+
+        clock.advance(6)
+        chat.tick()
+        XCTAssertNil(chat.modeRefusal, "the words go after a while")
+
+        host.refuse(true, with: Said(errorDescription: words))
+        await chat.switchMode(to: .plan)?.value
+        host.refuse(false)
+        let again = chat.switchMode(to: .plan)
+        XCTAssertNil(chat.modeRefusal, "a new switch clears the old words")
+        await again?.value
+        XCTAssertEqual(chat.mode, .plan)
+    }
+
+    /// The phone never widens a mode without the person's confirm in that moment: accept edits,
+    /// auto and bypass send nothing unconfirmed, and carry the confirm when confirmed. Plan and
+    /// default need none.
+    func testAWideningSwitchNeedsTheConfirm() async throws {
+        let chat = feed()
+        chat.session(mode: "default")
+        for mode in [ChatMode.acceptEdits, .auto, .bypassPermissions] {
+            XCTAssertNil(chat.switchMode(to: mode), mode.rawValue)
+            XCTAssertEqual(chat.mode, .default, mode.rawValue)
+        }
+        XCTAssertTrue(host.modes.isEmpty, "an unconfirmed widening sent an act")
+
+        await chat.switchMode(to: .auto, confirmed: true)?.value
+        XCTAssertEqual(host.modes, [ModeAct(mode: "auto", confirmed: true)])
+        chat.session(mode: "auto")
+        await chat.switchMode(to: .plan, confirmed: true)?.value
+        XCTAssertEqual(host.modes.last, ModeAct(mode: "plan", confirmed: false), "a narrowing carries no confirm")
+    }
+
+    /// A session with no mode, or a pick of the mode it is in, sends nothing.
+    func testNoModeOrTheSameModeSendsNothing() {
+        let chat = feed()
+        chat.session(mode: "")
+        XCTAssertNil(chat.switchMode(to: .plan))
+        chat.session(mode: "plan")
+        XCTAssertNil(chat.switchMode(to: .plan))
+        XCTAssertTrue(host.modes.isEmpty)
+    }
+
+    /// Each mode's look: plan tints the input and has its placeholder, accept edits marks edit
+    /// rows Applied, auto and bypass tint amber with their line. Only the widening modes ask.
+    func testEachModesLook() {
+        XCTAssertEqual(ChatMode.allCases.map(\.rawValue), ["default", "acceptEdits", "plan", "auto", "bypassPermissions"])
+        XCTAssertEqual(ChatMode.plan.tint, .plan)
+        XCTAssertEqual(ChatMode.plan.placeholder, "Plan with Claude…")
+        XCTAssertEqual(ChatMode.acceptEdits.editLabel, "Applied")
+        XCTAssertEqual(ChatMode.default.editLabel, "Changed")
+        for mode in [ChatMode.auto, .bypassPermissions] {
+            XCTAssertEqual(mode.tint, .amber, mode.rawValue)
+            XCTAssertEqual(mode.note, "Runs without asking", mode.rawValue)
+        }
+        XCTAssertEqual(ChatMode.default.tint, .plain)
+        XCTAssertNil(ChatMode.default.placeholder)
+        XCTAssertNil(ChatMode.default.note)
+        XCTAssertEqual(ChatMode.allCases.filter(\.widens), [.acceptEdits, .auto, .bypassPermissions])
+        XCTAssertEqual(ChatMode.widenQuestion, "Runs without asking. Switch?")
     }
 }

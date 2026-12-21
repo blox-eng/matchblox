@@ -304,6 +304,48 @@ final class SessionTests: XCTestCase {
         snapshot(app, "The trust prompt and a menu answered")
     }
 
+    /// The chip by the input switches Claude's mode: plan at a tap, with its own placeholder;
+    /// auto only after "Runs without asking. Switch?", and then the amber line.
+    @MainActor
+    func testTheModeChipSwitchesTheAgentsMode() {
+        let app = launched()
+        openChat(app)
+
+        let chip = app.buttons["chat-mode"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(chip.value as? String, "Manual")
+        pickMode(app, "Plan")
+        XCTAssertTrue(waitForValue(chip, "Plan"), app.debugDescription)
+        XCTAssertEqual(app.descendants(matching: .any)["chat-draft"].placeholderValue, "Plan with Claude…")
+
+        pickMode(app, "Auto")
+        XCTAssertTrue(app.staticTexts["Runs without asking. Switch?"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertEqual(chip.value as? String, "Plan", "a cancelled widening keeps the mode")
+
+        pickMode(app, "Auto")
+        let confirm = app.buttons["Switch to Auto"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(waitForValue(chip, "Auto"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Runs without asking"].waitForExistence(timeout: 5), app.debugDescription)
+        snapshot(app, "Auto mode by the input")
+    }
+
+    @MainActor
+    private func pickMode(_ app: XCUIApplication, _ label: String) {
+        app.buttons["chat-mode"].tap()
+        let item = app.buttons[label].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+    }
+
+    @MainActor
+    private func waitForValue(_ element: XCUIElement, _ value: String) -> Bool {
+        let match = NSPredicate(format: "value == %@", value)
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: match, object: element)], timeout: 5) == .completed
+    }
+
     /// Opens api-fix, the demo's chat.
     @MainActor
     private func openChat(_ app: XCUIApplication) {

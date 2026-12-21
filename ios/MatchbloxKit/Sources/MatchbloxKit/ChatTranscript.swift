@@ -60,7 +60,8 @@ extension HostLinkCore {
         ChatLink(
             send: { line in try await self.sendChat(line, id: id, machine: machine) },
             older: { stream, before, n in _ = await self.olderChat(stream: stream, before: before, n: n) },
-            answer: { answer in try await self.answerChat(answer, id: id, machine: machine) }
+            answer: { answer in try await self.answerChat(answer, id: id, machine: machine) },
+            mode: { mode, confirmed in try await self.switchChatMode(mode, confirmed: confirmed, id: id, machine: machine) }
         )
     }
 
@@ -76,6 +77,16 @@ extension HostLinkCore {
     /// Mac, shows it.
     public func keepChatView(_ view: String, id: String, machine: String?) async throws {
         _ = try await chatAsk("chat-view", id: id, machine: machine, text: view)
+    }
+
+    /// Switches the session's agent to `mode` in its pane: the service presses Shift+Tab until
+    /// the agent shows it. `confirmed` is the person's yes to a mode that runs without asking;
+    /// the service refuses such a switch without it.
+    public func switchChatMode(_ mode: String, confirmed: Bool, id: String, machine: String?) async throws {
+        guard let pane = chatSession(id: id)?.pane, !pane.isEmpty else {
+            throw ChatReadError("This session is no longer open.")
+        }
+        _ = try await chatAsk("mode:" + pane, id: id, machine: machine, text: mode, confirmed: confirmed)
     }
 
     public func sendChat(_ line: String, id: String, machine: String?) async throws {

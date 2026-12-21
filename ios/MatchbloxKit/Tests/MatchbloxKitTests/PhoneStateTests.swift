@@ -128,6 +128,18 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertEqual(again.sessions.map(\.prompt), state.sessions.map(\.prompt))
     }
 
+    /// The desk names a Claude session's permission mode; a Codex session has none, and an
+    /// empty mode stays off the wire.
+    func testASessionCarriesItsMode() throws {
+        let json = #"{"host":"desk","sessions":[{"id":"a","pane":"%1","name":"api-fix","agent":"claude","host":"desk","word":"idle","mode":"plan"},{"id":"b","pane":"%2","name":"docs","agent":"codex","host":"desk","word":"idle"}]}"#
+        let state = try PhoneState.decode(Data(json.utf8))
+        XCTAssertEqual(state.sessions.map(\.mode), ["plan", ""])
+        let again = try PhoneState.decode(JSONEncoder().encode(state))
+        XCTAssertEqual(again.sessions.map(\.mode), ["plan", ""])
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state.sessions[1])) as? [String: Any]
+        XCTAssertNil(plain?["mode"])
+    }
+
     /// The phone writes the list's fields back as the desk does, and leaves out the empty ones.
     func testTheListsFieldsRoundTrip() throws {
         let desk = try PhoneState.decodeList(testdata("phone/demo.json"))[0]

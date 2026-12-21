@@ -39,6 +39,8 @@ private extension ChatEntry {
 struct ChatEntryRow: View {
     let row: ChatRow
     let agent: String?
+    /// The word on an edit's row: "Applied" while the agent accepts edits.
+    var editLabel = "Changed"
 
     private var entry: ChatEntry { row.entry }
 
@@ -75,7 +77,7 @@ struct ChatEntryRow: View {
                             .truncationMode(.middle)
                     }
                     if entry.kind == "diff" {
-                        Text("Changed").font(.caption).foregroundStyle(Theme.faint)
+                        Text(editLabel).font(.caption).foregroundStyle(Theme.faint)
                     }
                     if failed {
                         Image(systemName: "xmark.circle").font(.caption).accessibilityLabel("Failed")

@@ -165,6 +165,7 @@ struct ChatTranscriptView: View {
         let row = await core.chatSession(id: id)
         next.session(busy: row?.busy ?? false)
         next.session(prompt: row?.prompt)
+        next.session(mode: row?.mode ?? "")
         let frames = Task {
             for await frame in await core.openChat(id: id, host: machine, n: n) {
                 next.receive(frame)
@@ -329,7 +330,7 @@ struct ChatTranscriptView: View {
                     }
                     let rows = ChatRow.rows(feed.entries)
                     ForEach(rows) { row in
-                        ChatEntryRow(row: row, agent: currentAgent ?? agent)
+                        ChatEntryRow(row: row, agent: currentAgent ?? agent, editLabel: feed.mode?.editLabel ?? "Changed")
                             .id(row.id)
                             .transition(entryTransition)
                         ForEach(feed.chosen.filter { Self.holds(row, $0.after) }) { chosen in
@@ -466,6 +467,7 @@ struct ChatTranscriptView: View {
         guard id == activeID, !Task.isCancelled else { return }
         feed?.session(busy: row?.busy ?? false)
         feed?.session(prompt: row?.prompt)
+        feed?.session(mode: row?.mode ?? "")
         needsPermission = row?.permits == true && row?.prompt == nil
     }
 
@@ -476,33 +478,52 @@ struct ChatTranscriptView: View {
     }
 
     private var composer: some View {
-        HStack(spacing: 8) {
-            TextField("Message", text: $draft)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(send)
-            Button {
-                if choosingDestination {
-                    choosingDestination = false
-                    destination = nil
-                } else {
-                    choosingDestination = true
-                    Task { await loadDestinations() }
+        VStack(alignment: .leading, spacing: 4) {
+            if let line = feed?.modeRefusal ?? feed?.mode?.note {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(feed?.modeRefusal != nil ? Theme.muted : Theme.warn)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("chat-mode-line")
+            }
+            HStack(spacing: 8) {
+                if let feed, let mode = feed.mode {
+                    ChatModeChip(mode: mode) { next, confirmed in
+                        _ = feed.switchMode(to: next, confirmed: confirmed)
+                    }
                 }
-            } label: {
-                Image(systemName: "arrow.left.arrow.right").frame(minWidth: 36, minHeight: 44)
+                TextField(feed?.mode?.placeholder ?? "Message", text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(send)
+                Button {
+                    if choosingDestination {
+                        choosingDestination = false
+                        destination = nil
+                    } else {
+                        choosingDestination = true
+                        Task { await loadDestinations() }
+                    }
+                } label: {
+                    Image(systemName: "arrow.left.arrow.right").frame(minWidth: 36, minHeight: 44)
+                }
+                .accessibilityLabel("Hand off")
+                Button(action: send) {
+                    Image(systemName: "arrow.up").frame(minWidth: 36, minHeight: 44)
+                }
+                .disabled(feed == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Send message")
             }
-            .accessibilityLabel("Hand off")
-            Button(action: send) {
-                Image(systemName: "arrow.up").frame(minWidth: 36, minHeight: 44)
-            }
-            .disabled(feed == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .accessibilityLabel("Send message")
+            .padding(4)
+            .modifier(ChatModeTint(color: feed?.mode?.color))
         }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.35, dampingFraction: 0.85),
+                   value: feed?.modeRefusal ?? feed?.mode?.note)
         .buttonStyle(.plain)
         .disabled(operationInProgress || waitingFor != nil)
         .padding(.horizontal, 12)
         #if os(iOS)
         .sensoryFeedback(.impact(weight: .light), trigger: sent)
+        .sensoryFeedback(.warning, trigger: feed?.modeRefusal) { _, refusal in refusal != nil }
         #endif
     }
 
