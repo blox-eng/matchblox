@@ -301,7 +301,7 @@ func TestPeerChainDrawsItsFuse(t *testing.T) {
 	}
 	peer.Chains = &state.ChainsView{Chains: []chains.Chain{c}}
 	m, _ := twoHosts(t, hostState(sess(1, "hearth-api", "%1", nil)), peer)
-	m = consoleOn(m)
+	m = consoleOn(m).byChain()
 	frame := plainFrame(m)
 	for _, name := range []string{"flint-auth@ws-1", "spark-docs@ws-1"} { // the chain's head holds the first name
 		if !strings.Contains(lineWith(strings.Split(frame, "\n"), name), "├") && !strings.Contains(lineWith(strings.Split(frame, "\n"), name), "└") {

@@ -11,8 +11,8 @@ The header is one row. It shows the mark, the host, one chip for each
 repo, and `● N need you`. A chip shows that repo's matches. The count
 is every wait, on every host and in every chain.
 
-The list draws `NEEDS YOU`, then `WORKING`, `QUIET` and `HELD`: the same
-four groups as the full list and the phone. A turn that ended after you
+The list draws `NEEDS YOU`, then `WORKING`, `IN BACKGROUND`, `QUIET` and
+`HELD`. A turn that ended after you
 last gave the keys is `QUIET` with a `✓`. The row's time is `now` for
 the first minute, then its age. `⏎` on that row gives the keys, and the
 `✓` goes. `↑` and `↓` do not. An agent that the list first sees at rest,
@@ -73,13 +73,15 @@ search. See [Keys](keys.md).
 
 The console opens on Sessions: the list of every match at the left, and
 the chat of the chosen match at the right. The list puts each match in
-one of four groups:
+one of five groups, by its own state. The phone has no `IN BACKGROUND`: a
+match of that group is in its `WORKING`:
 
 | Group | A match is here when |
 |---|---|
 | `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. A pull request it drives waits for your merge, and it does not work. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`) and it does not work. Or its turn ended today and it waits for input (`waits`, `paused`). Or its change has a review card: see [Review before the push](review.md). |
-| `WORKING` | It is `busy`, `agents`, `tests` or `shell`. |
-| `QUIET` | Everything else: a turn that ended (`✓`), `idle`, `cold`, `stale` and `out`. A finished turn's time is `now` for the first minute, then its age; `⏎` gives the keys and its `✓` goes. |
+| `WORKING` | A turn runs (`busy`), or its subagents do (`agents`, `tests`). |
+| `IN BACKGROUND` | Its turn ended, and a shell it started still runs. The row says for how long. |
+| `QUIET` | Everything else: a turn that ended (`✓`), `idle`, `cold`, `stale` and `out`, and `?`, a match that nothing reads. A finished turn's time is `now` for the first minute, then its age; `⏎` gives the keys and its `✓` goes. |
 | `HELD` | You parked it (`z`), or the stoker holds it and it asks nothing. |
 
 A held match, parked by you or held by the stoker, is in `HELD` and
@@ -92,13 +94,6 @@ read, the match shows in `NEEDS YOU`, and the header counts it. See
 and cold is `QUIET`.
 Otherwise a match is in the first group whose rule holds. So a match the
 stoker holds is in `NEEDS YOU` while it asks, and the header counts it.
-
-A held match of a chain also leaves a faint line where it sat in its
-chain's block: `Held until 23:30 · below`, or `Held · below`. A chain is
-a block while two or more of its matches are not held (a match that
-waits to start counts). The one match left is a plain row with its
-chain's tag, such as `≋ hearth`. A block's head line counts its matches
-and its step: `step 1 of 3 · 2`; the stoker's own agent is neither.
 
 Inside a group, your own order comes first: in the Mac app, drag a
 session, or a chain by its head, to its place in its group. Each
@@ -124,37 +119,46 @@ drag.
 
 Sessions with the same use, and sessions you have not used, keep the
 need order: the oldest wait or the oldest start first, and `QUIET` the
-newest first. A phone and a desk show the same order. A group with no
+newest first. A group with no
 match takes no row: the header's count says it.
 
 Before the first sample, the list says `reading your matches…`. A list
 that the screen cuts says what it hides, and how many of those need you:
 `↓ 3 more · 1 needs you` under the rows, `↑ 2 more` over them.
 
-A row is one line: the match, the name (with `@ws-1` for a match of
-another host while the list shows more than one host), the wait or the
-pull request's badge (`#4551 ci`) at the right, then the agent's mark
-(`✻` Claude Code, `❋` Codex, `⬢` Grok Build (formerly Cursor), `▣` OpenCode, `·` any other). A
-row has a second line only when its match needs you, with what it asks,
-or when it is the chosen row, with what it does. A held row says why:
-`held by the stoker · not the priority`, or `parked by you · z lets it
-go`.
+A row is one line: the match, the agent's mark (`✻` Claude Code, `❋`
+Codex, `⬢` Grok Build (formerly Cursor), `▣` OpenCode, `·` any other) and
+the name, with `@ws-1` for a match of another host while the list shows
+more than one host. At the right is its pull request:
+`#4551 ci 6/9`. With more than one, it is the one that needs you most and
+how many more: `#4551 ci failed +4`. With none, it is the time in state. See
+[Ships](ships.md#in-the-list) for each word. What waits on you goes first:
+`unreviewed`, `review`, `not held` or `sign in by hand`.
+
+`→` opens the chosen row, and `→` again closes it; a tap on a row does the
+same. An open row says what the match asks or does, then each pull request
+on its track with its whole note, its chains with how many of their other
+matches are in each state (`≋ login  ╿1 ✦3`), and what waits in its inbox:
+`✉ 20, full` means that new messages drop the oldest. `v` turns the whole
+list: one line, everything, names only. The console keeps your choice.
 
 The list shows only sessions. A pull request that no session drives has
 no row, and it does not count as needing you (see [Ships](ships.md)). A
 session outside tmux is a row by its process: its line says it takes no
 text.
 
-A chain is a head row, `≋ login   step 2 of 3 · 3`, then its members in
-step order, each with a link (`├`, the last `└`). The chain sits in the
-group of its most urgent member, and all its members draw under its head
-there. Each group's count counts only the matches in that state.
+A `≋` after a name says that the match is in a chain. The marks of the
+chosen match's chains light up. `C` groups the list by chain, and `C` again
+by state. By chain, each chain is a head row with how many of its matches
+are in each state, `≋ login   ╿1 ✦3 ◦2`, then its members in team order,
+held ones too, each with a link (`├`, the last `└`). The chain that needs
+you most is first, and the matches in no chain are last. A tap on a head
+folds the chain.
 
-A member whose tmux server stopped waits for `matchblox recover`. So does a member whose pane tmux keeps dead, one that the OS killed, and one whose end matchblox cannot read. It
-stays in its team, after the live members: `└ ◌ kindle-web    waits for
-recover`, in its own lavender color. The head counts it apart: `step 2
-of 3 · 2 + 1 wait`. A team whose members all wait reads `3 wait` and
-sits last in `QUIET`. A match that waits in two teams is one row, in the
+A member whose tmux server stopped waits for `matchblox recover`. So does a member whose pane tmux keeps dead, one that the OS killed, and one whose end matchblox cannot read. By
+chain, it stays in its team, after the live members: `└ ◌ kindle-web
+waits for recover`, in its own lavender color, and the head counts it:
+`◌1`. By state, it is last in `QUIET`. A match that waits in two teams is one row, in the
 first team. `↑` `↓` choose a waiting row too. Its second line says why
 it waits, since when, and what the keys do: `its server stopped 22:14 · ⏎
 reopen · m menu` (a day, `19 Nov`, when it was not today). A member
@@ -190,7 +194,8 @@ the pane only when no report exists.
 
 - **Claude Code** reports its state in its own files. `waiting` puts the
   match in `NEEDS YOU`, with the reason Claude Code gives (`permission
-  prompt`, `input needed`). `busy` and `shell` put it in `WORKING`. At
+  prompt`, `input needed`). `busy` puts it in `WORKING`, and `shell`, a
+  turn that ended with a shell still running, in `IN BACKGROUND`. At
   `idle`, a turn that ended on a question asks, and a turn that ended
   today waits.
 - **OpenCode** reports its state through the plugin that the setup step
@@ -644,10 +649,10 @@ match that started it; `matchblox chain rename hearth web`, run in a
 shell, names it `web`. See [chains](agents.md#chains) for what a match
 hears and what a chain grants.
 
-In the list, a chain is a head row with its members under it (see
-[The list](#the-list)). When the chosen session is in a chain, the links
-of that chain light up. A match in two chains shows the chain that formed
-first. A match is never drawn twice.
+In the list, `C` shows each chain with its members under it (see
+[The list](#the-list)). A match in two chains has its row in the chain
+that formed first, and the other chain names that one: `└ ✦ landing · in
+login`.
 
 A match whose tmux server is gone stays in its teams. It waits there
 until `matchblox recover` reopens it, or until the recovery record
@@ -684,8 +689,8 @@ its head:
   (`› what should hearth's stoker do?`).
 
 With the agent beside the list, `g` does not open the room. It shows the
-chain's agents side by side: up to 4 members' own panes on the right, most
-urgent first, and `▸` in the list for each one on screen. `G` opens the
+chain's agents side by side: up to 4 members' own panes on the right, in
+team order, and `▸` in the list for each one on screen. `G` opens the
 room. See [Keys](keys.md#the-chain-view-beside-the-list).
 
 On a phone the room takes the screen, and `◂` goes back to the list.
@@ -868,7 +873,9 @@ Each row starts with a match:
 |---|---|---|
 | `╿` | asks, waits, paused | The agent needs you. The match is struck, and its head breathes while it asks. |
 | `✓` | done | The last turn ended after you last gave the keys. The row is in `QUIET`. |
-| `✦` | busy, agents, tests, shell | The agent works. The match burns. `agents`: its turn ended and its subagents still work, and their results start its next turn. It does not need you. |
+| `◦` | shell | Its turn ended, and a shell it started still runs. |
+| `?` | | Nothing reads this match, so matchblox does not say how it is. |
+| `✦` | busy, agents, tests | The agent works. The match burns. `agents`: its turn ended and its subagents still work, and their results start its next turn. It does not need you. |
 | `╽` | held | The stoker holds it, or you parked it. |
 | `╵` | idle, cold, stale, out | The agent rests. `out`: the plan's limit stops it, and the row says when it can work again: `19:50`, or the weekday when that is more than a day away. A session left a day or more keeps its word: `cold`, `stale`. |
 

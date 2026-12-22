@@ -495,6 +495,7 @@ func TestAnAskingChainStokerIsANeed(t *testing.T) {
 	asker(&asks)
 	board, _ := chainBoard(t, 160, asks, "")
 	room, _ := hearthOpen(t, 160, asks)
+	board.viewPrefs.List, room.viewPrefs.List = viewAll, viewAll
 	for name, m := range map[string]Model{"board": board, "room": room} {
 		need := needRows(m)
 		if !slices.ContainsFunc(need, func(s sample.Session) bool { return s.Pane == stokerPane }) {
@@ -506,7 +507,7 @@ func TestAnAskingChainStokerIsANeed(t *testing.T) {
 		if !strings.Contains(plainFrame(m), "merge #812 now?") {
 			t.Errorf("%s: the card does not say the ask:\n%s", name, plainFrame(m))
 		}
-		if f := plainFrame(m); !strings.Contains(f, "╿ hearth's stoker") || strings.Contains(f, "stoker-s1") {
+		if f := plainFrame(m); !strings.Contains(f, "╿ · hearth's stoker") || strings.Contains(f, "stoker-s1") {
 			t.Errorf("%s: the card is not named hearth's stoker (ruling 42):\n%s", name, f)
 		}
 	}
@@ -529,7 +530,7 @@ func TestAChainStokerWhoseRunIsOffIsNoCard(t *testing.T) {
 					t.Errorf("run %s, %s: the stoker's agent is a card", name, where)
 				}
 			}
-			if f := plainFrame(m); strings.Contains(f, "stoker-s1") || strings.Contains(f, "╿ hearth's stoker") {
+			if f := plainFrame(m); strings.Contains(f, "stoker-s1") || strings.Contains(f, "╿ · hearth's stoker") {
 				t.Errorf("run %s, %s: the stoker's agent is drawn:\n%s", name, where, f)
 			}
 		}

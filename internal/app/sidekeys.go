@@ -319,6 +319,12 @@ func (m Model) listKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 		cmd = m.turnSpace(-1)
 	case bkey.Matches(k, sk.Unhide):
 		cmd = m.unhide()
+	case bkey.Matches(k, sk.OpenRow) && ok && m.footAt == 0:
+		m.flipRow(paneOf(s))
+	case bkey.Matches(k, sk.View):
+		m.turnView()
+	case bkey.Matches(k, sk.ByChain):
+		m.turnChains()
 	case bkey.Matches(k, bk.Room) && m.besideMode():
 		cmd = m.boardChainOf(s, ok)
 	case bkey.Matches(k, bk.Chain) && m.besideMode():

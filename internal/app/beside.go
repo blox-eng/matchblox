@@ -724,17 +724,14 @@ func (m Model) chainToggle(s sample.Session, ok bool) (tea.Model, tea.Cmd) {
 }
 
 // chainBeside shows up to chainMost members of chain k that run in tmux,
-// in the list's order, one pane each beside the list.
+// in team order, one pane each beside the list.
 func (m Model) chainBeside(k chainKey) (tea.Model, tea.Cmd) {
-	at := map[paneKey]sample.Session{}
-	for _, s := range m.sideSessions() {
-		at[paneOf(s)] = s
-	}
+	order := m.sideOrder()
+	mates, _ := m.members(k)
 	var on []paneKey
-	for _, p := range m.sideOrder() {
-		s, ok := at[p]
-		if in, member := m.chainKeyOf(s); ok && member && in == k && s.Pane != "" && len(on) < chainMost {
-			on = append(on, p)
+	for _, s := range mates {
+		if s.Pane != "" && len(on) < chainMost && slices.Contains(order, paneOf(s)) {
+			on = append(on, paneOf(s))
 		}
 	}
 	name := m.chainLabel(k)

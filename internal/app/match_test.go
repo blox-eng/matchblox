@@ -55,8 +55,8 @@ func textOf(row []inked, from, to int) string {
 // where the name starts, after its match and a space.
 func headOf(cells [][]inked, name string) (y, x int, ok bool) {
 	for y, row := range cells {
-		for x := 2; x+len(name) <= len(row); x++ {
-			if textOf(row, x, x+len(name)) == name && strings.Contains("✦✧╿│·", row[x-2].ch) && row[x-1].ch == " " {
+		for x := 4; x+len(name) <= len(row); x++ {
+			if textOf(row, x, x+len(name)) == name && strings.Contains("✦✧╿│·", row[x-4].ch) && row[x-1].ch == " " { // the agent's mark is between
 				return y, x, true
 			}
 		}
@@ -108,7 +108,7 @@ func TestOnlyWaitingAndFireMove(t *testing.T) {
 					continue
 				}
 				moved++
-				name, _, _ := strings.Cut(strings.TrimSpace(textOf(b[y], x+2, len(b[y]))), " ")
+				name, _, _ := strings.Cut(strings.TrimSpace(textOf(b[y], x+4, len(b[y]))), " ")
 				name, _, _ = strings.Cut(name, "@") // another host's row names it
 				s, ok := byName[strings.TrimSuffix(name, "…")]
 				for full, x := range byName {
@@ -159,7 +159,7 @@ func TestNoMotionShowsTheEndState(t *testing.T) {
 	if !ok {
 		t.Fatalf("no card of %s:\n%s", s.Name, ansi.Strip(first))
 	}
-	if got := cells[y][x-2]; got.ch != "✦" || got.fg != "flame" {
+	if got := cells[y][x-4]; got.ch != "✦" || got.fg != "flame" {
 		t.Errorf("no motion shows the burning match at once: %+v", got)
 	}
 	if got := cells[y][x]; got.fg != "fg" {

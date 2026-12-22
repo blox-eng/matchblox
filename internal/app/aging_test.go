@@ -98,7 +98,7 @@ func TestAnOutSessionSaysUntilWhen(t *testing.T) {
 	}
 	m := sideOnPane(t, 160, st, out)
 	at := back.Local().Format("15:04")
-	if out := ansi.Strip(m.render()); !strings.Contains(out, "✻ out") || !regexp.MustCompile(at+` +✻`).MatchString(out) { // the chat's word, the row's time
+	if out := ansi.Strip(m.render()); !strings.Contains(out, "✻ out") || !regexp.MustCompile(`╵ ✻ .*`+at).MatchString(out) { // the chat's word, the row's time
 		t.Fatalf("no out %s in\n%s", at, out)
 	}
 	if g := m.groupOf(sample.Session{Out: back}); g != groupQuiet {

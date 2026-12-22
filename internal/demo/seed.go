@@ -52,23 +52,23 @@ func demoShips(_ context.Context, sessions []sample.Session, _ *gitscan.Report) 
 	for _, s := range sessions {
 		owner[s.Name] = ships.SessionRef{Pane: s.Pane, ID: s.SessionID, Name: s.Name}
 	}
-	ship := func(n int, session, title, kind, note string, stage int, age time.Duration) ships.Ship {
+	ship := func(n int, session, title, kind, word, note string, stage int, age time.Duration) ships.Ship {
 		repo := "hearth/" + session
 		since := fixtureNow.Add(-age)
 		sh := ships.Ship{Repo: repo, Number: n, Title: title, URL: fmt.Sprintf("https://example.com/%s/pull/%d", repo, n),
-			Session: owner[session], Evidence: ships.Created, Stage: stage, Kind: kind, Note: note, Since: since}
+			Session: owner[session], Evidence: ships.Created, Stage: stage, Kind: kind, Word: word, Note: note, Since: since}
 		for i := 0; i <= stage; i++ {
 			sh.Stages[i].At = since.Add(-time.Duration(stage-i) * 25 * time.Minute)
 		}
 		sh.Stages[stage].Note = note
 		return sh
 	}
-	waits := ship(214, "ember-billing", "Invoice export as CSV and PDF", ships.WaitsForYou, "green · waits for your merge", ships.StageGreen, 6*time.Minute)
+	waits := ship(214, "ember-billing", "Invoice export as CSV and PDF", ships.WaitsForYou, "merge?", "green · waits for your merge", ships.StageGreen, 6*time.Minute)
 	waits.Merge = []string{"gh", "pr", "merge", "214", "--squash", "-R", waits.Repo}
 	return ships.Report{At: fixtureNow, InFlight: 3, Ships: []ships.Ship{
-		ship(219, "hearth-api", "Rate limits on the public API", ships.Running, "CI · 6 of 9 jobs", ships.StageCI, 4*time.Minute),
+		ship(219, "hearth-api", "Rate limits on the public API", ships.Running, "ci 6/9", "CI · 6 of 9 jobs", ships.StageCI, 4*time.Minute),
 		waits,
-		ship(205, "flint-auth", "Refresh tokens that rotate", ships.Stuck, "conflicts with main", ships.StageCI, 40*time.Minute),
-		ship(198, "spark-docs", "The 1.0 docs", ships.Done, "live", ships.StageLive, 2*time.Hour),
+		ship(205, "flint-auth", "Refresh tokens that rotate", ships.Stuck, "conflicts", "conflicts with main", ships.StageCI, 40*time.Minute),
+		ship(198, "spark-docs", "The 1.0 docs", ships.Done, "live", "live", ships.StageLive, 2*time.Hour),
 	}}
 }

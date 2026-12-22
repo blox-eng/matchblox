@@ -39,6 +39,9 @@ the line empty and a question on the screen; else it types.
 | `[`, `]` | In the list, previous and next repo space. `Esc` shows all. |
 | `h` | In the list, on a hidden host, shows that host in all hosts again. Machine › Hosts then ticks the host. On another host, a notice says what `h` does. |
 | `g` | In the list, shows only the chain of the chosen session: its room. `Esc` shows all. With the agent beside the list, `g` instead shows up to 4 of the chain's agents side by side, each in its own pane, and the list marks them `▸`. `g` again, or `Esc`, shows one agent again: the chosen row's. |
+| `→` | In the list, opens the chosen row: what the session does, each pull request on its track, its chains and its inbox. `→` again closes it. |
+| `v` | In the list, turns how much each row says: one line, everything, names only. |
+| `C` | In the list, groups the sessions by chain, and again by state. |
 | `G` | With the agent beside the list, opens the room of the chosen session's chain, as `g` does without it. |
 | `⌥s` | Opens the room of the chosen session's chain, as `g` does. A session in no chain opens its chain of one, which the host's stoker drives. In the matchblox app, `⌥s` types `s` in the line, and the belt's `g` opens the room. |
 | `/` | In the list, searches the list. |

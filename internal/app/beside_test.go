@@ -872,19 +872,11 @@ func TestGOpensTheChainBeside(t *testing.T) {
 
 func TestAChainViewShowsAtMostFour(t *testing.T) {
 	six := []string{"kindle-web", "flint-auth", "hearth-api", "spark-search", "hearth-limits", "flint-api"}
-	m, tm := chainShown(t, chainOf(t, six...))
-	var drawn []string
-	for _, k := range m.sideOrder() {
-		for _, s := range m.sideSessions() {
-			if paneOf(s) == k && slices.Contains(six, s.Name) && !slices.Contains(drawn, s.Name) {
-				drawn = append(drawn, s.Name)
-			}
-		}
-	}
+	_, tm := chainShown(t, chainOf(t, six...))
 	r := respawned(tm)
-	for i, n := range drawn {
+	for i, n := range six {
 		if on := strings.Contains(r, "sh "+n+" "); on != (i < 4) {
-			t.Errorf("%s (drawn %d) on screen: %v in %q", n, i+1, on, r)
+			t.Errorf("%s (member %d) on screen: %v in %q", n, i+1, on, r)
 		}
 	}
 	if n := strings.Count(r, "split-window"); n != 3 {

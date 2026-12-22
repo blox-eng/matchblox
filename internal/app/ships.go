@@ -20,6 +20,7 @@ const (
 	shipWaits   = "waits-for-you"
 	shipStuck   = "stuck"
 	shipDone    = "done"
+	shipUnknown = "unknown"
 	stageLive   = 4
 )
 

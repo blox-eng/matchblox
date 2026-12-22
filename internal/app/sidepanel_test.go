@@ -139,7 +139,7 @@ func TestNoChoiceMeansTheFirstInOrder(t *testing.T) {
 }
 
 func TestChainLinksLightWhenAMemberIsChosen(t *testing.T) {
-	m := loginChain(t, nil)
+	m := loginChain(t, nil).byChain()
 	other := boardMatch("spark-docs", time.Hour)
 	m.all.sessions = append(m.all.sessions, other)
 	lit := func(at paneKey) string {
@@ -194,7 +194,7 @@ func TestACutListSaysHowManyAreBelow(t *testing.T) {
 // TestAWaitingMateDrawsInItsTeam: a member that waits for recover draws
 // under its chain's head, after the live members, in the wait color.
 func TestAWaitingMateDrawsInItsTeam(t *testing.T) {
-	m := waitingLogin(t, "kindle-web")
+	m := waitingLogin(t, "kindle-web").byChain()
 	out := m.sidePanel(60, 20)
 	plain := plainLines(out)
 	head := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, "≋ login") })
@@ -205,10 +205,10 @@ func TestAWaitingMateDrawsInItsTeam(t *testing.T) {
 	if !strings.Contains(plain[row], "waits for recover") || !strings.Contains(plain[row], "└") {
 		t.Fatalf("row %q, want the last link and waits for recover", plain[row])
 	}
-	if !strings.Contains(plain[head], "step 2 of 3 · 2 + 1 wait") {
-		t.Fatalf("head %q, want step 2 of 3 · 2 + 1 wait", plain[head])
+	if !strings.Contains(plain[head], "╿1 ✦1 ◌1") {
+		t.Fatalf("head %q, want ╿1 ✦1 ◌1", plain[head])
 	}
-	if !strings.Contains(out[row], m.st.wait.Render("◌ kindle-web")) || !strings.Contains(out[head], m.st.wait.Render("1 wait")) {
+	if !strings.Contains(out[row], m.st.wait.Render("◌ kindle-web")) || !strings.Contains(out[head], m.st.wait.Render("◌1")) {
 		t.Fatalf("the waiting row or the head's wait is not in the wait color:\n%q\n%q", out[head], out[row])
 	}
 }
@@ -220,31 +220,27 @@ func TestATeamOfWaitingMatesStillDraws(t *testing.T) {
 	plain := plainLines(m.sidePanel(60, 20))
 	text := strings.Join(plain, "\n")
 	idle := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, "QUIET") })
-	head := slices.IndexFunc(plain, func(l string) bool { return strings.Contains(l, "≋ login") })
-	if idle < 0 || head < idle || strings.Count(text, "◌ ") != 3 || strings.Contains(text, "NEEDS YOU") {
+	if idle < 0 || strings.Count(text, "◌ ") != 3 || strings.Contains(text, "NEEDS YOU") {
 		t.Fatalf("the waiting team does not draw in QUIET:\n%s", text)
 	}
 	// No live row is drawn: the list chooses the first waiting row, and it
 	// takes its second line.
-	if !strings.Contains(plain[head], "3 wait") || !strings.Contains(plain[head+1], "▌  ├ ◌ kindle-web") || !strings.Contains(plain[head+4], "└ ◌ wick-mobile") {
-		t.Fatalf("head %q, first row %q, last row %q", plain[head], plain[head+1], plain[head+4])
+	if !strings.Contains(plain[idle], "QUIET · 3") || !strings.HasPrefix(plain[idle+1], "▌") || !strings.Contains(plain[idle+1], "◌ kindle-web") || !strings.Contains(plain[idle+4], "◌ wick-mobile") {
+		t.Fatalf("head %q, first row %q, last row %q", plain[idle], plain[idle+1], plain[idle+4])
 	}
 }
 
 // TestNoWaitingMateNoChange: a doc with no member that waits draws the list
 // as it did before a member could wait.
 func TestNoWaitingMateNoChange(t *testing.T) {
-	const before = " \x1b[38;2;119;111;96mNEEDS YOU · 1\x1b[m\x1b[38;2;119;111;96m  −\x1b[m                                           \n \x1b[1;38;2;195;165;106m≋ login\x1b[m                                    \x1b[38;2;166;157;141mstep 2 of 3 · 3\x1b[m \n\x1b[38;2;195;165;106m▌\x1b[m  \x1b[38;2;195;165;106m├\x1b[m \x1b[38;2;119;111;96m│\x1b[m \x1b[1;38;2;235;230;220mkindle-web\x1b[m                                      \x1b[38;2;166;157;141m10m\x1b[m \x1b[38;2;166;157;141m✻\x1b[m\n   \x1b[38;2;195;165;106m│\x1b[m   \x1b[38;2;119;111;96msaid \x1b[m                                                \n   \x1b[38;2;195;165;106m├\x1b[m \x1b[1;38;2;119;111;96m│\x1b[m \x1b[1;38;2;235;230;220mflint-auth\x1b[m                                       \x1b[38;2;166;157;141m4m\x1b[m \x1b[38;2;166;157;141m✻\x1b[m\n   \x1b[38;2;195;165;106m│\x1b[m   \x1b[38;2;119;111;96mwaits: approval\x1b[m                                      \n   \x1b[38;2;195;165;106m└\x1b[m \x1b[38;2;119;111;96m│\x1b[m \x1b[38;2;235;230;220mwick-mobile\x1b[m                                        \x1b[38;2;166;157;141m\x1b[m \x1b[38;2;166;157;141m✻\x1b[m\n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n                                                            \n \x1b[38;2;195;165;106m+ new\x1b[m                                                      "
 	plain := loginChain(t, nil)
 	st := loginState(nil)
 	for _, s := range st.Sessions {
 		st.Chains.Mates = append(st.Chains.Mates, state.MateView{Member: memberOf(s)})
 	}
 	mates := boardModel(t, st)
-	for name, m := range map[string]Model{"no mates": plain, "mates with no wait": mates} {
-		if got := strings.Join(m.sidePanel(60, 20), "\n"); got != before {
-			t.Errorf("%s: the list changed:\n%q", name, got)
-		}
+	if got, want := strings.Join(mates.sidePanel(60, 20), "\n"), strings.Join(plain.sidePanel(60, 20), "\n"); got != want {
+		t.Errorf("mates with no wait change the list:\n%q\n%q", got, want)
 	}
 	// A member that is gone with no wait (its pane lives, no agent shows)
 	// draws no waiting row.

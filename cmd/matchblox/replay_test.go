@@ -427,6 +427,8 @@ func keyMsg(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":
 		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "right":
+		return tea.KeyPressMsg{Code: tea.KeyRight}
 	case "up":
 		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
@@ -602,7 +604,7 @@ func replayAt(t *testing.T, z replaySize) {
 	// chosen is a screen whose chosen row is name's: its line starts with
 	// the selection mark, its number, a chain's link, then the match.
 	chosen := func(name string) func(string) bool {
-		re := regexp.MustCompile(`▌[1-9 ] (?:[├└] )?\S+ ` + regexp.QuoteMeta(name))
+		re := regexp.MustCompile(`▌[1-9 ] (?:[├└] )?\S+ \S+ ` + regexp.QuoteMeta(name))
 		return func(s string) bool { return re.MatchString(s) }
 	}
 	// tapOn clicks the first cell of text on the screen, as a thumb or a
@@ -640,8 +642,8 @@ func replayAt(t *testing.T, z replaySize) {
 	const flint, kindle = "%2", "%5" // the panes of flint-auth and kindle-web
 	steps := []step{
 		// The list: every session in its group, and the chat of the first,
-		// kindle-web, beside it.
-		{name: "the console", at: 1300 * time.Millisecond, pane: kindle, ok: has("need you", "NEEDS YOU", "flint-auth")},
+		// flint-auth, beside it: it has waited longest.
+		{name: "the console", at: 1300 * time.Millisecond, pane: flint, ok: has("need you", "NEEDS YOU", "flint-auth")},
 		// flint-auth asks: its chat shows the question's options as the pane
 		// draws them, with the descriptions. The transcript's short form,
 		// which a slow run can draw first, has none.
@@ -655,12 +657,12 @@ func replayAt(t *testing.T, z replaySize) {
 			return has("sent 2 to flint-auth", "● 3 need you")(s) && !strings.Contains(s, "Should a refresh also rotate")
 		}},
 		{name: "it works", at: 7400 * time.Millisecond, pane: flint, ok: func(s string) bool {
-			return has("✦ flint-auth")(s) && !strings.Contains(s, "sent 2 to flint-auth")
+			return has("✦ ✻ flint-auth")(s) && !strings.Contains(s, "sent 2 to flint-auth")
 		}},
 		// esc gives the keys to the list; ↑ and ↓ choose kindle-web, which
-		// asks for permission.
+		// asks for permission, and → opens its row.
 		{name: "the list", at: 9 * time.Second, key: "esc", pane: flint, ok: has("in the list")},
-		{name: "kindle-web asks", at: 10500 * time.Millisecond, do: walk("kindle-web"), pane: kindle, ok: func(s string) bool {
+		{name: "kindle-web asks", at: 10500 * time.Millisecond, do: walk("kindle-web"), key: "right", pane: kindle, ok: func(s string) bool {
 			// Beside the list, the preview of kindle-web's pane comes a
 			// moment after the last arrow; a slow run reads the screen
 			// before it. The phone shows no chat beside the list. The row
@@ -670,10 +672,10 @@ func replayAt(t *testing.T, z replaySize) {
 		// g opens kindle-web's chain, login: the list shows only the chain,
 		// and its room takes the chat's place. esc closes it.
 		{name: "one chain", at: 13 * time.Second, key: "g", ok: func(s string) bool {
-			return has("CHAIN login", "≋ login", "kindle-web")(s) && !strings.Contains(s, "spark-docs")
+			return has("CHAIN login", "kindle-web")(s) && !strings.Contains(s, "spark-docs")
 		}},
 		{name: "every chain", at: 16 * time.Second, key: "esc", pane: kindle, ok: func(s string) bool {
-			return has("≋ login", "spark-docs")(s) && !strings.Contains(s, "CHAIN login")
+			return has("kindle-web ≋", "spark-docs")(s) && !strings.Contains(s, "CHAIN login")
 		}},
 	}
 	if phone {
@@ -851,22 +853,22 @@ func TestSkeletonCatchesAChangedScreen(t *testing.T) {
 func demoShips(clk *clock) service.ShipsSource {
 	return func(context.Context, []sample.Session, *gitscan.Report) ships.Report {
 		at := clk.Now()
-		ship := func(n int, pane, name, title, kind, note string, stage int, age time.Duration) ships.Ship {
+		ship := func(n int, pane, name, title, kind, word, note string, stage int, age time.Duration) ships.Ship {
 			sh := ships.Ship{Repo: "hearth/" + name, Number: n, Title: title, URL: "https://example.com/hearth/" + name + "/pull/" + fmt.Sprint(n),
-				Session: ships.SessionRef{Pane: pane, Name: name}, Evidence: "created", Stage: stage, Kind: kind, Note: note, Since: at.Add(-age), Age: age}
+				Session: ships.SessionRef{Pane: pane, Name: name}, Evidence: "created", Stage: stage, Kind: kind, Word: word, Note: note, Since: at.Add(-age), Age: age}
 			for i := 0; i <= stage; i++ {
 				sh.Stages[i].At = at.Add(-age - time.Duration(stage-i)*25*time.Minute)
 			}
 			sh.Stages[stage].Note = note
 			return sh
 		}
-		waits := ship(4552, "%8", "ember-billing", "Invoice export as CSV and PDF", ships.WaitsForYou, "green · waits for your merge", ships.StageGreen, 6*time.Minute)
+		waits := ship(4552, "%8", "ember-billing", "Invoice export as CSV and PDF", ships.WaitsForYou, "merge?", "green · waits for your merge", ships.StageGreen, 6*time.Minute)
 		waits.Merge = []string{"gh", "pr", "merge", "4552", "--squash", "-R", "hearth/ember-billing"}
 		return ships.Report{At: at, InFlight: 3, Ships: []ships.Ship{
-			ship(4551, "%1", "hearth-api", "Rate limits on the public API", ships.Running, "CI · 6 of 9 jobs", ships.StageCI, 4*time.Minute),
+			ship(4551, "%1", "hearth-api", "Rate limits on the public API", ships.Running, "ci 6/9", "CI · 6 of 9 jobs", ships.StageCI, 4*time.Minute),
 			waits,
-			ship(4545, "%2", "flint-auth", "Refresh tokens that rotate", ships.Stuck, "conflicts with main", ships.StageCI, 40*time.Minute),
-			ship(4540, "%3", "spark-docs", "The 1.0 docs", ships.Done, "live", ships.StageLive, 2*time.Hour),
+			ship(4545, "%2", "flint-auth", "Refresh tokens that rotate", ships.Stuck, "conflicts", "conflicts with main", ships.StageCI, 40*time.Minute),
+			ship(4540, "%3", "spark-docs", "The 1.0 docs", ships.Done, "live", "live", ships.StageLive, 2*time.Hour),
 		}}
 	}
 }

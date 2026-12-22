@@ -647,9 +647,10 @@ type Model struct {
 	// session ctrl+o went into.
 	listOff, listSet, listOne bool
 	footAt                    int
-	barFoot                   []barPart    // the bar: the parts of the foot it shows
-	footSaid                  string       // the list: the parts it last gave the bar
-	sideFold                  map[int]bool // by desklist group
+	barFoot                   []barPart // the bar: the parts of the foot it shows
+	footSaid                  string    // the list: the parts it last gave the bar
+	sideFold                  map[foldKey]bool
+	rowOpen                   paneKey // the row that shows its lines, besides the chosen view
 	sidePlace                 sidePlace
 	sideTip                   int
 	sideHost                  string // the host whose trouble the host place shows

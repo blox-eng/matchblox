@@ -16,6 +16,11 @@ type viewPrefs struct {
 	ListOnlyPhone bool `json:"list_only_phone"`
 	ListOnlyDesk  bool `json:"list_only_desk"`
 
+	// List is how much the list says of each session, and ByChain groups it
+	// by chain.
+	List    listView `json:"list,omitempty"`
+	ByChain bool     `json:"by_chain,omitempty"`
+
 	// Told is the notices already shown once, for both shapes.
 	Told []string `json:"told"`
 
@@ -34,6 +39,9 @@ func loadViewPrefs(dir string) viewPrefs {
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, viewPrefsFile)); err == nil {
 		_ = json.Unmarshal(b, &p)
+	}
+	if p.List < 0 || int(p.List) >= len(viewWords) { // a file of another version
+		p.List = viewLine
 	}
 	return p
 }

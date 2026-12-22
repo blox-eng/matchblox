@@ -93,13 +93,25 @@ the [config](config.md):
 
 ## In the list
 
-A row shows the badge of its session's leading ship at the right
-(`#4551 ci`). A session that drives more than one ship leads with the one
-that most needs you: stuck, then waiting for your merge, in flight,
-merged, live. A ship that waits for your merge, or is stuck while its
-session does not work, puts the session in `NEEDS YOU`, and its row says
-the state in words: `#4556 waits for your merge`, `CI failed · lint,
-twice`. See [The list](console.md#the-list).
+A row shows its session's leading ship at the right, in a word or two, and
+how many more the session drives: `#4551 ci failed +4`. The leading ship is
+the one that most needs you: stuck, then waiting for your merge, in flight,
+merged, live. `→` opens the row, with each ship on its track.
+
+| Word | It means |
+|---|---|
+| `draft`, `open` | It is a draft, or no check has started yet. |
+| `ci 6/9`, `ci failed` | 6 of 9 checks finished, or one failed. |
+| `no checks` | It can merge, and nothing tested it. |
+| `conflicts`, `behind`, `changes`, `blocked` | It does not merge as it is. |
+| `review`, `merge?` | It waits for a review, or for your merge. |
+| `checking`, `auto-merge` | GitHub works out if it merges, or merges it by itself. |
+| `deploying`, `no deploy` | Merged, and its runs have not finished, or one failed. |
+| `merged`, `live` | Merged and done, or merged and deployed. |
+| `ci 6/9 · 6m old` | GitHub did not answer for 6 minutes. This is what it said last. |
+
+A ship that waits for your merge, or is stuck while its
+session does not work, puts the session in `NEEDS YOU`. See [The list](console.md#the-list).
 
 | Key | What it does |
 |---|---|

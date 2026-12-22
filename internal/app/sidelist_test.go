@@ -118,43 +118,47 @@ func TestSidebarGroupsAreTheDeskListGroups(t *testing.T) {
 	}
 }
 
-func TestChainSitsWithItsMostUrgentMember(t *testing.T) {
-	m := loginChain(t, nil)
-	gs := m.sideGroups()
-	need, ok := groupOfState(gs, sideNeed)
-	if !ok || len(need.units) != 1 || need.count != 1 {
-		t.Fatalf("NEEDS YOU %+v, want the chain as one unit and one count", need)
-	}
-	u := need.units[0]
-	if got, want := unitNames(u), []string{"kindle-web", "flint-auth", "wick-mobile"}; !slices.Equal(got, want) {
-		t.Fatalf("members %v, want team order %v", got, want)
-	}
-	if u.urgent().Name != "flint-auth" {
-		t.Fatalf("urgent %s, want flint-auth", u.urgent().Name)
-	}
-	if n, of := u.step(); n != 2 || of != 3 {
-		t.Fatalf("step %d of %d, want 2 of 3", n, of)
-	}
-	if work, ok := groupOfState(gs, sideWork); ok {
-		t.Fatalf("WORKING %+v counts wick-mobile, which sits in a chain that needs you", work)
+// TestAMemberStaysInItsOwnState: a chain moved all its members to the group
+// of its neediest one, so sessions that worked stood under NEEDS YOU (#737).
+func TestAMemberStaysInItsOwnState(t *testing.T) {
+	gs := loginChain(t, nil).sideGroups()
+	for h, want := range map[sideState]string{sideNeed: "flint-auth", sideWork: "wick-mobile", sideDone: "kindle-web"} {
+		if g, ok := groupOfState(gs, h); !ok || g.count != 1 || len(g.units) != 1 || g.units[0].members[0].Name != want {
+			t.Errorf("%s holds %+v, want %s alone", h.head(), g, want)
+		}
 	}
 }
 
-func TestChainMovesWhenItsWaitIsAnswered(t *testing.T) {
+// TestByChainKeepsEachChainWhole: every member in team order, held ones too,
+// and the neediest chain first.
+func TestByChainKeepsEachChainWhole(t *testing.T) {
 	m := loginChain(t, func(st *proto.State, ss map[string]*sample.Session) {
-		st.Queue = nil
-		s := ss["flint-auth"]
-		s.Busy, s.Status, s.Idle = true, "busy", 0
+		s := ss["kindle-web"]
+		st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: holdByYou})
 	})
+	m = pressOn(m, "C")
 	gs := m.sideGroups()
-	if _, ok := groupOfState(gs, sideNeed); ok {
-		t.Fatalf("NEEDS YOU still has an entry: %+v", gs)
+	if gs[0].group != groupChain || !slices.Equal(unitNames(gs[0].units[0]), []string{"kindle-web", "flint-auth", "wick-mobile"}) {
+		t.Fatalf("groups %+v, want the login chain first and whole", gs)
 	}
-	// flint-auth and wick-mobile work and kindle-web finished: the chain
-	// sits in WORKING, before QUIET, and counts its two that work.
-	work, ok := groupOfState(gs, sideWork)
-	if !ok || len(work.units) != 1 || work.count != 2 {
-		t.Fatalf("WORKING %+v, want the chain as one unit and two counted", work)
+	list := listOf(m)
+	if !strings.Contains(list, "≋ login") || !strings.Contains(list, "╿1 ✦1 ╽1") {
+		t.Fatalf("the head does not count its states:\n%s", list)
+	}
+	if m = pressOn(m, "C"); m.sideGroups()[0].group != desklist.Waits {
+		t.Fatal("C again does not group by state")
+	}
+}
+
+// TestAFoldedChainDrawsNoRow: a tap on a chain's head folds that chain alone.
+func TestAFoldedChainDrawsNoRow(t *testing.T) {
+	m := pressOn(loginChain(t, nil), "C")
+	m.sideFold = map[foldKey]bool{m.sideGroups()[0].fold(): true}
+	if list := listOf(m); strings.Contains(list, "flint-auth") || !strings.Contains(list, "≋ login") {
+		t.Fatalf("a folded chain:\n%s", list)
+	}
+	if len(m.sideWalk()) != 0 {
+		t.Fatalf("the keys walk a folded chain: %v", m.sideWalk())
 	}
 }
 
@@ -171,7 +175,24 @@ func TestASessionInTwoChainsIsOneRow(t *testing.T) {
 		{ID: "c1", Name: "login", Repo: "/home/user/src/hearth", Members: []chains.Member{memberOf(list[0]), memberOf(list[1])}},
 		{ID: "c2", Name: "billing", Repo: "/home/user/src/hearth", Members: []chains.Member{memberOf(list[1]), memberOf(list[2])}},
 	}}
-	m := boardModel(t, st)
+	by := boardModel(t, st)
+	for range 2 {
+		twoChainWalk(t, by)
+		by = pressOn(by, "C")
+	}
+	if list := listOf(by.byChain()); !strings.Contains(list, "flint-auth · in login") {
+		t.Fatalf("the second chain does not name flint-auth:\n%s", list)
+	}
+}
+
+// byChain is m with its list by chain.
+func (m Model) byChain() Model {
+	m.viewPrefs.ByChain, m.side = true, nil
+	return m
+}
+
+func twoChainWalk(t *testing.T, m Model) {
+	t.Helper()
 	walk := m.sideWalk()
 	if len(walk) != 3 {
 		t.Fatalf("the list has %d rows for 3 sessions: %v", len(walk), walk)
@@ -214,77 +235,6 @@ func TestOrderInAGroupHoldsWhileStatesHold(t *testing.T) {
 	}
 	if want := []string{"%hearth-api", "%spark-docs", "%cinder-ci", "%ember-billing"}; !slices.Equal(names, want) {
 		t.Fatalf("order %v, want the oldest start first %v", names, want)
-	}
-}
-
-func TestChainTakesItsUrgentMembersPlace(t *testing.T) {
-	// flint-auth waited 4 minutes; spark-docs and cinder-ci, outside the
-	// chain, waited 10 and 1. The chain sorts where flint-auth sorts alone.
-	st := boardState()
-	var list []sample.Session
-	for _, n := range []string{"kindle-web", "flint-auth", "wick-mobile", "spark-docs", "cinder-ci"} {
-		list = append(list, boardMatch(n, time.Hour))
-	}
-	st.Queue = []queue.Item{
-		waitFor(list[3], queue.StatePermission, 10*time.Minute),
-		waitFor(list[1], queue.StatePermission, 4*time.Minute),
-		waitFor(list[4], queue.StatePermission, time.Minute),
-	}
-	st.Sessions = list
-	st.Chains = &state.ChainsView{Chains: []chains.Chain{{ID: "c1", Name: "login", Repo: "/home/user/src/hearth"}}}
-	for _, s := range list[:3] {
-		st.Chains.Chains[0].Members = append(st.Chains.Chains[0].Members, memberOf(s))
-	}
-	need, _ := groupOfState(boardModel(t, st).sideGroups(), sideNeed)
-	var got []string
-	for _, u := range need.units {
-		got = append(got, u.urgent().Name)
-	}
-	if want := []string{"spark-docs", "flint-auth", "cinder-ci"}; !slices.Equal(got, want) {
-		t.Fatalf("units sort by %v, want %v", got, want)
-	}
-}
-
-func TestChainKeepsAMemberTheTeamDoesNotList(t *testing.T) {
-	// spark-docs shares flint-auth's session id: the team names one of them,
-	// and the chain still holds both.
-	st := boardState()
-	var list []sample.Session
-	for _, n := range []string{"kindle-web", "flint-auth", "spark-docs"} {
-		list = append(list, boardMatch(n, time.Hour))
-	}
-	list[2].SessionID = list[1].SessionID
-	st.Queue = []queue.Item{waitFor(list[2], queue.StatePermission, time.Minute)}
-	st.Sessions = list
-	st.Chains = &state.ChainsView{Chains: []chains.Chain{{ID: "c1", Name: "login", Repo: "/home/user/src/hearth"}}}
-	for _, s := range list[:2] {
-		st.Chains.Chains[0].Members = append(st.Chains.Chains[0].Members, memberOf(s))
-	}
-	m := boardModel(t, st)
-	need, ok := groupOfState(m.sideGroups(), sideNeed)
-	if !ok || len(need.units) != 1 {
-		t.Fatalf("NEEDS YOU %+v, want the chain with the session that asks", need)
-	}
-	if got, want := unitNames(need.units[0]), []string{"kindle-web", "flint-auth", "spark-docs"}; !slices.Equal(got, want) {
-		t.Fatalf("members %v, want %v", got, want)
-	}
-}
-
-// TestAHeldChainMemberLeavesItsChain: the sidebar shows a held member in
-// HELD only, as the desk list and Pocket do; its chain keeps the rest (#683).
-func TestAHeldChainMemberLeavesItsChain(t *testing.T) {
-	m := loginChain(t, func(st *proto.State, ss map[string]*sample.Session) {
-		s := ss["kindle-web"]
-		st.Holds = append(st.Holds, proto.Hold{SessionID: s.SessionID, Pane: s.Pane, Name: s.Name, By: holdByYou})
-	})
-	gs := m.sideGroups()
-	need, ok := groupOfState(gs, sideNeed)
-	if !ok || len(need.units) != 1 || !slices.Equal(unitNames(need.units[0]), []string{"flint-auth", "wick-mobile"}) {
-		t.Fatalf("NEEDS YOU %+v, want the chain without kindle-web", need)
-	}
-	held, ok := groupOfState(gs, sideHeld)
-	if !ok || held.count != 1 || len(held.units) != 1 || !slices.Equal(unitNames(held.units[0]), []string{"kindle-web"}) {
-		t.Fatalf("HELD %+v, want kindle-web alone", held)
 	}
 }
 

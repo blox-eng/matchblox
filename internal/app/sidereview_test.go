@@ -38,8 +38,8 @@ func TestReviewCardInNeedsYou(t *testing.T) {
 	if h := m.sideStateOf(s); h != sideNeed {
 		t.Fatalf("a waiting review is %v, want NEEDS YOU", h)
 	}
-	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
-	if len(got) != 3 || !strings.Contains(got[0], "ux-pass") ||
+	got := opened(m, s, 80, sideLink{})
+	if len(got) < 3 || !strings.Contains(got[0], "ux-pass") ||
 		!strings.Contains(got[1], "review waits · 3 commits · 4 files +212 −38") ||
 		!strings.Contains(got[2], "why  ci .github/workflows/test.yml") {
 		t.Fatalf("the card reads %q", got)
@@ -59,12 +59,12 @@ func TestPushedWithoutReviewCard(t *testing.T) {
 	if h := m.sideStateOf(s); h != sideNeed {
 		t.Fatalf("a push without review is %v, want NEEDS YOU", h)
 	}
-	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	got := opened(m, s, 80, sideLink{})
 	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · D review it now · head 3f9a2c1") {
 		t.Fatalf("the card reads %q", got)
 	}
 	// A narrow list drops the head, never the way out.
-	got = plainLines(m.sideRow(s, 40, false, sideLink{}))
+	got = opened(m, s, 40, sideLink{})
 	if len(got) < 2 || !strings.Contains(got[1], "pushed without review · D review") || strings.Contains(got[1], "…") {
 		t.Fatalf("at 40 columns the card reads %q", got)
 	}
@@ -77,8 +77,8 @@ func TestCannotReadCard(t *testing.T) {
 	if h := m.sideStateOf(s); h != sideNeed {
 		t.Fatalf("a review that cannot be read is %v, want NEEDS YOU", h)
 	}
-	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
-	if len(got) != 2 || !strings.Contains(got[1], "the review cannot read · git log: bad object") {
+	got := opened(m, s, 80, sideLink{})
+	if !strings.Contains(got[1], "the review cannot read · git log: bad object") {
 		t.Fatalf("the card reads %q", got)
 	}
 }
@@ -138,13 +138,16 @@ func TestHoldEnvUnarmedIsShown(t *testing.T) {
 	m, s := reviewModel(t, review.Summary{}, func(st *proto.State, s sample.Session) {
 		st.Unheld = map[string]string{s.Name: "hooks not written: \x1b[2Jread-only"}
 	})
-	for _, chosen := range []bool{false, true} {
-		got := plainLines(m.sideRow(s, 120, chosen, sideLink{}))
-		if len(got) < 2 || !strings.Contains(got[1], "push not held · hooks not written: ") {
-			t.Fatalf("chosen %v: the row reads %q", chosen, got)
+	if l := plainLines(m.sideRow(s, 60, false, sideLink{}))[0]; !strings.Contains(l, "not held") {
+		t.Fatalf("the row does not say it: %q", l)
+	}
+	{
+		got := opened(m, s, 120, sideLink{})
+		if len(got) < 2 || !strings.Contains(strings.Join(got[1:], "\n"), "push not held · hooks not written: ") {
+			t.Fatalf("the row reads %q", got)
 		}
-		if strings.Contains(strings.Join(m.sideRow(s, 120, chosen, sideLink{}), ""), "\x1b[2J") {
-			t.Fatalf("chosen %v: the reason draws a raw escape", chosen)
+		if strings.Contains(strings.Join(m.rowDetail(s, 120), ""), "\x1b[2J") {
+			t.Fatal("the reason draws a raw escape")
 		}
 	}
 }
@@ -169,8 +172,8 @@ func TestReviewCardSaysWhatARewriteDrops(t *testing.T) {
 	sum := review.Summary{Session: "ux-pass", Branch: "feature", Head: "3f9a2c1e5b", State: "waits", Drops: 2,
 		Why: []review.Reason{{Label: "history"}}, Note: "rewrites history · drops 2 commits"}
 	m, s := reviewModel(t, sum, nil)
-	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
-	if len(got) != 3 || !strings.Contains(got[1], "review waits · rewrites history · drops 2 commits") ||
+	got := opened(m, s, 80, sideLink{})
+	if len(got) < 3 || !strings.Contains(got[1], "review waits · rewrites history · drops 2 commits") ||
 		strings.Contains(got[1], "0 files") || !strings.Contains(got[2], "why  history") {
 		t.Fatalf("the card reads %q", got)
 	}
@@ -215,8 +218,8 @@ func TestAReadyCardIsNotNeedsYou(t *testing.T) {
 	if n := m.needCount(); n != 0 {
 		t.Errorf("needCount = %d, want 0", n)
 	}
-	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
-	if len(got) != 2 || !strings.Contains(got[1], "ready for review · 3 commits · 4 files +212 −38") {
+	got := opened(m, s, 80, sideLink{})
+	if !strings.Contains(got[1], "ready for review · 3 commits · 4 files +212 −38") {
 		t.Fatalf("the row reads %q", got)
 	}
 }
@@ -230,8 +233,8 @@ func TestAnUnreadableReadyBranchIsAQuietLine(t *testing.T) {
 	if h := m.sideStateOf(s); h == sideNeed {
 		t.Fatal("a work branch the review cannot read is in NEEDS YOU")
 	}
-	got := plainLines(m.sideRow(s, 100, false, sideLink{}))
-	if len(got) != 2 || !strings.Contains(got[1], "the review cannot read · fetch first") || strings.Contains(got[1], "ready for review") {
+	got := opened(m, s, 100, sideLink{})
+	if !strings.Contains(got[1], "the review cannot read · fetch first") || strings.Contains(got[1], "ready for review") {
 		t.Fatalf("the row reads %q", got)
 	}
 }
@@ -253,8 +256,8 @@ func TestThreeReadyBranchesAreOneQuietLine(t *testing.T) {
 	if h := m.sideStateOf(s); h == sideNeed || m.needCount() != 0 {
 		t.Fatalf("ready branches are in NEEDS YOU: %v, need %d", h.head(), m.needCount())
 	}
-	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
-	if len(got) != 2 || !strings.Contains(got[1], "3 branches ready for review") {
+	got := opened(m, s, 80, sideLink{})
+	if !strings.Contains(got[1], "3 branches ready for review") {
 		t.Fatalf("the row reads %q", got)
 	}
 	if text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n"); strings.Contains(text, "NEEDS YOU") {
@@ -270,8 +273,8 @@ func TestAnUnreadableBranchDoesNotHideTheReadyOne(t *testing.T) {
 	m, s := reviewModel(t, unread, func(st *proto.State, _ sample.Session) {
 		st.Reviews = append(st.Reviews, readyOf("b"))
 	})
-	got := plainLines(m.sideRow(s, 100, false, sideLink{}))
-	if len(got) != 2 || !strings.Contains(got[1], "ready for review · 1 commit") {
+	got := opened(m, s, 100, sideLink{})
+	if !strings.Contains(got[1], "ready for review · 1 commit") {
 		t.Fatalf("the row reads %q, want branch b ready for review", got)
 	}
 	if r, _ := m.reviewOf(s); r.Branch != "b" {
@@ -291,7 +294,9 @@ func TestAnUnreviewedDefaultBranchIsOneNeedsYouRow(t *testing.T) {
 		t.Fatalf("%v, need %d: want one NEEDS YOU row", h.head(), m.needCount())
 	}
 	text := strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
-	if strings.Count(text, "pushed without review") != 1 {
+	m.viewPrefs.List = viewAll
+	open := strings.Join(plainLines(m.sidePanel(80, 40)), "\n")
+	if strings.Count(text, "unreviewed") != 1 || strings.Count(open, "pushed without review") != 1 {
 		t.Fatalf("the list:\n%s", text)
 	}
 }
@@ -302,7 +307,7 @@ func TestPushedWithoutReviewShowsItsNote(t *testing.T) {
 	sum := waitingReview("ux-pass")
 	sum.State, sum.Note = "pushed-unreviewed", "fetch to review: this clone lacks abc1234"
 	m, s := reviewModel(t, sum, nil)
-	got := plainLines(m.sideRow(s, 80, false, sideLink{}))
+	got := opened(m, s, 80, sideLink{})
 	if !slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, "fetch to review: this clone lacks abc1234") }) {
 		t.Fatalf("the card reads %q, want its note", got)
 	}
