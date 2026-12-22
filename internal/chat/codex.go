@@ -198,28 +198,36 @@ func codexTool(name, call, text, patch string) Entry {
 var execCall = regexp.MustCompile(`tools\.exec_command\(\s*\{\s*cmd\s*:\s*`)
 
 // execCommand is the command the code of Codex's exec tool runs: the cmd of
-// its first exec_command, when that is a plain string literal, else "".
+// its one exec_command, when that is a whole string literal, else "". Code
+// with more than one call, or a cmd built from more than a literal, shows
+// no command: the row must not name a command other than the one that ran.
 func execCommand(code string) string {
-	at := execCall.FindStringIndex(code)
-	if at == nil {
+	at := execCall.FindAllStringIndex(code, 2)
+	if len(at) != 1 {
 		return ""
 	}
-	cmd, _ := jsString(code[at[1]:])
+	cmd, rest, ok := jsString(code[at[0][1]:])
+	if !ok || !afterLiteral.MatchString(rest) {
+		return ""
+	}
 	return cmd
 }
 
+var afterLiteral = regexp.MustCompile(`^\s*[,}]`)
+
 // jsString reads the JavaScript string literal s starts with: quoted, or a
-// template with no ${…} in it. It is false for any other code.
-func jsString(s string) (string, bool) {
+// template with no ${…} in it, and gives the code after it. It is false for
+// any other code.
+func jsString(s string) (lit, rest string, ok bool) {
 	if s == "" || !strings.ContainsRune("\"'`", rune(s[0])) {
-		return "", false
+		return "", "", false
 	}
 	q := s[0]
 	var b strings.Builder
 	for i := 1; i < len(s); i++ {
 		switch c := s[i]; {
 		case c == q:
-			return b.String(), true
+			return b.String(), s[i+1:], true
 		case c == '\\' && i+1 < len(s):
 			i++
 			switch e := s[i]; e {
@@ -232,15 +240,15 @@ func jsString(s string) (string, bool) {
 			case '\\', '"', '\'', '`', '$':
 				b.WriteByte(e)
 			default:
-				return "", false
+				return "", "", false
 			}
 		case c == '\n' && q != '`', c == '$' && q == '`' && strings.HasPrefix(s[i+1:], "{"):
-			return "", false
+			return "", "", false
 		default:
 			b.WriteByte(c)
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // execOutput is the output that the result of Codex's exec tool holds as

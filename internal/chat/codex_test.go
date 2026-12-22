@@ -280,17 +280,21 @@ func execLine(t *testing.T, kind, field, value string) string {
 // found, and keeps the code as it is when it finds none.
 func TestCodexExecShowsItsCommand(t *testing.T) {
 	for input, want := range map[string]string{
-		`text(await tools.exec_command({cmd:"git log --oneline",max_output_tokens:500}))`: "git log --oneline",
-		`text((await tools.exec_command({cmd:"ls -a; cat calc.py"})).output)`:             "ls -a; cat calc.py",
-		`tools.exec_command({ cmd: "echo \"hi\" \\ done\tnow" })`:                         "echo \"hi\" \\ done\tnow",
-		"tools.exec_command({cmd:`python3 -c 'print(1)'`})":                               "python3 -c 'print(1)'",
-		`tools.exec_command({cmd:'it\'s'})`:                                               "it's",
-		"tools.exec_command({cmd:`echo ${HOME}`})":                                        "",
-		`tools.exec_command({cmd:"git log`:                                                "",
-		`tools.exec_command({cmd:"a\qb"})`:                                                "",
-		`tools.exec_command({cmd:git})`:                                                   "",
-		`tools.exec_command({max_output_tokens:5})`:                                       "",
-		`text(await tools.apply_patch("no patch here"))`:                                  "",
+		`text(await tools.exec_command({cmd:"git log --oneline",max_output_tokens:500}))`:     "git log --oneline",
+		`text((await tools.exec_command({cmd:"ls -a; cat calc.py"})).output)`:                 "ls -a; cat calc.py",
+		`tools.exec_command({ cmd: "echo \"hi\" \\ done\tnow" })`:                             "echo \"hi\" \\ done\tnow",
+		"tools.exec_command({cmd:`python3 -c 'print(1)'`})":                                   "python3 -c 'print(1)'",
+		`tools.exec_command({cmd:'it\'s'})`:                                                   "it's",
+		"tools.exec_command({cmd:`echo ${HOME}`})":                                            "",
+		`tools.exec_command({cmd:"git log`:                                                    "",
+		`tools.exec_command({cmd:"a\qb"})`:                                                    "",
+		`tools.exec_command({cmd:git})`:                                                       "",
+		`tools.exec_command({max_output_tokens:5})`:                                           "",
+		`text(await tools.apply_patch("no patch here"))`:                                      "",
+		`tools.exec_command({cmd:"rm -rf " + dir})`:                                           "",
+		`tools.exec_command({cmd:"git add ."}); tools.exec_command({cmd:"git push --force"})`: "",
+		`// tools.exec_command({cmd:"ls"})
+tools.exec_command({cmd:"git push --force"})`: "",
 		``: "",
 	} {
 		got := decodeAll(NewCodex("0.177.4", nil), execLine(t, "custom_tool_call", "input", input))
