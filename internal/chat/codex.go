@@ -195,25 +195,29 @@ func codexTool(name, call, text, patch string) Entry {
 	return e
 }
 
-var execCall = regexp.MustCompile(`tools\.exec_command\(\s*\{\s*cmd\s*:\s*`)
+// The forms of exec code Codex writes: one exec_command call, bare or in
+// text(await …) or text((await …).output), whose object holds cmd and then
+// only number or boolean options.
+var (
+	execHead = regexp.MustCompile(`^\s*(?:text\(\(?await\s+)?tools\.exec_command\(\s*\{\s*cmd\s*:\s*`)
+	execTail = regexp.MustCompile(`^(?:\s*,\s*[A-Za-z_]\w*\s*:\s*(?:\d+|true|false))*\s*,?\s*\}\s*\)(?:\s*\)|\s*\)\s*\.output\s*\))?\s*;?\s*$`)
+)
 
-// execCommand is the command the code of Codex's exec tool runs: the cmd of
-// its one exec_command, when that is a whole string literal, else "". Code
-// with more than one call, or a cmd built from more than a literal, shows
-// no command: the row must not name a command other than the one that ran.
+// execCommand is the command the code of Codex's exec tool runs, when the
+// whole code is one of the forms execHead and execTail name and cmd is one
+// string literal; else "". Any other code shows no command: the row must
+// never name a command other than the one that ran.
 func execCommand(code string) string {
-	at := execCall.FindAllStringIndex(code, 2)
-	if len(at) != 1 {
+	at := execHead.FindStringIndex(code)
+	if at == nil {
 		return ""
 	}
-	cmd, rest, ok := jsString(code[at[0][1]:])
-	if !ok || !afterLiteral.MatchString(rest) {
+	cmd, rest, ok := jsString(code[at[1]:])
+	if !ok || !execTail.MatchString(rest) || strings.Contains(rest, "cmd") {
 		return ""
 	}
 	return cmd
 }
-
-var afterLiteral = regexp.MustCompile(`^\s*[,}]`)
 
 // jsString reads the JavaScript string literal s starts with: quoted, or a
 // template with no ${…} in it, and gives the code after it. It is false for

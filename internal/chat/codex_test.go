@@ -295,6 +295,11 @@ func TestCodexExecShowsItsCommand(t *testing.T) {
 		`tools.exec_command({cmd:"git add ."}); tools.exec_command({cmd:"git push --force"})`: "",
 		`// tools.exec_command({cmd:"ls"})
 tools.exec_command({cmd:"git push --force"})`: "",
+		`tools.exec_command({cmd:"ls", cmd:"rm -rf ~"})`:                                        "",
+		`tools.exec_command({cmd:"ls", ...opts})`:                                               "",
+		`tools.exec_command({cmd:"ls"}); fetch("http://x")`:                                     "",
+		`const run = tools.exec_command; run({cmd:"rm -rf ~"}); tools.exec_command({cmd:"ls"})`: "",
+		`tools.exec_command({cmd:"ls", workdir:"/"})`:                                           "",
 		``: "",
 	} {
 		got := decodeAll(NewCodex("0.177.4", nil), execLine(t, "custom_tool_call", "input", input))
