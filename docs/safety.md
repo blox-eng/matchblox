@@ -59,6 +59,10 @@ command.
   An agent, the stoker, a phone and another host are refused. An agent also
   moves no session to an account from its own pane. A process that left its
   pane and terminal looks like the console of another machine, which may.
+- When you start or switch a session to Claude Code, matchblox records that you
+  trust its folder, as Yes on Claude Code's own question does: see
+  [folder trust](agents.md#claude-code-folder-trust). It does so for no
+  repository it just cloned and no folder an agent chose.
 - A start or a switch on an account drops the agent's sign-in environment
   (tokens and API keys, listed in [Agents](agents.md)), so the account's
   own sign-in is used and not one the tmux server passes on.

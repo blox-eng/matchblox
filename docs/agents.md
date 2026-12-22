@@ -287,6 +287,35 @@ to review. An unreadable or invalid Codex configuration also stops the launch
 before the current agent is replaced. matchblox never writes these settings
 to the account's configuration or bypasses hook trust.
 
+## Claude Code folder trust
+
+Claude Code has no flag that trusts a folder: it keeps your answer in
+`projects.<folder>.hasTrustDialogAccepted` of the account's `.claude.json`.
+When you start or switch a session to Claude Code, matchblox records that
+answer for the folder you chose, on the account the session runs on, before
+Claude Code starts. The folder is the repository's main checkout, so its
+worktrees are covered too. This trust stays until you remove it from that file.
+
+matchblox also records it for `matches/` in its own state folder, which holds
+the brief each session reads.
+
+Claude Code still asks about:
+
+- a repository that `new` just cloned
+- your home folder and those above it
+- a folder that another user owns, or that every user can write to
+- a folder where an agent, a process with no pane or terminal, or the console
+  of another machine started the session, or a rule's match runs
+
+A switch to Claude Code keeps to the same list, and to the project the session
+runs in. When the session ran another agent and matchblox has no word that you
+chose its folder, Claude Code asks once. A start or a switch that fails takes
+the trust back. A new pane that an agent opens looks like yours, so a start
+there counts as yours.
+
+Trust is not permission: matchblox changes no permission mode, and Claude Code
+asks before a command as it did.
+
 ## Handover evidence
 
 A switch that continues captures the outgoing match's task record,
@@ -481,7 +510,7 @@ remove leaves its sign-in there: matchblox names the item to delete.
 
 A new account that is not `empty` starts with the default's MCP servers and
 their sign-ins. Each start on an account also trusts the folders the default
-trusts, so Claude Code does not ask again.
+trusts, and [the folder you start in](#claude-code-folder-trust).
 
 ### Switch and move
 

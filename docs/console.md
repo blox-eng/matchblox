@@ -30,7 +30,10 @@ shell has the keys, `ctrl+q list` comes first. A confirm replaces the
 chips until you answer.
 
 `?` opens the keys over the list. The agent's pane stays. `,` opens
-Machine over the list, the same rows as the sidebar's Machine tab.
+Machine beside the list, in the agent's place: the same rows as the
+sidebar's Machine tab. `a` there opens
+[accounts](agents.md#see-and-manage-them) in the same place. `esc` goes
+back, and the agent runs on meanwhile.
 `t` opens a shell under the agent, in that agent's folder, and `t`
 again moves to it. `D` puts the review of the change in the agent
 seat. It lists the agent's new files that git does not track yet, marked

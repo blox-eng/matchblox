@@ -80,3 +80,13 @@ func TestTheRowSaysTheWaitKind(t *testing.T) {
 		})
 	}
 }
+
+// TestAnApprovalShowsItsCommandAsItIs: the marks of a command to approve are
+// the command's own, whoever says that it is an approval.
+func TestAnApprovalShowsItsCommandAsItIs(t *testing.T) {
+	s := boardMatch("flint", time.Hour)
+	s.Wait, s.LastLine = "approval", "echo `whoami`"
+	if says := waitKindSays(t, s, ""); !strings.Contains(says, "echo `whoami`") {
+		t.Errorf("says %q", says)
+	}
+}

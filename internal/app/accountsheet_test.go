@@ -13,6 +13,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func loginsState() proto.State {
@@ -71,7 +72,7 @@ func sentAccount(t *testing.T, f *fakeConn) (proto.Act, proto.AccountAct) {
 func TestAccountsOpensFromMachine(t *testing.T) {
 	m, _ := loadedWith(t, 100, loginsState())
 	m.setTab(tabMachine)
-	if s := screen(m); !strings.Contains(s, "accounts") || !strings.Contains(s, "two hold one login") {
+	if s := screen(m); !strings.Contains(s, "accounts") || !strings.Contains(s, "shared login") {
 		t.Fatalf("Machine has no accounts row:\n%s", s)
 	}
 	m.selectRow(len(m.machineViews()) - 1)
@@ -110,7 +111,7 @@ func TestAccountsNeedAServiceThatListsThem(t *testing.T) {
 func TestAccountsRows(t *testing.T) {
 	m, _ := onAccounts(t, 120, loginsState())
 	s := screen(m)
-	for _, want := range []string{"alice@home.example · Max", "wk 19%", "19 sessions", "alice@work.example · Max", "3h ago", "same login as default", "not signed in", "no reading yet", "1 session", "+ add an account"} {
+	for _, want := range []string{"alice@home.example · Max", "LOGIN", "5H", "WEEK", "SESSIONS", " 19% ", "alice@work.example · Max", "3h ago", "same login as default", "not signed in", "no reading yet", "+ add an account"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("lacks %q:\n%s", want, s)
 		}
@@ -298,8 +299,11 @@ func TestAccountsReadWell(t *testing.T) {
 		t.Errorf("the title is padded:\n%s", s)
 	}
 	narrow, _ := onAccounts(t, 40, loginsState())
-	if s := screen(narrow); !strings.Contains(s, "same login as default") {
-		t.Errorf("a narrow sheet cuts the warning:\n%s", s)
+	s := screen(narrow)
+	for _, want := range []string{"! same login as default", "wk 19% · 19 sessions", "c copy MCP servers"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("a narrow sheet cuts %q:\n%s", want, s)
+		}
 	}
 }
 
@@ -327,5 +331,30 @@ func TestAccountsCopyKeepsTheAccountItCounted(t *testing.T) {
 	}
 	if closed := pressOn(pressSend(m, "esc"), "c", "esc"); closed.accountSheet != nil {
 		t.Error("esc does not close the sheet while an answer is on its way")
+	}
+}
+
+// Each number stands under its column's name, at every width with columns.
+func TestAccountsColumnsLineUp(t *testing.T) {
+	st := loginsState()
+	st.Logins[0].Windows = append(st.Logins[0].Windows, limits.Window{UsedPct: 7, Minutes: 300, ResetsAt: st.At.Add(time.Hour)})
+	for _, w := range []int{accountsTable + 2, 80, 119, 200} {
+		m, _ := onAccounts(t, w, st)
+		var head, row string
+		for _, l := range strings.Split(screen(m), "\n") {
+			if strings.Contains(l, "SESSIONS") && strings.Contains(l, "LOGIN") {
+				head = l
+			}
+			if strings.HasPrefix(l, "▌default") {
+				row = l
+			}
+		}
+		for name, val := range map[string]string{"5H": "7%", "WEEK": "19%", "SESSIONS": "19"} {
+			end := lipgloss.Width(head[:strings.Index(head, name)+len(name)])
+			cut := ansi.Truncate(row, end, "")
+			if head == "" || !strings.HasSuffix(cut, " "+val) {
+				t.Errorf("width %d: %s does not stand over %s:\n%s\n%s", w, name, val, head, row)
+			}
+		}
 	}
 }

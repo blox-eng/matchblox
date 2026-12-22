@@ -256,6 +256,10 @@ type Act struct {
 	// or because the service makes the act itself. A send that is not
 	// placed is refused. It never comes over the wire.
 	FromPlaced bool `json:"-"`
+	// Unplaced: the caller is a process in no pane and no terminal the
+	// service knows, whatever it says it is. FromPlaced takes a console at
+	// its word; this does not. It never comes over the wire.
+	Unplaced bool `json:"-"`
 	// Brief: the service starts a session with its own brief as the
 	// first message (a rule's match). It never comes over the wire.
 	Brief bool `json:"-"`
