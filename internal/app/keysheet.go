@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"strings"
 
 	bkey "charm.land/bubbles/v2/key"
@@ -38,13 +39,12 @@ type keyItem struct {
 // A row's binding names the key. run says what enter does with it.
 func (m Model) keyItems() []keyItem {
 	sk, mk, bk, dk := m.keys.side, m.keys.main, m.keys.board, m.keys.desk
-	return []keyItem{
+	items := []keyItem{
 		{"anywhere", "flip", sk.Flip, runSide},
 		{"anywhere", "go in", mk.Jump, runSide},
 		{"anywhere", "new", mk.New, runList},
 		{"anywhere", "hosts", bk.Host, runList},
 		{"anywhere", "back", mk.Back, runList},
-		{"the list", "quit matchblox", mk.Quit, runList},
 
 		{"the list", "open", sk.Enter, runList},
 		{"the list", "choose", sk.Up, runList},
@@ -80,6 +80,11 @@ func (m Model) keyItems() []keyItem {
 		{"⚙", "quit", mk.QuitAgent, runLater},
 		{"⚙", "back", mk.Back, runLater},
 	}
+	if m.barShows() {
+		at := slices.IndexFunc(items, func(it keyItem) bool { return it.group == "the list" })
+		items = slices.Insert(items, at, keyItem{"the list", "quit matchblox", mk.Quit, runList})
+	}
+	return items
 }
 
 // keyMatches are the rows the filter keeps. An empty filter keeps every row.

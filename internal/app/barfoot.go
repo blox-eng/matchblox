@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -17,6 +18,7 @@ const tapKeys = "keys"
 // on it opens.
 type barPart struct {
 	Text  string `json:"text"`
+	Short string `json:"short,omitempty"` // what it says where Text does not fit
 	Press string `json:"press"`
 }
 
@@ -34,12 +36,12 @@ func (m Model) footForBar() []barPart {
 	if m.newer != "" {
 		p := barPart{Text: m.newer}
 		if m.startsAgain {
-			p.Press = tapAgain
+			p.Press, p.Short = tapAgain, m.keys.main.StartAgain.Help().Key+" start again"
 		}
 		out = append(out, p)
 	}
 	for _, p := range m.footParts() {
-		b := barPart{p.text, p.press}
+		b := barPart{Text: p.text, Press: p.press}
 		switch p.press {
 		case footNew:
 		case footTips:
@@ -97,10 +99,23 @@ func (m Model) barFootRoom(w, fixed int) int {
 }
 
 // barFootLine draws the parts that fit in room columns, the first ones
-// first. The list's ↓ still walks to each.
-func (m Model) barFootLine(room int) string {
-	line := ""
-	for _, p := range m.barFoot {
+// first, and how many it leaves out. The list's ↓ still walks to each.
+// first is whether the first part is there.
+func (m Model) barFootLine(room int) (line string, first bool) {
+	sep := m.st.faint.Render(" · ")
+	left := len(m.barFoot)
+	more := func(n int) string { return m.st.muted.Render("+" + strconv.Itoa(n) + " more") }
+	fits := func(text string, left int) bool {
+		n := lipgloss.Width(line) + lipgloss.Width(text)
+		if line != "" {
+			n += 3
+		}
+		if left > 0 {
+			n += 3 + lipgloss.Width(more(left))
+		}
+		return n <= room
+	}
+	for i, p := range m.barFoot {
 		ink := m.st.warn
 		switch {
 		case p.Press == footTips, p.Press == footExited:
@@ -108,17 +123,28 @@ func (m Model) barFootLine(room int) string {
 		case strings.HasPrefix(p.Press, footReopen):
 			ink = m.st.wait
 		}
-		next := line
-		if next != "" {
-			next += m.st.faint.Render(" · ")
+		text := p.Text
+		if p.Short != "" && !fits(text, left-1) {
+			text = p.Short
 		}
-		next += ink.Render(p.Text)
-		if lipgloss.Width(next) > room {
-			break
+		if !fits(text, left-1) {
+			continue
 		}
-		line = next
+		if line != "" {
+			line += sep
+		}
+		line += ink.Render(text)
+		left--
+		first = first || i == 0
 	}
-	return line
+	switch {
+	case left == 0:
+	case line != "":
+		line += sep + more(left)
+	case lipgloss.Width(more(left)) <= room:
+		line = more(left)
+	}
+	return line, first
 }
 
 // takeFoot opens the part a tap on the bar asked for. A box or a confirm

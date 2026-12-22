@@ -1,6 +1,8 @@
 package app
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -155,5 +157,78 @@ func TestQQuitsFromTheDesksList(t *testing.T) {
 	m, _ := wideDesk(t)
 	if m = pressOn(m, "q"); !m.quitting {
 		t.Fatalf("q does not quit the desk: %q", m.noticeText)
+	}
+}
+
+// TestQDoesNotQuitTheSidebar: q quits only where the bar says the keys. In
+// a list beside one agent, and on Pocket, a stray q closed the console.
+func TestQDoesNotQuitTheSidebar(t *testing.T) {
+	for name, set := range map[string]func(*Model){
+		"two panes": func(m *Model) { m.winW, m.winH = 90, 50 },
+		"pocket":    func(m *Model) { m.winW, m.winH = 120, 30; pocketOnly(m) },
+	} {
+		m, _ := besideConsoleWith(t, boardFixture(t), 40, 50, &besideTmux{winW: "90", winH: "50"})
+		set(&m)
+		if slices.ContainsFunc(m.keyItems(), func(it keyItem) bool { return it.does == "quit matchblox" }) {
+			t.Errorf("%s: the keys sheet says q quits", name)
+		}
+		if m = pressOn(m, "q"); m.quitting {
+			t.Errorf("%s: q quits", name)
+		}
+	}
+}
+
+// TestTheBarKeepsThePartsAt100Columns: the list keeps only + new, so what
+// the bar has no room for must still be named, the update before the plan.
+func TestTheBarKeepsThePartsAt100Columns(t *testing.T) {
+	for _, mode := range []string{"LIST", "AGENT"} {
+		for w := 100; w <= 160; w++ {
+			m, _ := wideDesk(t)
+			m.newer, m.startsAgain = "R start again · service v0.89.0, console v0.88.0", true
+			bar := newFrame("bar", m)
+			bar.barMode, bar.barFoot = mode, m.footForBar()
+			line := ansi.Strip(bar.barLine(w))
+			before, _, ok := strings.Cut(line, "R start again")
+			if !ok || bar.barPress(ansi.StringWidth(before)+1, w) != tapAgain {
+				t.Fatalf("%s, %d columns: no way to start again: %q", mode, w, line)
+			}
+			left := 0
+			for _, part := range []string{"! 1 setup", "✧ 2 tips"} {
+				if !strings.Contains(line, part) {
+					left++
+				}
+			}
+			if left > 0 && !strings.Contains(line, "+"+strconv.Itoa(left)+" more") {
+				t.Fatalf("%s, %d columns: %d parts left out unsaid: %q", mode, w, left, line)
+			}
+			if got := ansi.StringWidth(line); got != w {
+				t.Fatalf("%s: a bar of %d columns draws %d: %q", mode, w, got, line)
+			}
+		}
+	}
+}
+
+// TestCtrlQFromTheTipsGivesTheDeskBack: the place stayed open and kept the
+// window lent, so the agent took all of it.
+func TestCtrlQFromTheTipsGivesTheDeskBack(t *testing.T) {
+	m, tm := deskSheet(t, 160, "160")
+	m.recs = fixtureState().Recommendations[:2]
+	next, cmd := m.openFoot(footTips)
+	m = feed(t, next.(Model), cmd)
+	m, tm = deskResize(t, m, tm)
+	tm.calls = nil
+	next, cmd = key(m, "ctrl+q")
+	m = feed(t, next.(Model), cmd)
+	if m.sidePlace != placeChat || !tm.ran(remote.ZoomArgv("%1", false)) {
+		t.Fatalf("place %v, the window stays lent: %q", m.sidePlace, tm.lines())
+	}
+}
+
+func TestATapOnTheBarEndsTheSearch(t *testing.T) {
+	m, _ := wideDesk(t)
+	m = pressOn(m, "/")
+	m = feed(t, m, m.takeCog(footTips))
+	if m.searching || m.sidePlace != placeTips {
+		t.Fatalf("searching %v, place %v", m.searching, m.sidePlace)
 	}
 }

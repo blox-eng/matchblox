@@ -33,7 +33,13 @@ func (m Model) barLine(w int) string {
 	word := m.modeWord(mode)
 	budget := w
 	if w > 0 {
-		if foot := m.barFootLine(m.barFootRoom(w, lipgloss.Width(word)+lipgloss.Width(right)+lipgloss.Width(usage)+lipgloss.Width(stoke))); foot != "" {
+		fixed := lipgloss.Width(word) + lipgloss.Width(right) + lipgloss.Width(stoke)
+		foot, first := m.barFootLine(m.barFootRoom(w, fixed+lipgloss.Width(usage)))
+		if len(m.barFoot) > 0 && !first { // the plan is on Machine too; an update or a trouble shows only here
+			usage = ""
+			foot, _ = m.barFootLine(m.barFootRoom(w, fixed))
+		}
+		if foot != "" {
 			right = foot + "   " + right
 		}
 		budget = w - lipgloss.Width(word) - lipgloss.Width(right) - 4
@@ -274,7 +280,7 @@ func (m Model) barPress(x, w int) string {
 	var hits []hit
 	if !strings.Contains(m.barMode, "\t") { // a confirm has the line
 		for _, p := range m.barFoot {
-			hits = append(hits, hit{p.Text, p.Press})
+			hits = append(hits, hit{p.Text, p.Press}, hit{p.Short, p.Press})
 		}
 		hits = append(hits, hit{"? keys", tapKeys})
 	}
