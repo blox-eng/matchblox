@@ -136,11 +136,19 @@ func TestAStaleLockStopsNoWrite(t *testing.T) {
 	if err := errors.Join(os.Mkdir(lock, 0o700), os.Chtimes(lock, old, old)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := TrustFolders(home, "", "/src/api"); err != nil {
-		t.Fatal(err)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if _, err := TrustFolders(home, "", "/src/"+strconv.Itoa(i)); err != nil {
+				t.Error(err)
+			}
+		})
 	}
-	if ok, err := Trusts(home, "", "/src/api"); !ok || err != nil {
-		t.Errorf("trusts %v, %v", ok, err)
+	wg.Wait()
+	for i := range 20 {
+		if ok, err := Trusts(home, "", "/src/"+strconv.Itoa(i)); !ok || err != nil {
+			t.Errorf("%d: trusts %v, %v", i, ok, err)
+		}
 	}
 	if _, err := os.Stat(lock); err != nil {
 		t.Error("another program's lock is gone")

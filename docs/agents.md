@@ -305,11 +305,13 @@ Claude Code still asks about:
 - your home folder and those above it
 - a folder that another user owns, or that every user can write to
 - a folder where an agent, a process with no pane or terminal, or the console
-  of another machine started the session
+  of another machine started the session, or a rule's match runs
 
 A switch to Claude Code keeps to the same list, and to the project the session
-runs in. A start or a switch that fails takes the trust back. A new pane that an
-agent opens looks like yours, so a start there counts as yours.
+runs in. When the session ran another agent and matchblox has no word that you
+chose its folder, Claude Code asks once. A start or a switch that fails takes
+the trust back. A new pane that an agent opens looks like yours, so a start
+there counts as yours.
 
 Trust is not permission: matchblox changes no permission mode, and Claude Code
 asks before a command as it did.

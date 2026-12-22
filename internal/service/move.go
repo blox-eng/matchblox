@@ -124,8 +124,9 @@ func moveSays(dir string) (report, up string) {
 }
 
 // moved waits for the word of the move in dir, and is why it did not go
-// through: "" when the agent is up on the new account.
-func (s *Service) moved(ctx context.Context, dir, name, to string) string {
+// through: "" when the agent is up on the new account. back: the move says it
+// failed; with no word in time, the agent may still come up there.
+func (s *Service) moved(ctx context.Context, dir, name, to string) (why string, back bool) {
 	limit := accounts.MoveLimit
 	if s.settle > 0 {
 		limit = s.settle
@@ -138,17 +139,17 @@ func (s *Service) moved(ctx context.Context, dir, name, to string) string {
 	for {
 		if b, err := os.ReadFile(report); err == nil && len(b) > 0 {
 			_ = os.RemoveAll(dir)
-			return strings.TrimSpace(string(b))
+			return strings.TrimSpace(string(b)), true
 		}
 		if _, err := os.Stat(up); err == nil {
 			_ = os.RemoveAll(dir)
-			return ""
+			return "", false
 		}
 		select {
 		case <-ctx.Done():
-			return name + " has not said if it runs on " + to + ": look at its pane"
+			return name + " has not said if it runs on " + to + ": look at its pane", false
 		case <-end.C:
-			return name + " has not said if it runs on " + to + ": look at its pane"
+			return name + " has not said if it runs on " + to + ": look at its pane", false
 		case <-look.C:
 		}
 	}

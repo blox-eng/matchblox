@@ -541,11 +541,8 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		argv = slices.Concat(accounts.EnvArgv(n.Agent, acct.folder, false), argv)
 	}
 	chosen := s.byPerson(a) && s.folderChosen(ctx, x, work)
-	if !chosen && !move {
-		if err := markUnchosen(bundle); err != nil {
-			_ = os.RemoveAll(bundle)
-			return refuse(err)
-		}
+	if chosen && !move {
+		_ = s.markChosen(bundle) // with none, a later switch asks once
 	}
 	h, held := s.heldIn(pane, x)
 	if held {
@@ -615,7 +612,10 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	s.cur.Queue = s.queue.Items()
 	s.mu.Unlock()
 	if move {
-		res.Err = s.moved(ctx, bundle, x.Name, login)
+		var back bool
+		if res.Err, back = s.moved(ctx, bundle, x.Name, login); back {
+			untrust()
+		}
 	}
 	s.sampleSoon()
 	return res
@@ -947,8 +947,8 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		}
 		defer unlock()
 	}
-	chosen := !cloned && s.byPerson(a)
-	var shared []string // what of the trust did not come along
+	chosen := !cloned && !a.Brief && s.byPerson(a) // a rule's match runs where its proposal says
+	var shared []string                            // what of the trust did not come along
 	// Only a confirmed act makes a folder: a dry plan leaves the disk as it
 	// was. A like-default account gets what the default gained since; when
 	// that fails, it starts as it is. What a copy left shared or out, and
@@ -976,11 +976,8 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 			s.unmake(made, acct.folderOrEmpty())
 			return withKept(refuse(err), kept)
 		}
-		if !chosen {
-			if err := markUnchosen(bundle); err != nil {
-				s.unmake(made, acct.folderOrEmpty())
-				return withKept(refuse(err), kept)
-			}
+		if chosen {
+			_ = s.markChosen(bundle) // with none, a later switch asks once
 		}
 		if acct != nil {
 			prepared = slices.Concat(accounts.EnvArgv(n.Agent, acct.folder, acct.fresh), prepared)

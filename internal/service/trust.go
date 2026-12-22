@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,12 +50,19 @@ func (s *Service) trustable(root string) bool {
 	return err == nil && fi.Mode().Perm()&0o002 == 0 && ownFile(fi) && !under(realPath(s.home()), root)
 }
 
-// unchosenMark is the file in a match's folder that says no person chose
-// where it runs: a repository just cloned, or an agent's start.
-const unchosenMark = "folder-not-chosen"
+// chosenMark is the file that says a person chose where the match of bundle
+// runs. With none, a clone's or an agent's start or a match from before the
+// mark, Claude Code asks. It is not in bundle: the agent writes there.
+func (s *Service) chosenMark(bundle string) string {
+	return filepath.Join(filepath.Dir(s.matchContextRoot()), "folders-chosen", filepath.Base(bundle))
+}
 
-func markUnchosen(bundle string) error {
-	return os.WriteFile(filepath.Join(bundle, unchosenMark), nil, 0o600)
+func (s *Service) markChosen(bundle string) error {
+	mark := s.chosenMark(bundle)
+	if err := os.MkdirAll(filepath.Dir(mark), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(mark, nil, 0o600)
 }
 
 // folderChosen tells if a switch of x that goes on in work may trust it:
@@ -72,14 +77,12 @@ func (s *Service) folderChosen(ctx context.Context, x sample.Session, work strin
 		ok, err := accounts.Trusts(s.home(), x.AccountDir, root)
 		return ok && err == nil
 	}
-	if x.Permits { // it may ask about the folder now
+	record := s.managedRecord(x)
+	if record == "" {
 		return false
 	}
-	if record := s.managedRecord(x); record != "" {
-		_, err := os.Lstat(filepath.Join(filepath.Dir(record), unchosenMark))
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	return true // the person started it, outside matchblox
+	_, err := os.Lstat(s.chosenMark(filepath.Dir(record)))
+	return err == nil
 }
 
 // byPerson: the act came from a phone, or from a console, a pane or a

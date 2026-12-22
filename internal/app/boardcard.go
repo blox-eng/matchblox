@@ -56,7 +56,7 @@ func (m Model) cardSaid(s sample.Session) (word, says string) {
 		return word, ""
 	}
 	word, says = m.cardText(s, word)
-	if !s.Permits { // an approval shows what it approves as it is
+	if !m.waitsForApproval(s) { // it shows what it approves as it is
 		says = plainWords(says)
 	}
 	if s.Permits || !s.ReportsWork() && (s.Wait != "" || m.waitsFor(s)) {
@@ -69,14 +69,19 @@ func (m Model) cardSaid(s sample.Session) (word, says string) {
 // agent's screen, so anything else shows no tool.
 var toolName = regexp.MustCompile(`^\w+$`)
 
+// waitsForApproval: s's menu, its agent's report or the queue says so.
+func (m Model) waitsForApproval(s sample.Session) bool {
+	it, queued := m.waitOf(s)
+	return s.Wait == said.Approval.String() || s.Permits || queued && it.State == queue.StatePermission
+}
+
 // waitWords name the kind of answer s waits for: an approval, with its
 // tool when the menu names one, a plan, or a question.
 func (m Model) waitWords(s sample.Session) string {
-	it, queued := m.waitOf(s)
 	switch {
 	case s.Wait == said.Plan.String():
 		return "waits: plan"
-	case s.Wait == said.Approval.String() || s.Permits || queued && it.State == queue.StatePermission:
+	case m.waitsForApproval(s):
 		if toolName.MatchString(s.WaitTool) {
 			return "waits: approval · " + s.WaitTool
 		}

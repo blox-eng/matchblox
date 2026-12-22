@@ -72,6 +72,7 @@ func TestAStartTrustsNoFolderNobodyChose(t *testing.T) {
 		"by-agent": func(a *proto.Act, _ *proto.NewSession) { a.From, a.FromPlaced, a.Console = "%1", true, false },
 		"console":  func(a *proto.Act, _ *proto.NewSession) { a.From, a.FromPlaced = "%1", true },
 		"relayed":  func(a *proto.Act, _ *proto.NewSession) { a.FromKnown = true },
+		"rule":     func(a *proto.Act, _ *proto.NewSession) { a.Brief = true },
 		"unplaced": func(a *proto.Act, _ *proto.NewSession) { a.From, a.FromPlaced, a.Console = "", false, false },
 		"cloned":   func(_ *proto.Act, n *proto.NewSession) { n.Cloned = true },
 		"codex":    func(_ *proto.Act, n *proto.NewSession) { n.Agent = "codex" },
@@ -165,23 +166,35 @@ func TestASwitchDoesNotTrustAFreshClone(t *testing.T) {
 func TestFolderChosen(t *testing.T) {
 	s, _, _ := accountTest(t)
 	here, other := realPath(t.TempDir()), realPath(t.TempDir())
-	x := sample.Session{Agent: "codex", Cwd: here}
+	bundle := filepath.Join(s.matchContextRoot(), "match-1")
+	writeTest(t, filepath.Join(bundle, "awareness.md"), "brief")
+	x := codexIn(s, here, bundle)
+	if s.folderChosen(t.Context(), x, here) || s.folderChosen(t.Context(), codexIn(s, here, ""), here) {
+		t.Error("a match with no word of who chose its folder is trusted")
+	}
+	if err := s.markChosen(bundle); err != nil {
+		t.Fatal(err)
+	}
+	x.Permits = true // an approval of a command, not of the folder
 	if !s.folderChosen(t.Context(), x, here) {
-		t.Error("a switch from the person's own Codex asks again")
+		t.Error("a switch from Codex in a folder the person chose asks again")
 	}
 	if s.folderChosen(t.Context(), x, other) {
 		t.Error("a record that names another project is trusted")
-	}
-	x.Permits = true
-	if s.folderChosen(t.Context(), x, here) {
-		t.Error("a switch skips the question Codex asks now")
 	}
 }
 
 func TestAFailedStartOrSwitchLeavesNoTrust(t *testing.T) {
 	s, _, home := accountTest(t)
 	dir := realPath(t.TempDir())
-	codexIn(s, dir, "")
+	bundle := filepath.Join(s.matchContextRoot(), "match-1")
+	writeTest(t, filepath.Join(bundle, "awareness.md"), "brief")
+	if err := s.markChosen(bundle); err != nil {
+		t.Fatal(err)
+	}
+	if x := codexIn(s, dir, bundle); !s.folderChosen(t.Context(), x, dir) {
+		t.Fatal("the switch would leave no trust anyway")
+	}
 	s.Actions.Run = func([]string) error { return errors.New("no tmux") }
 	for _, a := range []proto.Act{
 		newAct(t, proto.NewSession{Where: dir, Agent: "claude", Name: "one"}),
@@ -224,5 +237,38 @@ func TestTrustableIsOneProject(t *testing.T) {
 	}
 	if !s.trustable(t.TempDir()) {
 		t.Error("a folder of one's own is not trusted")
+	}
+}
+
+// The agent writes in its brief's folder: nothing it leaves or removes there
+// makes its folder the person's choice.
+func TestAnAgentCannotMarkItsFolderChosen(t *testing.T) {
+	s, _, _ := accountTest(t)
+	bundle, dir := filepath.Join(s.matchContextRoot(), "match-1"), realPath(t.TempDir())
+	writeTest(t, filepath.Join(bundle, "awareness.md"), "brief")
+	if mark := s.chosenMark(bundle); under(mark, s.matchContextRoot()) {
+		t.Errorf("the mark %s is where the agent writes", mark)
+	}
+	if s.folderChosen(t.Context(), codexIn(s, dir, bundle), dir) {
+		t.Error("a match with no mark counts as chosen")
+	}
+}
+
+func TestAMoveThatGoesBackLeavesNoTrust(t *testing.T) {
+	s, _, home, work := moveTest(t)
+	s.IsDir = nil
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "it went back" }
+	dir := realPath(t.TempDir())
+	side := prepared(t, home, "claude", "side")
+	signedIn(t, filepath.Join(side, ".claude.json"), "alice@side.example", "a3")
+	writeTest(t, filepath.Join(side, "projects", "-work-app", moveID+".jsonl"), "one\n")
+	if _, err := accounts.TrustFolders(home, side, dir); err != nil {
+		t.Fatal(err)
+	}
+	snap := moveSnap()
+	snap.Sessions[0].AccountDir, snap.Sessions[0].Cwd = side, dir
+	s.publish(snap, func(state.Doc) {})
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "it went back" || trusts(t, work, dir) {
+		t.Errorf("err %q, trusted %v", res.Err, trusts(t, work, dir))
 	}
 }
