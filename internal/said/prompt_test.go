@@ -5,6 +5,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/blox-eng/matchblox/internal/menu"
 )
 
 // canary is text the agent's reply put above a menu: a prompt read from
@@ -196,6 +198,40 @@ func TestPromptKinds(t *testing.T) {
 	for _, screen := range []string{"● Done. The tests pass.\n\n────\n❯ \n────\n  ⏵⏵ auto mode on (shift+tab to cycle)\n", "● Two ways:\n  1. Fast\n  2. Safe\n\n────\n❯ \n────\n"} {
 		if p := PromptOf(screen, "claude"); p != nil {
 			t.Errorf("no menu, got %+v", p)
+		}
+	}
+}
+
+// codexTrust is Codex 0.172's Folder access prompt, as said_test.go
+// captured it.
+const codexTrust = `
+  Folder access
+  /work/app
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code
+  automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved.
+
+› 1. Trust and continue
+  2. Back to Agent Command Center
+
+  enter continue · esc back
+`
+
+// TestCodexFolderAccessIsATrustPrompt: the card's options are the menu's
+// own words, so a choose: act with one of them matches the pane.
+func TestCodexFolderAccessIsATrustPrompt(t *testing.T) {
+	p := PromptOf(codexTrust, "codex")
+	if p == nil {
+		t.Fatal("no prompt")
+	}
+	want := []PromptOption{{N: 1, Text: "Trust and continue"}, {N: 2, Text: "Back to Agent Command Center"}}
+	if p.Kind != PromptTrust || !reflect.DeepEqual(p.Options, want) {
+		t.Fatalf("got %+v", *p)
+	}
+	read := menu.Read(codexTrust)
+	for _, o := range p.Options {
+		if read[o.N] != o.Text {
+			t.Errorf("option %d: the card says %q, the pane %q", o.N, o.Text, read[o.N])
 		}
 	}
 }

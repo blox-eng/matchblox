@@ -17,9 +17,9 @@ import (
 // and its text.
 var optionLine = regexp.MustCompile(`^\s*[›❯>]?\s*(\d+)\.\s+(.*?)\s*$`)
 
-// hintLine is the keys line under a menu ("Enter to select · … · Esc to
-// cancel").
-var hintLine = regexp.MustCompile(`(?i)\bto (select|navigate|cancel)\b`)
+// hintLine is the keys line under a menu: Claude Code's "Enter to select
+// · … · Esc to cancel", Codex's "enter continue · esc back".
+var hintLine = regexp.MustCompile(`(?i)\bto (select|navigate|cancel)\b|\benter continue\b`)
 
 // Read is the menu an agent draws at the foot of screen: its options by
 // number, each text with the mark and spaces trimmed, and the lines of an
