@@ -104,12 +104,16 @@ merged, live. `→` opens the row, with each ship on its track.
 | `ci 6/9`, `ci failed` | 6 of 9 checks finished, or one failed. |
 | `no checks` | It can merge, and nothing tested it. |
 | `after #4551` | It merges into the branch of #4551, so it waits for that one. `p` does not merge it. |
+| `retarget` | The pull request it is built on merged or closed, and its branch stayed. Change its base first: a merge would not reach the default branch. |
 | `conflicts`, `behind`, `changes`, `blocked` | It does not merge as it is. |
 | `review`, `merge?` | It waits for a review, or for your merge. |
 | `checking`, `auto-merge` | GitHub works out if it merges, or merges it by itself. |
 | `deploying`, `no deploy` | Merged, and its runs have not finished, or one failed. |
 | `merged`, `live` | Merged and done, or merged and deployed. |
 | `ci 6/9 · 6m old` | GitHub did not answer for 6 minutes. This is what it said last. A narrow row says `ci 6/9 6m`. |
+
+A branch whose own pull requests merge again and again, such as `develop`, is
+a target like the default branch: a pull request into it waits for your merge.
 
 A ship that waits for your merge, or is stuck while its session does not
 work and left no shell running, puts the session in `NEEDS YOU`. See [The list](console.md#the-list).

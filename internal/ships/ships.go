@@ -872,12 +872,6 @@ func (t *Tracker) report(now time.Time) Report {
 	if paused {
 		rep.Paused = t.st.Paused
 	}
-	heads := map[string]int{} // repository and branch -> the open pull request from it
-	for _, p := range t.st.PRs {
-		if f := p.Facts; !p.Done && f != nil && f.State == "OPEN" && !f.Fork && f.Head != "" {
-			heads[strings.ToLower(p.Repo)+" "+f.Head] = p.Number
-		}
-	}
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
 	for _, p := range t.st.PRs {
@@ -891,7 +885,7 @@ func (t *Tracker) report(now time.Time) Report {
 		}
 		sh := t.ship(p, paused, now)
 		if f != nil && f.State == "OPEN" {
-			sh.stackOn(heads[strings.ToLower(p.Repo)+" "+f.Base])
+			sh.stackOn(*f)
 		}
 		rep.Ships = append(rep.Ships, sh)
 	}

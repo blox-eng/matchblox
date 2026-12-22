@@ -171,11 +171,15 @@ func (m Model) actWord(s sample.Session) (string, lipgloss.Style) {
 
 // sideRight is the right end of a row: an act on its way or a review, else
 // the pull request that needs the person most and how many more there are,
-// else the time in state. A tight row (1) leaves out the pull request's
-// number, which the open row has, and the tightest (2) shortens the age of
-// an old reading: it never hides that the reading is old.
-func (m Model) sideRight(s sample.Session, tight int) string {
+// else the time in state. Each step of tight leaves something out: 1 the
+// number, which the open row has, 2 the words of an old reading's age, 3 how
+// many more there are. most cuts the state's word to fit, 0 for no limit: an
+// old reading always keeps its whole age.
+func (m Model) sideRight(s sample.Session, tight, most int) string {
 	if word, ink := m.actWord(s); word != "" {
+		if most > 0 {
+			word = ansi.Truncate(word, most, "…")
+		}
 		return ink.Render(word)
 	}
 	if m.viewPrefs.List == viewNames {
@@ -189,20 +193,20 @@ func (m Model) sideRight(s sample.Session, tight int) string {
 		}
 		return m.st.muted.Render(m.sideAge(s))
 	}
-	word := shipWord(shs[0])
+	word, age := shipWord(shs[0]), ""
 	if at := shs[0].ReadAt; !at.IsZero() {
-		age := brief(m.now().Sub(at))
-		if tight < 2 {
-			word += " · " + age + " old"
-		} else {
-			word += " " + age
+		if age = " " + brief(m.now().Sub(at)); tight < 2 {
+			age = " ·" + age + " old"
 		}
 	}
-	out := m.shipInk(shs[0]).Render(word)
+	if most > 0 {
+		word = ansi.Truncate(word, max(most-lipgloss.Width(age), 0), "…")
+	}
+	out := m.shipInk(shs[0]).Render(word + age)
 	if tight == 0 {
 		out = m.st.muted.Render("#"+strconv.Itoa(shs[0].Number)) + " " + out
 	}
-	if n := len(shs) - 1; n > 0 {
+	if n := len(shs) - 1; n > 0 && tight < 3 {
 		out += m.st.muted.Render(" +" + strconv.Itoa(n))
 	}
 	return out
@@ -257,13 +261,16 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if rec := m.recoverMark(s); rec != "" {
 		tie += " " + m.st.faint.Render(rec)
 	}
-	title, right := m.sideTitle(s), m.sideRight(s, 0)
+	title, right := m.sideTitle(s), m.sideRight(s, 0, 0)
 	room := func() int { return w - lipgloss.Width(left+tie+right) - 2 }
-	for tight := 1; tight <= 2 && room() < min(lipgloss.Width(title), minName); tight++ {
-		right = m.sideRight(s, tight)
+	for tight := 1; tight <= 3 && room() < min(lipgloss.Width(title), minName); tight++ {
+		if tight == 3 && room() >= min(lipgloss.Width(title), minCut) {
+			break // the name can give way before the count does
+		}
+		right = m.sideRight(s, tight, 0)
 	}
 	if cut := min(lipgloss.Width(title), minCut) - room(); cut > 0 {
-		right = ansi.Truncate(right, max(lipgloss.Width(right)-cut, 0), "…")
+		right = m.sideRight(s, 3, max(lipgloss.Width(right)-cut, 1))
 	}
 	lines := []string{spread(left+name.Render(ansi.Truncate(title, max(room(), 1), "…"))+tie, right+" ", w)}
 	if !open {

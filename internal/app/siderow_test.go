@@ -386,7 +386,7 @@ func TestAnOldReadingLeavesTheName(t *testing.T) {
 	m := boardModel(t, st)
 	for w := 24; w <= 60; w++ {
 		l := plainLines(m.sideRow(m.all.sessions[0], w, false, sideLink{i: 0, n: 3}))[0]
-		if !strings.Contains(l, "✻ hea") || w >= 34 && !strings.Contains(l, "12m") || ansi.StringWidth(l) > w {
+		if !strings.Contains(l, "✻ hea") || !strings.Contains(l, "12m") || ansi.StringWidth(l) > w {
 			t.Fatalf("width %d: %q", w, l)
 		}
 	}
