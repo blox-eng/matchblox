@@ -14,16 +14,35 @@ All notable changes to matchblox are in this file. The format follows
   does, its chains and its inbox. `v` shows that for all rows, or names only.
 - **The list by chain.** `C` shows each chain with all its sessions and how
   many are in each state, and `C` again goes back.
+- **`[ships.targets]`** names the branches besides the default one that take
+  merges, such as `develop`. matchblox offers no merge into any other.
+
+### Changed
+
+- **A session is in the group of its own state.** A chain that needed you
+  moved its working sessions under `NEEDS YOU`.
+- **`IN BACKGROUND` holds a turn that ended with a shell still running.** It
+  counted as working, for days. The phone still shows it in `WORKING`.
+
+### Fixed
+
+- **A pull request says what is known.** With no checks it says `no checks`,
+  not green. Merged with no known deploy it says `merged`, not live. An old
+  reading says its age, and a session that nothing reads is `?`, not idle.
+- **A pull request built on another waits for that one.** It says
+  `after #214`, or `retarget` when that one merged first. `p` merged it into
+  the branch of the other, and the change never reached the default one.
+- **A new pull request shows in a repository with no other in flight.** GitHub
+  refused that question, so it was never found.
+- **A full context no longer hides the state** of a session that works or asks.
+
+## [0.89.1] - 2026-12-22
 
 ### Changed
 
 - **Tips and setup in the bar.** On the desk the bar shows the tips, the
   setup steps and the exited agents, and the list keeps `+ new`.
 - **`q` in the desk's list quits the console.** Your agents keep running.
-- **A session is in the group of its own state.** A chain that needed you
-  moved its working sessions under `NEEDS YOU`.
-- **`IN BACKGROUND` holds a turn that ended with a shell still running.** It
-  counted as working, for days. The phone still shows it in `WORKING`.
 
 ### Fixed
 
@@ -32,14 +51,6 @@ All notable changes to matchblox are in this file. The format follows
   after it did nothing.
 - **The keys work after a click on the header or the bar.** The click left the
   keys in that row, which reads none. A click on `? keys` opens the keys.
-- **A pull request says what is known.** With no checks it says `no checks`,
-  not green. Built on another, it says `after #214`, and `p` does not merge it
-  into that branch. When that one merged first, it says `retarget`. A merge
-  is offered only into the default branch, or one that `[ships.targets]` names.
-  Merged with no known deploy it says `merged`, not live. An old
-  reading says its age, and a session that nothing reads is `?`, not idle.
-- **A new pull request shows in a repository with no other in flight.** GitHub
-  refused that question, so it was never found.
 - **After an update, the bar says `R start again`**, so an older console on
   the desk no longer runs on with no word of it.
 
@@ -2925,7 +2936,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.89.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.89.1...HEAD
+[0.89.1]: https://github.com/blox-eng/matchblox/compare/v0.89.0...v0.89.1
 [0.89.0]: https://github.com/blox-eng/matchblox/compare/v0.88.0...v0.89.0
 [0.88.0]: https://github.com/blox-eng/matchblox/compare/v0.87.1...v0.88.0
 [0.87.1]: https://github.com/blox-eng/matchblox/compare/v0.87.0...v0.87.1
