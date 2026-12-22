@@ -134,7 +134,7 @@ struct ChatEntryRow: View {
 
     /// A call with no path names what it runs, as `npm test`.
     private var summary: String? {
-        entry.kind == "tool" ? ChatText.toolSummary(entry.text) : nil
+        entry.kind == "tool" ? ChatText.toolSummary(entry.text, command: entry.extra["command"]) : nil
     }
 
     @ViewBuilder private var cutLine: some View {

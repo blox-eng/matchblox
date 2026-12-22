@@ -23,6 +23,7 @@
     "Text": "text(await tools.exec_command({cmd:\"git log --oneline\",max_output_tokens:500}))\n",
     "Extra": {
       "call": "call_8eb9caf939794b02a183d248eaa1dfae",
+      "command": "git log --oneline",
       "name": "exec"
     }
   },
@@ -31,7 +32,7 @@
     "At": "0:102835",
     "Segment": 0,
     "Kind": "result",
-    "Text": "Script completed\nWall time 0.9 seconds\nOutput:\n\n{\"chunk_id\":\"0d9692\",\"wall_time_seconds\":0.747700595,\"exit_code\":0,\"original_token_count\":4,\"output\":\"3c64b97 init\\n\"}",
+    "Text": "3c64b97 init\n",
     "Extra": {
       "call": "call_8eb9caf939794b02a183d248eaa1dfae"
     }

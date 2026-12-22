@@ -23,6 +23,7 @@
     "Text": "text((await tools.exec_command({cmd:\"ls -a; cat calc.py\"})).output)\n",
     "Extra": {
       "call": "call_7f4b40bea5f14141b39f8cea6e04edd4",
+      "command": "ls -a; cat calc.py",
       "name": "exec"
     }
   },
@@ -66,6 +67,7 @@
     "Text": "text(await tools.exec_command({cmd:`python3 -B -c 'from calc import add; assert add(2, 3) == 5 and add(2, -3) == -1 and add(0, 0) == 0'`}))\n",
     "Extra": {
       "call": "call_b7491ec8b97c4a34a9de0a6101eecb5f",
+      "command": "python3 -B -c 'from calc import add; assert add(2, 3) == 5 and add(2, -3) == -1 and add(0, 0) == 0'",
       "name": "exec"
     }
   },
@@ -74,7 +76,7 @@
     "At": "0:110483",
     "Segment": 0,
     "Kind": "result",
-    "Text": "Script completed\nWall time 1.2 seconds\nOutput:\n\n{\"chunk_id\":\"b1de07\",\"wall_time_seconds\":0.878474451,\"exit_code\":0,\"original_token_count\":0,\"output\":\"\"}",
+    "Text": "",
     "Extra": {
       "call": "call_b7491ec8b97c4a34a9de0a6101eecb5f"
     }

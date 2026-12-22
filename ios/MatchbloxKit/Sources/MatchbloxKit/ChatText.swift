@@ -19,9 +19,10 @@ public enum ChatText {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }
 
-    /// What a tool call with no path runs: its input's `command`, `pattern` or `url`, else the
-    /// text's first line. Nil for an empty text.
-    public static func toolSummary(_ text: String) -> String? {
+    /// What a tool call with no path runs: the `command` the decoder found in it, else its
+    /// input's `command`, `pattern` or `url`, else the text's first line. Nil for an empty text.
+    public static func toolSummary(_ text: String, command: String? = nil) -> String? {
+        if let command, let line = firstLine(command) { return line }
         if let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
             for key in ["command", "pattern", "url"] {
                 if let value = object[key] as? String, let line = firstLine(value) { return line }

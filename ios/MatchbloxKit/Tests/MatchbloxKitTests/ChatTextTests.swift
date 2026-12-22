@@ -29,4 +29,12 @@ final class ChatTextTests: XCTestCase {
         XCTAssertEqual(ChatText.toolSummary("ls -la\nmore"), "ls -la")
         XCTAssertNil(ChatText.toolSummary(""))
     }
+
+    /// A Codex exec row names the command the decoder found in its code.
+    func testACodexExecRowReadsTheCommandFound() {
+        let code = #"text(await tools.exec_command({cmd:"git log --oneline",max_output_tokens:500}))"#
+        XCTAssertEqual(ChatText.toolSummary(code, command: "git log --oneline"), "git log --oneline")
+        XCTAssertEqual(ChatText.toolSummary(code, command: ""), String(code.prefix(120)))
+        XCTAssertEqual(ChatText.toolSummary(code), String(code.prefix(120)))
+    }
 }

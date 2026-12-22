@@ -23,6 +23,7 @@
     "Text": "text(await tools.exec_command({cmd:\"awk 'END {print NR}' fruit.txt\"}))\n",
     "Extra": {
       "call": "call_a7ece26b97b3487eaeeb5647b9e2c88c",
+      "command": "awk 'END {print NR}' fruit.txt",
       "name": "exec"
     }
   },
@@ -31,7 +32,7 @@
     "At": "0:96073",
     "Segment": 0,
     "Kind": "result",
-    "Text": "Script completed\nWall time 0.7 seconds\nOutput:\n\n{\"chunk_id\":\"667d01\",\"wall_time_seconds\":0.086240417,\"exit_code\":0,\"original_token_count\":1,\"output\":\"3\\n\"}",
+    "Text": "3\n",
     "Extra": {
       "call": "call_a7ece26b97b3487eaeeb5647b9e2c88c"
     }

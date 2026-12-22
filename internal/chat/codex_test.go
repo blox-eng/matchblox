@@ -261,3 +261,62 @@ func FuzzDecodeCodex(f *testing.F) {
 		}
 	})
 }
+
+func execLine(t *testing.T, kind, field, value string) string {
+	t.Helper()
+	p := map[string]any{"type": kind, "call_id": "c1"}
+	if kind == "custom_tool_call" {
+		p["name"] = "exec"
+	}
+	p[field] = value
+	b, err := json.Marshal(map[string]any{"type": "response_item", "payload": p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Codex 0.177.4 runs a command through code: the row names the command it
+// found, and keeps the code as it is when it finds none.
+func TestCodexExecShowsItsCommand(t *testing.T) {
+	for input, want := range map[string]string{
+		`text(await tools.exec_command({cmd:"git log --oneline",max_output_tokens:500}))`: "git log --oneline",
+		`text((await tools.exec_command({cmd:"ls -a; cat calc.py"})).output)`:             "ls -a; cat calc.py",
+		`tools.exec_command({ cmd: "echo \"hi\" \\ done\tnow" })`:                         "echo \"hi\" \\ done\tnow",
+		"tools.exec_command({cmd:`python3 -c 'print(1)'`})":                               "python3 -c 'print(1)'",
+		`tools.exec_command({cmd:'it\'s'})`:                                               "it's",
+		"tools.exec_command({cmd:`echo ${HOME}`})":                                        "",
+		`tools.exec_command({cmd:"git log`:                                                "",
+		`tools.exec_command({cmd:"a\qb"})`:                                                "",
+		`tools.exec_command({cmd:git})`:                                                   "",
+		`tools.exec_command({max_output_tokens:5})`:                                       "",
+		`text(await tools.apply_patch("no patch here"))`:                                  "",
+		``: "",
+	} {
+		got := decodeAll(NewCodex("0.177.4", nil), execLine(t, "custom_tool_call", "input", input))
+		if len(got) != 1 || got[0].Kind != KindTool || got[0].Text != input || got[0].Extra["command"] != want {
+			t.Errorf("%s: got %+v, want the code kept and command %q", input, got, want)
+		}
+	}
+}
+
+// Its result is an envelope around JSON: the row shows the output in it,
+// failed when the command failed, and the text as it is when it holds no
+// such output.
+func TestCodexExecResultShowsItsOutput(t *testing.T) {
+	const head = "Script completed\nWall time 0.9 seconds\nOutput:\n\n"
+	for output, want := range map[string]struct{ text, err string }{
+		head + `{"chunk_id":"0d","exit_code":0,"output":"3c64b97 init\n"}`: {"3c64b97 init\n", ""},
+		head + `{"exit_code":2,"output":"no such file"}`:                   {"no such file", "true"},
+		head + `{"output":"half`:                                           {head + `{"output":"half`, ""},
+		head + `{}`:                                                        {head + `{}`, ""},
+		head + `{"output":3}`:                                              {head + `{"output":3}`, ""},
+		head + "README.md\ncalc.py\n":                                      {head + "README.md\ncalc.py\n", ""},
+		`{"exit_code":0,"output":"bare"}`:                                  {`{"exit_code":0,"output":"bare"}`, ""},
+	} {
+		got := decodeAll(NewCodex("0.177.4", nil), execLine(t, "custom_tool_call_output", "output", output))
+		if len(got) != 1 || got[0].Kind != KindResult || got[0].Text != want.text || got[0].Extra["error"] != want.err {
+			t.Errorf("%q: got %+v, want text %q error %q", output, got, want.text, want.err)
+		}
+	}
+}

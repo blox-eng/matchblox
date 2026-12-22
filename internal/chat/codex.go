@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -135,7 +136,11 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 		}
 		add(0, e)
 	case "custom_tool_call":
-		add(0, codexTool(p.Name, p.CallID, p.Input, p.Input))
+		e := codexTool(p.Name, p.CallID, p.Input, p.Input)
+		if cmd := execCommand(p.Input); p.Name == "exec" && e.Kind == KindTool && cmd != "" {
+			e.Extra["command"] = cmd
+		}
+		add(0, e)
 	case "local_shell_call":
 		var action struct {
 			Command []string `json:"command"`
@@ -149,7 +154,14 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 	case "web_search_call":
 		add(0, codexTool("web_search", p.CallID, string(p.Action), ""))
 	case "function_call_output", "custom_tool_call_output":
-		add(0, Entry{Kind: KindResult, Text: codexOutput(p.Output), Extra: map[string]string{"call": p.CallID}})
+		e := Entry{Kind: KindResult, Text: codexOutput(p.Output), Extra: map[string]string{"call": p.CallID}}
+		if out, failed, ok := execOutput(e.Text); ok && p.Type == "custom_tool_call_output" {
+			e.Text = out
+			if failed {
+				e.Extra["error"] = "true"
+			}
+		}
+		add(0, e)
 	default:
 		add(0, Entry{Kind: KindUnknown})
 	}
@@ -181,6 +193,76 @@ func codexTool(name, call, text, patch string) Entry {
 		}
 	}
 	return e
+}
+
+var execCall = regexp.MustCompile(`tools\.exec_command\(\s*\{\s*cmd\s*:\s*`)
+
+// execCommand is the command the code of Codex's exec tool runs: the cmd of
+// its first exec_command, when that is a plain string literal, else "".
+func execCommand(code string) string {
+	at := execCall.FindStringIndex(code)
+	if at == nil {
+		return ""
+	}
+	cmd, _ := jsString(code[at[1]:])
+	return cmd
+}
+
+// jsString reads the JavaScript string literal s starts with: quoted, or a
+// template with no ${…} in it. It is false for any other code.
+func jsString(s string) (string, bool) {
+	if s == "" || !strings.ContainsRune("\"'`", rune(s[0])) {
+		return "", false
+	}
+	q := s[0]
+	var b strings.Builder
+	for i := 1; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == q:
+			return b.String(), true
+		case c == '\\' && i+1 < len(s):
+			i++
+			switch e := s[i]; e {
+			case 'n':
+				b.WriteByte('\n')
+			case 't':
+				b.WriteByte('\t')
+			case 'r':
+				b.WriteByte('\r')
+			case '\\', '"', '\'', '`', '$':
+				b.WriteByte(e)
+			default:
+				return "", false
+			}
+		case c == '\n' && q != '`', c == '$' && q == '`' && strings.HasPrefix(s[i+1:], "{"):
+			return "", false
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return "", false
+}
+
+// execOutput is the output that the result of Codex's exec tool holds as
+// JSON after its "Script completed" lines, and whether its command failed.
+// ok is false for any other text.
+func execOutput(text string) (out string, failed, ok bool) {
+	rest, ok := strings.CutPrefix(text, "Script completed\n")
+	if !ok {
+		return "", false, false
+	}
+	_, body, ok := strings.Cut(rest, "\nOutput:\n")
+	if !ok {
+		return "", false, false
+	}
+	var r struct {
+		ExitCode *int    `json:"exit_code"`
+		Output   *string `json:"output"`
+	}
+	if json.Unmarshal([]byte(body), &r) != nil || r.Output == nil {
+		return "", false, false
+	}
+	return *r.Output, r.ExitCode != nil && *r.ExitCode != 0, true
 }
 
 // codexOutput is a tool output's words: a string, or its text parts.
