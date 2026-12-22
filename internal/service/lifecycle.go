@@ -510,7 +510,6 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		}
 		notes = append(notes, s.shareTrust(n.Agent, acct)...)
 	}
-	notes = append(notes, s.trustClaude(ctx, a, n.Agent, work, s.switchTrusts(ctx, x, work), acct)...)
 	if refresh != "" {
 		notes = append(notes, refresh)
 	}
@@ -541,6 +540,13 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	if acct != nil && !move {
 		argv = slices.Concat(accounts.EnvArgv(n.Agent, acct.folder, false), argv)
 	}
+	chosen := s.byPerson(a) && s.folderChosen(ctx, x, work)
+	if !chosen && !move {
+		if err := markUnchosen(bundle); err != nil {
+			_ = os.RemoveAll(bundle)
+			return refuse(err)
+		}
+	}
 	h, held := s.heldIn(pane, x)
 	if held {
 		moving := h
@@ -549,6 +555,8 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 			return proto.Result{Err: err.Error()}
 		}
 	}
+	trustNotes, untrust := s.trustClaude(ctx, n.Agent, work, chosen, acct)
+	notes = append(notes, trustNotes...)
 	release := s.holdPane(pane)
 	act := SwitchAction(pane, start, s.seatWindow(pane, x), argv)
 	s.mu.Lock()
@@ -568,6 +576,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	res := s.Actions.Do(ctx, act, "y")
 	release()
 	if res.Err != "" || len(res.Ran) < len(act.Steps) {
+		untrust()
 		s.mu.Lock()
 		if err := s.moveChainsLocked(x, false); err != nil {
 			res.Err = strings.TrimPrefix(res.Err+"; chains: "+err.Error(), "; ")
@@ -938,6 +947,8 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		}
 		defer unlock()
 	}
+	chosen := !cloned && s.byPerson(a)
+	var shared []string // what of the trust did not come along
 	// Only a confirmed act makes a folder: a dry plan leaves the disk as it
 	// was. A like-default account gets what the default gained since; when
 	// that fails, it starts as it is. What a copy left shared or out, and
@@ -958,17 +969,18 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		notes = prepareNotes(acct, rep, err)
 	}
 	if a.Confirm == "y" {
-		shared := s.shareTrust(n.Agent, acct)
+		shared = s.shareTrust(n.Agent, acct)
 		notes = append(notes, shared...)
-		if len(shared) == 0 { // one note is enough for one file
-			notes = append(notes, s.trustClaude(ctx, a, n.Agent, cmp.Or(where, dir), !cloned, acct)...)
-		}
-	}
-	if a.Confirm == "y" {
-		prepared, _, err := s.matchLaunch(ctx, n.Agent, name, dir, n.Branch, first, !cloned, acct, nil, "")
+		prepared, bundle, err := s.matchLaunch(ctx, n.Agent, name, dir, n.Branch, first, !cloned, acct, nil, "")
 		if err != nil {
 			s.unmake(made, acct.folderOrEmpty())
 			return withKept(refuse(err), kept)
+		}
+		if !chosen {
+			if err := markUnchosen(bundle); err != nil {
+				s.unmake(made, acct.folderOrEmpty())
+				return withKept(refuse(err), kept)
+			}
 		}
 		if acct != nil {
 			prepared = slices.Concat(accounts.EnvArgv(n.Agent, acct.folder, acct.fresh), prepared)
@@ -994,11 +1006,18 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		}
 		defaults = s.remoteDefaultsOf(ctx, from)
 	}
+	untrust := func() {}
+	if a.Confirm == "y" && len(shared) == 0 { // one note is enough for one file
+		var trustNotes []string
+		trustNotes, untrust = s.trustClaude(ctx, n.Agent, cmp.Or(where, dir), chosen, acct)
+		notes = append(notes, trustNotes...)
+	}
 	res := s.Actions.Do(ctx, act, a.Confirm)
 	if note != "" && res.Err == "" {
 		res.Note = note
 	}
 	if res.Err != "" || len(res.Ran) < len(steps) {
+		untrust()
 		s.unmake(made, acct.folderOrEmpty())
 		return res
 	}

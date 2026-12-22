@@ -56,9 +56,11 @@ func (m Model) cardSaid(s sample.Session) (word, says string) {
 		return word, ""
 	}
 	word, says = m.cardText(s, word)
-	says = plainWords(says)
+	if !s.Permits { // an approval shows what it approves as it is
+		says = plainWords(says)
+	}
 	if s.Permits || !s.ReportsWork() && (s.Wait != "" || m.waitsFor(s)) {
-		says = strings.TrimSuffix(m.waitWords(s)+" · "+cmp.Or(says, plainWords(m.askedOf(s))), " · ")
+		says = strings.TrimSuffix(m.waitWords(s)+" · "+cmp.Or(says, m.askedOf(s)), " · ")
 	}
 	return word, says
 }

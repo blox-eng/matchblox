@@ -299,12 +299,20 @@ worktrees are covered too. This trust stays until you remove it from that file.
 matchblox also records it for `matches/` in its own state folder, which holds
 the brief each session reads.
 
-Claude Code still asks about a repository that `new` just cloned, your home
-folder and those above it, a folder that every user can write to, and a folder
-that an agent, a process with no pane or another machine's console starts a
-session in. A switch takes trust along only within the project the session runs
-in, and only after its agent's own question there was answered. Trust is not permission: matchblox changes no permission mode, and Claude
-Code asks before a command as it did.
+Claude Code still asks about:
+
+- a repository that `new` just cloned
+- your home folder and those above it
+- a folder that another user owns, or that every user can write to
+- a folder where an agent, a process with no pane or terminal, or the console
+  of another machine started the session
+
+A switch to Claude Code keeps to the same list, and to the project the session
+runs in. A start or a switch that fails takes the trust back. A new pane that an
+agent opens looks like yours, so a start there counts as yours.
+
+Trust is not permission: matchblox changes no permission mode, and Claude Code
+asks before a command as it did.
 
 ## Handover evidence
 

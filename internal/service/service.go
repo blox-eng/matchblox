@@ -1709,6 +1709,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 				a.Console = false // a review, a rule or an account: only a caller with a pane or a terminal of no agent's
 			}
 			a.Phone = s.phoneOf(h, pid, a)
+			a.Unplaced = !placed
 			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""
 			res := s.act(actCtx, a)
 			s.usedBy(a, res, cl.relay)

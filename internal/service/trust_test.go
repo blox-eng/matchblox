@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -105,39 +106,108 @@ func TestTrustRootIsTheMainCheckout(t *testing.T) {
 func TestAMoveTakesTheTrustOfItsAccountAlong(t *testing.T) {
 	for _, trusted := range []bool{true, false} {
 		s, _, home, work := moveTest(t)
+		s.IsDir = nil
+		dir := realPath(t.TempDir())
 		side := prepared(t, home, "claude", "side") // not the default: ShareTrust copies that one's
 		signedIn(t, filepath.Join(side, ".claude.json"), "alice@side.example", "a3")
 		writeTest(t, filepath.Join(side, "projects", "-work-app", moveID+".jsonl"), "one\n")
 		if trusted {
-			if err := accounts.TrustFolders(home, side, "/work/app"); err != nil {
+			if _, err := accounts.TrustFolders(home, side, dir); err != nil {
 				t.Fatal(err)
 			}
 		}
 		snap := moveSnap()
-		snap.Sessions[0].AccountDir = side
+		snap.Sessions[0].AccountDir, snap.Sessions[0].Cwd = side, dir
 		s.publish(snap, func(state.Doc) {})
 		if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
 			t.Fatal(res.Err)
 		}
-		if got := trusts(t, work, "/work/app"); got != trusted {
+		if got := trusts(t, work, dir); got != trusted {
 			t.Errorf("trusted there %v, trusted after the move %v", trusted, got)
 		}
 	}
 }
 
-func TestSwitchTrusts(t *testing.T) {
+// codexIn publishes the match %1 as a Codex session in dir, with the brief
+// of its start when bundle names one.
+func codexIn(s *Service, dir, bundle string) sample.Session {
+	snap := lifeSnap(false)
+	x := &snap.Sessions[0]
+	x.Agent, x.Cwd = "codex", dir
+	if bundle != "" {
+		x.MatchContext = filepath.Join(bundle, "awareness.md")
+	}
+	s.publish(snap, func(state.Doc) {})
+	return *x
+}
+
+func TestASwitchDoesNotTrustAFreshClone(t *testing.T) {
+	for _, cloned := range []bool{true, false} {
+		s, _, home := accountTest(t)
+		dir := realPath(t.TempDir())
+		if res := s.act(t.Context(), newAct(t, proto.NewSession{Where: dir, Agent: "codex", Name: "one", Cloned: cloned})); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+		made, _ := filepath.Glob(filepath.Join(s.matchContextRoot(), "match-*"))
+		if len(made) != 1 {
+			t.Fatalf("briefs %q", made)
+		}
+		codexIn(s, dir, made[0])
+		if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "claude"})); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+		if got := trusts(t, home, dir); got == cloned {
+			t.Errorf("cloned %v: trusted %v after a switch to Claude Code", cloned, got)
+		}
+	}
+}
+
+func TestFolderChosen(t *testing.T) {
 	s, _, _ := accountTest(t)
 	here, other := realPath(t.TempDir()), realPath(t.TempDir())
 	x := sample.Session{Agent: "codex", Cwd: here}
-	if !s.switchTrusts(t.Context(), x, here) {
-		t.Error("a switch from Codex asks again")
+	if !s.folderChosen(t.Context(), x, here) {
+		t.Error("a switch from the person's own Codex asks again")
 	}
-	if s.switchTrusts(t.Context(), x, other) {
+	if s.folderChosen(t.Context(), x, other) {
 		t.Error("a record that names another project is trusted")
 	}
 	x.Permits = true
-	if s.switchTrusts(t.Context(), x, here) {
+	if s.folderChosen(t.Context(), x, here) {
 		t.Error("a switch skips the question Codex asks now")
+	}
+}
+
+func TestAFailedStartOrSwitchLeavesNoTrust(t *testing.T) {
+	s, _, home := accountTest(t)
+	dir := realPath(t.TempDir())
+	codexIn(s, dir, "")
+	s.Actions.Run = func([]string) error { return errors.New("no tmux") }
+	for _, a := range []proto.Act{
+		newAct(t, proto.NewSession{Where: dir, Agent: "claude", Name: "one"}),
+		switchAct(t, "%1", proto.SwitchAgent{Agent: "claude"}),
+	} {
+		if res := s.act(t.Context(), a); res.Err == "" || trusts(t, home, dir) {
+			t.Errorf("%s: err %q, trusted %v", a.RecID, res.Err, trusts(t, home, dir))
+		}
+	}
+}
+
+// A process that left its pane and terminal says it is a console.
+func TestAnUnplacedConsoleTrustsNoFolder(t *testing.T) {
+	for pid, want := range map[int]bool{777: false, 300: true} {
+		s, _, home := accountTest(t)
+		s.PeerPane = func(pid int) string { return map[int]string{300: "%4"}[pid] }
+		s.TTYPane = func(int) (string, bool) { return "", false }
+		dir := realPath(t.TempDir())
+		a := newAct(t, proto.NewSession{Where: dir, Agent: "claude", Name: "one"})
+		a.Console, a.Person = false, true
+		if res := actOver(t, s, pid, proto.ClientConsole, a); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+		if got := trusts(t, home, dir); got != want {
+			t.Errorf("pid %d: trusted %v, want %v", pid, got, want)
+		}
 	}
 }
 

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,57 +16,77 @@ import (
 
 // trustClaude records what Claude Code would ask about as it starts in dir
 // on acct (nil: the default), as it has no flag for it: the folder of the
-// matches' own briefs, which each start adds, and dir. dir only when a
-// person chose it: an agent's start leaves that question, as this trust
-// stays on disk. chosen is false for a folder just cloned.
-func (s *Service) trustClaude(ctx context.Context, a proto.Act, agent, dir string, chosen bool, acct *onAccount) []string {
+// matches' own briefs, which each start adds, and dir when chosen. This
+// trust stays on disk, so it comes right before the start, and undo takes
+// dir's back when the start fails.
+func (s *Service) trustClaude(ctx context.Context, agent, dir string, chosen bool, acct *onAccount) (notes []string, undo func()) {
+	undo = func() {}
 	if agent != "claude" {
-		return nil
+		return nil, undo
 	}
-	briefs := s.matchContextRoot()
-	if err := os.MkdirAll(briefs, 0o700); err != nil {
-		return nil // the launch says why
-	}
-	roots := []string{realPath(briefs)}
-	if chosen && s.byPerson(a) {
+	briefs, folder := realPath(s.matchContextRoot()), acct.folderOrEmpty()
+	roots := []string{briefs}
+	if chosen {
 		if root := trustRoot(ctx, dir); s.trustable(root) {
 			roots = append(roots, root)
 		}
 	}
-	if err := accounts.TrustFolders(s.home(), acct.folderOrEmpty(), roots...); err != nil {
-		return []string{proto.NotCopied + "folder trust: " + err.Error()}
+	added, err := accounts.TrustFolders(s.home(), folder, roots...)
+	if err != nil {
+		return []string{proto.NotCopied + "folder trust: " + err.Error()}, undo
 	}
-	return nil
+	return nil, func() {
+		for _, root := range added {
+			if root != briefs {
+				_ = accounts.UntrustFolder(s.home(), folder, root) // the start's own error is the one to say
+			}
+		}
+	}
 }
 
-// trustable: trust of root covers one project. Not the home folder or one
-// above it, and not a folder others can write to, as /tmp: trust there
-// covers folders nobody chose.
+// trustable: trust of root covers one project of this user. Not the home
+// folder or one above it, and not a folder others own or all can write to,
+// as /tmp: trust there covers folders nobody chose.
 func (s *Service) trustable(root string) bool {
 	fi, err := os.Stat(root)
-	return !under(realPath(s.home()), root) && (err != nil || fi.Mode().Perm()&0o002 == 0)
+	return err == nil && fi.Mode().Perm()&0o002 == 0 && ownFile(fi) && !under(realPath(s.home()), root)
 }
 
-// switchTrusts tells if a switch of x that goes on in work may trust it:
-// work is in the project x runs in, as an agent's record names work, and
-// x's agent got past the trust question there. Claude Code's answer is on
-// its account; any other agent must not sit at a question now.
-func (s *Service) switchTrusts(ctx context.Context, x sample.Session, work string) bool {
+// unchosenMark is the file in a match's folder that says no person chose
+// where it runs: a repository just cloned, or an agent's start.
+const unchosenMark = "folder-not-chosen"
+
+func markUnchosen(bundle string) error {
+	return os.WriteFile(filepath.Join(bundle, unchosenMark), nil, 0o600)
+}
+
+// folderChosen tells if a switch of x that goes on in work may trust it:
+// work is in the project x runs in, as an agent's record names work, and a
+// person chose that project, at x's start or in Claude Code's own question.
+func (s *Service) folderChosen(ctx context.Context, x sample.Session, work string) bool {
 	root := trustRoot(ctx, x.Cwd)
 	if trustRoot(ctx, work) != root {
 		return false
 	}
-	if x.Agent != "claude" {
-		return !x.Permits
+	if x.Agent == "claude" {
+		ok, err := accounts.Trusts(s.home(), x.AccountDir, root)
+		return ok && err == nil
 	}
-	ok, err := accounts.Trusts(s.home(), x.AccountDir, root)
-	return ok && err == nil
+	if x.Permits { // it may ask about the folder now
+		return false
+	}
+	if record := s.managedRecord(x); record != "" {
+		_, err := os.Lstat(filepath.Join(filepath.Dir(record), unchosenMark))
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return true // the person started it, outside matchblox
 }
 
-// byPerson: the act came from a console, a phone, or a pane with no agent.
-// A process the service cannot place may be an agent's.
+// byPerson: the act came from a phone, or from a console, a pane or a
+// terminal the service knows and no agent has. Another process may be an
+// agent's, whatever it says it is.
 func (s *Service) byPerson(a proto.Act) bool {
-	return !s.hidesAgent(a) && !s.agentsPane(a) && (a.Console || a.Phone != "" || a.FromPlaced)
+	return a.Phone != "" || !a.Unplaced && !s.hidesAgent(a) && !s.agentsPane(a) && (a.Console || a.FromPlaced)
 }
 
 // trustRoot is the path Claude Code keeps dir's trust under: the main

@@ -2,7 +2,19 @@
 
 package service
 
-import "golang.org/x/sys/unix"
+import (
+	"io/fs"
+	"os"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// ownFile tells if this user owns fi.
+func ownFile(fi fs.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
+}
 
 // devOf is the device a terminal path names.
 func devOf(path string) (ttyDevice, bool) {

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // object is a JSON object whose values stay as they were written.
@@ -74,6 +75,7 @@ func changeObject(path string, change func(object) (bool, error)) error {
 	if real, err := filepath.EvalSymlinks(path); err == nil {
 		path = real // the file a link names, never the link
 	}
+	defer lockFile(path)()
 	for range changeTries {
 		o, was, err := readObject(path)
 		if err != nil {
@@ -93,6 +95,30 @@ func changeObject(path string, change func(object) (bool, error)) error {
 		}
 	}
 	return fmt.Errorf("%s changes all the time: try again when its sessions rest", path)
+}
+
+// lockWait is how long a write waits for another's lock, and lockStale the
+// age of a lock its owner left behind.
+const (
+	lockWait  = 2 * time.Second
+	lockStale = 10 * time.Second
+)
+
+// lockFile holds path as Claude Code does while it writes its config, with
+// a folder <path>.lock, until the returned func is called. A lock that does
+// not come free is no reason to stop: the write still checks the file.
+func lockFile(path string) func() {
+	lock := path + ".lock"
+	for end := time.Now().Add(lockWait); ; time.Sleep(10 * time.Millisecond) {
+		err := os.Mkdir(lock, 0o700)
+		if err == nil {
+			return func() { _ = os.Remove(lock) }
+		}
+		fi, serr := os.Stat(lock)
+		if !errors.Is(err, fs.ErrExist) || time.Now().After(end) || serr == nil && time.Since(fi.ModTime()) > lockStale {
+			return func() {}
+		}
+	}
 }
 
 // replaceIf puts b at path (mode 0600) in one step, when the file still
