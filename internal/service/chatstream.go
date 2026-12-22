@@ -237,9 +237,9 @@ func (s *Service) chatSegments(st *chatStream) []segments.Segment {
 	return []segments.Segment{{Agent: st.x.Agent, SessionID: st.x.SessionID, Transcript: st.x.Transcript, Start: time.Unix(0, 0)}}
 }
 
-// moved says the seat's newest segment is not the one fol follows: a new
+// chatMoved says the seat's newest segment is not the one fol follows: a new
 // segment, or a transcript path that appeared or changed.
-func (s *Service) moved(st *chatStream, fol chatFollow) bool {
+func (s *Service) chatMoved(st *chatStream, fol chatFollow) bool {
 	segs := s.chatSegments(st)
 	last := len(segs) - 1
 	h := chat.History{Segments: segs}
@@ -316,7 +316,7 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 			send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(fresh)})
 		}
 	}
-	moved := func() bool { return !paired() || s.moved(st, fol) }
+	moved := func() bool { return !paired() || s.chatMoved(st, fol) }
 	for {
 		var err error
 		if fol.dec != nil {

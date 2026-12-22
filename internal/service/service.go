@@ -255,6 +255,7 @@ type Service struct {
 	// Activity is the builder's last key in any tmux client: it keeps a
 	// stoker that rests resting while they work in a pane.
 	Activity func() time.Time
+	logins   loginCache // only the sample loop reads it
 	// LimitsLog keeps each account's limit readings. Nil: none kept.
 	LimitsLog *limits.Store
 	// Now is the service's clock for the stoker and the queue. Nil: time.Now.
@@ -878,6 +879,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	stokers := s.chainStokers(snap.Sessions)
 	known, skipped := s.knownAccounts(snap.Sessions)
+	logins := s.loginRows(snap, known)
 	s.lastAccounts.signedIn(lastAccountsPath(s.StatePath), snap.Sessions)
 	last := s.lastListed(known)
 	lastAgent := s.lastAccounts.lastAgent(lastAccountsPath(s.StatePath))
@@ -890,7 +892,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	}
 	s.cur.Snapshot, s.sampled, s.have = snap, snap.Sessions, true
 	s.cur.Agents, s.cur.Renames = s.startable(), s.renames.names()
-	s.cur.Accounts, s.cur.AccountsSkipped = known, skipped
+	s.cur.Accounts, s.cur.AccountsSkipped, s.cur.Logins = known, skipped, logins
 	s.cur.LastAccount = last
 	s.cur.LastAgent = ""
 	if slices.Contains(s.cur.Agents, lastAgent) { // an agent no longer installed is not sent
@@ -1750,8 +1752,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			// A console in a pane the stoker drove, or in the stoker's own,
 			// is an agent that says it is one.
 			a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
-			if a.Console && ownersAct(a.RecID) && !placed {
-				a.Console = false // a review or a rule: only a caller with a pane or a terminal of no agent's
+			if a.Console && !placed && (ownersAct(a.RecID) || strings.HasPrefix(a.RecID, proto.AccountPrefix)) {
+				a.Console = false // a review, a rule or an account: only a caller with a pane or a terminal of no agent's
 			}
 			a.Phone = s.phoneOf(h, pid, a)
 			a.FromPlaced = a.FromPlaced || a.Console || a.Phone != ""

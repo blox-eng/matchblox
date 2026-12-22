@@ -1,0 +1,212 @@
+package accounts
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/procfs"
+	"github.com/blox-eng/matchblox/internal/recovery"
+)
+
+// MoveRun is the hidden command that a moved session's pane runs.
+const MoveRun = "move-run"
+
+// moveTimes bound a move: an agent that never says it is up counts as up
+// after settle, one that says so has to stay for steady, and the old one has
+// end to end.
+type moveTimes struct{ settle, steady, end time.Duration }
+
+var moveLimits = moveTimes{settle: 10 * time.Second, steady: 3 * time.Second, end: 20 * time.Second}
+
+// MoveLimit is how long a move can take to say what came of it.
+const MoveLimit = 45 * time.Second
+
+// Move is a session's move to another account, as its pane carries it out
+// once the old agent has ended: the copy is made complete, and the agent
+// goes on with the conversation on the new account, or on the old one when
+// that fails.
+type Move struct {
+	Conversation string   `json:"conversation"`
+	From         string   `json:"from"` // the config folders
+	To           string   `json:"to"`
+	FromName     string   `json:"from_name"`
+	ToName       string   `json:"to_name"`
+	New          []string `json:"new"` // the commands that resume it
+	Old          []string `json:"old"`
+	OldPID       int      `json:"old_pid"` // the agent the move takes over from
+	OldStart     uint64   `json:"old_start"`
+	Report       string   `json:"report"` // the file a move that went back writes why to
+	Up           string   `json:"up"`     // the file it makes once the agent is up on To
+}
+
+// Save writes m for RunMove, readable by its owner only.
+func (m Move) Save(path string) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
+}
+
+// loadMove reads a move and takes its file away: it runs once.
+func loadMove(path string) (Move, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return Move{}, err
+	}
+	var m Move
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Move{}, err
+	}
+	if len(m.New) == 0 || len(m.Old) == 0 {
+		return Move{}, errors.New("the move names no command")
+	}
+	return m, os.Remove(path)
+}
+
+// RunMove carries out the move saved at path in this terminal, and returns
+// the exit status of its agent.
+func RunMove(path string) int {
+	m, err := loadMove(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "matchblox:", err)
+		return 1
+	}
+	return m.run(os.Stdin, os.Stdout, os.Stderr, moveLimits)
+}
+
+// tell says text in the pane. A pane that takes no text has nobody to tell.
+func tell(w io.Writer, text string) { _, _ = fmt.Fprintln(w, "matchblox: "+text) }
+
+func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
+	// The agent has the terminal's signals; this process only waits for it.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT)
+	defer signal.Stop(sigs)
+	say := func(why string) {
+		tell(errOut, why)
+		if err := os.WriteFile(m.Report, []byte(why), 0o600); err != nil {
+			tell(errOut, err.Error())
+		}
+	}
+	// The pane closes with this process: how to go on stays on the screen
+	// until a key.
+	leave := func(code int) int {
+		tell(errOut, "go on with: claude --resume "+m.Conversation+"\nEnter closes this pane.")
+		_, _ = in.Read(make([]byte, 1))
+		return code
+	}
+
+	if !waitEnd(m.OldPID, m.OldStart, limit.end) {
+		say(fmt.Sprintf("the agent on %s has not ended (pid %d), so none was started on %s: end it first", m.FromName, m.OldPID, m.ToName))
+		return leave(1)
+	}
+	why := ""
+	if err := CopyConversation(m.From, m.To, m.Conversation, time.Now()); err != nil {
+		why = "the conversation did not copy: " + err.Error()
+	} else {
+		code, up := m.agent(m.New, m.To, in, out, errOut, limit, m.Up)
+		if up || code == 0 {
+			return code
+		}
+		why = fmt.Sprintf("claude ended at once on %s (exit %d)", m.ToName, code)
+	}
+	say(why + ": the conversation goes on on " + m.FromName)
+	code, up := m.agent(m.Old, m.From, in, out, errOut, limit, "")
+	if up || code == 0 {
+		return code
+	}
+	tell(errOut, fmt.Sprintf("it ended there too (exit %d)", code))
+	return leave(code)
+}
+
+// agent runs argv in this terminal until it ends, and tells if it was up:
+// Claude Code writes sessions/<pid>.json in its config folder as it starts,
+// before it opens the conversation, so it has to stay for a while after
+// that; one that ran for settle counts too. It makes the file mark then, or
+// when the agent ended well.
+func (m Move) agent(argv []string, folder string, in io.Reader, out, errOut io.Writer, limit moveTimes, mark string) (code int, up bool) {
+	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the service wrote the command
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
+	began := time.Now()
+	if err := cmd.Start(); err != nil {
+		tell(errOut, err.Error())
+		return 127, false
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // its status is read below
+		close(ended)
+	}()
+	said := false
+	markUp := func() {
+		if up = true; mark != "" && !said {
+			said = true
+			if err := os.WriteFile(mark, nil, 0o600); err != nil {
+				tell(errOut, err.Error())
+			}
+		}
+	}
+	var seen time.Time // when the agent's file was there first
+	file := filepath.Join(folder, "sessions", strconv.Itoa(cmd.Process.Pid)+".json")
+	look := time.NewTicker(100 * time.Millisecond)
+	defer look.Stop()
+	for {
+		select {
+		case <-ended:
+			if code = cmd.ProcessState.ExitCode(); code == 0 {
+				markUp()
+			}
+			return code, up
+		case <-look.C:
+			if up {
+				continue
+			}
+			// An older process of this pid can have left its file.
+			if fi, err := os.Stat(file); seen.IsZero() && err == nil && fi.ModTime().After(began.Add(-time.Second)) {
+				seen = time.Now()
+			}
+			if !seen.IsZero() && time.Since(seen) >= limit.steady || time.Since(began) >= limit.settle {
+				markUp()
+			}
+		}
+	}
+}
+
+// waitEnd waits until process pid that began at start (0: not known) has
+// ended, up to limit: an agent whose pane is gone still writes the end of
+// its turn. One that takes over a third of that is asked to end.
+func waitEnd(pid int, start uint64, limit time.Duration) bool {
+	if pid <= 0 {
+		return true
+	}
+	runs := func() bool {
+		if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok && start != 0 && p.StartTime != start {
+			return false // another process has the pid now
+		}
+		return recovery.Running(pid)
+	}
+	began, asked := time.Now(), false
+	for runs() {
+		switch waited := time.Since(began); {
+		case waited >= limit:
+			return false
+		case waited >= limit/3 && !asked:
+			asked = true
+			if p, err := os.FindProcess(pid); err == nil {
+				_ = p.Signal(syscall.SIGTERM)
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return true
+}

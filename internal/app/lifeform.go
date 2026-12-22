@@ -15,11 +15,14 @@ import (
 	bkey "charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
+	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // A session's life from the console (#74): N opens New session, r opens
@@ -107,6 +110,8 @@ type form struct {
 	accts      map[string][]string        // the accounts each agent can start on
 	skipped    map[string][]accounts.Skip // the folders not listed, per agent
 	last       map[string]string          // the account last started, per agent
+	logins     []state.Login              // Switch agent: the login each account holds
+	on         string                     // Switch agent: the account the session runs on
 	account    string                     // "": default; else the account, or the new one's name being typed
 	newAccount bool                       // account is a name for a new one
 	setup      string                     // a new account's setup: like-default | copy | empty
@@ -264,19 +269,100 @@ func (m Model) openSwitch() (tea.Model, tea.Cmd) {
 		return m, said
 	}
 	st := m.stateOf(s.Host)
-	f := &form{host: s.Host, swap: true, pane: s.Pane, who: s.Name, from: s.Agent, where: cmp.Or(s.Work, s.Cwd), worktree: s.Work != "" && s.Work != s.Cwd, refused: s.WorkRefused, at: fieldAgent, accts: st.Accounts, skipped: st.AccountsSkipped, last: st.LastAccount}
+	f := &form{host: s.Host, swap: true, pane: s.Pane, who: s.Name, from: s.Agent, where: cmp.Or(s.Work, s.Cwd), worktree: s.Work != "" && s.Work != s.Cwd, refused: s.WorkRefused, at: fieldAgent, accts: st.Accounts, skipped: st.AccountsSkipped, last: st.LastAccount, logins: st.Logins, on: "default"}
+	if i := slices.IndexFunc(st.Logins, func(l state.Login) bool { return l.Agent == s.Agent && l.Dir != "" && l.Dir == s.AccountDir }); i >= 0 {
+		f.on = st.Logins[i].Name
+	}
 	for _, a := range st.Agents {
 		if a != s.Agent {
-			f.agent = a
+			f.setAgent(a)
 			break
 		}
 	}
+	if f.agent == "" && f.moves() {
+		f.setAgent(s.Agent)
+	}
 	if f.agent == "" {
-		said := m.sayError("no other agent to switch to here")
+		why := "no other agent to switch to here"
+		if s.Agent == "claude" && len(st.Logins) > 0 {
+			why += ", and no other account: add one under Machine › accounts"
+		}
+		said := m.sayError(why)
 		return m, said
 	}
 	m.form, m.pending = f, nil
 	return m, nil
+}
+
+// moves tells if the form offers the session's own agent: Claude Code, with
+// another account to go on on.
+func (f *form) moves() bool {
+	return f.swap && f.from == "claude" && len(f.logins) > 0 && len(f.accountsOf("claude")) > 0
+}
+
+// isMove tells if the form moves the session: its own agent, on another
+// account.
+func (f *form) isMove() bool { return f.swap && f.agent == f.from }
+
+// accountsOf are the accounts a switch can pick for agent: for the
+// session's own, all but the one it runs on.
+func (f *form) accountsOf(agent string) []string {
+	if agent != f.from {
+		return f.accts[agent]
+	}
+	return slices.DeleteFunc(slices.Clone(f.accts[agent]), func(a string) bool { return a == f.on })
+}
+
+// login is what the service says of the account the form shows.
+func (f *form) login() (state.Login, bool) {
+	i := slices.IndexFunc(f.logins, func(l state.Login) bool { return l.Agent == f.agent && l.Name == f.accountShown() })
+	if i < 0 {
+		return state.Login{}, false
+	}
+	return f.logins[i], true
+}
+
+// moveWhy is why the session cannot move to the account shown: "" when it
+// can, or when only the service knows.
+func (f *form) moveWhy() string {
+	l, ok := f.login()
+	switch {
+	case !f.isMove() || !ok:
+		return ""
+	case l.Login == "":
+		return l.Name + " is not signed in: sign in under Machine › accounts"
+	case f.sameLogin(l):
+		return l.Name + " holds the same login as " + f.on + ": sign it in to another first"
+	}
+	return ""
+}
+
+// sameLogin tells if l is the login the session runs on: the service marks
+// each later account of a login with the first.
+func (f *form) sameLogin(l state.Login) bool {
+	first := func(l state.Login) string { return cmp.Or(l.Same, l.Name) }
+	return slices.ContainsFunc(f.logins, func(o state.Login) bool {
+		return o.Agent == l.Agent && o.Name == f.on && first(o) == first(l)
+	})
+}
+
+// moveAction is the plan of a move: the same conversation on the account
+// the form shows.
+func (m Model) moveAction(f form) *action {
+	to := f.accountShown()
+	sw := proto.SwitchAgent{Agent: f.agent, On: to, Account: to}
+	a := &action{label: "move", destructive: true, rec: "switch:" + f.pane, host: f.host, tty: m.askedBy, paneAgent: f.agent,
+		say: fmt.Sprintf("move %s to %s: the same conversation goes on in %s, then jump there", f.who, to, f.pane), done: "moved " + f.who + " to " + to}
+	if i := slices.IndexFunc(m.snap.Sessions, func(s sample.Session) bool { return s.Host == m.formHostOf(&f) && s.Pane == f.pane }); i >= 0 {
+		s := m.snap.Sessions[i]
+		sw.ExpectedPID, sw.ExpectedStart = s.PID, s.Start
+		a.again = m.againFor(s, "moves")
+	}
+	b, _ := json.Marshal(sw)
+	sw.Anyway = true
+	again, _ := json.Marshal(sw)
+	a.text, a.againText = string(b), string(again)
+	return a
 }
 
 // switchAction is the plan of a Switch agent form: it waits for a typed y,
@@ -294,8 +380,11 @@ func (m Model) switchAction(f form) *action {
 	}
 	if len(f.accts[f.agent]) > 0 {
 		// The account the confirm names: the service refuses the switch when
-		// its last account is another by then.
-		sw.Account = cmp.Or(f.lastAccount(), "default")
+		// its last account is another by then, unless the builder picked it.
+		sw.Account = f.accountShown()
+		if f.account != f.lastAccount() {
+			sw.On = sw.Account
+		}
 	}
 	b, _ := json.Marshal(sw)
 	sw.Anyway = true
@@ -303,10 +392,7 @@ func (m Model) switchAction(f form) *action {
 	// The service starts it on its last account: the confirm names it.
 	on := ""
 	if len(f.accts[f.agent]) > 0 {
-		on = ", on default"
-		if a := f.lastAccount(); a != "" {
-			on = ", on " + a
-		}
+		on = ", on " + f.accountShown()
 	}
 	where := f.where
 	if f.worktree {
@@ -403,10 +489,19 @@ func (f *form) fields() []int {
 		return []int{fieldFolders}
 	case f.rename:
 		return []int{fieldName}
-	case f.swap && f.noTask:
-		return []int{fieldAgent, fieldStart}
 	case f.swap:
-		return []int{fieldAgent, fieldStart, fieldFirst}
+		out := []int{fieldAgent}
+		if f.hasAccounts() {
+			out = append(out, fieldAccount)
+		}
+		switch {
+		case f.isMove():
+		case f.noTask:
+			out = append(out, fieldStart)
+		default:
+			out = append(out, fieldStart, fieldFirst)
+		}
+		return out
 	}
 	out := []int{fieldWhere, fieldBranch, fieldName, fieldAgent}
 	if f.hasAccounts() {
@@ -424,7 +519,10 @@ func (f *form) fields() []int {
 // hasAccounts tells if the New session form shows the account field: the
 // agent keeps accounts, and the service listed them.
 func (f *form) hasAccounts() bool {
-	if f.rename || f.swap {
+	if f.swap { // one account is no choice, unless it is where a move goes
+		return len(f.logins) > 0 && (f.isMove() || len(f.accts[f.agent]) > 1)
+	}
+	if f.rename {
 		return false
 	}
 	switch f.agent {
@@ -437,6 +535,9 @@ func (f *form) hasAccounts() bool {
 // accountChoices are what ←→ walks on the account field: the accounts, the
 // default first, and the new one.
 func (f *form) accountChoices() []string {
+	if f.swap {
+		return f.accountsOf(f.agent)
+	}
 	return append(slices.Clone(f.accts[f.agent]), newAccountChoice)
 }
 
@@ -488,7 +589,30 @@ func (f *form) setAgent(a string) {
 	if a != f.agent {
 		f.agent = a
 		f.account, f.newAccount, f.setup = f.lastAccount(), false, ""
+		if f.isMove() {
+			f.firstMove()
+		}
 	}
+}
+
+// firstMove picks the first account the session can move to, else the first
+// other one.
+func (f *form) firstMove() {
+	cs := f.accountChoices()
+	if len(cs) == 0 {
+		return
+	}
+	pick := func(name string) {
+		if f.account = name; name == "default" {
+			f.account = ""
+		}
+	}
+	for _, c := range cs {
+		if pick(c); f.moveWhy() == "" {
+			return
+		}
+	}
+	pick(cs[0])
 }
 
 func (f *form) text(field int) *string {
@@ -723,7 +847,7 @@ func (m Model) formAgents() []string {
 	}
 	var out []string
 	for _, a := range agents {
-		if a != m.form.from {
+		if a != m.form.from || m.form.moves() {
 			out = append(out, a)
 		}
 	}
@@ -1158,6 +1282,12 @@ func (m Model) swapEnter(f form) (tea.Model, tea.Cmd) {
 		m.form.err, m.form.at = "which agent? "+m.keys.form.Left.Help().Key+" picks one", fieldAgent
 		return m, nil
 	}
+	if f.isMove() {
+		if m.form.err = f.moveWhy(); m.form.err == "" {
+			m.form, m.pending = nil, m.moveAction(f)
+		}
+		return m, nil
+	}
 	if !f.noTask {
 		if err := proto.CheckExtra(f.first); err != nil {
 			m.form.err, m.form.at = err.Error(), fieldFirst
@@ -1319,6 +1449,13 @@ func (m Model) formBox(bw int) (box, press []string, spans []span, agentsAt int,
 		line, chips := m.agentChips(iw)
 		add(fmt.Sprintf("field:%d", fieldAgent), line)
 		agents = chips
+		if f.hasAccounts() {
+			m.accountLines(iw, field, add)
+			m.loginLines(iw, add)
+		}
+		if f.isMove() {
+			break
+		}
 		line, _ = m.startChips(iw)
 		add(fmt.Sprintf("field:%d", fieldStart), line)
 		if !f.noTask {
@@ -1430,6 +1567,30 @@ func (m Model) accountLines(iw int, field func(int, string, string), add func(st
 	}
 	add(fmt.Sprintf("field:%d", fieldAccount), lead(fieldAccount)+choose(f.accountShown(), f.accountChoices()))
 	notListed()
+}
+
+// loginLines are, under a switch's account, the login it holds with its
+// last usage, and what a move to it does or why it cannot.
+func (m Model) loginLines(iw int, add func(string, ...string)) {
+	st, f := m.st, m.form
+	indent := strings.Repeat(" ", 9)
+	if l, ok := f.login(); ok && l.Login != "" {
+		words := l.Login
+		for _, u := range (limits.Account{Windows: l.Windows}).Uses(m.now()) {
+			words += fmt.Sprintf("  %s %.0f%%", u.Name, u.Pct)
+		}
+		add("", indent+st.muted.Render(ansi.Truncate(words, iw-9, "…")))
+	}
+	if !f.isMove() {
+		return
+	}
+	ink, say := st.faint, "the same conversation goes on there"
+	if why := f.moveWhy(); why != "" {
+		ink, say = st.warn, why
+	}
+	for _, x := range wrapPlain(say, iw-9) {
+		add("", indent+ink.Render(x))
+	}
 }
 
 // notListedLine names the folders the account list left out, and why:

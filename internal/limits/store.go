@@ -73,6 +73,13 @@ func (s *Store) Append(accts []Account, now time.Time) error {
 	return f.Close()
 }
 
+// Last is the newest reading the store holds of an account. The caller is
+// the one that appends.
+func (s *Store) Last(provider, account string) (Reading, bool) {
+	r, ok := s.last[key(provider, account)]
+	return r, ok
+}
+
 // prune drops the lines older than Keep and learns the newest reading of
 // each account.
 func (s *Store) prune(now time.Time) error {

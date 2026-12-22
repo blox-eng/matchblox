@@ -17,6 +17,7 @@ const (
 	layerForm
 	layerSearch
 	layerHeld     // a key waits for the take-over answer
+	layerAccounts // the accounts sheet
 	layerTakeOver // a key that acts on a session the stoker runs
 	layerPreview  // ↑↓ and friends on a door's diff, under its confirm
 	layerScan     // the scan question, with no other question open
@@ -53,6 +54,8 @@ func (m Model) under(k tea.KeyPressMsg) layerID {
 	switch {
 	case m.held != nil:
 		return layerHeld
+	case m.accountSheet != nil:
+		return layerAccounts
 	case m.asksTakeOver(k):
 		return layerTakeOver
 	case m.scrolls(k):

@@ -112,6 +112,22 @@ func picksAccount(text string) bool {
 	return n.NewAccount || (n.Account != "" && n.Account != "default")
 }
 
+// picksOne tells if a starts or moves a session on an account it names.
+func picksOne(a proto.Act) bool {
+	if a.RecID == NewSessionID {
+		return picksAccount(a.Text)
+	}
+	var n proto.SwitchAgent
+	return strings.HasPrefix(a.RecID, "switch:") && json.Unmarshal([]byte(a.Text), &n) == nil && n.On != ""
+}
+
+// hidesAgent tells if a's caller runs in an agent's pane, or is a process
+// the service cannot place, which could be an agent's.
+func (s *Service) hidesAgent(a proto.Act) bool {
+	_, agent := s.sessionAt(a.From)
+	return agent || a.FromKnown && !a.FromPlaced
+}
+
 // typesInto tells if act a types into a pane: a send, an answer, a pick or keys.
 func typesInto(a proto.Act) bool {
 	_, send := isSend(a)
@@ -221,6 +237,13 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: scanRefused}
 		}
 	}
+	if strings.HasPrefix(a.RecID, proto.AccountPrefix) {
+		// No agent signs in, whatever its hello or the stoker's orders say,
+		// and a caller with no place could be one.
+		if agent || a.Phone != "" || a.Person || s.hidesAgent(a) {
+			return proto.Result{Err: noAccounts}
+		}
+	}
 	if personsOwn(a.RecID) && !agent { // likewise for a door and an update: they change the person's files
 		if _, ok := s.sessionAt(a.From); ok {
 			if a.RecID == proto.HostUpdateAct {
@@ -229,7 +252,9 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: noDoor}
 		}
 	}
-	if a.RecID == NewSessionID && a.Console && picksAccount(a.Text) { // likewise for an account
+	if !agent && picksOne(a) { // likewise for an account
+		// Not for a caller with no place: the console of another machine is
+		// one, through ssh, and picks an account as at home.
 		if _, ok := s.sessionAt(a.From); ok {
 			return proto.Result{Err: accountRefused}
 		}
@@ -265,16 +290,18 @@ func yours(recID string) bool {
 }
 
 // personsOwn are the acts that change the person's own files or binary: a
-// door, and the update of a host. No agent's pane sends them, whatever
+// door, an account, and the update of a host. No agent's pane sends them, whatever
 // its hello says.
 func personsOwn(recID string) bool {
-	return strings.HasPrefix(recID, "door:") || recID == proto.HostUpdateAct
+	return strings.HasPrefix(recID, "door:") || strings.HasPrefix(recID, proto.AccountPrefix) || recID == proto.HostUpdateAct
 }
 
 const (
 	noPaste      = "only you paste, at a console"
 	noDoor       = "only you open or close a door, at a console"
 	noHostUpdate = "only you update matchblox, at a console"
+	noAccounts   = "only you manage accounts, at a console on the machine itself"
+	ownAccounts  = "a console manages the accounts of its own machine: open one there"
 )
 
 func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
@@ -298,6 +325,9 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 	}
 	if host, ok := strings.CutPrefix(a.RecID, redialPrefix); ok {
 		return s.redial(host)
+	}
+	if strings.HasPrefix(a.RecID, proto.AccountPrefix) {
+		return s.accountAct(ctx, a)
 	}
 	if verb, ok := strings.CutPrefix(a.RecID, "stoker:"); ok {
 		switch verb {

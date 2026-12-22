@@ -58,17 +58,17 @@ func OpenIn(agent, configDir, id string) int {
 		if json.Unmarshal(b, &e) != nil || e.SessionID != id {
 			continue
 		}
-		if running(pid) {
+		if Running(pid) {
 			return pid
 		}
 	}
 	return 0
 }
 
-// running tells if process pid runs. On Linux, /proc tells a zombie (Z) or
+// Running tells if process pid runs. On Linux, /proc tells a zombie (Z) or
 // a dying process (X) apart, which signal 0 still reaches. With no /proc
 // (macOS) only signal 0 answers: a zombie there runs until it is reaped.
-func running(pid int) bool {
+func Running(pid int) bool {
 	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok {
 		return p.State != 'Z' && p.State != 'X'
 	}
