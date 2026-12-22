@@ -33,8 +33,8 @@ func TestAStackWaitsForItsBase(t *testing.T) {
 		"a slice used twice":                  {"a", []basePR{{Number: 9, State: "OPEN"}, {Number: 1, State: "MERGED"}}, nil, 9, Running, "after #9", false},
 		"a slice merged twice":                {"a", []basePR{{Number: 9, State: "MERGED"}, {Number: 1, State: "MERGED"}}, nil, 0, Stuck, "retarget", false},
 		"a branch the config names":           {"develop", []basePR{{Number: 99, State: "OPEN"}, {Number: 80, State: "MERGED"}}, nil, 0, WaitsForYou, "merge?", true},
-		"the default branch was not read":     {"a", nil, func(f *facts) { f.Trunk = "" }, 0, Running, "other base", false},
-		"main, read by an older release":      {"main", nil, func(f *facts) { f.Trunk = "" }, 0, WaitsForYou, "merge?", true},
+		"the default branch was not read":     {"a", nil, func(f *facts) { f.Trunk = "" }, 0, Running, "checking", false},
+		"main, and the default was not read":  {"main", nil, func(f *facts) { f.Trunk = "" }, 0, Running, "checking", false},
 		"main, and the default is develop":    {"main", nil, func(f *facts) { f.Trunk = "trunk" }, 0, Running, "other base", false},
 		"an old reading":                      {"a", one(1, "OPEN"), func(f *facts) { f.Fetched = now.Add(-6 * time.Minute) }, 1, Unknown, "after #1", false},
 	} {

@@ -70,11 +70,7 @@ func (sh Ship) Reached() int {
 // none. The ship says what it waits for; what else is wrong with it still
 // shows.
 func (sh *Ship) stackOn(f facts, targets []string) {
-	trunk := f.Trunk
-	if trunk == "" && (f.Base == "main" || f.Base == "master") { // read by an older release
-		trunk = f.Base
-	}
-	if f.Base == trunk || slices.Contains(targets, f.Base) {
+	if f.Trunk != "" && f.Base == f.Trunk || slices.Contains(targets, f.Base) {
 		return
 	}
 	sh.Merge = nil
@@ -88,14 +84,17 @@ func (sh *Ship) stackOn(f facts, targets []string) {
 			past = b
 		}
 	}
-	kind, word, note := Running, "other base", "merges into "+f.Base+", not "+cmp.Or(trunk, "the default branch")
+	kind, word, note := Running, "other base", "merges into "+f.Base+", not "+f.Trunk
+	if f.Trunk == "" {
+		word, note = "checking", "the default branch is not read yet"
+	}
 	switch {
 	case open > 0:
 		sh.After = open
 		word, note = fmt.Sprintf("after #%d", open), fmt.Sprintf("waits for #%d · it merges into that branch", open)
 	case past.Number > 0:
 		kind, word = Stuck, "retarget"
-		note = fmt.Sprintf("its base #%d %s · retarget it to %s", past.Number, strings.ToLower(past.State), cmp.Or(trunk, "the default branch"))
+		note = fmt.Sprintf("its base #%d %s · retarget it to %s", past.Number, strings.ToLower(past.State), cmp.Or(f.Trunk, "the default branch"))
 	}
 	switch {
 	case sh.Kind == Unknown && sh.Word != "": // an old reading keeps its note, which says so
