@@ -94,7 +94,9 @@ jobs:
     # up. Its tests ran under -race for 14m to 26m (#414) and passed the cap.
     # Linux ran 9m57s on main and passed every step of #619 at 10m, then was
     # cancelled in cleanup: 15 leaves room.
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 30 || 15 }}
+    # macOS passes in 20 to 26 minutes, and a slow runner was cut off at 30
+    # with no failing test, twice in one evening (#745).
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 45 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -141,7 +143,7 @@ jobs:
         # package's race run reached 15m28s, so it keeps the job's own room.
         run: |
           # shellcheck disable=SC2046 # one word per package
-          go test ${{ runner.os == 'Linux' && '-race' || '' }} -cover -timeout ${{ matrix.os == 'macos-latest' && '18m' || '10m' }} $(go list ./... | grep -v '/internal/demo$')
+          go test ${{ runner.os == 'Linux' && '-race' || '' }} -cover -timeout ${{ matrix.os == 'macos-latest' && '28m' || '10m' }} $(go list ./... | grep -v '/internal/demo$')
       # The demo's walks press every key of the console through a real service.
       # Under -race they took 8 minutes on Linux, against a 10 minute job, so
       # the race run is its own job (demo-race) and this run is without it.
