@@ -1,6 +1,9 @@
 package ships
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // Drives says whether the session in pane with session id drives sh: by
 // its session id when both have one, so an agent that ran earlier in the
@@ -55,4 +58,18 @@ func (sh Ship) Reached() int {
 		return StageLive
 	}
 	return sh.Stage
+}
+
+// stackOn notes that a ship merges into the branch of pull request n. It
+// waits for that one, not for the person: a merge now would put it in that
+// branch and not in the default one. What is wrong with it still shows.
+func (sh *Ship) stackOn(n int) {
+	if n == 0 || n == sh.Number {
+		return
+	}
+	sh.After, sh.Merge = n, nil
+	if sh.Kind == WaitsForYou {
+		sh.Kind, sh.Word, sh.Note = Running, fmt.Sprintf("after #%d", n), fmt.Sprintf("waits for #%d · it merges into that branch", n)
+		sh.Stages[sh.Stage].Note = sh.Note
+	}
 }

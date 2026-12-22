@@ -56,6 +56,9 @@ type Ship struct {
 	Word string `json:"word,omitempty"`
 	// Untested: it has no check at all, and nothing says one will come.
 	Untested bool `json:"untested,omitempty"`
+	// After is the open pull request whose branch this one merges into: it
+	// reaches the default branch only once that one did. 0: none.
+	After int `json:"after,omitempty"`
 	// ReadAt is when GitHub last answered, set only while the state is old:
 	// it says how old.
 	ReadAt time.Time `json:"read_at,omitzero"`
@@ -869,6 +872,12 @@ func (t *Tracker) report(now time.Time) Report {
 	if paused {
 		rep.Paused = t.st.Paused
 	}
+	heads := map[string]int{} // repository and branch -> the open pull request from it
+	for _, p := range t.st.PRs {
+		if f := p.Facts; !p.Done && f != nil && f.State == "OPEN" && !f.Fork && f.Head != "" {
+			heads[strings.ToLower(p.Repo)+" "+f.Head] = p.Number
+		}
+	}
 	y, m, d := now.Date()
 	today := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
 	for _, p := range t.st.PRs {
@@ -880,7 +889,11 @@ func (t *Tracker) report(now time.Time) Report {
 			p.Done, t.dirty = true, true
 			continue
 		}
-		rep.Ships = append(rep.Ships, t.ship(p, paused, now))
+		sh := t.ship(p, paused, now)
+		if f != nil && f.State == "OPEN" {
+			sh.stackOn(heads[strings.ToLower(p.Repo)+" "+f.Base])
+		}
+		rep.Ships = append(rep.Ships, sh)
 	}
 	order := map[string]int{WaitsForYou: 0, Stuck: 1, Running: 2, Unknown: 3, Done: 4}
 	sort.Slice(rep.Ships, func(i, j int) bool {

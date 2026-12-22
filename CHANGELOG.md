@@ -33,7 +33,8 @@ All notable changes to matchblox are in this file. The format follows
 - **The keys work after a click on the header or the bar.** The click left the
   keys in that row, which reads none. A click on `? keys` opens the keys.
 - **A pull request says what is known.** With no checks it says `no checks`,
-  not green. Merged with no known deploy it says `merged`, not live. An old
+  not green. Built on another, it says `after #214`, and `p` does not merge it
+  into that branch. Merged with no known deploy it says `merged`, not live. An old
   reading says its age, and a session that nothing reads is `?`, not idle.
 - **A new pull request shows in a repository with no other in flight.** GitHub
   refused that question, so it was never found.

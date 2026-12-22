@@ -103,6 +103,7 @@ merged, live. `→` opens the row, with each ship on its track.
 | `draft`, `open` | It is a draft, or no check has started yet. |
 | `ci 6/9`, `ci failed` | 6 of 9 checks finished, or one failed. |
 | `no checks` | It can merge, and nothing tested it. |
+| `after #4551` | It merges into the branch of #4551, so it waits for that one. `p` does not merge it. |
 | `conflicts`, `behind`, `changes`, `blocked` | It does not merge as it is. |
 | `review`, `merge?` | It waits for a review, or for your merge. |
 | `checking`, `auto-merge` | GitHub works out if it merges, or merges it by itself. |
