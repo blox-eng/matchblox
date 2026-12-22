@@ -437,6 +437,32 @@ func TestAnAgentSwitchStreamsTheCodexFile(t *testing.T) {
 	}
 }
 
+// An open chat follows a move to another account on to the copy, and gets
+// only what the agent wrote there.
+func TestAMoveSendsTheOpenChatOnlyNewLines(t *testing.T) {
+	s, x := chatDesk(t, chatLines(0, 3))
+	s.Segments.Observe(segments.Obs{Pane: x.Pane, Agent: x.Agent, Login: "alice@one", SessionID: x.SessionID, PID: x.PID, Transcript: x.Transcript}, time.Now())
+	c, _ := chatOpen(t, s, x, 40)
+	feed := chatFeed(c)
+	b, err := os.ReadFile(x.Transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Segments.Switch(x.Pane, x.PID, segments.Segment{Agent: "claude", Login: "alice@two", From: int64(len(b))}, time.Now()) {
+		t.Fatal("no seat to switch")
+	}
+	copied := writeChat(t, string(b)+chatLine(3)+"\n")
+	y := sample.Session{Name: "api", Pane: x.Pane, PID: 77, Start: 12, Agent: "claude", SessionID: x.SessionID, Transcript: copied}
+	s.mu.Lock()
+	s.cur.Sessions = []sample.Session{y}
+	s.mu.Unlock()
+	s.Segments.Observe(segments.Obs{Pane: y.Pane, Agent: y.Agent, Login: "alice@two", SessionID: y.SessionID, PID: y.PID, Transcript: copied}, time.Now())
+	got := chatUntil(t, feed, 2)
+	if want := []string{"divider Claude · alice@one → alice@two", "user hello 3"}; !slices.Equal(rowsOf(got), want) {
+		t.Fatalf("after a move the chat got %q, want %q", rowsOf(got), want)
+	}
+}
+
 func TestChatStreamsArePerConnectionCapped(t *testing.T) {
 	s, x := chatDesk(t, chatLines(0, 3))
 	c := helloOver(t, s, 0, chatHello)

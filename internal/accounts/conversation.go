@@ -18,39 +18,39 @@ var conversationRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // CopyConversation copies the Claude Code conversation id from one config
 // folder to another, with the folder beside it, so the agent resumes it
-// there. An older copy at the target that holds something else is kept
-// beside the new one.
-func CopyConversation(from, to, id string, now time.Time) error {
+// there, and gives how many bytes of the conversation it copied. An older
+// copy at the target that holds something else is kept beside the new one.
+func CopyConversation(from, to, id string, now time.Time) (int64, error) {
 	if !conversationRE.MatchString(id) {
-		return fmt.Errorf("%q is no conversation id", id)
+		return 0, fmt.Errorf("%q is no conversation id", id)
 	}
 	found, err := filepath.Glob(filepath.Join(from, "projects", "*", id+".jsonl"))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(found) == 0 {
-		return ErrNoConversation
+		return 0, ErrNoConversation
 	}
 	if len(found) > 1 {
-		return fmt.Errorf("the conversation is in %d folders of %s", len(found), from)
+		return 0, fmt.Errorf("the conversation is in %d folders of %s", len(found), from)
 	}
 	b, err := os.ReadFile(found[0])
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(b) == 0 {
-		return ErrNoConversation
+		return 0, ErrNoConversation
 	}
 	dir := filepath.Join(to, "projects", filepath.Base(filepath.Dir(found[0])))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+		return 0, err
 	}
 	beside := filepath.Join(filepath.Dir(found[0]), id)
 	if err := copyBeside(beside, filepath.Join(dir, id)); err != nil {
-		return err
+		return 0, err
 	}
 	// The conversation goes last: with it there, all of it is there.
-	return putConversation(filepath.Join(dir, id+".jsonl"), b, now)
+	return int64(len(b)), putConversation(filepath.Join(dir, id+".jsonl"), b, now)
 }
 
 // copyBeside copies the regular files of the folder a conversation keeps

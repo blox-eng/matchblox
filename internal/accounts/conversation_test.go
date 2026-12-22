@@ -14,8 +14,8 @@ func TestCopyConversation(t *testing.T) {
 	put(t, filepath.Join(from, "projects", "-src-api", conv+".jsonl"), "one\ntwo\n")
 	put(t, filepath.Join(from, "projects", "-src-api", conv, "subagents", "a.jsonl"), "sub\n")
 	put(t, filepath.Join(from, "projects", "-src-api", "other.jsonl"), "no\n")
-	if err := CopyConversation(from, to, conv, removedAt); err != nil {
-		t.Fatal(err)
+	if n, err := CopyConversation(from, to, conv, removedAt); err != nil || n != int64(len("one\ntwo\n")) {
+		t.Fatalf("copied %d bytes: %v", n, err)
 	}
 	at := filepath.Join(to, "projects", "-src-api")
 	if read(t, filepath.Join(at, conv+".jsonl")) != "one\ntwo\n" || read(t, filepath.Join(at, conv, "subagents", "a.jsonl")) != "sub\n" {
@@ -24,7 +24,7 @@ func TestCopyConversation(t *testing.T) {
 	if es, _ := os.ReadDir(at); len(es) != 2 {
 		t.Errorf("the target holds %v", es)
 	}
-	if err := CopyConversation(from, to, conv, removedAt); err != nil {
+	if _, err := CopyConversation(from, to, conv, removedAt); err != nil {
 		t.Fatal(err)
 	}
 	if es, _ := os.ReadDir(at); len(es) != 2 {
@@ -36,7 +36,7 @@ func TestCopyConversationKeepsTheOlderCopy(t *testing.T) {
 	from, to := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(from, "projects", "-src-api", conv+".jsonl"), "one\ntwo\n")
 	put(t, filepath.Join(to, "projects", "-src-api", conv+".jsonl"), "one\nelse\n")
-	if err := CopyConversation(from, to, conv, removedAt); err != nil {
+	if _, err := CopyConversation(from, to, conv, removedAt); err != nil {
 		t.Fatal(err)
 	}
 	at := filepath.Join(to, "projects", "-src-api", conv+".jsonl")
@@ -51,7 +51,7 @@ func TestCopyConversationThatGrewKeepsNoOlderCopy(t *testing.T) {
 	from, to := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(from, "projects", "-src-api", conv+".jsonl"), "one\ntwo\n")
 	put(t, filepath.Join(to, "projects", "-src-api", conv+".jsonl"), "one\n")
-	if err := CopyConversation(from, to, conv, removedAt); err != nil {
+	if _, err := CopyConversation(from, to, conv, removedAt); err != nil {
 		t.Fatal(err)
 	}
 	if es, _ := os.ReadDir(filepath.Join(to, "projects", "-src-api")); len(es) != 1 {
@@ -63,15 +63,15 @@ func TestCopyConversationRefuses(t *testing.T) {
 	from, to := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(from, "x.jsonl"), "secret")
 	for _, id := range []string{"../../x", "", "*", "a/b", conv + "/.."} {
-		if err := CopyConversation(from, to, id, removedAt); err == nil {
+		if _, err := CopyConversation(from, to, id, removedAt); err == nil {
 			t.Errorf("the id %q was taken", id)
 		}
 	}
-	if err := CopyConversation(from, to, conv, removedAt); !errors.Is(err, ErrNoConversation) {
+	if _, err := CopyConversation(from, to, conv, removedAt); !errors.Is(err, ErrNoConversation) {
 		t.Errorf("no conversation: %v", err)
 	}
 	put(t, filepath.Join(from, "projects", "-a", conv+".jsonl"), "")
-	if err := CopyConversation(from, to, conv, removedAt); !errors.Is(err, ErrNoConversation) {
+	if _, err := CopyConversation(from, to, conv, removedAt); !errors.Is(err, ErrNoConversation) {
 		t.Errorf("an empty conversation: %v", err)
 	}
 }

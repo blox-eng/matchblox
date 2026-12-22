@@ -99,7 +99,11 @@ func (h *History) read(i int, before int64, n int) (Window, error) {
 	if err != nil {
 		return Window{}, err
 	}
-	return Older(g.Transcript, h.Key(i), before, n, dec)
+	// A move's copy holds this segment's lines up to the next one's From.
+	if i+1 < len(h.Segments) && h.Segments[i+1].From > 0 {
+		before = min(before, h.Segments[i+1].From)
+	}
+	return Older(g.Transcript, h.Key(i), g.From, before, n, dec)
 }
 
 // decoder reads the segment's agent. It counts no unknown record: only a

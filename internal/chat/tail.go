@@ -43,7 +43,7 @@ func Tail(path string, seg int, n int, dec Decoder) (Window, error) {
 		return Window{}, err
 	}
 	defer b.f.Close()
-	w, err := b.page(seg, end, n, dec)
+	w, err := b.page(seg, 0, end, n, dec)
 	if err != nil {
 		return Window{}, err
 	}
@@ -52,15 +52,15 @@ func Tail(path string, seg int, n int, dec Decoder) (Window, error) {
 	return w, err
 }
 
-// Older reads the entries of the whole lines that end before the offset
-// before, as Tail reads the newest.
-func Older(path string, seg int, before int64, n int, dec Decoder) (Window, error) {
+// Older reads the entries of the whole lines from the offset from that end
+// before the offset before, as Tail reads the newest.
+func Older(path string, seg int, from, before int64, n int, dec Decoder) (Window, error) {
 	b, _, end, err := openBefore(path, before)
 	if err != nil {
 		return Window{}, err
 	}
 	defer b.f.Close()
-	return b.page(seg, end, n, dec)
+	return b.page(seg, from, end, n, dec)
 }
 
 // Changed says the file at path is not the one m was read from, or was
@@ -148,18 +148,22 @@ func (b *backward) record(start, end int64) ([]byte, error) {
 	return rec, err
 }
 
-// page decodes the records that end before limit, newest first, until it
-// holds n entries, and looks one record further for More.
-func (b *backward) page(seg int, limit int64, n int, dec Decoder) (Window, error) {
+// page decodes the records from the offset from that end before limit,
+// newest first, until it holds n entries, and looks one record further for
+// More.
+func (b *backward) page(seg int, from, limit int64, n int, dec Decoder) (Window, error) {
 	n = max(n, 1)
 	var recs [][]Entry
 	count := 0
-	for limit > 0 {
+	for limit > from {
 		nl, err := b.lastNewline(limit - 1)
 		if err != nil {
 			return Window{}, err
 		}
 		start, end := nl+1, limit-1
+		if start < from { // a line begun before from is the segment before's
+			break
+		}
 		limit = start
 		if start == end {
 			continue

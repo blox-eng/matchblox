@@ -2,8 +2,10 @@ package chat
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -226,4 +228,75 @@ func TestSegmentsWithOneStartPageBackCleanly(t *testing.T) {
 			t.Errorf("a walk back %d at a time:\n got %q\nwant %q", n, got, want)
 		}
 	}
+}
+
+// A move to another account copies the conversation, and the agent goes on
+// in the copy: the chat shows the copied part once, before the divider. A
+// move that falls back goes on in the old file. The old agent may write
+// after the service's copy, before it ends; that line shows once, after
+// the divider.
+func TestAMovedConversationShowsOnce(t *testing.T) {
+	for _, fellBack := range []bool{false, true} {
+		dir := t.TempDir()
+		old := filepath.Join(dir, "one", "S.jsonl")
+		if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(old, []byte(userLine(0)+"\n"+userLine(1)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st, _ := segments.Open("")
+		st.Observe(segments.Obs{Pane: "%1", Agent: "claude", Login: "alice@one", SessionID: "S", PID: 10, Transcript: old}, h0)
+		info, err := os.Stat(old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !st.Switch("%1", 10, segments.Segment{Agent: "claude", Login: "alice@two", From: info.Size()}, h0.Add(time.Minute)) {
+			t.Fatal("no seat to switch")
+		}
+		appendTo(t, old, userLine(2)+"\n") // the old agent's last word
+		next, login := old, "alice@one"
+		if !fellBack {
+			b, err := os.ReadFile(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, login = filepath.Join(dir, "two", "S.jsonl"), "alice@two"
+			if err := os.MkdirAll(filepath.Dir(next), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(next, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		appendTo(t, next, userLine(3)+"\n")
+		st.Observe(segments.Obs{Pane: "%1", Agent: "claude", Login: login, SessionID: "S", PID: 20, Transcript: next}, h0.Add(2*time.Minute))
+		seat, _ := st.Seat("%1", 20)
+		if len(seat.Segments) != 2 {
+			t.Fatalf("fell back %v: %d segments, want 2", fellBack, len(seat.Segments))
+		}
+
+		want := []string{"user hello 0", "user hello 1", "divider Claude · alice@one → alice@two", "user hello 2", "user hello 3"}
+		if fellBack {
+			want = slices.Delete(want, 2, 3)
+		}
+		h := &History{Segments: seat.Segments}
+		if got := texts(h.Tail(40).Entries); !slices.Equal(got, want) {
+			t.Errorf("fell back %v: the chat reads %q, want %q", fellBack, got, want)
+		}
+		for _, n := range []int{1, 2} {
+			if got := texts(walk(t, h, n)); !slices.Equal(got, want) {
+				t.Errorf("fell back %v, a walk back %d at a time: %q, want %q", fellBack, n, got, want)
+			}
+		}
+	}
+}
+
+// texts shows entries as `kind text`.
+func texts(es []Entry) []string {
+	out := []string{}
+	for _, e := range es {
+		out = append(out, string(e.Kind)+" "+e.Text)
+	}
+	return out
 }

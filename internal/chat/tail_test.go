@@ -156,7 +156,7 @@ func TestOlderPagesWalkTheWholeFile(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w, err = Older(path, 1, before, 40, NewClaude(nil)); err != nil {
+		if w, err = Older(path, 1, 0, before, 40, NewClaude(nil)); err != nil {
 			t.Fatal(err)
 		}
 		pages = append(pages, w.Entries)
