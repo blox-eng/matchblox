@@ -158,7 +158,8 @@ struct ChatEntryRow: View {
 }
 
 /// A message of the person's, on the right. One sent from here shows at once, faded with a
-/// clock until the transcript has it, and red with Retry when it did not go.
+/// clock until the transcript has it, red with Retry when it did not go, and with a quiet line
+/// when it went but the transcript does not have it yet.
 struct ChatUserBubble: View {
     let text: String
     var phase: ChatFeed.Sending.Phase? = nil
@@ -181,13 +182,13 @@ struct ChatUserBubble: View {
             .padding(12)
             .background(Theme.wash, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
-                if problem != nil { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.neg, lineWidth: 1) }
+                if failure != nil { RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.neg, lineWidth: 1) }
             }
             .opacity(phase == .sending ? 0.6 : 1)
-            if let problem {
+            if let failure {
                 Button(action: onRetry) {
                     HStack(spacing: 6) {
-                        Text(problem)
+                        Text(failure)
                         Text("Retry").fontWeight(.semibold)
                     }
                     .font(.footnote)
@@ -197,16 +198,18 @@ struct ChatUserBubble: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("chat-retry")
+            } else if case .unconfirmed(let words)? = phase {
+                Text(words)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
-    private var problem: String? {
-        switch phase {
-        case .failed(let words)?, .unconfirmed(let words)?: return words
-        case .sending?, nil: return nil
-        }
+    private var failure: String? {
+        if case .failed(let words)? = phase { return words }
+        return nil
     }
 }
 

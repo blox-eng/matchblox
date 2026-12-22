@@ -80,13 +80,15 @@ public final class ChatFeed {
         public let text: String
         public fileprivate(set) var at: Date
         public fileprivate(set) var phase: Phase
+        /// The host took the message: it is never offered to send again.
+        public fileprivate(set) var sent = false
     }
 
     static let openWait: TimeInterval = 5
     static let confirmWait: TimeInterval = 60
     static let openFailed = "Can't open this chat. Open the terminal."
     static let notSent = "Not sent. Tap to retry."
-    static let notConfirmed = "Not in the chat yet. Tap to retry."
+    static let notConfirmed = "Sent, not in the chat yet."
     static let notAnswered = "Not sent. Tap to try again."
     /// A snapshot this long after an answer that still shows the same menu, with a fresh ticket,
     /// asks again: the menu before its redraw comes sooner.
@@ -380,15 +382,16 @@ public final class ChatFeed {
         return deliver(bubble.id)
     }
 
-    /// Sends a failed or unconfirmed message again.
+    /// Sends a message that failed to go again. One the host took is not sent twice.
     @discardableResult
     public func retry(_ id: UUID) -> Task<Void, Never> {
-        if let i = sending.firstIndex(where: { $0.id == id }) {
-            sending[i].phase = .sending
-            sending[i].at = now()
-            waiting = true
-            sawBusy = false
+        guard let i = sending.firstIndex(where: { $0.id == id }), case .failed = sending[i].phase else {
+            return Task {}
         }
+        sending[i].phase = .sending
+        sending[i].at = now()
+        waiting = true
+        sawBusy = false
         return deliver(id)
     }
 
@@ -398,14 +401,15 @@ public final class ChatFeed {
         await link.older(stream, first.at, n)
     }
 
-    /// Moves the waits on: an open with no frame fails, a send the transcript lacks says so.
+    /// Moves the waits on: an open with no frame fails, a sent message the transcript lacks says so.
     public func tick() {
         let at = now()
         if state == .loading, at.timeIntervalSince(opened) >= Self.openWait {
             state = .failed(Self.openFailed)
         }
         var lapsed = false
-        for i in sending.indices where sending[i].phase == .sending && at.timeIntervalSince(sending[i].at) >= Self.confirmWait {
+        for i in sending.indices where sending[i].phase == .sending && sending[i].sent
+            && at.timeIntervalSince(sending[i].at) >= Self.confirmWait {
             sending[i].phase = .unconfirmed(Self.notConfirmed)
             lapsed = true
         }
@@ -493,6 +497,7 @@ public final class ChatFeed {
             guard let text = sending.first(where: { $0.id == id })?.text else { return }
             do {
                 try await link.send(text)
+                if let i = sending.firstIndex(where: { $0.id == id }) { sending[i].sent = true }
             } catch {
                 guard let i = sending.firstIndex(where: { $0.id == id }) else { return }
                 sending[i].phase = .failed(Self.notSent)
@@ -506,13 +511,13 @@ public final class ChatFeed {
         if !busy, !sending.contains(where: { $0.phase == .sending }) { waiting = false }
     }
 
-    /// A new user entry with a message's words, inside a minute of its send, takes its place.
+    /// A new user entry with the words of a message on its way takes its place, however late.
     private func confirm(_ users: [ChatEntry]) {
-        let at = now()
         for entry in users {
             let words = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let i = sending.firstIndex(where: {
-                $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == words && at.timeIntervalSince($0.at) <= Self.confirmWait
+            if let i = sending.firstIndex(where: { bubble in
+                if case .failed = bubble.phase { return false }
+                return bubble.text.trimmingCharacters(in: .whitespacesAndNewlines) == words
             }) {
                 sending.remove(at: i)
             }

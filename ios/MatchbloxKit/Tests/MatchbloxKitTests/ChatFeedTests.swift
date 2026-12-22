@@ -224,7 +224,7 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(chat.sending.first?.phase, .sending)
     }
 
-    func testAnUnconfirmedSendSaysSoAfter60s() async {
+    func testAnUnconfirmedSendSaysSoAfter60s() async throws {
         let chat = feed()
         chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
         await chat.send("fix the test").value
@@ -233,7 +233,25 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(chat.sending.first?.phase, .sending)
         clock.advance(1)
         chat.tick()
-        XCTAssertEqual(chat.sending.first?.phase, .unconfirmed("Not in the chat yet. Tap to retry."))
+        let bubble = try XCTUnwrap(chat.sending.first)
+        XCTAssertEqual(bubble.phase, .unconfirmed("Sent, not in the chat yet."))
+
+        await chat.retry(bubble.id).value
+        XCTAssertEqual(host.sent, ["fix the test"], "a message that went is never sent twice")
+        XCTAssertEqual(chat.sending.first?.phase, .unconfirmed("Sent, not in the chat yet."))
+    }
+
+    func testALateTranscriptLineClearsAnUnconfirmedBubble() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        await chat.send("also run the linter").value
+        clock.advance(90)
+        chat.tick()
+        XCTAssertEqual(chat.sending.first?.phase, .unconfirmed("Sent, not in the chat yet."))
+
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u2#0", "user", "also run the linter")]))
+        XCTAssertTrue(chat.sending.isEmpty, "the transcript has it at last")
+        XCTAssertEqual(chat.entries.filter { $0.text == "also run the linter" }.count, 1)
     }
 
     func testWorkingFromSendUntilTheTurnEnds() async {
