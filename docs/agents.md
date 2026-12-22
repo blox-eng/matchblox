@@ -300,8 +300,10 @@ matchblox also records it for `matches/` in its own state folder, which holds
 the brief each session reads.
 
 Claude Code still asks about a repository that `new` just cloned, your home
-folder, and a folder that an agent, or a process with no pane, starts a session
-in. Trust is not permission: matchblox changes no permission mode, and Claude
+folder and those above it, a folder that every user can write to, and a folder
+that an agent, a process with no pane or another machine's console starts a
+session in. A switch takes trust along only within the project the session runs
+in, and only after its agent's own question there was answered. Trust is not permission: matchblox changes no permission mode, and Claude
 Code asks before a command as it did.
 
 ## Handover evidence

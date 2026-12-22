@@ -27,6 +27,20 @@ func ShareTrust(home, folder string) error {
 	return TrustFolders(home, folder, trusted...)
 }
 
+// Trusts tells if a Claude Code account ("" is the default) trusts root.
+func Trusts(home, folder, root string) (bool, error) {
+	o, _, err := readObject(claudeConfig(home, folder))
+	if err != nil {
+		return false, err
+	}
+	projects, err := o.in("projects")
+	if err != nil {
+		return false, err
+	}
+	p, err := projects.in(root)
+	return string(p[trustKey]) == "true", err
+}
+
 const firstRunKey = "hasCompletedOnboarding"
 
 // ShareFirstRun marks Claude Code's first run as done on an account when it

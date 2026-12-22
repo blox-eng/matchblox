@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/gitread/gitreadtest"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
@@ -68,6 +70,7 @@ func TestAStartTrustsNoFolderNobodyChose(t *testing.T) {
 	for name, change := range map[string]func(*proto.Act, *proto.NewSession){
 		"by-agent": func(a *proto.Act, _ *proto.NewSession) { a.From, a.FromPlaced, a.Console = "%1", true, false },
 		"console":  func(a *proto.Act, _ *proto.NewSession) { a.From, a.FromPlaced = "%1", true },
+		"relayed":  func(a *proto.Act, _ *proto.NewSession) { a.FromKnown = true },
 		"unplaced": func(a *proto.Act, _ *proto.NewSession) { a.From, a.FromPlaced, a.Console = "", false, false },
 		"cloned":   func(_ *proto.Act, n *proto.NewSession) { n.Cloned = true },
 		"codex":    func(_ *proto.Act, n *proto.NewSession) { n.Agent = "codex" },
@@ -99,12 +102,57 @@ func TestTrustRootIsTheMainCheckout(t *testing.T) {
 	}
 }
 
-func TestASwitchToClaudeTrustsItsFolder(t *testing.T) {
-	s, _, home, work := moveTest(t)
-	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
-		t.Fatal(res.Err)
+func TestAMoveTakesTheTrustOfItsAccountAlong(t *testing.T) {
+	for _, trusted := range []bool{true, false} {
+		s, _, home, work := moveTest(t)
+		side := prepared(t, home, "claude", "side") // not the default: ShareTrust copies that one's
+		signedIn(t, filepath.Join(side, ".claude.json"), "alice@side.example", "a3")
+		writeTest(t, filepath.Join(side, "projects", "-work-app", moveID+".jsonl"), "one\n")
+		if trusted {
+			if err := accounts.TrustFolders(home, side, "/work/app"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		snap := moveSnap()
+		snap.Sessions[0].AccountDir = side
+		s.publish(snap, func(state.Doc) {})
+		if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
+			t.Fatal(res.Err)
+		}
+		if got := trusts(t, work, "/work/app"); got != trusted {
+			t.Errorf("trusted there %v, trusted after the move %v", trusted, got)
+		}
 	}
-	if !trusts(t, work, "/work/app") || trusts(t, home, "/work/app") {
-		t.Error("a move does not trust the folder on the account it goes to")
+}
+
+func TestSwitchTrusts(t *testing.T) {
+	s, _, _ := accountTest(t)
+	here, other := realPath(t.TempDir()), realPath(t.TempDir())
+	x := sample.Session{Agent: "codex", Cwd: here}
+	if !s.switchTrusts(t.Context(), x, here) {
+		t.Error("a switch from Codex asks again")
+	}
+	if s.switchTrusts(t.Context(), x, other) {
+		t.Error("a record that names another project is trusted")
+	}
+	x.Permits = true
+	if s.switchTrusts(t.Context(), x, here) {
+		t.Error("a switch skips the question Codex asks now")
+	}
+}
+
+func TestTrustableIsOneProject(t *testing.T) {
+	s, _, home := accountTest(t)
+	open := t.TempDir()
+	if err := os.Chmod(open, 0o777); err != nil { //nolint:gosec // the folder under test
+		t.Fatal(err)
+	}
+	for _, root := range []string{"/", "/tmp", realPath(home), filepath.Dir(realPath(home)), open} {
+		if s.trustable(root) {
+			t.Errorf("%s is trusted", root)
+		}
+	}
+	if !s.trustable(t.TempDir()) {
+		t.Error("a folder of one's own is not trusted")
 	}
 }

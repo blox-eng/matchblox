@@ -510,7 +510,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		}
 		notes = append(notes, s.shareTrust(n.Agent, acct)...)
 	}
-	notes = append(notes, s.trustClaude(ctx, a, n.Agent, work, true, acct)...)
+	notes = append(notes, s.trustClaude(ctx, a, n.Agent, work, s.switchTrusts(ctx, x, work), acct)...)
 	if refresh != "" {
 		notes = append(notes, refresh)
 	}
