@@ -20,10 +20,12 @@ public actor PhoneStream {
     public struct Reply: Equatable, Sendable {
         public let err: String?
         public let body: Data?
+        public let outcome: ActOutcome?
 
-        public init(err: String?, body: Data?) {
+        public init(err: String?, body: Data?, outcome: ActOutcome? = nil) {
             self.err = err
             self.body = body
+            self.outcome = outcome
         }
     }
 
@@ -48,6 +50,9 @@ public actor PhoneStream {
         case opened(requestID: String, PaneOpened)
         case output(PaneOutput)
         case ended(PaneEnded)
+        /// A chat's frame: the answer to the open or page sent with `requestID`, or a batch that
+        /// follows, with no request.
+        case chat(requestID: String, ChatEntries)
         case pong
         /// The stream ended, last seen at `since`, and the feed tries again. `says`: the tries ran
         /// past `QuietRetry.window`, so the screen says it cannot reach the host. The events of
@@ -93,13 +98,11 @@ public actor PhoneStream {
     /// Sends one act and waits for its result, which comes back here and not as an event. Nil,
     /// and nothing sent, when the stream is not live; nil too when it ends before the result.
     public func ask(_ act: PhoneAct, id: String) async -> Reply? {
-        guard live else { return nil }
+        guard live, !Task.isCancelled else { return nil }
         let (replies, out) = AsyncStream<Reply>.makeStream()
         asks[id] = out
-        guard await say("act", act, id: id) else {
-            asks.removeValue(forKey: id)?.finish()
-            return nil
-        }
+        defer { asks.removeValue(forKey: id)?.finish() }
+        guard await say("act", act, id: id) else { return nil }
         for await reply in replies { return reply }
         return nil
     }
@@ -123,6 +126,24 @@ public actor PhoneStream {
 
     public func close(stream: String) async -> Bool {
         await say("close", PaneClose(stream: stream))
+    }
+
+    /// Opens a listed session's chat under `request`, or resumes it after `after`, the newest
+    /// entry's `<At>|<ID>`. False, and nothing sent, when the stream is not live.
+    public func openChat(id: String, host: String?, n: Int, after: String?, request: String) async -> Bool {
+        let host = host?.isEmpty == false ? host : nil
+        if let after {
+            return await say("chat-resume", ChatResume(id: id, host: host, n: n, after: after), id: request)
+        }
+        return await say("chat-open", ChatOpen(id: id, host: host, n: n), id: request)
+    }
+
+    public func olderChat(stream: String, before: String, n: Int) async -> Bool {
+        await say("chat-older", ChatOlder(stream: stream, before: before, n: n), id: UUID().uuidString)
+    }
+
+    public func closeChat(stream: String) async -> Bool {
+        await say("chat-close", ChatClose(stream: stream))
     }
 
     public func ping() async -> Bool {
@@ -191,7 +212,7 @@ public actor PhoneStream {
                 out.yield(.outdated(version < Self.version ? .host : .pocket))
                 return false
             }
-            guard let data = Self.line(OutEnvelope(kind: "hello", id: nil, body: PhoneHello(version: Self.version, client: "phone", reads: ["review"]))) else {
+            guard let data = Self.line(OutEnvelope(kind: "hello", id: nil, body: PhoneHello(version: Self.version, client: "phone", reads: ["review", "chat"]))) else {
                 return false
             }
             await write(data)
@@ -212,7 +233,7 @@ public actor PhoneStream {
             let actID = result.actID ?? head.id ?? ""
             if let asked = asks.removeValue(forKey: actID) {
                 let err = result.err.flatMap { $0.isEmpty ? nil : $0 }
-                asked.yield(Reply(err: err, body: err == nil ? Self.resultBody(line) : nil))
+                asked.yield(Reply(err: err, body: err == nil ? Self.resultBody(line) : nil, outcome: Self.outcome(result)))
                 asked.finish()
             } else {
                 out.yield(.result(actID: actID, Self.outcome(result)))
@@ -237,6 +258,12 @@ public actor PhoneStream {
                 out.yield(.ended(ended))
             } else {
                 out.yield(.error("an end from the host did not read"))
+            }
+        case "chat-entries":
+            if let entries = try? decoder.decode(EnvelopeBody<ChatEntries>.self, from: line).body {
+                out.yield(.chat(requestID: head.id ?? "", entries))
+            } else {
+                out.yield(.error("a chat from the host did not read"))
             }
         case "pong":
             out.yield(.pong)

@@ -1,0 +1,18 @@
+[
+  {
+    "ID": "msg_01a29d30-c4bf-7a12-8426-fa2ec22fb455#0",
+    "At": "0:91225",
+    "Segment": 0,
+    "Kind": "user",
+    "Text": "Say hello in one short sentence. Run no commands.",
+    "Extra": null
+  },
+  {
+    "ID": "msg_0610caa1a87cdbdf016b2a49ef019c87d29a06c73f4649be7d#0",
+    "At": "0:92965",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "Hello, it's nice to meet you!",
+    "Extra": null
+  }
+]

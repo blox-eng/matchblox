@@ -7,6 +7,7 @@ import SwiftUI
 /// sent to the agent.
 struct MacTerminalView: NSViewRepresentable {
     let pane: MacPane
+    var hidden = false
 
     func makeCoordinator() -> Coordinator { Coordinator(pane: pane) }
 
@@ -22,6 +23,7 @@ struct MacTerminalView: NSViewRepresentable {
     }
 
     func updateNSView(_ view: TerminalView, context: Context) {
+        view.isHidden = hidden
         if pane.terminal !== view { pane.terminal = view }
     }
 

@@ -71,16 +71,18 @@ func (s *Service) checkMove(x sample.Session, name string, acct *onAccount) erro
 // moveLaunch copies x's conversation to acct and gives the command its pane
 // runs in the old agent's place: it goes on with the conversation there,
 // with the match's own brief and record, and sends no prompt. dir is the
-// move's own folder, where that command says what came of it.
-func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (argv []string, dir string, err error) {
+// move's own folder, where that command says what came of it. copied is
+// how much of the conversation the copy holds: the chat reads the new
+// agent's lines from there.
+func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (argv []string, dir string, copied int64, err error) {
 	exe := s.guardLink()
 	if exe == "" {
-		return nil, "", errors.New("matchblox cannot find its own program to run the move")
+		return nil, "", 0, errors.New("matchblox cannot find its own program to run the move")
 	}
 	m := accounts.Move{Conversation: x.SessionID, FromName: s.accountName(x.AccountDir), ToName: name,
 		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(acct.folderOrEmpty()), OldPID: x.PID, OldStart: x.Start}
-	if err := accounts.CopyConversation(m.From, m.To, m.Conversation, s.now()); err != nil {
-		return nil, "", fmt.Errorf("the conversation did not copy: %w. %s stays on %s", err, x.Name, m.FromName)
+	if copied, err = accounts.CopyConversation(m.From, m.To, m.Conversation, s.now()); err != nil {
+		return nil, "", 0, fmt.Errorf("the conversation did not copy: %w. %s stays on %s", err, x.Name, m.FromName)
 	}
 	resume := append([]string{s.agentBin("claude"), "--resume", x.SessionID}, "--name", x.Name)
 	var env []string
@@ -103,18 +105,18 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 
 	root := s.matchContextRoot()
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	dir, err = os.MkdirTemp(root, "move-")
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	m.Report, m.Up = moveSays(dir)
 	spec := filepath.Join(dir, "move.json")
 	if err := m.Save(spec); err != nil {
-		return nil, "", errors.Join(err, os.RemoveAll(dir))
+		return nil, "", 0, errors.Join(err, os.RemoveAll(dir))
 	}
-	return []string{exe, accounts.MoveRun, spec}, dir, nil
+	return []string{exe, accounts.MoveRun, spec}, dir, copied, nil
 }
 
 // moveSays are the files in a move's folder that its pane writes: why it

@@ -515,8 +515,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	}
 	var argv []string
 	var bundle string
+	var copied int64
 	if move {
-		argv, bundle, err = s.moveLaunch(x, login, acct)
+		argv, bundle, copied, err = s.moveLaunch(x, login, acct)
 	} else {
 		argv, bundle, err = s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh)
 	}
@@ -564,7 +565,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		notes = append(notes, "chains: "+err.Error())
 	}
 	// The seat's next agent: the sample that sees it run fills it in.
-	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: login}, s.now()) {
+	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: login, From: copied}, s.now()) {
 		if err := s.Segments.Save(); err != nil {
 			notes = append(notes, "segments: "+err.Error())
 		}
@@ -835,7 +836,7 @@ func (s *Service) nameSeat(pane string, pid int, name string) {
 		s.seatNames = map[seatKey]string{}
 	}
 	s.seatNames[seatKey{pane, pid}] = name
-	s.applySeatNamesLocked()
+	s.applySeatsLocked()
 	if err := s.Segments.Save(); err != nil {
 		s.cur.Errors = append(s.cur.Errors, "segments: "+err.Error())
 	}

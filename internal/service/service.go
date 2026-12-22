@@ -26,6 +26,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/actions"
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/engage"
@@ -401,6 +402,8 @@ type Service struct {
 	// seatNames is each session's seat name, which a join between samples
 	// (mergeQueue) puts back over the agents' own names.
 	seatNames map[seatKey]string
+	// seatViews is each session's view the builder chose and its seat keeps.
+	seatViews map[seatKey]string
 	// flipMarked are the panes markMatches marked. Sample loop only.
 	flipMarked map[string]bool
 	have       bool
@@ -452,6 +455,9 @@ type Service struct {
 	// headRun reads the HEADs of chained worktrees, restRun types the lines
 	// that wait for a rest: each one run at a time, out of the sample loop.
 	headRun, restRun lone
+	// nextModes are the mode switches picked while a turn ran, by pane:
+	// restRun runs each at its turn's end. Under mu.
+	nextModes map[string]nextMode
 	// typingActs are the acts that type into a pane now: Serve lets them
 	// finish before it returns.
 	typingActs inFlight
@@ -571,6 +577,14 @@ type Service struct {
 	streamMu sync.Mutex
 	streams  map[string]*paneStream
 	relayed  map[string]*relayStream
+	// chats are the open chat streams of every phone, by id, and
+	// relayChats the ones of other machines they show through the desk.
+	chats      map[string]*chatStream
+	relayChats map[string]*relayChat
+	// chatSeq numbers the chat opens.
+	chatSeq uint64
+	// chatCounts are the unknown transcript records the chats followed.
+	chatCounts chat.Counts
 	// relayOpening counts each phone's relayed opens that wait on their
 	// host: each holds a slot of its cap.
 	relayOpening map[string]int
@@ -602,6 +616,8 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		openCtl:      panestream.Open,
 		streams:      map[string]*paneStream{},
 		relayed:      map[string]*relayStream{},
+		chats:        map[string]*chatStream{},
+		relayChats:   map[string]*relayChat{},
 		afterFunc:    func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop },
 
 		NightEnds:   cfg.Stoker.NightEnds,
@@ -806,6 +822,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.workLoop(ctx)
 	go s.reviewsLoop(ctx)
 	go s.expireLoop(ctx)
+	go s.saveChatCounts(ctx, chatCountsEvery)
 	s.startLinks(ctx)
 	s.loadHistory()
 	t := time.NewTicker(s.interval)
@@ -821,7 +838,7 @@ func (s *Service) Run(ctx context.Context) {
 		s.stoke(ctx, s.now())
 		s.deliverBriefs(ctx)
 		now := s.now()
-		s.restRun.start(func() { s.deliverAtRest(now) })
+		s.restRun.start(func() { s.restWork(ctx, now) })
 		if first {
 			s.rescanGit()
 			s.shipKick <- struct{}{}
@@ -839,6 +856,13 @@ func (s *Service) Run(ctx context.Context) {
 		case <-s.sampleKick:
 		}
 	}
+}
+
+// restWork is what waits for a session's rest. A queued mode switch goes
+// first: a line typed then starts a turn, and the mode applies to it.
+func (s *Service) restWork(ctx context.Context, now time.Time) {
+	s.switchModesAtRest(ctx)
+	s.deliverAtRest(now)
 }
 
 func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
@@ -933,6 +957,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	if s.Place != nil {
 		s.placesLocked()
 	}
+	s.applyNextModesLocked()
 	joined, err := s.joinNewLocked(s.now())
 	if err != nil {
 		s.cur.Errors = append(s.cur.Errors, "chains: "+err.Error())
@@ -1060,7 +1085,7 @@ func (s *Service) mergeQueue() {
 	}
 	s.queue.Merge(s.sampled, now)
 	s.cur.Sessions = s.queue.WithJoined(s.queue.WithAsks(s.sampled))
-	s.applySeatNamesLocked()
+	s.applySeatsLocked()
 	s.cur.Queue = s.queue.Items()
 	s.cur.StokerServer = s.StokerServer
 	s.markUnread(now)
@@ -1263,6 +1288,8 @@ type client struct {
 	phone bool
 	// reviews: the hello reads reviews. Else its snapshots hold none.
 	reviews bool
+	// chat: the hello reads chat. Else it opens no chat stream.
+	chat bool
 	// device: a phone's paired id, from its gate's key line.
 	device string
 	from   proto.Act
@@ -1477,7 +1504,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	keys, host8 := s.hostKeys()
 	if err := c.Send(proto.KindHello, "", proto.Hello{
 		Version: proto.Version, Binary: s.Binary, Host: s.hostName(), OS: runtime.GOOS, Arch: runtime.GOARCH, Tmux: s.tmuxVersion(),
-		Phone: true, Panes: true, List: true, HostKeys: keys, Host8: host8,
+		Phone: true, Panes: true, List: true, HostKeys: keys, Host8: host8, Reads: []string{proto.ReadChat},
 	}); err != nil {
 		return err
 	}
@@ -1567,7 +1594,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	actCtx := context.WithValue(ctx, connKey{}, connCtx)
 	console := h.Client == proto.ClientConsole
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: console, phone: phone, reviews: h.ReadsReview(), device: h.Device, from: from,
+		console: console, phone: phone, reviews: h.ReadsReview(), chat: h.ReadsChat(), device: h.Device, from: from,
 		streams: map[string]*paneStream{}, relays: map[string]*relayStream{}, list: console && h.List, relay: console && h.Relay && !s.inAgentsPane(pid, from)}
 	if console {
 		cl.viewer, cl.out = "v"+strconv.FormatUint(s.viewers.Add(1), 10), newOutbox(connCtx, c)
@@ -1591,8 +1618,15 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			case <-cl.kick:
 			}
 			if phone {
-				st, ok := s.phoneStateFor(cl.reviews && s.pairedPhone(cl.device), keys, host8)
-				if !ok || !cl.changed(st) {
+				paired := s.pairedPhone(cl.device)
+				st, ok := s.phoneStateFor(cl.reviews && paired, keys, host8)
+				if !ok {
+					continue
+				}
+				if paired {
+					s.ticketPrompts(&st, cl.device)
+				}
+				if !cl.changed(st) {
 					continue
 				}
 				s.noteListed(st)
@@ -1629,6 +1663,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		case proto.KindOpen, proto.KindInput, proto.KindSize, proto.KindClose, proto.KindPing:
 			s.paneKind(ctx, connCtx, cl, h, pid, env)
 			continue
+		case proto.KindChatOpen, proto.KindChatResume, proto.KindChatOlder, proto.KindChatClose:
+			s.chatKind(connCtx, cl, h, pid, env)
+			continue
 		}
 		if env.Kind != proto.KindAct {
 			continue
@@ -1642,6 +1679,16 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		if pid > 0 {
 			a.From, a.FromPlaced = s.callerPane(pid)
 			a.FromKnown, placed = true, a.FromPlaced
+		}
+		switch {
+		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,
+			a.RecID == proto.ChatViewAct, strings.HasPrefix(a.RecID, proto.ModePrefix):
+			go func(id string) {
+				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
+				res.ActID = id
+				_ = c.Send(proto.KindResult, id, res)
+			}(env.ID)
+			continue
 		}
 		if phone {
 			a.Host = s.hostOf(a.Host) // the phone's rows name this machine too

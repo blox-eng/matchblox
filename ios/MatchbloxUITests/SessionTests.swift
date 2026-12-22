@@ -102,6 +102,374 @@ final class SessionTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["demo-terminal"].exists, "the console opened")
     }
 
+    /// A Claude or Codex session opens in its chat, the terminal one tap away (the owner,
+    /// 2026-12-17). A session of any other agent opens in its terminal, with no toggle.
+    @MainActor
+    func testDefaultView() {
+        let app = launched()
+        row(app, "api-fix").press(forDuration: 1.0)
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(mode.value as? String, "Chat")
+        XCTAssertTrue(chatOpening(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].exists, "the terminal opened under the chat")
+
+        app.buttons["back-needs-you"].tap()
+        expectNeedsYou(app)
+        _ = openSession(app, "pocket")
+        XCTAssertFalse(app.buttons["chat-mode"].exists, "a session with no chat offers one")
+    }
+
+    /// Chat and terminal are two views of one running agent: each shows at once, the pane goes
+    /// on ticking, and the chat comes back as it was, with no opening line.
+    @MainActor
+    func testTheToggleKeepsTheAgentRunning() {
+        let app = launched()
+        row(app, "api-fix").press(forDuration: 1.0)
+        let said = chatOpening(app)
+        XCTAssertTrue(said.waitForExistence(timeout: 10), app.debugDescription)
+
+        app.toTheTerminal()
+        let terminal = app.descendants(matching: .any)["session-terminal"]
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        let seen = newestTick(in: terminal, after: 0, timeout: 20)
+        XCTAssertGreaterThan(seen, 0, "the pane never ticked: \(terminal.value ?? "nil")")
+
+        let mode = app.buttons["chat-mode"]
+        mode.tap()
+        XCTAssertTrue(said.waitForExistence(timeout: 1), "the chat did not come back at once: \(app.debugDescription)")
+        XCTAssertFalse(app.staticTexts["Opening chat…"].exists, "the chat opened again")
+
+        mode.tap()
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertGreaterThan(newestTick(in: terminal, after: seen, timeout: 20), seen,
+                             "the agent's pane stopped: \(terminal.value ?? "nil")")
+    }
+
+    @MainActor
+    func testChatDemoKeepsTheConversationWhenTheHarnessChanges() {
+        let app = launched()
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+
+        let original = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Fix the retry loop.")).firstMatch
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["session-terminal"].isHittable)
+        XCTAssertTrue(app.buttons["chat-send"].isHittable)
+
+        let details = app.buttons["chat-context"]
+        XCTAssertTrue(details.isHittable)
+        XCTAssertEqual(details.frame.midY, mode.frame.midY, accuracy: 1)
+        XCTAssertFalse(app.buttons["chat-reload"].exists)
+        details.tap()
+        let sidebar = app.descendants(matching: .any).matching(identifier: "chat-context-sidebar").firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pull requests"].exists)
+        XCTAssertTrue(details.isHittable)
+        details.tap()
+        XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
+
+        mode.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["session-terminal"].waitForExistence(timeout: 5))
+        mode.tap()
+        XCTAssertTrue(original.waitForExistence(timeout: 5))
+
+        let harness = app.buttons["chat-harness"]
+        harness.tap()
+        let grok = app.buttons["chat-target-cursor-agent"]
+        XCTAssertTrue(grok.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["chat-target-codex"].exists)
+        XCTAssertTrue(app.buttons["chat-target-opencode"].exists)
+
+        let picker = XCTAttachment(screenshot: app.screenshot())
+        picker.name = "Choose a handoff target"
+        picker.lifetime = .keepAlways
+        add(picker)
+
+        grok.tap()
+        app.buttons["Cancel"].tap()
+        let markers = app.descendants(matching: .any).matching(identifier: "chat-switch")
+        XCTAssertFalse(markers.firstMatch.exists)
+
+        harness.tap()
+        grok.tap()
+        app.buttons["chat-confirm-handoff"].tap()
+        XCTAssertTrue(markers.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(original.exists)
+
+        harness.tap()
+        XCTAssertTrue(app.buttons["chat-target-claude"].waitForExistence(timeout: 5))
+        app.buttons["chat-target-opencode"].tap()
+        app.buttons["chat-confirm-handoff"].tap()
+        XCTAssertTrue(markers.element(boundBy: 1).waitForExistence(timeout: 5))
+
+        app.buttons["chat-send"].tap()
+        let reply = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Add a test for HTTP 401.")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5))
+        XCTAssertTrue(markers.element(boundBy: 1).exists)
+        let conversation = XCTAttachment(screenshot: app.screenshot())
+        conversation.name = "Conversation after two handoffs"
+        conversation.lifetime = .keepAlways
+        add(conversation)
+    }
+
+    /// A permission is a card under the chat, with the agent's own options: Allow, Allow always,
+    /// and Deny with a typed reason, which goes to the agent as a message.
+    @MainActor
+    func testAPermissionIsAnsweredInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent asks a permission")
+        XCTAssertTrue(app.staticTexts["go test ./internal/retry/..."].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["chat-send"].exists, "the composer shows under a prompt")
+        app.buttons["prompt-option-1"].tap()
+        expectChosen(app, "Yes")
+
+        preview(app, "Agent asks a permission")
+        app.buttons["prompt-option-2"].tap()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "don't ask again asks first: " + app.debugDescription)
+        send.tap()
+        expectChosen(app, "Yes, and don't ask again for go test commands in this folder")
+
+        preview(app, "Agent asks a permission")
+        app.buttons["prompt-option-3"].tap()
+        let reason = app.descendants(matching: .any)["prompt-typed"]
+        XCTAssertTrue(reason.waitForExistence(timeout: 5), app.debugDescription)
+        reason.tap()
+        reason.typeText("Run only the retry tests")
+        app.buttons["prompt-send"].tap()
+        expectChosen(app, "No, and tell Claude what to do differently")
+        XCTAssertTrue(app.staticTexts["Run only the retry tests"].waitForExistence(timeout: 5), "the reason did not go as a message")
+        snapshot(app, "A permission answered three ways")
+    }
+
+    /// Two questions are stepped through on the card: several answers to the first, a typed
+    /// "Other" answer to the second, then one send.
+    @MainActor
+    func testTwoQuestionsAreSteppedThroughInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent asks two questions")
+        XCTAssertTrue(app.staticTexts["Question 1 of 2"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-1"].tap()
+        app.buttons["prompt-option-2"].tap()
+        XCTAssertTrue(app.buttons["prompt-option-2"].isSelected)
+        app.buttons["prompt-next"].tap()
+
+        XCTAssertTrue(app.staticTexts["Where should the test live?"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Which cases should the retry test cover?"].waitForNonExistence(timeout: 5),
+                      "the first question did not give way")
+        XCTAssertTrue(app.staticTexts["Question 2 of 2"].exists)
+        app.buttons["prompt-other"].tap()
+        let other = app.descendants(matching: .any)["prompt-other-text"]
+        XCTAssertTrue(other.waitForExistence(timeout: 5), app.debugDescription)
+        other.tap()
+        other.typeText("integration_test.go")
+        app.buttons["prompt-next"].tap()
+        expectChosen(app, "HTTP 401, Timeout · integration_test.go")
+        snapshot(app, "Two questions answered")
+    }
+
+    /// The plan shows in the card in the agent's words, and one tap approves it.
+    @MainActor
+    func testThePlanIsApprovedInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent shows its plan")
+        let plan = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Retry timeouts only")).firstMatch
+        XCTAssertTrue(plan.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-2"].tap()
+        expectChosen(app, "Yes, and manually approve edits")
+        snapshot(app, "The plan approved")
+    }
+
+    /// A plan option that lets the agent run without asking asks "Runs without asking. Send?"
+    /// first, as the mode chip does: Cancel sends nothing and keeps the card, Send answers.
+    @MainActor
+    func testAWideningPlanOptionAsksFirst() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent shows its plan")
+        let option = app.buttons["prompt-option-1"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+        option.tap()
+        XCTAssertTrue(app.staticTexts["Runs without asking. Send?"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Runs without asking. Send?"].waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(option.exists, "a cancelled option keeps the card")
+        XCTAssertFalse(app.staticTexts["You chose Yes, and auto-accept edits"].exists, "a cancelled option sent an answer")
+
+        option.tap()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), app.debugDescription)
+        send.tap()
+        expectChosen(app, "Yes, and auto-accept edits")
+        snapshot(app, "A widening plan option confirmed")
+    }
+
+    /// The agent's todo list is pinned above the input and ticks off as it works; a tap folds
+    /// it to "n of 4 done". Its Progress line is a slim bar at the top that names the step.
+    @MainActor
+    func testTheTodoListAndProgressArePinnedInTheChat() {
+        let app = launched()
+        openChat(app)
+        XCTAssertFalse(app.descendants(matching: .any)["todo-card"].exists, "no list before the agent writes one")
+        XCTAssertFalse(app.descendants(matching: .any)["chat-progress"].exists, "no bar before a Progress line")
+
+        previewState(app, "Agent works through its todo list")
+        let summary = app.buttons["todo-summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout: 5), app.debugDescription)
+        let ticking = NSPredicate(format: "label MATCHES %@", "[1-3] of 4 done")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ticking, object: summary)], timeout: 5), .completed,
+                       "an item ticks off: " + summary.label)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "todo-item").count, 4)
+        let bar = app.descendants(matching: .any)["chat-progress"]
+        XCTAssertTrue(bar.exists, app.debugDescription)
+        let filled = bar.value as? String ?? ""
+        XCTAssertTrue(filled.contains(" of 4, "), "the bar counts and names the step: " + filled)
+        snapshot(app, "The todo list and the bar")
+
+        summary.tap()
+        XCTAssertTrue(waitForValue(summary, "Folded"), app.debugDescription)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "todo-item").count, 0, "a folded list shows one line")
+        XCTAssertTrue(waitForLabel(summary, "4 of 4 done", timeout: 10), "the folded line still counts: " + summary.label)
+        snapshot(app, "The todo list folded and done")
+    }
+
+    /// The agent's plan is a card in the chat. While its prompt asks to approve it, the card
+    /// folds to its first line; once answered, it opens with the plan.
+    @MainActor
+    func testThePlanIsACardInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent shows its plan")
+        let fold = app.buttons["plan-card-fold"]
+        XCTAssertTrue(fold.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(waitForValue(fold, "Folded"), "the prompt card shows the plan meanwhile")
+        app.buttons["prompt-option-2"].tap()
+        expectChosen(app, "Yes, and manually approve edits")
+        XCTAssertTrue(waitForValue(fold, "Open"), app.debugDescription)
+        let step = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Keep the limit of three attempts")).firstMatch
+        XCTAssertTrue(step.waitForExistence(timeout: 5), app.debugDescription)
+        snapshot(app, "The plan card")
+    }
+
+    /// The folder trust prompt and any other menu are cards with their own options too.
+    @MainActor
+    func testTheTrustPromptAndAMenuAreAnsweredInTheChat() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent asks to trust the folder")
+        XCTAssertTrue(app.staticTexts["Do you trust the files in this folder?"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-1"].tap()
+        expectChosen(app, "Yes, proceed")
+
+        preview(app, "Agent shows a menu")
+        XCTAssertTrue(app.staticTexts["Pick a branch to compare"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["prompt-option-2"].tap()
+        expectChosen(app, "release-1.2")
+        snapshot(app, "The trust prompt and a menu answered")
+    }
+
+    /// The chip by the input switches Claude's mode: plan at a tap, with its own placeholder;
+    /// auto only after "Runs without asking. Switch?", and then the amber line.
+    @MainActor
+    func testTheModeChipSwitchesTheAgentsMode() {
+        let app = launched()
+        openChat(app)
+
+        let chip = app.buttons["agent-mode"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(chip.value as? String, "Manual")
+        pickMode(app, "Plan")
+        XCTAssertTrue(waitForValue(chip, "Plan"), app.debugDescription)
+        let draft = app.descendants(matching: .any)["chat-draft"]
+        XCTAssertEqual(draft.label, "Plan with Claude…", "the draft names the mode it writes in")
+
+        pickMode(app, "Auto")
+        XCTAssertTrue(app.staticTexts["Runs without asking. Switch?"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertEqual(chip.value as? String, "Plan", "a cancelled widening keeps the mode")
+
+        pickMode(app, "Auto")
+        let confirm = app.buttons["Switch to Auto"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
+        XCTAssertTrue(waitForValue(chip, "Auto"), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Runs without asking"].waitForExistence(timeout: 5), app.debugDescription)
+        snapshot(app, "Auto mode by the input")
+    }
+
+    @MainActor
+    private func pickMode(_ app: XCUIApplication, _ label: String) {
+        app.buttons["agent-mode"].tap()
+        let item = app.buttons[label].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+    }
+
+    @MainActor
+    private func waitForValue(_ element: XCUIElement, _ value: String) -> Bool {
+        let match = NSPredicate(format: "value == %@", value)
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: match, object: element)], timeout: 5) == .completed
+    }
+
+    /// Opens api-fix, the demo's chat.
+    @MainActor
+    private func openChat(_ app: XCUIApplication) {
+        row(app, "api-fix").press(forDuration: 1.0)
+        XCTAssertTrue(chatOpening(app).waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    /// Has the demo's agent put a prompt, from the chat's details, once the last answer settled.
+    @MainActor
+    private func preview(_ app: XCUIApplication, _ title: String) {
+        previewState(app, title)
+        XCTAssertTrue(app.descendants(matching: .any)["prompt-card"].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Picks a session state for the demo's agent, from the chat's details.
+    @MainActor
+    private func previewState(_ app: XCUIApplication, _ title: String) {
+        XCTAssertTrue(app.buttons["chat-send"].waitForExistence(timeout: 10), "the composer did not come back: " + app.debugDescription)
+        app.buttons["chat-context"].tap()
+        let menu = app.buttons["Preview a session state"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
+        menu.tap()
+        let item = app.buttons[title]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), app.debugDescription)
+        item.tap()
+    }
+
+    @MainActor
+    private func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 5) -> Bool {
+        let match = NSPredicate(format: "label == %@", label)
+        return XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: match, object: element)], timeout: timeout) == .completed
+    }
+
+    /// The card turned into the one line of the answer.
+    @MainActor
+    private func expectChosen(_ app: XCUIApplication, _ answer: String) {
+        XCTAssertTrue(app.staticTexts["You chose " + answer].waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    @MainActor
+    private func snapshot(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     /// The top bar shows the session's dot, as the desk names its state: pocket works.
     @MainActor
     func testTheTopBarShowsTheSessionsDot() {
@@ -236,6 +604,7 @@ final class SessionTests: XCTestCase {
     func testRemoteSessionOpensAndGoesBack() {
         let app = launched()
         row(app, "api-fix", on: "build-box").tap()
+        app.toTheTerminal()
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "api-fix · billing · build-box")
@@ -324,6 +693,7 @@ final class SessionTests: XCTestCase {
     func testAnOldComputerSaysUpdate() {
         let app = launched(extra: ["-demoNoPanes"])
         row(app, "api-fix").press(forDuration: 1.0)
+        app.toTheTerminal()
         let line = app.staticTexts["Update matchblox on desk to open sessions in Pocket"]
         XCTAssertTrue(line.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["back-needs-you"].isHittable, app.debugDescription)
@@ -589,15 +959,22 @@ final class SessionTests: XCTestCase {
         return row
     }
 
-    /// Opens the session with a long press on its row, which opens a row that asks too, and
-    /// waits for its pane's first line.
+    /// Opens the session's terminal with a long press on its row, which opens a row that asks
+    /// too, and waits for its pane's first line. api-fix, the demo's chat, opens in its chat.
     @MainActor
     private func openSession(_ app: XCUIApplication, _ name: String, on machine: String = "desk") -> XCUIElement {
         row(app, name, on: machine).press(forDuration: 1.0)
+        if name == "api-fix" { app.toTheTerminal() }
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "\(name) · ")
         return terminal
+    }
+
+    /// The demo chat's first message.
+    @MainActor
+    private func chatOpening(_ app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Fix the retry loop.")).firstMatch
     }
 
     /// Raw console on: home's ⚙, then the demo computer, opens its console.

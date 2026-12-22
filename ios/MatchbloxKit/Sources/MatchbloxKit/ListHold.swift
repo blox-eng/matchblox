@@ -40,6 +40,14 @@ public enum ListHold {
         }
     }
 
+    /// One strip across groups. Keep each session in place when its status changes,
+    /// drop ended sessions and append arrivals in desk order.
+    public static func strip<Row: Identifiable>(shown: [Row.ID], fresh: [Row]) -> [Row] {
+        var remaining = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let kept = shown.compactMap { remaining.removeValue(forKey: $0) }
+        return kept + fresh.compactMap { remaining.removeValue(forKey: $0.id) }
+    }
+
     /// Tells whether the list holds: while the pointer rests on it, and until `rest` after the
     /// last touch or after the pointer leaves.
     public struct Clock: Equatable {

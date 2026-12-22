@@ -10,7 +10,7 @@ struct MacListView: View {
     @Binding var selection: NeedsYouModel.Row.ID?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var query = ""
+    @Binding var query: String
     @FocusState private var searching: Bool
     /// The row the Kill dialog asks about, as it was when the dialog opened.
     @State private var killing: NeedsYouModel.Row?

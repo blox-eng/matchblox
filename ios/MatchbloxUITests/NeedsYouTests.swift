@@ -163,6 +163,7 @@ final class NeedsYouTests: XCTestCase {
     func testLongPressOpensTheSession() {
         let app = launched(extra: ["-uiTestTerminalText"])
         row(app, "desk", "api-fix").press(forDuration: 1.0)
+        app.toTheTerminal()
         let terminal = app.descendants(matching: .any)["session-terminal"]
         XCTAssertTrue(terminal.waitForExistence(timeout: 10), app.debugDescription)
         expect(terminal, holds: "api-fix · billing · desk")

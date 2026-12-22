@@ -111,7 +111,7 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 		return leave(1)
 	}
 	why := ""
-	if err := CopyConversation(m.From, m.To, m.Conversation, time.Now()); err != nil {
+	if _, err := CopyConversation(m.From, m.To, m.Conversation, time.Now()); err != nil {
 		why = "the conversation did not copy: " + err.Error()
 	} else {
 		code, up := m.agent(m.New, m.To, in, out, errOut, limit, m.Up)

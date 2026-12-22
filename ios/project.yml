@@ -34,6 +34,12 @@ targets:
       - path: Shared/Listening.swift
       # The harnesses' marks, one catalog for Pocket and the Mac (AgentIcons-SOURCES.md).
       - path: Shared/Agents.xcassets
+      - path: Shared/ChatDemoView.swift
+      - path: Shared/ChatTranscriptView.swift
+      - path: Shared/ChatEntryRow.swift
+      - path: Shared/ChatPromptCard.swift
+      - path: Shared/ChatModeChip.swift
+      - path: Shared/ChatPinned.swift
       # The console's command table. testdata/keys/commands.json links to this file.
       - path: ../internal/keycmd/commands.json
         buildPhase: resources
@@ -140,6 +146,12 @@ targets:
       - path: Shared/Dots.swift
       - path: Matchblox/LoadingDots.swift
       - path: Shared/Agents.xcassets
+      - path: Shared/ChatDemoView.swift
+      - path: Shared/ChatTranscriptView.swift
+      - path: Shared/ChatEntryRow.swift
+      - path: Shared/ChatPromptCard.swift
+      - path: Shared/ChatModeChip.swift
+      - path: Shared/ChatPinned.swift
       # Speech to text on the device, shared with Pocket's Stoker screen.
       - path: Shared/Listening.swift
     info:

@@ -1,7 +1,7 @@
 # Chat decoders, and switching from everywhere
 
-Date: 2026-12-16. Status: approved by the owner on 2026-12-16 ("lgtm").
-Issues: #650 (a session moves to a login with room), #718 (a session keeps its matchblox name). A new issue tracks the decoders.
+Date: 2026-12-16. Status: approved by the owner on 2026-12-16 ("lgtm"). Changed by the owner on 2026-12-17: see Rulings.
+Issues: #650 (a session moves to a login with room), #718 (a session keeps its matchblox name), #722 (the decoders and the live chat).
 
 ## Why
 
@@ -188,6 +188,19 @@ Three pull requests, in this order. (Builder's call: the owner asked for one PR 
 1. **Names and segments** (#718): the segment file, the name rule, dividers recorded on switch. Small, and the other two build on it.
 2. **Login switch everywhere** (#650): shared history and migration, the login switch on the desk, agent and login switch on Pocket and the Mac, the login and "which login has room" in each row.
 3. **Chat decoders, wave 1**: `internal/chat`, the chat stream, `matchblox chat`, the Pocket and Mac chat views and the view toggle.
+
+## Rulings
+
+- 2026-12-16: spec approved. Decided by: owner ("lgtm").
+- 2026-12-17: PR 3 (chat decoders) ships before PR 2 (#650). Decided by: owner ("otherwise i keep going back to the terminal always").
+- 2026-12-17: chat is the default view for Claude Code and Codex sessions on Pocket and the Mac, and the terminal is one tap away. This replaces §5's "Default: terminal" and §8. Decided by: owner.
+- 2026-12-17: PR 3 adds three things. A sent message shows at once as "sending" until the transcript has it, with Retry when the send fails. Dots blink while the session works. New entries stream in without a reload. Decided by: owner, after the TestFlight 0.9.43 first look.
+- 2026-12-17: streaming follows Orca's terminal-agent chat, block by block from the transcript. Orca's word-by-word headless mode is a later design, not this spec. Decided by: owner ("whatever orca.dev does").
+- 2026-12-19: the chat handles every prompt the agent puts to the person, inline and instant: permission checks, questions of each sort (one or several, single or multi choice, typed answers), the plan, switching between modes (each mode with its own look and behaviour), and other prompts such as the folder trust prompt and menus. Animations and transitions are crafted, and respect Reduce Motion. Decided by: owner ("all of them should be nicely handled, instant, animations and transitions must be artisan"). Scope: added to PR 3 as new tasks in the plan.
+- 2026-12-19: "the plan" means all three: plan mode's plan (a card with the agent's own approve options), the todo or task list (a pinned card that ticks off live), and matchblox's "Progress [███░░] step" line (a slim bar pinned at the top). Modes switch from a coloured chip by the input with a menu of the modes; matchblox presses Shift+Tab in the pane until the agent shows the chosen mode. Decided by: owner (question answers).
+- 2026-12-21: a phone answers any option of a permission prompt or menu from the chat, through a one-use ticket per phone and menu that rides in that phone's snapshot. The ticket is bound to the menu's exact text (its sign) and the agent's process. A replayed, stale or changed-menu pick is refused. Mode switches to plan or default take one tap. Accept edits, auto and bypass ask "Runs without asking. Switch?" first, and the service refuses them without that confirm. Decided by: owner (question answers), after a security review flagged phone-widened permissions.
+- 2026-12-21: a mode switch picked while the agent works is queued and runs when its turn ends. The chip shows the queued mode with "after this turn". The latest pick replaces a queued one; picking the running mode cancels it. A widening mode still needs its confirm when it is picked, never again when it runs. An idle agent switches at once. This follows Orca's structured chats ("applies from your next message"); Orca's terminal key presses at once, which the owner did not want. Decided by: owner ("queue the switch and switch once it ends its turn").
+- 2026-12-22: a card option that lets the agent run without asking asks first, as the mode chip does: "Runs without asking. Send?". Such options are accept edits, bypass permissions and auto ("Yes, and auto-accept edits", "Yes, and bypass permissions"), "don't ask again" and "allow all … during this session". The service refuses them from a phone without the confirm. Every other option stays one tap. Decided by: owner ("confirm like the chip").
 
 ## Left to the builder
 

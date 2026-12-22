@@ -6,6 +6,18 @@ final class ListHoldTests: XCTestCase {
 
     private func order(_ shown: [G], _ fresh: [G]) -> [G] { ListHold.order(shown: shown, fresh: fresh) }
 
+    func testStripKeepsAllSessionsInPlaceWithFreshStatus() {
+        struct Row: Identifiable {
+            let id: Int
+            let busy: Bool
+        }
+        let fresh = (1...80).reversed().map { Row(id: $0, busy: $0 == 17) }
+        let strip = ListHold.strip(shown: Array(0...78), fresh: fresh + [fresh[0]])
+        XCTAssertEqual(strip.map(\.id), Array(1...78) + [80, 79])
+        XCTAssertTrue(strip[16].busy)
+        XCTAssertTrue(ListHold.strip(shown: [17], fresh: [Row]()).isEmpty)
+    }
+
     func testHoldKeepsTheDrawnOrderInAGroup() {
         let got = order([G(name: "QUIET", ids: ["a", "b", "c"])], [G(name: "QUIET", ids: ["c", "a", "b"])])
         XCTAssertEqual(got, [G(name: "QUIET", ids: ["a", "b", "c"])])

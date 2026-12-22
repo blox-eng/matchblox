@@ -43,12 +43,23 @@ type PhoneState struct {
 // shows it once; Host8 is the id its pushes carry. Why says what keeps an
 // unreachable machine off the list.
 type PhoneHost struct {
-	Name      string       `json:"name"`
-	HostKeys  []string     `json:"host_keys,omitempty"`
-	Host8     string       `json:"host8,omitempty"`
-	Reachable bool         `json:"reachable"`
-	Why       string       `json:"why,omitempty"`
-	Meters    []PhoneMeter `json:"meters,omitempty"`
+	Name      string        `json:"name"`
+	HostKeys  []string      `json:"host_keys,omitempty"`
+	Host8     string        `json:"host8,omitempty"`
+	Reachable bool          `json:"reachable"`
+	Why       string        `json:"why,omitempty"`
+	Meters    []PhoneMeter  `json:"meters,omitempty"`
+	Machine   *PhoneMachine `json:"machine,omitempty"`
+}
+
+// PhoneMachine is the numeric subset of the host's footer. It omits paths.
+type PhoneMachine struct {
+	Load     float64  `json:"load"`
+	Cores    int      `json:"cores"`
+	CPU      float64  `json:"cpu"`
+	MemUsed  uint64   `json:"mem_used"`
+	MemTotal uint64   `json:"mem_total"`
+	Disk     *float64 `json:"disk,omitempty"`
 }
 
 // PhoneProposal is a rule card: the rule and the words of the three
@@ -178,6 +189,16 @@ type PhoneSession struct {
 	// HeldUntil is when a snoozed hold lifts itself; zero: held until
 	// released, or not held.
 	HeldUntil time.Time `json:"held_until,omitzero"`
+	// View is the session's chat or terminal view; "": it has no chat.
+	View string `json:"view,omitempty"`
+	// Prompt is what the agent asks the person now; Mode is its permission
+	// mode, a name ModePrefix's act takes. Older apps ignore both.
+	Prompt *said.Prompt `json:"prompt,omitempty"`
+	Mode   string       `json:"mode,omitempty"`
+	// Next is the mode a pick made while the turn ran switches to when it
+	// ends; ModeFailed, why the last such switch did not run.
+	Next       string `json:"next,omitempty"`
+	ModeFailed string `json:"mode_failed,omitempty"`
 }
 
 type PhoneChain struct {
@@ -211,21 +232,26 @@ func Phone(doc state.Doc, host string) PhoneState {
 	p := PhoneState{Host: host, At: doc.At, Sessions: []PhoneSession{}}
 	for _, s := range doc.Sessions {
 		ps := PhoneSession{
-			ID:       sample.PhoneID(s),
-			Number:   s.Number,
-			Pane:     s.Pane,
-			Name:     s.Name,
-			Agent:    s.Agent,
-			Host:     host,
-			Repo:     phoneRepo(doc, s.Cwd),
-			Chain:    phoneChain(doc, s),
-			Word:     phoneWord(doc, s),
-			Busy:     s.Busy,
-			Permits:  s.Permits,
-			Ask:      s.Ask,
-			Said:     lastLines(s.Said, s.LastLine),
-			StatusAt: s.StatusAt,
-			Place:    s.Place,
+			ID:         sample.PhoneID(s),
+			Number:     s.Number,
+			Pane:       s.Pane,
+			Name:       s.Name,
+			Agent:      s.Agent,
+			Host:       host,
+			Repo:       phoneRepo(doc, s.Cwd),
+			Chain:      phoneChain(doc, s),
+			Word:       phoneWord(doc, s),
+			Busy:       s.Busy,
+			Permits:    s.Permits,
+			Ask:        s.Ask,
+			Said:       lastLines(s.Said, s.LastLine),
+			StatusAt:   s.StatusAt,
+			Place:      s.Place,
+			View:       s.View,
+			Prompt:     s.Prompt,
+			Mode:       s.Mode,
+			Next:       s.Next,
+			ModeFailed: s.ModeFailed,
 		}
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt

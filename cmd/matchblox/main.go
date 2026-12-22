@@ -253,6 +253,12 @@ func run(args []string) error {
 			return err
 		}
 		return cliPeek(words, *o.lines, os.Stdout, transport.SocketPath(), *o.json)
+	case "chat":
+		words, err := positionals(fl, args)
+		if err != nil {
+			return err
+		}
+		return cliChat(words, filepath.Dir(state.Path()), os.Stdout, *o.json)
 	case "send", "compact", "hold", "release":
 		words, err := positionals(fl, args) // all of them: a -- before the first word holds too
 		if err != nil {
@@ -418,7 +424,7 @@ func askpassMain(prompt string) error {
 
 // commands are the commands a builder types. hook, authorize and gate run
 // from a hook, an ssh forced command and a connect.
-var commands = []string{"connect", "serve", "sessions", "ships", "agents", "status", "setup", "pair", "devices", "usage", "accounts", "update", "version", "send", "compact", "hold", "release", "stoker", "peek", "new", "rename", "kill", "merge", "switch", "scan", "recover", "chain", "unchain"}
+var commands = []string{"connect", "serve", "sessions", "ships", "agents", "chat", "status", "setup", "pair", "devices", "usage", "accounts", "update", "version", "send", "compact", "hold", "release", "stoker", "peek", "new", "rename", "kill", "merge", "switch", "scan", "recover", "chain", "unchain"}
 
 type flags struct {
 	cfgPath, root         *string
@@ -469,6 +475,7 @@ Commands:
   matchblox agents                 each agent, its version and its unknown screens (--json)
   matchblox agents explain <who>   which screen rule read a session, to report it (--file, --json)
   matchblox peek <who>             what a session said last and what it asks (--lines, --json)
+  matchblox chat <name>            a session's chat, as the apps show it (--json)
   matchblox send <who> "<text>"    type a line and Enter into a session (--pick n answers its question)
   matchblox compact <who>          compact a Claude Code session at rest
   matchblox hold <who> --why "…"   finish this step, then stop and wait

@@ -591,6 +591,13 @@ default, 0 for all); `--json` prints `name`, `pane`, `target`, `said`,
 `asks` (the first line of the question), `questions` (each with its
 `options`) and `approval`.
 
+`matchblox chat api` prints the chat of the session named api, as the
+apps show it: its newest 300 entries, one line each, the kind and then the
+text. A line break in a text prints as `\n`. A switch to another agent or
+login is a `divider` line. `--json` prints each entry with `id`, `at`,
+`kind`, `text`, `extra` and `segment`. It reads the transcripts the agents
+write, so it needs no running service.
+
 ## Agents and their versions
 
 `matchblox agents` lists each agent on this host. A row is one agent at one
@@ -612,6 +619,10 @@ Codex        0.9.0     1         no hooks: screen only
 - An installed agent with no session shows a dash as its version, and 0.
 - When a count is above zero, the last line says what to do:
   `a screen matchblox cannot read: run matchblox agents explain <session>, and report its output`.
+- Under the table, a line an agent and version counts the transcript
+  records the chat could not read, as `claude 2.1.3: 2 unreadable chat records`.
+  The chat shows each one as a faint row. The service keeps the count across
+  restarts. There is no line while the count is zero.
 
 The output has no session names, folders, host names or user names. You can
 paste it in a report. `matchblox agents --json` prints each row with

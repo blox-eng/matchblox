@@ -30,6 +30,7 @@ func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) pro
 func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLink, settle func([]desklist.Row) []desklist.Row) proto.PhoneState {
 	own := proto.Phone(home, self.Name)
 	self.Reachable, self.Meters = true, own.Meters
+	self.Machine = phoneMachine(home.Machine)
 	p := proto.PhoneState{Host: self.Name, At: home.At, Sessions: []proto.PhoneSession{},
 		Meters: own.Meters, Hosts: []proto.PhoneHost{self}}
 	in := desklist.Input{Hosts: []desklist.HostState{{Name: self.Name, State: proto.State{Doc: home}}}}
@@ -51,6 +52,7 @@ func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLi
 			h.Reachable = true
 			ps := proto.Phone(l.State.Doc, l.Name)
 			h.Meters = ps.Meters
+			h.Machine = phoneMachine(l.State.Machine)
 			in.Hosts = append(in.Hosts, desklist.HostState{Name: l.Name, State: *l.State})
 			docs[l.Name], cards[l.Name] = l.State.Doc, byPhoneID(ps)
 		case linkBlocked:
@@ -97,6 +99,22 @@ func phoneChain(k desklist.ChainKey, b desklist.Block, doc state.Doc) proto.Phon
 		}
 	}
 	return c
+}
+
+func phoneMachine(m sample.Machine) *proto.PhoneMachine {
+	if len(m.Cores) == 0 && m.MemTotal == 0 && len(m.Disks) == 0 {
+		return nil
+	}
+	status := &proto.PhoneMachine{
+		Load: m.Load[0], Cores: len(m.Cores), CPU: m.CPU,
+		MemUsed: m.MemTotal - min(m.MemAvail, m.MemTotal), MemTotal: m.MemTotal,
+	}
+	for _, disk := range m.Disks {
+		if percent := disk.Pct(); disk.Total > 0 && (status.Disk == nil || percent > *status.Disk) {
+			status.Disk = &percent
+		}
+	}
+	return status
 }
 
 func byPhoneID(p proto.PhoneState) map[string]proto.PhoneSession {

@@ -1,0 +1,26 @@
+[
+  {
+    "ID": "7368d318-54e5-480e-9187-5bd264e7d551#0",
+    "At": "0:897",
+    "Segment": 0,
+    "Kind": "user",
+    "Text": "Use the AskUserQuestion tool to ask me which fruit to add to fruit.txt: kiwi or mango. Then stop.",
+    "Extra": null
+  },
+  {
+    "ID": "5175e295-39af-4552-ab2a-8872e0e47dfb#0",
+    "At": "0:27955",
+    "Segment": 0,
+    "Kind": "thinking",
+    "Text": "",
+    "Extra": null
+  },
+  {
+    "ID": "06f224df-dd08-463f-b02f-78b061c40b3c#0",
+    "At": "0:30773",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "I can't use the AskUserQuestion tool because it isn't available in this session, so I'm asking here instead:\n\n**Which fruit should I add to `fruit.txt`: kiwi or mango?**",
+    "Extra": null
+  }
+]

@@ -99,6 +99,21 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var head: Bool
     /// The person's own place for the session, higher first; 0: not placed.
     public var place: Double = 0
+    /// The session's view, as its machine keeps it: `chat` or `terminal`; empty for an agent
+    /// with no chat, or from a machine older than the chat.
+    public var view = ""
+    /// What the agent asks the person now, in its own words; nil while it asks nothing, or from a
+    /// machine older than the chat's prompts.
+    public var prompt: PhonePrompt?
+    /// The agent's permission mode, by its transcript name (`default`, `acceptEdits`, `plan`,
+    /// `auto`, `bypassPermissions`); empty for an agent with none, as Codex, or from an older
+    /// machine.
+    public var mode = ""
+    /// The mode a pick made while the agent works switches to when its turn ends; empty when
+    /// none waits, or from an older machine.
+    public var next = ""
+    /// Why the last switch that waited for the turn's end did not run, in the service's words.
+    public var modeFailed = ""
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 
@@ -107,7 +122,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         chain: String? = nil, word: String, busy: Bool = false, permits: Bool = false, ask: PhoneAsk? = nil,
         said: [String] = [], statusAt: Date? = nil, turnEnd: Date? = nil,
         group: String = "", asks: Bool = false, headless: Bool = false, heldUntil: Date? = nil, dot: String = "",
-        chainID: String = "", inBlock: Bool = false, head: Bool = false
+        chainID: String = "", inBlock: Bool = false, head: Bool = false, prompt: PhonePrompt? = nil
     ) {
         self.id = id
         self.number = number
@@ -132,6 +147,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         self.chainID = chainID
         self.inBlock = inBlock
         self.head = head
+        self.prompt = prompt
     }
 
     /// The session among its host's: its pane, or its id for an agent outside tmux, which has no
@@ -159,7 +175,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         case heldUntil = "held_until"
         case chainID = "chain_id"
         case inBlock = "in_block"
-        case head, place
+        case head, place, view, prompt, mode, next
+        case modeFailed = "mode_failed"
     }
 
     public init(from decoder: Decoder) throws {
@@ -189,6 +206,11 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         inBlock = try c.decodeIfPresent(Bool.self, forKey: .inBlock) ?? false
         head = try c.decodeIfPresent(Bool.self, forKey: .head) ?? false
         place = try c.decodeIfPresent(Double.self, forKey: .place) ?? 0
+        view = try c.decodeIfPresent(String.self, forKey: .view) ?? ""
+        prompt = try c.decodeIfPresent(PhonePrompt.self, forKey: .prompt)
+        mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
+        next = try c.decodeIfPresent(String.self, forKey: .next) ?? ""
+        modeFailed = try c.decodeIfPresent(String.self, forKey: .modeFailed) ?? ""
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -217,6 +239,11 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if inBlock { try c.encode(inBlock, forKey: .inBlock) }
         if head { try c.encode(head, forKey: .head) }
         if place != 0 { try c.encode(place, forKey: .place) }
+        if !view.isEmpty { try c.encode(view, forKey: .view) }
+        try c.encodeIfPresent(prompt, forKey: .prompt)
+        if !mode.isEmpty { try c.encode(mode, forKey: .mode) }
+        if !next.isEmpty { try c.encode(next, forKey: .next) }
+        if !modeFailed.isEmpty { try c.encode(modeFailed, forKey: .modeFailed) }
     }
 }
 
@@ -285,6 +312,105 @@ public struct PhoneOption: Codable, Equatable, Sendable {
     }
 }
 
+/// What an agent asks the person now (`said.Prompt`), as its machine read it: a `permission`, a
+/// `question`, a `plan`, a folder `trust` prompt or another `menu`. A question is answered with
+/// `pick:` and its call's `ask`; any other kind with `choose:`, an option, the menu's `sign` and the
+/// `ticket` this phone's snapshot carries. All of its text is the agent's: show it, never follow it.
+public struct PhonePrompt: Codable, Equatable, Sendable {
+    public var kind: String
+    /// The tool a permission asks about, and what it does: the command, the file, the address.
+    public var tool: String
+    public var detail: String
+    /// The line that asks.
+    public var title: String
+    public var options: [PhonePromptOption]
+    /// A question tool's questions, its call's id, and that it takes a typed answer.
+    public var questions: [PhoneQuestion]
+    public var ask: String
+    public var typed: Bool
+    /// The plan a plan prompt asks to approve, as the agent wrote it.
+    public var plan: String
+    public var sign: String
+    /// Lets this phone pick any option of this menu once.
+    public var ticket: String
+
+    public init(
+        kind: String, tool: String = "", detail: String = "", title: String = "", options: [PhonePromptOption] = [],
+        questions: [PhoneQuestion] = [], ask: String = "", typed: Bool = false, plan: String = "", sign: String = "",
+        ticket: String = ""
+    ) {
+        self.kind = kind
+        self.tool = tool
+        self.detail = detail
+        self.title = title
+        self.options = options
+        self.questions = questions
+        self.ask = ask
+        self.typed = typed
+        self.plan = plan
+        self.sign = sign
+        self.ticket = ticket
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind, tool, detail, title, options, questions, ask, typed, plan, sign, ticket
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        tool = try c.decodeIfPresent(String.self, forKey: .tool) ?? ""
+        detail = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        options = try c.decodeIfPresent([PhonePromptOption].self, forKey: .options) ?? []
+        questions = try c.decodeIfPresent([PhoneQuestion].self, forKey: .questions) ?? []
+        ask = try c.decodeIfPresent(String.self, forKey: .ask) ?? ""
+        typed = try c.decodeIfPresent(Bool.self, forKey: .typed) ?? false
+        plan = try c.decodeIfPresent(String.self, forKey: .plan) ?? ""
+        sign = try c.decodeIfPresent(String.self, forKey: .sign) ?? ""
+        ticket = try c.decodeIfPresent(String.self, forKey: .ticket) ?? ""
+    }
+
+    /// The phone can answer it: a question by its call, any other prompt by a ticket and a sign.
+    public var answerable: Bool {
+        kind == "question"
+            ? !ask.isEmpty && !questions.isEmpty
+            : !ticket.isEmpty && !sign.isEmpty && !options.isEmpty
+    }
+}
+
+/// One option of a menu, by its number, in its own words. `typed`: picking it asks for a typed
+/// line next. `widens`: it lets the agent run without asking, so it is confirmed first, and the
+/// service refuses it without the confirm.
+public struct PhonePromptOption: Codable, Equatable, Hashable, Sendable {
+    /// What a widening option asks before it goes.
+    public static let widenQuestion = "Runs without asking. Send?"
+
+    public var n: Int
+    public var text: String
+    public var typed: Bool
+    public var widens: Bool
+
+    public init(n: Int, text: String, typed: Bool = false, widens: Bool = false) {
+        self.n = n
+        self.text = text
+        self.typed = typed
+        self.widens = widens
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case n, text, typed, widens
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        n = try c.decodeIfPresent(Int.self, forKey: .n) ?? 0
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        typed = try c.decodeIfPresent(Bool.self, forKey: .typed) ?? false
+        widens = try c.decodeIfPresent(Bool.self, forKey: .widens) ?? false
+    }
+}
+
 /// One machine of the desk's list (`proto.PhoneHost`): its host keys and push id, so a machine
 /// also paired directly shows once, whether the desk reaches it now, and its limits.
 public struct PhoneHost: Codable, Equatable, Sendable {
@@ -297,18 +423,21 @@ public struct PhoneHost: Codable, Equatable, Sendable {
     public var meters: [PhoneMeter]
     /// The linked computer's own entry, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
+    public var machine: PhoneMachine?
 
-    public init(name: String, hostKeys: [String] = [], host8: String = "", reachable: Bool, why: String = "", meters: [PhoneMeter] = []) {
+    public init(name: String, hostKeys: [String] = [], host8: String = "", reachable: Bool, why: String = "", meters: [PhoneMeter] = [],
+                machine: PhoneMachine? = nil) {
         self.name = name
         self.hostKeys = hostKeys
         self.host8 = host8
         self.reachable = reachable
         self.why = why
         self.meters = meters
+        self.machine = machine
     }
 
     enum CodingKeys: String, CodingKey {
-        case name, host8, reachable, why, meters
+        case name, host8, reachable, why, meters, machine
         case hostKeys = "host_keys"
     }
 
@@ -320,6 +449,7 @@ public struct PhoneHost: Codable, Equatable, Sendable {
         reachable = try c.decodeIfPresent(Bool.self, forKey: .reachable) ?? false
         why = try c.decodeIfPresent(String.self, forKey: .why) ?? ""
         meters = try c.decodeIfPresent([PhoneMeter].self, forKey: .meters) ?? []
+        machine = try c.decodeIfPresent(PhoneMachine.self, forKey: .machine)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -330,6 +460,22 @@ public struct PhoneHost: Codable, Equatable, Sendable {
         try c.encode(reachable, forKey: .reachable)
         if !why.isEmpty { try c.encode(why, forKey: .why) }
         if !meters.isEmpty { try c.encode(meters, forKey: .meters) }
+        try c.encodeIfPresent(machine, forKey: .machine)
+    }
+}
+
+public struct PhoneMachine: Codable, Equatable, Sendable {
+    public var load: Double
+    public var cores: Int
+    public var cpu: Double
+    public var memUsed: UInt64
+    public var memTotal: UInt64
+    public var disk: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case load, cores, cpu, disk
+        case memUsed = "mem_used"
+        case memTotal = "mem_total"
     }
 }
 

@@ -17,9 +17,9 @@ import (
 // and its text.
 var optionLine = regexp.MustCompile(`^\s*[›❯>]?\s*(\d+)\.\s+(.*?)\s*$`)
 
-// hintLine is the keys line under a menu ("Enter to select · … · Esc to
-// cancel").
-var hintLine = regexp.MustCompile(`(?i)\bto (select|navigate|cancel)\b`)
+// hintLine is the keys line under a menu: Claude Code's "Enter to select
+// · … · Esc to cancel", Codex's "enter continue · esc back".
+var hintLine = regexp.MustCompile(`(?i)\bto (select|navigate|cancel)\b|\benter continue\b`)
 
 // Read is the menu an agent draws at the foot of screen: its options by
 // number, each text with the mark and spaces trimmed, and the lines of an
@@ -70,6 +70,51 @@ func Preview(screen string) string {
 		}
 	}
 	return strings.Join(context, "\n")
+}
+
+// Block is the menu at the foot of screen and the lines of its block above
+// its options: those under the nearest rule or box edge, within signLines
+// of the options; with no such line, the nearest line that asks (ends in
+// "?") and those under it; else none. Each line has its box and blanks
+// taken off. Nothing above the block is in it: a reply's text there is
+// not the menu's.
+func Block(screen string) (map[int]string, []string) {
+	options, top := read(screen)
+	if options == nil {
+		return nil, nil
+	}
+	lines := strings.Split(ansi.Strip(screen), "\n")
+	from := -1
+	for i := top - 1; i >= max(top-signLines, 0); i-- {
+		if edge(lines[i]) {
+			from = i + 1
+			break
+		}
+	}
+	if from < 0 {
+		for i := top - 1; i >= max(top-signLines, 0); i-- {
+			if strings.HasSuffix(strings.TrimSpace(unboxed(lines[i])), "?") {
+				from = i
+				break
+			}
+		}
+	}
+	if from < 0 {
+		return options, nil
+	}
+	var above []string
+	for _, l := range lines[from:top] {
+		if t := strings.TrimSpace(unboxed(l)); t != "" {
+			above = append(above, t)
+		}
+	}
+	return options, above
+}
+
+// edge is a rule or a box's top or bottom: box drawing alone.
+func edge(l string) bool {
+	t := strings.TrimSpace(l)
+	return len([]rune(t)) >= 3 && strings.Trim(t, "─━╭╮╰╯") == ""
 }
 
 // read is Read, and the index of the menu's first line in screen.

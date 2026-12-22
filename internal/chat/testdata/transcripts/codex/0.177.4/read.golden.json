@@ -1,0 +1,48 @@
+[
+  {
+    "ID": "msg_01a29d30-dbc0-7571-8de8-f6f962a6c59a#0",
+    "At": "0:91226",
+    "Segment": 0,
+    "Kind": "user",
+    "Text": "Read fruit.txt and tell me how many lines it has.",
+    "Extra": null
+  },
+  {
+    "ID": "msg_073183e54e353500016b2a49f4da1c87d2953dee19eb4e7c21#0",
+    "At": "0:93017",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "I’ll count the lines in `fruit.txt`, including any final line without a newline.",
+    "Extra": null
+  },
+  {
+    "ID": "ctc_073183e54e353500016b2a49f56e8087d2898bc8cc00a95a4e#0",
+    "At": "0:93914",
+    "Segment": 0,
+    "Kind": "tool",
+    "Text": "text(await tools.exec_command({cmd:\"awk 'END {print NR}' fruit.txt\"}))\n",
+    "Extra": {
+      "call": "call_a7ece26b97b3487eaeeb5647b9e2c88c",
+      "command": "awk 'END {print NR}' fruit.txt",
+      "name": "exec"
+    }
+  },
+  {
+    "ID": "ctco_01a29d30-eafc-74e2-80ad-8d9cdc6bb05f#0",
+    "At": "0:96073",
+    "Segment": 0,
+    "Kind": "result",
+    "Text": "3\n",
+    "Extra": {
+      "call": "call_a7ece26b97b3487eaeeb5647b9e2c88c"
+    }
+  },
+  {
+    "ID": "msg_073183e54e353500016b2a49f8b14887d2a150bb9fabe5ef6e#0",
+    "At": "0:98098",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "`fruit.txt` has 3 lines.",
+    "Extra": null
+  }
+]
