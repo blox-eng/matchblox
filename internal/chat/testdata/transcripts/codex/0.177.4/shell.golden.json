@@ -1,10 +1,47 @@
 [
   {
-    "ID": "msg_01a287ed-d8a2-7312-9178-5b1a60f81d30#0",
-    "At": "0:93041",
+    "ID": "msg_01a29d31-4df2-7b70-9992-3f09a7d4ac9e#0",
+    "At": "0:98074",
     "Segment": 0,
     "Kind": "user",
     "Text": "Run git log --oneline and tell me the commit message.",
+    "Extra": null
+  },
+  {
+    "ID": "msg_075cb59d1914fa14016b2a4a1252c087d2a88f268ad8dc9e27#0",
+    "At": "0:99848",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "I’ll run `git log --oneline` in the current workspace.",
+    "Extra": null
+  },
+  {
+    "ID": "ctc_075cb59d1914fa14016b2a4a12b45487d2920b9ee0ea960686#0",
+    "At": "0:100717",
+    "Segment": 0,
+    "Kind": "tool",
+    "Text": "text(await tools.exec_command({cmd:\"git log --oneline\",max_output_tokens:500}))\n",
+    "Extra": {
+      "call": "call_8eb9caf939794b02a183d248eaa1dfae",
+      "name": "exec"
+    }
+  },
+  {
+    "ID": "ctco_01a29d31-5ee2-7b11-95c2-054542c5ee97#0",
+    "At": "0:102835",
+    "Segment": 0,
+    "Kind": "result",
+    "Text": "Script completed\nWall time 0.9 seconds\nOutput:\n\n{\"chunk_id\":\"0d9692\",\"wall_time_seconds\":0.747700595,\"exit_code\":0,\"original_token_count\":4,\"output\":\"3c64b97 init\\n\"}",
+    "Extra": {
+      "call": "call_8eb9caf939794b02a183d248eaa1dfae"
+    }
+  },
+  {
+    "ID": "msg_075cb59d1914fa14016b2a4a16c9a887d285d01082170bf24c#0",
+    "At": "0:104874",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "Commit `3c64b97` — `init`",
     "Extra": null
   }
 ]
