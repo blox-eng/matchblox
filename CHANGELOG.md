@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-12-22
+
 ### Changed
 
 - **Machine and your accounts open in the middle of the desk**, beside the
@@ -2886,7 +2888,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.88.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.89.0...HEAD
+[0.89.0]: https://github.com/blox-eng/matchblox/compare/v0.88.0...v0.89.0
 [0.88.0]: https://github.com/blox-eng/matchblox/compare/v0.87.1...v0.88.0
 [0.87.1]: https://github.com/blox-eng/matchblox/compare/v0.87.0...v0.87.1
 [0.87.0]: https://github.com/blox-eng/matchblox/compare/v0.86.0...v0.87.0
