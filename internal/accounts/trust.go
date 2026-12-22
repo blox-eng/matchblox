@@ -24,30 +24,7 @@ func ShareTrust(home, folder string) error {
 			trusted = append(trusted, path)
 		}
 	}
-	return changeObject(claudeConfig(home, folder), func(o object) (bool, error) {
-		to, err := o.in("projects")
-		if err != nil {
-			return false, err
-		}
-		did := false
-		for _, path := range trusted {
-			p, err := to.in(path)
-			if err != nil {
-				return false, err
-			}
-			if string(p[trustKey]) == "true" {
-				continue
-			}
-			p[trustKey], did = []byte("true"), true
-			if err := to.set(path, p); err != nil {
-				return false, err
-			}
-		}
-		if !did {
-			return false, nil
-		}
-		return true, o.set("projects", to)
-	})
+	return TrustFolders(home, folder, trusted...)
 }
 
 const firstRunKey = "hasCompletedOnboarding"
@@ -65,5 +42,36 @@ func ShareFirstRun(home, folder string) error {
 		}
 		o[firstRunKey] = []byte("true")
 		return true, nil
+	})
+}
+
+// TrustFolders records that the builder trusts roots in a Claude Code
+// account ("" is the default), as Yes on its trust question does. A root is
+// the key Claude Code reads: a repository's main checkout, or a folder in
+// none.
+func TrustFolders(home, folder string, roots ...string) error {
+	return changeObject(claudeConfig(home, folder), func(o object) (bool, error) {
+		to, err := o.in("projects")
+		if err != nil {
+			return false, err
+		}
+		did := false
+		for _, root := range roots {
+			p, err := to.in(root)
+			if err != nil {
+				return false, err
+			}
+			if string(p[trustKey]) == "true" {
+				continue
+			}
+			p[trustKey], did = []byte("true"), true
+			if err := to.set(root, p); err != nil {
+				return false, err
+			}
+		}
+		if !did {
+			return false, nil
+		}
+		return true, o.set("projects", to)
 	})
 }

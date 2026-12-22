@@ -51,3 +51,32 @@ func TestShareTrustWithNothingToAddWritesNothing(t *testing.T) {
 		t.Errorf("a file was made: %v", err)
 	}
 }
+
+func TestTrustFolders(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, ".claude.json")
+	put(t, file, `{"numStartups":4,"projects":{"/src/api":{"allowedTools":["Bash"],"hasTrustDialogAccepted":false}}}`)
+	for _, root := range []string{"/src/api", "/src/new"} {
+		if err := TrustFolders(home, "", root); err != nil {
+			t.Fatal(err)
+		}
+		if at(readBack(t, file), "projects", root, "hasTrustDialogAccepted") != true {
+			t.Errorf("%s is not trusted", root)
+		}
+	}
+	got := readBack(t, file)
+	if at(got, "numStartups") != 4.0 || at(got, "projects", "/src/api", "allowedTools") == nil {
+		t.Errorf("more than trust changed: %v", got)
+	}
+	was, _ := os.Stat(file)
+	if err := TrustFolders(home, "", "/src/new"); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := os.Stat(file); !os.SameFile(was, now) {
+		t.Error("a folder trusted already was written again")
+	}
+	put(t, file, `{"projects":`)
+	if err := TrustFolders(home, "", "/src/api"); err == nil {
+		t.Error("a broken file gave no error")
+	}
+}

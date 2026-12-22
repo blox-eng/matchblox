@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -509,6 +510,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		}
 		notes = append(notes, s.shareTrust(n.Agent, acct)...)
 	}
+	notes = append(notes, s.trustClaude(ctx, a, n.Agent, work, true, acct)...)
 	if refresh != "" {
 		notes = append(notes, refresh)
 	}
@@ -956,7 +958,11 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		notes = prepareNotes(acct, rep, err)
 	}
 	if a.Confirm == "y" {
-		notes = append(notes, s.shareTrust(n.Agent, acct)...)
+		shared := s.shareTrust(n.Agent, acct)
+		notes = append(notes, shared...)
+		if len(shared) == 0 { // one note is enough for one file
+			notes = append(notes, s.trustClaude(ctx, a, n.Agent, cmp.Or(where, dir), !cloned, acct)...)
+		}
 	}
 	if a.Confirm == "y" {
 		prepared, _, err := s.matchLaunch(ctx, n.Agent, name, dir, n.Branch, first, !cloned, acct, nil, "")
