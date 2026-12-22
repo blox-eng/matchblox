@@ -181,17 +181,18 @@ func TestQDoesNotQuitTheSidebar(t *testing.T) {
 // TestTheBarKeepsThePartsAt100Columns: the list keeps only + new, so what
 // the bar has no room for must still be named, the update before the plan.
 func TestTheBarKeepsThePartsAt100Columns(t *testing.T) {
+	m, _ := wideDesk(t)
 	for _, again := range []bool{true, false} {
 		says, press := "R start again", tapAgain
 		if !again {
 			says, press = "quit and reopen", ""
 		}
+		m.newer, m.startsAgain = says+" · service v0.89.0, console v0.88.0", again
+		bar := newFrame("bar", m)
+		bar.barFoot = m.footForBar()
 		for _, mode := range []string{"LIST", "AGENT"} {
+			bar.barMode = mode
 			for w := 100; w <= 160; w++ {
-				m, _ := wideDesk(t)
-				m.newer, m.startsAgain = says+" · service v0.89.0, console v0.88.0", again
-				bar := newFrame("bar", m)
-				bar.barMode, bar.barFoot = mode, m.footForBar()
 				line := ansi.Strip(bar.barLine(w))
 				before, _, ok := strings.Cut(line, says)
 				if !ok || bar.barPress(ansi.StringWidth(before)+1, w) != press {
