@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -615,4 +616,358 @@ func (l *HostLinks) unlinkedOpens(k *hostLink) {
 		w.got <- proto.PaneOpened{Err: k.link.Name + " is not reachable: the link ended"}
 	}
 	k.opens = map[string]*openWait{}
+}
+
+// relayChatQueue is the most batches the desk holds for a phone that does
+// not read its relayed chat. A host sends at most one batch per two polls
+// of 100 ms, so it is some 13 s of a phone that reads nothing; a resume
+// reads the tail again, so ending the chat loses the phone nothing.
+const relayChatQueue = 64
+
+// relayChat is a chat of another machine a phone shows through the desk.
+// Its pump alone sends the phone what the host sent, in order, so a slow
+// phone holds up no link. It ends with the phone's connection.
+type relayChat struct {
+	id, host, device string
+	openID           string // the phone's open's envelope id
+	cl               *client
+	ctx              context.Context
+	cancel           context.CancelFunc
+	kick             chan struct{}
+
+	mu sync.Mutex
+	// remote is the stream's id on the host, "" until it opened; q is
+	// what the pump has yet to send, each under its envelope id; behind:
+	// q passed relayChatQueue, and the chat ends.
+	remote string
+	q      []chatOut
+	behind bool
+	// answered: the phone got its open's reply. Only the pump uses it.
+	answered bool
+	// fellBehind ends the chat when q passes relayChatQueue.
+	fellBehind func()
+}
+
+type chatOut struct {
+	envID string
+	e     proto.ChatEntries
+}
+
+// put queues e for the phone, under the phone's stream id.
+func (rc *relayChat) put(envID string, e proto.ChatEntries) {
+	if e.Stream != "" {
+		e.Stream = rc.id
+	}
+	rc.mu.Lock()
+	if rc.behind {
+		rc.mu.Unlock()
+		return
+	}
+	rc.q = append(rc.q, chatOut{envID, e})
+	if len(rc.q) > relayChatQueue {
+		rc.behind = true
+		full := chatOut{"", proto.ChatEntries{Stream: rc.id, Code: proto.CodeFull, Err: "this chat fell behind · open it again"}}
+		if rc.q[0].envID == rc.openID { // the open's reply is not out yet: this is it
+			full.envID, full.e.Stream = rc.openID, ""
+		}
+		rc.q = []chatOut{full}
+		go rc.fellBehind() // put may run under the links' lock
+	}
+	rc.mu.Unlock()
+	select {
+	case rc.kick <- struct{}{}:
+	default:
+	}
+}
+
+// relayChatOpen opens, for a phone, a chat the desk listed on another
+// machine, through the desk's link to it. The phone's checks are made
+// here: chatKind's, then the listing; the host's own come after.
+func (s *Service) relayChatOpen(connCtx context.Context, cl *client, device, host string, env proto.Envelope, req proto.ChatResume, reply func(proto.ChatEntries)) {
+	if !s.wasListed(host, req.ID) {
+		reply(proto.ChatEntries{Code: proto.CodeNotListed})
+		return
+	}
+	link, live := s.hostLinkOf(host)
+	if !live {
+		reply(proto.ChatEntries{Err: host + " is not reachable now"})
+		return
+	}
+	if !slices.ContainsFunc(link.State.Sessions, func(x sample.Session) bool { return sample.PhoneID(x) == req.ID }) {
+		reply(proto.ChatEntries{Code: proto.CodeGone})
+		return
+	}
+	if link.Hello == nil || !link.Hello.ReadsChat() {
+		reply(proto.ChatEntries{Code: proto.CodeOld})
+		return
+	}
+	l := s.hostLinks()
+	// The open holds its slot of the cap while it waits on the host.
+	s.streamMu.Lock()
+	if s.chatsOfLocked(cl) >= maxStreams {
+		s.streamMu.Unlock()
+		reply(proto.ChatEntries{Code: proto.CodeFull, Err: fmt.Sprintf("a phone shows at most %d chats at once", maxStreams)})
+		return
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
+	rc := &relayChat{id: hex.EncodeToString(b), host: host, device: device, openID: env.ID, cl: cl, kick: make(chan struct{}, 1)}
+	rc.ctx, rc.cancel = context.WithCancel(connCtx)
+	rc.fellBehind = func() { s.endRelayChat(rc) }
+	s.relayChats[rc.id] = rc
+	s.streamMu.Unlock()
+	go s.relayChatPump(rc)
+	go func() {
+		openCtx, cancel := context.WithTimeout(rc.ctx, relayOpenWait)
+		defer cancel()
+		req.Host = ""
+		e, queued := l.chatOpen(openCtx, host, env.Kind, req, rc, env.ID)
+		switch {
+		case !queued:
+			rc.put(env.ID, e)
+			rc.cancel()
+		case e.Stream == "":
+			rc.cancel()
+		case rc.ctx.Err() != nil: // it ended before the host's stream was known
+			l.unchat(host, e.Stream)
+		}
+	}()
+}
+
+// hostLinkOf is host's link, and true when it is live with a state.
+func (s *Service) hostLinkOf(host string) (proto.HostLink, bool) {
+	for _, l := range s.hostsState().Hosts {
+		if l.Name == host {
+			return l, l.Status == linkLive && l.State != nil
+		}
+	}
+	return proto.HostLink{}, false
+}
+
+// relayChatPump sends rc's phone what the host sent until rc ends. A phone
+// no longer paired gets one refusal and nothing after it; the pairing is
+// checked before each send and once a chat.MovedEvery.
+func (s *Service) relayChatPump(rc *relayChat) {
+	defer s.endRelayChat(rc)
+	tick := time.NewTicker(chat.MovedEvery)
+	defer tick.Stop()
+	for {
+		ended := false
+		select {
+		case <-rc.ctx.Done():
+			ended = true
+		case <-rc.kick:
+		case <-tick.C:
+		}
+		rc.mu.Lock()
+		out := rc.q
+		rc.q = nil
+		rc.mu.Unlock()
+		if !s.pairedPhone(rc.device) {
+			// An open still waiting gets its answer under its own id.
+			refused := proto.ChatEntries{Code: proto.CodeRefused, Err: notPaired}
+			envID := rc.openID
+			if rc.answered {
+				refused.Stream, envID = rc.id, ""
+			}
+			_ = rc.cl.c.Send(proto.KindChatEntries, envID, refused)
+			return
+		}
+		for _, o := range out {
+			rc.answered = rc.answered || o.envID == rc.openID
+			_ = rc.cl.c.Send(proto.KindChatEntries, o.envID, o.e) // a link that fails ends the connection
+		}
+		if ended {
+			return
+		}
+	}
+}
+
+// endRelayChat ends rc and its stream on the host.
+func (s *Service) endRelayChat(rc *relayChat) {
+	s.streamMu.Lock()
+	if s.relayChats[rc.id] != rc {
+		s.streamMu.Unlock()
+		return
+	}
+	delete(s.relayChats, rc.id)
+	s.streamMu.Unlock()
+	rc.cancel()
+	rc.mu.Lock()
+	remote := rc.remote
+	rc.mu.Unlock()
+	if l := s.hostLinks(); l != nil && remote != "" {
+		l.unchat(rc.host, remote)
+	}
+}
+
+// relayChatOf is the relayed chat id names among cl's own.
+func (s *Service) relayChatOf(cl *client, id string) *relayChat {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if rc := s.relayChats[id]; rc != nil && rc.cl == cl {
+		return rc
+	}
+	return nil
+}
+
+// relayChatPage sends a phone's page of its relayed chat on to the host;
+// false when the stream is none of cl's relayed chats.
+func (s *Service) relayChatPage(cl *client, envID string, req proto.ChatOlder) bool {
+	rc := s.relayChatOf(cl, req.Stream)
+	if rc == nil {
+		return false
+	}
+	rc.mu.Lock()
+	req.Stream = rc.remote
+	rc.mu.Unlock()
+	if req.Stream == "" || !s.hostLinks().chatPage(rc.host, req, rc, envID) {
+		rc.put(envID, proto.ChatEntries{Stream: rc.id, Err: rc.host + " is not reachable now"})
+	}
+	return true
+}
+
+// chatWait is a chat open or page a host owes a reply: it goes to rc's
+// phone under envID. An open's reply goes to got too.
+type chatWait struct {
+	rc    *relayChat
+	envID string
+	got   chan proto.ChatEntries
+}
+
+// askChat sends body as kind to host for rc. l.mu is not held.
+func (l *HostLinks) askChat(host string, kind proto.Kind, body any, a *chatWait) (id string, k *hostLink, ok bool) {
+	l.mu.Lock()
+	k, ok = l.links[host]
+	if !ok || k.conn == nil {
+		l.mu.Unlock()
+		return "", nil, false
+	}
+	l.seq++
+	id = "chat-" + strconv.FormatUint(l.seq, 10)
+	k.chatAsks[id] = a
+	c := k.conn
+	l.mu.Unlock()
+	if c.Send(kind, id, body) != nil {
+		l.unask(k, id)
+		return "", nil, false
+	}
+	return id, k, true
+}
+
+// unask forgets k's chat ask id: false when its reply came first.
+func (l *HostLinks) unask(k *hostLink, id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := k.chatAsks[id]
+	delete(k.chatAsks, id)
+	return ok
+}
+
+// chatOpen sends a phone's chat open on to host for rc, and gives the
+// host's first reply. queued: that reply went to rc's phone; else it is
+// the desk's own, for the phone.
+func (l *HostLinks) chatOpen(ctx context.Context, host string, kind proto.Kind, req proto.ChatResume, rc *relayChat, envID string) (e proto.ChatEntries, queued bool) {
+	got := make(chan proto.ChatEntries, 1)
+	id, k, ok := l.askChat(host, kind, req, &chatWait{rc: rc, envID: envID, got: got})
+	if !ok {
+		return proto.ChatEntries{Err: host + " is not reachable: the link ended"}, false
+	}
+	select {
+	case e := <-got:
+		return e, true
+	case <-ctx.Done():
+		if l.unask(k, id) {
+			return proto.ChatEntries{Err: host + " did not open it in time"}, false
+		}
+		return <-got, true
+	}
+}
+
+// chatPage sends a phone's page of rc on to host; its reply goes to the
+// phone under envID.
+func (l *HostLinks) chatPage(host string, req proto.ChatOlder, rc *relayChat, envID string) bool {
+	_, _, ok := l.askChat(host, proto.KindChatOlder, req, &chatWait{rc: rc, envID: envID})
+	return ok
+}
+
+// chatShown passes the host's chat entries to the phone whose chat they
+// are. A stream the desk does not know is closed on the host: an open
+// that came too late, or a chat that ended meanwhile.
+func (l *HostLinks) chatShown(k *hostLink, env proto.Envelope) {
+	var e proto.ChatEntries
+	if json.Unmarshal(env.Body, &e) != nil {
+		return
+	}
+	l.mu.Lock()
+	var rc *relayChat
+	a := k.chatAsks[env.ID]
+	if env.ID != "" && a != nil {
+		delete(k.chatAsks, env.ID)
+		rc = a.rc
+		if a.got != nil && e.Stream != "" {
+			k.chats[e.Stream] = rc
+			rc.mu.Lock()
+			rc.remote = e.Stream
+			rc.mu.Unlock()
+		}
+	} else {
+		rc = k.chats[e.Stream]
+	}
+	c := k.conn
+	l.mu.Unlock()
+	switch {
+	case a != nil:
+		rc.put(a.envID, e)
+		if a.got != nil {
+			a.got <- e
+		}
+	case rc != nil:
+		rc.put("", e)
+	case e.Stream != "" && c != nil:
+		go c.Send(proto.KindChatClose, "", proto.ChatClose{Stream: e.Stream}) //nolint:errcheck // a lost link ends it there
+	}
+}
+
+// unchat forgets host's chat stream remote and closes it there.
+func (l *HostLinks) unchat(host, remote string) {
+	l.mu.Lock()
+	k, ok := l.links[host]
+	if !ok {
+		l.mu.Unlock()
+		return
+	}
+	delete(k.chats, remote)
+	c := k.conn
+	l.mu.Unlock()
+	if c != nil {
+		go c.Send(proto.KindChatClose, "", proto.ChatClose{Stream: remote}) //nolint:errcheck // a lost link ends it there
+	}
+}
+
+// unlinkedChats ends each chat k's lost link showed, and answers each ask
+// it owed: the host's chat streams ended with the link. l.mu is held.
+func (l *HostLinks) unlinkedChats(k *hostLink) {
+	lost := proto.ChatEntries{Err: k.link.Name + " is not reachable: the link ended"}
+	for id, a := range k.chatAsks {
+		delete(k.chatAsks, id)
+		e := lost
+		if a.got == nil {
+			e.Stream = a.rc.id
+		}
+		a.rc.put(a.envID, e)
+		if a.got != nil {
+			a.got <- e
+		}
+	}
+	for remote, rc := range k.chats {
+		delete(k.chats, remote)
+		rc.mu.Lock()
+		rc.remote = ""
+		rc.mu.Unlock()
+		e := lost
+		e.Stream = rc.id
+		rc.put("", e)
+		rc.cancel()
+	}
 }

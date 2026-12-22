@@ -97,6 +97,10 @@ type hostLink struct {
 	opens   map[string]*openWait
 	streams map[string]*relayStream
 	lost    *park
+	// chats are the phones' chats it shows, by its own stream id; chatAsks
+	// are the chat opens and pages it owes a reply, by the id they went with.
+	chats    map[string]*relayChat
+	chatAsks map[string]*chatWait
 	// st is the host's last state, without its history, found and used,
 	// which hist, found and used keep from the snapshots that had them.
 	// stGen counts its states, foundGen the changes of found or used.
@@ -167,7 +171,7 @@ func (l *HostLinks) follow(ctx context.Context, wg *sync.WaitGroup, hosts []stri
 		}
 		hctx, stop := context.WithCancel(ctx)
 		k := &hostLink{link: proto.HostLink{Name: h, Status: linkReaching}, stop: stop, redial: make(chan struct{}, 1), watchers: map[string]*watcher{}, asked: map[string]*watcher{},
-			opens: map[string]*openWait{}, streams: map[string]*relayStream{}}
+			opens: map[string]*openWait{}, streams: map[string]*relayStream{}, chats: map[string]*relayChat{}, chatAsks: map[string]*chatWait{}}
 		l.links[h] = k
 		wg.Add(1)
 		go func() { defer wg.Done(); l.keep(hctx, k) }()
@@ -406,7 +410,7 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 				l.update(k, func(link *proto.HostLink) { link.Hello = &h })
 				return versionErr{h.Version}
 			}
-			if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: l.Self, Client: proto.ClientConsole, Reads: []string{proto.ReadReview}, Relay: true}); err != nil {
+			if err := c.Send(proto.KindHello, "", proto.Hello{Version: proto.Version, Host: l.Self, Client: proto.ClientConsole, Reads: []string{proto.ReadReview, proto.ReadChat}, Relay: true}); err != nil {
 				return lost(err)
 			}
 			if !live {
@@ -432,6 +436,8 @@ func (l *HostLinks) serve(ctx context.Context, k *hostLink) error {
 			l.paneOpened(k, env)
 		case proto.KindOutput, proto.KindEnded:
 			l.paneShown(k, env, l.endStream)
+		case proto.KindChatEntries:
+			l.chatShown(k, env)
 		}
 	}
 }

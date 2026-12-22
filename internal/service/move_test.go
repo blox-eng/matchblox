@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
@@ -234,5 +236,34 @@ func TestAStartWithNoTrustToShareRanAllTheSame(t *testing.T) {
 	res := s.act(t.Context(), newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"}))
 	if notes, ran := proto.StartNotes(res); !ran || len(notes) != 1 || !strings.Contains(notes[0], "folder trust") {
 		t.Errorf("%+v reads as %q, ran %v", res, notes, ran)
+	}
+}
+
+// moveSeat gives the moveTest session %1 a seat whose transcript holds
+// rows, and gives the transcript's path.
+func moveSeat(t *testing.T, s *Service, home, rows string) string {
+	t.Helper()
+	path := filepath.Join(home, ".claude", "projects", "-work-app", moveID+".jsonl")
+	writeTest(t, path, rows)
+	s.Segments, _ = segments.Open("")
+	s.Segments.Observe(segments.Obs{Pane: "%1", Agent: "claude", Login: "alice@home.example", SessionID: moveID, PID: 101, Transcript: path}, time.Now())
+	return path
+}
+
+func TestAMovedChatShowsTheConversationOnce(t *testing.T) {
+	s, _, home, work := moveTest(t)
+	moveSeat(t, s, home, chatLines(0, 2))
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
+		t.Fatalf("%+v", res)
+	}
+	copied := filepath.Join(work, "projects", "-work-app", moveID+".jsonl")
+	appendChat(t, copied, chatLine(2)+"\n")
+	s.Segments.Observe(segments.Obs{Pane: "%1", Agent: "claude", Login: "alice@work.example", SessionID: moveID, PID: 201, Transcript: copied}, time.Now())
+
+	seat, _ := s.Segments.Seat("%1", 201)
+	h := &chat.History{Segments: seat.Segments}
+	want := []string{"user hello 0", "user hello 1", "divider Claude · alice@home.example → alice@work.example", "user hello 2"}
+	if got := rowsOf(chat.Wire(h.Tail(40).Entries)); !slices.Equal(got, want) {
+		t.Fatalf("the moved chat reads %q, want %q", got, want)
 	}
 }

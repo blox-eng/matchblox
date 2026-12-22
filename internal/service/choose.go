@@ -49,6 +49,18 @@ func (s *Service) awaitRedraw(ctx context.Context, pane, sign string) {
 // badPick is the refusal of a pick that does not read.
 const badPick = "not sent: a pick is a number from 1 to 9 and its option's text, or Escape, then its screen's signature"
 
+// widensUnconfirmed refuses a phone's pick of an option that lets the agent
+// run without asking, sent without the phone's confirm.
+const widensUnconfirmed = "Runs without asking. Confirm to send."
+
+// unconfirmedWidening: a, a phone's pick, names an option that lets the
+// agent run without asking, and the phone did not confirm it. choose then
+// checks that the option on screen says these words.
+func unconfirmedWidening(a proto.Act) bool {
+	parts := strings.Split(a.Text, "\x00")
+	return len(parts) == 3 && said.OptionWidens(parts[1]) && a.Confirm != "y"
+}
+
 // choose picks option n of the menu the agent in pane draws, for the
 // owner at a console, or at the paired phone by a ticket minted for that
 // menu, which stands for the confirm. It types the number, or presses Esc
@@ -60,8 +72,15 @@ const badPick = "not sent: a pick is a number from 1 to 9 and its option's text,
 // wait, a rule must read the menu on that screen too.
 func (s *Service) choose(ctx context.Context, pane string, a proto.Act) proto.Result {
 	console := s.aConsole(a.Console, a)
-	if !console && !s.takeTicket("", pane, a) {
-		return proto.Result{Err: "not sent: only the console or your paired phone answers a menu"}
+	if !console {
+		if unconfirmedWidening(a) { // before the ticket is taken: the confirmed retry uses it
+			return proto.Result{Err: widensUnconfirmed}
+		}
+		t, ok := s.takeTicket("", pane, a)
+		if !ok {
+			return proto.Result{Err: "not sent: only the console or your paired phone answers a menu"}
+		}
+		a.PID, a.Start = t.pid, t.start
 	}
 	if console && a.Confirm != "y" {
 		return proto.Result{Err: "needs confirm"}

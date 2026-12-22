@@ -99,11 +99,13 @@ final class DemoConsoleTests: XCTestCase {
         XCTAssertFalse(session.isHittable, "the list did not come over the session")
         expectNeedsYou(app)
 
+        // api-fix is the demo's chat: its session screen opens in the chat.
         row(app, "api-fix").press(forDuration: 1.0)
-        XCTAssertTrue(session.waitForExistence(timeout: 30), app.debugDescription)
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(console.exists, "a long press on a row opened the console")
         app.buttons["back-needs-you"].tap()
-        XCTAssertFalse(session.isHittable, "the list did not come over the session")
+        XCTAssertFalse(mode.isHittable, "the list did not come over the session")
         expectNeedsYou(app)
 
         app.buttons["chip-desk"].tap()

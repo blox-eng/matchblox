@@ -158,6 +158,334 @@ final class HostLinkCoreTests: XCTestCase {
         await until("the card") { seen.all.last == "api-fix" }
     }
 
+    func testChatDistinguishesAnOlderHostFromARetryableRead() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let refusals = [
+            ("a phone answers questions, and a menu by the ticket its notification carried", true),
+            ("unknown action", true),
+            ("The host could not read this transcript", false)
+        ]
+        let session = id
+        for (index, refusal) in refusals.enumerated() {
+            let (reason, needsUpdate) = refusal
+            let read = Task { try await core.chatDestinations(id: session, machine: nil) }
+            await until("the chat read") { await sent("act", on: link).count > index }
+            let requests = await sent("act", on: link)
+            let request = try XCTUnwrap(requests[index]["id"] as? String)
+            await link.say(try envelope("result", id: request, ["err": reason]))
+            do {
+                _ = try await read.value
+                XCTFail("the host refused the read")
+            } catch let error as ChatReadError {
+                XCTAssertEqual(error.requiresHostUpdate, needsUpdate)
+                XCTAssertEqual(error.canRetry, !needsUpdate)
+            }
+        }
+    }
+
+    /// The toggle keeps the view on the session's machine, and a refusal comes back in its words.
+    func testAViewChoiceGoesToTheSessionsMachine() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let kept = Task { try await core.keepChatView("terminal", id: session, machine: "build-box") }
+        await until("the act") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "chat-view")
+        XCTAssertEqual(body["text"] as? String, "terminal")
+        XCTAssertEqual(body["id"] as? String, session)
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(try envelope("result", id: request, ["err": "This session has no chat."]))
+        do {
+            try await kept.value
+            XCTFail("the host refused the view")
+        } catch let error as ChatReadError {
+            XCTAssertEqual(error.errorDescription, "This session has no chat.")
+        }
+    }
+
+    /// The session's snapshot, with the prompt its agent shows: `prompt` is its JSON.
+    private func asking(_ prompt: String) -> String {
+        #"{"kind":"snapshot","body":{"host":"desk","sessions":[{"id":"\#(id)","host":"desk","pane":"%1","name":"api-fix","word":"idle","prompt":\#(prompt)}]}}"#
+    }
+
+    /// An option that lets the agent run without asking goes with `confirm: "y"`, and only with
+    /// the person's confirm; without it nothing is sent.
+    func testAWideningAnswerCarriesTheConfirm() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let auto = PhonePromptOption(n: 1, text: "Yes, and auto-accept edits", widens: true)
+        await link.say(asking(#"{"kind":"plan","options":[{"n":1,"text":"Yes, and auto-accept edits","widens":true},{"n":2,"text":"No, keep planning"}],"sign":"s1","ticket":"t1"}"#))
+        await until("the prompt") { await core.chatSession(id: session)?.prompt?.ticket == "t1" }
+
+        do {
+            try await core.answerChat(.choose(auto, sign: "s1"), id: session, machine: nil)
+            XCTFail("a widening option went with no confirm")
+        } catch is ChatReadError {}
+        let unsent = await sent("act", on: link)
+        XCTAssertTrue(unsent.isEmpty, "an unconfirmed widening option sent an act")
+
+        let chosen = Task { try await core.answerChat(.choose(auto, sign: "s1", confirmed: true), id: session, machine: nil) }
+        await until("the choice") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "choose:%1")
+        XCTAssertEqual(body["confirm"] as? String, "y")
+        XCTAssertEqual(body["ticket"] as? String, "t1")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(try envelope("result", id: request, [String: String]()))
+        try await chosen.value
+    }
+
+    /// A menu is answered with `choose:` and the ticket and sign of the snapshot now, never with
+    /// a card's old ones; a question with `pick:` and its call. A changed menu, or one with no
+    /// ticket for this phone, sends nothing.
+    func testAChatAnswerCarriesTheSnapshotsTicketAndSign() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let no = PhonePromptOption(n: 2, text: "No, and tell Claude what to do differently", typed: true)
+        await link.say(asking(#"{"kind":"permission","options":[{"n":1,"text":"Yes"},{"n":2,"text":"No, and tell Claude what to do differently","typed":true}],"sign":"s1","ticket":"t1"}"#))
+        await until("the prompt") { await core.chatSession(id: session)?.prompt?.ticket == "t1" }
+
+        let chosen = Task { try await core.answerChat(.choose(no, sign: "s1"), id: session, machine: "build-box") }
+        await until("the choice") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "choose:%1")
+        XCTAssertEqual(body["text"] as? String, "2\u{0}No, and tell Claude what to do differently\u{0}s1")
+        XCTAssertEqual(body["ticket"] as? String, "t1")
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        XCTAssertNil(body["pid"], "the app sends no pid")
+        XCTAssertEqual(body["confirm"] as? String, "", "a narrow option carries no confirm")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(try envelope("result", id: request, [String: String]()))
+        try await chosen.value
+
+        do {
+            try await core.answerChat(.choose(no, sign: "s0"), id: session, machine: nil)
+            XCTFail("a card of a menu that changed answered it")
+        } catch let error as ChatReadError {
+            XCTAssertEqual(error.errorDescription, "The question changed. Open the match to see it.")
+        }
+
+        await link.say(asking(#"{"kind":"permission","options":[{"n":1,"text":"Yes"}],"sign":"s2"}"#))
+        await until("the menu with no ticket") { await core.chatSession(id: session)?.prompt?.sign == "s2" }
+        do {
+            try await core.answerChat(.choose(PhonePromptOption(n: 1, text: "Yes"), sign: "s2"), id: session, machine: nil)
+            XCTFail("a menu with no ticket was answered")
+        } catch is ChatReadError {}
+        let afterRefusals = await sent("act", on: link)
+        XCTAssertEqual(afterRefusals.count, 1, "a refused answer sent an act")
+
+        await link.say(asking(#"{"kind":"question","ask":"toolu_1","typed":true,"questions":[{"question":"Which cases?","options":[{"label":"HTTP 401"}]}]}"#))
+        await until("the question") { await core.chatSession(id: session)?.prompt?.ask == "toolu_1" }
+        let answer = PhoneAnswer(id: "toolu_1", choices: [PhoneChoice(picks: [1])])
+        let picked = Task { try await core.answerChat(.pick(answer), id: session, machine: nil) }
+        await until("the pick") { await sent("act", on: link).count == 2 }
+        let picks = await sent("act", on: link)
+        let pick = try XCTUnwrap(picks.last?["body"] as? [String: Any])
+        XCTAssertEqual(pick["rec_id"] as? String, "pick:%1")
+        XCTAssertEqual(pick["confirm"] as? String, "y")
+        let text = try XCTUnwrap(pick["text"] as? String)
+        XCTAssertEqual(try JSONDecoder().decode(PhoneAnswer.self, from: Data(text.utf8)), answer)
+        let pickRequest = try XCTUnwrap(picks.last?["id"] as? String)
+        await link.say(try envelope("result", id: pickRequest, [String: String]()))
+        try await picked.value
+    }
+
+    /// A mode switch goes to the session's pane on its machine, with the confirm only when the
+    /// person gave it; a refusal comes back in the service's words.
+    func testAModeSwitchGoesToTheSessionsPane() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        await link.say(#"{"kind":"snapshot","body":{"host":"desk","sessions":[{"id":"\#(id)","host":"desk","pane":"%1","name":"api-fix","agent":"claude","word":"idle","mode":"default"}]}}"#)
+        await until("the mode") { await core.chatSession(id: session)?.mode == "default" }
+
+        let planned = Task { try await core.switchChatMode("plan", confirmed: false, id: session, machine: "build-box") }
+        await until("the switch") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "mode:%1")
+        XCTAssertEqual(body["id"] as? String, session)
+        XCTAssertEqual(body["text"] as? String, "plan")
+        XCTAssertEqual(body["confirm"] as? String, "")
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        let words = "Couldn't switch to plan mode. Switch it in the terminal."
+        await link.say(try envelope("result", id: request, ["err": words]))
+        do {
+            try await planned.value
+            XCTFail("the service refused the switch")
+        } catch let error as ChatReadError {
+            XCTAssertEqual(error.errorDescription, words)
+        }
+
+        let auto = Task { try await core.switchChatMode("auto", confirmed: true, id: session, machine: nil) }
+        await until("the confirmed switch") { await sent("act", on: link).count == 2 }
+        let autoActs = await sent("act", on: link)
+        let confirmed = try XCTUnwrap(autoActs.last?["body"] as? [String: Any])
+        XCTAssertEqual(confirmed["text"] as? String, "auto")
+        XCTAssertEqual(confirmed["confirm"] as? String, "y")
+        XCTAssertNil(confirmed["host"], "the desk's own session names no machine")
+        let autoRequest = try XCTUnwrap(autoActs.last?["id"] as? String)
+        await link.say(try envelope("result", id: autoRequest, [String: String]()))
+        try await auto.value
+    }
+
+    func testChatCanReadAgainAfterAnUnansweredRequest() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        do {
+            _ = try await core.chatDestinations(id: id, machine: nil)
+            XCTFail("the host did not answer the first request")
+        } catch let error as ChatReadError {
+            XCTAssertTrue(error.canRetry)
+        }
+
+        let session = id
+        let next = Task { try await core.chatDestinations(id: session, machine: nil) }
+        await until("the next read") { await sent("act", on: link).count == 2 }
+        let requests = await sent("act", on: link)
+        let request = try XCTUnwrap(requests.last?["id"] as? String)
+        await link.say(#"{"kind":"result","id":"\#(request)","body":{"body":{"pane":"%1","choices":[{"agent":"codex","account":"Work"}]}}}"#)
+        let received = try await next.value
+        XCTAssertEqual(received.choices.map(\.agent), ["codex"])
+        XCTAssertEqual(received.choices.map(\.account), ["Work"])
+    }
+
+    /// A chat's frames reach it by the open's id, then by its stream; after a drop it resumes
+    /// after the newest entry it holds.
+    func testAChatFollowsItsStreamAndResumesAfterADrop() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk", tickEvery: .milliseconds(50))
+        var feed = core.feed().makeAsyncIterator()
+        var chat = await core.openChat(id: id, n: 40).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        await until("the chat open") { await sent("chat-open", on: link).count == 1 }
+        let opens = await sent("chat-open", on: link)
+        let open = try XCTUnwrap(opens.first)
+        let body = try XCTUnwrap(open["body"] as? [String: Any])
+        XCTAssertEqual(body["id"] as? String, id)
+        XCTAssertEqual(body["n"] as? Int, 40)
+        XCTAssertNil(body["host"])
+        let request = try XCTUnwrap(open["id"] as? String)
+        let window = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u1#0", at: "7:0", kind: "user", text: "hi", segment: 7)], more: true)
+        await link.say(try envelope("chat-entries", id: request, window))
+        let first = await chat.next()
+        XCTAssertEqual(first, window)
+
+        let batch = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u2#0", at: "7:90", kind: "assistant", text: "hello", segment: 7)])
+        await link.say(try envelope("chat-entries", batch))
+        let followed = await chat.next()
+        XCTAssertEqual(followed, batch)
+
+        await link.close()
+        _ = await feed.next()
+        await until("the second dial") { await link.dials == 2 }
+        await link.say(hello())
+        await until("the resume") { await sent("chat-resume", on: link).count == 1 }
+        let resumes = await sent("chat-resume", on: link)
+        let resume = try XCTUnwrap(resumes.first?["body"] as? [String: Any])
+        XCTAssertEqual(resume["id"] as? String, id)
+        XCTAssertEqual(resume["after"] as? String, "7:90|u2#0")
+        withExtendedLifetime(chat) {}
+    }
+
+    /// The desk lost the machine a relayed chat ran on: the chat opens again after the newest
+    /// entry it holds, and the dead stream's line never reaches it.
+    func testARelayedChatThatEndsResumes() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        var chat = await core.openChat(id: id, host: "build-box", n: 40).makeAsyncIterator()
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+        await until("the chat open") { await sent("chat-open", on: link).count == 1 }
+        let opens = await sent("chat-open", on: link)
+        let request = try XCTUnwrap(opens.first?["id"] as? String)
+        let window = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u1#0", at: "7:0", kind: "user", text: "hi", segment: 7)])
+        await link.say(try envelope("chat-entries", id: request, window))
+        let first = await chat.next()
+        XCTAssertEqual(first, window)
+
+        await link.say(try envelope("chat-entries", ChatEntries(stream: "c1", err: "build-box: the link ended")))
+        await until("the resume") { await sent("chat-resume", on: link).count == 1 }
+        let resumes = await sent("chat-resume", on: link)
+        let resume = try XCTUnwrap(resumes.first?["body"] as? [String: Any])
+        XCTAssertEqual(resume["after"] as? String, "7:0|u1#0")
+        XCTAssertEqual(resume["host"] as? String, "build-box")
+
+        let resumed = ChatEntries(stream: "c2", entries: [ChatEntry(id: "u2#0", at: "7:40", kind: "assistant", text: "back", segment: 7)])
+        let again = try XCTUnwrap(resumes.first?["id"] as? String)
+        await link.say(try envelope("chat-entries", id: again, resumed))
+        let next = await chat.next()
+        XCTAssertEqual(next, resumed, "the chat hears the resume, not the dead stream's line")
+        let resumesAfter = await sent("chat-resume", on: link)
+        XCTAssertEqual(resumesAfter.count, 1)
+    }
+
+    /// A chat left before its answer: the host opened it anyway, so its stream closes once.
+    func testLeavingAChatWhileOpeningClosesItsStream() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        let leaving = await core.openChat(id: id, n: 40)
+        let reading = Task { for await _ in leaving {} }
+        await until("a dial") { await link.dials == 1 }
+        await link.say(hello())
+        await until("the chat open") { await sent("chat-open", on: link).count == 1 }
+        reading.cancel()
+        try await Task.sleep(for: .milliseconds(100))
+
+        let opens = await sent("chat-open", on: link)
+        let request = try XCTUnwrap(opens.first?["id"] as? String)
+        await link.say(try envelope("chat-entries", id: request, ChatEntries(stream: "c1")))
+        await until("the close") { await sent("chat-close", on: link).count == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        let closes = await sent("chat-close", on: link)
+        XCTAssertEqual(closes.count, 1)
+        XCTAssertEqual((closes.first?["body"] as? [String: Any])?["stream"] as? String, "c1")
+    }
+
     func testAChangedHostKeyNeverRedials() async throws {
         let link = FakeLink(failures: [.hostKeyChanged, .hostKeyChanged])
         let core = HostLinkCore(transport: link, label: "desk")

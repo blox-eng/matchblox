@@ -36,6 +36,8 @@ const (
 	// CodeNotListed: the desk never listed this id on that host, or knows
 	// no such host. A listed id that went away is CodeGone.
 	CodeNotListed = "notlisted"
+	// CodeOld: the far machine's matchblox has no chat.
+	CodeOld = "old"
 )
 
 type PaneOpen struct {

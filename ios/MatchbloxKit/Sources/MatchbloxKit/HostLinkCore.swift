@@ -40,6 +40,19 @@ public actor HostLinkCore {
         let out: AsyncStream<PaneEvent>.Continuation
     }
 
+    private struct Chat {
+        let id: String
+        var host: String?
+        let n: Int
+        /// The service's key for this chat on this connection.
+        var stream: String?
+        /// The open in flight on this connection.
+        var request: String?
+        /// The newest entry held, as `<At>|<ID>`: the open after a drop resumes after it.
+        var after: String?
+        let out: AsyncStream<ChatEntries>.Continuation
+    }
+
     private let transport: any LinkTransport
     private let label: String
     private let log: @Sendable (String) -> Void
@@ -68,9 +81,15 @@ public actor HostLinkCore {
     private var state: PhoneStream.Event?
     /// While any session shows, a failed dial waits at most `LinkSchedule`'s 2 s.
     private var panes: [Int: Pane] = [:] {
-        didSet { _ = schedule.on(.sessionShown(!panes.isEmpty), at: now()) }
+        didSet { _ = schedule.on(.sessionShown(!panes.isEmpty || !chats.isEmpty), at: now()) }
     }
     private var nextPane = 0
+    private var chats: [Int: Chat] = [:] {
+        didSet { _ = schedule.on(.sessionShown(!panes.isEmpty || !chats.isEmpty), at: now()) }
+    }
+    private var nextChat = 0
+    /// Chat opens whose chat was left before their answer: the answer's stream closes at once.
+    private var droppedChats: Set<String> = []
     /// Answers that came before their open's request id was known.
     private var early: [String: PaneOpened] = [:]
     /// Opens whose session was left before their answer: the answer's stream closes at once.
@@ -174,6 +193,43 @@ public actor HostLinkCore {
         return events
     }
 
+    /// Opens a listed session's chat, as `openPane` opens its terminal. After a drop it resumes
+    /// after the newest entry it delivered. The stream ends on a frame with a code; ending it
+    /// closes the chat.
+    public func openChat(id: String, host: String? = nil, n: Int) async -> AsyncStream<ChatEntries> {
+        let (frames, out) = AsyncStream<ChatEntries>.makeStream()
+        if let outdated {
+            out.yield(ChatEntries(code: outdated == .host ? PaneCode.old : Self.code(outdated)))
+            out.finish()
+            return frames
+        }
+        if let stopped {
+            out.yield(ChatEntries(code: PaneCode.refused, err: stopped))
+            out.finish()
+            return frames
+        }
+        let key = nextChat
+        nextChat += 1
+        chats[key] = Chat(id: id, host: host, n: n, out: out)
+        out.onTermination = { _ in Task { await self.forgetChat(key) } }
+        if !started {
+            start()
+            await act(schedule.on(.foreground, at: now()))
+        }
+        switch streamsPanes {
+        case true? where listed: await sendChatOpen(key)
+        case true?, nil: break
+        case false?: finishChat(key, ChatEntries(code: PaneCode.old))
+        }
+        return frames
+    }
+
+    /// Asks for the page before `before` of the chat on `stream`; it comes on that chat's stream.
+    public func olderChat(stream: String, before: String, n: Int) async -> Bool {
+        guard chats.values.contains(where: { $0.stream == stream }) else { return false }
+        return await phone?.olderChat(stream: stream, before: before, n: n) == true
+    }
+
     /// The most one input carries: the host refuses more (`proto.MaxInput`).
     public static let maxInput = 4096
 
@@ -238,6 +294,7 @@ public actor HostLinkCore {
         ticker = nil
         await hangUp()
         for key in panes.keys { finish(key, .ended(why: PaneCode.gone)) }
+        for key in chats.keys { finishChat(key, ChatEntries(code: PaneCode.gone)) }
         feedOut?.finish()
         feedOut = nil
     }
@@ -288,6 +345,7 @@ public actor HostLinkCore {
                 feedOut?.yield(.error(line))
                 feedOut?.yield(.reaching(since: seen ?? Date(), says: true))
                 for key in panes.keys { finish(key, .stopped(line: line)) }
+                for key in chats.keys { finishChat(key, ChatEntries(code: PaneCode.refused, err: line)) }
             }
         }
     }
@@ -346,6 +404,7 @@ public actor HostLinkCore {
         helloHost = ""
         early = [:]
         dropped = []
+        droppedChats = []
         hello = nil
         state = nil
     }
@@ -368,6 +427,13 @@ public actor HostLinkCore {
                     await sendOpen(key)
                 }
             }
+            for key in chats.keys.sorted() {
+                if !streams {
+                    finishChat(key, ChatEntries(code: PaneCode.old))
+                } else if listed {
+                    await sendChatOpen(key)
+                }
+            }
         case .state:
             seen = Date()
             let first = !listed
@@ -375,6 +441,7 @@ public actor HostLinkCore {
             feedOut?.yield(event)
             if first, streamsPanes == true {
                 for key in panes.keys.sorted() { await sendOpen(key) }
+                for key in chats.keys.sorted() { await sendChatOpen(key) }
             }
             if !reviewFeeds.isEmpty {
                 let cards = await reviews()
@@ -388,6 +455,7 @@ public actor HostLinkCore {
             schedule = LinkSchedule()
             feedOut?.yield(event)
             for key in panes.keys { finish(key, .refused(code: Self.code(side))) }
+            for key in chats.keys { finishChat(key, ChatEntries(code: side == .host ? PaneCode.old : Self.code(side))) }
         case .opened(let request, let opened):
             if dropped.remove(request) != nil {
                 await closeUnused(opened)
@@ -402,8 +470,76 @@ public actor HostLinkCore {
         case .ended(let ended):
             guard let key = key(of: ended.stream) else { return }
             finish(key, .ended(why: ended.why))
+        case .chat(let request, let frame):
+            if !request.isEmpty, droppedChats.remove(request) != nil {
+                if !frame.stream.isEmpty { _ = await phone?.closeChat(stream: frame.stream) }
+            } else if !request.isEmpty, let key = chats.first(where: { $0.value.request == request })?.key {
+                deliverChat(key, frame, answers: true)
+            } else if !frame.stream.isEmpty, let key = chats.first(where: { $0.value.stream == frame.stream })?.key {
+                if request.isEmpty, !frame.err.isEmpty, frame.code.isEmpty, frame.entries.isEmpty {
+                    // The desk lost the machine the chat ran on and ended its stream.
+                    chats[key]?.stream = nil
+                    chats[key]?.request = nil
+                    await sendChatOpen(key)
+                } else {
+                    deliverChat(key, frame, answers: false)
+                }
+            }
         case .pong, .reaching:
             break
+        }
+    }
+
+    private func sendChatOpen(_ key: Int) async {
+        guard let phone, let chat = chats[key], chat.request == nil, chat.stream == nil else { return }
+        var host = chat.host
+        if host == nil, let machine = machine(of: chat.id) {
+            host = machine
+            chats[key]?.host = machine
+        }
+        let request = UUID().uuidString
+        chats[key]?.request = request
+        let sent = await phone.openChat(id: chat.id, host: host, n: chat.n, after: chat.after, request: request)
+        if !sent, chats[key]?.request == request {
+            chats[key]?.request = nil
+        }
+    }
+
+    /// `answers`: the frame answers the chat's open in flight.
+    private func deliverChat(_ key: Int, _ frame: ChatEntries, answers: Bool) {
+        guard var chat = chats[key] else { return }
+        guard frame.code.isEmpty else {
+            finishChat(key, frame)
+            return
+        }
+        if answers {
+            chat.request = nil
+        }
+        if !frame.stream.isEmpty {
+            chat.stream = frame.stream
+        }
+        if frame.replace {
+            chat.after = nil
+        }
+        if !frame.older, let newest = frame.entries.last {
+            chat.after = newest.at + "|" + newest.id
+        }
+        chats[key] = chat
+        chat.out.yield(frame)
+    }
+
+    private func finishChat(_ key: Int, _ frame: ChatEntries) {
+        guard let chat = chats.removeValue(forKey: key) else { return }
+        chat.out.yield(frame)
+        chat.out.finish()
+    }
+
+    private func forgetChat(_ key: Int) async {
+        guard let chat = chats.removeValue(forKey: key) else { return }
+        if let stream = chat.stream {
+            _ = await phone?.closeChat(stream: stream)
+        } else if let request = chat.request {
+            droppedChats.insert(request)
         }
     }
 
@@ -480,6 +616,10 @@ public actor HostLinkCore {
     /// link that dropped or `.held` for one Pocket hung up on purpose.
     private func reach(says: Bool, panes event: PaneEvent) {
         feedOut?.yield(.reaching(since: seen ?? Date(), says: says))
+        for key in chats.keys {
+            chats[key]?.request = nil
+            chats[key]?.stream = nil
+        }
         for key in panes.keys {
             panes[key]?.request = nil
             guard var pane = panes[key] else { continue }
@@ -514,6 +654,20 @@ public actor HostLinkCore {
     private func machine(of id: String) -> String? {
         guard case .state(let list)? = state, let session = list.sessions.first(where: { $0.id == id }) else { return nil }
         return session.host == helloHost || session.host == list.host ? "" : session.host
+    }
+
+    /// Once the host accepts a handoff, find the new process in the same seat.
+    public func chatSuccessor(of id: String, pane: String, on host: String?, agent: String) -> String? {
+        guard case .state(let list)? = state, !pane.isEmpty else { return nil }
+        return list.sessions.first { row in
+            let machine = row.host == helloHost || row.host == list.host ? "" : row.host
+            return machine == (host ?? "") && row.pane == pane && row.agent == agent && row.id != id
+        }?.id
+    }
+
+    public func chatSession(id: String) -> PhoneSession? {
+        guard case .state(let list)? = state else { return nil }
+        return list.sessions.first { $0.id == id }
     }
 
     private func key(of stream: String) -> Int? {

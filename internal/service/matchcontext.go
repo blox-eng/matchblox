@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -238,50 +239,19 @@ After compaction, read this brief again through MATCHBLOX_CONTEXT, then read you
 // switchPrompt is the receiving match's first message: fixed words, then
 // the builder's extras for this switch, which win over the handover.
 func switchPrompt(capture, extra string) string {
-	p := fmt.Sprintf(switchPromptLead+"%q"+switchPromptNext, capture)
+	p := fmt.Sprintf(chat.SwitchPromptLead+"%q"+chat.SwitchPromptNext, capture)
 	if extra != "" {
-		p += fmt.Sprintf(switchExtrasLead+"%q", extra)
+		p += fmt.Sprintf(chat.SwitchExtrasLead+"%q", extra)
 	}
 	return p
 }
 
-const switchPromptLead = "Read the repository instructions. Then read the handover evidence in "
-const switchPromptNext = ". From it, find the goal, the latest user corrections, the completed work, the decisions, the checks that ran and the next step. Check each claim against the current tree. Then do the next step. If the goal is missing, ask the user one question."
-const switchExtrasLead = " The user adds these instructions for this switch. They take priority over the handover: "
-
-// earlierSwitch names a first message that matchblox, not the builder,
-// sent at an earlier switch: its own prompt, the prompt a released service
-// sent, or the line an older service passes on. Its extras are history,
-// never today's priority. The mark drops the prompt's evidence path: that
-// path is transcript text, which the outgoing agent can write.
+// earlierSwitch marks a first message that matchblox sent at an earlier
+// switch. Its extras are history, never today's priority. The mark drops
+// the prompt's evidence path: that path is transcript text, which the
+// outgoing agent can write.
 func earlierSwitch(text string) (string, bool) {
-	extra, ok := proto.HandoffExtra(text)
-	if !ok {
-		extra = "" // HandoffExtra hands back the whole line when it does not match
-	}
-	for _, lead := range [][2]string{{switchPromptLead, switchPromptNext}, {releasedSwitchLead, releasedSwitchNext}} {
-		rest, found := strings.CutPrefix(text, lead[0])
-		if ok || !found {
-			continue
-		}
-		// Only the whole fixed text counts: the builder's own words that
-		// start the same way stay theirs.
-		q, err := strconv.QuotedPrefix(rest)
-		if path, e := strconv.Unquote(q); err != nil || e != nil || filepath.Base(path) != "capture.md" {
-			continue
-		}
-		after, found := strings.CutPrefix(rest[len(q):], lead[1])
-		if !found {
-			continue
-		}
-		if after == "" {
-			ok = true
-		} else if q, found := strings.CutPrefix(after, switchExtrasLead); found && lead[0] == switchPromptLead {
-			if x, err := strconv.Unquote(q); err == nil { // one quoted string, nothing after it
-				ok, extra = true, x
-			}
-		}
-	}
+	extra, ok := chat.IsSwitchPrompt(text)
 	if !ok {
 		return "", false
 	}
@@ -291,10 +261,6 @@ func earlierSwitch(text string) (string, bool) {
 	}
 	return mark + "]", true
 }
-
-// releasedSwitchLead opens the switch prompt that releases from v0.25.0 sent.
-const releasedSwitchLead = "Read the repository instructions, then "
-const releasedSwitchNext = ". Identify the goal, latest user corrections, completed work, decisions, verification and next action from that evidence. Verify claims against the current tree. Continue the recorded next step. Ask one focused question if essential intent is missing."
 
 const switchMark = "[matchblox switch prompt"
 
@@ -793,16 +759,12 @@ func bigPrompt(start, end []byte) bool {
 
 func transcriptTurn(line []byte) (turn, bool) {
 	var row struct {
-		Type          string          `json:"type"`
-		IsMeta        bool            `json:"isMeta"`
-		CompactSum    bool            `json:"isCompactSummary"`
-		Sidechain     bool            `json:"isSidechain"`
-		TranscriptOff bool            `json:"isVisibleInTranscriptOnly"`
-		Message       json.RawMessage `json:"message"`
-		Payload       json.RawMessage `json:"payload"`
+		chat.RowFlags
+		Type    string          `json:"type"`
+		Message json.RawMessage `json:"message"`
+		Payload json.RawMessage `json:"payload"`
 	}
-	// A compaction summary is the harness's words, written as a user row.
-	if len(line) == 0 || json.Unmarshal(line, &row) != nil || row.IsMeta || row.CompactSum || row.TranscriptOff || row.Sidechain {
+	if len(line) == 0 || json.Unmarshal(line, &row) != nil || chat.SkipRow(row.RowFlags) {
 		return turn{}, false
 	}
 	var msg struct {
@@ -843,12 +805,12 @@ func transcriptTurn(line []byte) (turn, bool) {
 	}
 	var b strings.Builder
 	for _, t := range texts {
-		if harnessText(t) {
+		if chat.HarnessText(t) {
 			continue
 		}
-		if cmd, ok := slashCommand(t); ok {
+		if cmd, ok := chat.SlashCommand(t); ok {
 			t = cmd // empty for a command row with no name: it holds no words
-		} else if cmd, ok := tagText(t, "bash-input"); ok && strings.HasPrefix(strings.TrimSpace(t), "<bash-input>") {
+		} else if cmd, ok := chat.TagText(t, "bash-input"); ok && strings.HasPrefix(strings.TrimSpace(t), "<bash-input>") {
 			t = "! " + cmd // the builder's shell line, as typed
 		}
 		b.WriteString(t + "\n")
@@ -910,23 +872,6 @@ func (s *Service) cursorConversation(pane string) string {
 	return head + quoteEvidence(pickTurns(turns, conversationBudget))
 }
 
-// slashCommand renders a Claude command row as the builder typed it: its
-// arguments are often the task itself. Only a row that starts with a command
-// tag counts, so wrapped or pasted tags keep their own handling. A command
-// row with no name gives no text.
-func slashCommand(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	if !strings.HasPrefix(s, "<command-name>") && !strings.HasPrefix(s, "<command-message>") {
-		return "", false
-	}
-	name, ok := tagText(s, "command-name")
-	if !ok {
-		return "", true
-	}
-	args, _ := tagText(s, "command-args")
-	return strings.TrimSpace(name + " " + args), true
-}
-
 // settingCommands change the session, not the task.
 var settingCommands = []string{"/model", "/effort", "/fast", "/config", "/theme", "/login", "/logout", "/status", "/cost", "/permissions", "/mcp", "/resume", "/clear", "/compact"}
 
@@ -941,15 +886,6 @@ func noGoal(s string) bool {
 	}
 	name, _, _ := strings.Cut(s, " ")
 	return !strings.ContainsAny(s, " \n") || slices.Contains(settingCommands, name)
-}
-
-func tagText(s, tag string) (string, bool) {
-	_, rest, ok := strings.Cut(s, "<"+tag+">")
-	if !ok {
-		return "", false
-	}
-	text, _, ok := strings.Cut(rest, "</"+tag+">")
-	return strings.TrimSpace(text), ok
 }
 
 // pickTurns keeps the first prompt (the goal), the last three replies and
@@ -1011,21 +947,6 @@ func pickTurns(turns []turn, budget int) string {
 		fmt.Fprintf(&b, "%s:\n  %s\n\n", t.role, strings.ReplaceAll(t.text, "\n", "\n  "))
 	}
 	return b.String()
-}
-
-// harnessWrappers open the user-role text an agent's harness injects
-// (environment, instruction files, reminders). It is not user direction and
-// can fill the excerpt budget before the builder's latest correction.
-var harnessWrappers = []string{
-	"<environment_context>", "<user_instructions>", "<permissions instructions>",
-	"<INSTRUCTIONS>", "# AGENTS.md instructions", "<turn_aborted>",
-	"<system-reminder>", "<local-command-stdout>", "<local-command-stderr>",
-	"<task-notification>", "<bash-stdout>", "<bash-stderr>", "[Request interrupted by user",
-}
-
-func harnessText(s string) bool {
-	s = strings.TrimSpace(s)
-	return slices.ContainsFunc(harnessWrappers, func(w string) bool { return strings.HasPrefix(s, w) })
 }
 
 // matchOutputMax is the most of git's answer the context keeps.

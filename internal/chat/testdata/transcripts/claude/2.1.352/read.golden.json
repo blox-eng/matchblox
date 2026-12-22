@@ -1,0 +1,91 @@
+[
+  {
+    "ID": "3f2d04a9-6f21-4d38-9372-131eacc71d4e#0",
+    "At": "0:849",
+    "Segment": 0,
+    "Kind": "user",
+    "Text": "Read fruit.txt and tell me how many lines it has.",
+    "Extra": null
+  },
+  {
+    "ID": "2ea75c21-62de-4fcf-9fef-1290f94ac190#0",
+    "At": "0:26498",
+    "Segment": 0,
+    "Kind": "tool",
+    "Text": "{\"command\":\"wc -l fruit.txt; tail -c 1 fruit.txt | xxd\",\"description\":\"Count lines in fruit.txt\"}",
+    "Extra": {
+      "call": "toolu_01EEffVyXKw6oTPLWUBV3p6k",
+      "name": "Bash"
+    }
+  },
+  {
+    "ID": "e53cebc1-13b7-43ab-a1ea-5cc76f36e926#0",
+    "At": "0:28404",
+    "Segment": 0,
+    "Kind": "result",
+    "Text": "This Bash command contains multiple operations. The following part requires approval: xxd",
+    "Extra": {
+      "call": "toolu_01EEffVyXKw6oTPLWUBV3p6k",
+      "error": "true"
+    }
+  },
+  {
+    "ID": "d8bf0840-afb8-4608-a026-0a6e58ab2692#0",
+    "At": "0:39114",
+    "Segment": 0,
+    "Kind": "tool",
+    "Text": "{\"file_path\":\"/work/scratch/fruit.txt\"}",
+    "Extra": {
+      "call": "toolu_0157Tr1mm3YNNeUXZDDgz1Gb",
+      "name": "Read",
+      "path": "/work/scratch/fruit.txt"
+    }
+  },
+  {
+    "ID": "f19909d2-4818-4bc4-92aa-58cf80b0a05a#0",
+    "At": "0:40894",
+    "Segment": 0,
+    "Kind": "result",
+    "Text": "1\tapples\n2\tpears\n3\tplums\n4\t",
+    "Extra": {
+      "call": "toolu_0157Tr1mm3YNNeUXZDDgz1Gb"
+    }
+  },
+  {
+    "ID": "310e44a4-e850-4b64-aef0-fef4375e66cf#0",
+    "At": "0:46405",
+    "Segment": 0,
+    "Kind": "thinking",
+    "Text": "",
+    "Extra": null
+  },
+  {
+    "ID": "c9e0d87a-22a0-4477-a8c2-d1d5ad409ccb#0",
+    "At": "0:49192",
+    "Segment": 0,
+    "Kind": "tool",
+    "Text": "{\"command\":\"wc -l fruit.txt\",\"description\":\"Count lines in fruit.txt\"}",
+    "Extra": {
+      "call": "toolu_018vug3PLCGQnoaWDUTiozrD",
+      "name": "Bash"
+    }
+  },
+  {
+    "ID": "0d84d801-6fbd-4024-92b5-514938995269#0",
+    "At": "0:51042",
+    "Segment": 0,
+    "Kind": "result",
+    "Text": "3 fruit.txt",
+    "Extra": {
+      "call": "toolu_018vug3PLCGQnoaWDUTiozrD"
+    }
+  },
+  {
+    "ID": "93eed250-6548-46e2-9239-787488224d6c#0",
+    "At": "0:54317",
+    "Segment": 0,
+    "Kind": "assistant",
+    "Text": "`fruit.txt` has **3 lines**:\n\n1. apples\n2. pears\n3. plums\n\nThe file ends with a newline, which is why the file viewer showed an empty 4th line. `wc -l` confirms the count is 3.",
+    "Extra": null
+  }
+]

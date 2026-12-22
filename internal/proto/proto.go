@@ -150,6 +150,12 @@ const ReadReview = "review"
 // ReadsReview: the client that said h shows reviews.
 func (h Hello) ReadsReview() bool { return slices.Contains(h.Reads, ReadReview) }
 
+// ReadChat, in a hello's Reads: the client opens chat streams.
+const ReadChat = "chat"
+
+// ReadsChat: the client that said h opens chat streams.
+func (h Hello) ReadsChat() bool { return slices.Contains(h.Reads, ReadChat) }
+
 // QuestionChanged refuses an answer to a menu that is not the one the
 // owner saw: the console, Pocket and a notification all say it.
 const QuestionChanged = "The question changed. Open the match to see it."

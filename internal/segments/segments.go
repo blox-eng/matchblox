@@ -32,6 +32,13 @@ type Segment struct {
 	SessionID string    `json:"session_id,omitempty"`
 	PID       int       `json:"pid,omitempty"`
 	Start     time.Time `json:"start"`
+	// Transcript is the agent's session file. A segment saved before
+	// matchblox kept it has none.
+	Transcript string `json:"transcript,omitempty"`
+	// From is where the segment's own lines start in Transcript: a move to
+	// another account copies the conversation, and the copy's first From
+	// bytes are the segment before's. 0: the whole file.
+	From int64 `json:"from,omitempty"`
 }
 
 // NamedBy values: who gave a seat its name.
@@ -49,14 +56,16 @@ type Seat struct {
 	Seen     time.Time `json:"seen"`
 	// Began is the process the seat began with. Its oldest segments go
 	// past MaxSegments; a file from before it has none.
-	Began int       `json:"began,omitempty"`
+	Began int `json:"began,omitempty"`
+	// View is the builder's chat or terminal view; "": the default.
+	View  string    `json:"view,omitempty"`
 	saved time.Time // Seen as the file holds it
 }
 
 // Obs is one session as a sample sees it.
 type Obs struct {
-	Pane, Agent, Login, SessionID, Name string
-	PID                                 int
+	Pane, Agent, Login, SessionID, Name, Transcript string
+	PID                                             int
 }
 
 // Store keeps segments.v1.json in a directory. An empty dir keeps the
@@ -106,8 +115,14 @@ func (s *Store) Observe(o Obs, now time.Time) Seat {
 		st.Name = o.Name
 		s.dirty = true
 	}
-	if last := &st.Segments[len(st.Segments)-1]; last.Login == "" && o.Login != "" {
+	last := &st.Segments[len(st.Segments)-1]
+	// A pending segment waits for its own agent's login and transcript.
+	if last.PID == o.PID && last.Login == "" && o.Login != "" {
 		last.Login = o.Login
+		s.dirty = true
+	}
+	if last.PID == o.PID && o.Transcript != "" && o.Transcript != last.Transcript {
+		last.Transcript = o.Transcript
 		s.dirty = true
 	}
 	if st.Pane != o.Pane {
@@ -152,7 +167,7 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 				switch {
 				case s.awaits(st, o, now):
 					s.fill(&st.Segments[len(st.Segments)-1], o)
-				case i != len(st.Segments)-1:
+				case i != len(st.Segments)-1 && !switchedFrom(st, i, o):
 					s.add(st, o, now)
 				case g.PID != o.PID:
 					st.Segments[i].PID = o.PID
@@ -188,6 +203,22 @@ func (s *Store) match(o Obs, now time.Time) *Seat {
 	s.add(st, o, now)
 	s.seats = append(s.seats, st)
 	return st
+}
+
+// switchedFrom says o is the process of segment i, and a switch has since
+// filled a later segment with another process: the old agent on its way
+// out, seen in the same sample as the new one. A return is a new process,
+// or the same one with no switch since (Claude's /resume).
+func switchedFrom(st *Seat, i int, o Obs) bool {
+	if st.Segments[i].PID != o.PID {
+		return false
+	}
+	for _, g := range st.Segments[i+1:] {
+		if g.PID != 0 && g.PID != o.PID {
+			return true
+		}
+	}
+	return false
 }
 
 // stillRuns says o is the agent a switch is replacing: the seat waits for
@@ -276,6 +307,32 @@ func runs(st *Seat) int {
 	return st.Segments[n-1].PID
 }
 
+// Seat is the seat of process pid in pane: the one seen last, as a pane
+// can hold one agent stopped and another running.
+func (s *Store) Seat(pane string, pid int) (Seat, bool) {
+	return s.find(func(st *Seat) bool { return st.Pane == pane && runs(st) == pid })
+}
+
+// Named is the seat seen last with the name.
+func (s *Store) Named(name string) (Seat, bool) {
+	return s.find(func(st *Seat) bool { return st.Name == name })
+}
+
+func (s *Store) find(match func(*Seat) bool) (Seat, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var got *Seat
+	for _, st := range s.seats {
+		if match(st) && (got == nil || !st.Seen.Before(got.Seen)) {
+			got = st
+		}
+	}
+	if got == nil {
+		return Seat{}, false
+	}
+	return copySeat(got), true
+}
+
 // Switch adds a pending segment to the seat of process pid in pane. It is
 // false when the pane has no seat.
 func (s *Store) Switch(pane string, pid int, g Segment, now time.Time) bool {
@@ -317,6 +374,20 @@ func (s *Store) Rename(pane string, pid int, name string) bool {
 		return false
 	}
 	st.Name, st.NamedBy = name, ByBuilder
+	s.dirty = true
+	return true
+}
+
+// SetView keeps the builder's view on the seat of process pid in pane. It
+// is false when the pane has no seat.
+func (s *Store) SetView(pane string, pid int, view string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.inPane(pane, pid)
+	if st == nil {
+		return false
+	}
+	st.View = view
 	s.dirty = true
 	return true
 }

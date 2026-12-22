@@ -230,16 +230,24 @@ func TestTmuxPanesOnSeesADeadPane(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		var last sample.Pane
 		for _, p := range sample.ParsePanes(out) {
-			if p.Dead {
-				if p.DeadSignal != 9 || p.DeadStatus != 0 {
-					t.Fatalf("dead pane: %+v", p)
-				}
-				return
+			if !p.Dead {
+				continue
 			}
+			// tmux can mark the pane dead a moment before it records the
+			// signal (a CI run saw signal 0): read it again until it has.
+			if p.DeadSignal == 0 && p.DeadStatus == 0 {
+				last = p
+				continue
+			}
+			if p.DeadSignal != 9 || p.DeadStatus != 0 {
+				t.Fatalf("dead pane: %+v", p)
+			}
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no dead pane in %q", out)
+			t.Fatalf("no dead pane with its signal in %q (last seen %+v)", out, last)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

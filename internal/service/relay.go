@@ -217,6 +217,7 @@ func (l *HostLinks) unlinked(k *hostLink) {
 	}
 	k.conn, k.waits = nil, nil
 	l.unlinkedOpens(k)
+	l.unlinkedChats(k)
 	if len(k.streams) > 0 && k.lost == nil {
 		p := &park{}
 		p.stop = l.afterLocked(proto.PaneGrace, func() { l.endLost(k, p) })

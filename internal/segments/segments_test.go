@@ -411,3 +411,113 @@ func TestAnEmptySeatInTheFileIsSkipped(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestASegmentKeepsItsTranscriptPath(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	o := first()
+	s.Observe(o, t0)
+	o.Transcript = "/work/a.jsonl"
+	s.Observe(o, t0)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	st, ok := open(t, dir).Seat("%1", 10)
+	if !ok || st.Segments[0].Transcript != "/work/a.jsonl" {
+		t.Fatalf("after a reload: seat %+v, found %v", st, ok)
+	}
+}
+
+func TestANewConversationGetsItsOwnTranscript(t *testing.T) {
+	s := open(t, "")
+	o := first()
+	o.Transcript = "/work/a.jsonl"
+	s.Observe(o, t0)
+	o.SessionID, o.Transcript = "b", "/work/b.jsonl"
+	st := s.Observe(o, t0.Add(time.Second))
+	if len(st.Segments) != 2 || st.Segments[0].Transcript != "/work/a.jsonl" || st.Segments[1].Transcript != "/work/b.jsonl" {
+		t.Fatalf("segments = %+v", st.Segments)
+	}
+}
+
+func TestTheOldAgentMidSwitchGivesThePendingSegmentNoTranscript(t *testing.T) {
+	s := open(t, "")
+	old := first()
+	old.Transcript = "/work/a.jsonl"
+	s.Observe(old, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	st := s.Observe(old, t0)
+	if got := st.Segments[1].Transcript; got != "" {
+		t.Fatalf("the pending segment's transcript = %q, want none", got)
+	}
+}
+
+func TestSeatAndNamedFindASeat(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "z", Name: "other", PID: 20}, t0)
+	if st, ok := s.Seat("%1", 10); !ok || st.Name != "fix-login" {
+		t.Fatalf("Seat(%%1, 10) = %+v, %v", st, ok)
+	}
+	if st, ok := s.Named("other"); !ok || st.Segments[0].PID != 20 {
+		t.Fatalf("Named(other) = %+v, %v", st, ok)
+	}
+	if _, ok := s.Seat("%1", 99); ok {
+		t.Fatal("Seat(%1, 99) found a seat")
+	}
+	if _, ok := s.Named("nobody"); ok {
+		t.Fatal("Named(nobody) found a seat")
+	}
+}
+
+// TestTheOldAgentSeenAfterTheSwitchFilledAddsNoSegment: one sample can see
+// the new agent and then the old one on its way out. Found by review: the
+// old chat came back as a third segment, so the chat showed it twice.
+func TestTheOldAgentSeenAfterTheSwitchFilledAddsNoSegment(t *testing.T) {
+	s := open(t, "")
+	old := first()
+	old.Transcript = "/work/a.jsonl"
+	s.Observe(old, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "x", PID: 30}, t0.Add(time.Second))
+	st := s.Observe(old, t0.Add(time.Second))
+	if got := ids(st); !reflect.DeepEqual(got, []string{"a", "x"}) {
+		t.Fatalf("ids = %v, want [a x]", got)
+	}
+	if got := st.Segments[1].Transcript; got != "" {
+		t.Fatalf("codex segment's transcript = %q, want none", got)
+	}
+}
+
+// TestAClearedChatResumedInTheOldProcessAfterASwitchAddsNoSegment: the old
+// process's older chat, seen after a switch filled, is not a return either.
+func TestAClearedChatResumedInTheOldProcessAfterASwitchAddsNoSegment(t *testing.T) {
+	s := open(t, "")
+	s.Observe(first(), t0)
+	b := first()
+	b.SessionID = "b"
+	s.Observe(b, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "x", PID: 30}, t0)
+	st := s.Observe(first(), t0)
+	if got := ids(st); !reflect.DeepEqual(got, []string{"a", "b", "x"}) {
+		t.Fatalf("ids = %v, want [a b x]", got)
+	}
+}
+
+// TestTheOldAgentGivesThePendingSegmentNoLogin: the pending segment takes
+// its login from its own agent, not from the one it replaces.
+func TestTheOldAgentGivesThePendingSegmentNoLogin(t *testing.T) {
+	s := open(t, "")
+	old := first()
+	old.Login = "work · Max"
+	s.Observe(old, t0)
+	s.Switch("%1", 10, Segment{Agent: "codex"}, t0)
+	if st := s.Observe(old, t0); st.Segments[1].Login != "" {
+		t.Fatalf("pending segment's login = %q, want none", st.Segments[1].Login)
+	}
+	st := s.Observe(Obs{Pane: "%1", Agent: "codex", SessionID: "x", PID: 30}, t0)
+	if got := st.Segments[1].Login; got != "" {
+		t.Fatalf("codex segment's login = %q, want none", got)
+	}
+}

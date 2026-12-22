@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
+	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
@@ -57,7 +59,9 @@ func agentRows(doc state.Doc) []agentRow {
 	return rows
 }
 
-func writeAgents(w io.Writer, doc state.Doc, asJSON bool) error {
+// writeAgents prints the agents table, and under it the chat records the
+// service could not read, from the state folder dir.
+func writeAgents(w io.Writer, doc state.Doc, dir string, asJSON bool) error {
 	rows := agentRows(doc)
 	if asJSON {
 		if rows == nil {
@@ -92,9 +96,28 @@ func writeAgents(w io.Writer, doc state.Doc, asJSON bool) error {
 	if unknown {
 		notes = append(notes, agentsFix)
 	}
+	notes = append(notes, chatUnknownLines(dir)...)
 	for _, n := range notes {
 		b.WriteString(n + "\n")
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// chatUnknownLines are the unreadable chat records an agent and version.
+func chatUnknownLines(dir string) []string {
+	counts, err := chat.ReadCounts(dir)
+	if err != nil {
+		return []string{"the unreadable chat records: " + err.Error()}
+	}
+	var lines []string
+	for _, key := range slices.Sorted(maps.Keys(counts)) {
+		agent, version, _ := strings.Cut(key, "/")
+		noun := "records"
+		if counts[key] == 1 {
+			noun = "record"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s: %d unreadable chat %s", agent, version, counts[key], noun))
+	}
+	return lines
 }
