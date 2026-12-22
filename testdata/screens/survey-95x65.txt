@@ -2,21 +2,21 @@
  SESSIONS 7    machine
 ───────────────────────────────────────────────────────────────────────────────────────────────
  NEEDS YOU · 6  −               │ flint-auth ✻ asks · #4545 ci ctx 41%  ctrl+o expand · m menu
-▌  ╿ flint-auth             2m ✻│
-     conflicts with main        │
-   │ spark-docs             9m ✻│
-     I rewrote the quick start …│
-   ╿ ember-billing          4m ✻│
-     #4552 waits for your merge │
-   ╿ kindle-web             1m ✻│
-     waits: approval · Bash · D…│
-   ╿ cinder-ci             now ❋│
-     I am moving the cache key …│
-   ╿ wick-mobile           now ▣│
-     ⠙ Working                  │
+▌  ╿ ✻ flint-auth     conflicts │
+   ╿ ✻ spark-docs            9m │
+   ╿ ✻ ember-billing     merge? │
+   ╿ ✻ kindle-web            1m │
+   ╿ ❋ cinder-ci            now │
+   ╿ ▣ wick-mobile          now │
 ────────────────────────────────│
  WORKING · 1  −                 │
-   ✦ hearth-api       #4551 ci ✻│
+   ✦ ✻ hearth-api      #4551 ci │
+                                │
+                                │
+                                │
+                                │
+                                │
+                                │
                                 │
                                 │
                                 │

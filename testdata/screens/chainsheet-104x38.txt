@@ -2,19 +2,19 @@
  SESSIONS 5    machine
 ────────────────────────────────────────────────────────────────────────────────────────────────────────
  NEEDS YOU · 1  −                       │ kindle-web ✻ asks             ctx 56%  ctrl+o expand · m menu
- ≋ hearth               step 1 of 3 · 3 │ chain hearth · step 1 of 3   kindle-web needs you → hearth-ap…
-▌  ├ ╿ kindle-web                   1m ✻│
-   │   waits: approval · Bash · Do you …│
-   ├ ✦ hearth-api                      ✻│
-   └ ✓ ember-billing                3m ✻│
-       said The invoice export is done …│
+▌  ╿ ✻ kindle-web ≋                  1m │ chain hearth   kindle-web needs you → hearth-api working → em…
 ────────────────────────────────────────│
- WORKING · 1  −                         │
-   ✦ flint-auth                        ✻│
+ WORKING · 2  −                         │
+   ✦ ✻ hearth-api ≋                     │
+   ✦ ✻ flint-auth                       │
 ────────────────────────────────────────│
- QUIET · 1  −                           │
-   │ spark-docs                     9m ✻│
-     said I rewrote the quick start and…│
+ QUIET · 2  −                           │
+   ✓ ✻ ember-billing ≋               3m │
+   ✓ ✻ spark-docs                    9m │
+                                        │
+                                        │
+                                        │
+                                        │
                                         │
                                         │
                                         │

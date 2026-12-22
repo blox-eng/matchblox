@@ -2,30 +2,30 @@
  SESSIONS 15    machine
 ────────────────────────────────────────────────────────────────────────────────
  NEEDS YOU · 4  −               │ flint-auth ✻ asks                    ctx 62%
-   ╿ spark-search #4548 ci 31m ✻│ chain login · step 1 of 3   flint-auth needs …
-     CI failed · lint, twice    │
-   ╿ kindle-web #4556 green 9m ✻│
-     waits: approval · Bash · #…│
-   ╿ hearth-api             4m ✻│
-     waits: approval · The plan…│
- ≋ login        step 1 of 3 · 3 │
-▌  ├ ╿ flint-auth           2m ✻│
-  ╭─ flint-auth ─────────────────────────╮
-  │ ▌ copy last message                c │
+   ╿ ✻ spark-search   ci failed │ chain login   flint-auth needs you → flint-ui…
+   ╿ ✻ kindle-web  #4556 merge? │
+   ╿ ✻ hearth-api            4m │
+▌  ╿ ✻ flint-auth ≋          2m │
+──╭─ flint-auth ─────────────────────────╮
+ W│ ▌ copy last message                c │
   │   copy the question                  │
   │   copy its name                      │
-──│   show only the chain login        g │
- W│   rename                           r │
-  │   stoke the chain login            F │
+  │   show only the chain login        g │
+──│   rename                           r │
+ Q│   stoke the chain login            F │
   │   go in                       ctrl+o │
-──╰─ ⏎ do ─ esc close ───────────────────╯
- QUIET · 6  −                   │
-   ✓ hearth-limits #4551 ci 4m ✻│
-     said Pushed. CI runs.      │
-   ╵ wick-mobile         23:50 ▣│
-   ✓ hearth-notes@gpu-1     1h ✻│ Which way do we fix the login?
-     said Done.                 │  1. Patch the token check
- ↓ 4 more                       │  2. Move to the new session store
+  ╰─ ⏎ do ─ esc close ───────────────────╯
+   ╵ ▣ wick-mobile        23:50 │
+   ✓ ✻ hearth-notes@gpu-1    1h │
+   ✓ ❋ cinder-ci@gpu-1   merged │
+   ✓ ⬢ ember-reports         3h │
+   ╵ · tinder-scratch@gpu-1  2d │
+────────────────────────────────│
+ HELD · 1  −                    │
+   ╽ ✻ kindle-legacy         5h │
+                                │ Which way do we fix the login?
+                                │  1. Patch the token check
+                                │  2. Move to the new session store
  + new · ✧ 7 tips               │ ›                        ⏎ send to flint-auth
 ────────────────────────────────────────────────────────────────────────────────
  in the menu · ↑↓ move · ⏎ do · esc close

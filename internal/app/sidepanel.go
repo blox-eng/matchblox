@@ -415,13 +415,14 @@ func (m Model) sideWords(w int) []string {
 }
 
 // sideCount is the sessions of units in the group of g: all of g.count
-// while no search or space narrows the list.
+// while no search, space or chain narrows the list.
 func (m Model) sideCount(g sideGroup, units []sideUnit) int {
-	if m.filter == "" && m.space == "" {
+	if m.filter == "" && m.space == "" && m.boardChain == "" && m.room == nil {
 		return g.count
 	}
 	n := 0
 	for _, u := range units {
+		n += len(u.waiting)
 		for _, s := range u.members {
 			if m.inBoard(s) {
 				n++

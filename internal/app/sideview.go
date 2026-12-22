@@ -182,7 +182,8 @@ func (m Model) sideRight(s sample.Session, tight int) string {
 		return ""
 	}
 	shs := m.shipsOf(s)
-	if len(shs) == 0 {
+	done := len(shs) > 0 && shs[0].Kind == shipDone // the lead is the one that needs the person most
+	if len(shs) == 0 || done && m.sideStateOf(s) == sideNeed {
 		if r, ok := m.reviewOf(s); ok && r.State == "ready" && r.Note == "" {
 			return m.st.muted.Render("ready for review")
 		}

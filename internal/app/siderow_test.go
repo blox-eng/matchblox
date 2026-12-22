@@ -409,3 +409,21 @@ func TestAnotherServicesWords(t *testing.T) {
 		t.Errorf("a raw word: %q", got)
 	}
 }
+
+// TestAFinishedPullRequestIsNoReason: a session that asks showed its live
+// pull request, which says nothing of why it needs you.
+func TestAFinishedPullRequestIsNoReason(t *testing.T) {
+	s := boardMatch("spark-docs", time.Hour)
+	st := boardState(s)
+	st.Queue = []queue.Item{waitFor(s, queue.StatePermission, 4*time.Minute)}
+	st.Ships.Ships = []proto.Ship{shipFor(s, 4540, shipDone, "live", 4, time.Hour)}
+	m := boardModel(t, st)
+	if l := plainLines(m.sideRow(m.all.sessions[0], 50, false, sideLink{}))[0]; !strings.Contains(l, "4m") || strings.Contains(l, "4540") {
+		t.Fatalf("row %q, want how long it waits", l)
+	}
+	st.Queue = nil
+	m = boardModel(t, st)
+	if l := plainLines(m.sideRow(m.all.sessions[0], 50, false, sideLink{}))[0]; !strings.Contains(l, "#4540 live") {
+		t.Fatalf("row %q, want the pull request", l)
+	}
+}

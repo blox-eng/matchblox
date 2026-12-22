@@ -265,3 +265,19 @@ func TestByChainKeepsEachWaitingMember(t *testing.T) {
 		}
 	}
 }
+
+// TestANarrowedListCountsItsRows: with one chain shown, the heads counted
+// the sessions of every chain.
+func TestANarrowedListCountsItsRows(t *testing.T) {
+	st, other := loginState(nil), boardMatch("spark-docs", time.Hour)
+	st.Sessions = append(st.Sessions, other)
+	st.Queue = append(st.Queue, waitFor(other, queue.StatePermission, time.Minute))
+	m := boardModel(t, st)
+	if list := listOf(m); !strings.Contains(list, "NEEDS YOU · 2") {
+		t.Fatalf("the whole list:\n%s", list)
+	}
+	m.boardChain = "login"
+	if list := listOf(m); !strings.Contains(list, "NEEDS YOU · 1") || strings.Contains(list, "spark-docs") {
+		t.Fatalf("one chain:\n%s", list)
+	}
+}
