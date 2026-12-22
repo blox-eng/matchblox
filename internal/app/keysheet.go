@@ -44,6 +44,7 @@ func (m Model) keyItems() []keyItem {
 		{"anywhere", "new", mk.New, runList},
 		{"anywhere", "hosts", bk.Host, runList},
 		{"anywhere", "back", mk.Back, runList},
+		{"the list", "quit matchblox", mk.Quit, runList},
 
 		{"the list", "open", sk.Enter, runList},
 		{"the list", "choose", sk.Up, runList},

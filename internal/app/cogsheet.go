@@ -270,6 +270,13 @@ func (m *Model) takeCog(act string) tea.Cmd {
 	if act == "" || m.keySheet != nil {
 		return clear
 	}
+	if act == tapKeys {
+		m.keySheet = &keySheet{}
+		return tea.Batch(m.syncDeskMode(), clear, m.keysToList())
+	}
+	if act == tapAgain || strings.HasPrefix(act, footPress) {
+		return tea.Batch(m.takeFoot(act), clear, m.keysToList())
+	}
 	if act == "open" {
 		act = ""
 	}

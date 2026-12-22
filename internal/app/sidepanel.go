@@ -49,6 +49,7 @@ func (m Model) waitShows(u sideUnit) bool {
 
 // The foot's parts, as a tap on each names it.
 const (
+	footPress  = "foot:"
 	footNew    = "foot:new"
 	footTips   = "foot:tips"
 	footSetup  = "foot:setup"
@@ -126,11 +127,16 @@ func (m Model) sideFoot(w int) (string, []span) {
 		line = st.accent.Render("▌")
 	}
 	var spans []span
+	drawn := false
 	for i, p := range m.footParts() {
-		if i > 0 {
+		if m.barShows() && i != max(m.footAt-1, 0) {
+			continue // the bar shows it; the arrows still walk to it here
+		}
+		if drawn {
 			line += st.faint.Render(" · ")
 			x += 3
 		}
+		drawn = true
 		ink, ok := ink[p.press]
 		switch {
 		case ok:

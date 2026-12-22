@@ -25,7 +25,10 @@ and the bar stay.
 
 The bar is the row under the panes. It names where the keys are
 (`LIST`, `AGENT`, `SHELL` or `REVIEW`), the hosts, the plan's window
-and the stoker. Its right end says `? keys`. While the agent or the
+and the stoker. At the right it has what waits for you: `! 1 setup`,
+`✧ 2 tips`, `1 exited`, a host's trouble, and `R start again` after an
+update. A tap opens each in the middle, beside the list, and `esc` closes
+it. Its right end says `? keys`, and a tap on that opens the keys. While the agent or the
 shell has the keys, `ctrl+q list` comes first. A confirm replaces the
 chips until you answer.
 
@@ -161,7 +164,8 @@ A waiting row is no session: `x`, `p`, `r`, `c`, typed text and `⏎` in
 the line show `kindle-web waits for recover · matchblox recover reopens
 it`, and send nothing.
 
-The foot is one line: `+ new · ✧ 2 tips · ! 1 setup`. Each part opens in
+On a desk the foot is `+ new`, and the bar shows the rest. On a sidebar
+the foot is one line: `+ new · ✧ 2 tips · ! 1 setup`. Each part opens in
 the chat's place: `+ new` opens **New session**, `✧ 2 tips` the tips, `!
 1 setup` the first open setup step, and `! ws-1 not reached` (or `!
 ws-1 blocked`) that host's trouble and its fix. `Esc` gives the place

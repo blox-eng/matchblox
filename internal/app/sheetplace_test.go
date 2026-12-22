@@ -78,3 +78,10 @@ func TestASheetInANarrowWindowTakesThePane(t *testing.T) {
 		t.Errorf("the sheet draws at %d, %d wide", x, w)
 	}
 }
+
+// deskResize gives the list's pane the window's width, as the zoom does.
+func deskResize(t *testing.T, m Model, tm *besideTmux) (Model, *besideTmux) {
+	t.Helper()
+	next, cmd := m.Update(tea.WindowSizeMsg{Width: 160, Height: 50})
+	return feed(t, next.(Model), cmd), tm
+}

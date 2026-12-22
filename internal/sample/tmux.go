@@ -337,6 +337,9 @@ const (
 	SpaceOption  = "@matchblox_space"
 	// CogOption is a one-shot act from a header or bar tap: open Machine.
 	CogOption = "@matchblox_cog"
+	// FootOption is what the list has for the bar to show: the tips, the
+	// open setup steps, a newer release. The list writes it, as JSON.
+	FootOption = "@matchblox_foot"
 	// ReviewOption is the one-shot word of the review pane to the list:
 	// leave, or sent with a count. It never holds review text: a window
 	// option is readable by every process of the user. The list clears it
