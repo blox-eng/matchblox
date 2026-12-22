@@ -50,19 +50,19 @@ func (s *Service) trustable(root string) bool {
 	return err == nil && fi.Mode().Perm()&0o002 == 0 && ownFile(fi) && !under(realPath(s.home()), root)
 }
 
-// chosenMark is the file that says a person chose where the match of bundle
-// runs. With none, a clone's or an agent's start or a match from before the
+// chosenMark is the file that names the project a person chose for the match
+// of bundle. With none, a clone's or an agent's start or a match from before the
 // mark, Claude Code asks. It is not in bundle: the agent writes there.
 func (s *Service) chosenMark(bundle string) string {
 	return filepath.Join(filepath.Dir(s.matchContextRoot()), "folders-chosen", filepath.Base(bundle))
 }
 
-func (s *Service) markChosen(bundle string) error {
+func (s *Service) markChosen(bundle, root string) error {
 	mark := s.chosenMark(bundle)
 	if err := os.MkdirAll(filepath.Dir(mark), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(mark, nil, 0o600)
+	return os.WriteFile(mark, []byte(root), 0o600)
 }
 
 // folderChosen tells if a switch of x that goes on in work may trust it:
@@ -81,8 +81,8 @@ func (s *Service) folderChosen(ctx context.Context, x sample.Session, work strin
 	if record == "" {
 		return false
 	}
-	_, err := os.Lstat(s.chosenMark(filepath.Dir(record)))
-	return err == nil
+	b, err := os.ReadFile(s.chosenMark(filepath.Dir(record)))
+	return err == nil && string(b) == root // another session can name this record as its own
 }
 
 // byPerson: the act came from a phone, or from a console, a pane or a

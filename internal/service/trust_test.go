@@ -172,12 +172,15 @@ func TestFolderChosen(t *testing.T) {
 	if s.folderChosen(t.Context(), x, here) || s.folderChosen(t.Context(), codexIn(s, here, ""), here) {
 		t.Error("a match with no word of who chose its folder is trusted")
 	}
-	if err := s.markChosen(bundle); err != nil {
+	if err := s.markChosen(bundle, here); err != nil {
 		t.Fatal(err)
 	}
 	x.Permits = true // an approval of a command, not of the folder
 	if !s.folderChosen(t.Context(), x, here) {
 		t.Error("a switch from Codex in a folder the person chose asks again")
+	}
+	if s.folderChosen(t.Context(), codexIn(s, other, bundle), other) {
+		t.Error("a session in another project borrows the mark")
 	}
 	if s.folderChosen(t.Context(), x, other) {
 		t.Error("a record that names another project is trusted")
@@ -189,7 +192,7 @@ func TestAFailedStartOrSwitchLeavesNoTrust(t *testing.T) {
 	dir := realPath(t.TempDir())
 	bundle := filepath.Join(s.matchContextRoot(), "match-1")
 	writeTest(t, filepath.Join(bundle, "awareness.md"), "brief")
-	if err := s.markChosen(bundle); err != nil {
+	if err := s.markChosen(bundle, dir); err != nil {
 		t.Fatal(err)
 	}
 	if x := codexIn(s, dir, bundle); !s.folderChosen(t.Context(), x, dir) {

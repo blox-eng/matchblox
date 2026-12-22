@@ -542,7 +542,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	}
 	chosen := s.byPerson(a) && s.folderChosen(ctx, x, work)
 	if chosen && !move {
-		_ = s.markChosen(bundle) // with none, a later switch asks once
+		_ = s.markChosen(bundle, trustRoot(ctx, work)) // with none, a later switch asks once
 	}
 	h, held := s.heldIn(pane, x)
 	if held {
@@ -977,7 +977,7 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 			return withKept(refuse(err), kept)
 		}
 		if chosen {
-			_ = s.markChosen(bundle) // with none, a later switch asks once
+			_ = s.markChosen(bundle, trustRoot(ctx, cmp.Or(where, dir))) // with none, a later switch asks once
 		}
 		if acct != nil {
 			prepared = slices.Concat(accounts.EnvArgv(n.Agent, acct.folder, acct.fresh), prepared)
