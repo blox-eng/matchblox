@@ -108,7 +108,7 @@ merged, live. `→` opens the row, with each ship on its track.
 | `checking`, `auto-merge` | GitHub works out if it merges, or merges it by itself. |
 | `deploying`, `no deploy` | Merged, and its runs have not finished, or one failed. |
 | `merged`, `live` | Merged and done, or merged and deployed. |
-| `ci 6/9 · 6m old` | GitHub did not answer for 6 minutes. This is what it said last. |
+| `ci 6/9 · 6m old` | GitHub did not answer for 6 minutes. This is what it said last. A narrow row says `ci 6/9 6m`. |
 
 A ship that waits for your merge, or is stuck while its session does not
 work and left no shell running, puts the session in `NEEDS YOU`. See [The list](console.md#the-list).

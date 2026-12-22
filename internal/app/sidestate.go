@@ -65,6 +65,9 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	}
 	back := !s.Busy && (s.Status == sample.StatusShell || s.Status != sample.StatusAgents && len(s.Shells) > 0)
 	if age := s.Age(); age == "cold" || age == "stale" || s.Stopped() {
+		if _, waits := m.shipOf(s, shipWaits); back && waits {
+			return sideNeed
+		}
 		if back && !s.Stopped() { // a wait of another day is cold; the shell runs on
 			return sideBack
 		}
@@ -79,7 +82,7 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if s.Busy || s.Status == sample.StatusAgents {
 		return sideWork
 	}
-	if _, waits := m.waitOf(s); waits {
+	if _, waits := m.waitOf(s); waits && !back { // a turn that ended with a shell left asks nothing: asksNow is above
 		return sideNeed
 	}
 	if _, ok := m.shipOf(s, shipWaits); ok {
@@ -91,7 +94,7 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if _, ok := m.shipOf(s, shipStuck); ok {
 		return sideNeed
 	}
-	if s.Status == "" && s.SessionID == "" && s.Context == "unknown" {
+	if s.Status == "" {
 		return sideBlind
 	}
 	if s.SigningIn {

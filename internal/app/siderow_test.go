@@ -143,10 +143,16 @@ func TestASessionNothingReadsSaysSo(t *testing.T) {
 	if got := plainLines(m.sideRow(m.all.sessions[0], 50, false, sideLink{}))[0]; !strings.Contains(got, "? ") || strings.Contains(got, "now") {
 		t.Fatalf("row %q", got)
 	}
-	s.Pane, s.Target = "%7", "w:claude" // its first sample, or a pane that could not be read
-	m = boardModel(t, boardState(s))
-	if h := m.sideStateOf(m.all.sessions[0]); h != sideBlind {
-		t.Fatalf("in a pane: %s", h)
+	for _, agent := range []string{"claude", "codex", "opencode", "cursor", "other"} {
+		for _, pane := range []string{"", "%7"} { // a pane: its first sample, or one that could not be read
+			for _, ctx := range []string{"unknown", "unmeasured", "fresh"} {
+				s.Agent, s.Pane, s.Context, s.SessionID = agent, pane, ctx, "sid-x"
+				m = boardModel(t, boardState(s))
+				if h := m.sideStateOf(m.all.sessions[0]); h != sideBlind {
+					t.Errorf("%s in pane %q, context %s: %s", agent, pane, ctx, h)
+				}
+			}
+		}
 	}
 }
 
@@ -351,6 +357,21 @@ func TestAShellLeftBehindHidesNothing(t *testing.T) {
 	if h := m.sideStateOf(m.all.sessions[0]); h != sideBack {
 		t.Errorf("after a day: %s", h)
 	}
+	st = boardState(s)
+	st.Ships.Ships = []proto.Ship{shipFor(s, 4551, shipWaits, "green · waits for your merge", 2, time.Hour)}
+	m = boardModel(t, st)
+	if h := m.sideStateOf(m.all.sessions[0]); h != sideNeed || m.needCount() != 1 {
+		t.Errorf("a merge waits after a day: %s, need %d", h, m.needCount())
+	}
+	// Claude Code's registry can say idle, with the shell seen under it and
+	// the queue listing the ended turn.
+	s.Idle, s.Status, s.Shells = 5*time.Minute, "idle", []sample.Shell{{}}
+	st = boardState(s)
+	st.Queue = []queue.Item{waitFor(s, queue.StateFinished, 5*time.Minute)}
+	m = boardModel(t, st)
+	if h := m.sideStateOf(m.all.sessions[0]); h != sideBack || m.needCount() != 0 {
+		t.Errorf("a finished turn with a shell: %s, need %d", h, m.needCount())
+	}
 }
 
 // TestAnOldReadingLeavesTheName: the age and the count took the whole row.
@@ -365,7 +386,7 @@ func TestAnOldReadingLeavesTheName(t *testing.T) {
 	m := boardModel(t, st)
 	for w := 24; w <= 60; w++ {
 		l := plainLines(m.sideRow(m.all.sessions[0], w, false, sideLink{i: 0, n: 3}))[0]
-		if !strings.Contains(l, "✻ hea") || ansi.StringWidth(l) > w {
+		if !strings.Contains(l, "✻ hea") || w >= 34 && !strings.Contains(l, "12m") || ansi.StringWidth(l) > w {
 			t.Fatalf("width %d: %q", w, l)
 		}
 	}

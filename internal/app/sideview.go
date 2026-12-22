@@ -171,9 +171,10 @@ func (m Model) actWord(s sample.Session) (string, lipgloss.Style) {
 
 // sideRight is the right end of a row: an act on its way or a review, else
 // the pull request that needs the person most and how many more there are,
-// else the time in state. whole adds the pull request's number and the age
-// of an old reading, which the open row has too.
-func (m Model) sideRight(s sample.Session, whole bool) string {
+// else the time in state. A tight row (1) leaves out the pull request's
+// number, which the open row has, and the tightest (2) shortens the age of
+// an old reading: it never hides that the reading is old.
+func (m Model) sideRight(s sample.Session, tight int) string {
 	if word, ink := m.actWord(s); word != "" {
 		return ink.Render(word)
 	}
@@ -188,11 +189,16 @@ func (m Model) sideRight(s sample.Session, whole bool) string {
 		return m.st.muted.Render(m.sideAge(s))
 	}
 	word := shipWord(shs[0])
-	if at := shs[0].ReadAt; whole && !at.IsZero() {
-		word += " · " + brief(m.now().Sub(at)) + " old"
+	if at := shs[0].ReadAt; !at.IsZero() {
+		age := brief(m.now().Sub(at))
+		if tight < 2 {
+			word += " · " + age + " old"
+		} else {
+			word += " " + age
+		}
 	}
 	out := m.shipInk(shs[0]).Render(word)
-	if whole {
+	if tight == 0 {
 		out = m.st.muted.Render("#"+strconv.Itoa(shs[0].Number)) + " " + out
 	}
 	if n := len(shs) - 1; n > 0 {
@@ -250,10 +256,10 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if rec := m.recoverMark(s); rec != "" {
 		tie += " " + m.st.faint.Render(rec)
 	}
-	title, right := m.sideTitle(s), m.sideRight(s, true)
+	title, right := m.sideTitle(s), m.sideRight(s, 0)
 	room := func() int { return w - lipgloss.Width(left+tie+right) - 2 }
-	if room() < min(lipgloss.Width(title), minName) {
-		right = m.sideRight(s, false)
+	for tight := 1; tight <= 2 && room() < min(lipgloss.Width(title), minName); tight++ {
+		right = m.sideRight(s, tight)
 	}
 	if cut := min(lipgloss.Width(title), minCut) - room(); cut > 0 {
 		right = ansi.Truncate(right, max(lipgloss.Width(right)-cut, 0), "…")
