@@ -30,12 +30,7 @@ func cliChat(words []string, dir string, w io.Writer, asJSON bool) error {
 		return fmt.Errorf("no session %s: matchblox sessions lists them", words[0])
 	}
 	h := chat.History{Segments: seat.Segments}
-	es := h.Tail(chatLast).Entries
-	out := make([]proto.ChatEntry, len(es))
-	for i, e := range es {
-		out[i] = proto.ChatEntry{ID: e.ID, At: e.At, Kind: string(e.Kind), Text: e.Text, Extra: e.Extra, Segment: e.Segment}
-	}
-	return writeChat(w, words[0], out, asJSON)
+	return writeChat(w, words[0], chat.Wire(h.Tail(chatLast).Entries), asJSON)
 }
 
 // writeChat prints one line an entry: its kind, then its text with each

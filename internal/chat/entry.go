@@ -4,6 +4,8 @@ package chat
 import (
 	"strconv"
 	"unicode/utf8"
+
+	"github.com/blox-eng/matchblox/internal/proto"
 )
 
 type Kind string
@@ -32,6 +34,15 @@ type Entry struct {
 	Kind    Kind
 	Text    string
 	Extra   map[string]string
+}
+
+// Wire is es as the apps read them.
+func Wire(es []Entry) []proto.ChatEntry {
+	out := make([]proto.ChatEntry, len(es))
+	for i, e := range es {
+		out[i] = proto.ChatEntry{ID: e.ID, At: e.At, Kind: string(e.Kind), Text: e.Text, Extra: e.Extra, Segment: e.Segment}
+	}
+	return out
 }
 
 // Decoder turns one transcript record into its entries, in block order.

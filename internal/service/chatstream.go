@@ -107,7 +107,7 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 			reply(proto.ChatEntries{Stream: st.id, Err: err.Error()})
 			return
 		}
-		reply(proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More, Older: true})
+		reply(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries), More: w.More, Older: true})
 	case proto.KindChatClose:
 		var req proto.ChatClose
 		_ = json.Unmarshal(env.Body, &req)
@@ -150,12 +150,12 @@ func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, r
 	ctx, cancel := context.WithCancel(connCtx)
 	st := &chatStream{id: hex.EncodeToString(b), cl: cl, device: device, x: x, pid: x.PID, n: chatSize(req.N), cancel: cancel, done: make(chan struct{})}
 	w, fol := s.chatTail(st)
-	out := proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More}
+	out := proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries), More: w.More}
 	if at, id, ok := strings.Cut(req.After, "|"); ok {
 		out.Replace = true
 		for i, e := range w.Entries {
 			if e.At == at && e.ID == id {
-				out = proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries[i+1:])}
+				out = proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries[i+1:])}
 				break
 			}
 		}
@@ -313,7 +313,7 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 			}
 		}
 		if len(fresh) > 0 {
-			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(fresh)})
+			send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(fresh)})
 		}
 	}
 	moved := func() bool { return !paired() || s.moved(st, fol) }
@@ -339,9 +339,9 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 		}
 		switch {
 		case errors.Is(err, chat.ErrChanged) && old.tailed, !whole:
-			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(w.Entries), More: w.More, Replace: true})
+			send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries), More: w.More, Replace: true})
 		case len(lacks) > 0:
-			send(proto.ChatEntries{Stream: st.id, Entries: wireEntries(lacks)})
+			send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(lacks)})
 		}
 	}
 }
@@ -430,12 +430,4 @@ func (s *Service) chatOf(cl *client, id string) *chatStream {
 // entry's text.
 func (s *Service) chatLogf(format string, args ...any) {
 	_, _ = fmt.Fprintf(s.reviewLogger(), "matchblox: "+format+"\n", args...)
-}
-
-func wireEntries(es []chat.Entry) []proto.ChatEntry {
-	out := make([]proto.ChatEntry, len(es))
-	for i, e := range es {
-		out[i] = proto.ChatEntry{ID: e.ID, At: e.At, Kind: string(e.Kind), Text: e.Text, Extra: e.Extra, Segment: e.Segment}
-	}
-	return out
 }
