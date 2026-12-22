@@ -55,6 +55,8 @@ func (m Model) sideBoxAt(w int) sideBox {
 	case m.beside != "" && m.boxZoom: // the list at its width, the agent's screen beside it
 		lw := m.listWidth(w, m.height)
 		return sideBox{listW: lw, chatX: lw + 1, chatW: max(w-lw-1, 0)}
+	case m.deskPlace() && m.onePaneAt(max(m.winW, w), m.winH):
+		return sideBox{chatW: w}
 	case m.beside != "":
 		return sideBox{listW: w} // the agent has its own pane
 	case m.listHidden():
@@ -132,6 +134,10 @@ func (m Model) sideBody(w, h int) body {
 		list = m.sidePanel(box.listW, h)
 	}
 	switch {
+	case box.chatW > 0 && m.deskPlace():
+		chat = m.chatPlace(box.chatW, h-1)
+		keys, _ := m.deskPlaceKeys(box.chatW)
+		chat = append(chat, keys)
 	case box.chatW > 0 && m.beside != "":
 		chat = m.agentBack(box.chatW, h)
 	case box.chatW > 0:
@@ -160,9 +166,17 @@ const (
 	placeChat sidePlace = iota
 	placeTips
 	placeSetup
-	placeRoom // the chain's room: the stoker's card, its steps and the talk line
-	placeHost // a host's trouble and its fix
+	placeRoom   // the chain's room: the stoker's card, its steps and the talk line
+	placeHost   // a host's trouble and its fix
+	placeExited // the exited agents, on the desk
 )
+
+// deskPlaceKeys is the last line of an open place on the desk, which has no
+// key line under it: the place's keys, each a tap target.
+func (m Model) deskPlaceKeys(w int) (string, []span) {
+	where, hints := m.sideHints()
+	return m.sideKeyLineOf(w, where, hints)
+}
 
 // chatPlace is the chat's place in w by h: the chat, the tips, the first
 // open setup step, the room or a host's trouble.
@@ -197,6 +211,8 @@ func (m Model) placeLines(w, h int) (lines []string, from []int) {
 		}
 	case placeHost:
 		all = m.hostPanel(w)
+	case placeExited:
+		all = append([]string{m.placeHead("EXITED · "+strconv.Itoa(len(m.snap.Exited)), w), strings.Repeat(" ", w)}, m.exitedRows(w)...)
 	}
 	blank := strings.Repeat(" ", w)
 	if len(all) <= h || h < 4 {
@@ -374,6 +390,8 @@ func (m Model) placeName() string {
 		return "room"
 	case placeHost:
 		return "host's trouble"
+	case placeExited:
+		return "exited agents"
 	}
 	return "tips"
 }
@@ -382,6 +400,9 @@ func (m Model) placeName() string {
 func (m Model) placeHints() []hint {
 	sk, mk := m.keys.side, m.keys.main
 	back := hintFor(sk.Leave, "chat")
+	if m.deskPlace() {
+		back.label = "back"
+	}
 	if m.sidePlace == placeRoom {
 		row, _ := m.roomChosen()
 		return append(m.roomHints(row), hintFor(sk.Up, ""))
@@ -390,6 +411,9 @@ func (m Model) placeHints() []hint {
 		if fix := m.hostFix(m.sideHost); fix != "" {
 			return []hint{hintFor(sk.Enter, fix), back}
 		}
+		return []hint{back}
+	}
+	if m.sidePlace == placeExited {
 		return []hint{back}
 	}
 	if m.sidePlace == placeSetup && m.copyCode != "" { // the check waits for its paste
@@ -499,6 +523,10 @@ func (m Model) sideNotices(sc *drawn, w int) {
 // hint's ⌥1-9 would cut a key off, the hint goes without it.
 func (m Model) sideKeyLine(w int) (string, []span) {
 	where, hints := m.sideHints()
+	return m.sideKeyLineOf(w, where, hints)
+}
+
+func (m Model) sideKeyLineOf(w int, where string, hints []hint) (string, []span) {
 	line, spans, shown := m.sideKeysIn(w, where, hints)
 	jump := " " + m.keys.side.Jump.Help().Key
 	if shown == len(hints) || !slices.ContainsFunc(hints, func(h hint) bool { return strings.HasSuffix(h.key, jump) }) {
@@ -667,6 +695,15 @@ func (m Model) sideTap(x, y int) (tea.Model, tea.Cmd) {
 	if box.chatW == 0 || x < box.chatX {
 		return m, nil // the rule between the two
 	}
+	if m.deskPlace() && y == m.bodyRows()-1 {
+		_, spans := m.deskPlaceKeys(box.chatW)
+		if s, ok := spanAt(spans, x-box.chatX); ok && s.press == tapAgain {
+			return m.startAgain()
+		} else if ok {
+			return m.keyed(keyPress(s.press))
+		}
+		return m, nil
+	}
 	if m.backMark(box.chatW) != "" && y == 0 && x-box.chatX < 3 {
 		m.sidePlace = placeChat
 		m.toList()
@@ -720,6 +757,10 @@ func (m Model) openFoot(press string) (tea.Model, tea.Cmd) {
 	case footSetup:
 		m.openPlace(placeSetup)
 	case footExited:
+		if m.barShows() { // at the end of a long list they show under its fold
+			m.openPlace(placeExited)
+			return m, nil
+		}
 		return m, m.flipExited()
 	}
 	if host, ok := strings.CutPrefix(press, footHost); ok {

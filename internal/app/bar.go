@@ -33,6 +33,15 @@ func (m Model) barLine(w int) string {
 	word := m.modeWord(mode)
 	budget := w
 	if w > 0 {
+		fixed := lipgloss.Width(word) + lipgloss.Width(right) + lipgloss.Width(stoke)
+		foot, first := m.barFootLine(m.barFootRoom(w, fixed+lipgloss.Width(usage)))
+		if len(m.barFoot) > 0 && !first { // the plan is on Machine too; an update or a trouble shows only here
+			usage = ""
+			foot, _ = m.barFootLine(m.barFootRoom(w, fixed))
+		}
+		if foot != "" {
+			right = foot + "   " + right
+		}
 		budget = w - lipgloss.Width(word) - lipgloss.Width(right) - 4
 		if usage != "" {
 			budget -= lipgloss.Width(usage) + 3
@@ -263,11 +272,18 @@ func (m Model) barStoker() string {
 }
 
 // barPress is the Machine part under x on the bar: a busy loop, a host,
-// the plan, or the stoker. "" is a tap on the mode word or ? keys.
+// the plan, the stoker, a part of the list's foot, or ? keys. "" is a tap on
+// the mode word or on nothing.
 func (m Model) barPress(x, w int) string {
 	plain := ansi.Strip(m.barLine(w))
 	type hit struct{ text, press string }
 	var hits []hit
+	if !strings.Contains(m.barMode, "\t") { // a confirm has the line
+		for _, p := range m.barFoot {
+			hits = append(hits, hit{p.Text, p.Press}, hit{p.Short, p.Press})
+		}
+		hits = append(hits, hit{"? keys", tapKeys})
+	}
 	for _, h := range m.hosts() {
 		text, _ := m.hostChip(h)
 		chip := ansi.Strip(text)

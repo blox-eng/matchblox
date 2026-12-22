@@ -8,8 +8,26 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Changed
 
-- **Machine and your accounts open in the middle of the desk**, beside the
-  list, not over it. `esc` brings the agent back. Each account's 5-hour use,
+- **Tips and setup in the bar.** On the desk the bar shows the tips, the
+  setup steps and the exited agents, and the list keeps `+ new`.
+- **`q` in the desk's list quits the console.** Your agents keep running.
+
+### Fixed
+
+- **A click on the tips or a setup step opens it on the desk**, in the middle
+  beside the list. It opened where the desk draws nothing, and every key
+  after it did nothing.
+- **The keys work after a click on the header or the bar.** The click left the
+  keys in that row, which reads none. A click on `? keys` opens the keys.
+- **After an update, the bar says `R start again`**, so an older console on
+  the desk no longer runs on with no word of it.
+
+## [0.89.0] - 2026-12-22
+
+### Changed
+
+- **Accounts open beside the list**, and so does Machine: in the middle of the
+  desk, not over the list. `esc` brings the agent back. Each account's 5-hour use,
   week and sessions stand in columns.
 - **A session's preview in the list reads as plain words**: the agent's bold
   and code marks are gone.
@@ -2886,7 +2904,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.88.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.89.0...HEAD
+[0.89.0]: https://github.com/blox-eng/matchblox/compare/v0.88.0...v0.89.0
 [0.88.0]: https://github.com/blox-eng/matchblox/compare/v0.87.1...v0.88.0
 [0.87.1]: https://github.com/blox-eng/matchblox/compare/v0.87.0...v0.87.1
 [0.87.0]: https://github.com/blox-eng/matchblox/compare/v0.86.0...v0.87.0

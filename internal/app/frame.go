@@ -111,6 +111,7 @@ func (m frameModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if got, ok := m.readMode(); ok {
 				m.barMode = got
 			}
+			m = m.readFoot()
 		case "review":
 			return m, tea.Batch(m.reviewTick(), m.pollSpace())
 		}
@@ -121,7 +122,7 @@ func (m frameModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.kind == "review" && m.rev != nil {
 			return m.reviewKey(msg)
 		}
-		return m, nil
+		return m, m.frameKeysToList() // the keys came here by a tap: the list reads the next one
 	}
 	next, cmd := m.Model.Update(msg)
 	nm, ok := next.(Model)
@@ -133,19 +134,19 @@ func (m frameModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
+// tapHeader is a tap on the header or the bar. tmux gives the keys to the
+// pane it lands in, and these panes read none: each tap gives them to the
+// list, also one that lands on nothing.
 func (m frameModel) tapHeader(ms tea.Mouse) (tea.Model, tea.Cmd) {
-	if ms.Button != tea.MouseLeft {
+	if m.kind != "bar" && m.kind != "header" {
 		return m, nil
 	}
-	switch m.kind {
-	case "bar":
-		if press := m.barPress(ms.X, m.width); press != "" {
-			return m, m.writeCogAct(press)
-		}
-		return m, nil
-	case "header":
-	default:
-		return m, nil
+	back := m.frameKeysToList()
+	if ms.Button != tea.MouseLeft {
+		return m, back
+	}
+	if m.kind == "bar" {
+		return m, tea.Batch(m.writeCogAct(m.barPress(ms.X, m.width)), back)
 	}
 	chips, hits, _ := m.fitSpaces(m.spaceBudget(m.width))
 	if chips != "" {
@@ -156,15 +157,30 @@ func (m frameModel) tapHeader(ms tea.Mouse) (tea.Model, tea.Cmd) {
 		}
 		if s, ok := spanAt(hits, ms.X); ok && s.press != "" {
 			if s.press == spaceMore {
-				return m, m.writeSpaceAct(spaceMore)
+				return m, tea.Batch(m.writeSpaceAct(spaceMore), back)
 			}
-			return m, m.setSpace(strings.TrimPrefix(s.press, spacePref))
+			return m, tea.Batch(m.setSpace(strings.TrimPrefix(s.press, spacePref)), back)
 		}
 	}
 	if m.cogAt(ms.X) {
-		return m, m.writeCogAct("open")
+		return m, tea.Batch(m.writeCogAct("open"), back)
 	}
-	return m, nil
+	return m, back
+}
+
+// frameKeysToList gives the keys to the list of this pane's desk.
+func (m frameModel) frameKeysToList() tea.Cmd {
+	run := m.tmuxRun()
+	if run == nil {
+		return nil
+	}
+	self := m.opt.Pane
+	return func() tea.Msg {
+		if list := liveOption(run, self, sample.ConsoleOption); list != "" {
+			_, _ = run("select-pane", "-t", list)
+		}
+		return nil
+	}
 }
 
 // cogAt: x is on the header's ⚙, including the ! it shows in trouble.
