@@ -500,6 +500,12 @@ func attach(t *testing.T, sock, target string) *os.File {
 		t.Fatal(err)
 	}
 	defer func() { _ = pts.Close() }()
+	// tmux takes a key that comes within 1 ms of other activity for pasted
+	// text, which runs no binding. A test types as soon as its client is
+	// attached, and lost up to half of such keys (#729, #529).
+	if out, err := exec.Command("tmux", "-L", sock, "set-option", "-g", "assume-paste-time", "0").CombinedOutput(); err != nil { //nolint:gosec // test argv
+		t.Fatalf("assume-paste-time: %v\n%s", err, out)
+	}
 	cmd := exec.Command("tmux", "-L", sock, "attach", "-t", target) //nolint:gosec // test argv
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pts, pts, pts
 	cmd.Env = append(os.Environ(), "TERM=xterm-256color")
