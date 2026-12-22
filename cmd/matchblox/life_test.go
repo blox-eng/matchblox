@@ -222,7 +222,7 @@ func TestSwitchRefusals(t *testing.T) {
 		want  string
 	}{
 		"nobody":   {nil, switchOpts{agent: "codex"}, "switch needs a session: matchblox switch <who> --agent <name>"},
-		"no agent": {[]string{"api"}, switchOpts{}, "switch needs an agent: --agent claude, codex, opencode or cursor-agent"},
+		"no agent": {[]string{"api"}, switchOpts{}, "switch needs an agent or an account: --agent claude, codex, opencode or cursor-agent, or --account <name>"},
 		"two":      {[]string{"api", "web"}, switchOpts{agent: "codex"}, "switch takes one session: matchblox switch <who> --agent <name>"},
 		"unknown":  {[]string{"nope"}, switchOpts{agent: "codex"}, "no session named nope"},
 		"no pane":  {[]string{"ghost"}, switchOpts{agent: "codex"}, "ghost is outside tmux: nothing to switch"},

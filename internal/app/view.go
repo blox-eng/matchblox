@@ -297,6 +297,9 @@ func (m Model) drawScreen(w int) drawn {
 	if m.cogSheet != nil { // Machine covers the list; the agent pane is untouched
 		m.paintCogSheet(&sc, w)
 	}
+	if m.accountSheet != nil {
+		m.paintAccounts(&sc, w)
+	}
 	return sc
 }
 

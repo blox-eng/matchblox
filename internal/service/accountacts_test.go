@@ -1,0 +1,306 @@
+package service
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/blox-eng/matchblox/internal/accounts"
+	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
+)
+
+func writeTest(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func accountAct(t *testing.T, id string, n proto.AccountAct) proto.Act {
+	t.Helper()
+	b, err := json.Marshal(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return consoleAct(id, string(b))
+}
+
+var accountActIDs = []string{proto.AccountAdd, proto.AccountSignIn, proto.AccountRemove, proto.AccountCopyMCP}
+
+func TestAccountActsAreTheBuilders(t *testing.T) {
+	for _, id := range accountActIDs {
+		s, ran, home := accountTest(t)
+		folder := prepared(t, home, "claude", "work")
+		who := map[string]func(*proto.Act){
+			"an agent's pane":                     func(a *proto.Act) { a.Console, a.From, a.FromPlaced = false, "%1", true },
+			"an agent's pane that says a console": func(a *proto.Act) { a.From = "%1" },
+			"a phone":                             func(a *proto.Act) { a.Phone = "p1" },
+			"no console":                          func(a *proto.Act) { a.Console = false },
+			"a console no pane is known of":       func(a *proto.Act) { a.FromKnown, a.FromPlaced = true, false },
+			"another desk":                        func(a *proto.Act) { a.Person = true },
+		}
+		for name, change := range who {
+			a := accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"})
+			change(&a)
+			if res := s.act(t.Context(), a); !strings.Contains(res.Err, "machine itself") && res.Err != "only you do this, at the console" {
+				t.Errorf("%s from %s ran", id, name)
+			}
+		}
+		if _, err := os.Stat(folder); err != nil || len(*ran) != 0 {
+			t.Errorf("%s: ran %q, folder %v", id, *ran, err)
+		}
+	}
+}
+
+func TestAccountActsAreNotTheStokers(t *testing.T) {
+	for _, id := range accountActIDs {
+		s, ran := handsLife(t)
+		s.Home = t.TempDir()
+		prepared(t, s.Home, "claude", "work")
+		a := fromStokerAct(id, accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"}).Text)
+		for _, console := range []bool{false, true} {
+			a.Console = console
+			if res := s.act(t.Context(), a); res.Err != noAccounts || len(*ran) != 0 {
+				t.Errorf("%s from the stoker (console %v): %+v ran %q", id, console, res, *ran)
+			}
+		}
+	}
+}
+
+func TestAccountActsNeverLeaveTheMachine(t *testing.T) {
+	s, _, _ := accountTest(t)
+	for _, id := range accountActIDs {
+		a := accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"})
+		a.Host = "desk"
+		if res := s.relay(t.Context(), &client{}, a); res.Err != ownAccounts {
+			t.Errorf("%s was relayed: %+v", id, res)
+		}
+	}
+}
+
+// Over the socket the service marks each console as placed: who it is has to
+// be checked before that.
+func TestAccountActsOverTheSocketNeedAPlacedConsole(t *testing.T) {
+	s, ran, _, work := moveTest(t)
+	s.PeerPane = func(pid int) string { return map[int]string{100: "%2", 300: "%4"}[pid] }
+	s.TTYPane = func(int) (string, bool) { return "", false }
+	picks := []proto.Act{newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"}), moveTo(t, "%1", "work")}
+	for _, a := range picks {
+		a.Console = false
+		if res := actOver(t, s, 100, proto.ClientConsole, a); res.Err == "" || len(*ran) != 0 {
+			t.Errorf("%s from an agent's pane: %+v ran %q", a.RecID, res, *ran)
+		}
+		a.Host = "desk"
+		if res := actOver(t, s, 100, proto.ClientConsole, a); res.Err != accountRefused {
+			t.Errorf("%s for another host from an agent's pane: %+v", a.RecID, res)
+		}
+	}
+	var acts []proto.Act
+	for _, id := range accountActIDs {
+		acts = append(acts, accountAct(t, id, proto.AccountAct{Agent: "claude", Name: "work"}))
+	}
+	for _, a := range acts {
+		a.Console = false
+		for who, pid := range map[string]int{"an agent's pane": 100, "a process with no place": 777} {
+			if res := actOver(t, s, pid, proto.ClientConsole, a); res.Err == "" || len(*ran) != 0 {
+				t.Errorf("%s from %s: %+v ran %q", a.RecID, who, res, *ran)
+			}
+			a.Host = "desk"
+			if res := actOver(t, s, pid, proto.ClientConsole, a); res.Err != accountRefused && res.Err != ownAccounts && res.Err != consoleOnly {
+				t.Errorf("%s for another host from %s: %+v", a.RecID, who, res)
+			}
+			a.Host = ""
+		}
+	}
+	if _, err := os.Stat(work); err != nil {
+		t.Errorf("work: %v", err)
+	}
+	if res := actOver(t, s, 300, proto.ClientConsole, acts[len(acts)-1]); res.Err != "" {
+		t.Errorf("a console in a pane of no agent is refused: %+v", res)
+	}
+}
+
+// A console of another machine comes through ssh and serve --stdio: a
+// process with no pane and no terminal. It starts and moves sessions on this
+// host's accounts, as it did, and manages none.
+func TestARemoteConsolePicksAnAccount(t *testing.T) {
+	for _, a := range []proto.Act{newAct(t, proto.NewSession{Where: "/work/app", Agent: "claude", Name: "fresh", Account: "work"}), moveTo(t, "%1", "work")} {
+		s, ran, _, _ := moveTest(t)
+		s.PeerPane = func(int) string { return "" }
+		s.TTYPane = func(int) (string, bool) { return "", false }
+		a.Console, a.Person = false, true
+		if res := actOver(t, s, 777, proto.ClientConsole, a); res.Err != "" || len(*ran) != 1 {
+			t.Errorf("%s: %+v ran %q", a.RecID, res, *ran)
+		}
+	}
+}
+
+func TestAccountRemoveOnAMacNamesTheKeychain(t *testing.T) {
+	s, _, home := accountTest(t)
+	s.GOOS = "darwin"
+	prepared(t, home, "claude", "work")
+	res := s.act(t.Context(), accountAct(t, proto.AccountRemove, proto.AccountAct{Agent: "claude", Name: "work"}))
+	if res.Err != "" || !strings.Contains(res.Note, "Keychain") || !strings.Contains(res.Note, "Claude Code-credentials-") {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestAccountActsNeedY(t *testing.T) {
+	s, ran, home := accountTest(t)
+	signedIn(t, filepath.Join(home, ".claude.json"), "alice@home.example", "a1")
+	folder := prepared(t, home, "claude", "work")
+	for _, id := range accountActIDs {
+		a := accountAct(t, id, proto.AccountAct{Agent: "claude", Name: map[bool]string{true: "fresh", false: "work"}[id == proto.AccountAdd]})
+		a.Confirm = ""
+		if res := s.act(t.Context(), a); id != proto.AccountCopyMCP && res.Err == "" {
+			t.Errorf("%s ran with no y", id)
+		}
+	}
+	if _, err := os.Stat(accounts.Folder(home, "claude", "fresh")); !os.IsNotExist(err) {
+		t.Errorf("a folder was made: %v", err)
+	}
+	if _, err := os.Stat(folder); err != nil || len(*ran) != 0 {
+		t.Errorf("ran %q, folder %v", *ran, err)
+	}
+}
+
+func TestAccountSignInArgv(t *testing.T) {
+	s, ran, home := accountTest(t)
+	folder := prepared(t, home, "claude", "work")
+	for _, c := range []struct{ agent, name, session, end string }{
+		{"claude", "work", "signin-work", "CLAUDE_CONFIG_DIR=" + folder + " claude auth login"},
+		{"claude", "default", "signin-default", "-u CLAUDE_CONFIG_DIR claude auth login"},
+		{"codex", "default", "signin-codex-default", "-u CODEX_HOME codex login --device-auth"},
+	} {
+		*ran = nil
+		if res := s.act(t.Context(), accountAct(t, proto.AccountSignIn, proto.AccountAct{Agent: c.agent, Name: c.name})); res.Err != "" || len(*ran) != 1 {
+			t.Fatalf("%s %s: err %q ran %q", c.agent, c.name, res.Err, *ran)
+		}
+		got := strings.Join((*ran)[0], " ")
+		if !strings.HasSuffix(got, c.end) || !strings.Contains(got, "new-session -d -s "+c.session+" ") {
+			t.Errorf("%s %s ran %q", c.agent, c.name, got)
+		}
+		for _, v := range signInEnv[c.agent] {
+			if !strings.Contains(got, "-u "+v) {
+				t.Errorf("%s %s keeps %s", c.agent, c.name, v)
+			}
+		}
+	}
+}
+
+func TestAccountSignInRefuses(t *testing.T) {
+	s, ran, home := accountTest(t)
+	prepared(t, home, "claude", "work")
+	snap := lifeSnap(false)
+	snap.Panes = append(snap.Panes, sample.Pane{ID: "%8", Target: "signin-work:1.1"})
+	s.publish(snap, func(state.Doc) {})
+	for want, n := range map[string]proto.AccountAct{
+		"signs in already":  {Agent: "claude", Name: "work"},
+		"no claude account": {Agent: "claude", Name: "nope"},
+		"no accounts here":  {Agent: "opencode", Name: "default"},
+		"an account name":   {Agent: "claude", Name: "../work"},
+	} {
+		if res := s.act(t.Context(), accountAct(t, proto.AccountSignIn, n)); !strings.Contains(res.Err, want) {
+			t.Errorf("%+v: err %q, want %q", n, res.Err, want)
+		}
+	}
+	if len(*ran) != 0 {
+		t.Errorf("ran %q", *ran)
+	}
+}
+
+func TestAccountAddStartsASignIn(t *testing.T) {
+	s, ran, home := accountTest(t)
+	writeTest(t, filepath.Join(home, ".claude.json"), `{"hasCompletedOnboarding":true,"oauthAccount":{"emailAddress":"alice@home.example"},"mcpServers":{"issues":{"type":"http","url":"https://issues.example"}},"projects":{"/src":{"hasTrustDialogAccepted":true}}}`)
+	writeTest(t, filepath.Join(home, ".claude", ".credentials.json"), `{"claudeAiOauth":{"accessToken":"home-login"},"mcpOAuth":{"issues|1":{"serverName":"issues","accessToken":"tok"}}}`)
+	if res := s.act(t.Context(), accountAct(t, proto.AccountAdd, proto.AccountAct{Agent: "claude", Name: "work", Setup: "like-default"})); res.Err != "" || len(*ran) != 1 {
+		t.Fatalf("err %q ran %q", res.Err, *ran)
+	}
+	folder := accounts.Folder(home, "claude", "work")
+	if !slices.Contains((*ran)[0], "CLAUDE_CONFIG_DIR="+folder) {
+		t.Errorf("ran %q", (*ran)[0])
+	}
+	cfg, err := os.ReadFile(filepath.Join(folder, ".claude.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"issues.example", "hasTrustDialogAccepted", "hasCompletedOnboarding"} {
+		if !strings.Contains(string(cfg), want) {
+			t.Errorf("the new account lacks %s: %s", want, cfg)
+		}
+	}
+	creds, err := os.ReadFile(filepath.Join(folder, ".credentials.json"))
+	if err != nil || !strings.Contains(string(creds), "tok") || strings.Contains(string(creds)+string(cfg), "home-login") || strings.Contains(string(cfg), "alice@home.example") {
+		t.Errorf("the sign-ins of the new account are wrong (%v)", err)
+	}
+	if res := s.act(t.Context(), accountAct(t, proto.AccountAdd, proto.AccountAct{Agent: "claude", Name: "bare", Setup: "empty"})); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	if _, err := os.Stat(filepath.Join(accounts.Folder(home, "claude", "bare"), ".claude.json")); !os.IsNotExist(err) {
+		t.Errorf("an empty account got a setup: %v", err)
+	}
+	if res := s.act(t.Context(), accountAct(t, proto.AccountAdd, proto.AccountAct{Agent: "claude", Name: "work"})); !strings.Contains(res.Err, "there already") {
+		t.Errorf("a second work: %q", res.Err)
+	}
+}
+
+func TestAccountRemove(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := prepared(t, home, "claude", "work")
+	snap := lifeSnap(false)
+	snap.Sessions[0].AccountDir = folder
+	s.publish(snap, func(state.Doc) {})
+	remove := accountAct(t, proto.AccountRemove, proto.AccountAct{Agent: "claude", Name: "work"})
+	if res := s.act(t.Context(), remove); !strings.Contains(res.Err, "1 session runs on work") {
+		t.Errorf("err %q while a session runs", res.Err)
+	}
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatal("removed while a session runs")
+	}
+	s.publish(lifeSnap(false), func(state.Doc) {})
+	if res := s.act(t.Context(), remove); res.Err != "" || !strings.Contains(res.Note, "~/.matchblox/removed/claude/work") {
+		t.Errorf("remove = %+v", res)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Errorf("still there: %v", err)
+	}
+	if res := s.act(t.Context(), accountAct(t, proto.AccountRemove, proto.AccountAct{Agent: "claude", Name: "default"})); res.Err == "" {
+		t.Error("default was removed")
+	}
+}
+
+func TestAccountCopyMCP(t *testing.T) {
+	s, _, home := accountTest(t)
+	writeTest(t, filepath.Join(home, ".claude.json"), `{"mcpServers":{"issues":{"type":"http","url":"https://issues.example"}}}`)
+	writeTest(t, filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":{"issues|1":{"serverName":"issues","accessToken":"secret-token"}}}`)
+	work, studio := prepared(t, home, "claude", "work"), prepared(t, home, "claude", "studio")
+	writeTest(t, filepath.Join(studio, ".claude.json"), `{"mcpServers":{"issues":{"type":"http","url":"https://issues.example"}}}`)
+	writeTest(t, filepath.Join(studio, ".credentials.json"), `{"mcpOAuth":{"issues|1":{"serverName":"issues","accessToken":"own"}}}`)
+	a := accountAct(t, proto.AccountCopyMCP, proto.AccountAct{Agent: "claude", Name: "default"})
+	want := []proto.MCPCopy{{Name: "studio"}, {Name: "work", MCPCount: accounts.MCPCount{Servers: 1, SignIns: 1}}}
+	for _, confirm := range []string{"", "y"} {
+		a.Confirm = confirm
+		res := s.act(t.Context(), a)
+		var got []proto.MCPCopy
+		if err := json.Unmarshal(res.Body, &got); err != nil || res.Err != "" || !slices.Equal(got, want) {
+			t.Fatalf("confirm %q: %+v, %v, %q", confirm, got, err, res.Err)
+		}
+		if strings.Contains(string(res.Body)+res.Note, "secret") {
+			t.Error("the answer holds a token")
+		}
+		if _, err := os.Stat(filepath.Join(work, ".credentials.json")); os.IsNotExist(err) != (confirm == "") {
+			t.Errorf("confirm %q: %v", confirm, err)
+		}
+	}
+	if res := s.act(t.Context(), accountAct(t, proto.AccountCopyMCP, proto.AccountAct{Agent: "codex", Name: "default"})); res.Err == "" {
+		t.Error("codex servers were copied")
+	}
+}

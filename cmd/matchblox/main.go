@@ -41,6 +41,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/actions"
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/app"
@@ -188,6 +189,9 @@ func run(args []string) error {
 		// The agent's own status is this process's: tmux and the service read it.
 		os.Exit(guard.Main(argv, os.Getenv(guard.SessionEnv), os.Stdin, os.Stdout))
 	}
+	if len(args) == 2 && args[0] == accounts.MoveRun {
+		os.Exit(accounts.RunMove(args[1])) // the agent's own status, as the guard's
+	}
 	if len(args) > 2 && args[0] == "hook" && args[1] == "statusline" && args[2] == "--cursor" {
 		return cursorStatusLine(args[3:], os.Stdin, os.Stdout, os.Getenv, filepath.Dir(state.Path()), time.Now())
 	}
@@ -225,6 +229,22 @@ func run(args []string) error {
 		}
 		if cmd == "agents" && len(words) > 0 && words[0] == "explain" {
 			return cliExplain(words[1:], os.Stdout, transport.SocketPath(), *o.file, *o.json)
+		}
+		return cliRead(cmd, os.Stdout, transport.SocketPath(), *o.json)
+	case "accounts":
+		words, err := positionals(fl, args)
+		if err != nil {
+			return err
+		}
+		if len(words) > 0 && words[0] == "copy-mcp" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			return cliCopyMCP(words[1:], home, os.Stdin, os.Stdout, isTerminal(os.Stdout) && os.Getenv("MATCHBLOX_CONTEXT") == "")
+		}
+		if len(words) > 0 {
+			return fmt.Errorf("accounts takes no %q: matchblox accounts, or matchblox accounts copy-mcp <from> [<to>…]", words[0])
 		}
 		return cliRead(cmd, os.Stdout, transport.SocketPath(), *o.json)
 	case "peek":
@@ -276,6 +296,8 @@ func run(args []string) error {
 			switch f.Name {
 			case "agent":
 				so.agent = *o.agent
+			case "account":
+				so.account = *o.account
 			case "handoff":
 				so.handoff = o.handoff
 			case "extra":
@@ -381,7 +403,7 @@ func run(args []string) error {
 // prompt, not a word that run dispatches.
 func askpassMode(args []string, env func(string) string) bool {
 	return len(args) == 1 && env(askpass.EnvSocket) != "" && env(askpass.EnvToken) != "" &&
-		!slices.Contains(commands, args[0]) && !slices.Contains([]string{"gate", "authorize", "push", "hook", "guard"}, args[0])
+		!slices.Contains(commands, args[0]) && !slices.Contains([]string{"gate", "authorize", "push", "hook", "guard", accounts.MoveRun}, args[0])
 }
 
 // askpassMain prints the console's answer to the prompt for ssh, and
@@ -396,7 +418,7 @@ func askpassMain(prompt string) error {
 
 // commands are the commands a builder types. hook, authorize and gate run
 // from a hook, an ssh forced command and a connect.
-var commands = []string{"connect", "serve", "sessions", "ships", "agents", "status", "setup", "pair", "devices", "usage", "update", "version", "send", "compact", "hold", "release", "stoker", "peek", "new", "rename", "kill", "merge", "switch", "scan", "recover", "chain", "unchain"}
+var commands = []string{"connect", "serve", "sessions", "ships", "agents", "status", "setup", "pair", "devices", "usage", "accounts", "update", "version", "send", "compact", "hold", "release", "stoker", "peek", "new", "rename", "kill", "merge", "switch", "scan", "recover", "chain", "unchain"}
 
 type flags struct {
 	cfgPath, root         *string
@@ -442,6 +464,8 @@ Commands:
   matchblox sessions               every session, one line a row (--json)
   matchblox ships                  the pull requests the sessions drive (--json)
   matchblox usage                  each account's plan windows (--json)
+  matchblox accounts               each account and the login it holds (--json)
+  matchblox accounts copy-mcp <from> [<to>…]  give accounts the MCP servers and sign-ins they lack
   matchblox agents                 each agent, its version and its unknown screens (--json)
   matchblox agents explain <who>   which screen rule read a session, to report it (--file, --json)
   matchblox peek <who>             what a session said last and what it asks (--lines, --json)
@@ -458,6 +482,7 @@ Commands:
   matchblox chain rename <chain> <name>  give a chain a name of your own (in a shell, not an agent's pane)
   matchblox unchain [<chain>]      leave your chain, or the one named (--all: every chain)
   matchblox chain --off|--on       take no chains and no notices, or take them again
+  matchblox switch <who> --account <name>  go on with the same conversation on another account
   matchblox switch <who> --agent <name>  run another agent in a session's pane (--extra, --handoff, --no-refresh, --anyway while it works)
   matchblox recover [<name>…]      the agents a lost tmux server ran, and what reopens (--all reopens each, --dir a moved folder, --json)
   matchblox scan [<folder>…|off]   find the Git repositories here for N, now and every 30 minutes (off: stop and forget)
@@ -507,7 +532,7 @@ func newFlags() (*flag.FlagSet, flags) {
 		noRefresh:  fl.Bool("no-refresh", false, "switch: do not ask an idle agent to write its task record first"),
 		branch:     fl.String("branch", "", "new: first add a worktree for this new branch, beside the repository"),
 		name:       fl.String("name", "", "new: the name of the session, its tmux session and its agent (default: the directory's)"),
-		account:    fl.String("account", "", "new: the account of the agent to start on (default: the default sign-in)"),
+		account:    fl.String("account", "", "new, switch: the account of the agent to start on (new: default, the default sign-in)"),
 		newAccount: fl.Bool("new-account", false, "new: make the --account, and sign in to it in the session"),
 		setup:      fl.String("setup", "", "new --new-account: like-default (default), copy or empty"),
 		all:        fl.Bool("all", false, "recover: reopen each conversation that can reopen; unchain: leave every chain"),

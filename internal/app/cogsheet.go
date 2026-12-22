@@ -25,6 +25,9 @@ func (m Model) cogSheetKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.cogSheet == nil {
 		return m, nil
 	}
+	if bkey.Matches(k, m.keys.accounts.Open) {
+		return m.openAccounts(), nil
+	}
 	if bkey.Matches(k, m.keys.side.Flip, m.keys.main.Back, m.keys.desk.Cog) {
 		m.cogSheet = nil
 	}

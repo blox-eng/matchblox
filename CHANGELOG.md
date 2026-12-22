@@ -6,6 +6,30 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Your accounts in one place.** Press `a` on Machine (`,` then `a` on the
+  desk) to see each Claude Code and Codex account with the login it holds,
+  its usage and its sessions. Add accounts, sign one in again, or remove
+  one there. Two accounts with one login say so. `matchblox accounts`
+  prints the same (#570, #569).
+- **Move a session to another account.** `A` on a Claude Code session picks
+  another account, and the same conversation goes on in the same pane.
+  `matchblox switch <who> --account <name>` does it from a shell (#650).
+- **Set up MCP servers once.** `c` on an account copies its MCP servers and
+  their sign-ins to your other Claude Code accounts, and a new account
+  starts with the default's. It never replaces one that is there.
+
+### Changed
+
+- **You can sign your default account in again from matchblox**, on a typed
+  `y`. Before, matchblox never touched the default sign-in.
+
+### Fixed
+
+- **An account trusts the folders your default trusts**, so a start or a
+  switch on it asks no trust question again (#719).
+
 ## [0.87.1] - 2026-12-17
 
 ### Fixed

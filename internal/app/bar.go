@@ -336,6 +336,8 @@ func (m Model) deskModeValue() string {
 		return "CONFIRM\ttake over?  " + m.keys.takeOver.Rest.Help().Key + " rest · " + m.keys.takeOver.Keep.Help().Key + " keep"
 	case m.keySheet != nil:
 		return "KEYS"
+	case m.accountSheet != nil:
+		return "ACCOUNTS"
 	case m.cogSheet != nil:
 		return "MACHINE"
 	}
@@ -345,7 +347,7 @@ func (m Model) deskModeValue() string {
 // deskModeOwned is a mode the list publishes. AGENT and SHELL are not:
 // the pane that has the keys writes those.
 func deskModeOwned(mode string) bool {
-	return strings.HasPrefix(mode, "CONFIRM") || mode == "KEYS" || mode == "MACHINE"
+	return strings.HasPrefix(mode, "CONFIRM") || mode == "KEYS" || mode == "MACHINE" || mode == "ACCOUNTS"
 }
 
 // syncDeskMode publishes a confirm or KEYS, and LIST again when that ends.

@@ -659,6 +659,8 @@ type Model struct {
 	barMode                   string            // @matchblox_mode: LIST, AGENT, …, or CONFIRM, KEYS, a tab, and the question
 	keySheet                  *keySheet         // the keys sheet over the list; nil while it is closed
 	cogSheet                  *cogSheet         // Machine over the list; nil while it is closed
+	accountSheet              *accountSheet     // the accounts over the screen; nil while it is closed
+	folderLogins              []state.Login     // the home host's accounts; nil: its service lists none
 	shellAsks                 int               // times the list asked for the shell
 	shells                    map[string]string // shellKey(host, agent pane) -> the shell pane under it
 	shellSeen                 map[string]bool   // host+pane already asked; a refresh does not ask twice
@@ -1153,7 +1155,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.homeStart, m.reviewNote, m.homeReviews, m.homeRules = st.StartBranch, st.ReviewNote, st.Reviews, st.Proposals
 		m.homeUnheld = st.Unheld
 		m.agents, m.renames, m.accounts, m.signIns = st.Agents, st.Renames, st.Accounts, st.SignIns
-		m.skipped = st.AccountsSkipped
+		m.skipped, m.folderLogins = st.AccountsSkipped, st.Logins
 		m.lastAccount, m.keptAgent = st.LastAccount, st.LastAgent
 		m.deskFrame = m.deskFrame || st.DeskFrame
 		m.applySpaceOption()
@@ -1482,6 +1484,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // result ends the act r answers. The caller reads the next message of the
 // conn r came on.
 func (m Model) result(r proto.Result) (Model, tea.Cmd) {
+	if mm, ok := m.accountResult(r); ok {
+		return mm, nil
+	}
 	m.endRec(r.ActID, r)
 	if m.settleResult(r) {
 		return m, nil
@@ -1813,6 +1818,8 @@ func (m Model) press(f layerID, k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		next, cmd = m.search(k)
 	case layerHeld:
 		next, cmd = m.answerTakeOver(k)
+	case layerAccounts:
+		next, cmd = m.accountsKey(k)
 	case layerScan:
 		next, cmd = m.answerScan(k)
 	case layerTakeOver:
@@ -1975,6 +1982,8 @@ func (m Model) key(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.expect(id, actMemRecover, s, "", !m.recoverOff(s))
 			return m.pairActed(action{rec: rec, host: s.Host}), cmd
 		}
+	case bkey.Matches(k, m.keys.accounts.Open) && m.tab == tabMachine:
+		return m.openAccounts(), nil
 	case bkey.Matches(k, mk.Mark):
 		if m.tab == tabGit {
 			m.mark()

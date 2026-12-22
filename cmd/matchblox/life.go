@@ -86,6 +86,7 @@ func mergeAct(doc state.Doc, words []string, from string) (proto.Act, error) {
 // when the flag was not given.
 type switchOpts struct {
 	agent   string
+	account string // the account to go on on; alone it moves the session there
 	handoff *string
 	extra   string // added to the default handoff
 	anyway  bool
@@ -119,8 +120,8 @@ func switchAct(doc state.Doc, words []string, o switchOpts, from string) (proto.
 	switch {
 	case len(words) == 0:
 		return proto.Act{}, errors.New("switch needs a session: " + usage)
-	case o.agent == "":
-		return proto.Act{}, errors.New("switch needs an agent: --agent claude, codex, opencode or cursor-agent")
+	case o.agent == "" && o.account == "":
+		return proto.Act{}, errors.New("switch needs an agent or an account: --agent claude, codex, opencode or cursor-agent, or --account <name>")
 	case len(words) > 1:
 		return proto.Act{}, errors.New("switch takes one session: " + usage)
 	}
@@ -131,7 +132,17 @@ func switchAct(doc state.Doc, words []string, o switchOpts, from string) (proto.
 	if sess.Pane == "" {
 		return proto.Act{}, fmt.Errorf("%s is outside tmux: nothing to switch", words[0])
 	}
+	move := o.account != "" && (o.agent == "" || o.agent == sess.Agent)
+	if move && (o.handoff != nil || strings.TrimSpace(o.extra) != "") {
+		return proto.Act{}, errors.New("a move goes on with the same conversation: drop --extra and --handoff")
+	}
+	if move {
+		o.agent = sess.Agent
+	}
 	sw := proto.SwitchAgent{Agent: o.agent, Handoff: proto.DefaultHandoff, Anyway: o.anyway, NoRefresh: o.noRefresh}
+	if move {
+		sw.Handoff = ""
+	}
 	sw.ExpectedPID, sw.ExpectedStart = sess.PID, sess.Start
 	if err := o.check(); err != nil {
 		return proto.Act{}, err
@@ -153,6 +164,9 @@ func switchAct(doc state.Doc, words []string, o switchOpts, from string) (proto.
 		if a := doc.LastAccount[agent]; a != "default" && slices.Contains(list, a) {
 			sw.Account = a
 		}
+	}
+	if o.account != "" {
+		sw.On, sw.Account = o.account, o.account
 	}
 	b, err := json.Marshal(sw)
 	if err != nil {
@@ -364,6 +378,17 @@ func sessionOf(ran [][]string) string {
 	return "the session"
 }
 
+// switchedWords say what a switch of who, which ran the agent from, did.
+func switchedWords(who, from string, o switchOpts) string {
+	switch {
+	case o.account == "":
+		return "switched " + who + " to " + o.agent
+	case o.agent == "" || o.agent == from:
+		return "moved " + who + " to " + o.account
+	}
+	return "switched " + who + " to " + o.agent + " on " + o.account
+}
+
 // cliSwitch switches the session's agent and, when jump is not nil, takes
 // the tmux client to its pane: only after the switch ran.
 func cliSwitch(words []string, o switchOpts, w io.Writer, path string, jump func(argv []string) error) error {
@@ -405,7 +430,11 @@ func cliSwitch(words []string, o switchOpts, w io.Writer, path string, jump func
 	if err != nil || res.Err != "" || len(res.Ran) == 0 {
 		return handOutcome(w, "switch", words[0], res, err)
 	}
-	if _, err := fmt.Fprintf(w, "switched %s to %s\n", words[0], o.agent); err != nil {
+	from := ""
+	if sess, err := resolve(doc, words[0]); err == nil {
+		from = sess.Agent
+	}
+	if _, err := fmt.Fprintln(w, switchedWords(words[0], from, o)); err != nil {
 		return err
 	}
 	for _, note := range res.Skipped {
