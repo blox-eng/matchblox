@@ -29,7 +29,7 @@ and the stoker. At the right it has what waits for you: `! 1 setup`,
 `✧ 2 tips`, `1 exited`, a host's trouble, and `R start again` after an
 update. A narrow bar shortens or leaves out some, says `+2 more`, and
 drops the plan first when nothing else fits; `↓` past the last row of the
-list walks to each part. A tap opens each in the middle, beside the list, and `esc` closes
+list walks to the tips, the setup and the rest. A tap opens each in the middle, beside the list, and `esc` closes
 it. Its right end says `? keys`, and a tap on that opens the keys. While the agent or the
 shell has the keys, `ctrl+q list` comes first. A confirm replaces the
 chips until you answer.

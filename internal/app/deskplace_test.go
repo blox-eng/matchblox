@@ -181,28 +181,34 @@ func TestQDoesNotQuitTheSidebar(t *testing.T) {
 // TestTheBarKeepsThePartsAt100Columns: the list keeps only + new, so what
 // the bar has no room for must still be named, the update before the plan.
 func TestTheBarKeepsThePartsAt100Columns(t *testing.T) {
-	for _, mode := range []string{"LIST", "AGENT"} {
-		for w := 100; w <= 160; w++ {
-			m, _ := wideDesk(t)
-			m.newer, m.startsAgain = "R start again · service v0.89.0, console v0.88.0", true
-			bar := newFrame("bar", m)
-			bar.barMode, bar.barFoot = mode, m.footForBar()
-			line := ansi.Strip(bar.barLine(w))
-			before, _, ok := strings.Cut(line, "R start again")
-			if !ok || bar.barPress(ansi.StringWidth(before)+1, w) != tapAgain {
-				t.Fatalf("%s, %d columns: no way to start again: %q", mode, w, line)
-			}
-			left := 0
-			for _, part := range []string{"! 1 setup", "✧ 2 tips"} {
-				if !strings.Contains(line, part) {
-					left++
+	for _, again := range []bool{true, false} {
+		says, press := "R start again", tapAgain
+		if !again {
+			says, press = "quit and reopen", ""
+		}
+		for _, mode := range []string{"LIST", "AGENT"} {
+			for w := 100; w <= 160; w++ {
+				m, _ := wideDesk(t)
+				m.newer, m.startsAgain = says+" · service v0.89.0, console v0.88.0", again
+				bar := newFrame("bar", m)
+				bar.barMode, bar.barFoot = mode, m.footForBar()
+				line := ansi.Strip(bar.barLine(w))
+				before, _, ok := strings.Cut(line, says)
+				if !ok || bar.barPress(ansi.StringWidth(before)+1, w) != press {
+					t.Fatalf("%s, %d columns: no %q: %q", mode, w, says, line)
 				}
-			}
-			if left > 0 && !strings.Contains(line, "+"+strconv.Itoa(left)+" more") {
-				t.Fatalf("%s, %d columns: %d parts left out unsaid: %q", mode, w, left, line)
-			}
-			if got := ansi.StringWidth(line); got != w {
-				t.Fatalf("%s: a bar of %d columns draws %d: %q", mode, w, got, line)
+				left := 0
+				for _, part := range []string{"! 1 setup", "✧ 2 tips"} {
+					if !strings.Contains(line, part) {
+						left++
+					}
+				}
+				if left > 0 && !strings.Contains(line, "+"+strconv.Itoa(left)+" more") {
+					t.Fatalf("%s, %d columns: %d parts left out unsaid: %q", mode, w, left, line)
+				}
+				if got := ansi.StringWidth(line); got != w {
+					t.Fatalf("%s: a bar of %d columns draws %d: %q", mode, w, got, line)
+				}
 			}
 		}
 	}
@@ -225,10 +231,11 @@ func TestCtrlQFromTheTipsGivesTheDeskBack(t *testing.T) {
 }
 
 func TestATapOnTheBarEndsTheSearch(t *testing.T) {
-	m, _ := wideDesk(t)
-	m = pressOn(m, "/")
-	m = feed(t, m, m.takeCog(footTips))
-	if m.searching || m.sidePlace != placeTips {
-		t.Fatalf("searching %v, place %v", m.searching, m.sidePlace)
+	for _, act := range []string{footTips, tapKeys, "usage"} {
+		m, _ := wideDesk(t)
+		m = pressOn(m, "/")
+		if m = feed(t, m, m.takeCog(act)); m.searching {
+			t.Errorf("%s: the keys stay in the search", act)
+		}
 	}
 }

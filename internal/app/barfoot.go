@@ -34,9 +34,10 @@ func (m Model) barShows() bool {
 func (m Model) footForBar() []barPart {
 	var out, tips, exited []barPart
 	if m.newer != "" {
-		p := barPart{Text: m.newer}
+		short, _, _ := strings.Cut(m.newer, " · ")
+		p := barPart{Text: m.newer, Short: short}
 		if m.startsAgain {
-			p.Press, p.Short = tapAgain, m.keys.main.StartAgain.Help().Key+" start again"
+			p.Press = tapAgain
 		}
 		out = append(out, p)
 	}
