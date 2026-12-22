@@ -10,8 +10,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Changed
 
-- **Machine and your accounts open in the middle of the desk**, beside the
-  list, not over it. `esc` brings the agent back. Each account's 5-hour use,
+- **Accounts open beside the list**, and so does Machine: in the middle of the
+  desk, not over the list. `esc` brings the agent back. Each account's 5-hour use,
   week and sessions stand in columns.
 - **A session's preview in the list reads as plain words**: the agent's bold
   and code marks are gone.
