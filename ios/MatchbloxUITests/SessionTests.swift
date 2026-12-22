@@ -365,7 +365,7 @@ final class SessionTests: XCTestCase {
         pickMode(app, "Plan")
         XCTAssertTrue(waitForValue(chip, "Plan"), app.debugDescription)
         let draft = app.descendants(matching: .any)["chat-draft"]
-        XCTAssertEqual(draft.placeholderValue ?? draft.value as? String, "Plan with Claude…")
+        XCTAssertEqual(draft.label, "Plan with Claude…", "the draft names the mode it writes in")
 
         pickMode(app, "Auto")
         XCTAssertTrue(app.staticTexts["Runs without asking. Switch?"].waitForExistence(timeout: 5), app.debugDescription)

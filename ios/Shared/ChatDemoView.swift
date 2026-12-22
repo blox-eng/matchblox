@@ -254,6 +254,7 @@ struct ChatDemoView: View {
                 .lineLimit(1...4)
                 .focused($composing)
                 .padding(.horizontal, 8)
+                .accessibilityLabel(chat.mode?.placeholder ?? "Message")
                 .accessibilityIdentifier("chat-draft")
             HStack(spacing: 4) {
                 Button { importing = true } label: {
