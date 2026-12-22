@@ -6,6 +6,21 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Machine and your accounts open in the middle of the desk**, beside the
+  list, not over it. `esc` brings the agent back. Each account's 5-hour use,
+  week and sessions stand in columns.
+- **A session's preview in the list reads as plain words**: the agent's bold
+  and code marks are gone.
+
+### Fixed
+
+- **Claude Code asks no trust question when you start or switch a session**
+  from matchblox. It asked about each new folder, and at every start about the
+  folder of matchblox's own brief. A repository just cloned still asks, and so
+  does a folder an agent chose.
+
 ## [0.88.0] - 2026-12-22
 
 ### Added
