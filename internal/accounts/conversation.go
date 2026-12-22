@@ -49,8 +49,9 @@ func CopyConversation(from, to, id string, now time.Time) (int64, error) {
 	if err := copyBeside(beside, filepath.Join(dir, id)); err != nil {
 		return 0, err
 	}
-	// The conversation goes last: with it there, all of it is there.
-	return int64(len(b)), putConversation(filepath.Join(dir, id+".jsonl"), b, now)
+	// The conversation goes last: with it there, all of it is there. Its size
+	// ends at its last whole line: the old agent may be writing the next one.
+	return int64(bytes.LastIndexByte(b, '\n') + 1), putConversation(filepath.Join(dir, id+".jsonl"), b, now)
 }
 
 // copyBeside copies the regular files of the folder a conversation keeps

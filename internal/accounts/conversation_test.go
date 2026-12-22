@@ -32,6 +32,17 @@ func TestCopyConversation(t *testing.T) {
 	}
 }
 
+// A move copies while the old agent runs: a line it is half way through
+// writing is not part of the copy's size, so the chat after the move
+// starts with that whole line and loses it on neither side.
+func TestCopyConversationDuringAWriteEndsAtTheLastWholeLine(t *testing.T) {
+	from, to := t.TempDir(), t.TempDir()
+	put(t, filepath.Join(from, "projects", "-src-api", conv+".jsonl"), "one\ntw")
+	if n, err := CopyConversation(from, to, conv, removedAt); err != nil || n != int64(len("one\n")) {
+		t.Fatalf("copied %d bytes, want %d: %v", n, len("one\n"), err)
+	}
+}
+
 func TestCopyConversationKeepsTheOlderCopy(t *testing.T) {
 	from, to := t.TempDir(), t.TempDir()
 	put(t, filepath.Join(from, "projects", "-src-api", conv+".jsonl"), "one\ntwo\n")
