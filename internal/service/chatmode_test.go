@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -29,31 +30,55 @@ func footerScreen(mode string) string {
 }
 
 // modePane is a fake Claude Code in a pane: each Shift+Tab moves it to the
-// next mode of cycle, and its screen shows the mode it is in.
+// next mode of cycle, and its screen shows the mode it is in, each press
+// lag late.
 type modePane struct {
 	mu      sync.Mutex
 	cycle   []string
-	at      int
-	presses int
+	presses []time.Time
+	lag     time.Duration
+	early   int // presses made while an earlier one did not show yet
 }
 
 func (m *modePane) press() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.presses++
-	m.at = (m.at + 1) % len(m.cycle)
+	now := time.Now()
+	if n := len(m.presses); n > 0 && now.Sub(m.presses[n-1]) < m.lag {
+		m.early++
+	}
+	m.presses = append(m.presses, now)
 }
 
 func (m *modePane) pressed() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.presses
+	return len(m.presses)
+}
+
+func (m *modePane) pressedEarly() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.early
+}
+
+// mode is the mode the agent is in, shown or not yet.
+func (m *modePane) mode() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cycle[len(m.presses)%len(m.cycle)]
 }
 
 func (m *modePane) screen() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return footerScreen(m.cycle[m.at])
+	shown := 0
+	for _, at := range m.presses {
+		if time.Since(at) >= m.lag {
+			shown++
+		}
+	}
+	return footerScreen(m.cycle[shown%len(m.cycle)])
 }
 
 // modeDesk is viewDesk with viewAPI's pane run by a fake Claude Code that
@@ -130,7 +155,7 @@ func TestAModeThatIsNotTheAgentsIsRefused(t *testing.T) {
 func TestASwitchThatNeverArrivesStopsAfterFivePresses(t *testing.T) {
 	_, p, m := modeDesk(t, "auto", "default", "acceptEdits") // no plan mode in this cycle
 	got := p.act(t, "never", modeAct(viewAPI.Pane, viewAPI, "plan"))
-	if want := "Couldn't switch to plan mode. Switch it in the terminal."; got.Err != want {
+	if want := "Couldn't switch to plan mode: Claude is in accept edits mode now. It runs without asking. Switch it in the terminal."; got.Err != want {
 		t.Fatalf("got %q, want %q", got.Err, want)
 	}
 	if n := m.pressed(); n != 5 {
@@ -510,4 +535,58 @@ func queuedOn(s *Service, pane string) nextMode {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.nextModes[pane]
+}
+
+// slowSettle makes a mode switch wait settle for each press to show.
+func slowSettle(t *testing.T, settle time.Duration) {
+	was := modeSettle
+	modeSettle = settle
+	t.Cleanup(func() { modeSettle = was })
+}
+
+// TestASlowRedrawNeverOvershootsTheMode: a footer that shows each press
+// after the switch stopped waiting must not draw another press; the
+// switch fails and names the mode the agent is left in.
+func TestASlowRedrawNeverOvershootsTheMode(t *testing.T) {
+	slowSettle(t, 50*time.Millisecond)
+	const stuck = "Couldn't switch to default mode: Claude is in bypass permissions mode now. It runs without asking. Switch it in the terminal."
+
+	t.Run("direct", func(t *testing.T) {
+		_, p, m := modeDesk(t, "plan", "bypassPermissions", "default", "acceptEdits")
+		m.lag = 80 * time.Millisecond
+		got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default"))
+		if m.pressedEarly() != 0 {
+			t.Fatalf("%d presses while one did not show yet", m.pressedEarly())
+		}
+		if got.Err != stuck || m.mode() != "bypassPermissions" {
+			t.Fatalf("got %q with the agent in %q, want %q", got.Err, m.mode(), stuck)
+		}
+	})
+
+	t.Run("queued", func(t *testing.T) {
+		s, p, m := modeDesk(t, "plan", "bypassPermissions", "default", "acceptEdits")
+		m.lag = 80 * time.Millisecond
+		publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+		if got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default")); got.Err != "" {
+			t.Fatalf("default: %q", got.Err)
+		}
+		endTurn(t, s, viewAPI)
+		if m.pressedEarly() != 0 {
+			t.Fatalf("%d presses while one did not show yet", m.pressedEarly())
+		}
+		if _, failed := nextOf(s, viewAPI); failed != stuck {
+			t.Fatalf("failed %q with the agent in %q, want %q", failed, m.mode(), stuck)
+		}
+	})
+
+	t.Run("in time", func(t *testing.T) {
+		_, p, m := modeDesk(t, "auto", "default", "acceptEdits", "plan")
+		m.lag = 20 * time.Millisecond
+		if got := p.act(t, "plan", modeAct(viewAPI.Pane, viewAPI, "plan")); got.Err != "" {
+			t.Fatalf("plan: %q", got.Err)
+		}
+		if m.pressedEarly() != 0 || m.mode() != "plan" || m.pressed() != 3 {
+			t.Fatalf("%d early of %d presses, agent in %q", m.pressedEarly(), m.pressed(), m.mode())
+		}
+	})
 }

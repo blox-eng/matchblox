@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/advice"
@@ -30,23 +31,69 @@ func (s *Service) switchMode(ctx context.Context, x sample.Session, mode string)
 	return s.switchModeHeld(ctx, x, mode)
 }
 
-// switchModeHeld is switchMode for a caller that holds x's pane.
+// switchModeHeld is switchMode for a caller that holds x's pane. It
+// presses only once the last press shows: a footer that does not change
+// within modeSettle ends the switch, so a slow redraw never draws a press
+// past the target. The target must still show a moment later.
 func (s *Service) switchModeHeld(ctx context.Context, x sample.Session, mode string) proto.Result {
 	defer s.kickScreens(x.Pane)
-	failed := refuseText("Couldn't switch to " + said.ModeLabel(mode) + ". Switch it in the terminal.")
 	now := s.paneMode(x)
 	for presses := 0; now != mode; presses++ {
 		if now == "" || presses == modePresses {
-			return failed
+			return s.modeFailed(ctx, x, mode, presses > 0)
 		}
 		res := s.Actions.Do(ctx, advice.Action{Label: "mode", Steps: [][]string{panes.Keys(x.Pane, "BTab")},
 			Guards: []advice.Guard{{PID: x.PID, StartTicks: x.Start}}}, "")
 		if res.Err != "" {
 			return res
 		}
-		now = s.awaitMode(ctx, x, now)
+		was := now
+		if now = s.awaitMode(ctx, x, was); now == was {
+			return s.modeFailed(ctx, x, mode, true)
+		}
+	}
+	if !sleepCtx(ctx, modeSettle/5) || s.paneMode(x) != mode {
+		return s.modeFailed(ctx, x, mode, false)
 	}
 	return proto.Result{}
+}
+
+// modeFailed is the refusal of a switch to mode that did not arrive. It
+// names the mode x's footer shows, read after a settle when a press may
+// still be on its way, and says so when that mode runs without asking.
+func (s *Service) modeFailed(ctx context.Context, x sample.Session, mode string, pressed bool) proto.Result {
+	words := "Couldn't switch to " + said.ModeLabel(mode)
+	if pressed {
+		sleepCtx(ctx, modeSettle)
+	}
+	if now := s.paneMode(x); now != "" {
+		words += ": Claude is in " + modeName(now) + " now."
+		if said.Widens(now) {
+			words += " It runs without asking."
+		}
+	} else {
+		words += "."
+	}
+	return refuseText(words + " Switch it in the terminal.")
+}
+
+// modeName is mode in words that end in "mode": "accept edits mode".
+func modeName(mode string) string {
+	label := said.ModeLabel(mode)
+	if strings.HasSuffix(label, " mode") {
+		return label
+	}
+	return label + " mode"
+}
+
+// sleepCtx waits d, and tells false when ctx ends first.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // paneMode is the mode x's pane shows now, or "".
@@ -67,10 +114,8 @@ func (s *Service) awaitMode(ctx context.Context, x sample.Session, was string) s
 		if now != was || !time.Now().Before(deadline) {
 			return now
 		}
-		select {
-		case <-ctx.Done():
+		if !sleepCtx(ctx, 20*time.Millisecond) {
 			return now
-		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }
