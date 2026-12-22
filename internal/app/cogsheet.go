@@ -34,17 +34,52 @@ func (m Model) cogSheetKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// sheetMax is the widest a sheet's rows go: past it their columns part.
+const sheetMax = 100
+
+// sheetPlace is where Machine and the accounts draw: the agent's place
+// beside the list, or the whole pane where the list has no room beside it.
+func (m Model) sheetPlace(w int) (x, pw int) {
+	if m.sideActive() {
+		if box := m.sideBoxAt(w); box.listW > 0 && box.chatW >= chatMin {
+			return box.chatX, box.chatW
+		}
+	}
+	return 0, w
+}
+
+// putSheet draws lines from the body's top at column x, pw wide, and
+// blanks the rest of the place.
+func putSheet(sc *drawn, x, pw int, lines []string) {
+	for i := max(sc.bodyTop, 0); i < len(sc.lines); i++ {
+		l := ""
+		if at := i - sc.bodyTop; at < len(lines) {
+			l = lines[at]
+		}
+		left := ansi.Truncate(sc.lines[i], x, "")
+		sc.lines[i] = left + strings.Repeat(" ", max(x-ansi.StringWidth(left), 0)) + fit(l, pw)
+	}
+}
+
 // paintCogSheet draws today's Machine over the list body. The header stays.
 // Rows the sheet does not cover stay, dimmed.
 func (m Model) paintCogSheet(sc *drawn, w int) {
-	if m.cogSheet == nil {
+	top := sc.bodyTop
+	if m.cogSheet == nil || top < 0 || top > len(sc.lines) {
+		return
+	}
+	if x, pw := m.sheetPlace(w); x > 0 {
+		lines, at := m.cogLines(min(pw, sheetMax))
+		room := len(sc.lines) - top - 2
+		shown := append([]string(nil), cogWindow(lines, room, at)...)
+		for len(shown) < room {
+			shown = append(shown, "")
+		}
+		keys := plainHints(hintFor(m.keys.accounts.Open, "accounts"), hintFor(m.keys.main.Back, "back"))
+		putSheet(sc, x, pw, append(shown, "", " "+m.st.muted.Render(keys)))
 		return
 	}
 	lines, at := m.cogLines(w)
-	top := sc.bodyTop
-	if top < 0 || top > len(sc.lines) {
-		return
-	}
 	for i := top; i < len(sc.lines); i++ {
 		sc.lines[i] = m.st.faint.Render(ansi.Strip(sc.lines[i]))
 	}
