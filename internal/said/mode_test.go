@@ -51,3 +51,18 @@ func TestOnlyAnAgentsOwnModesAreModes(t *testing.T) {
 		t.Errorf("ModeLabel(plan) = %q", got)
 	}
 }
+
+// TestModeReadsTheBypassFooterAsCaptured: the screen of Claude Code started
+// with --dangerously-skip-permissions, as the owner captured it on
+// 2026-12-22. A status line sits between the input box and the footer.
+func TestModeReadsTheBypassFooterAsCaptured(t *testing.T) {
+	screen := "                                        ◐ medium · /effort\n" +
+		"──────────────────────\n" +
+		"❯ Try \"fix typecheck errors\"\n" +
+		"──────────────────────\n" +
+		"  Opus 5.6 api\n" +
+		"  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents\n"
+	if got := Mode(screen, "claude"); got != "bypassPermissions" {
+		t.Errorf("got %q, want bypassPermissions", got)
+	}
+}
