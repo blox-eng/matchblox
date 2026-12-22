@@ -133,7 +133,13 @@ func query(owner, name string, numbers []int, history, open bool) string {
 		fmt.Fprintf(&b, " pr%d:pullRequest(number:%d){...pr}", n, n)
 	}
 	b.WriteString("}}")
-	b.WriteString(`fragment suite on CheckSuite{status conclusion updatedAt workflowRun{createdAt workflow{name}}}`)
+	// GitHub refuses a query whose fragment nothing uses.
+	if history || len(numbers) > 0 {
+		b.WriteString(`fragment suite on CheckSuite{status conclusion updatedAt workflowRun{createdAt workflow{name}}}`)
+	}
+	if len(numbers) == 0 {
+		return b.String()
+	}
 	b.WriteString(`fragment pr on PullRequest{number title url state isDraft mergeable mergeStateStatus reviewDecision ` +
 		`baseRefName headRefName isCrossRepository headRefOid createdAt mergedAt autoMergeRequest{enabledAt} ` +
 		`mergeCommit{oid checkSuites(first:30){nodes{...suite}}} ` +

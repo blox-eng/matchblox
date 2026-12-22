@@ -28,7 +28,7 @@ func Of(s sample.Session, asking bool, ship *ships.Ship, accts []limits.Account,
 		return Reason{}
 	}
 	switch {
-	case ship != nil && ship.Kind == ships.WaitsForYou && ship.Note == ships.NoteWaitsForMerge:
+	case ship != nil && ship.Kind == ships.WaitsForYou && (ship.Note == ships.NoteWaitsForMerge || ship.Note == ships.NoteNoChecks):
 		return Reason{fmt.Sprintf("#%d waits your merge", ship.Number), "accent"}
 	case ship != nil && ship.Kind == ships.Stuck && ship.Failed != "":
 		return Reason{"CI red · " + ship.Failed, "neg"}

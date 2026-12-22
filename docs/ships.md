@@ -69,19 +69,22 @@ state in words:
 | `waits for a required check` | Its checks passed, but a branch rule still blocks the merge. |
 | `checking mergeability` | GitHub has not worked out yet whether it merges. |
 | `green · waits for your merge` | Every check passed: `p` merges it. |
+| `no checks · waits for your merge` | It can merge, but no check ran on it. It never says green: nothing tested it. `p` merges it. |
 | `auto-merge on` | It merges by itself. |
 | `merged · deploying · 2h` | Merged, and a run on the merge commit has been going for 2 hours. |
 | `merged · deploy queued · 1h` | Merged, and the runs on the merge commit have waited an hour to start. |
-| `live` | Every run on the merge commit finished, and none failed. |
+| `live` | Every run on the merge commit finished, none failed, and one of them deploys. |
+| `merged` | The same, but matchblox knows no run that deploys. |
 | `state unknown · <why>` | GitHub could not be read, or not lately. Nothing is guessed. |
 
 A failed, cancelled or skipped run counts when a newer run of the same
 workflow on the default branch passed: the default branch is healthy, and a
 newer deploy carried the change. A ship that
-went live leaves the list at the end of that day.
+is live or merged for good leaves the list at the end of that day.
 
-To count only the workflows that deploy a repository, name them in the
-[config](config.md):
+A run deploys when the name of its workflow says so: `deploy`, `release` or
+`publish`. To count only the workflows that deploy a repository, name them in
+the [config](config.md):
 
 ```toml
 [ships.deploy]

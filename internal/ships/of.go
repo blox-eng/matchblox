@@ -38,8 +38,21 @@ func Rank(sh Ship) int {
 		return 1
 	case sh.Stage < StageMerged:
 		return 2
-	case sh.Stage < StageLive:
+	case sh.Kind != Done:
 		return 3
 	}
 	return 4
+}
+
+// Reached is the stage a ship counts as for one who waits for it. With no
+// checks to run it is as green as it gets, and with no known deploy a merge
+// that is done is as live as it gets: waiting longer would never end.
+func (sh Ship) Reached() int {
+	switch {
+	case sh.Note == NoteNoChecks:
+		return StageGreen
+	case sh.Stage == StageMerged && sh.Kind == Done:
+		return StageLive
+	}
+	return sh.Stage
 }

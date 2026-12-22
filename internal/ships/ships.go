@@ -51,6 +51,12 @@ type Ship struct {
 	Stage    int        `json:"stage"`    // StageOpen … StageLive
 	Kind     string     `json:"kind"`     // running | waits-for-you | stuck | done | unknown
 	Note     string     `json:"note"`
+	// Word is the state in a word or two, for a row of the list: "ci 6/9",
+	// "merge?". Empty from a service that sends none.
+	Word string `json:"word,omitempty"`
+	// ReadAt is when GitHub last answered, set only while the state is old:
+	// it says how old.
+	ReadAt time.Time `json:"read_at,omitzero"`
 	// Failed is the name of the check that failed, when one did.
 	Failed string   `json:"failed,omitempty"`
 	Stages [5]Stage `json:"stages"`
@@ -97,7 +103,7 @@ const (
 	// evidenceFor: older evidence starts no ship, so a long transcript
 	// read for the first time does not wake every PR it ever touched.
 	evidenceFor = 14 * 24 * time.Hour
-	// stuckFor: a merge that never went live leaves the list after a day.
+	// stuckFor: a merge that was never done leaves the list after a day.
 	stuckFor = 24 * time.Hour
 	// forgetAfter drops what the store keeps about finished PRs and gone
 	// transcripts.
@@ -797,7 +803,7 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 			p.Done = true // no such pull request in this repository, or closed
 		default:
 			p.Facts = f
-			if tr := track(*f, t.deploy(repo), now); tr.Stage == StageLive {
+			if tr := track(*f, t.deploy(repo), now); tr.Kind == Done {
 				p.LiveAt = tr.LiveAt
 			}
 		}
@@ -849,8 +855,8 @@ func (t *Tracker) pause(ctx context.Context, now time.Time) {
 	}
 }
 
-// report builds the list. A live ship stays until the end of the day it
-// went live; a merge that never went live, a day after it merged.
+// report builds the list. A done ship stays until the end of the day it
+// was done; a merge that never was, a day after it merged.
 func (t *Tracker) report(now time.Time) Report {
 	rep := Report{At: now, Ships: []Ship{}, Unknown: t.reason}
 	for repo, w := range t.failed {
@@ -906,19 +912,23 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 			s.Repo = m[1] + "/" + m[2] // the case GitHub names it in
 		}
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
+		s.Word = tr.Word
 		if at := tr.Stages[tr.Stage].At; !at.IsZero() {
 			s.Since = at
 		} else if !f.Created.IsZero() {
 			s.Since = f.Created
 		}
-		if tr.Note == NoteWaitsForMerge && f.HeadOID != "" {
-			// Pinned to the head that was read green: a push since fails it.
+		if (tr.Note == NoteWaitsForMerge || tr.Note == NoteNoChecks) && f.HeadOID != "" {
+			// Pinned to the head that was read: a push since fails it.
 			s.Merge = []string{"gh", "pr", "merge", strconv.Itoa(p.Number), "--" + f.Method, "--match-head-commit", f.HeadOID, "-R", s.Repo}
 		}
 	}
 	// A merge is offered only on a fresh read: not while paused, not when
 	// the repository's last poll failed, not two polls after the last read.
 	stale := p.Facts != nil && now.Sub(p.Facts.Fetched) > 2*PollEvery
+	if stale && p.inFlight() {
+		s.ReadAt = p.Facts.Fetched
+	}
 	switch {
 	case !p.inFlight():
 	case paused:

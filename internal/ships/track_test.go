@@ -2,6 +2,7 @@ package ships
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -47,7 +48,8 @@ func TestTrack(t *testing.T) {
 		{"green, auto-merge on", open(func(f *facts) { f.AutoMerge = true }), nil, StageGreen, Running, "auto-merge on"},
 		{"review requested", open(func(f *facts) { f.Review = "REVIEW_REQUIRED" }), nil, StageGreen, WaitsForYou, "waits for review"},
 		{"changes requested", open(func(f *facts) { f.Review = "CHANGES_REQUESTED" }), nil, StageGreen, Stuck, "changes requested"},
-		{"no checks, nothing blocks", open(func(f *facts) { f.Checks = checks{} }), nil, StageGreen, WaitsForYou, "green · waits for your merge"},
+		{"no checks, nothing blocks", open(func(f *facts) { f.Checks = checks{} }), nil, StageOpen, WaitsForYou, "no checks · waits for your merge"},
+		{"no checks, a review holds it", open(func(f *facts) { f.Checks, f.Review = checks{}, "REVIEW_REQUIRED" }), nil, StageOpen, WaitsForYou, "waits for review"},
 		{"no checks yet", open(func(f *facts) { f.Checks, f.MergeState = checks{}, "BLOCKED" }), nil, StageOpen, Running, "no checks yet"},
 		{"green, a branch rule blocks it", open(func(f *facts) { f.MergeState = "BLOCKED" }), nil, StageCI, Running, "waits for a required check"},
 		{"green, blocked by a review", open(func(f *facts) { f.MergeState, f.Review = "BLOCKED", "REVIEW_REQUIRED" }), nil, StageGreen, WaitsForYou, "waits for review"},
@@ -96,7 +98,10 @@ func TestLive(t *testing.T) {
 		{"a named deploy workflow skipped, then superseded", merged(done("Release", "SKIPPED", "success")), []string{"Release"}, Done, "live"},
 		{"only the named workflows count", merged(done("Release", "SUCCESS", ""), done("Lint", "FAILURE", "")), []string{"Release"}, Done, "live"},
 		{"no runs yet, just merged", func() facts { f := merged(); f.Merged = now.Add(-time.Minute); return f }(), nil, Running, "merged · deploying · 1m"},
-		{"no runs at all", merged(), nil, Done, "live"},
+		{"no runs at all: nothing known deploys it", merged(), nil, Done, "merged"},
+		{"only runs that deploy nothing", merged(done("CI", "SUCCESS", "")), nil, Done, "merged"},
+		{"a named deploy that never ran", merged(done("CI", "SUCCESS", "")), []string{"Release"}, Done, "merged"},
+		{"a workflow whose name says it deploys", merged(done("Deploy to production", "SUCCESS", "")), nil, Done, "live"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -104,8 +109,11 @@ func TestLive(t *testing.T) {
 			if tr.Kind != c.kind || tr.Note != c.note {
 				t.Fatalf("got %s %q, want %s %q", tr.Kind, tr.Note, c.kind, c.note)
 			}
-			if c.kind == Done && (tr.Stage != StageLive || tr.LiveAt.IsZero() || tr.Stages[StageLive].At.IsZero()) {
-				t.Fatalf("live without its time: %+v", tr)
+			if c.kind == Done && tr.LiveAt.IsZero() {
+				t.Fatalf("done without its time: %+v", tr)
+			}
+			if live := c.note == "live"; live != (tr.Stage == StageLive) || live != !tr.Stages[StageLive].At.IsZero() {
+				t.Fatalf("%q at stage %d: %+v", c.note, tr.Stage, tr)
 			}
 		})
 	}
@@ -233,6 +241,50 @@ func TestShipFailedName(t *testing.T) {
 	} {
 		if got := track(f, nil, now).Failed; got != "" {
 			t.Errorf("%s: failed %q", name, got)
+		}
+	}
+}
+
+// TestWord: the one word of a pull request's state in a row of the list.
+func TestWord(t *testing.T) {
+	for want, f := range map[string]facts{
+		"ci 6/9":     open(func(f *facts) { f.Checks.Completed = 6 }),
+		"ci failed":  open(func(f *facts) { f.Checks.Failed, f.Checks.FailedName = 1, "e2e-web" }),
+		"conflicts":  open(func(f *facts) { f.Mergeable = "CONFLICTING" }),
+		"behind":     open(func(f *facts) { f.MergeState = "BEHIND" }),
+		"draft":      open(func(f *facts) { f.Draft = true }),
+		"no checks":  open(func(f *facts) { f.Checks = checks{} }),
+		"open":       open(func(f *facts) { f.Checks, f.MergeState = checks{}, "BLOCKED" }),
+		"changes":    open(func(f *facts) { f.Review = "CHANGES_REQUESTED" }),
+		"review":     open(func(f *facts) { f.Review = "REVIEW_REQUIRED" }),
+		"blocked":    open(func(f *facts) { f.MergeState = "BLOCKED" }),
+		"checking":   open(func(f *facts) { f.Mergeable = "UNKNOWN" }),
+		"auto-merge": open(func(f *facts) { f.AutoMerge = true }),
+		"merge?":     open(nil),
+		"deploying":  merged(run{Workflow: "Release", Status: "QUEUED"}),
+		"no deploy":  merged(done("Release", "FAILURE", "")),
+		"merged":     merged(done("CI", "SUCCESS", "")),
+		"live":       merged(done("Release", "SUCCESS", "")),
+	} {
+		if got := track(f, nil, now).Word; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+// TestQueryUsesWhatItDefines: GitHub refuses a query with a fragment that
+// nothing uses, so a repository asked only for its open pull requests was
+// never read.
+func TestQueryUsesWhatItDefines(t *testing.T) {
+	for _, c := range []struct {
+		numbers []int
+		history bool
+		pr      bool
+		suite   bool
+	}{{nil, false, false, false}, {nil, true, false, true}, {[]int{7}, false, true, true}} {
+		q := query("o", "app", c.numbers, c.history, true)
+		if strings.Contains(q, "fragment pr ") != c.pr || strings.Contains(q, "fragment suite ") != c.suite {
+			t.Errorf("numbers %v, history %v: %s", c.numbers, c.history, q)
 		}
 	}
 }
