@@ -49,7 +49,7 @@ func Rank(sh Ship) int {
 // that is done is as live as it gets: waiting longer would never end.
 func (sh Ship) Reached() int {
 	switch {
-	case sh.Note == NoteNoChecks:
+	case sh.Untested && sh.Stage < StageGreen:
 		return StageGreen
 	case sh.Stage == StageMerged && sh.Kind == Done:
 		return StageLive

@@ -98,27 +98,31 @@ func (m Model) shipInk(sh proto.Ship) lipgloss.Style {
 	return m.st.warn
 }
 
-// shipWord is a pull request's state in a word or two, with the age of a
-// reading that is old.
-func (m Model) shipWord(sh proto.Ship) string {
-	word := sh.Word
+// shipWord is a pull request's state in a word or two. A service of an
+// older release sends no word: its kind, its note and its stage say it.
+func shipWord(sh proto.Ship) string {
+	starts := func(s string) bool { return strings.HasPrefix(sh.Note, s) }
 	switch {
-	case word == "" && sh.Kind == shipUnknown:
-		word = "no reading"
-	case word != "": // the rest are of a service that sends no word
-	case sh.Kind == shipStuck && strings.HasPrefix(sh.Note, "CI failed"):
-		word = "ci failed"
+	case sh.Word != "":
+		return reviewVisible(sh.Word)
+	case sh.Kind == shipUnknown:
+		return "no reading"
+	case sh.Kind == shipStuck && starts("CI failed"):
+		return "ci failed"
+	case sh.Kind == shipStuck && starts("conflicts"):
+		return "conflicts"
+	case sh.Kind == shipStuck && starts("behind"):
+		return "behind"
 	case sh.Kind == shipStuck:
-		word = "stuck"
+		return "stuck"
+	case sh.Kind == shipWaits && starts("waits for review"):
+		return "review"
 	case sh.Kind == shipWaits:
-		word = "merge?"
+		return "merge?"
 	case sh.Stage >= 0 && sh.Stage < len(stageNames):
-		word = stageNames[sh.Stage]
+		return stageNames[sh.Stage]
 	}
-	if !sh.ReadAt.IsZero() {
-		word += " · " + brief(m.now().Sub(sh.ReadAt)) + " old"
-	}
-	return word
+	return ""
 }
 
 // shipTrack draws the five stages: ● passed, ◉ now (✕ when stuck), ○ to come.
@@ -167,8 +171,9 @@ func (m Model) actWord(s sample.Session) (string, lipgloss.Style) {
 
 // sideRight is the right end of a row: an act on its way or a review, else
 // the pull request that needs the person most and how many more there are,
-// else the time in state.
-func (m Model) sideRight(s sample.Session, number bool) string {
+// else the time in state. whole adds the pull request's number and the age
+// of an old reading, which the open row has too.
+func (m Model) sideRight(s sample.Session, whole bool) string {
 	if word, ink := m.actWord(s); word != "" {
 		return ink.Render(word)
 	}
@@ -182,8 +187,12 @@ func (m Model) sideRight(s sample.Session, number bool) string {
 		}
 		return m.st.muted.Render(m.sideAge(s))
 	}
-	out := m.shipInk(shs[0]).Render(m.shipWord(shs[0]))
-	if number {
+	word := shipWord(shs[0])
+	if at := shs[0].ReadAt; whole && !at.IsZero() {
+		word += " · " + brief(m.now().Sub(at)) + " old"
+	}
+	out := m.shipInk(shs[0]).Render(word)
+	if whole {
 		out = m.st.muted.Render("#"+strconv.Itoa(shs[0].Number)) + " " + out
 	}
 	if n := len(shs) - 1; n > 0 {
@@ -195,6 +204,9 @@ func (m Model) sideRight(s sample.Session, number bool) string {
 // minName is the width a row keeps for the name: under it the pull request's
 // number goes, and the open row has it.
 const minName = 14
+
+// minCut is what a row keeps of the name whatever stands at the right.
+const minCut = 6
 
 // sideRow is a session's row: the selection mark, the number, the link in
 // its chain, its state, its agent and its name, then its pull request. An
@@ -243,6 +255,9 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if room() < min(lipgloss.Width(title), minName) {
 		right = m.sideRight(s, false)
 	}
+	if cut := min(lipgloss.Width(title), minCut) - room(); cut > 0 {
+		right = ansi.Truncate(right, max(lipgloss.Width(right)-cut, 0), "…")
+	}
 	lines := []string{spread(left+name.Render(ansi.Truncate(title, max(room(), 1), "…"))+tie, right+" ", w)}
 	if !open {
 		return lines
@@ -288,7 +303,7 @@ func (m Model) rowDetail(s sample.Session, w int) []string {
 	for _, k := range m.chainsWith(s) {
 		mates, _ := m.members(k)
 		mates = slices.DeleteFunc(slices.Clone(mates), func(o sample.Session) bool { return paneOf(o) == paneOf(s) })
-		out = append(out, m.st.accent.Render("≋")+" "+muted.Render(m.chainLabel(k))+"  "+m.stateTally(mates))
+		out = append(out, m.st.accent.Render("≋")+" "+muted.Render(reviewVisible(m.chainLabel(k)))+"  "+m.stateTally(mates))
 	}
 	if v, ok := m.inboxOf(s); ok {
 		n := strconv.Itoa(v.Inbox)
@@ -352,10 +367,6 @@ func (m Model) sideAge(s sample.Session) string {
 	case sideWork, sideBlind:
 		return ""
 	case sideBack:
-		if s.StatusAt.IsZero() {
-			return ""
-		}
-		d = m.now().Sub(s.StatusAt)
 		if d >= time.Minute {
 			return brief(d)
 		}
@@ -430,8 +441,8 @@ func (m Model) chainGroups(listed []sample.Session, once func(chainKey, []state.
 			seen, unseen := m.members(k)
 			seen = slices.DeleteFunc(slices.Clone(seen), func(s sample.Session) bool { return !in[paneOf(s)] })
 			u := sideUnit{chain: k, waiting: once(k, m.waitsOf(k, unseen))}
-			if len(seen)+len(u.waiting) < 2 {
-				continue
+			if len(seen) < 2 && len(u.waiting) == 0 {
+				continue // one session on its own; a member that waits always shows
 			}
 			for _, s := range seen {
 				if first, had := placed[paneOf(s)]; had {
@@ -476,7 +487,7 @@ func (m Model) elsewhereLine(e elsewhere, w int, link sideLink) string {
 	}
 	first, _ := linkOf(link.i, link.n, false)
 	left := "   " + ink.Render(first) + " " + m.sideMatch(e.s, m.sideStateOf(e.s)) + " "
-	text := m.sideTitle(e.s) + " · in " + m.chainLabel(e.in)
+	text := m.sideTitle(e.s) + " · in " + reviewVisible(m.chainLabel(e.in))
 	return fit(left+m.st.faint.Render(ansi.Truncate(text, max(w-lipgloss.Width(left), 0), "…")), w)
 }
 
@@ -503,5 +514,5 @@ func (m Model) groupHead(g sideGroup, n int, count, lit bool, w int) string {
 		right = strings.TrimSpace(right + " " + m.st.wait.Render("◌"+strconv.Itoa(ws)))
 	}
 	right += fold + " "
-	return spread(" "+name.Render(ansi.Truncate("≋ "+m.chainLabel(g.chain), max(w-lipgloss.Width(right)-2, 1), "…")), right, w)
+	return spread(" "+name.Render(ansi.Truncate("≋ "+reviewVisible(m.chainLabel(g.chain)), max(w-lipgloss.Width(right)-2, 1), "…")), right, w)
 }

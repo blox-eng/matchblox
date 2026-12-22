@@ -121,6 +121,7 @@ func TestTheRowSaysThePullRequestThatNeedsYouMost(t *testing.T) {
 func TestAShellLeftBehindIsNoWork(t *testing.T) {
 	s := boardMatch("hearth-api", time.Hour)
 	s.Reported, s.Status, s.StatusAt = true, sample.StatusShell, boardAt.Add(-18*time.Hour)
+	s.Idle = 18 * time.Hour
 	m := boardModel(t, boardState(s))
 	s = m.all.sessions[0]
 	if h := m.sideStateOf(s); h != sideBack {
@@ -137,10 +138,15 @@ func TestAShellLeftBehindIsNoWork(t *testing.T) {
 // TestASessionNothingReadsSaysSo and is never idle.
 func TestASessionNothingReadsSaysSo(t *testing.T) {
 	s := boardMatch("claude", time.Hour)
-	s.Pane, s.Target, s.SessionID, s.Status, s.Idle = "", "", "", "", 0
+	s.Pane, s.Target, s.SessionID, s.Status, s.Context, s.Idle = "", "", "", "", "unknown", 0
 	m := boardModel(t, boardState(s))
 	if got := plainLines(m.sideRow(m.all.sessions[0], 50, false, sideLink{}))[0]; !strings.Contains(got, "? ") || strings.Contains(got, "now") {
 		t.Fatalf("row %q", got)
+	}
+	s.Pane, s.Target = "%7", "w:claude" // its first sample, or a pane that could not be read
+	m = boardModel(t, boardState(s))
+	if h := m.sideStateOf(m.all.sessions[0]); h != sideBlind {
+		t.Fatalf("in a pane: %s", h)
 	}
 }
 
@@ -318,5 +324,67 @@ func TestAFullContextHidesNoState(t *testing.T) {
 		if got := ansi.Strip(m.sideMatch(s, h)); got != want {
 			t.Errorf("%s: %q, want %q", h, got, want)
 		}
+	}
+}
+
+// TestAShellLeftBehindHidesNothing: the shell's group came before a merge
+// that waits for you, and after a day the session was idle (#737).
+func TestAShellLeftBehindHidesNothing(t *testing.T) {
+	s := boardMatch("hearth-api", time.Hour)
+	s.Reported, s.Status, s.StatusAt, s.Idle = true, sample.StatusShell, boardAt.Add(-3*time.Hour), 5*time.Minute
+	st := boardState(s)
+	st.Ships.Ships = []proto.Ship{shipFor(s, 4551, shipWaits, "green · waits for your merge", 2, time.Hour)}
+	m := boardModel(t, st)
+	if h := m.sideStateOf(m.all.sessions[0]); h != sideNeed || m.needCount() != 1 {
+		t.Errorf("a merge waits: %s, need %d", h, m.needCount())
+	}
+	st.Ships.Ships[0].Kind = shipStuck
+	m = boardModel(t, st)
+	if h := m.sideStateOf(m.all.sessions[0]); h != sideBack {
+		t.Errorf("stuck, and the shell may fix it: %s", h)
+	}
+	if got := m.sideAge(m.all.sessions[0]); got != "5m" {
+		t.Errorf("age %q, want the time since the turn ended", got)
+	}
+	s.Idle = 30 * time.Hour
+	m = boardModel(t, boardState(s))
+	if h := m.sideStateOf(m.all.sessions[0]); h != sideBack {
+		t.Errorf("after a day: %s", h)
+	}
+}
+
+// TestAnOldReadingLeavesTheName: the age and the count took the whole row.
+func TestAnOldReadingLeavesTheName(t *testing.T) {
+	s := boardMatch("hearth-api", time.Hour)
+	st := boardState(s)
+	for n := range 5 {
+		sh := shipFor(s, 4551+n, shipStuck, "CI failed · lint", 1, time.Hour)
+		sh.Word, sh.ReadAt = "ci failed", boardAt.Add(-12*time.Minute)
+		st.Ships.Ships = append(st.Ships.Ships, sh)
+	}
+	m := boardModel(t, st)
+	for w := 24; w <= 60; w++ {
+		l := plainLines(m.sideRow(m.all.sessions[0], w, false, sideLink{i: 0, n: 3}))[0]
+		if !strings.Contains(l, "✻ hea") || ansi.StringWidth(l) > w {
+			t.Fatalf("width %d: %q", w, l)
+		}
+	}
+}
+
+// TestAnotherServicesWords: a peer's word is text from another machine, and
+// an old service sends none.
+func TestAnotherServicesWords(t *testing.T) {
+	for want, sh := range map[string]proto.Ship{
+		"review":    {Kind: shipWaits, Stage: 2, Note: "waits for review"},
+		"merge?":    {Kind: shipWaits, Stage: 2, Note: "green · waits for your merge"},
+		"conflicts": {Kind: shipStuck, Stage: 1, Note: "conflicts with main"},
+		"behind":    {Kind: shipStuck, Stage: 1, Note: "behind main"},
+	} {
+		if got := shipWord(sh); got != want {
+			t.Errorf("%q: %q, want %q", sh.Note, got, want)
+		}
+	}
+	if got := shipWord(proto.Ship{Word: "ci\n6/9\x1b[2J"}); strings.ContainsAny(got, "\n\x1b") {
+		t.Errorf("a raw word: %q", got)
 	}
 }

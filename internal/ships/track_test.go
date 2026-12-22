@@ -101,6 +101,8 @@ func TestLive(t *testing.T) {
 		{"no runs at all: nothing known deploys it", merged(), nil, Done, "merged"},
 		{"only runs that deploy nothing", merged(done("CI", "SUCCESS", "")), nil, Done, "merged"},
 		{"a named deploy that never ran", merged(done("CI", "SUCCESS", "")), []string{"Release"}, Done, "merged"},
+		{"a deploy that skipped deployed nothing", merged(done("Deploy to production", "SKIPPED", ""), done("CI", "SUCCESS", "")), nil, Done, "merged"},
+		{"a deploy that skipped, then a newer one ran", merged(done("Deploy to production", "SKIPPED", "success")), nil, Done, "live"},
 		{"a workflow whose name says it deploys", merged(done("Deploy to production", "SUCCESS", "")), nil, Done, "live"},
 	}
 	for _, c := range cases {

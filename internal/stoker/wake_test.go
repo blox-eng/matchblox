@@ -101,3 +101,23 @@ func TestCoalesceMergesRepeats(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// TestAWakeClaimsNoCheckAndNoDeploy: a ship with no checks can merge, and a
+// merge with no known deploy is done. The line says so, and names no stage
+// that the ship is not at.
+func TestAWakeClaimsNoCheckAndNoDeploy(t *testing.T) {
+	look := func(sh ships.Ship) Seen {
+		sh.Repo, sh.Number = "o/app", 7
+		return Look(nil, nil, nil, &ships.Report{Ships: []ships.Ship{sh}}, nil, time.Time{}, "")
+	}
+	ci := look(ships.Ship{Stage: ships.StageCI, Kind: ships.Running})
+	for want, sh := range map[string]ships.Ship{
+		"#7: " + ships.NoteNoChecks: {Stage: ships.StageOpen, Kind: ships.WaitsForYou, Note: ships.NoteNoChecks, Untested: true},
+		"#7: merged":                {Stage: ships.StageMerged, Kind: ships.Done, Note: "merged"},
+		"#7 moved to live":          {Stage: ships.StageLive, Kind: ships.Done, Note: "live"},
+	} {
+		if got := Changes(ci, look(sh), nil, ""); len(got) != 1 || got[0] != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

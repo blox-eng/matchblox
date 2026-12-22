@@ -110,12 +110,12 @@ merged, live. `→` opens the row, with each ship on its track.
 | `merged`, `live` | Merged and done, or merged and deployed. |
 | `ci 6/9 · 6m old` | GitHub did not answer for 6 minutes. This is what it said last. |
 
-A ship that waits for your merge, or is stuck while its
-session does not work, puts the session in `NEEDS YOU`. See [The list](console.md#the-list).
+A ship that waits for your merge, or is stuck while its session does not
+work and left no shell running, puts the session in `NEEDS YOU`. See [The list](console.md#the-list).
 
 | Key | What it does |
 |---|---|
-| `p` | In the list, merges the chosen session's leading ship when it waits for your merge: a box shows `gh pr merge <n> --squash --match-head-commit <sha>` (the repository's merge method, pinned to the commit that was read green), and a typed `y` runs it. It is offered only on a read from the last two minutes. On any other session it says `no ship of <name> waits for a merge`. |
+| `p` | In the list, merges the chosen session's leading ship when it waits for your merge: a box shows `gh pr merge <n> --squash --match-head-commit <sha>` (the repository's merge method, pinned to the commit that was read), and a typed `y` runs it. It is offered only on a read from the last two minutes. On any other session it says `no ship of <name> waits for a merge`. |
 | `Ctrl+O` | Goes into the pane of the session that drives the ship, to tell it what to do. |
 
 `matchblox merge <who>` is the CLI twin of `p`: it merges the same leading

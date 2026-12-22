@@ -251,3 +251,17 @@ func TestAWhollyHeldChainDrawsNoEmptyChain(t *testing.T) {
 		t.Fatalf("groups %+v, want HELD alone with three rows", gs)
 	}
 }
+
+// TestByChainKeepsEachWaitingMember: a member that waits for recover with no
+// live mate was in no chain and in no group.
+func TestByChainKeepsEachWaitingMember(t *testing.T) {
+	for n := 1; n <= 3; n++ {
+		names := []string{"kindle-web", "flint-auth", "wick-mobile"}
+		m := waitingLogin(t, names[:n]...)
+		m.all.sessions = nil
+		m = m.byChain()
+		if list := listOf(m); strings.Count(list, "◌ ") != n || len(m.sideWalk()) != n {
+			t.Errorf("%d wait: the list walks %d:\n%s", n, len(m.sideWalk()), list)
+		}
+	}
+}

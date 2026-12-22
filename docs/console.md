@@ -80,7 +80,7 @@ match of that group is in its `WORKING`:
 |---|---|
 | `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. A pull request it drives waits for your merge, and it does not work. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`) and it does not work. Or its turn ended today and it waits for input (`waits`, `paused`). Or its change has a review card: see [Review before the push](review.md). |
 | `WORKING` | A turn runs (`busy`), or its subagents do (`agents`, `tests`). |
-| `IN BACKGROUND` | Its turn ended, and a shell it started still runs. The row says for how long. |
+| `IN BACKGROUND` | Its turn ended, and a shell it started still runs, for days if it must. A stuck pull request leaves it here, as the shell may be at work on it, and the row says it. One that waits for your merge puts it in `NEEDS YOU`. |
 | `QUIET` | Everything else: a turn that ended (`✓`), `idle`, `cold`, `stale` and `out`, and `?`, a match that nothing reads. A finished turn's time is `now` for the first minute, then its age; `⏎` gives the keys and its `✓` goes. |
 | `HELD` | You parked it (`z`), or the stoker holds it and it asks nothing. |
 

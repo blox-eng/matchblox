@@ -56,7 +56,7 @@ func (m Model) sideTime(h sideState, s sample.Session) time.Time {
 	case sideDone, sideIdle:
 		return m.lastActive(s)
 	case sideBack:
-		return s.StatusAt
+		return m.lastActive(s)
 	}
 	return s.Started
 }

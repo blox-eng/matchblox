@@ -54,6 +54,8 @@ type Ship struct {
 	// Word is the state in a word or two, for a row of the list: "ci 6/9",
 	// "merge?". Empty from a service that sends none.
 	Word string `json:"word,omitempty"`
+	// Untested: it has no check at all, and nothing says one will come.
+	Untested bool `json:"untested,omitempty"`
 	// ReadAt is when GitHub last answered, set only while the state is old:
 	// it says how old.
 	ReadAt time.Time `json:"read_at,omitzero"`
@@ -912,7 +914,7 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 			s.Repo = m[1] + "/" + m[2] // the case GitHub names it in
 		}
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
-		s.Word = tr.Word
+		s.Word, s.Untested = tr.Word, tr.Untested
 		if at := tr.Stages[tr.Stage].At; !at.IsZero() {
 			s.Since = at
 		} else if !f.Created.IsZero() {

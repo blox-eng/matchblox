@@ -34,13 +34,14 @@ type Stage struct {
 }
 
 type trackOut struct {
-	Stage  int
-	Kind   string
-	Note   string
-	Word   string // the state in a word or two, for a row of the list
-	Failed string // the failed check's name
-	Stages [5]Stage
-	LiveAt time.Time // when it was done
+	Stage    int
+	Kind     string
+	Note     string
+	Word     string // the state in a word or two, for a row of the list
+	Untested bool   // nothing is there to check it
+	Failed   string // the failed check's name
+	Stages   [5]Stage
+	LiveAt   time.Time // when it was done
 }
 
 // NoteWaitsForMerge is the note of a ship that is green and only waits for
@@ -86,6 +87,7 @@ func track(f facts, deploy []string, now time.Time) trackOut {
 func openTrack(t *trackOut, f facts, green bool, now time.Time) {
 	// Nothing to check, nothing blocks: it can merge, and nothing tested it.
 	untested := f.Checks.Total == 0 && (f.MergeState == "CLEAN" || f.MergeState == "HAS_HOOKS" || f.MergeState == "UNSTABLE")
+	t.Untested = untested
 	switch {
 	case green:
 		t.Stage = StageGreen
@@ -155,7 +157,8 @@ func mergedTrack(t *trackOut, f facts, deploy []string, now time.Time) {
 			continue
 		}
 		runs++
-		deployed = deployed || len(deploy) > 0 || deploys.MatchString(r.Workflow)
+		ran := r.Conclusion == "SUCCESS" || r.Conclusion == "NEUTRAL" || r.Later == "success"
+		deployed = deployed || ran && (len(deploy) > 0 || deploys.MatchString(r.Workflow))
 		if r.Updated.After(t.LiveAt) {
 			t.LiveAt = r.Updated
 		}

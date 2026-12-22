@@ -63,7 +63,11 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if held && !m.asksNow(s) && !m.goWaitsOn(s) {
 		return sideHeld // the stoker's hold, as the list has it, however old
 	}
+	back := !s.Busy && (s.Status == sample.StatusShell || s.Status != sample.StatusAgents && len(s.Shells) > 0)
 	if age := s.Age(); age == "cold" || age == "stale" || s.Stopped() {
+		if back && !s.Stopped() { // a wait of another day is cold; the shell runs on
+			return sideBack
+		}
 		return sideIdle
 	}
 	if m.asksNow(s) || m.goWaitsOn(s) {
@@ -72,19 +76,22 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if held {
 		return sideHeld
 	}
-	switch {
-	case s.Busy || s.Status == sample.StatusAgents:
+	if s.Busy || s.Status == sample.StatusAgents {
 		return sideWork
-	case s.Status == sample.StatusShell || len(s.Shells) > 0:
-		return sideBack
 	}
 	if _, waits := m.waitOf(s); waits {
 		return sideNeed
 	}
-	if _, ok := m.shipOf(s, shipWaits, shipStuck); ok {
+	if _, ok := m.shipOf(s, shipWaits); ok {
 		return sideNeed
 	}
-	if s.Pane == "" && s.Status == "" && s.SessionID == "" {
+	if back { // a stuck pull request may be what the shell works on; the row says it
+		return sideBack
+	}
+	if _, ok := m.shipOf(s, shipStuck); ok {
+		return sideNeed
+	}
+	if s.Status == "" && s.SessionID == "" && s.Context == "unknown" {
 		return sideBlind
 	}
 	if s.SigningIn {

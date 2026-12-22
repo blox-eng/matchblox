@@ -23,6 +23,7 @@ type Seen struct {
 	Stages map[string]int // repo#n -> stage
 	Usage  map[string]int // provider/account/window -> pct/10
 	Who    map[string]string
+	Words  map[string]string // repo#n -> the note of a ship at a stage only by its Reached
 	Why    map[string]string
 	Names  map[string]string // pane -> session name
 	Busy   map[string]bool   // pane -> a turn runs
@@ -36,7 +37,7 @@ var stageNames = [...]string{"open", "ci", "green", "merged", "live"}
 // server, and a ship it drives, are left out: the stoker is not told of
 // itself. why is the idle reason of each pane, items the queue.
 func Look(sessions []sample.Session, why map[string]string, items []queue.Item, rep *ships.Report, accts []limits.Account, now time.Time, stokerServer string) Seen {
-	cur := Seen{Turns: map[string]time.Time{}, Stages: map[string]int{}, Usage: map[string]int{}, Who: map[string]string{}, Why: why,
+	cur := Seen{Turns: map[string]time.Time{}, Stages: map[string]int{}, Usage: map[string]int{}, Who: map[string]string{}, Words: map[string]string{}, Why: why,
 		Names: map[string]string{}, Busy: map[string]bool{}, Asks: map[string]string{}, Said: map[string]string{}}
 	own, byID := map[string]bool{}, map[string]string{}
 	for _, x := range sessions {
@@ -69,7 +70,10 @@ func Look(sessions []sample.Session, why map[string]string, items []queue.Item, 
 			if who == "" {
 				who = byID[sh.Session.ID]
 			}
-			cur.Stages[k], cur.Who[k] = sh.Stage, who
+			cur.Stages[k], cur.Who[k] = sh.Reached(), who
+			if sh.Reached() != sh.Stage {
+				cur.Words[k] = sh.Note
+			}
 		}
 	}
 	for _, a := range accts {
@@ -130,6 +134,10 @@ func Changes(prev, cur Seen, sessions []sample.Session, stokerServer string) []s
 		case !known:
 			out = append(out, fmt.Sprintf("new PR #%s by %s", num, cur.Who[k]))
 		case st != was && st >= 0 && st < len(stageNames):
+			if w := cur.Words[k]; w != "" { // no checks, or no known deploy: the stage's name would claim them
+				out = append(out, fmt.Sprintf("#%s: %s", num, w))
+				continue
+			}
 			out = append(out, fmt.Sprintf("#%s moved to %s", num, stageNames[st]))
 		}
 	}
