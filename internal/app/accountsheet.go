@@ -1,9 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -72,7 +74,7 @@ func (m Model) openAccounts() Model {
 func (m Model) accountsNote() string {
 	note := fmt.Sprintf("%d · %s opens", len(m.folderLogins), m.keys.accounts.Open.Help().Key)
 	if slices.ContainsFunc(m.folderLogins, func(l state.Login) bool { return l.Same != "" }) {
-		note += " · two hold one login"
+		note += " · shared login"
 	}
 	return note
 }
@@ -333,26 +335,21 @@ func (m Model) askCopy(r proto.Result) (string, *accountAsk) {
 	return "", &accountAsk{title: "Copy MCP servers from " + from.Name, lines: append(lines, "", MCPRisk), act: act}
 }
 
-// paintAccounts draws the sheet over the body: the rows, what the last act
+// paintAccounts draws the sheet in its place: the rows, what the last act
 // came to, the keys, and the box or the form over them.
 func (m Model) paintAccounts(sc *drawn, w int) {
-	top := min(max(sc.bodyTop, 0), len(sc.lines))
-	room := len(sc.lines) - top
-	foot := m.accountsFoot(w)
-	list := windowed(m.accountsBody(w), max(room-len(foot), 1), m.accountRow())
-	for i := range room {
-		line := ""
-		switch at := i - (room - len(foot)); {
-		case at >= 0:
-			line = foot[at]
-		case i < len(list.lines):
-			line = list.lines[i]
-		}
-		sc.lines[top+i] = fit(line, w)
+	x, pw := m.sheetPlace(w)
+	room := len(sc.lines) - max(sc.bodyTop, 0)
+	iw := min(pw, sheetMax)
+	foot := m.accountsFoot(iw)
+	out := append([]string(nil), windowed(m.accountsBody(iw), max(room-len(foot), 1), m.accountRow()).lines...)
+	for len(out) < room-len(foot) {
+		out = append(out, "")
 	}
-	bw := min(66, w)
-	if w > 74 {
-		bw = min(66, w-8)
+	out = append(out, foot...)
+	bw := min(66, iw)
+	if iw > 74 {
+		bw = min(66, iw-8)
 	}
 	var box []string
 	switch s := m.accountSheet; {
@@ -360,18 +357,19 @@ func (m Model) paintAccounts(sc *drawn, w int) {
 		box = m.accountAskBox(*s.ask, bw)
 	case s.add != nil:
 		box = m.accountAddBox(*s.add, bw)
-	default:
-		return
 	}
-	for i := top; i < len(sc.lines); i++ {
-		sc.lines[i] = m.st.faint.Render(ansi.Strip(sc.lines[i]))
-	}
-	left, at := strings.Repeat(" ", max((w-bw)/2, 0)), top+max((room-len(box))/2, 0)
-	for i, l := range box {
-		if at+i < len(sc.lines) {
-			sc.lines[at+i] = left + l
+	if box != nil {
+		for i := range out {
+			out[i] = m.st.faint.Render(ansi.Strip(out[i]))
+		}
+		left, at := strings.Repeat(" ", max((iw-bw)/2, 0)), max((room-len(box))/2, 0)
+		for i, l := range box {
+			if at+i < len(out) {
+				out[at+i] = left + l
+			}
 		}
 	}
+	putSheet(sc, x, pw, out)
 }
 
 func (m Model) accountAskBox(a accountAsk, bw int) []string {
@@ -458,12 +456,23 @@ func (m Model) accountsFoot(w int) []string {
 		}
 		hints = []hint{hintFor(mk.Open, open), hintFor(ak.Add, ""), hintFor(ak.Copy, ""), hintFor(mk.Second, "remove"), hintFor(mk.Back, "back")}
 	}
-	words := make([]string, len(hints))
-	for i, h := range hints {
-		words[i] = plainHints(h)
-	}
-	for _, l := range wrapPlain(strings.Join(words, " · "), w-2) {
+	for _, l := range wrapHints(hints, w-2) {
 		out = append(out, " "+st.muted.Render(l))
+	}
+	return out
+}
+
+// wrapHints is hints in lines of w at most, broken between two keys and
+// never inside one's words.
+func wrapHints(hints []hint, w int) []string {
+	var out []string
+	for _, h := range hints {
+		word := plainHints(h)
+		if n := len(out) - 1; n >= 0 && ansi.StringWidth(out[n]+" · "+word) <= w {
+			out[n] += " · " + word
+		} else {
+			out = append(out, word)
+		}
 	}
 	return out
 }
@@ -471,74 +480,114 @@ func (m Model) accountsFoot(w int) []string {
 // staleReading is how old a reading may be before its row names its age.
 const staleReading = 5 * time.Minute
 
-// accountsBody is a row for each account under its agent, then the row
-// that adds one. A narrow sheet gives each two lines.
+// The columns of the accounts, and the narrowest sheet that has them.
+const (
+	accountNameW  = 11
+	accountUseW   = 7
+	accountLiveW  = 9
+	accountsTable = accountNameW + 24 + 2*accountUseW + accountLiveW
+)
+
+// accountsBody is a row for each account under its agent, then the row that
+// adds one. The one thing to know of an account has a line of its own. A
+// narrow sheet has no columns: the usage and the sessions take a line.
 func (m Model) accountsBody(w int) body {
 	st := m.st
 	var b body
+	table := w >= accountsTable+2
+	loginW := min(w-2-(accountsTable-24), 44)
 	b.add(-1, st.label.Render(fmt.Sprintf(" ACCOUNTS · %d", len(m.folderLogins))))
+	if table {
+		b.add(-1, "", " "+st.faint.Render(pad("", accountNameW)+pad("LOGIN", loginW)+padLeft("5H", accountUseW)+padLeft("WEEK", accountUseW)+padLeft("SESSIONS", accountLiveW+1)))
+	}
 	sel, agent := m.accountRow(), ""
 	for i, l := range m.folderLogins {
 		if l.Agent != agent {
-			agent = l.Agent
-			b.add(-1, "", " "+st.faint.Render(agent))
+			if agent = l.Agent; !table || i > 0 {
+				b.add(-1, "")
+			}
+			b.add(-1, " "+st.faint.Render(agent))
 		}
 		on := i == sel
 		mark := " "
 		if on {
 			mark = "▌"
 		}
-		name := st.ink(on).Render(mark + pad(l.Name, 11))
-		login, use, note := m.accountWords(l)
-		switch {
-		case w < 80:
-			parts := []string{use, note}
-			if l.Same != "" { // the one to read first, where both do not fit
-				slices.Reverse(parts)
+		c := m.accountCells(l)
+		name := st.ink(on).Render(mark + pad(l.Name, accountNameW))
+		var lines []string
+		if table {
+			live := ""
+			if l.Live > 0 {
+				live = strconv.Itoa(l.Live)
 			}
-			parts = slices.DeleteFunc(parts, func(p string) bool { return p == "" })
-			b.addRow(i, on, w, st, name+login, "   "+strings.Join(parts, st.faint.Render(" · ")))
-		default:
-			b.addRow(i, on, w, st, name+pad(login, 36)+pad(use, 28)+note)
+			lines = []string{name + pad(c.login, loginW) + st.muted.Render(padLeft(cmp.Or(c.use["5h"], c.none), accountUseW)+padLeft(cmp.Or(c.use["wk"], c.none), accountUseW)+padLeft(live, accountLiveW+1))}
+		} else {
+			lines = []string{name + c.login}
+			var words []string
+			for _, u := range []string{"5h", "wk"} {
+				if c.use[u] != "" {
+					words = append(words, u+" "+c.use[u])
+				}
+			}
+			if l.Live > 0 {
+				words = append(words, plural(l.Live, "session"))
+			}
+			if len(words) > 0 {
+				lines = append(lines, strings.Repeat(" ", accountNameW+1)+st.muted.Render(strings.Join(words, " · ")))
+			}
 		}
+		if c.note != "" {
+			lines = append(lines, strings.Repeat(" ", accountNameW+1)+c.note)
+		}
+		b.addRow(i, on, w, st, lines...)
 	}
 	b.add(-1, "")
+	on := sel == len(m.folderLogins)
 	mark := " "
-	if sel == len(m.folderLogins) {
+	if on {
 		mark = "▌"
 	}
-	b.addRow(len(m.folderLogins), sel == len(m.folderLogins), w, st, st.accent.Render(mark+"+ add an account"))
+	b.addRow(len(m.folderLogins), on, w, st, st.accent.Render(mark+"+ add an account"))
 	return b
 }
 
-// accountWords are a row's login, its last usage, and the one thing to know
-// of it.
-func (m Model) accountWords(l state.Login) (login, use, note string) {
+// accountCells are what a row says: the login, its usage by window, what an
+// unread window shows, and the one thing to know of it.
+type accountCells struct {
+	login, none, note string
+	use               map[string]string
+}
+
+func (m Model) accountCells(l state.Login) accountCells {
 	st := m.st
-	if l.Live > 0 {
-		note = st.muted.Render(plural(l.Live, "session"))
-	}
 	switch {
 	case l.SignIn != "":
-		return st.accent.Render("signing in"), "", st.muted.Render("finish in your browser")
+		return accountCells{login: st.accent.Render("signing in"), note: st.muted.Render("finish in your browser")}
 	case l.Err != "":
-		return st.warn.Render("not read"), "", st.muted.Render(tilde(l.Err))
+		return accountCells{login: st.warn.Render("not read"), note: st.muted.Render(tilde(l.Err))}
 	case l.Login == "":
-		return st.muted.Render("not signed in"), "", note
+		return accountCells{login: st.muted.Render("not signed in")}
 	}
-	if l.Same != "" {
-		note = st.warn.Render("same login as " + l.Same)
-	}
+	c := accountCells{login: st.text.Render(l.Login), none: "–", use: map[string]string{}}
 	now := m.now()
-	var words []string
+	var notes []string
+	if l.Same != "" {
+		notes = append(notes, st.warn.Render("! same login as "+l.Same))
+	}
 	for _, u := range (limits.Account{Windows: l.Windows}).Uses(now) {
-		words = append(words, fmt.Sprintf("%s %.0f%%", u.Name, u.Pct))
+		if u.Name == "5h" || u.Name == "wk" {
+			c.use[u.Name] = fmt.Sprintf("%.0f%%", u.Pct)
+		} else {
+			notes = append(notes, st.muted.Render(fmt.Sprintf("%s %.0f%%", u.Name, u.Pct)))
+		}
 	}
 	switch old := now.Sub(l.At); {
-	case len(words) == 0:
-		words = []string{"no reading yet"}
+	case len(l.Windows) == 0:
+		notes = append(notes, st.muted.Render("no reading yet"))
 	case old >= staleReading:
-		words = append(words, brief(old)+" ago")
+		notes = append(notes, st.muted.Render("read "+brief(old)+" ago"))
 	}
-	return st.text.Render(l.Login), st.muted.Render(strings.Join(words, "  ")), note
+	c.note = strings.Join(notes, st.faint.Render(" · "))
+	return c
 }

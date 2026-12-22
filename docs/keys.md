@@ -118,7 +118,7 @@ at the right. Under 100 columns, and on Pocket, the sidebar stays, and
 | Key | What it does |
 |---|---|
 | `?` | Opens the keys over the list. The agent's pane stays. |
-| `,` | Opens Machine over the list. `a` there opens [accounts](#accounts). In the agent's pane, `,` types. |
+| `,` | Opens Machine beside the list, in the agent's place. `a` there opens [accounts](#accounts). In the agent's pane, `,` types. |
 | `t` | Opens a shell under the agent, in its folder. `t` again moves to that shell. In the agent's pane, `t` types. |
 | `D` | Opens the review of the change in the agent seat. |
 | `g` | Tiles the chain's agents in the agent seat, up to four. The header and the bar stay. |

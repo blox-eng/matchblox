@@ -490,11 +490,13 @@ the head's speckles stand still; its heat colour still shows.
   `x`), the top processes, `DEVICES`, and over several hosts a row for
   each host (`⏎` opens Hosts).
 - **Accounts** (owner 2026-12-21, #650): `ACCOUNTS · N`, a sheet over the
-  body in every layout, as the desk has no Machine tab. `a` opens it from
-  Machine and from the desk's `,` sheet. A row is the account's name, its
-  login, its last usage with its age when no session keeps it fresh, and its
-  live sessions; under 80 columns it takes two lines. An account that holds
-  the login of an earlier one says `same login as <name>` in `warn`. No
+  body, as the desk has no Machine tab. `a` opens it from Machine and from
+  the desk's `,` sheet. On the desk both take the agent's place beside the
+  list, their rows 100 columns wide at most (owner 2026-12-22). A row is the
+  account's name, its login, then `5H`, `WEEK` and `SESSIONS` in columns,
+  each number under the end of its head; a sheet too narrow for them puts the
+  use on a second line. The one thing to know has its own line: `! same login
+  as <name>` in `warn`, the age of a use no session keeps fresh. No
   reading says `no reading yet`, never a zero. Its questions run on a typed
   `y`, and what an act came to stays over the keys. A move is `A` with the
   session's own agent: the form keeps the account line only.
