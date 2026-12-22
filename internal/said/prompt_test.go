@@ -166,20 +166,20 @@ func TestPromptKinds(t *testing.T) {
 		want          Prompt
 	}{
 		"claude bash": {claudeBash, "claude", Prompt{Kind: PromptPermission, Tool: "Bash", Detail: "rm -rf build\nRemove the old build output",
-			Title: "Do you want to proceed?", Options: []PromptOption{{N: 1, Text: "Yes"}, {N: 2, Text: "Yes, and don't ask again for rm commands in /work/app"}, deny}}},
+			Title: "Do you want to proceed?", Options: []PromptOption{{N: 1, Text: "Yes"}, {N: 2, Text: "Yes, and don't ask again for rm commands in /work/app", Widens: true}, deny}}},
 		"claude edit": {claudeEdit, "claude", Prompt{Kind: PromptPermission, Tool: "Edit", Detail: "calc.py",
-			Title: "Do you want to make this edit to calc.py?", Options: []PromptOption{{N: 1, Text: "Yes"}, {N: 2, Text: "Yes, allow all edits during this session (shift+tab)"}, deny}}},
+			Title: "Do you want to make this edit to calc.py?", Options: []PromptOption{{N: 1, Text: "Yes"}, {N: 2, Text: "Yes, allow all edits during this session (shift+tab)", Widens: true}, deny}}},
 		"claude fetch": {claudeFetch, "claude", Prompt{Kind: PromptPermission, Tool: "WebFetch", Detail: "https://example.com/docs\nClaude wants to fetch content from example.com",
-			Title: "Do you want to allow Claude to fetch this content?", Options: []PromptOption{{N: 1, Text: "Yes"}, {N: 2, Text: "Yes, and don't ask again for example.com"}, deny}}},
+			Title: "Do you want to allow Claude to fetch this content?", Options: []PromptOption{{N: 1, Text: "Yes"}, {N: 2, Text: "Yes, and don't ask again for example.com", Widens: true}, deny}}},
 		"claude plan": {claudePlan, "claude", Prompt{Kind: PromptPlan, Title: "Would you like to proceed?",
-			Options: []PromptOption{{N: 1, Text: "Yes, and use auto mode"}, {N: 2, Text: "Yes, and manually approve edits"}, {N: 3, Text: "No, keep planning"}}}},
+			Options: []PromptOption{{N: 1, Text: "Yes, and use auto mode", Widens: true}, {N: 2, Text: "Yes, and manually approve edits"}, {N: 3, Text: "No, keep planning"}}}},
 		"claude trust": {claudeTrust, "claude", Prompt{Kind: PromptTrust, Title: "Do you trust the files in this folder?",
 			Detail:  "/work/app\nClaude Code may read, write, or execute files contained in this\ndirectory. This can pose security risks, so only use files from\ntrusted sources.",
 			Options: []PromptOption{{N: 1, Text: "Yes, I trust this folder"}, {N: 2, Text: "No, exit"}}}},
 		"another menu": {claudeModel, "claude", Prompt{Kind: PromptMenu,
 			Options: []PromptOption{{N: 1, Text: "Default (recommended)"}, {N: 2, Text: "Opus"}, {N: 3, Text: "Haiku"}}}},
 		"codex approval": {codexRun, "codex", Prompt{Kind: PromptPermission, Tool: "shell", Detail: "go test ./...", Title: "Would you like to run the following command?",
-			Options: []PromptOption{{N: 1, Text: "Yes, just this once (y)"}, {N: 2, Text: "Yes, and don't ask again for this command in this session (a)"},
+			Options: []PromptOption{{N: 1, Text: "Yes, just this once (y)"}, {N: 2, Text: "Yes, and don't ask again for this command in this session (a)", Widens: true},
 				{N: 3, Text: "No, and tell Codex what to do differently (esc)", Typed: true}}}},
 	} {
 		got := PromptOf(c.screen, c.agent)
@@ -232,6 +232,52 @@ func TestCodexFolderAccessIsATrustPrompt(t *testing.T) {
 	for _, o := range p.Options {
 		if read[o.N] != o.Text {
 			t.Errorf("option %d: the card says %q, the pane %q", o.N, o.Text, read[o.N])
+		}
+	}
+}
+
+// TestOptionWidens: an option that lets the agent run without asking
+// widens; one that answers this once does not. The agents' own words, from
+// the captures and the 2026-12-22 ruling.
+func TestOptionWidens(t *testing.T) {
+	for text, want := range map[string]bool{
+		// Claude Code's permission prompts.
+		"Yes": false,
+		"Yes, and don't ask again for go test commands":            true,
+		"Yes, and don't ask again for rm commands in /work/app":    true,
+		"Yes, and don't ask again for example.com":                 true,
+		"Yes, and don’t ask again for example.com":                 true,
+		"Yes, allow all edits during this session (shift+tab)":     true,
+		"Yes, and always allow access to <work> from this project": true,
+		"Allow access to <work> from this project":                 false,
+		"No": false,
+		"No, and tell Claude what to do differently (esc)": false,
+		// Claude Code's plan menu.
+		"Yes, and use auto mode":                               true,
+		"Yes, and auto-accept edits":                           true,
+		"Yes, clear context and auto-accept edits (shift+tab)": true,
+		"Yes, and bypass permissions":                          true,
+		"Yes, and manually approve edits":                      false,
+		"Yes, manually approve edits":                          false,
+		"No, keep planning":                                    false,
+		// Claude Code's trust prompt.
+		"Yes, I trust this folder": false,
+		"No, exit":                 false,
+		// Codex.
+		"Yes, just this once (y)": false,
+		"Yes, and don't ask again for this command in this session (a)": true,
+		"Yes, and do not ask again for this command (a)":                true,
+		"No, and tell Codex what to do differently (esc)":               false,
+		// OpenCode.
+		"Allow once":   false,
+		"Allow always": true,
+		"Reject":       false,
+		// A menu of the agent's own.
+		"Default (recommended)": false,
+		"ACCEPT EDITS":          true,
+	} {
+		if got := OptionWidens(text); got != want {
+			t.Errorf("OptionWidens(%q) = %v, want %v", text, got, want)
 		}
 	}
 }

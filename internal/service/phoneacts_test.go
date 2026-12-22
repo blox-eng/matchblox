@@ -81,6 +81,7 @@ func newPhoneRig(t *testing.T, desk []sample.Session, box ...sample.Session) *ph
 
 	r.desk, _ = holdsTest(t, desk...)
 	r.desk.Host = "desk"
+	r.desk.Home = t.TempDir()
 	r.desk.Actions.Run = p.deskRan.run
 	for _, s := range desk {
 		p.deskScreens.screens[s.Pane] = idleScreen
@@ -517,6 +518,45 @@ func TestRelayedChooseIsCheckedOnTheDesk(t *testing.T) {
 	res := p.act(t, "ok", a)
 	if want := []string{"tmux", "send-keys", "-t", "%3", "-l", "--", "1"}; res.Err != "" || len(r.boxRan.all()) != 1 || !slices.Equal(r.boxRan.all()[0], want) {
 		t.Fatalf("the ticketed choose on build-box: %+v, ran %q", res, r.boxRan.all())
+	}
+}
+
+// TestARelayedWideningOptionNeedsThePhonesConfirm: the desk judges the
+// phone's own confirm before it relays with a console's: an option that
+// lets the agent run without asking reaches build-box only confirmed, and
+// the refusal keeps the ticket.
+func TestARelayedWideningOptionNeedsThePhonesConfirm(t *testing.T) {
+	x := flintAuth()
+	x.Permits, x.Busy, x.Status, x.Agent = true, false, "waiting", "claude"
+	r := newPhoneRig(t, nil, x)
+	pairPocket(t, r.desk.Home) // a snapshot's ticket answers only a phone still paired
+	for _, f := range []*captureOf{r.screens, r.deskScreens} {
+		f.mu.Lock()
+		f.screens["%3"] = chooseScreen
+		f.mu.Unlock()
+	}
+	was := chooseSettle
+	chooseSettle = 50 * time.Millisecond
+	t.Cleanup(func() { chooseSettle = was })
+	p := phoneOn(t, r.desk)
+	p.sees(t, "build-box", sample.PhoneID(x))
+
+	ans, ok := r.desk.MintHostAnswer("build-box", x.SessionID, phone)
+	if !ok {
+		t.Fatal("no answer for build-box's menu")
+	}
+	a := proto.Act{
+		RecID: proto.ChoosePrefix + ans.Pane, Host: "build-box",
+		Ticket: r.desk.menuTicket("build-box", ans.Pane, ans.PID, ans.Start, ans.Sign, phone),
+		Text:   "2\x00Yes, and don't ask again for go test commands\x00" + ans.Sign,
+	}
+	if res := p.act(t, "bare", a); res.Err != widensUnconfirmed || len(r.boxRan.all()) != 0 {
+		t.Fatalf("a relayed widening option with no confirm: %+v, ran %q", res, r.boxRan.all())
+	}
+	a.Confirm = "y"
+	res := p.act(t, "confirmed", a)
+	if want := []string{"tmux", "send-keys", "-t", "%3", "-l", "--", "2"}; res.Err != "" || len(r.boxRan.all()) != 1 || !slices.Equal(r.boxRan.all()[0], want) {
+		t.Fatalf("the confirmed retry on build-box: %+v, ran %q", res, r.boxRan.all())
 	}
 }
 

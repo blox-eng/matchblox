@@ -177,6 +177,11 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		return res, true
 	}
 	if prefix == proto.ChoosePrefix {
+		// The phone's own confirm, judged before the confirm below stands
+		// for the ticket.
+		if unconfirmedWidening(a) {
+			return proto.Result{Err: widensUnconfirmed}, true
+		}
 		t, ok := s.takeTicket(host, pane, a)
 		if !ok {
 			return proto.Result{Err: "not sent: only the console or your paired phone answers a menu"}, true

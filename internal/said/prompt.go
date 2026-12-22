@@ -45,11 +45,13 @@ type Prompt struct {
 }
 
 // PromptOption is one option of a menu, by its number, in its own words.
-// Typed: picking it asks the person for a typed line next.
+// Typed: picking it asks the person for a typed line next. Widens: it lets
+// the agent run without asking, so a phone confirms it first.
 type PromptOption struct {
-	N     int    `json:"n"`
-	Text  string `json:"text"`
-	Typed bool   `json:"typed,omitempty"`
+	N      int    `json:"n"`
+	Text   string `json:"text"`
+	Typed  bool   `json:"typed,omitempty"`
+	Widens bool   `json:"widens,omitempty"`
 }
 
 var (
@@ -73,7 +75,7 @@ func PromptOf(screen, agent string) *Prompt {
 	p := &Prompt{Kind: PromptMenu, Sign: menu.Sign(screen)}
 	for n := 1; n <= len(options); n++ {
 		t := Clean(options[n])
-		p.Options = append(p.Options, PromptOption{N: n, Text: t, Typed: typedRe.MatchString(t)})
+		p.Options = append(p.Options, PromptOption{N: n, Text: t, Typed: typedRe.MatchString(t), Widens: OptionWidens(t)})
 	}
 	for i := range above {
 		above[i] = Clean(above[i])
@@ -158,4 +160,24 @@ func permission(above []string, q int, agent string) (string, string) {
 		tool = "WebFetch"
 	}
 	return tool, strings.Join(above[1:q], "\n")
+}
+
+// widening are words of an option that lets the agent run without asking:
+// a mode that skips the asks, or a rule that keeps a yes.
+var widening = []string{
+	"auto-accept", "accept edits", "bypass", "auto mode",
+	"don't ask again", "do not ask again", "allow all", "during this session", "always allow", "allow always",
+}
+
+// OptionWidens tells if a menu option, in its own words, lets the agent
+// run without asking: accept edits, bypass, auto, don't ask again, allow
+// all during this session.
+func OptionWidens(text string) bool {
+	t := strings.ToLower(strings.ReplaceAll(text, "’", "'"))
+	for _, w := range widening {
+		if strings.Contains(t, w) {
+			return true
+		}
+	}
+	return false
 }

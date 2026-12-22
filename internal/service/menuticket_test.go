@@ -106,13 +106,15 @@ const noAnswer = "not sent: only the console or your paired phone answers a menu
 func TestAMenuTicketWorksOnceForAnyOption(t *testing.T) {
 	d := newTicketDesk(t)
 	p := promptOf(t, d.pocket, "api", "")
-	if got := d.pocket.act(t, "pick", pickAct(viewAPI.Pane, p, 2)); got.Err != "" {
+	pick := pickAct(viewAPI.Pane, p, 2)
+	pick.Confirm = "y" // "don't ask again" widens
+	if got := d.pocket.act(t, "pick", pick); got.Err != "" {
 		t.Fatalf("option 2: %q", got.Err)
 	}
 	if n := d.pressed(); n != 1 || !slices.Contains(d.keys[0], "2") {
 		t.Fatalf("keys %q, want the digit 2 once", d.keys)
 	}
-	if got := d.pocket.act(t, "replay", pickAct(viewAPI.Pane, p, 2)); got.Err != noAnswer {
+	if got := d.pocket.act(t, "replay", pick); got.Err != noAnswer {
 		t.Fatalf("a replayed ticket: %q", got.Err)
 	}
 	if n := d.pressed(); n != 1 {
@@ -243,5 +245,38 @@ func TestAMenuTicketNeedsAPairedPhone(t *testing.T) {
 	}
 	if n := d.pressed(); n != 0 {
 		t.Fatalf("keys %q", d.keys)
+	}
+}
+
+// TestAWideningOptionNeedsThePhonesConfirm: an option that lets the agent
+// run without asking presses nothing from a phone without its confirm, and
+// keeps the ticket for the confirmed retry; any other option is one tap.
+func TestAWideningOptionNeedsThePhonesConfirm(t *testing.T) {
+	d := newTicketDesk(t)
+	p := promptOf(t, d.pocket, "api", "")
+	if got := d.pocket.act(t, "bare", pickAct(viewAPI.Pane, p, 2)); got.Err != widensUnconfirmed {
+		t.Fatalf("a widening option with no confirm: %q", got.Err)
+	}
+	if n := d.pressed(); n != 0 {
+		t.Fatalf("an unconfirmed widening option pressed %q", d.keys)
+	}
+	confirmed := pickAct(viewAPI.Pane, p, 2)
+	confirmed.Confirm = "y"
+	if got := d.pocket.act(t, "confirmed", confirmed); got.Err != "" {
+		t.Fatalf("the confirmed retry on the same ticket: %q", got.Err)
+	}
+	if n := d.pressed(); n != 1 || !slices.Contains(d.keys[0], "2") {
+		t.Fatalf("keys %q, want the digit 2 once", d.keys)
+	}
+	if got := d.pocket.act(t, "again", confirmed); got.Err != noAnswer {
+		t.Fatalf("a confirmed ticket shown twice: %q", got.Err)
+	}
+
+	web := promptOf(t, d.pocket, "web", "")
+	if got := d.pocket.act(t, "one tap", pickAct(viewWeb.Pane, web, 1)); got.Err != "" {
+		t.Fatalf("a narrow option with no confirm: %q", got.Err)
+	}
+	if n := d.pressed(); n != 2 {
+		t.Fatalf("keys %q, want a second press", d.keys)
 	}
 }
