@@ -6,11 +6,24 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Every session on one line.** Its state, its agent, its name, and the pull
+  request that needs you most, in a word: `#214 ci 6/9`, `ci failed +4`. `→`
+  or a tap opens the row: every pull request on its track, what the session
+  does, its chains and its inbox. `v` shows that for all rows, or names only.
+- **The list by chain.** `C` shows each chain with all its sessions and how
+  many are in each state, and `C` again goes back.
+
 ### Changed
 
 - **Tips and setup in the bar.** On the desk the bar shows the tips, the
   setup steps and the exited agents, and the list keeps `+ new`.
 - **`q` in the desk's list quits the console.** Your agents keep running.
+- **A session is in the group of its own state.** A chain that needed you
+  moved its working sessions under `NEEDS YOU`.
+- **`IN BACKGROUND` holds a turn that ended with a shell still running.** It
+  counted as working, for days. The phone still shows it in `WORKING`.
 
 ### Fixed
 
@@ -19,6 +32,11 @@ All notable changes to matchblox are in this file. The format follows
   after it did nothing.
 - **The keys work after a click on the header or the bar.** The click left the
   keys in that row, which reads none. A click on `? keys` opens the keys.
+- **A pull request says what is known.** With no checks it says `no checks`,
+  not green. Merged with no known deploy it says `merged`, not live. An old
+  reading says its age, and a session that nothing reads is `?`, not idle.
+- **A new pull request shows in a repository with no other in flight.** GitHub
+  refused that question, so it was never found.
 - **After an update, the bar says `R start again`**, so an older console on
   the desk no longer runs on with no word of it.
 
