@@ -208,3 +208,30 @@ func FuzzDecodeClaude(f *testing.F) {
 		}
 	})
 }
+
+// TestAQueuedHumanMessageIsAUserEntry: a message typed while Claude works
+// can be logged only as a queued_command attachment, never as a user row.
+func TestAQueuedHumanMessageIsAUserEntry(t *testing.T) {
+	queued := `{"type":"attachment","uuid":"a1","version":"2.1.352","attachment":{"type":"queued_command","prompt":"also run the linter","source_uuid":"s1","origin":{"kind":"human"}}}`
+	got := NewClaude(&Counts{}).Decode([]byte(queued), "0:0")
+	if len(got) != 1 || got[0].Kind != KindUser || got[0].Text != "also run the linter" || got[0].ID != "s1#0" {
+		t.Fatalf("got %+v", got)
+	}
+	noSource := `{"type":"attachment","uuid":"a1","attachment":{"type":"queued_command","prompt":"hi","origin":{"kind":"human"}}}`
+	if got := NewClaude(&Counts{}).Decode([]byte(noSource), "0:0"); len(got) != 1 || got[0].ID != "a1#0" {
+		t.Fatalf("no source_uuid: %+v", got)
+	}
+	for name, row := range map[string]string{
+		"task notification": `{"type":"attachment","uuid":"a2","attachment":{"type":"queued_command","prompt":"<task-notification>x</task-notification>","origin":{"kind":"task-notification"}}}`,
+		"no origin":         `{"type":"attachment","uuid":"a3","attachment":{"type":"queued_command","prompt":"x"}}`,
+		"other attachment":  `{"type":"attachment","uuid":"a4","attachment":{"type":"skill_listing","content":"x"}}`,
+	} {
+		counts := &Counts{}
+		if got := NewClaude(counts).Decode([]byte(row), "0:0"); len(got) != 0 {
+			t.Errorf("%s gives %+v", name, got)
+		}
+		if n := counts.Get("claude/"); n != 0 {
+			t.Errorf("%s counts %d unknown", name, n)
+		}
+	}
+}

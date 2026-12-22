@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -47,7 +48,13 @@ func (c claude) Decode(rec []byte, at string) []Entry {
 	if json.Unmarshal(rec, &row) != nil {
 		return c.unknown(at, at, "unknown")
 	}
-	if claudeQuiet[row.Type] || SkipRow(row.RowFlags) {
+	if SkipRow(row.RowFlags) {
+		return nil
+	}
+	if row.Type == "attachment" {
+		return queuedMessage(rec, row.UUID, at)
+	}
+	if claudeQuiet[row.Type] {
 		return nil
 	}
 	if row.Type != "user" && row.Type != "assistant" {
@@ -82,6 +89,33 @@ func (c claude) Decode(rec []byte, at string) []Entry {
 		out = append(out, e)
 	}
 	return out
+}
+
+// queuedMessage is the user entry of a message typed while Claude worked,
+// which Claude Code may log only as a queued_command attachment. Every
+// other attachment is bookkeeping and gives nothing.
+func queuedMessage(rec []byte, uuid, at string) []Entry {
+	var row struct {
+		Attachment struct {
+			Type       string `json:"type"`
+			Prompt     string `json:"prompt"`
+			SourceUUID string `json:"source_uuid"`
+			Origin     struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
+		} `json:"attachment"`
+	}
+	a := &row.Attachment
+	if json.Unmarshal(rec, &row) != nil || a.Type != "queued_command" || a.Origin.Kind != "human" {
+		return nil
+	}
+	e, ok := claudeEntry("user", claudeBlock{Type: "text", Text: a.Prompt})
+	if !ok {
+		return nil
+	}
+	e.ID, e.At = cmp.Or(a.SourceUUID, uuid, at)+"#0", at
+	e.capText()
+	return []Entry{e}
 }
 
 func claudeEntry(role string, b claudeBlock) (Entry, bool) {
