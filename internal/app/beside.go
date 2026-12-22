@@ -156,9 +156,16 @@ func (m Model) boxOpen() bool {
 
 // lendsWindow: the list's pane takes the whole window, so that what it
 // shows centres in the window, not in the sidebar: a box, Machine or the
-// accounts, the start screen, or the pairing page's knock and opening.
+// accounts, what a part of the foot opened, the start screen, or the
+// pairing page's knock and opening.
 func (m Model) lendsWindow() bool {
-	return m.boxOpen() || m.cogSheet != nil || m.accountSheet != nil || m.splashing() || m.pair.owns()
+	return m.boxOpen() || m.deskPlace() || m.cogSheet != nil || m.accountSheet != nil || m.splashing() || m.pair.owns()
+}
+
+// deskPlace: the tips, a setup step, a host's trouble or the room is open,
+// and the agent has a pane of its own in the chat's place.
+func (m Model) deskPlace() bool {
+	return m.beside != "" && m.sidePlace != placeChat && m.sideActive()
 }
 
 // boxBackMsg is the agent pane's screen as the box opened.
@@ -990,7 +997,7 @@ func endBeside(o Options) {
 			_, _ = run("kill-pane", "-t", pane)
 		}
 	}
-	for _, opt := range []string{sample.BesideOption, sample.ConsoleOption, sample.HeaderOption, sample.BarOption, sample.ModeOption, sample.SpaceOption, sample.CogOption, sample.ReviewOption} {
+	for _, opt := range []string{sample.BesideOption, sample.ConsoleOption, sample.HeaderOption, sample.BarOption, sample.ModeOption, sample.SpaceOption, sample.CogOption, sample.FootOption, sample.ReviewOption} {
 		_, _ = run("set-option", "-wu", "-t", o.Pane, opt)
 	}
 }

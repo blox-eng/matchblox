@@ -6,6 +6,22 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **Tips and setup in the bar.** On the desk the bar shows the tips, the
+  setup steps and the exited agents, and the list keeps `+ new`.
+- **`q` in the desk's list quits the console.** Your agents keep running.
+
+### Fixed
+
+- **A click on the tips or a setup step opens it on the desk**, in the middle
+  beside the list. It opened where the desk draws nothing, and every key
+  after it did nothing.
+- **The keys work after a click on the header or the bar.** The click left the
+  keys in that row, which reads none. A click on `? keys` opens the keys.
+- **After an update, the bar says `R start again`**, so an older console on
+  the desk no longer runs on with no word of it.
+
 ## [0.89.0] - 2026-12-22
 
 ### Changed

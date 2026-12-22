@@ -62,8 +62,8 @@ the line empty and a question on the screen; else it types.
 | `Ctrl+O` | Goes into the chosen agent's pane, from the line or the list. The key line then says the way back, `ctrl+a m`. |
 | `Ctrl+L` | Hides the list, or shows it again. With the list hidden, the chat takes the width, and the header names each session that needs you. A tap on a name opens its chat. On a phone, the list and the chat take turns. |
 | `◂` or `←` | On a phone, goes from the chat back to the list. A tap on `◂` at the left of the chat's head does it too. On a desk, `←` in the line moves the keys to the list, as `◂` does on a phone. |
-| `e` | In the list, shows the agents that exited and wait for their parent, dim at the end of `QUIET`: for each parent, how many, the command that makes it reap them, and their pids. `e` again hides them. The `IDLE` count counts only the sessions that run. While they are hidden, the foot counts them: `· 1 exited`. |
-| `q` or `Ctrl+C` | Quits the console: `Ctrl+C` from every tab, `q` from Machine. In the line and the list, `q` types. The service keeps running. |
+| `e` | In the list, shows the agents that exited and wait for their parent, dim at the end of `QUIET`: for each parent, how many, the command that makes it reap them, and their pids. `e` again hides them. On a desk they open in the middle, and `esc` closes them. The `IDLE` count counts only the sessions that run. While they are hidden, the foot counts them: `· 1 exited`. |
+| `q` or `Ctrl+C` | Quits the console: `Ctrl+C` from every tab, `q` from Machine and from the desk's list. In the line, `q` types. In a sidebar's list it does nothing, and a notice says how to go into the agent. The service keeps running. |
 | `R` | In the list, in the tips, in a setup step and in a host's trouble, starts the console again on the binary the service runs. In the line and in the room, `R` types. The key line offers it first, `R start again · service v0.43.0, console v0.42.0`, when the service on this machine runs a newer release than the console and the console's own binary was installed over. Where `R` types, the key line names the way to the list first: `esc R start again` in the line, `◂ R start again` in the room. A tap on these words starts the console again from every place, on Pocket too. Otherwise the line says `quit and reopen`. |
 
 ### The agent beside the list
@@ -174,6 +174,8 @@ foot opens each of its parts in the chat's place, beside the list:
 `+ new` opens **New session**, `✧ 2 tips` the tips, `! 1 setup` the
 first open setup step, and `! ws-2 not reached` (or `! ws-2 blocked`)
 that host's trouble and its fix. `Esc` gives the place back to the chat.
+On a desk, [the bar](console.md) shows these parts, and the list's foot
+keeps `+ new`; `↓` past it still walks to each.
 A notice shows over the lines above the chat's line and the foot, and a
 tap on it does nothing, except on the notice of a newer release: that
 tap starts the console again. In the tips, `↑` `↓` choose, `Enter` does

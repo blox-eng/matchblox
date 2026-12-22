@@ -144,6 +144,9 @@ func (m Model) sideKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 		next, cmd := m.expand(s, ok)
 		return next, cmd, true
 	case bkey.Matches(k, m.keys.side.Flip) && m.besideMode():
+		if m.deskPlace() {
+			m.sidePlace = placeChat // it keeps the window lent, and the agent would take all of it
+		}
 		next, cmd := m.showChosen()
 		return next, cmd, true
 	case m.sidePlace == placeRoom:
@@ -282,6 +285,8 @@ func (m Model) listKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 		return m.showChosen()
 	case bkey.Matches(k, sk.Enter):
 		m.toLine()
+	case bkey.Matches(k, mk.Exited) && m.barShows() && len(m.snap.Exited) > 0:
+		return m.openFoot(footExited)
 	case bkey.Matches(k, mk.Exited):
 		cmd = m.flipExited()
 	case bkey.Matches(k, sk.Leave):
@@ -328,6 +333,8 @@ func (m Model) listKey(k tea.KeyPressMsg, s sample.Session, ok bool) (tea.Model,
 		return m.rowAct(k, s)
 	case bkey.Matches(k, mk.New, mk.Search, mk.NextTab, mk.PrevTab):
 		return m.key(k)
+	case m.barShows() && bkey.Matches(k, mk.Quit):
+		return m.quit()
 	case printsText(k) && m.besideMode():
 		said := "the agent pane takes text"
 		if ok {

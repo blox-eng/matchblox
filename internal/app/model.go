@@ -647,6 +647,8 @@ type Model struct {
 	// session ctrl+o went into.
 	listOff, listSet, listOne bool
 	footAt                    int
+	barFoot                   []barPart    // the bar: the parts of the foot it shows
+	footSaid                  string       // the list: the parts it last gave the bar
 	sideFold                  map[int]bool // by desklist group
 	sidePlace                 sidePlace
 	sideTip                   int
@@ -922,7 +924,7 @@ func (m Model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		nm, belt := nm.tellBelt(again)
 		var zoom tea.Cmd
 		nm, zoom = nm.boxZoomed()
-		cmd = tea.Batch(cmd, belt, zoom)
+		cmd = tea.Batch(cmd, belt, zoom, nm.publishFoot())
 		if watch := nm.watchCmd(); watch != nil {
 			cmd = tea.Batch(cmd, watch)
 		}
