@@ -67,7 +67,7 @@ type facts struct {
 	Base       string `json:"base"`
 	Trunk      string `json:"trunk,omitempty"` // the repository's default branch
 	// BasePRs are the pull requests of the base branch itself, the newest
-	// first: a base that has one may be a slice of a stack.
+	// first.
 	BasePRs  []basePR  `json:"base_prs,omitempty"`
 	Head     string    `json:"head"`
 	Fork     bool      `json:"fork,omitempty"`     // its head is a branch of another repository
@@ -145,7 +145,7 @@ func query(owner, name string, numbers []int, history, open bool) string {
 		return b.String()
 	}
 	b.WriteString(`fragment pr on PullRequest{number title url state isDraft mergeable mergeStateStatus reviewDecision ` +
-		`baseRefName baseRef{associatedPullRequests(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state}}} headRefName isCrossRepository headRefOid createdAt mergedAt autoMergeRequest{enabledAt} ` +
+		`baseRefName baseRef{associatedPullRequests(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state baseRepository{nameWithOwner}}}} headRefName isCrossRepository headRefOid createdAt mergedAt autoMergeRequest{enabledAt} ` +
 		`mergeCommit{oid checkSuites(first:30){nodes{...suite}}} ` +
 		`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){` +
 		`checkRunCount checkRunCountsByState{state count} statusContextCount statusContextCountsByState{state count} ` +
@@ -157,6 +157,11 @@ func query(owner, name string, numbers []int, history, open bool) string {
 type basePR struct {
 	Number int    `json:"number"`
 	State  string `json:"state"`
+	// Into is the repository it merges into: a fork's own pull requests are
+	// listed on the branch too.
+	Into *struct {
+		Name string `json:"nameWithOwner"`
+	} `json:"baseRepository,omitempty"`
 }
 
 type suiteJSON struct {
@@ -399,8 +404,12 @@ func factsOf(p prJSON, history []suiteJSON, asked bool, now time.Time) facts {
 		AutoMerge: p.AutoMergeRequest != nil, Base: p.BaseRefName, Head: p.HeadRefName, Fork: p.Fork, HeadOID: p.HeadRefOid,
 		Created: p.CreatedAt, Merged: p.MergedAt, Fetched: now,
 	}
-	if p.BaseRef != nil {
-		f.BasePRs = p.BaseRef.From.Nodes
+	if m := pullURL.FindStringSubmatch(p.URL); m != nil && p.BaseRef != nil {
+		for _, b := range p.BaseRef.From.Nodes {
+			if b.Into != nil && strings.EqualFold(b.Into.Name, m[1]+"/"+m[2]) {
+				f.BasePRs = append(f.BasePRs, basePR{Number: b.Number, State: b.State})
+			}
+		}
 	}
 	if n := p.Commits.Nodes; len(n) > 0 && n[0].Commit.StatusCheckRollup != nil {
 		ctx := n[0].Commit.StatusCheckRollup.Contexts

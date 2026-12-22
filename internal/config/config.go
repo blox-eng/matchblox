@@ -180,8 +180,12 @@ type Push struct {
 // Ships follows the pull requests sessions drive through CI to live.
 type Ships struct {
 	// Deploy names the workflows that deploy a repository, by "owner/name".
-	// A repository not named is live when every run on its merge commit is.
+	// A repository not named is live when every run on its merge commit is
+	// done and one has deploy, release or publish in its name.
 	Deploy map[string][]string `toml:"deploy"`
+	// Targets names the branches besides the default one that take merges, by
+	// "owner/name": a merge into any other is never offered.
+	Targets map[string][]string `toml:"targets"`
 }
 
 // Limits shape the forecast of each account's week.

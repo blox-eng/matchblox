@@ -1412,7 +1412,7 @@ func gitSource(cfg config.Config) service.GitSource {
 	}
 }
 func shipsSource(cfg config.Config, dir string) service.ShipsSource {
-	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitread.Run, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy}
+	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitread.Run, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy, Targets: cfg.Ships.Targets}
 	return func(ctx context.Context, sessions []sample.Session, git *gitscan.Report) ships.Report {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()

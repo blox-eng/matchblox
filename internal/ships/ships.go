@@ -139,7 +139,9 @@ type Tracker struct {
 	Git    gitscan.Runner
 	Remote string              // the remote that names a checkout's repository
 	Deploy map[string][]string // owner/name -> the workflows that deploy it
-	Now    func() time.Time
+	// Targets: owner/name -> the branches besides the default that take merges.
+	Targets map[string][]string
+	Now     func() time.Time
 
 	st         *store
 	repos      map[string]remote // directory -> its repository, as last read
@@ -834,10 +836,12 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 
 // deploy is the deploy workflows the config names for a repository, in
 // any case.
-func (t *Tracker) deploy(repo string) []string {
-	for r, ws := range t.Deploy {
+func (t *Tracker) deploy(repo string) []string { return byRepo(t.Deploy, repo) }
+
+func byRepo(m map[string][]string, repo string) []string {
+	for r, vs := range m {
 		if strings.EqualFold(r, repo) {
-			return ws
+			return vs
 		}
 	}
 	return nil
@@ -885,7 +889,7 @@ func (t *Tracker) report(now time.Time) Report {
 		}
 		sh := t.ship(p, paused, now)
 		if f != nil && f.State == "OPEN" {
-			sh.stackOn(*f)
+			sh.stackOn(*f, byRepo(t.Targets, p.Repo))
 		}
 		rep.Ships = append(rep.Ships, sh)
 	}

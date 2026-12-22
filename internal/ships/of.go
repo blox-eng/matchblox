@@ -1,6 +1,7 @@
 package ships
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -61,61 +62,46 @@ func (sh Ship) Reached() int {
 	return sh.Stage
 }
 
-// baseOf is the pull request f is built on, and its state; 0 when f merges
-// into a branch that is a target of its own: the default branch, one with no
-// pull request, or a long-lived one, whose own pull requests merge again and
-// again (a release branch). known is false while the default branch was not
-// read and the base has no name of one.
-func (f facts) baseOf() (n int, state string, known bool) {
-	if f.Trunk == "" && f.Base != "main" && f.Base != "master" {
-		return 0, "", false
+// stackOn takes the merge from a ship whose base is no target: neither the
+// default branch nor one of targets, which the config names. A merge there
+// would not reach either. History cannot tell a long-lived branch from a
+// slice of a stack that was used twice, and a base that was not read looks
+// like one with no pull request, so all that is not known to be a target is
+// none. The ship says what it waits for; what else is wrong with it still
+// shows.
+func (sh *Ship) stackOn(f facts, targets []string) {
+	trunk := f.Trunk
+	if trunk == "" && (f.Base == "main" || f.Base == "master") { // read by an older release
+		trunk = f.Base
 	}
-	if f.Trunk == "" || f.Base == f.Trunk {
-		return 0, "", true
-	}
-	by := map[string][]int{}
-	for _, b := range f.BasePRs {
-		by[b.State] = append(by[b.State], b.Number)
-	}
-	opens, merged, closed := by["OPEN"], by["MERGED"], by["CLOSED"]
-	switch {
-	case len(merged) > 1, len(merged) == 1 && len(opens) > 0:
-		return 0, "", true
-	case len(opens) > 0:
-		return slices.Min(opens), "OPEN", true
-	case len(merged) > 0:
-		return merged[0], "MERGED", true
-	case len(closed) > 0:
-		return closed[0], "CLOSED", true
-	}
-	return 0, "", true
-}
-
-// stackOn gives a ship built on another pull request its state: a merge now
-// would put it in that one's branch and not in the default one. It waits
-// for an open one. When that one merged or closed and its branch stayed, the
-// ship must be retargeted first. What else is wrong with it still shows.
-func (sh *Ship) stackOn(f facts) {
-	n, state, known := f.baseOf()
-	if !known {
-		sh.Merge = nil
-	}
-	if n == 0 || n == sh.Number {
+	if f.Base == trunk || slices.Contains(targets, f.Base) {
 		return
 	}
 	sh.Merge = nil
-	say := func(kind, word, note string) {
-		if sh.Kind != Stuck && sh.Kind != Unknown {
-			sh.Kind, sh.Word, sh.Note = kind, word, note
-			sh.Stages[sh.Stage].Note = note
+	open, past := 0, basePR{}
+	for _, b := range f.BasePRs {
+		switch {
+		case b.Number == sh.Number:
+		case b.State == "OPEN" && (open == 0 || b.Number < open):
+			open = b.Number
+		case b.State != "OPEN" && past.Number == 0:
+			past = b
 		}
 	}
-	if state == "OPEN" {
-		sh.After = n
-		if sh.Kind == WaitsForYou {
-			say(Running, fmt.Sprintf("after #%d", n), fmt.Sprintf("waits for #%d · it merges into that branch", n))
-		}
-		return
+	kind, word, note := Running, "other base", "merges into "+f.Base+", not "+cmp.Or(trunk, "the default branch")
+	switch {
+	case open > 0:
+		sh.After = open
+		word, note = fmt.Sprintf("after #%d", open), fmt.Sprintf("waits for #%d · it merges into that branch", open)
+	case past.Number > 0:
+		kind, word = Stuck, "retarget"
+		note = fmt.Sprintf("its base #%d %s · retarget it to %s", past.Number, strings.ToLower(past.State), cmp.Or(trunk, "the default branch"))
 	}
-	say(Stuck, "retarget", fmt.Sprintf("its base #%d %s · retarget it to %s", n, strings.ToLower(state), f.Trunk))
+	switch {
+	case sh.Kind == Unknown && sh.Word != "": // an old reading keeps its note, which says so
+		sh.Word = word
+	case sh.Kind == WaitsForYou, sh.Kind == Running && past.Number > 0 && open == 0:
+		sh.Kind, sh.Word, sh.Note = kind, word, note
+		sh.Stages[sh.Stage].Note = note
+	}
 }
