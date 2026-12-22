@@ -67,7 +67,11 @@ func (s *Service) modeFailed(ctx context.Context, x sample.Session, mode string,
 		sleepCtx(ctx, modeSettle)
 	}
 	if now := s.paneMode(x); now != "" {
-		words += ": Claude is in " + modeName(now) + " now."
+		label := said.ModeLabel(now)
+		if !strings.HasSuffix(label, " mode") {
+			label += " mode"
+		}
+		words += ": Claude is in " + label + " now."
 		if said.Widens(now) {
 			words += " It runs without asking."
 		}
@@ -75,15 +79,6 @@ func (s *Service) modeFailed(ctx context.Context, x sample.Session, mode string,
 		words += "."
 	}
 	return refuseText(words + " Switch it in the terminal.")
-}
-
-// modeName is mode in words that end in "mode": "accept edits mode".
-func modeName(mode string) string {
-	label := said.ModeLabel(mode)
-	if strings.HasSuffix(label, " mode") {
-		return label
-	}
-	return label + " mode"
 }
 
 // sleepCtx waits d, and tells false when ctx ends first.
