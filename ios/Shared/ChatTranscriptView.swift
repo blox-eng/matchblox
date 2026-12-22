@@ -369,8 +369,8 @@ struct ChatTranscriptView: View {
                         .transition(entryTransition)
                     }
                     if let card = feed.prompt {
-                        ChatPromptCard(prompt: card.prompt, phase: card.phase) { option, line in
-                            _ = feed.choose(option, typed: line)
+                        ChatPromptCard(prompt: card.prompt, phase: card.phase) { option, line, confirmed in
+                            _ = feed.choose(option, typed: line, confirmed: confirmed)
                         } onPick: { choices in
                             _ = feed.pick(choices)
                         }

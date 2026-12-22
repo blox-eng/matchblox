@@ -128,6 +128,20 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertEqual(again.sessions.map(\.prompt), state.sessions.map(\.prompt))
     }
 
+    /// An option that lets the agent run without asking says so; one with no `widens` does not.
+    func testAnOptionThatRunsWithoutAskingSaysSo() throws {
+        let json = #"[{"n":1,"text":"Yes, and auto-accept edits","widens":true},{"n":2,"text":"Yes, and manually approve edits"}]"#
+        let options = try JSONDecoder().decode([PhonePromptOption].self, from: Data(json.utf8))
+        XCTAssertEqual(options, [
+            PhonePromptOption(n: 1, text: "Yes, and auto-accept edits", widens: true),
+            PhonePromptOption(n: 2, text: "Yes, and manually approve edits"),
+        ])
+        XCTAssertTrue(options[0].widens)
+        XCTAssertFalse(options[1].widens)
+        let again = try JSONDecoder().decode([PhonePromptOption].self, from: JSONEncoder().encode(options))
+        XCTAssertEqual(again, options)
+    }
+
     /// The desk names a Claude session's permission mode; a Codex session has none, and an
     /// empty mode stays off the wire.
     func testASessionCarriesItsMode() throws {

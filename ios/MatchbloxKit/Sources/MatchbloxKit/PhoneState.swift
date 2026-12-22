@@ -380,20 +380,26 @@ public struct PhonePrompt: Codable, Equatable, Sendable {
 }
 
 /// One option of a menu, by its number, in its own words. `typed`: picking it asks for a typed
-/// line next.
+/// line next. `widens`: it lets the agent run without asking, so it is confirmed first, and the
+/// service refuses it without the confirm.
 public struct PhonePromptOption: Codable, Equatable, Hashable, Sendable {
+    /// What a widening option asks before it goes.
+    public static let widenQuestion = "Runs without asking. Send?"
+
     public var n: Int
     public var text: String
     public var typed: Bool
+    public var widens: Bool
 
-    public init(n: Int, text: String, typed: Bool = false) {
+    public init(n: Int, text: String, typed: Bool = false, widens: Bool = false) {
         self.n = n
         self.text = text
         self.typed = typed
+        self.widens = widens
     }
 
     enum CodingKeys: String, CodingKey {
-        case n, text, typed
+        case n, text, typed, widens
     }
 
     public init(from decoder: Decoder) throws {
@@ -401,6 +407,7 @@ public struct PhonePromptOption: Codable, Equatable, Hashable, Sendable {
         n = try c.decodeIfPresent(Int.self, forKey: .n) ?? 0
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         typed = try c.decodeIfPresent(Bool.self, forKey: .typed) ?? false
+        widens = try c.decodeIfPresent(Bool.self, forKey: .widens) ?? false
     }
 }
 

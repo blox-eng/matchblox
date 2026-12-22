@@ -88,8 +88,8 @@ struct ChatDemoView: View {
                             row(chat.entries[index], last: index == chat.entries.count - 1)
                         }
                         if let prompt = chat.prompt {
-                            ChatPromptCard(prompt: prompt, phase: promptPhase) { option, line in
-                                answerPrompt(option.text, typed: line)
+                            ChatPromptCard(prompt: prompt, phase: promptPhase) { option, line, confirmed in
+                                choose(option, typed: line, confirmed: confirmed)
                             } onPick: { choices in
                                 answerPrompt(PhoneAnswer(id: prompt.ask, choices: choices).words(prompt.questions))
                             }
@@ -203,12 +203,24 @@ struct ChatDemoView: View {
         reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
     }
 
-    /// Shows the answer at once; the demo's agent takes it as a machine would, a moment later.
-    private func answerPrompt(_ chosen: String, typed: String = "") {
+    /// Shows the chosen option at once; the demo's agent takes it as a machine would, a moment
+    /// later, and one that widens only confirmed.
+    private func choose(_ option: PhonePromptOption, typed: String, confirmed: Bool) {
+        guard !option.widens || confirmed else { return }
+        promptPhase = .answering(option.text)
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            chat.choose(option, typed: typed, confirmed: confirmed)
+            promptPhase = .open
+        }
+    }
+
+    /// Shows the questions' answer at once; the demo's agent takes it a moment later.
+    private func answerPrompt(_ chosen: String) {
         promptPhase = .answering(chosen)
         Task {
             try? await Task.sleep(for: .milliseconds(600))
-            chat.answerPrompt(chosen, typed: typed)
+            chat.answerPrompt(chosen)
             promptPhase = .open
         }
     }

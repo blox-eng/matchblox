@@ -53,7 +53,7 @@ public struct ChatDemo {
             kind: "permission", tool: "Bash", detail: "go test ./internal/retry/...", title: "Do you want to proceed?",
             options: [
                 PhonePromptOption(n: 1, text: "Yes"),
-                PhonePromptOption(n: 2, text: "Yes, and don't ask again for go test commands in this folder"),
+                PhonePromptOption(n: 2, text: "Yes, and don't ask again for go test commands in this folder", widens: true),
                 PhonePromptOption(n: 3, text: "No, and tell Claude what to do differently", typed: true),
             ],
             sign: "demo-permission", ticket: "demo"
@@ -76,7 +76,7 @@ public struct ChatDemo {
         PhonePrompt(
             kind: "plan", title: "Would you like to proceed?",
             options: [
-                PhonePromptOption(n: 1, text: "Yes, and auto-accept edits"),
+                PhonePromptOption(n: 1, text: "Yes, and auto-accept edits", widens: true),
                 PhonePromptOption(n: 2, text: "Yes, and manually approve edits"),
                 PhonePromptOption(n: 3, text: "No, keep planning"),
             ],
@@ -256,6 +256,15 @@ public struct ChatDemo {
     private mutating func setTodo(_ list: ChatTodo) {
         todo = list
         progress = ChatProgress(done: list.done, total: list.items.count, step: list.current?.text)
+    }
+
+    /// The person chose an option of the prompt, as a machine takes it: one that lets the agent
+    /// run without asking only `confirmed`. False, and the prompt still waits, without it.
+    @discardableResult
+    public mutating func choose(_ option: PhonePromptOption, typed: String = "", confirmed: Bool = false) -> Bool {
+        guard prompt?.options.contains(option) == true, !option.widens || confirmed else { return false }
+        answerPrompt(option.text, typed: typed)
+        return true
     }
 
     /// The person answered the prompt: the line of what they chose, the line they typed, and

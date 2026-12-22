@@ -113,15 +113,19 @@ extension HostLinkCore {
             }
             let text = try String(decoding: JSONEncoder().encode(picked), as: UTF8.self)
             act = PhoneAct(recID: "pick:" + session.pane, text: text, confirm: "y", host: machine ?? "")
-        case .choose(let option, let sign):
+        case .choose(let option, let sign, let confirmed):
             guard prompt.kind != "question", prompt.sign == sign, prompt.options.contains(option) else {
                 throw ChatReadError(ChatReadError.questionChanged)
             }
             guard prompt.answerable else {
                 throw ChatReadError(ChatReadError.answerInTerminal)
             }
+            guard !option.widens || confirmed else {
+                throw ChatReadError("Runs without asking. Confirm to send.")
+            }
             let pick = "\(option.n)\u{0}\(option.text)\u{0}\(prompt.sign)"
-            act = PhoneAct(recID: "choose:" + session.pane, text: pick, confirm: "", host: machine ?? "", ticket: prompt.ticket)
+            act = PhoneAct(recID: "choose:" + session.pane, text: pick, confirm: option.widens ? "y" : "", host: machine ?? "",
+                           ticket: prompt.ticket)
         }
         guard let reply = await ask(act, id: UUID().uuidString) else {
             throw ChatReadError("No confirmation from the host. Check the question before retrying.")

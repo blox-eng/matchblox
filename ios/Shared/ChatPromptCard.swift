@@ -3,13 +3,15 @@ import SwiftUI
 
 /// What the agent asks now, as a card in the chat: a permission, its questions, its plan, the
 /// folder trust prompt or another menu, with its options in its own words. A tap answers at once,
-/// and the card turns into the one line of the answer. The text is the agent's: it shows as text,
-/// and only the plan reads as markdown, whose web links open after a confirm.
+/// and the card turns into the one line of the answer; an option that lets the agent run without
+/// asking asks "Runs without asking. Send?" first, as the mode chip does. The text is the agent's:
+/// it shows as text, and only the plan reads as markdown, whose web links open after a confirm.
 struct ChatPromptCard: View {
     let prompt: PhonePrompt
     let phase: ChatFeed.PromptCard.Phase
-    /// A menu's option, with the line the person typed for a typed option.
-    var onChoose: (PhonePromptOption, String) -> Void
+    /// A menu's option, with the line the person typed for a typed option, and their confirm of
+    /// an option that widens.
+    var onChoose: (PhonePromptOption, String, _ confirmed: Bool) -> Void
     /// Every question's answer, at once.
     var onPick: ([PhoneChoice]) -> Void
 
@@ -18,6 +20,8 @@ struct ChatPromptCard: View {
     @FocusState private var focused: Bool
     /// A typed option waits for its line.
     @State private var typing: PhonePromptOption?
+    /// A widening option waits for the person's confirm.
+    @State private var widening: PhonePromptOption?
     @State private var line = ""
     /// The question on the card, its picks, and the questions whose "Other" line is open.
     @State private var step = 0
@@ -171,14 +175,29 @@ struct ChatPromptCard: View {
                     optionButton(option.text, typed: option.typed, id: "prompt-option-\(option.n)") {
                         if option.typed {
                             withAnimation(motion) { typing = option }
+                        } else if option.widens {
+                            widening = option
                         } else {
                             taps += 1
-                            onChoose(option, "")
+                            onChoose(option, "", false)
                         }
                     }
                 }
             }
             .transition(.opacity)
+            .confirmationDialog(PhonePromptOption.widenQuestion, isPresented: Binding {
+                widening != nil
+            } set: { shown in
+                if !shown { widening = nil }
+            }, titleVisibility: .visible, presenting: widening) { option in
+                Button("Send") {
+                    taps += 1
+                    onChoose(option, "", true)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { option in
+                Text(option.text)
+            }
         }
     }
 
@@ -201,7 +220,7 @@ struct ChatPromptCard: View {
                 Spacer()
                 Button("Send") {
                     taps += 1
-                    onChoose(option, line)
+                    onChoose(option, line, false)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)

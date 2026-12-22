@@ -23,9 +23,10 @@ public struct ChatLink: Sendable {
 }
 
 /// An answer to the agent's prompt: an option of a menu, with the sign of the menu the card
-/// showed, or the picks of a question tool's call.
+/// showed and the person's confirm of an option that widens, or the picks of a question tool's
+/// call.
 public enum ChatAnswer: Equatable, Sendable {
-    case choose(PhonePromptOption, sign: String)
+    case choose(PhonePromptOption, sign: String, confirmed: Bool = false)
     case pick(PhoneAnswer)
 }
 
@@ -343,12 +344,13 @@ public final class ChatFeed {
     }
 
     /// Answers the menu with one of its options, shown at once. A typed option takes the
-    /// person's line, which goes to the agent once its menu is gone. Nil, and nothing sent, for
-    /// a card that cannot take it.
+    /// person's line, which goes to the agent once its menu is gone. An option that lets the
+    /// agent run without asking goes only `confirmed`, and carries the confirm. Nil, and nothing
+    /// sent, for a card that cannot take it.
     @discardableResult
-    public func choose(_ option: PhonePromptOption, typed line: String = "") -> Task<Void, Never>? {
+    public func choose(_ option: PhonePromptOption, typed line: String = "", confirmed: Bool = false) -> Task<Void, Never>? {
         guard var card = prompt, card.prompt.kind != "question", card.prompt.answerable, !card.answering,
-              card.prompt.options.contains(option) else { return nil }
+              card.prompt.options.contains(option), !option.widens || confirmed else { return nil }
         let words = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !option.typed || !words.isEmpty else { return nil }
         card.phase = .answering(option.text)
@@ -356,7 +358,7 @@ public final class ChatFeed {
         card.answeredAt = now()
         prompt = card
         followUp = option.typed ? FollowUp(card: card.id, text: words) : nil
-        return deliver(.choose(option, sign: card.prompt.sign), card: card.id)
+        return deliver(.choose(option, sign: card.prompt.sign, confirmed: option.widens), card: card.id)
     }
 
     /// Answers every question of the question tool's call at once, shown at once. Nil, and

@@ -93,6 +93,30 @@ final class ChatDemoTests: XCTestCase {
         }
     }
 
+    /// The demo's options that let the agent run without asking are marked, and go only with the
+    /// person's confirm, as a machine takes them; any other option goes at a tap.
+    func testTheDemosWideningOptionsGoOnlyConfirmed() {
+        let permission = ChatDemo.prompts[0], plan = ChatDemo.prompts[2]
+        XCTAssertEqual(permission.options.map(\.widens), [false, true, false])
+        XCTAssertEqual(plan.options.map(\.widens), [true, false, false])
+        XCTAssertFalse(ChatDemo.prompts.dropFirst(3).flatMap(\.options).contains(where: \.widens))
+
+        var chat = ChatDemo()
+        chat.ask(plan)
+        let bare = chat.choose(plan.options[0])
+        XCTAssertFalse(bare, "a widening option with no confirm")
+        XCTAssertEqual(chat.prompt, plan, "the plan still waits")
+        let confirmed = chat.choose(plan.options[0], confirmed: true)
+        XCTAssertTrue(confirmed)
+        XCTAssertNil(chat.prompt)
+        XCTAssertTrue(chat.entries.contains(.chose("Yes, and auto-accept edits")))
+
+        chat.ask(plan)
+        let narrow = chat.choose(plan.options[1])
+        XCTAssertTrue(narrow, "a narrow option goes at a tap")
+        XCTAssertNil(chat.prompt)
+    }
+
     /// The demo's Claude has a mode that switches; widening asks first; another agent has none.
     func testTheDemosClaudeSwitchesModesAndOtherAgentsHaveNone() {
         var chat = ChatDemo()

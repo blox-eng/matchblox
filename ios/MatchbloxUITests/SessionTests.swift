@@ -230,6 +230,9 @@ final class SessionTests: XCTestCase {
 
         preview(app, "Agent asks a permission")
         app.buttons["prompt-option-2"].tap()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), "don't ask again asks first: " + app.debugDescription)
+        send.tap()
         expectChosen(app, "Yes, and don't ask again for go test commands in this folder")
 
         preview(app, "Agent asks a permission")
@@ -284,6 +287,31 @@ final class SessionTests: XCTestCase {
         app.buttons["prompt-option-2"].tap()
         expectChosen(app, "Yes, and manually approve edits")
         snapshot(app, "The plan approved")
+    }
+
+    /// A plan option that lets the agent run without asking asks "Runs without asking. Send?"
+    /// first, as the mode chip does: Cancel sends nothing and keeps the card, Send answers.
+    @MainActor
+    func testAWideningPlanOptionAsksFirst() {
+        let app = launched()
+        openChat(app)
+
+        preview(app, "Agent shows its plan")
+        let option = app.buttons["prompt-option-1"]
+        XCTAssertTrue(option.waitForExistence(timeout: 5), app.debugDescription)
+        option.tap()
+        XCTAssertTrue(app.staticTexts["Runs without asking. Send?"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Runs without asking. Send?"].waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(option.exists, "a cancelled option keeps the card")
+        XCTAssertFalse(app.staticTexts["You chose Yes, and auto-accept edits"].exists, "a cancelled option sent an answer")
+
+        option.tap()
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 5), app.debugDescription)
+        send.tap()
+        expectChosen(app, "Yes, and auto-accept edits")
+        snapshot(app, "A widening plan option confirmed")
     }
 
     /// The agent's todo list is pinned above the input and ticks off as it works; a tap folds

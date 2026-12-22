@@ -374,7 +374,7 @@ final class ChatFeedTests: XCTestCase {
     // MARK: Prompts
 
     private let yes = PhonePromptOption(n: 1, text: "Yes")
-    private let always = PhonePromptOption(n: 2, text: "Yes, and don't ask again for go test commands")
+    private let always = PhonePromptOption(n: 2, text: "Yes, and don't ask again for go test commands", widens: true)
     private let tellIt = PhonePromptOption(n: 3, text: "No, and tell Claude what to do differently", typed: true)
 
     private func permission(ticket: String = "t1", sign: String = "s1") -> PhonePrompt {
@@ -416,6 +416,27 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(host.answers.count, 1)
     }
 
+    /// An option that lets the agent run without asking goes only with the person's confirm,
+    /// and carries it; any other option goes at a tap, with no confirm.
+    func testAWideningOptionGoesOnlyConfirmed() async throws {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        chat.session(prompt: permission())
+        XCTAssertNil(chat.choose(always), "a widening option with no confirm")
+        XCTAssertEqual(chat.prompt?.phase, .open, "the card stays open")
+        XCTAssertTrue(host.answers.isEmpty)
+
+        await chat.choose(always, confirmed: true)?.value
+        XCTAssertEqual(chat.prompt?.phase, .answering(always.text))
+        XCTAssertEqual(host.answers, [.choose(always, sign: "s1", confirmed: true)])
+
+        let other = feed()
+        other.receive(ChatEntries(stream: "c1", entries: [entry("u1#0")]))
+        other.session(prompt: permission())
+        await other.choose(yes, confirmed: true)?.value
+        XCTAssertEqual(host.answers.last, ChatAnswer.choose(yes, sign: "s1"), "a narrow option carries no confirm")
+    }
+
     /// A refused answer brings the card back with its words; the next snapshot's ticket goes
     /// with the next tap.
     func testARefusedAnswerBringsTheCardBack() async throws {
@@ -432,7 +453,7 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertEqual(chat.prompt?.phase, .failed("Not sent. Tap to try again."), "a new ticket is not an answer")
 
         host.refuse(false)
-        await chat.choose(always)?.value
+        await chat.choose(always, confirmed: true)?.value
         XCTAssertEqual(chat.prompt?.phase, .answering(always.text))
         XCTAssertEqual(host.answers.count, 2)
     }

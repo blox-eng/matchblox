@@ -222,6 +222,40 @@ final class HostLinkCoreTests: XCTestCase {
         #"{"kind":"snapshot","body":{"host":"desk","sessions":[{"id":"\#(id)","host":"desk","pane":"%1","name":"api-fix","word":"idle","prompt":\#(prompt)}]}}"#
     }
 
+    /// An option that lets the agent run without asking goes with `confirm: "y"`, and only with
+    /// the person's confirm; without it nothing is sent.
+    func testAWideningAnswerCarriesTheConfirm() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let auto = PhonePromptOption(n: 1, text: "Yes, and auto-accept edits", widens: true)
+        await link.say(asking(#"{"kind":"plan","options":[{"n":1,"text":"Yes, and auto-accept edits","widens":true},{"n":2,"text":"No, keep planning"}],"sign":"s1","ticket":"t1"}"#))
+        await until("the prompt") { await core.chatSession(id: session)?.prompt?.ticket == "t1" }
+
+        do {
+            try await core.answerChat(.choose(auto, sign: "s1"), id: session, machine: nil)
+            XCTFail("a widening option went with no confirm")
+        } catch is ChatReadError {}
+        let unsent = await sent("act", on: link)
+        XCTAssertTrue(unsent.isEmpty, "an unconfirmed widening option sent an act")
+
+        let chosen = Task { try await core.answerChat(.choose(auto, sign: "s1", confirmed: true), id: session, machine: nil) }
+        await until("the choice") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "choose:%1")
+        XCTAssertEqual(body["confirm"] as? String, "y")
+        XCTAssertEqual(body["ticket"] as? String, "t1")
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(try envelope("result", id: request, [String: String]()))
+        try await chosen.value
+    }
+
     /// A menu is answered with `choose:` and the ticket and sign of the snapshot now, never with
     /// a card's old ones; a question with `pick:` and its call. A changed menu, or one with no
     /// ticket for this phone, sends nothing.
@@ -247,6 +281,7 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(body["ticket"] as? String, "t1")
         XCTAssertEqual(body["host"] as? String, "build-box")
         XCTAssertNil(body["pid"], "the app sends no pid")
+        XCTAssertEqual(body["confirm"] as? String, "", "a narrow option carries no confirm")
         let request = try XCTUnwrap(acts.first?["id"] as? String)
         await link.say(try envelope("result", id: request, [String: String]()))
         try await chosen.value
