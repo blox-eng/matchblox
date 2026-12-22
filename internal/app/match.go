@@ -235,9 +235,9 @@ func (m *Model) animate() tea.Cmd {
 func (m Model) sideMatch(s sample.Session, h sideState) string {
 	ch, ink := m.stateMark(h)
 	switch {
-	case h != sideBlind && m.burnt(s):
+	case h == sideIdle && m.burnt(s): // a full context never hides a state
 		ch, ink = "│", ink.Foreground(m.st.theme.Faint)
-	case h == sideWork && m.matchOf(s) == matchLit, h == sideNeed && m.asks(s):
+	case h == sideWork && m.matchOf(s) == matchLit, h == sideNeed && m.asks(s) && !m.burnt(s):
 		lit, c := m.matchFor(s)
 		ch, ink = lit, ink.Foreground(c)
 	}

@@ -307,3 +307,16 @@ func TestTheRowShowsTheRecordFlag(t *testing.T) {
 		t.Fatalf("a narrow row %q; want the wait words cut, and no flag", narrow)
 	}
 }
+
+// TestAFullContextHidesNoState: the burnt match of a full context stood in
+// for the state, so a session that worked or asked showed neither (#737).
+func TestAFullContextHidesNoState(t *testing.T) {
+	m := loginChain(t, nil)
+	s := sessionNamed(m, "sid-flint-auth")
+	s.ContextPct = 99
+	for h, want := range map[sideState]string{sideNeed: "╿", sideWork: "✦", sideBack: "◦", sideDone: "✓", sideHeld: "╽", sideIdle: "│"} {
+		if got := ansi.Strip(m.sideMatch(s, h)); got != want {
+			t.Errorf("%s: %q, want %q", h, got, want)
+		}
+	}
+}

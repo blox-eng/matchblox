@@ -880,7 +880,8 @@ Each row starts with a match:
 | `╵` | idle, cold, stale, out | The agent rests. `out`: the plan's limit stops it, and the row says when it can work again: `19:50`, or the weekday when that is more than a day away. A session left a day or more keeps its word: `cold`, `stale`. |
 
 A full context (at `compact_tokens`, 350k by default, or `compact_at`,
-85% of its window) shows on the chat's head: `ctx N%` in `neg`.
+85% of its window) shows on the chat's head, `ctx N%` in `neg`, and on the
+open row. A match at rest with a full context is `│`.
 
 ## Machine
 

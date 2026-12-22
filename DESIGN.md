@@ -206,7 +206,9 @@ state. The code is `internal/app/match.go`.
 | held | `╽` | `muted` | still | parked by the owner, or held by the stoker |
 | spent | `│` | `faint` | still | the context is at or above the compact limit (`sessions.compact_tokens`, default 350k, or `sessions.compact_at`, default 85 %, whichever comes first) |
 
-Order: spent comes first. A session that works with a full context is spent.
+Order: a state comes first (owner, 2026-12-22, #737): a session that works or
+asks with a full context shows its state, and its open row says `its context
+is full`. Only one at rest is spent.
 A session the plan's limit stops (`out`) keeps the at-rest glyph, or spent
 when full; its word is `out` and the idle column holds its reset.
 

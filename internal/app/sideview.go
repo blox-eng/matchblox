@@ -270,6 +270,9 @@ func (m Model) rowDetail(s sample.Session, w int) []string {
 	if word := m.unheldOf(s); word != "" {
 		out = append(out, m.st.warn.Render("push not held · "+reviewVisible(word)))
 	}
+	if m.burnt(s) {
+		out = append(out, m.st.warn.Render("its context is full"))
+	}
 	for _, sh := range m.shipsOf(s) {
 		head := m.st.text.Render("#"+strconv.Itoa(sh.Number)) + " " + m.shipInk(sh).Render(shipTrack(sh))
 		note := reviewVisible(sh.Note)
