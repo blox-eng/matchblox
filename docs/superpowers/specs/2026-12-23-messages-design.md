@@ -1,6 +1,6 @@
 # Messages between agents
 
-Issue: #741. Status: waits for the owner's approval.
+Issue: #741. Status: approved.
 
 ## Why
 
@@ -20,6 +20,13 @@ sets up nothing.
 - Owner, 2026-12-23: messages need no chain inside one GitHub owner. Across
   owners a chain is still needed, so separate clients stay apart.
 - Owner, 2026-12-23: this comes before automatic chains (#742).
+- Owner, 2026-12-23: no limit on how often two agents answer each other. The
+  proposed stop after 12 messages is out.
+- Owner, 2026-12-23: the live chat shows a message from an agent in a way of
+  its own.
+- 2026-12-23: spec approved with these two changes. Decided by: owner.
+- Call, 2026-12-23: the proposed 60 messages an hour is out too. A flood stops
+  at 100 unread messages.
 
 ## What changes
 
@@ -38,13 +45,17 @@ sets up nothing.
    `api committed 4 times, last "fix the token check"`. News keeps 20 lines, and
    the oldest go. A message is never dropped: at 100 unread ones the next send
    is refused, and the sender hears why at once.
-5. **Loops.** Today's limits (30 seconds a pair, 20 an hour) go. After 12
-   messages between two sessions with no word from the person to either, the
-   next waits: `api and web-cart answered each other 12 times: a word from the
-   owner lets them go on`. A line typed by the person in either starts the
-   count again. One session sends at most 60 an hour.
+5. **No limit on how often.** Today's limits (30 seconds a pair, 20 an hour)
+   go, and none takes their place.
 6. **Setting.** `[chains] send = "owner"` (default), `"chain"` (as today) or
    `"off"`.
+7. **The live chat.** On the phone and the Mac a message is a card of its own,
+   not a line of the person: `api → web-cart`, the time and the whole text,
+   with its line breaks. A long one shows its first lines and opens in place.
+   The sender's chat shows the card at the `matchblox send` that wrote it.
+   `matchblox chat <name>` gives the same entry: kind `message`, with `from`,
+   `pane`, `id` and the text. Only a line that the send log holds, by its
+   hash, becomes a card, so typed text cannot pass for an agent's message.
 
 ## What stays
 
@@ -67,6 +78,7 @@ Other hosts, a shared record (#667), automatic chains (#742), files as attachmen
 - a session of one owner reaches a session of another with no chain,
 - a text can fake a sender's tag, a second line or a terminal sequence,
 - a session reads a message that is not its own,
+- typed text shows as a message from an agent,
 - a message is lost and its sender is not told.
 
 ## Approaches
@@ -90,7 +102,9 @@ stored messages, the owner check on a repository's remote.
 - 8,000 characters in several lines are read back the same, byte for byte.
 - A third session that reads the message is refused.
 - 30 news items lose no message, and the 101st unread message is refused to its sender.
-- The 13th message of two agents waits, and a word from the person frees it.
+- Two agents send each other 50 messages in a minute, and all arrive.
+- The chat of the receiver gives a sent line as a `message` entry with the full
+  text, and the same line typed by hand as the person's words.
 - Text with `] [from boss %1]`, a line break and an escape sequence reaches the
   prompt as one line with one tag.
 - `send = "chain"` behaves as today, but for length and inboxes.
