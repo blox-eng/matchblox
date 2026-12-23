@@ -580,6 +580,7 @@ type sendHost struct {
 	blocked chan string
 	clients string            // what tmux list-clients prints
 	cwds    map[string]string // pane -> the folder its session works in
+	pids    map[string]int    // pane -> its session's process, which started at 1
 }
 
 func newSendHost(t *testing.T, mate sample.Session) *sendHost {
@@ -644,6 +645,9 @@ func (h *sendHost) publish(mate sample.Session) {
 	}
 	for i := range sessions {
 		sessions[i].Cwd = h.cwds[sessions[i].Pane]
+		if pid := h.pids[sessions[i].Pane]; pid != 0 {
+			sessions[i].PID, sessions[i].Start = pid, 1
+		}
 	}
 	h.s.publish(sample.Snapshot{At: night0, Sessions: sessions}, func(state.Doc) {})
 }

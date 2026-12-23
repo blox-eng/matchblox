@@ -470,7 +470,16 @@ func (s *Service) refreshMembersLocked(st *chains.Store) bool {
 		return chains.Member{}, false
 	}
 	renamed := st.Refresh(cur)
+	if s.messageMembers == nil {
+		return renamed // not read yet: a switch's move waits for them
+	}
 	s.renameMessagesLocked(cur)
+	for _, mv := range slices.Clone(st.Moves) {
+		if _, ok := s.switchedToLocked(st, mv.From); ok {
+			st.Stay(mv.From)
+			renamed = true
+		}
+	}
 	return renamed
 }
 
@@ -478,19 +487,12 @@ func (s *Service) refreshMembersLocked(st *chains.Store) bool {
 // or, with on false, that it did not, and saves on a change. Callers hold mu.
 func (s *Service) moveChainsLocked(x sample.Session, on bool) error {
 	st, m := s.chainsLocked(), memberOf(x)
-	_, moving := st.Moving(m)
-	switch {
-	case on:
+	if on {
 		st.Move(m, s.now())
-		if _, now := st.Moving(m); !now && !moving {
-			return nil
-		}
-	case moving:
+	} else {
 		st.Stay(m)
-	default:
-		return nil
 	}
-	return s.saveChainsLocked()
+	return s.saveChainsLocked() // it writes only a change
 }
 
 // markClearedLocked marks n, a new chat in m's place, to be told its chain at

@@ -111,29 +111,15 @@ func TestARemovedMessageIsGone(t *testing.T) {
 	}
 }
 
-func TestUnreadCountsTheReceiversOwn(t *testing.T) {
+func TestTheFirstReadStays(t *testing.T) {
 	s := storeOf(t)
-	if n := s.Unread(mem("b")); n != 0 {
-		t.Fatalf("no folder yet: %d", n)
+	id := add(t, s, "one")
+	for _, at := range []time.Time{t0.Add(time.Minute), t0.Add(time.Hour)} {
+		if err := s.MarkRead(id, at); err != nil {
+			t.Fatal(err)
+		}
 	}
-	first := add(t, s, "one")
-	add(t, s, "two")
-	if n := s.Unread(mem("b")); n != 2 {
-		t.Fatalf("unread = %d, want 2", n)
-	}
-	if n := s.Unread(mem("a")); n != 0 {
-		t.Fatalf("the sender has %d unread", n)
-	}
-	if err := s.MarkRead(first, t0.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.MarkRead(first, t0.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if n := s.Unread(mem("b")); n != 1 {
-		t.Fatalf("unread after a read = %d, want 1", n)
-	}
-	if m, err := s.Get(first); err != nil || !m.ReadAt.Equal(t0.Add(time.Minute)) {
+	if m, err := s.Get(id); err != nil || !m.ReadAt.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("read at %v, %v; want the first read", m.ReadAt, err)
 	}
 }
@@ -183,15 +169,12 @@ func TestAMessageGoesWithBothItsSessions(t *testing.T) {
 }
 
 // TestABrokenFileStopsNoOther: one file that does not parse is named, and
-// the others are still counted and pruned.
+// the others are still pruned.
 func TestABrokenFileStopsNoOther(t *testing.T) {
 	s := storeOf(t)
 	id := add(t, s, "hi")
 	if err := os.WriteFile(filepath.Join(s.Dir, "maaaaaa.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
-	}
-	if n := s.Unread(mem("b")); n != 1 {
-		t.Fatalf("unread = %d, want 1", n)
 	}
 	err := s.Prune(t0, func(chains.Member) bool { return false })
 	if err == nil || !strings.Contains(err.Error(), "maaaaaa.json") {
@@ -209,8 +192,7 @@ func TestAMessageFollowsItsSessions(t *testing.T) {
 	if ms, err := s.Members(); err != nil || len(ms) != 0 {
 		t.Fatalf("no folder yet: %v, %v", ms, err)
 	}
-	id := add(t, s, "hi")
-	add(t, s, "again")
+	id, again := add(t, s, "hi"), add(t, s, "again")
 	ms, err := s.Members()
 	if err != nil || len(ms) != 2 || !slices.Contains(ms, mem("a")) || !slices.Contains(ms, mem("b")) {
 		t.Fatalf("members = %v, %v", ms, err)
@@ -222,7 +204,7 @@ func TestAMessageFollowsItsSessions(t *testing.T) {
 	if err != nil || m.From != mem("a") || m.To != mem("b2") || m.Text != "hi" || !m.At.Equal(t0) {
 		t.Fatalf("message = %+v, %v", m, err)
 	}
-	if n := s.Unread(mem("b2")); n != 2 {
-		t.Fatalf("b2 has %d unread, want 2", n)
+	if m, err := s.Get(again); err != nil || m.To != mem("b2") {
+		t.Fatalf("the second message = %+v, %v", m, err)
 	}
 }

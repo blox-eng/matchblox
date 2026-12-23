@@ -346,16 +346,15 @@ func (s *Store) SetOff(m Member, off bool) {
 	}
 }
 
-// Move records that a switch starts another agent in m's pane at now. A
-// match no chain, off mark or inbox names has no place to keep.
+// Move records that a switch starts another agent in m's pane at now. Also
+// for a match that nothing here names: its stored messages move with it.
 func (s *Store) Move(m Member, now time.Time) {
 	s.Stay(m)
-	if s.holds(m.key()) {
-		s.Moves = append(s.Moves, Move{From: m, At: now})
-	}
+	s.Moves = append(s.Moves, Move{From: m, At: now})
 }
 
-// Stay drops the move of m: its switch did not happen.
+// Stay drops the move of m: its switch did not happen, or its new agent
+// took its place.
 func (s *Store) Stay(m Member) {
 	s.Moves = slices.DeleteFunc(s.Moves, func(mv Move) bool { return mv.From.Same(m) })
 }
@@ -427,7 +426,7 @@ func (s *Store) Refresh(cur func(Member) (Member, bool)) (changed bool) {
 }
 
 // Prune drops members that are gone, from every team they are in, the off
-// marks of gone matches, teams of one, and the moves of a match nothing
+// marks of gone matches, teams of one, and the moves of a gone match nothing
 // names any more. live tells if a match is still here. left has one entry
 // for each team a gone member was in.
 func (s *Store) Prune(live func(Member) bool, now time.Time) (left []Left) {
@@ -460,7 +459,11 @@ func (s *Store) Prune(live func(Member) bool, now time.Time) (left []Left) {
 		}
 	}
 	s.Off = slices.DeleteFunc(s.Off, func(m Member) bool { return !live(m) })
-	s.Moves = slices.DeleteFunc(s.Moves, func(mv Move) bool { return !s.holds(mv.From.key()) })
+	for _, mv := range slices.Clone(s.Moves) { // live may drop a move itself
+		if !s.holds(mv.From.key()) && !live(mv.From) {
+			s.Stay(mv.From)
+		}
+	}
 	maps.DeleteFunc(s.renamed, func(_ string, now Member) bool { return !s.holds(now.key()) })
 	maps.DeleteFunc(s.Unseen, func(k string, _ time.Time) bool { return !s.holds(k) })
 	return left

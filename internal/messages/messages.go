@@ -102,19 +102,6 @@ func (s Store) MarkRead(id string, at time.Time) error {
 	return s.file(id).Write(m)
 }
 
-// Unread is how many messages to has not read. A file that does not read
-// counts for nobody.
-func (s Store) Unread(to chains.Member) int {
-	n := 0
-	_ = s.each(func(m Message) error {
-		if m.To.Same(to) && m.ReadAt.IsZero() {
-			n++
-		}
-		return nil
-	})
-	return n
-}
-
 // Remove removes the message id names, if there is one.
 func (s Store) Remove(id string) error {
 	if !validID.MatchString(id) {

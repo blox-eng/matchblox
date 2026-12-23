@@ -256,6 +256,9 @@ type Act struct {
 	// or because the service makes the act itself. A send that is not
 	// placed is refused. It never comes over the wire.
 	FromPlaced bool `json:"-"`
+	// Caller is the caller's process, 0 for the service's own. It never
+	// comes over the wire.
+	Caller int `json:"-"`
 	// Unplaced: the caller is a process in no pane and no terminal the
 	// service knows, whatever it says it is. FromPlaced takes a console at
 	// its word; this does not. It never comes over the wire.

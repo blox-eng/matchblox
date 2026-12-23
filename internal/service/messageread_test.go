@@ -1,30 +1,66 @@
 package service
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/messages"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // readHost is a sendHost with one long message from peer-send in %1 to mate
-// in %2, and the callers' panes by pid: 1 to 4 in %1 to %4, 77 the person's
-// terminal, 88 no pane and no terminal.
+// in %2, and the callers by pid: 201 to 204 below the agents of %1 to %4, 77
+// in the person's terminal, 88 in no pane and no terminal.
 func readHost(t *testing.T) (h *sendHost, id, text string) {
 	t.Helper()
 	h = newSendHost(t, idleMate)
+	h.pids = map[string]int{"%1": 101, "%2": 102, "%3": 103, "%4": 104}
+	h.publish(idleMate)
+	h.s.procs = procTree(t, "5 1 5 tmux: server",
+		"11 5 11 zsh", "101 11 11 claude", "201 101 11 matchblox",
+		"12 5 12 zsh", "102 12 12 claude", "202 102 12 matchblox",
+		"13 5 13 zsh", "103 13 13 claude", "203 103 13 matchblox",
+		"14 5 14 zsh", "104 14 14 claude", "204 104 14 matchblox",
+		"70 1 70 zsh", "77 70 70 matchblox", "88 1 88 matchblox")
 	text = strings.Repeat("a line of it\n", 50)
 	if res := h.send(t, "%2", text); res.Err != "" {
 		t.Fatalf("%+v", res)
 	}
-	h.s.PeerPane = func(pid int) string { return map[int]string{1: "%1", 2: "%2", 3: "%3", 4: "%4"}[pid] }
+	h.s.PeerPane = func(pid int) string { return map[int]string{201: "%1", 202: "%2", 203: "%3", 204: "%4"}[pid] }
 	h.s.TTYPane = func(pid int) (string, bool) { return "", pid == 77 }
 	return h, h.stored(t).ID, text
+}
+
+// procTree is a /proc with a process for each row: its pid, its parent, its
+// session's leader and its command line.
+func procTree(t *testing.T, rows ...string) procfs.FS {
+	t.Helper()
+	root := t.TempDir()
+	for _, row := range rows {
+		f := strings.SplitN(row, " ", 4)
+		argv := strings.Fields(f[3])
+		dir := filepath.Join(root, f[0])
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for name, text := range map[string]string{
+			"stat":    f[0] + " (" + argv[0] + ") S " + f[1] + " " + f[2] + " " + f[2] + " 34816 0 0 0 0 0 0 0 0 0 0 20 0 1 0 1 0 0\n",
+			"cmdline": strings.Join(argv, "\x00") + "\x00",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return procfs.FS{Root: root}
 }
 
 // readAs asks for the message id from the process pid, which claims to be
@@ -44,10 +80,10 @@ func TestAThirdSessionReadsNothing(t *testing.T) {
 		pid           int
 		client, claim string
 	}{
-		"another session":                   {3, proto.ClientCLI, ""},
-		"one that claims the receiver's":    {3, proto.ClientCLI, "%2"},
-		"one that says it is a console":     {3, proto.ClientConsole, ""},
-		"a chain mate":                      {4, proto.ClientCLI, "%1"},
+		"another session":                   {203, proto.ClientCLI, ""},
+		"one that claims the receiver's":    {203, proto.ClientCLI, "%2"},
+		"one that says it is a console":     {203, proto.ClientConsole, ""},
+		"a chain mate":                      {204, proto.ClientCLI, "%1"},
 		"a process with no place":           {88, proto.ClientCLI, "%2"},
 		"one with no place, as a console":   {88, proto.ClientConsole, ""},
 		"no peer credentials":               {-1, proto.ClientCLI, "%2"},
@@ -79,18 +115,139 @@ func TestAFormerPaneOwnerReadsNothing(t *testing.T) {
 	for _, sid := range []string{"s9", ""} {
 		h, id, _ := readHost(t)
 		h.s.publish(sample.Snapshot{At: night0, Sessions: []sample.Session{
-			{Agent: "claude", Pane: "%2", PID: 900, Start: 9, SessionID: sid, Name: "newcomer"},
+			{Agent: "claude", Pane: "%2", PID: 900, Start: 1, SessionID: sid, Name: "newcomer"},
 		}}, func(state.Doc) {})
-		if res := readAs(t, h, 2, proto.ClientCLI, "", id); res.Err != messages.ErrNone.Error() || res.Text != "" {
+		h.s.procs = procTree(t, "12 1 12 zsh", "900 12 12 claude", "202 900 12 matchblox")
+		if res := readAs(t, h, 202, proto.ClientCLI, "", id); res.Err != messages.ErrNone.Error() || res.Text != "" {
 			t.Fatalf("session %q in the old pane: %+v", sid, res)
 		}
+	}
+}
+
+// TestAnAgentTheSampleMissedReadsNothing: an agent that started since the
+// last sample is not the person, nor the agent that sample saw in its pane.
+func TestAnAgentTheSampleMissedReadsNothing(t *testing.T) {
+	const read = 301
+	for name, c := range map[string]struct {
+		pane string
+		tree []string
+	}{
+		"in a pane no sample listed": {"%9", []string{"9 1 9 zsh", "300 9 9 claude", "301 300 9 matchblox"}},
+		"its script runs in node":    {"%9", []string{"9 1 9 zsh", "300 9 9 node /opt/bin/codex", "301 300 9 matchblox"}},
+		"a print run":                {"%9", []string{"9 1 9 zsh", "300 9 9 node /opt/cursor-agent -p hi", "301 300 9 matchblox"}},
+		"a daemon":                   {"%9", []string{"9 1 9 zsh", "300 9 9 codex app-server", "301 300 9 matchblox"}},
+		"in a plain terminal":        {"", []string{"9 1 9 zsh", "300 9 9 claude", "301 300 9 matchblox"}},
+		"it left the agent's tree":   {"", []string{"9 1 9 zsh", "300 9 9 claude", "301 1 9 matchblox"}},
+		"its parent cannot be read":  {"%9", []string{"9 1 9 zsh", "301 300 301 matchblox"}},
+		"it cannot be read":          {"%9", nil},
+		"in the receiver's pane":     {"%2", []string{"12 1 12 zsh", "300 12 12 claude", "301 300 12 matchblox"}},
+		"there, out of its tree":     {"%2", []string{"12 1 12 zsh", "300 12 12 claude", "301 1 12 matchblox"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, id, _ := readHost(t)
+			h.s.PeerPane = func(int) string { return c.pane }
+			h.s.TTYPane = func(int) (string, bool) { return "", true }
+			h.s.procs = procTree(t, c.tree...)
+			for _, client := range []string{proto.ClientCLI, proto.ClientConsole} {
+				if res := readAs(t, h, read, client, "", id); res.Err != messages.ErrNone.Error() || res.Text != "" {
+					t.Errorf("as %s: read %d characters, error %q", client, len(res.Text), res.Err)
+				}
+			}
+		})
+	}
+	h, id, text := readHost(t)
+	h.s.PeerPane = func(int) string { return "%9" }
+	h.s.procs = procTree(t, "9 1 9 zsh", "301 9 9 matchblox")
+	for _, client := range []string{proto.ClientCLI, proto.ClientConsole} {
+		if res := readAs(t, h, read, client, "", id); res.Err != "" || res.Text != text {
+			t.Errorf("the person in a shell pane, as %s: %+v", client, res)
+		}
+	}
+}
+
+// TestAMessageOutlivesASwitch: no chain names the session. Its waiting line
+// and its stored messages are its next agent's, also when the service
+// restarts before that one shows.
+func TestAMessageOutlivesASwitch(t *testing.T) {
+	for _, waits := range []bool{true, false} {
+		for _, restarted := range []bool{false, true} {
+			s, _ := switchTest(t)
+			clock := night0
+			s.Now = func() time.Time { return clock }
+			s.ChainsPath = filepath.Join(t.TempDir(), "chains.json")
+			s.publish(lifeSnap(false), func(state.Doc) {})
+			from, to := lifeSnap(false).Sessions[2], lifeSnap(false).Sessions[0]
+			m, err := s.storeMessage(from, to, "the whole text", night0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if waits {
+				if err := s.postMessage("", to, chains.Item{At: night0, Text: "[from cx %3] hi", From: memberOf(from), Owner: "acme", ID: m.ID}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"})); res.Err != "" {
+				t.Fatal(res.Err)
+			}
+			if restarted {
+				s.mu.Lock()
+				s.Chains, s.messageMembers = nil, nil
+				s.mu.Unlock()
+			}
+			clock = clock.Add(time.Second)
+			switchSample(s, nil) // the pane starts the new agent
+			codex := sample.Session{Agent: "codex", PID: 201, Start: 1, Pane: "%1", Cwd: "/work/app", Name: "work", Status: "idle"}
+			switchSample(s, &codex) // no id read yet
+			codex.SessionID = "c1"
+			switchSample(s, &codex)
+			s.PeerPane = func(int) string { return "%1" }
+			s.procs = procTree(t, "11 1 11 zsh", "201 11 11 codex", "301 201 11 matchblox")
+			if res := actOver(t, s, 301, proto.ClientCLI, proto.Act{RecID: proto.ReadPrefix + m.ID}); res.Err != "" || res.Text != "the whole text" {
+				t.Errorf("waits %v, restarted %v: the new agent read %+v", waits, restarted, res)
+			}
+			s.mu.Lock()
+			st := s.chainsLocked()
+			if got := st.HasLine(memberOf(codex)); got != waits {
+				t.Errorf("waits %v, restarted %v: a line waits for the new agent: %v", waits, restarted, got)
+			}
+			if len(st.Moves) != 0 {
+				t.Errorf("waits %v, restarted %v: moves = %+v after the new agent showed", waits, restarted, st.Moves)
+			}
+			s.mu.Unlock()
+		}
+	}
+}
+
+// TestASwitchWithNoNewAgentLeavesItsMessages: the switch started none, so an
+// agent that shows in the pane later is not the receiver.
+func TestASwitchWithNoNewAgentLeavesItsMessages(t *testing.T) {
+	s, _ := switchTest(t)
+	clock := night0
+	s.Now = func() time.Time { return clock }
+	s.ChainsPath = filepath.Join(t.TempDir(), "chains.json")
+	s.publish(lifeSnap(false), func(state.Doc) {})
+	m, err := s.storeMessage(lifeSnap(false).Sessions[2], lifeSnap(false).Sessions[0], "the whole text", night0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"})); res.Err != "" {
+		t.Fatal(res.Err)
+	}
+	clock = clock.Add(moveLandsIn + time.Second)
+	switchSample(s, nil)
+	codex := sample.Session{Agent: "codex", PID: 201, Start: 1, Pane: "%1", Cwd: "/work/app", SessionID: "c1", Name: "work", Status: "idle"}
+	switchSample(s, &codex)
+	s.PeerPane = func(int) string { return "%1" }
+	s.procs = procTree(t, "11 1 11 zsh", "201 11 11 codex", "301 201 11 matchblox")
+	if res := actOver(t, s, 301, proto.ClientCLI, proto.Act{RecID: proto.ReadPrefix + m.ID}); res.Err != messages.ErrNone.Error() {
+		t.Fatalf("%+v", res)
 	}
 }
 
 func TestAMessageIsReadByItsOwn(t *testing.T) {
 	h, id, text := readHost(t)
 	h.heardBy("s1")
-	for name, pid := range map[string]int{"its sender": 1, "the person": 77} {
+	for name, pid := range map[string]int{"its sender": 201, "the person": 77} {
 		if res := readAs(t, h, pid, proto.ClientCLI, "", id); res.Err != "" || res.Text != text {
 			t.Fatalf("%s: %+v", name, res)
 		}
@@ -99,7 +256,7 @@ func TestAMessageIsReadByItsOwn(t *testing.T) {
 		t.Fatal("a read by another than the receiver counts as its read")
 	}
 	for range 2 {
-		if res := readAs(t, h, 2, proto.ClientCLI, "", id); res.Err != "" || res.Text != text {
+		if res := readAs(t, h, 202, proto.ClientCLI, "", id); res.Err != "" || res.Text != text {
 			t.Fatalf("its receiver: %+v", res)
 		}
 	}
@@ -126,11 +283,11 @@ func TestAReceiverReadsItsMessageAfterAClear(t *testing.T) {
 			h.s.mu.Unlock()
 		}
 		cleared := []sample.Session{
-			{Agent: "claude", Pane: "%1", SessionID: "s1-new", Name: "peer-send"},
-			{Agent: "claude", Pane: "%2", SessionID: "s2-new", Name: "mate"},
+			{Agent: "claude", Pane: "%1", PID: 101, Start: 1, SessionID: "s1-new", Name: "peer-send"},
+			{Agent: "claude", Pane: "%2", PID: 102, Start: 1, SessionID: "s2-new", Name: "mate"},
 		}
 		h.s.publish(sample.Snapshot{At: night0, Sessions: cleared}, func(state.Doc) {})
-		for _, pid := range []int{1, 2} {
+		for _, pid := range []int{201, 202} {
 			if res := readAs(t, h, pid, proto.ClientCLI, "", id); res.Err != "" || res.Text != text {
 				t.Fatalf("restarted %v: pid %d after the clear: %+v", restarted, pid, res)
 			}

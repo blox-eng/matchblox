@@ -44,6 +44,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/place"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -180,6 +181,8 @@ type Service struct {
 	procStart   func(pid int) (uint64, bool)                              // when pid started. Nil: startOf
 	procCwd     func(pid int) (string, bool)                              // the folder pid works in. Nil: cwdOf
 	ttyInTmux   func(pid int) bool                                        // whether tmux started pid's terminal's session. Nil: tmuxLeads on /proc
+	procs       procfs.Host                                               // reads the processes of a caller. Nil: actions.NewHost
+	agents      []string                                                  // the process names of agents
 	reviewRecs  recordsOpen                                               // the signed records of passes and pushes
 	remotes     remoteHeads                                               // what each remote had when the service last asked it
 	remoteEvery time.Duration                                             // how often a remote is asked. 0: remoteEvery
@@ -620,6 +623,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		interval:  cfg.Interval.Duration,
 		gitEvery:  cfg.Git.Interval.Duration,
 		git:       git,
+		agents:    setup.Agents(cfg.Agents),
 		clients:   map[*client]struct{}{},
 		gitKick:   make(chan struct{}, 1),
 		shipKick:  make(chan struct{}, 1),
@@ -1703,7 +1707,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		placed := pid == 0 // a console in this process: no other caller reaches it
 		if pid > 0 {
 			a.From, a.FromPlaced = s.callerPane(pid)
-			a.FromKnown, placed = true, a.FromPlaced
+			a.FromKnown, placed, a.Caller = true, a.FromPlaced, pid
 		}
 		switch {
 		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,

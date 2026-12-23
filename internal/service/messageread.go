@@ -8,8 +8,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/actions"
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/messages"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -21,17 +23,19 @@ const messagesPruneEvery = time.Hour
 // readMessage gives the text of message id to its receiver, its sender and
 // the person. Anyone else hears what it would for an id that is not there.
 // The service finds an agent by the caller's pid: a pane it only claims
-// reads nothing. Its receiver's first read tells its sender.
+// reads nothing, and neither does an agent that no sample listed yet. Its receiver's first read tells its sender.
 func (s *Service) readMessage(a proto.Act, id string) proto.Result {
 	s.moveMessages() // a chat cleared just now reads its own by its new id
+	line := s.lineAbove(a.Caller)
 	x, agent := s.sessionAt(a.From)
+	agent = agent && a.FromKnown && s.leads(x, line)
 	m, err := s.Messages.Get(id)
 	if err != nil && !errors.Is(err, messages.ErrNone) {
 		fmt.Fprintf(os.Stderr, "matchblox: message %s: %v\n", id, err)
 	}
-	receiver := agent && a.FromKnown && m.To.Same(memberOf(x))
-	sender := agent && a.FromKnown && m.From.Same(memberOf(x))
-	if err != nil || !receiver && !sender && !s.byPerson(a) {
+	receiver := agent && m.To.Same(memberOf(x))
+	sender := agent && m.From.Same(memberOf(x))
+	if err != nil || !receiver && !sender && (!s.byPerson(a) || !line.persons) {
 		return proto.Result{Err: messages.ErrNone.Error()}
 	}
 	if receiver && m.ReadAt.IsZero() {
@@ -43,6 +47,61 @@ func (s *Service) readMessage(a proto.Act, id string) proto.Result {
 		s.mu.Unlock()
 	}
 	return proto.Result{Text: m.Text}
+}
+
+// callerLine is a caller's process and its parents. agent: one of them runs
+// an agent, or one cannot be read. persons: the service can tell that none
+// does.
+type callerLine struct {
+	pids           []int
+	agent, persons bool
+}
+
+// lineAbove reads the line of pid now: a sample may not list a new agent
+// yet. A line that cannot be read to its first process, or that left the one
+// that leads its terminal, may hide an agent. pid 0 is the service's own.
+func (s *Service) lineAbove(pid int) callerLine {
+	if pid == 0 {
+		return callerLine{persons: true}
+	}
+	host := s.host()
+	var line callerLine
+	leader := 0
+	for cur, hops := pid, 0; cur > 1; hops++ {
+		p, ok := host.Proc(cur)
+		if !ok || hops == 64 {
+			line.agent = true
+			return line
+		}
+		if cur == pid {
+			if leader = p.SID; leader == 0 {
+				leader = leaderOf(pid)
+			}
+		}
+		line.pids = append(line.pids, cur)
+		line.agent = line.agent || sample.RunsAgent(s.agents, p.Comm, host.Argv(cur))
+		cur = p.PPID
+	}
+	line.persons = !line.agent && slices.Contains(line.pids, leader)
+	return line
+}
+
+// leads tells if x is the agent that the caller of line runs below, or one
+// that still runs and whose tree the caller left: another agent may have
+// started in its pane since the sample.
+func (s *Service) leads(x sample.Session, line callerLine) bool {
+	if slices.Contains(line.pids, x.PID) {
+		return true
+	}
+	p, ok := s.host().Proc(x.PID)
+	return !line.agent && ok && p.StartTime == x.Start
+}
+
+func (s *Service) host() procfs.Host {
+	if s.procs != nil {
+		return s.procs
+	}
+	return actions.NewHost()
 }
 
 // markRead marks the message id as read at at. messageFiles keeps it from
