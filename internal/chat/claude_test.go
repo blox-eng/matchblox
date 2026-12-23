@@ -75,10 +75,26 @@ func TestAnEditIsADiffAndAQuestionIsAQuestion(t *testing.T) {
 	}
 }
 
-func TestAnUnknownClaudeRecordIsAFaintRow(t *testing.T) {
+// TestAnUnknownClaudeRecordTypeIsCountedNotShown: a record type the decoder
+// does not know holds no message, so the chat shows nothing for it. It is
+// counted, for matchblox agents. Before, each one was an empty row that the
+// app drew as "Couldn't read this entry", hundreds in one chat.
+func TestAnUnknownClaudeRecordTypeIsCountedNotShown(t *testing.T) {
 	counts := &Counts{}
-	got := NewClaude(counts).Decode([]byte(`{"type":"future-thing","version":"9.9.9"}`), "0:42")
-	if len(got) != 1 || got[0].Kind != KindUnknown || got[0].ID != "0:42#0" {
+	if got := NewClaude(counts).Decode([]byte(`{"type":"future-thing","version":"9.9.9"}`), "0:42"); len(got) != 0 {
+		t.Fatalf("want no row: %+v", got)
+	}
+	if n := counts.Get("claude/9.9.9"); n != 1 {
+		t.Errorf("counts.Get = %d, want 1", n)
+	}
+}
+
+// TestAnUnreadableClaudeMessageIsAFaintRow: a user or assistant record whose
+// content does not parse is a turn the person would miss, so it shows.
+func TestAnUnreadableClaudeMessageIsAFaintRow(t *testing.T) {
+	counts := &Counts{}
+	got := NewClaude(counts).Decode([]byte(`{"type":"assistant","uuid":"a1","version":"9.9.9","message":{"role":"assistant","content":42}}`), "0:42")
+	if len(got) != 1 || got[0].Kind != KindUnknown || got[0].ID != "a1#0" {
 		t.Fatalf("want one unknown row: %+v", got)
 	}
 	if n := counts.Get("claude/9.9.9"); n != 1 {
@@ -109,6 +125,17 @@ func TestSkippedRows(t *testing.T) {
 		"turn duration":     `{"type":"system","subtype":"turn_duration","uuid":"u","version":"2.1.352","durationMs":1200}`,
 		"stop hook summary": `{"type":"system","subtype":"stop_hook_summary","uuid":"u","version":"2.1.352","hookCount":1}`,
 		"init":              `{"type":"system","subtype":"init","uuid":"u","version":"2.1.352"}`,
+		// Bookkeeping that Claude Code 2.1.35x writes, seen in live transcripts.
+		"agent name":         `{"type":"agent-name","version":"2.1.352","agentName":"x"}`,
+		"custom title":       `{"type":"custom-title","version":"2.1.352","customTitle":"x"}`,
+		"mode":               `{"type":"mode","version":"2.1.352","mode":"normal"}`,
+		"permission mode":    `{"type":"permission-mode","version":"2.1.352","permissionMode":"default"}`,
+		"pr link":            `{"type":"pr-link","version":"2.1.352","prNumber":1}`,
+		"file history":       `{"type":"file-history-snapshot","version":"2.1.352","snapshot":{}}`,
+		"file history delta": `{"type":"file-history-delta","version":"2.1.352"}`,
+		"autoreact ledger":   `{"type":"artifact-autoreact-ledger","version":"2.1.352"}`,
+		"data flow gap":      `{"type":"data-flow-incomplete","version":"2.1.352"}`,
+		"continued in":       `{"type":"continued-in","version":"2.1.352"}`,
 	} {
 		counts := &Counts{}
 		if got := NewClaude(counts).Decode([]byte(row), "0:0"); len(got) != 0 {
@@ -172,8 +199,11 @@ func TestNilCountsAreSafe(t *testing.T) {
 	if n := c.Get("claude/1"); n != 0 {
 		t.Errorf("nil counts give %d", n)
 	}
-	if got := NewClaude(nil).Decode([]byte(`{"type":"future-thing"}`), "0:0"); len(got) != 1 {
-		t.Errorf("got %+v", got)
+	if got := NewClaude(nil).Decode([]byte(`{"type":"future-thing"}`), "0:0"); len(got) != 0 {
+		t.Errorf("future-thing: got %+v", got)
+	}
+	if got := NewClaude(nil).Decode([]byte(`{"type":"user","message":{"content":42}}`), "0:0"); len(got) != 1 {
+		t.Errorf("unreadable: got %+v", got)
 	}
 }
 

@@ -13,6 +13,9 @@ var claudeQuiet = map[string]bool{
 	"api-request": true, "api-request-route": true, "api-request-shape": true, "api-request-blob": true,
 	"queue-operation": true, "data-flow-records": true, "atis-latch": true, "last-prompt": true,
 	"tools-used": true, "call-started": true, "cost-state": true,
+	"agent-name": true, "custom-title": true, "mode": true, "permission-mode": true,
+	"pr-link": true, "file-history-snapshot": true, "file-history-delta": true,
+	"artifact-autoreact-ledger": true, "data-flow-incomplete": true, "continued-in": true,
 	"system": true, // compact_boundary, turn_duration, stop_hook_summary, init
 }
 
@@ -59,7 +62,9 @@ func (c claude) Decode(rec []byte, at string) []Entry {
 		return nil
 	}
 	if row.Type != "user" && row.Type != "assistant" {
-		return c.unknown(at, at, row.Version)
+		// A record type of a newer Claude Code holds no message: count it, show nothing.
+		c.counts.Add("claude/" + row.Version)
+		return nil
 	}
 	base := row.UUID
 	if base == "" {

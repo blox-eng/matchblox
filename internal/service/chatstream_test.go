@@ -563,7 +563,7 @@ func TestTwoStreamsCountAnUnknownLineOnce(t *testing.T) {
 	a, openA := chatOpen(t, s, x, 40)
 	b, _ := chatOpen(t, s, x, 40)
 	feedA, feedB := chatFeed(a), chatFeed(b)
-	appendChat(t, x.Transcript, `{"type":"mystery","uuid":"z1","version":"9.9.9"}`+"\n")
+	appendChat(t, x.Transcript, `{"type":"assistant","uuid":"z1","version":"9.9.9","message":{"content":42}}`+"\n")
 	chatUntil(t, feedA, 1)
 	chatUntil(t, feedB, 1)
 	if n := s.chatCounts.Get("claude/9.9.9"); n != 1 {
@@ -575,7 +575,7 @@ func TestTwoStreamsCountAnUnknownLineOnce(t *testing.T) {
 	s.streamMu.Unlock()
 	go func() { _ = a.Send(proto.KindChatClose, "close", proto.ChatClose{Stream: openA.Stream}) }()
 	<-st.done
-	appendChat(t, x.Transcript, `{"type":"mystery","uuid":"z2","version":"9.9.9"}`+"\n")
+	appendChat(t, x.Transcript, `{"type":"assistant","uuid":"z2","version":"9.9.9","message":{"content":42}}`+"\n")
 	chatUntil(t, feedB, 1)
 	if n := s.chatCounts.Get("claude/9.9.9"); n != 2 {
 		t.Fatalf("after the counting stream closed the count is %d, want 2", n)
