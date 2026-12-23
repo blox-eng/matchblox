@@ -757,6 +757,101 @@ func TestCodexGetsItsQueuedLineAtRest(t *testing.T) {
 	}
 }
 
+// lineWaits tells if the session id has a line in its inbox.
+func (h *sendHost) lineWaits(id string) bool {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	return h.s.chainsLocked().HasLine(chains.Member{SessionID: id})
+}
+
+// TestACodexLineOutlivesARestart: the sender heard its line is queued, and
+// the service stops before its next sample. The line still goes, once.
+func TestACodexLineOutlivesARestart(t *testing.T) {
+	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
+	h := newSendHost(t, codex)
+	h.s.ChainsPath = filepath.Join(t.TempDir(), "chains.json")
+	if res := h.send(t, "%2", "hi"); res.Note != "queued for mate: it is busy. It gets the line at its next rest." {
+		t.Fatalf("%+v", res)
+	}
+	restart := func() {
+		h.s.mu.Lock()
+		h.s.Chains = nil
+		h.s.mu.Unlock()
+		h.s.peers = peerSends{}
+	}
+	restart()
+	codex.Status, codex.Busy = "idle", false
+	h.publish(codex)
+	h.s.deliverAtRest(night0)
+	if got := typedLine(h.keys()); !slices.Equal(got, []string{"[from peer-send %1] hi"}) {
+		t.Fatalf("typed %q", got)
+	}
+	restart()
+	h.publish(codex)
+	h.s.deliverAtRest(night0)
+	if got := typedLine(h.keys()); len(got) != 1 {
+		t.Fatalf("typed twice: %q", got)
+	}
+}
+
+func TestTheHundredAndFirstLineToABusyCodexIsRefused(t *testing.T) {
+	h := newSendHost(t, sample.Session{Agent: "codex", Status: "busy", Busy: true})
+	h.fillInbox(t, chains.Member{SessionID: "s2", Pane: "%2"})
+	res := h.send(t, "%2", "hi")
+	if want := "not sent: mate has 100 unread messages. Send again once it has read them."; res.Err != want {
+		t.Fatalf("%+v, want the error %q", res, want)
+	}
+}
+
+// TestLinesGoInTheOrderTheyWereSent: a line sent as the mate rests waits
+// behind one that waits already.
+func TestLinesGoInTheOrderTheyWereSent(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		mate := sample.Session{Agent: agent, Status: "busy", Busy: true}
+		h := newSendHost(t, mate)
+		h.send(t, "%2", "first")
+		mate.Status, mate.Busy = "idle", false
+		h.publish(mate)
+		h.s.Now = func() time.Time { return night0.Add(time.Minute) }
+		if res := h.send(t, "%2", "second"); res.Note != "queued for mate: a line to it waits before yours. It gets the line at its next rest." {
+			t.Fatalf("%s: %+v", agent, res)
+		}
+		h.s.deliverAtRest(night0)
+		if got := typedLine(h.keys()); !slices.Equal(got, []string{"[from peer-send %1] first"}) {
+			t.Fatalf("%s: typed %q", agent, got)
+		}
+	}
+}
+
+// TestALineTypedAtRestIsLogged: with who sent it, and never its text.
+func TestALineTypedAtRestIsLogged(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		mate := sample.Session{Agent: agent, Status: "busy", Busy: true}
+		h := newSendHost(t, mate)
+		h.s.PeerLog = filepath.Join(t.TempDir(), "peers.jsonl")
+		h.send(t, "%2", "the word")
+		mate.Status, mate.Busy = "idle", false
+		h.publish(mate)
+		h.s.deliverAtRest(night0)
+		b, err := os.ReadFile(h.s.PeerLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		var rec peerRecord
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil {
+			t.Fatal(err)
+		}
+		want := peerRecord{At: night0, From: "peer-send", FromPane: "%1", To: "mate", ToPane: "%2", Len: 8, SHA256: sum("the word"), Via: "typed at rest", Result: "sent"}
+		if len(lines) != 2 || !rec.At.Equal(want.At) || strings.Contains(string(b), "the word") {
+			t.Fatalf("%s: log %s", agent, b)
+		}
+		if rec.At = want.At; rec != want {
+			t.Fatalf("%s: %+v, want %+v", agent, rec, want)
+		}
+	}
+}
+
 // At most one line a sample: the next waits for the next rest.
 func TestCodexGetsOneQueuedLineEachSample(t *testing.T) {
 	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
@@ -906,7 +1001,7 @@ func TestTwoSendsAtOnceToARestingCodexQueueTheSecond(t *testing.T) {
 	if second.Err != "" || second.Note != "queued for mate: a line to it types now. It gets the line at its next rest." {
 		t.Fatalf("the second: %+v", second)
 	}
-	if !h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if !h.lineWaits("s2") {
 		t.Fatal("the second line does not wait")
 	}
 }
@@ -989,14 +1084,14 @@ func TestAQueuedLineThatDoesNotShowIsTriedAgain(t *testing.T) {
 	h.publish(codex)
 	h.hidden["%2"] = true
 	h.s.deliverAtRest(night0)
-	if k := h.keys(); keyCount(k, "C-u") != 1 || keyCount(k, "Enter") != 0 || !h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if k := h.keys(); keyCount(k, "C-u") != 1 || keyCount(k, "Enter") != 0 || !h.lineWaits("s2") {
 		t.Fatalf("the first rest: ran %q", k)
 	}
 	h.hidden["%2"] = false
 	h.s.deliverAtRest(night0)
 	h.s.deliverAtRest(night0)
 	k := h.keys()
-	if keyCount(k, "Enter") != 1 || len(typedLine(k)) != 2 || h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if keyCount(k, "Enter") != 1 || len(typedLine(k)) != 2 || h.lineWaits("s2") {
 		t.Fatalf("the second rest: ran %q", k)
 	}
 }
@@ -1081,14 +1176,14 @@ func TestCodexLinesSurviveAFailedSampleAndTellWhenTheMateIsGone(t *testing.T) {
 	h.send(t, "%2", "hi")
 	h.s.publish(sample.Snapshot{At: night0, Errors: []string{"tmux: no server"}}, func(state.Doc) {})
 	h.s.deliverAtRest(night0)
-	if !h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if !h.lineWaits("s2") {
 		t.Fatal("a failed sample dropped the waiting line")
 	}
 	h.s.publish(sample.Snapshot{At: night0, Sessions: []sample.Session{
 		{Agent: "claude", Pane: "%1", SessionID: "s1", Name: "peer-send", Status: "busy", Busy: true},
 	}}, func(state.Doc) {})
 	h.s.deliverAtRest(night0)
-	if h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if h.lineWaits("s2") {
 		t.Fatal("a line waits for a mate that is gone")
 	}
 	h.s.mu.Lock()

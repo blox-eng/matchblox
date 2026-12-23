@@ -77,7 +77,8 @@ type Chain struct {
 // when it is heard; with no Kind it stays a line of its own. Subject is a
 // commit's. Owner is the GitHub owner a sent line's two matches shared, ""
 // for none: a line with one needs no team. ID is a sent line's stored
-// message. seq is the order it was posted in.
+// message, and Tries how often it was typed and did not show. seq is the
+// order it was posted in.
 type Item struct {
 	At      time.Time `json:"at"`
 	Text    string    `json:"text"`
@@ -87,6 +88,7 @@ type Item struct {
 	Subject string    `json:"subject,omitempty"`
 	Owner   string    `json:"owner,omitempty"`
 	ID      string    `json:"id,omitempty"`
+	Tries   int       `json:"tries,omitempty"`
 	seq     uint64
 }
 
