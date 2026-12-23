@@ -221,8 +221,12 @@ func (s *Service) deliverAtRest(now time.Time) {
 	var at []sample.Session
 	if !s.sampleMissedLocked() {
 		for _, x := range s.cur.Sessions {
-			if readsPrompt[x.Agent] && !s.onStokerServer(x.Pane) && s.chainsLocked().HasLine(memberOf(x)) {
+			switch {
+			case s.onStokerServer(x.Pane) || !s.chainsLocked().HasLine(memberOf(x)):
+			case readsPrompt[x.Agent]:
 				at = append(at, x)
+			case hearsNothing(x.Name, x.Agent) != "":
+				s.returnLinesLocked(x, now)
 			}
 		}
 	}
@@ -234,6 +238,18 @@ func (s *Service) deliverAtRest(now time.Time) {
 		s.typeWaiting(x, now)
 		s.peers.unclaim(x.Pane)
 	}
+}
+
+// returnLinesLocked takes the lines that wait for x, which switched to an
+// agent that hears none, and tells each sender. Callers hold mu.
+func (s *Service) returnLinesLocked(x sample.Session, now time.Time) {
+	st := s.chainsLocked()
+	for _, it := range st.Lines(memberOf(x)) {
+		if st.TakeLine(memberOf(x), it) {
+			st.Post(it.From, didNotGet(x.Name, "it runs "+x.Agent+" now, which takes no messages"), now)
+		}
+	}
+	s.saveTakenLocked()
 }
 
 // typeWaiting types the oldest line in x's inbox, past those whose owner

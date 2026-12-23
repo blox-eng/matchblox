@@ -1416,3 +1416,23 @@ func TestTypeLineChecksThePaneUnderItsHold(t *testing.T) {
 		t.Fatalf("ran %q", k)
 	}
 }
+
+// TestLinesForAnAgentThatHearsNoneComeBack: the session switched to an
+// agent that takes no messages while lines waited for it.
+func TestLinesForAnAgentThatHearsNoneComeBack(t *testing.T) {
+	h := newSendHost(t, busyMate)
+	for _, text := range []string{"one", "two"} {
+		if res := h.send(t, "%2", text); !strings.HasPrefix(res.Note, "queued for mate") {
+			t.Fatalf("%+v", res)
+		}
+	}
+	now := busyMate
+	now.Agent = "opencode"
+	h.publish(now)
+	h.s.deliverAtRest(night0)
+	h.s.deliverAtRest(night0)
+	want := "mate did not get your line: it runs opencode now, which takes no messages"
+	if got := h.heardBy("s1"); !slices.Equal(got, []string{want, want}) || h.lineWaits("s2") {
+		t.Fatalf("the sender heard %q, a line still waits: %v", got, h.lineWaits("s2"))
+	}
+}
