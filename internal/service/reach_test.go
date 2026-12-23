@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -451,5 +452,44 @@ func TestALineOutlivesAFolder(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestALineFollowsNoMoveToAGoneFolder: the owner a line was sent with counts
+// for the folders it was sent between, not for one a session went to since.
+func TestALineFollowsNoMoveToAGoneFolder(t *testing.T) {
+	for _, moved := range []string{"%1", "%2"} {
+		t.Run(moved, func(t *testing.T) {
+			h := ownerHost(t, busyMate, map[string]string{"%1": acmeAPI, "%2": acmeWeb, "%3": acmeWeb})
+			h.s.act(t.Context(), proto.Act{RecID: proto.ChainPrefix + "-", From: "%1"})
+			if res := h.send(t, "%2", "one"); res.Err != "" {
+				t.Fatalf("%+v", res)
+			}
+			git := h.s.Git
+			h.s.Git = func(dir string, args ...string) (string, error) {
+				if dir == "/src/gone" {
+					return "", gitread.ErrNoRepo
+				}
+				return git(dir, args...)
+			}
+			h.cwds[moved] = "/src/gone"
+			mate := busyMate
+			mate.Status, mate.Busy = "idle", false
+			h.publish(mate)
+			h.s.deliverAtRest(night0)
+			told := h.heardBy("s1")
+			if len(h.keys()) > 0 || h.lineWaits("s2") || !slices.Contains(told, "mate did not get your line: you share no chain and no GitHub owner now") {
+				t.Fatalf("typed %q, the sender heard %q, waits %v", h.keys(), told, h.lineWaits("s2"))
+			}
+		})
+	}
+}
+
+// TestAnUnknownFolderHasNoOwner: it is not the service's own folder, nor one
+// that is gone.
+func TestAnUnknownFolderHasNoOwner(t *testing.T) {
+	h := ownerHost(t, idleMate, map[string]string{"": acmeAPI})
+	if owner, err := h.s.repoOwner(""); owner != "" || err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("owner %q, %v", owner, err)
 	}
 }

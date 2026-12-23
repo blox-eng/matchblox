@@ -87,8 +87,11 @@ type Item struct {
 	Of      Source    `json:"of,omitzero"`
 	Subject string    `json:"subject,omitempty"`
 	Owner   string    `json:"owner,omitempty"`
-	ID      string    `json:"id,omitempty"`
-	Tries   int       `json:"tries,omitempty"`
+	// FromDir and ToDir are the folders the two worked in then.
+	FromDir string `json:"from_dir,omitempty"`
+	ToDir   string `json:"to_dir,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Tries   int    `json:"tries,omitempty"`
 	seq     uint64
 }
 

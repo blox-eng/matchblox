@@ -30,6 +30,9 @@ type ownerRead struct {
 // remote origin: "" when it has none. An error: it cannot be read now. It
 // runs git, so callers must not hold mu.
 func (s *Service) repoOwner(cwd string) (string, error) {
+	if cwd == "" { // git would read the service's own folder
+		return "", errors.New("the folder is not known")
+	}
 	now := s.now()
 	s.owners.mu.Lock()
 	r, ok := s.owners.read[cwd]

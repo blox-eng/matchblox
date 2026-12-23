@@ -120,7 +120,7 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	line := lineOf(tag, m)
 	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text), ID: m.ID}
 	inbox := func(note string) proto.Result {
-		if err := s.postMessage(chainID, x, chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner, ID: m.ID}); err != nil {
+		if err := s.postMessage(chainID, x, chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner, FromDir: sender.Cwd, ToDir: x.Cwd, ID: m.ID}); err != nil {
 			s.forgetMessage(m.ID)
 			return proto.Result{Err: notSent(x.Name, err)}
 		}
@@ -428,7 +428,8 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 		return proto.Result{Err: "no match waits for recover as " + id}
 	}
 	to := chains.Member{SessionID: id}
-	chainID, owner, no := s.mayReach(sender, sample.Session{SessionID: id, Name: w.Name, Cwd: s.recordedCwd(id)})
+	cwd := s.recordedCwd(id)
+	chainID, owner, no := s.mayReach(sender, sample.Session{SessionID: id, Name: w.Name, Cwd: cwd})
 	switch {
 	case no.send != "" && s.ChainsSend == "chain":
 		return proto.Result{Err: "you are not chained with " + w.Name}
@@ -445,7 +446,7 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 	}
 	s.mu.Lock()
 	st := s.chainsLocked()
-	if err := st.PostLine(to, chains.Item{At: now, Text: lineOf(peerTag(sender), m), From: memberOf(sender), Owner: owner, ID: m.ID}); err != nil {
+	if err := st.PostLine(to, chains.Item{At: now, Text: lineOf(peerTag(sender), m), From: memberOf(sender), Owner: owner, FromDir: sender.Cwd, ToDir: cwd, ID: m.ID}); err != nil {
 		s.mu.Unlock()
 		s.forgetMessage(m.ID)
 		return proto.Result{Err: notSent(w.Name, err)}
