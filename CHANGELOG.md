@@ -10,7 +10,7 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Added
 
-- **Live chat on Pocket and the Mac.** Open a Claude Code or Codex session and
+- **Live chat on Pocket and Mac.** Open a Claude Code or Codex session and
   follow it as a chat, block by block, without the terminal. Your message
   shows at once, and dots show while the agent works. Chat is the default
   view; the terminal is one tap away.
