@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -37,10 +38,36 @@ type delivery struct {
 // gives it back, unheard.
 var newsHeardWait = 200 * time.Millisecond
 
+// newsMax is the most of one news text, in UTF-16 units, as Claude Code
+// counts: it shows an agent only the start of a hook's text over 10,000. The
+// rest is for what the hook prints with it.
+const newsMax = 9000
+
+func newsLen(text string) (n int) {
+	for _, r := range text {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+// inboxNews is the oldest of t, as many as fit in room and at least one, and
+// their block. later is what did not fit.
+func inboxNews(t chains.Taken, room int) (block string, now chains.Taken, later []chains.Item) {
+	for n := 1; n <= len(t.Items); n++ {
+		part := chains.Taken{Items: t.Items[:n:n], Dropped: t.Dropped}
+		b := "[matchblox] since your last turn:\n  " + strings.Join(part.Texts(), "\n  ")
+		if n > 1 && newsLen(b) > room {
+			return block, now, t.Items[n-1:]
+		}
+		block, now = b, part
+	}
+	return block, now, nil
+}
+
 // news is what the match in n.Pane has not heard yet, in blocks: its inbox,
 // its task record's fix, then the same-repo matches it can chain with. It
-// empties the inbox; heard marks the rest as told, unheard gives the inbox
-// back.
+// takes from the inbox what fits in newsMax, and leaves the rest for the next
+// ask; heard marks what it took as told, unheard gives it back.
 func (s *Service) news(n proto.News) delivery {
 	s.mu.Lock()
 	x, ok := s.sessionAtLocked(n.Pane)
@@ -73,19 +100,24 @@ func (s *Service) news(n proto.News) delivery {
 		d.cleared = x.SessionID
 		blocks = append(blocks, line)
 	}
-	if texts := d.taken.Texts(); len(texts) > 0 {
-		blocks = append(blocks, "[matchblox] since your last turn:\n  "+strings.Join(texts, "\n  "))
-	}
 	// Codex runs no hooks, so it never asks for news: the row's flag is all
 	// it shows.
-	id := cmp.Or(x.SessionID, x.Pane)
+	id, task := cmp.Or(x.SessionID, x.Pane), ""
 	if r := s.records[id]; r.flag != "" && !r.told && !r.held {
 		d.record.session, d.record.sum = id, r.sum
-		blocks = append(blocks, "[matchblox] your task "+r.flag+". "+r.fix)
+		task = "[matchblox] your task " + r.flag + ". " + r.fix
+	}
+	inbox, now, later := inboxNews(d.taken, newsMax-newsLen(strings.Join(blocks, "")+task))
+	d.taken = now
+	st.GiveBack(d.me, chains.Taken{Items: later})
+	for _, b := range []string{inbox, task} {
+		if b != "" {
+			blocks = append(blocks, b)
+		}
 	}
 	if !slices.ContainsFunc(st.Off, d.me.Same) && s.ChainsNotice {
 		var notices []string
-		notices, d.notices = s.noticesLocked(st, x)
+		notices, d.notices = s.noticesLocked(st, x, newsMax-newsLen(strings.Join(blocks, "\n\n")))
 		blocks = append(blocks, notices...)
 	}
 	d.text = strings.Join(blocks, "\n\n")
@@ -187,9 +219,9 @@ func (s *Service) clearedLocked(st *chains.Store, x sample.Session) string {
 }
 
 // noticesLocked tells x of each match in its repo it is not chained with: once per pair, again after either changes
-// branch. It returns the lines, and the branches of each pair they tell.
-// Callers hold mu.
-func (s *Service) noticesLocked(st *chains.Store, x sample.Session) ([]string, map[pair][2]string) {
+// branch. It returns the lines that fit in room, and the branches of each
+// pair they tell. Callers hold mu.
+func (s *Service) noticesLocked(st *chains.Store, x sample.Session, room int) ([]string, map[pair][2]string) {
 	maps.DeleteFunc(s.noticed, func(p pair, _ [2]string) bool {
 		_, to := s.sessionOfLocked(p.to)
 		_, of := s.sessionOfLocked(p.of)
@@ -214,13 +246,17 @@ func (s *Service) noticesLocked(st *chains.Store, x sample.Session) ([]string, m
 		if was, ok := s.noticed[p]; ok && was == branches || s.heldNotices[p] {
 			continue
 		}
-		told[p] = branches
 		on := branches[1]
 		if on == "" || on == "HEAD" {
 			on = "a detached HEAD"
 		}
-		out = append(out, fmt.Sprintf("[matchblox] %s also works in %s, on %s.\n  To hear from it, run: matchblox chain %s",
-			y.Name, filepath.Base(repo), on, y.Name))
+		line := fmt.Sprintf("[matchblox] %s also works in %s, on %s.\n  To hear from it, run: matchblox chain %s",
+			y.Name, filepath.Base(repo), on, y.Name)
+		if room -= newsLen(line) + 2; room < 0 { // 2: the empty line before it
+			break
+		}
+		told[p] = branches
+		out = append(out, line)
 	}
 	return out, told
 }

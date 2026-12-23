@@ -2,12 +2,15 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -312,5 +315,77 @@ func TestAGoneClearedChatIsForgotten(t *testing.T) {
 	defer s.mu.Unlock()
 	if len(s.cleared) != 0 {
 		t.Fatalf("cleared = %v, want none", s.cleared)
+	}
+}
+
+// TestAHookReplyFitsItsLimit: a full inbox of long lines drains over several
+// steps, oldest first. Only the lines a reply shows are read, and only their
+// senders hear it. A match that works beside it takes room as well.
+func TestAHookReplyFitsItsLimit(t *testing.T) {
+	for name, letter := range map[string]string{"letters": "x", "emoji": "🔥"} { // an emoji counts as two
+		t.Run(name, func(t *testing.T) {
+			h := newSendHost(t, busyMate)
+			for i := range chains.MessagesMax {
+				if res := h.send(t, "%2", fmt.Sprintf("line %03d %s", i, strings.Repeat(letter, 380))); res.Err != "" {
+					t.Fatalf("line %d: %+v", i, res)
+				}
+			}
+			h.heardBy("s1")
+			next, steps := 0, 0
+			for ; next < chains.MessagesMax && steps < chains.MessagesMax; steps++ {
+				d := h.s.news(proto.News{Pane: "%2"})
+				if n := len(utf16.Encode([]rune(d.text))); n > 9000 {
+					t.Fatalf("step %d has %d characters", steps, n)
+				}
+				shown := strings.Count(d.text, "[from peer-send %1] line ")
+				for range shown {
+					if !strings.Contains(d.text, fmt.Sprintf("line %03d ", next)) {
+						t.Fatalf("step %d does not show line %d in its turn", steps, next)
+					}
+					next++
+				}
+				h.s.heard(d)
+				read := 0
+				for _, id := range storedIDs(t, h.s) {
+					if m, err := h.s.Messages.Get(id); err != nil {
+						t.Fatal(err)
+					} else if !m.ReadAt.IsZero() {
+						read++
+					}
+				}
+				if got := h.heardBy("s1"); shown == 0 || read != next || len(got) != min(shown, chains.NewsMax+1) {
+					t.Fatalf("step %d showed %d: %d of %d are read, and the sender heard %d", steps, shown, read, next, len(got))
+				}
+			}
+			if next != chains.MessagesMax || steps < 2 {
+				t.Fatalf("%d lines in %d steps", next, steps)
+			}
+		})
+	}
+}
+
+// TestNoticesWaitForRoom: a repo of many matches is told of over several
+// hooks, each match once.
+func TestNoticesWaitForRoom(t *testing.T) {
+	sessions := slices.Clone(newsSessions[:1])
+	for i := range 80 {
+		x := newsSessions[1]
+		x.Pane, x.SessionID, x.Name = fmt.Sprintf("%%%d", 100+i), fmt.Sprintf("many-%d", i), fmt.Sprintf("match-%02d-%s", i, strings.Repeat("n", 60))
+		x.PID = 1000 + i
+		sessions = append(sessions, x)
+	}
+	s, _ := newsTest(t, sessions)
+	var all strings.Builder
+	for range 10 {
+		text := told(s, proto.News{Pane: "%1"})
+		if n := len(utf16.Encode([]rune(text))); n > 9000 {
+			t.Fatalf("a reply has %d characters", n)
+		}
+		all.WriteString(text)
+	}
+	for i := range 80 {
+		if n := strings.Count(all.String(), fmt.Sprintf("[matchblox] match-%02d-", i)); n != 1 {
+			t.Errorf("match %d was told of %d times", i, n)
+		}
 	}
 }
