@@ -225,7 +225,7 @@ func TestTheInboxKeepsTwentyAndCountsTheRest(t *testing.T) {
 		s.Post(mem("a"), strconv.Itoa(i), t0.Add(time.Duration(i)*time.Second))
 	}
 	got := s.Take(mem("a")).Texts()
-	if len(got) != InboxMax+1 {
+	if len(got) != NewsMax+1 {
 		t.Fatalf("items = %d", len(got))
 	}
 	if got[0] != "3" || got[19] != "22" || got[20] != "and 3 more" {
@@ -247,7 +247,7 @@ func TestGiveBackGoesFirst(t *testing.T) {
 	s.Post(mem("a"), "new", t0)
 	s.GiveBack(mem("a"), taken)
 	got := s.Take(mem("a")).Texts()
-	if len(got) != InboxMax+1 || got[0] != "3" || got[18] != "21" || got[19] != "new" || got[20] != "and 3 more" {
+	if len(got) != NewsMax+1 || got[0] != "3" || got[18] != "21" || got[19] != "new" || got[20] != "and 3 more" {
 		t.Fatalf("items = %q", got)
 	}
 	s.GiveBack(mem("b"), Taken{})
@@ -288,7 +288,7 @@ func TestSaveAndLoad(t *testing.T) {
 func TestALineToAWaitingMateOutlivesARestart(t *testing.T) {
 	var s Store
 	chainOf(t, &s, "a", "b")
-	for i := range InboxMax + 2 {
+	for i := range NewsMax + 2 {
 		s.Post(mem("b"), "news "+strconv.Itoa(i), t0)
 	}
 	s.PostLine(mem("b"), mem("a"), "[from a %a] the fix is on main", t0)
@@ -302,16 +302,16 @@ func TestALineToAWaitingMateOutlivesARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, full := got.InboxCount(mem("b")); n != InboxMax || !full {
-		t.Fatalf("after a restart b's inbox holds %d, full %v; want %d, full", n, full, InboxMax)
+	if n, full := got.InboxCount(mem("b")); n != NewsMax+1 || !full {
+		t.Fatalf("after a restart b's inbox holds %d, full %v; want %d, full", n, full, NewsMax+1)
 	}
 	it, ok := got.TakeLine(mem("b"))
 	if !ok || it.Text != want.Text || !it.At.Equal(want.At) || it.From != want.From {
 		t.Fatalf("after a restart b's line = %+v, %v; want %+v", it, ok, want)
 	}
 	got.Post(mem("b"), "after", t0) // a loaded inbox takes more
-	if n, _ := got.InboxCount(mem("b")); n != InboxMax {
-		t.Fatalf("b's inbox holds %d, want %d", n, InboxMax)
+	if n, _ := got.InboxCount(mem("b")); n != NewsMax {
+		t.Fatalf("b's inbox holds %d, want %d", n, NewsMax)
 	}
 }
 
@@ -439,32 +439,91 @@ func TestARenameGoesWithItsMatch(t *testing.T) {
 	}
 }
 
-func TestDroppedLineTellsItsSender(t *testing.T) {
+func TestThirtyNewsItemsLoseNoMessage(t *testing.T) {
 	var s Store
 	chainOf(t, &s, "a", "b")
-	s.PostLine(mem("b"), mem("a"), "line", t0)
-	for i := range InboxMax {
+	if err := s.PostLine(mem("b"), mem("a"), "line", t0); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 30 {
 		s.Post(mem("b"), strconv.Itoa(i), t0)
 	}
-	lost := s.TakeLost()
-	if len(lost) != 1 || !lost[0].To.Same(mem("b")) || !lost[0].Item.From.Same(mem("a")) || lost[0].Why != LostFull {
+	if lost := s.TakeLost(); len(lost) != 0 {
 		t.Fatalf("lost = %+v", lost)
 	}
-	if len(s.TakeLost()) != 0 {
-		t.Fatal("told twice")
+	got := s.Take(mem("b")).Texts()
+	if len(got) != NewsMax+2 || got[0] != "line" || got[1] != "10" || got[20] != "29" || got[21] != "and 10 more" {
+		t.Fatalf("items = %q", got)
 	}
-	s.Post(mem("b"), "news", t0) // news has no sender to tell
+}
+
+// TestTheHundredAndFirstUnreadMessageIsRefused: the refusal names the
+// receiver and the count, and news still arrives.
+func TestTheHundredAndFirstUnreadMessageIsRefused(t *testing.T) {
+	var s Store
+	chainOf(t, &s, "a", "b")
+	for i := range 100 {
+		if err := s.PostLine(mem("b"), mem("a"), strconv.Itoa(i), t0); err != nil {
+			t.Fatalf("message %d: %v", i+1, err)
+		}
+	}
+	err := s.PostLine(mem("b"), mem("a"), "one too many", t0)
+	if err == nil || !strings.Contains(err.Error(), "%b") || !strings.Contains(err.Error(), "100") {
+		t.Fatalf("message 101: %v", err)
+	}
+	s.Post(mem("b"), "news", t0)
+	got := s.Take(mem("b"))
+	if texts := got.Texts(); len(texts) != 101 || texts[0] != "0" || texts[99] != "99" || texts[100] != "news" {
+		t.Fatalf("items = %q", texts)
+	}
 	if lost := s.TakeLost(); len(lost) != 0 {
-		t.Fatalf("news lost = %+v", lost)
+		t.Fatalf("lost = %+v", lost)
+	}
+	if err := s.PostLine(mem("b"), mem("a"), "after a read", t0); err != nil {
+		t.Fatalf("an inbox that was read: %v", err)
+	}
+	s.GiveBack(mem("b"), got) // not heard after all: none is dropped
+	if n, _ := s.InboxCount(mem("b")); n != 102 || len(s.TakeLost()) != 0 {
+		t.Fatalf("after a give-back the inbox holds %d, want 102", n)
+	}
+}
+
+// TestAnOldInboxFileLoads: an inbox an older build saved, with news and a
+// message in one list of twenty, loads whole, and what comes next pushes
+// out its oldest news, not the message.
+func TestAnOldInboxFileLoads(t *testing.T) {
+	var items []string
+	items = append(items, `{"at":"2026-11-06T12:00:00Z","text":"[from a %a] hi","from":{"session_id":"a","pane":"%a"}}`)
+	for i := range 19 {
+		items = append(items, `{"at":"2026-11-06T12:00:00Z","text":"`+strconv.Itoa(i)+`"}`)
+	}
+	old := `{"format":2,"chains":[{"id":"%a#1","name":"a","repo":"","members":[{"session_id":"a","pane":"%a"},{"session_id":"b","pane":"%b"}]}],` +
+		`"inbox":{"b":[` + strings.Join(items, ",") + `]},"dropped":{"b":2}}`
+	path := filepath.Join(t.TempDir(), "chains.json")
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, full := s.InboxCount(mem("b")); n != 20 || !full {
+		t.Fatalf("the inbox holds %d, full %v", n, full)
+	}
+	s.Post(mem("b"), "19", t0)
+	s.Post(mem("b"), "20", t0)
+	got := s.Take(mem("b")).Texts()
+	if len(got) != 22 || got[0] != "[from a %a] hi" || got[1] != "1" || got[20] != "20" || got[21] != "and 3 more" {
+		t.Fatalf("items = %q", got)
 	}
 }
 
 func TestInboxCountFull(t *testing.T) {
 	var s Store
-	for i := range InboxMax + 1 {
+	for i := range NewsMax + 1 {
 		s.Post(mem("a"), strconv.Itoa(i), t0)
 	}
-	if n, full := s.InboxCount(mem("a")); n != InboxMax || !full {
+	if n, full := s.InboxCount(mem("a")); n != NewsMax || !full {
 		t.Fatalf("count = %d %v", n, full)
 	}
 	s.Take(mem("a"))

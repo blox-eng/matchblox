@@ -20,8 +20,12 @@ import (
 	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
-// InboxMax is how many items an inbox holds; the oldest go first.
-const InboxMax = 20
+// The limits of an inbox. News and messages count apart: past NewsMax the
+// oldest news goes, and at MessagesMax the next message is refused.
+const (
+	NewsMax     = 20
+	MessagesMax = 100
+)
 
 // The refusals of Form and Join.
 var (
@@ -77,13 +81,11 @@ type Item struct {
 	seq  uint64
 }
 
-// Why a sent line was lost before its match heard it.
-const (
-	// LostFull: the inbox was full, and the line was its oldest.
-	LostFull = "full"
-	// LostUnchained: its match no longer shares a team with its sender.
-	LostUnchained = "unchained"
-)
+func (it Item) isNews() bool { return it.From == (Member{}) }
+
+// LostUnchained is why a sent line was lost before its match heard it: the
+// match no longer shares a team with its sender.
+const LostUnchained = "unchained"
 
 // Lost is a sent line its match will not hear: To is the match.
 type Lost struct {
@@ -220,7 +222,7 @@ func (s *Store) leaveAt(m Member, i int) {
 		return
 	}
 	s.inbox[k] = slices.DeleteFunc(s.inbox[k], func(it Item) bool {
-		if it.From == (Member{}) {
+		if it.isNews() {
 			return false
 		}
 		if _, shared := s.Shared(m, it.From); shared {
@@ -252,7 +254,7 @@ func (s *Store) Leave(m Member) {
 // teams it was in.
 func (s *Store) leave(m Member) (ids []string) {
 	for _, it := range s.inbox[m.key()] {
-		if it.From != (Member{}) {
+		if !it.isNews() {
 			s.lost = append(s.lost, Lost{To: m, Item: it, Why: LostUnchained})
 		}
 	}
@@ -336,7 +338,7 @@ func (s *Store) Refresh(cur func(Member) (Member, bool)) (changed bool) {
 			items, dropped := s.inbox[old], s.dropped[old]
 			delete(s.inbox, old)
 			delete(s.dropped, old)
-			s.put(n, now, items, dropped, true)
+			s.put(now, items, dropped, true)
 			if at, ok := s.Unseen[old]; ok {
 				delete(s.Unseen, old)
 				s.Unseen[now] = at
@@ -495,15 +497,41 @@ func (s *Store) Spark(chainID string, now time.Time) {
 	}
 }
 
-// Post puts news in to's inbox. Past InboxMax the oldest is dropped and counted.
+// Post puts news in to's inbox. Past NewsMax the oldest is dropped and counted.
 func (s *Store) Post(to Member, text string, now time.Time) {
-	s.PostLine(to, Member{}, text, now)
+	s.post(to, Item{At: now, Text: text})
 }
 
-// PostLine puts a line from in to's inbox, as Post puts news.
-func (s *Store) PostLine(to, from Member, text string, now time.Time) {
+// PostLine puts a line from in to's inbox. When to has MessagesMax lines it
+// has not heard, it gives a FullError and drops nothing.
+func (s *Store) PostLine(to, from Member, text string, now time.Time) error {
+	unread := 0
+	for _, it := range s.inbox[to.key()] {
+		if !it.isNews() {
+			unread++
+		}
+	}
+	if unread >= MessagesMax {
+		return &FullError{To: to, Unread: unread}
+	}
+	s.post(to, Item{At: now, Text: text, From: from})
+	return nil
+}
+
+func (s *Store) post(to Member, it Item) {
 	s.posted++
-	s.put(to, to.key(), []Item{{At: now, Text: text, From: from, seq: s.posted}}, 0, false)
+	it.seq = s.posted
+	s.put(to.key(), []Item{it}, 0, false)
+}
+
+// FullError refuses a line to a match with too many unread ones.
+type FullError struct {
+	To     Member
+	Unread int
+}
+
+func (e *FullError) Error() string {
+	return fmt.Sprintf("%s has %d unread messages", cmp.Or(e.To.Pane, e.To.SessionID), e.Unread)
 }
 
 // Lose marks a line to that its match will not hear, for why.
@@ -513,14 +541,14 @@ func (s *Store) Lose(to Member, it Item, why string) {
 
 // HasLine tells if m's inbox holds a line a match sent.
 func (s *Store) HasLine(m Member) bool {
-	return slices.ContainsFunc(s.inbox[m.key()], func(it Item) bool { return it.From != (Member{}) })
+	return slices.ContainsFunc(s.inbox[m.key()], func(it Item) bool { return !it.isNews() })
 }
 
 // TakeLine takes the oldest line a match sent from m's inbox, and leaves
 // its news.
 func (s *Store) TakeLine(m Member) (Item, bool) {
 	k := m.key()
-	i := slices.IndexFunc(s.inbox[k], func(it Item) bool { return it.From != (Member{}) })
+	i := slices.IndexFunc(s.inbox[k], func(it Item) bool { return !it.isNews() })
 	if i < 0 {
 		return Item{}, false
 	}
@@ -546,11 +574,10 @@ func (s *Store) InboxCount(m Member) (n int, full bool) {
 	return len(s.inbox[k]), s.dropped[k] > 0
 }
 
-// put adds items to the inbox of k, to's key, in the order they were
-// posted when back (given back after what came since), with dropped more
-// dropped. Past InboxMax the oldest go and are counted, and each sent line
-// among them is lost.
-func (s *Store) put(to Member, k string, items []Item, dropped int, back bool) {
+// put adds items to the inbox of k in the order they were posted when back
+// (given back after what came since), with dropped more dropped. Past
+// NewsMax the oldest news goes and is counted; a sent line always stays.
+func (s *Store) put(k string, items []Item, dropped int, back bool) {
 	if s.inbox == nil {
 		s.inbox, s.dropped = map[string][]Item{}, map[string]int{}
 	}
@@ -558,15 +585,20 @@ func (s *Store) put(to Member, k string, items []Item, dropped int, back bool) {
 	if back {
 		slices.SortStableFunc(items, func(a, b Item) int { return cmp.Compare(a.seq, b.seq) })
 	}
-	if over := len(items) - InboxMax; over > 0 {
-		for _, it := range items[:over] {
-			if it.From != (Member{}) {
-				s.lost = append(s.lost, Lost{To: to, Item: it, Why: LostFull})
-			}
+	over := -NewsMax
+	for _, it := range items {
+		if it.isNews() {
+			over++
 		}
-		items = items[over:]
-		dropped += over
 	}
+	items = slices.DeleteFunc(items, func(it Item) bool {
+		if over <= 0 || !it.isNews() {
+			return false
+		}
+		over--
+		dropped++
+		return true
+	})
 	if len(items) > 0 {
 		s.inbox[k] = items
 	}
@@ -613,7 +645,7 @@ func (s *Store) GiveBack(m Member, t Taken) {
 	for seen := 0; s.renamed[k] != "" && seen < len(s.renamed); seen++ {
 		k = s.renamed[k]
 	}
-	s.put(m, k, t.Items, t.Dropped, true)
+	s.put(k, t.Items, t.Dropped, true)
 }
 
 // saved is the Store as chains.json holds it. A file with no inbox (saved

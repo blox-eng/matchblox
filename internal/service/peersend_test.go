@@ -338,20 +338,52 @@ func TestQueuedLineToAMateThatLeftIsDropped(t *testing.T) {
 	}
 }
 
-func TestADroppedLineTellsItsSender(t *testing.T) {
-	h := newSendHost(t, busyMate)
-	h.send(t, "%2", "hi")
+// fillInbox puts as many lines in the inbox of to as it takes.
+func (h *sendHost) fillInbox(t *testing.T, to chains.Member) {
+	t.Helper()
 	h.s.mu.Lock()
-	for i := range chains.InboxMax {
-		h.s.Chains.Post(chains.Member{SessionID: "s2", Pane: "%2"}, fmt.Sprint(i), night0)
+	defer h.s.mu.Unlock()
+	for i := range chains.MessagesMax {
+		if err := h.s.chainsLocked().PostLine(to, chains.Member{SessionID: "s4", Pane: "%4"}, fmt.Sprint(i), night0); err != nil {
+			t.Fatal(err)
+		}
 	}
-	h.s.mu.Unlock()
-	h.publish(busyMate)
-	h.s.mu.Lock()
-	got := h.s.Chains.Take(chains.Member{SessionID: "s1"}).Texts()
-	h.s.mu.Unlock()
-	if !slices.Equal(got, []string{"[matchblox] 1 line to mate dropped: its inbox is full"}) {
-		t.Fatalf("sender heard %q", got)
+}
+
+// A match with 100 unread messages takes no more: the sender hears it at
+// once, no line it has goes, and the refused send uses no slot.
+func TestASendToAFullInboxIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		act string
+		to  chains.Member
+	}{
+		"mate":       {"%2", chains.Member{SessionID: "s2", Pane: "%2"}},
+		"kindle-web": {"sid:s7", chains.Member{SessionID: "s7"}}, // waits for recover
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newSendHost(t, busyMate)
+			h.s.mu.Lock()
+			h.s.waiting = map[string]state.WaitView{"s7": {Name: "kindle-web"}}
+			_, err := h.s.chainsLocked().Join(chains.Member{SessionID: "s7"}, "peer-send")
+			h.s.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.fillInbox(t, c.to)
+			res := h.send(t, c.act, "hi")
+			if want := "not sent: " + name + " has 100 unread messages. Send again once it has read them."; res.Err != want || res.Note != "" {
+				t.Fatalf("%+v, want the error %q", res, want)
+			}
+			h.s.mu.Lock()
+			got := h.s.Chains.Take(c.to).Texts()
+			h.s.mu.Unlock()
+			if len(got) != chains.MessagesMax || got[0] != "0" {
+				t.Fatalf("the inbox = %q", got)
+			}
+			if res := h.send(t, c.act, "hi"); res.Err != "" {
+				t.Fatalf("once it was read: %+v", res)
+			}
+		})
 	}
 }
 

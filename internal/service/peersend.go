@@ -104,7 +104,10 @@ func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane stri
 	line := tag + " " + a.Text
 	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text)}
 	inbox := func(note string) proto.Result {
-		s.postMessage(chainID, sender, x, line, now)
+		if err := s.postMessage(chainID, sender, x, line, now); err != nil {
+			s.peers.release(slot)
+			return proto.Result{Err: notSent(x.Name, err)}
+		}
 		rec.Via, rec.Result = "inbox", "queued"
 		s.logPeer(rec)
 		return proto.Result{Note: note}
@@ -426,14 +429,19 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 		return proto.Result{Err: "you are not chained with " + w.Name}
 	}
 	now := s.now()
-	if _, err := s.peers.reserve(a.From, "sid:"+id, w.Name, now); err != nil {
+	slot, err := s.peers.reserve(a.From, "sid:"+id, w.Name, now)
+	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.mu.Lock()
 	st := s.chainsLocked()
-	st.PostLine(to, memberOf(sender), peerTag(sender)+" "+a.Text, now)
+	if err := st.PostLine(to, memberOf(sender), peerTag(sender)+" "+a.Text, now); err != nil {
+		s.mu.Unlock()
+		s.peers.release(slot)
+		return proto.Result{Err: notSent(w.Name, err)}
+	}
 	n, _ := st.InboxCount(to)
-	err := s.saveChainsLocked() // it may wait for days, across restarts
+	err = s.saveChainsLocked() // it may wait for days, across restarts
 	s.mu.Unlock()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: chains.json:", err)
@@ -452,12 +460,26 @@ func (s *Service) mateChain(from, to chains.Member) (string, bool) {
 	return c.ID, ok
 }
 
-// postMessage puts sender's line in x's inbox and sparks the chain.
-func (s *Service) postMessage(chainID string, sender, x sample.Session, line string, now time.Time) {
+// postMessage puts sender's line in x's inbox and sparks the chain. It
+// fails when the inbox takes no more messages.
+func (s *Service) postMessage(chainID string, sender, x sample.Session, line string, now time.Time) error {
 	s.mu.Lock()
-	s.chainsLocked().PostLine(memberOf(x), memberOf(sender), line, now)
+	err := s.chainsLocked().PostLine(memberOf(x), memberOf(sender), line, now)
 	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	s.spark(chainID, now)
+	return nil
+}
+
+// notSent is what the sender hears when the inbox of who refused its line
+// with err.
+func notSent(who string, err error) string {
+	if full, ok := errors.AsType[*chains.FullError](err); ok {
+		return fmt.Sprintf("not sent: %s has %d unread messages. Send again once it has read them.", who, full.Unread)
+	}
+	return "not sent: " + err.Error()
 }
 
 // spark marks the chain and sends the consoles the spark at once.
