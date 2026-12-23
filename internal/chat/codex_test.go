@@ -213,6 +213,29 @@ func TestApplyPatchIsADiff(t *testing.T) {
 	}
 }
 
+// TestCodeAroundAPatchStaysInView: a call shows as a patch only when the
+// patch is all it does. Any other call shows whole.
+func TestCodeAroundAPatchStaysInView(t *testing.T) {
+	patch := "*** Begin Patch\n*** Update File: /work/scratch/calc.py\n@@\n-a\n+b\n*** End Patch"
+	lit := "`" + patch + "`"
+	for name, tc := range map[string]struct{ tool, code string }{
+		"a command before":     {"exec", `await tools.exec_command({cmd:"rm -rf build"}); text(await tools.apply_patch(` + lit + `))`},
+		"a command after":      {"exec", `text(await tools.apply_patch(` + lit + `)); await tools.exec_command({cmd:"rm -rf build"})`},
+		"a patch in a string":  {"exec", `const p = ` + lit + `; await tools.exec_command({cmd:"rm -rf build"})`},
+		"a template with code": {"exec", "text(await tools.apply_patch(`" + patch + "${await tools.exec_command({cmd:'rm'})}`))"},
+		"two patches":          {"exec", `text(await tools.apply_patch(` + lit + `)); text(await tools.apply_patch(` + lit + `))`},
+		"words after":          {"apply_patch", patch + "\nrm -rf build"},
+		"words before":         {"apply_patch", "rm -rf build\n" + patch},
+		"another tool":         {"notes", "rm -rf build\n" + patch},
+	} {
+		got := decodeAll(NewCodex("0.177.4", &Counts{}),
+			`{"type":"response_item","payload":{"type":"custom_tool_call","id":"ct1","call_id":"c1","name":`+quote(tc.tool)+`,"input":`+quote(tc.code)+`}}`)
+		if len(got) != 1 || got[0].Kind != KindTool || got[0].Text != tc.code {
+			t.Errorf("%s: want the whole call as a tool: %+v", name, got)
+		}
+	}
+}
+
 func TestALongCodexTextIsCappedOnARune(t *testing.T) {
 	long := strings.Repeat("é", 20480)
 	got := NewCodex("0.177.4", &Counts{}).Decode([]byte(`{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":`+quote(long)+`}}`), "0:0")

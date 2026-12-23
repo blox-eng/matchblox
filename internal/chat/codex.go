@@ -136,7 +136,14 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 		}
 		add(0, e)
 	case "custom_tool_call":
-		e := codexTool(p.Name, p.CallID, p.Input, p.Input)
+		var patch string
+		switch p.Name {
+		case "apply_patch":
+			patch = p.Input
+		case "exec":
+			patch = execPatch(p.Input)
+		}
+		e := codexTool(p.Name, p.CallID, p.Input, patch)
 		if cmd := execCommand(p.Input); p.Name == "exec" && e.Kind == KindTool && cmd != "" {
 			e.Extra["command"] = cmd
 		}
@@ -168,20 +175,16 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 	return out
 }
 
-// codexTool is a tool call's entry. It is a diff when it applies a patch:
-// through the apply_patch tool, or from the code Codex's exec tool runs.
+// codexTool is a tool call's entry: a diff when patch, all that the call
+// does, is one patch. Any other call keeps text whole, so that nothing it
+// ran stays out of view.
 func codexTool(name, call, text, patch string) Entry {
 	e := Entry{Kind: KindTool, Text: text, Extra: map[string]string{"name": name, "call": call}}
-	start := strings.Index(patch, "*** Begin Patch")
-	if start < 0 {
+	patch = strings.TrimSpace(patch)
+	const begin, end = "*** Begin Patch", "*** End Patch"
+	if !strings.HasPrefix(patch, begin+"\n") || !strings.HasSuffix(patch, "\n"+end) ||
+		strings.Count("\n"+patch, "\n"+end) != 1 {
 		return e
-	}
-	patch = patch[start:]
-	if end := strings.Index(patch, "*** End Patch"); end >= 0 {
-		patch = patch[:end+len("*** End Patch")]
-	}
-	if !strings.Contains(patch, "\n") { // held in the exec code as an escaped string
-		patch = strings.NewReplacer(`\n`, "\n", `\t`, "\t", `\"`, `"`).Replace(patch)
 	}
 	e.Kind, e.Text = KindDiff, patch
 	for _, l := range strings.Split(patch, "\n") {
@@ -217,6 +220,25 @@ func execCommand(code string) string {
 		return ""
 	}
 	return cmd
+}
+
+var (
+	patchHead = regexp.MustCompile(`^\s*(?:text\(\(?)?\s*(?:await\s+)?tools\.apply_patch\(\s*`)
+	patchTail = regexp.MustCompile(`^\s*\)(?:\s*\)|\s*\)\s*\.output\s*\))?\s*;?\s*$`)
+)
+
+// execPatch is the patch the code of Codex's exec tool applies, when the
+// whole code is one apply_patch call of one string literal; else "".
+func execPatch(code string) string {
+	at := patchHead.FindStringIndex(code)
+	if at == nil {
+		return ""
+	}
+	patch, rest, ok := jsString(code[at[1]:])
+	if !ok || !patchTail.MatchString(rest) {
+		return ""
+	}
+	return patch
 }
 
 // jsString reads the JavaScript string literal s starts with: quoted, or a
