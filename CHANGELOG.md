@@ -36,6 +36,40 @@ All notable changes to matchblox are in this file. The format follows
   refused that question, so it was never found.
 - **A full context no longer hides the state** of a session that works or asks.
 
+## [0.90.1] - 2026-12-23
+
+### Fixed
+
+- **A removed phone's mode pick ends.** A mode picked during a turn no longer
+  runs after you remove the phone that picked it, also on another machine.
+  The session says why. Update each machine that a phone reaches.
+- **A failed mode switch steps out of a mode that runs without asking.** It
+  could stop there on the way to the mode you picked. When a menu hides the
+  mode, the words name the last one.
+- **The chat shows all that a Codex call ran.** Code beside a patch was
+  hidden. Such a call now shows as its code, not as a diff.
+
+## [0.90.0] - 2026-12-23
+
+### Added
+
+- **Live chat on Pocket and Mac.** Open a Claude Code or Codex session and
+  follow it as a chat, block by block, without the terminal. Your message
+  shows at once, and dots show while the agent works. Chat is the default
+  view; the terminal is one tap away.
+- **Answer every prompt in the chat.** Permission checks, questions, plan
+  mode's plan, the folder trust prompt and other menus come as cards. An
+  answer that lets the agent run without asking asks you first.
+- **The plan, the todo list and the Progress line stay pinned** at the top of
+  the chat.
+- **Switch the agent's mode from a chip.** A switch during a turn waits for
+  the turn to end, and you can cancel it. A mode that runs without asking
+  asks you first.
+- **One chat across switches.** A session that changes agent or account keeps
+  one chat, with a divider at each switch.
+- **`matchblox chat <name>`** reads the same chat in a terminal, also from
+  another machine through the desk.
+
 ## [0.89.1] - 2026-12-22
 
 ### Changed
@@ -2936,7 +2970,9 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.89.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.90.1...HEAD
+[0.90.1]: https://github.com/blox-eng/matchblox/compare/v0.90.0...v0.90.1
+[0.90.0]: https://github.com/blox-eng/matchblox/compare/v0.89.1...v0.90.0
 [0.89.1]: https://github.com/blox-eng/matchblox/compare/v0.89.0...v0.89.1
 [0.89.0]: https://github.com/blox-eng/matchblox/compare/v0.88.0...v0.89.0
 [0.88.0]: https://github.com/blox-eng/matchblox/compare/v0.87.1...v0.88.0

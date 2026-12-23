@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -152,14 +153,16 @@ func TestAModeThatIsNotTheAgentsIsRefused(t *testing.T) {
 	}
 }
 
-func TestASwitchThatNeverArrivesStopsAfterFivePresses(t *testing.T) {
+// TestASwitchThatNeverArrivesEndsWhereItBegan: one turn of a cycle that
+// lacks the mode leaves the agent in the mode it had.
+func TestASwitchThatNeverArrivesEndsWhereItBegan(t *testing.T) {
 	_, p, m := modeDesk(t, "auto", "default", "acceptEdits") // no plan mode in this cycle
 	got := p.act(t, "never", modeAct(viewAPI.Pane, viewAPI, "plan"))
-	if want := "Couldn't switch to plan mode: Claude is in accept edits mode now. It runs without asking. Switch it in the terminal."; got.Err != want {
+	if want := "Couldn't switch to plan mode: Claude is in auto mode now. It runs without asking. Switch it in the terminal."; got.Err != want {
 		t.Fatalf("got %q, want %q", got.Err, want)
 	}
-	if n := m.pressed(); n != 5 {
-		t.Fatalf("%d presses, want 5", n)
+	if n := m.pressed(); n != 3 || m.mode() != "auto" {
+		t.Fatalf("%d presses to %q, want 3 back to auto", n, m.mode())
 	}
 }
 
@@ -437,7 +440,7 @@ func TestAQueuedModeRunsBeforeAWaitingLine(t *testing.T) {
 		return run(argv)
 	}
 	x, _ := h.s.sessionAt("%2")
-	if got := h.s.pickMode(t.Context(), x, "plan"); got.Err != "" {
+	if got := h.s.pickMode(t.Context(), x, "plan", picker{}); got.Err != "" {
 		t.Fatalf("plan: %q", got.Err)
 	}
 	if res := h.send(t, "%2", "hi"); !strings.HasPrefix(res.Note, "queued for mate") {
@@ -545,11 +548,10 @@ func slowSettle(t *testing.T, settle time.Duration) {
 }
 
 // TestASlowRedrawNeverOvershootsTheMode: a footer that shows each press
-// after the switch stopped waiting must not draw another press; the
-// switch fails and names the mode the agent is left in.
+// after the switch stopped waiting must not draw another press on top. The
+// switch never rests in a mode on the way that runs without asking.
 func TestASlowRedrawNeverOvershootsTheMode(t *testing.T) {
 	slowSettle(t, 50*time.Millisecond)
-	const stuck = "Couldn't switch to default mode: Claude is in bypass permissions mode now. It runs without asking. Switch it in the terminal."
 
 	t.Run("direct", func(t *testing.T) {
 		_, p, m := modeDesk(t, "plan", "bypassPermissions", "default", "acceptEdits")
@@ -558,8 +560,8 @@ func TestASlowRedrawNeverOvershootsTheMode(t *testing.T) {
 		if m.pressedEarly() != 0 {
 			t.Fatalf("%d presses while one did not show yet", m.pressedEarly())
 		}
-		if got.Err != stuck || m.mode() != "bypassPermissions" {
-			t.Fatalf("got %q with the agent in %q, want %q", got.Err, m.mode(), stuck)
+		if got.Err != "" || m.mode() != "default" {
+			t.Fatalf("got %q with the agent in %q, want default", got.Err, m.mode())
 		}
 	})
 
@@ -574,8 +576,8 @@ func TestASlowRedrawNeverOvershootsTheMode(t *testing.T) {
 		if m.pressedEarly() != 0 {
 			t.Fatalf("%d presses while one did not show yet", m.pressedEarly())
 		}
-		if _, failed := nextOf(s, viewAPI); failed != stuck {
-			t.Fatalf("failed %q with the agent in %q, want %q", failed, m.mode(), stuck)
+		if _, failed := nextOf(s, viewAPI); failed != "" || m.mode() != "default" {
+			t.Fatalf("failed %q with the agent in %q, want default", failed, m.mode())
 		}
 	})
 
@@ -589,4 +591,242 @@ func TestASlowRedrawNeverOvershootsTheMode(t *testing.T) {
 			t.Fatalf("%d early of %d presses, agent in %q", m.pressedEarly(), m.pressed(), m.mode())
 		}
 	})
+}
+
+// TestALostPressStepsOutOfAWideningMode: the press past bypass is lost, so
+// the switch fails, but not with the agent left running without asking.
+func TestALostPressStepsOutOfAWideningMode(t *testing.T) {
+	slowSettle(t, 20*time.Millisecond)
+	s, p, m := modeDesk(t, "plan", "bypassPermissions", "default", "acceptEdits", "auto")
+	run, tries := s.Actions.Run, 0
+	s.Actions.Run = func(argv []string) error {
+		if slices.Contains(argv, "BTab") {
+			if tries++; tries == 2 {
+				return nil
+			}
+		}
+		return run(argv)
+	}
+	got := p.act(t, "auto", confirmed(modeAct(viewAPI.Pane, viewAPI, "auto")))
+	if want := "Couldn't switch to auto mode: Claude is in default mode now. Switch it in the terminal."; got.Err != want || m.mode() != "default" {
+		t.Fatalf("got %q with the agent in %q, want %q", got.Err, m.mode(), want)
+	}
+}
+
+// TestASwitchOutlivesThePhoneThatAsked: a phone that drops mid-switch must
+// not leave the agent in a mode on the way.
+func TestASwitchOutlivesThePhoneThatAsked(t *testing.T) {
+	s, _, m := modeDesk(t, "plan", "bypassPermissions", "default")
+	ctx, drop := context.WithCancel(t.Context())
+	run := s.Actions.Run
+	s.Actions.Run = func(argv []string) error {
+		drop()
+		return run(argv)
+	}
+	if got := s.switchMode(ctx, viewAPI, "default"); got.Err != "" || m.mode() != "default" {
+		t.Fatalf("got %q with the agent in %q, want default", got.Err, m.mode())
+	}
+}
+
+// TestAMenuMidSwitchNamesTheLastMode: a menu hides the footer, so no press
+// is safe; the words still say that the agent runs without asking.
+func TestAMenuMidSwitchNamesTheLastMode(t *testing.T) {
+	slowSettle(t, 20*time.Millisecond)
+	s, p, m := modeDesk(t, "plan", "bypassPermissions", "default")
+	reads := 0
+	s.ScreenOf = func(string) (string, bool, bool) {
+		if m.pressed() > 0 {
+			if reads++; reads > 1 {
+				return " Bash command\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n", false, true
+			}
+		}
+		return m.screen(), false, true
+	}
+	got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default"))
+	if !strings.Contains(got.Err, "bypass permissions mode now. It runs without asking.") {
+		t.Fatalf("got %q", got.Err)
+	}
+}
+
+func unpair(t *testing.T, s *Service) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(s.Home, ".ssh", "authorized_keys"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAQueuedModeDiesWithItsPairing: a mode picked mid-turn does not run
+// once the phone that picked it is no longer paired, and the row says so.
+func TestAQueuedModeDiesWithItsPairing(t *testing.T) {
+	s, p, m := modeDesk(t, "default", "acceptEdits", "plan", "auto")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	if got := p.act(t, "auto", confirmed(modeAct(viewAPI.Pane, viewAPI, "auto"))); got.Err != "" {
+		t.Fatalf("auto: %q", got.Err)
+	}
+	unpair(t, s)
+	endTurn(t, s, viewAPI)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses for a revoked phone", n)
+	}
+	next, failed := nextOf(s, viewAPI)
+	if next != "" || failed != "Didn't switch to auto mode: the phone that picked it is not paired any more." {
+		t.Fatalf("next %q, failed %q", next, failed)
+	}
+}
+
+// farPick is a phone of the desk that queued auto on build-box mid-turn.
+func farPick(t *testing.T) (rig *phoneRig, m *modePane, rest func()) {
+	t.Helper()
+	x := working(viewAPI)
+	x.Mode = "default"
+	m = &modePane{cycle: []string{"default", "acceptEdits", "plan", "auto"}}
+	rig = newPhoneRig(t, nil, x)
+	pairPocket(t, rig.desk.Home)
+	rig.box.ScreenOf = func(string) (string, bool, bool) { return m.screen(), false, true }
+	rig.box.Actions.Run = func(argv []string) error {
+		if slices.Contains(argv, "BTab") {
+			m.press()
+		}
+		return nil
+	}
+	p := readPhone(helloOver(t, rig.desk, 0, chatHello))
+	eventually(t, "the phone lists the session", func() bool { return len(p.views()) == 1 })
+	a := confirmed(modeAct(x.Pane, x, "auto"))
+	a.Host = "build-box"
+	if got := p.act(t, "auto", a); got.Err != "" {
+		t.Fatalf("auto: %q", got.Err)
+	}
+	return rig, m, func() {
+		publishSessions(rig.box, nil, viewAPI)
+		rig.box.switchModesAtRest(t.Context())
+	}
+}
+
+func TestAFarPickRunsWhileItsPhoneIsPaired(t *testing.T) {
+	rig, m, rest := farPick(t)
+	rig.desk.revokeFarPhones(t.Context())
+	rest()
+	if m.mode() != "auto" {
+		t.Fatalf("the agent is in %q, want auto", m.mode())
+	}
+}
+
+// TestARevokedPhonesFarPickNeverRuns: the host has the desk's word for the
+// phone, so the desk says when the pairing ends.
+func TestARevokedPhonesFarPickNeverRuns(t *testing.T) {
+	rig, m, rest := farPick(t)
+	unpair(t, rig.desk)
+	rig.desk.revokeFarPhones(t.Context())
+	rest()
+	if _, failed := nextOf(rig.box, viewAPI); m.pressed() != 0 || failed != "Didn't switch to auto mode: the phone that picked it is not paired any more." {
+		t.Fatalf("%d presses, failed %q", m.pressed(), failed)
+	}
+}
+
+// TestAFarPickEndsWithTheDesksLink: a desk that is gone can no longer say
+// that the phone is.
+func TestAFarPickEndsWithTheDesksLink(t *testing.T) {
+	rig, m, rest := farPick(t)
+	rig.drop()
+	eventually(t, "build-box ends the pick", func() bool { return queuedOn(rig.box, viewAPI.Pane).ended != "" })
+	rest()
+	if _, failed := nextOf(rig.box, viewAPI); m.pressed() != 0 || failed != "Didn't switch to auto mode: the link to the desk that picked it ended." {
+		t.Fatalf("%d presses, failed %q", m.pressed(), failed)
+	}
+}
+
+// TestAPickAfterItsDeskLeftNeverRuns: the pick's act was still on its way
+// when the link ended.
+func TestAPickAfterItsDeskLeftNeverRuns(t *testing.T) {
+	s, _, m := modeDesk(t, "default", "auto")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	s.pickMode(t.Context(), working(viewAPI), "auto", picker{phone: "p", desk: &client{relay: true}})
+	endTurn(t, s, viewAPI)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses", n)
+	}
+}
+
+func TestAPhoneCannotRevokeAnother(t *testing.T) {
+	_, p, _ := modeDesk(t, "default", "auto")
+	if got := p.act(t, "r", proto.Act{RecID: proto.ModeRevokedAct, ID: sample.PhoneID(viewAPI), Text: "x"}); got.Err != notOnList {
+		t.Fatalf("got %q, want %q", got.Err, notOnList)
+	}
+}
+
+// TestALatePressIsNeverPressedOver: presses that show long after a settle
+// draw no press on top, and the words name the mode the agent is in.
+func TestALatePressIsNeverPressedOver(t *testing.T) {
+	slowSettle(t, 40*time.Millisecond)
+	for _, settles := range []int{2, 3, 5} {
+		_, p, m := modeDesk(t, "plan", "bypassPermissions", "acceptEdits", "default", "auto")
+		m.lag = time.Duration(settles) * modeSettle
+		got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default"))
+		if m.pressedEarly() != 0 || got.Err != "" || m.mode() != "default" {
+			t.Fatalf("a lag of %d settles: %d early presses, %q, agent in %q", settles, m.pressedEarly(), got.Err, m.mode())
+		}
+	}
+}
+
+func TestAPressThatNeverShowsSaysTheModeCanChange(t *testing.T) {
+	slowSettle(t, 10*time.Millisecond)
+	_, p, m := modeDesk(t, "plan", "default")
+	m.lag = time.Hour
+	want := "Couldn't switch to default mode: Claude is in plan mode now. The last key did not show, so the mode can still change. Switch it in the terminal."
+	if got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default")); got.Err != want || m.pressed() != 1 {
+		t.Fatalf("got %q after %d presses, want %q", got.Err, m.pressed(), want)
+	}
+}
+
+// TestARevokeReachesAPickOfAnOlderLink: the desk dialed again before the
+// host saw the old link end, so the revoke comes by another link.
+func TestARevokeReachesAPickOfAnOlderLink(t *testing.T) {
+	s, _, m := modeDesk(t, "default", "auto")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	old, now := &client{relay: true}, &client{relay: true}
+	s.mu.Lock()
+	s.clients[old], s.clients[now] = struct{}{}, struct{}{}
+	s.mu.Unlock()
+	s.pickMode(t.Context(), working(viewAPI), "auto", picker{phone: "p", desk: old})
+	got := s.chatAct(t.Context(), now, "", proto.Act{RecID: proto.ModeRevokedAct, Text: "p", Person: true})
+	s.mu.Lock()
+	delete(s.clients, old)
+	delete(s.clients, now)
+	s.mu.Unlock()
+	if got.Err != "" {
+		t.Fatalf("the revoke: %q", got.Err)
+	}
+	endTurn(t, s, viewAPI)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses after the revoke", n)
+	}
+}
+
+// TestTwoLatePressesAreNoSuccess: the press taken for lost shows just
+// before the one after it, so the mode asked for only passes by.
+func TestTwoLatePressesAreNoSuccess(t *testing.T) {
+	slowSettle(t, 50*time.Millisecond)
+	s, p, m := modeDesk(t, "plan", "bypassPermissions", "default", "acceptEdits", "auto")
+	var second time.Time
+	s.ScreenOf = func(string) (string, bool, bool) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		shown := len(m.presses)
+		switch shown {
+		case 3: // 2 shows with 3, and 3 a little later
+			if second.IsZero() {
+				second = time.Now()
+			}
+			if time.Since(second) < modeSettle/2 {
+				shown = 2
+			}
+		case 2:
+			shown = 1
+		}
+		return footerScreen(m.cycle[shown%len(m.cycle)]), false, true
+	}
+	got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default"))
+	if got.Err == "" && m.mode() != "default" {
+		t.Fatalf("success with the agent in %q", m.mode())
+	}
 }

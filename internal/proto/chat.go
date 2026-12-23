@@ -35,6 +35,11 @@ const ChatViewAct = "chat-view"
 // PhoneSession.Mode. The service presses Shift+Tab until the pane shows it.
 const ModePrefix = "mode:"
 
+// ModeRevokedAct is a desk's word to a host that the phone in Act.Text is
+// no longer paired: the modes it queued there do not run. On a mode act a
+// desk relays, Act.Which names the phone.
+const ModeRevokedAct = "mode-revoked"
+
 // The views of a session with a chat: PhoneSession.View and ChatViewAct's text.
 const (
 	ViewChat     = "chat"
