@@ -73,12 +73,31 @@ type Chain struct {
 }
 
 // Item is one piece of news in an inbox, or a line a match sent: From is
-// its sender, the zero Member for news. seq is the order it was posted in.
+// its sender, the zero Member for news. News of one Kind and Of is summed up
+// when it is heard; with no Kind it stays a line of its own. Subject is a
+// commit's. seq is the order it was posted in.
 type Item struct {
-	At   time.Time `json:"at"`
-	Text string    `json:"text"`
-	From Member    `json:"from,omitzero"`
-	seq  uint64
+	At      time.Time `json:"at"`
+	Text    string    `json:"text"`
+	From    Member    `json:"from,omitzero"`
+	Kind    string    `json:"kind,omitempty"`
+	Of      Source    `json:"of,omitzero"`
+	Subject string    `json:"subject,omitempty"`
+	seq     uint64
+}
+
+// The kinds of news that are summed up, in the words of their line.
+const (
+	KindCommit = "committed"
+	KindFinish = "finished"
+)
+
+// Source is the match that news is about, as its line names it: Where is
+// " (in web)" when it works in another repo than the one that hears it.
+type Source struct {
+	Member
+	Name  string `json:"name,omitempty"`
+	Where string `json:"where,omitempty"`
 }
 
 func (it Item) isNews() bool { return it.From == (Member{}) }
@@ -499,8 +518,12 @@ func (s *Store) Spark(chainID string, now time.Time) {
 
 // Post puts news in to's inbox. Past NewsMax the oldest is dropped and counted.
 func (s *Store) Post(to Member, text string, now time.Time) {
-	s.post(to, Item{At: now, Text: text})
+	s.PostNews(to, Item{At: now, Text: text})
 }
+
+// PostNews is Post for news that may be summed up. Its Text is the line it
+// makes alone, which an older matchblox shows too.
+func (s *Store) PostNews(to Member, it Item) { s.post(to, it) }
 
 // PostLine puts a line from in to's inbox. When to has MessagesMax lines it
 // has not heard, it gives a FullError and drops nothing.
@@ -615,10 +638,31 @@ type Taken struct {
 }
 
 // Texts are the texts of t's items, with a last one that counts the dropped.
+// News of one kind and source is one text, in the place of the newest.
 func (t Taken) Texts() []string {
+	type group struct {
+		kind string
+		of   Source
+	}
+	count, seen := map[group]int{}, map[group]int{}
+	for _, it := range t.Items {
+		count[group{it.Kind, it.Of}]++
+	}
 	var out []string
 	for _, it := range t.Items {
-		out = append(out, it.Text)
+		g := group{it.Kind, it.Of}
+		if it.Kind == "" || count[g] == 1 {
+			out = append(out, it.Text)
+			continue
+		}
+		if seen[g]++; seen[g] < count[g] {
+			continue
+		}
+		text := fmt.Sprintf("%s %s %d times", it.Of.Name, it.Kind, count[g])
+		if it.Subject != "" {
+			text += fmt.Sprintf(", last %q", it.Subject) // quoted: it can end no line
+		}
+		out = append(out, text+it.Of.Where)
 	}
 	if t.Dropped > 0 && len(out) > 0 {
 		out = append(out, fmt.Sprintf("and %d more", t.Dropped))
