@@ -26,6 +26,44 @@ const chatEvery = 100 * time.Millisecond
 // chatMax is the most entries an open, a resume or a page asks for.
 const chatMax = 300
 
+// chatFrame is the most of one frame of entries, as encoded: proto.MaxLine
+// ends a connection, and the rest of the envelope needs room.
+const chatFrame = proto.MaxLine / 2
+
+// chatFrames are es in frames under chatFrame, the last as full as it goes.
+// The entries of one record stay together: a page asks for what is before a
+// record. A record larger than a frame has one of its own.
+func chatFrames(es []chat.Entry) [][]chat.Entry {
+	var out [][]chat.Entry
+	end, size := len(es), 0
+	for i := len(es); i > 0; {
+		start, n := i, 0
+		for ; start > 0 && es[start-1].At == es[i-1].At; start-- {
+			b, _ := json.Marshal(chat.Wire(es[start-1 : start])) // strings and a number: it never fails
+			n += len(b)
+		}
+		if size += n; size > chatFrame && i < end {
+			out = append(out, es[i:end])
+			end, size = i, n
+		}
+		i = start
+	}
+	if end > 0 {
+		out = append(out, es[:end])
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// newestFrame is w with its newest entries, as many as one frame takes. The
+// next older page has the rest.
+func newestFrame(w chat.Window) chat.Window {
+	if f := chatFrames(w.Entries); len(f) > 1 {
+		w.Entries, w.More = f[len(f)-1], true
+	}
+	return w
+}
+
 // chatStream is one session's chat a phone shows: its history, and a
 // follow of the newest transcript that ends with the phone's connection.
 type chatStream struct {
@@ -104,13 +142,14 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 		}
 		st.mu.Lock()
 		w, err := st.hist.Older(req.Before, chatSize(req.N))
-		es := s.sentEntries(st, w.Entries)
+		w.Entries = s.sentEntries(st, w.Entries)
 		st.mu.Unlock()
 		if err != nil {
 			reply(proto.ChatEntries{Stream: st.id, Err: err.Error()})
 			return
 		}
-		reply(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(es), More: w.More, Older: true})
+		w = newestFrame(w)
+		reply(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries), More: w.More, Older: true})
 	case proto.KindChatClose:
 		var req proto.ChatClose
 		_ = json.Unmarshal(env.Body, &req)
@@ -204,6 +243,7 @@ func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
 	w := h.Tail(st.n)
 	w.Entries = s.sentEntries(st, w.Entries)
 	st.mu.Unlock()
+	w = newestFrame(w)
 	for _, e := range w.Entries {
 		if off, ok := chatOffset(e, fol.seg); ok {
 			fol.after = max(fol.after, off)
@@ -320,7 +360,9 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 			st.mu.Lock()
 			fresh = s.sentEntries(st, fresh)
 			st.mu.Unlock()
-			send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(fresh)})
+			for _, f := range chatFrames(fresh) {
+				send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(f)})
+			}
 		}
 	}
 	moved := func() bool { return !paired() || s.chatMoved(st, fol) }

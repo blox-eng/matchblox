@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -236,5 +237,79 @@ func TestAnOldSendLogOpens(t *testing.T) {
 	}
 	if got := chatRows(t, l, "s2", 102, typedRow("u1", h.typed(t), night0)); got[0].Kind != "message" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// TestLongMessagesFitTheFrames: more long messages than one frame holds come
+// in several, each one once and in order: an open, its older pages, a batch.
+func TestLongMessagesFitTheFrames(t *testing.T) {
+	const each = 100 // 19 MB on the wire: a frame takes 16
+	h := cardHost(t, idleMate)
+	x := idleMate
+	x.Name, x.Pane, x.PID, x.Start, x.SessionID = "mate", "%2", 102, 1, "s2"
+	from := sample.Session{Name: "peer-send", Pane: "%1", SessionID: "s1"}
+	rows := func(first int) string {
+		var b strings.Builder
+		for i := first; i < first+each; i++ {
+			line := fmt.Sprintf("[from peer-send %%1] line %d", i)
+			m, err := h.s.storeMessage(from, x, fmt.Sprintf("%d %s", i, strings.Repeat("<", messageMax-10)), night0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.s.sentLines().add(peerRecord{At: night0, From: from.Name, ID: m.ID, LineSHA256: lineSum(line), ToSession: x.SessionID})
+			b.WriteString(typedRow(fmt.Sprintf("m%d", i), line, night0))
+		}
+		return b.String()
+	}
+	x.Transcript = writeRows(t, rows(0))
+	h.s.Segments, _ = segments.Open("")
+	chatSeat(t, h.s, x)
+	check := func(what string, es []proto.ChatEntry, first int) {
+		t.Helper()
+		if len(es) != each {
+			t.Fatalf("%s: %d entries, want %d", what, len(es), each)
+		}
+		for i, e := range es {
+			if e.Kind != "message" || len(e.Text) < messageMax-10 || !strings.HasPrefix(e.Text, fmt.Sprintf("%d <", first+i)) {
+				t.Fatalf("%s: entry %d is a %s of %d bytes: %.20q", what, i, e.Kind, len(e.Text), e.Text)
+			}
+		}
+	}
+
+	c := helloOver(t, h.s, 0, chatHello)
+	page := chatAsk(t, c, proto.KindChatOpen, "o1", proto.ChatOpen{ID: sample.PhoneID(x), N: chatMax, Messages: true})
+	stream, all := page.Stream, page.Entries
+	for i := 0; page.More; i++ {
+		page = chatAsk(t, c, proto.KindChatOlder, fmt.Sprint("p", i), proto.ChatOlder{Stream: stream, Before: all[0].At, N: chatMax})
+		if len(page.Entries) == 0 {
+			t.Fatalf("an empty page, with more: %q", page.Err)
+		}
+		all = append(slices.Clone(page.Entries), all...)
+	}
+	check("the pages", all, 0)
+
+	feed := chatFeed(c)
+	appendChat(t, x.Transcript, rows(each))
+	check("the batches", chatUntil(t, feed, each), each)
+}
+
+// TestARecordStaysInOneFrame: a page asks for what is before a record, so a
+// record cut in two would lose its first blocks. A record alone always goes.
+func TestARecordStaysInOneFrame(t *testing.T) {
+	half := strings.Repeat("x", chatFrame*2/3)
+	frames := chatFrames([]chat.Entry{{ID: "a", At: "1:0", Text: half}, {ID: "b", At: "1:9", Text: half}, {ID: "c", At: "1:9", Text: half}, {ID: "d", At: "1:20"}})
+	var got []string
+	for _, f := range frames {
+		s := ""
+		for _, e := range f {
+			s += e.ID
+		}
+		got = append(got, s)
+	}
+	if !slices.Equal(got, []string{"a", "bc", "d"}) {
+		t.Fatalf("frames %q", got)
+	}
+	if n := len(chatFrames(nil)); n != 0 {
+		t.Fatalf("%d frames of nothing", n)
 	}
 }
