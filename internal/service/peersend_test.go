@@ -344,7 +344,7 @@ func (h *sendHost) fillInbox(t *testing.T, to chains.Member) {
 	h.s.mu.Lock()
 	defer h.s.mu.Unlock()
 	for i := range chains.MessagesMax {
-		if err := h.s.chainsLocked().PostLine(to, chains.Member{SessionID: "s4", Pane: "%4"}, fmt.Sprint(i), night0); err != nil {
+		if err := h.s.chainsLocked().PostLine(to, chains.Item{From: chains.Member{SessionID: "s4", Pane: "%4"}, Text: fmt.Sprint(i), At: night0}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -595,7 +595,8 @@ type sendHost struct {
 	inMode  map[string]string
 	stuck   map[string]chan struct{}
 	blocked chan string
-	clients string // what tmux list-clients prints
+	clients string            // what tmux list-clients prints
+	cwds    map[string]string // pane -> the folder its session works in
 }
 
 func newSendHost(t *testing.T, mate sample.Session) *sendHost {
@@ -605,6 +606,7 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 	t.Cleanup(func() { peerShowWait = old })
 	s := newTest(t, time.Hour)
 	s.Now = func() time.Time { return night0 }
+	s.ChainsSend = "chain" // ownerHost sets the default
 	h := &sendHost{s: s, screens: map[string]string{}, hidden: map[string]bool{}, inMode: map[string]string{}, stuck: map[string]chan struct{}{}, blocked: make(chan string, 1)}
 	h.publish(mate)
 	chainUp(s, "%1", "%2", "%4")
@@ -651,12 +653,16 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 // publish samples the host with mate in %2 as given.
 func (h *sendHost) publish(mate sample.Session) {
 	mate.Pane, mate.SessionID, mate.Name = "%2", "s2", "mate"
-	h.s.publish(sample.Snapshot{At: night0, Sessions: []sample.Session{
+	sessions := []sample.Session{
 		{Agent: "claude", Pane: "%1", SessionID: "s1", Name: "peer-send", Status: "busy", Busy: true},
 		mate,
 		{Agent: "claude", Pane: "%3", SessionID: "s3", Name: "stranger", Status: "idle", Idle: 5 * time.Minute},
 		{Agent: "claude", Pane: "%4", SessionID: "s4", Name: "mate-2", Status: "idle", Idle: 5 * time.Minute},
-	}}, func(state.Doc) {})
+	}
+	for i := range sessions {
+		sessions[i].Cwd = h.cwds[sessions[i].Pane]
+	}
+	h.s.publish(sample.Snapshot{At: night0, Sessions: sessions}, func(state.Doc) {})
 }
 
 func (h *sendHost) send(t *testing.T, to, text string) proto.Result {

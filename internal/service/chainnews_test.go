@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -525,7 +526,7 @@ func TestAPostedMessageBroadcasts(t *testing.T) {
 	s.mu.Lock()
 	c := s.Chains.TeamsOf(memberOf(newsSessions[0]))[0]
 	s.mu.Unlock()
-	s.postMessage(c.ID, newsSessions[0], newsSessions[1], "[from peer-send %1] hi", time.Now())
+	s.postMessage(c.ID, newsSessions[1], chains.Item{At: time.Now(), Text: "[from peer-send %1] hi", From: memberOf(newsSessions[0])})
 	select {
 	case <-cl.kick:
 	default:

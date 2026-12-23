@@ -678,13 +678,16 @@ func (s *Service) sessionOfLocked(m chains.Member) (sample.Session, bool) {
 }
 
 // tellLostLocked tells the sender of each line lost since the last sample
-// that its match will not hear it: once for each match it sent to. Callers
+// why its match will not hear it: once for each match it sent to. Callers
 // hold mu.
 func (s *Service) tellLostLocked(st *chains.Store, now time.Time) {
-	type pair struct{ from, to chains.Member }
+	type pair struct {
+		from, to chains.Member
+		why      string
+	}
 	told := map[pair]bool{}
 	for _, l := range st.TakeLost() {
-		p := pair{l.Item.From, l.To}
+		p := pair{l.Item.From, l.To, l.Why}
 		if told[p] {
 			continue
 		}
@@ -693,7 +696,7 @@ func (s *Service) tellLostLocked(st *chains.Store, now time.Time) {
 		if x, ok := s.sessionOfLocked(p.to); ok {
 			name = x.Name
 		}
-		st.Post(p.from, didNotGet(name, "you are no longer chained"), now)
+		st.Post(p.from, didNotGet(name, p.why), now)
 	}
 }
 

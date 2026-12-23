@@ -164,25 +164,28 @@ func TestRecoverRejects(t *testing.T) {
 	}
 }
 
-// TestChainsConfigDefaults: the notice is on and send reaches the chain by
+// TestChainsConfigDefaults: the notice is on and send reaches the owner's by
 // default; [chains] turns either off, and a send it does not know is an
 // error that names the two it knows.
 func TestChainsConfigDefaults(t *testing.T) {
-	if d := Default().Chains; d != (Chains{Notice: true, Send: "chain"}) {
+	if d := Default().Chains; d != (Chains{Notice: true, Send: "owner"}) {
 		t.Fatalf("default [chains] = %+v", d)
 	}
 	c, err := Load(write(t, "[chains]\nnotice = false\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Chains != (Chains{Notice: false, Send: "chain"}) {
+	if c.Chains != (Chains{Notice: false, Send: "owner"}) {
 		t.Fatalf("[chains] notice = false gave %+v", c.Chains)
 	}
 	if c, err := Load(write(t, "[chains]\nsend = \"off\"\n")); err != nil || c.Chains.Send != "off" {
 		t.Fatalf("send = off: %+v, %v", c.Chains, err)
 	}
+	if c, err := Load(write(t, "[chains]\nsend = \"chain\"\n")); err != nil || c.Chains.Send != "chain" {
+		t.Fatalf("send = chain: %+v, %v", c.Chains, err)
+	}
 	_, err = Load(write(t, "[chains]\nsend = \"maybe\"\n"))
-	if err == nil || !strings.Contains(err.Error(), `"chain"`) || !strings.Contains(err.Error(), `"off"`) {
+	if err == nil || !strings.Contains(err.Error(), `"owner"`) || !strings.Contains(err.Error(), `"chain"`) || !strings.Contains(err.Error(), `"off"`) {
 		t.Fatalf("send = maybe: %v", err)
 	}
 }

@@ -304,7 +304,8 @@ type Service struct {
 	// notice).
 	ChainsNotice bool
 	// ChainsSend is who matchblox send reaches from an agent's pane
-	// ([chains] send): "chain", or "off" for no one.
+	// ([chains] send): "owner" (the sessions of its GitHub owner, and its
+	// chain), "chain", or "off" for no one.
 	ChainsSend string
 	// PeerLog gets one JSON line for each peer send: who, to whom, when,
 	// and the text's length and sha256, never the text. Empty: none.
@@ -439,7 +440,8 @@ type Service struct {
 	// at once on one step give one go.
 	grantMu sync.Mutex
 	// peers are the peer sends of the last hour, for their limits.
-	peers peerSends
+	peers  peerSends
+	owners repoOwners
 	// renames are the renames that wait for their session's rest, by pane.
 	renames renameState
 	// heads are the HEADs of the worktrees that hold a chained match, by

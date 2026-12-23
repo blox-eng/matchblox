@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -309,6 +310,7 @@ func TestTakeOutAWaitingMateBySessionID(t *testing.T) {
 // hears that it waits. The member gets it when recover reopens it.
 func TestALineToAWaitingMateWaits(t *testing.T) {
 	s, one, two := rebootPair(t)
+	s.ChainsSend = "chain"
 	loseServer(s)
 	one2 := reopened(one, "%5", 201)
 	three := sample.Session{Pane: "%7", PID: 203, Start: 203, SessionID: "s3", Name: "three", Agent: "claude", Target: "three:1.0", Cwd: "/src/three"}
@@ -469,7 +471,7 @@ func TestADeliveredLineDoesNotComeBack(t *testing.T) {
 	s, one, two := rebootPair(t)
 	publishOn(s, "100", one, two)
 	s.mu.Lock()
-	s.chainsLocked().PostLine(memberOf(two), memberOf(one), "[from one %1] the fix is on main", time.Now())
+	s.chainsLocked().PostLine(memberOf(two), chains.Item{From: memberOf(one), Text: "[from one %1] the fix is on main", At: time.Now()})
 	if err := s.saveChainsLocked(); err != nil {
 		t.Fatal(err)
 	}

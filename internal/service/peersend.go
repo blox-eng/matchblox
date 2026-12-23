@@ -20,6 +20,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/panes"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
+	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
@@ -57,16 +58,13 @@ func (s *Service) peerAct(a proto.Act) (string, bool) {
 	return pane, true
 }
 
-// peerSend sends one line from the session sender to its chain-mate in
+// peerSend sends one line from the session sender to the one it may reach in
 // pane, as "[from <sender> <pane>] <text>". The tag is matchblox's, from the
 // pane the service found for the sender. A mate that rests and reads a
 // prompt line gets it typed; a busy one hears it at its next step (Codex:
 // typed once it rests); OpenCode gets none. It is no stoker step: it counts
 // in no run, drives no pane and gives no go.
 func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane string, a proto.Act) proto.Result {
-	if s.ChainsSend == "off" {
-		return proto.Result{Err: sendOff}
-	}
 	if a.Confirm != "y" {
 		return proto.Result{Err: "needs confirm"}
 	}
@@ -87,9 +85,9 @@ func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane stri
 	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
 	}
-	chainID, ok := s.mateChain(memberOf(sender), memberOf(x))
-	if !ok {
-		return proto.Result{Err: fmt.Sprintf("%s is not in your chain. Run `matchblox chain %s` first.", x.Name, x.Name)}
+	chainID, owner, no := s.mayReach(sender, x)
+	if no.send != "" {
+		return proto.Result{Err: no.send}
 	}
 	// Not into the inbox either: the agent would read it in its refresh turn.
 	if err := s.switchingErr(pane, nil); err != nil {
@@ -104,7 +102,7 @@ func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane stri
 	line := tag + " " + a.Text
 	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text)}
 	inbox := func(note string) proto.Result {
-		if err := s.postMessage(chainID, sender, x, line, now); err != nil {
+		if err := s.postMessage(chainID, x, chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner}); err != nil {
 			s.peers.release(slot)
 			return proto.Result{Err: notSent(x.Name, err)}
 		}
@@ -123,7 +121,7 @@ func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane stri
 		if !codex {
 			return inbox(queuedFor(x, why))
 		}
-		s.peers.queue(peerLine{from: memberOf(sender), to: memberOf(x), line: line, tag: tag, rec: rec})
+		s.peers.queue(peerLine{from: memberOf(sender), to: memberOf(x), owner: owner, line: line, tag: tag, rec: rec})
 		s.spark(chainID, now)
 		rec.Via, rec.Result = "at rest", "queued"
 		s.logPeer(rec)
@@ -195,8 +193,12 @@ func (s *Service) deliverAtRest(now time.Time) {
 	for _, l := range s.peers.firsts() {
 		x, ok := s.sessionOf(l.to)
 		if !ok {
-			if _, chained := s.mateChain(l.from, l.to); chained {
-				continue // its pane lives: the line waits for its agent
+			s.mu.Lock()
+			lives := slices.ContainsFunc(s.cur.Panes, func(p sample.Pane) bool { return p.ID == l.to.Pane })
+			_, chained := s.chainsLocked().Shared(l.from, l.to)
+			s.mu.Unlock()
+			if lives || chained {
+				continue // the line waits for its agent
 			}
 			gone := s.peers.forget(l.to)
 			s.mu.Lock()
@@ -206,16 +208,10 @@ func (s *Service) deliverAtRest(now time.Time) {
 			s.mu.Unlock()
 			continue
 		}
-		why := ""
-		if _, chained := s.mateChain(l.from, l.to); !chained {
-			why = "you are no longer chained"
-		} else if s.ChainsSend == "off" {
-			why = "sends are off on this host"
-		}
-		if why != "" {
+		if no := s.mayStillReach(chains.Item{From: l.from, Owner: l.owner}, x); no.late != "" {
 			s.peers.drop(l.n)
 			s.mu.Lock()
-			s.chainsLocked().Post(l.from, didNotGet(x.Name, why), now)
+			s.chainsLocked().Post(l.from, didNotGet(x.Name, no.late), now)
 			s.mu.Unlock()
 			continue
 		}
@@ -274,15 +270,16 @@ func (s *Service) typeInboxAtRest(now time.Time) {
 		s.mu.Lock()
 		st := s.chainsLocked()
 		it, ok := st.TakeLine(memberOf(x))
-		if ok {
-			if _, shared := st.Shared(it.From, memberOf(x)); !shared {
-				st.Lose(memberOf(x), it, chains.LostUnchained)
-				ok = false
-			}
-		}
 		s.mu.Unlock()
 		if !ok {
 			s.peers.unclaim(x.Pane)
+			continue
+		}
+		if no := s.mayStillReach(it, x); no.late != "" {
+			s.peers.unclaim(x.Pane)
+			s.mu.Lock()
+			s.chainsLocked().Lose(memberOf(x), it, no.late)
+			s.mu.Unlock()
 			continue
 		}
 		tag, _, _ := strings.Cut(it.Text, "] ")
@@ -424,9 +421,12 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 		return proto.Result{Err: "no match waits for recover as " + id}
 	}
 	to := chains.Member{SessionID: id}
-	chainID, ok := s.mateChain(memberOf(sender), to)
-	if !ok {
+	chainID, owner, no := s.mayReach(sender, sample.Session{SessionID: id, Name: w.Name, Cwd: s.recordedCwd(id)})
+	switch {
+	case no.send != "" && s.ChainsSend == "chain":
 		return proto.Result{Err: "you are not chained with " + w.Name}
+	case no.send != "":
+		return proto.Result{Err: no.send}
 	}
 	now := s.now()
 	slot, err := s.peers.reserve(a.From, "sid:"+id, w.Name, now)
@@ -435,7 +435,7 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 	}
 	s.mu.Lock()
 	st := s.chainsLocked()
-	if err := st.PostLine(to, memberOf(sender), peerTag(sender)+" "+a.Text, now); err != nil {
+	if err := st.PostLine(to, chains.Item{At: now, Text: peerTag(sender) + " " + a.Text, From: memberOf(sender), Owner: owner}); err != nil {
 		s.mu.Unlock()
 		s.peers.release(slot)
 		return proto.Result{Err: notSent(w.Name, err)}
@@ -452,24 +452,28 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 	return proto.Result{Note: fmt.Sprintf("%s waits for recover: your line waits in its inbox (%d now)", w.Name, n)}
 }
 
-// mateChain is the id of the chain from and to are both in.
-func (s *Service) mateChain(from, to chains.Member) (string, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, ok := s.chainsLocked().Shared(from, to)
-	return c.ID, ok
+// recordedCwd is the folder of the conversation id in the recovery record.
+func (s *Service) recordedCwd(id string) string {
+	if s.Recovery == nil {
+		return ""
+	}
+	entries := s.Recovery.List()
+	if i := slices.IndexFunc(entries, func(e recovery.Entry) bool { return e.ConversationID == id }); i >= 0 {
+		return entries[i].Cwd
+	}
+	return ""
 }
 
-// postMessage puts sender's line in x's inbox and sparks the chain. It
+// postMessage puts line in x's inbox and sparks the chain. It
 // fails when the inbox takes no more messages.
-func (s *Service) postMessage(chainID string, sender, x sample.Session, line string, now time.Time) error {
+func (s *Service) postMessage(chainID string, x sample.Session, line chains.Item) error {
 	s.mu.Lock()
-	err := s.chainsLocked().PostLine(memberOf(x), memberOf(sender), line, now)
+	err := s.chainsLocked().PostLine(memberOf(x), line)
 	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	s.spark(chainID, now)
+	s.spark(chainID, line.At)
 	return nil
 }
 
@@ -622,6 +626,7 @@ type peerSent struct {
 // rest; tries counts the rests it was typed at and did not show.
 type peerLine struct {
 	from, to  chains.Member
+	owner     string
 	line, tag string
 	rec       peerRecord
 	n         uint64

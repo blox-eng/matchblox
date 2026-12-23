@@ -43,23 +43,31 @@ var newsHeardWait = 200 * time.Millisecond
 // back.
 func (s *Service) news(n proto.News) delivery {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	x, ok := s.sessionAtLocked(n.Pane)
 	if !ok {
+		s.mu.Unlock()
 		return delivery{}
 	}
-	st := s.chainsLocked()
-	d := delivery{me: memberOf(x), taken: st.Take(memberOf(x))}
+	d := delivery{me: memberOf(x), taken: s.chainsLocked().Take(memberOf(x))}
+	s.mu.Unlock()
+	// Out of mu: it may run git.
+	var lost []chains.Lost
 	d.taken.Items = slices.DeleteFunc(d.taken.Items, func(it chains.Item) bool {
 		if it.From == (chains.Member{}) {
 			return false
 		}
-		if _, shared := st.Shared(it.From, d.me); shared {
-			return false
+		no := s.mayStillReach(it, x)
+		if no.late != "" {
+			lost = append(lost, chains.Lost{To: d.me, Item: it, Why: no.late})
 		}
-		st.Lose(d.me, it, chains.LostUnchained) // its sender left, or was taken out
-		return true
+		return no.late != ""
 	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.chainsLocked()
+	for _, l := range lost {
+		st.Lose(l.To, l.Item, l.Why)
+	}
 	var blocks []string
 	if line := s.clearedLocked(st, x); line != "" {
 		d.cleared = x.SessionID

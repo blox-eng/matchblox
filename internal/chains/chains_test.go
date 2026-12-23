@@ -291,9 +291,9 @@ func TestALineToAWaitingMateOutlivesARestart(t *testing.T) {
 	for i := range NewsMax + 2 {
 		s.Post(mem("b"), "news "+strconv.Itoa(i), t0)
 	}
-	s.PostLine(mem("b"), mem("a"), "[from a %a] the fix is on main", t0)
+	s.PostLine(mem("b"), Item{From: mem("a"), Text: "[from a %a] the fix is on main", At: t0})
 	want, _ := s.TakeLine(mem("b"))
-	s.PostLine(mem("b"), mem("a"), want.Text, t0)
+	s.PostLine(mem("b"), Item{From: mem("a"), Text: want.Text, At: t0})
 	path := filepath.Join(t.TempDir(), "chains.json")
 	if err := s.Save(path); err != nil {
 		t.Fatal(err)
@@ -442,7 +442,7 @@ func TestARenameGoesWithItsMatch(t *testing.T) {
 func TestThirtyNewsItemsLoseNoMessage(t *testing.T) {
 	var s Store
 	chainOf(t, &s, "a", "b")
-	if err := s.PostLine(mem("b"), mem("a"), "line", t0); err != nil {
+	if err := s.PostLine(mem("b"), Item{From: mem("a"), Text: "line", At: t0}); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 30 {
@@ -463,11 +463,11 @@ func TestTheHundredAndFirstUnreadMessageIsRefused(t *testing.T) {
 	var s Store
 	chainOf(t, &s, "a", "b")
 	for i := range 100 {
-		if err := s.PostLine(mem("b"), mem("a"), strconv.Itoa(i), t0); err != nil {
+		if err := s.PostLine(mem("b"), Item{From: mem("a"), Text: strconv.Itoa(i), At: t0}); err != nil {
 			t.Fatalf("message %d: %v", i+1, err)
 		}
 	}
-	err := s.PostLine(mem("b"), mem("a"), "one too many", t0)
+	err := s.PostLine(mem("b"), Item{From: mem("a"), Text: "one too many", At: t0})
 	if err == nil || !strings.Contains(err.Error(), "%b") || !strings.Contains(err.Error(), "100") {
 		t.Fatalf("message 101: %v", err)
 	}
@@ -479,7 +479,7 @@ func TestTheHundredAndFirstUnreadMessageIsRefused(t *testing.T) {
 	if lost := s.TakeLost(); len(lost) != 0 {
 		t.Fatalf("lost = %+v", lost)
 	}
-	if err := s.PostLine(mem("b"), mem("a"), "after a read", t0); err != nil {
+	if err := s.PostLine(mem("b"), Item{From: mem("a"), Text: "after a read", At: t0}); err != nil {
 		t.Fatalf("an inbox that was read: %v", err)
 	}
 	s.GiveBack(mem("b"), got) // not heard after all: none is dropped
@@ -556,7 +556,7 @@ func TestASummedUpLineStandsWhereItsLastOneDid(t *testing.T) {
 	var s Store
 	s.PostNews(mem("b"), commit(mem("a"), "api", "", "one"))
 	s.Post(mem("b"), "api switched to main", t0)
-	if err := s.PostLine(mem("b"), mem("a"), "[from api %a] look", t0); err != nil {
+	if err := s.PostLine(mem("b"), Item{From: mem("a"), Text: "[from api %a] look", At: t0}); err != nil {
 		t.Fatal(err)
 	}
 	s.PostNews(mem("b"), commit(mem("a"), "api", "", ""))
@@ -614,8 +614,8 @@ func TestLeavingDropsTheLinesOfSendersItNoLongerShares(t *testing.T) {
 	var s Store
 	chainOf(t, &s, "a", "b", "c")
 	s.Form(mem("b"), mem("d"), "web", "")
-	s.PostLine(mem("b"), mem("a"), "from a", t0)
-	s.PostLine(mem("b"), mem("d"), "from d", t0)
+	s.PostLine(mem("b"), Item{From: mem("a"), Text: "from a", At: t0})
+	s.PostLine(mem("b"), Item{From: mem("d"), Text: "from d", At: t0})
 	s.Post(mem("b"), "news", t0)
 	s.LeaveTeam(mem("b"), "a")
 	lost := s.TakeLost()
@@ -625,7 +625,7 @@ func TestLeavingDropsTheLinesOfSendersItNoLongerShares(t *testing.T) {
 	if got := s.Take(mem("b")); len(got.Items) != 2 || !got.Items[0].From.Same(mem("d")) {
 		t.Fatalf("kept = %+v", got.Items)
 	}
-	s.PostLine(mem("b"), mem("d"), "again", t0)
+	s.PostLine(mem("b"), Item{From: mem("d"), Text: "again", At: t0})
 	s.Leave(mem("b"))
 	if lost := s.TakeLost(); len(lost) != 1 || !lost[0].Item.From.Same(mem("d")) || lost[0].Why != LostUnchained {
 		t.Fatalf("leave all lost = %+v", lost)
