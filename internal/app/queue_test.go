@@ -309,6 +309,7 @@ func TestAnEstimatedRowShowsWhatTheAgentAsked(t *testing.T) {
 	st.Queue[1].State, st.Queue[1].LastLine = queue.StateQuestion, q
 	const w = 44
 	m, _ := loadedWith(t, w, st)
+	m.viewPrefs.List = viewAll
 	next := selectPane(t, m, "%2")
 	if out := strings.Join(strings.Fields(ansi.Strip(next.(Model).render())), " "); !strings.Contains(out, q) {
 		t.Fatalf("width %d: the session lacks the question:\n%s", w, ansi.Strip(next.(Model).render()))
@@ -326,6 +327,7 @@ func TestANarrowApprovalRowKeepsItsWaitWords(t *testing.T) {
 	}
 	const w = 44
 	m, _ := loadedWith(t, w, st)
+	m.viewPrefs.List = viewAll
 	next := selectPane(t, m, "%1")
 	if out := strings.Join(strings.Fields(ansi.Strip(next.(Model).render())), " "); !strings.Contains(out, "waits: approval · Bash") {
 		t.Fatalf("width %d: the row lacks its wait words:\n%s", w, ansi.Strip(next.(Model).render()))

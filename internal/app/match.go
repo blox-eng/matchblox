@@ -233,20 +233,33 @@ func (m *Model) animate() tea.Cmd {
 // A lit match flickers and the head of one that asks breathes, as on every
 // match (DESIGN.md §4).
 func (m Model) sideMatch(s sample.Session, h sideState) string {
-	mk, ch, c := m.marks(), "╿", m.marks().Head
+	ch, ink := m.stateMark(h)
 	switch {
-	case m.burnt(s):
-		ch, c = "│", m.st.theme.Faint
-	case h == sideDone:
+	case h == sideIdle && m.burnt(s): // a full context never hides a state
+		ch, ink = "│", ink.Foreground(m.st.theme.Faint)
+	case h == sideWork && m.matchOf(s) == matchLit, h == sideNeed && m.asks(s) && !m.burnt(s):
+		lit, c := m.matchFor(s)
+		ch, ink = lit, ink.Foreground(c)
+	}
+	return ink.Render(ch)
+}
+
+// stateMark is the mark of a state in the list, and its ink.
+func (m Model) stateMark(h sideState) (string, lipgloss.Style) {
+	mk, ch, c := m.marks(), "╿", m.marks().Head
+	switch h {
+	case sideDone:
 		ch, c = "✓", mk.Ember
-	case h == sideWork && m.matchOf(s) == matchLit, h == sideNeed && m.asks(s):
-		ch, c = m.matchFor(s)
-	case h == sideWork:
+	case sideWork:
 		ch, c = "✦", mk.Flame
-	case h == sideHeld:
+	case sideBack:
+		ch, c = "◦", m.st.theme.Muted
+	case sideBlind:
+		ch, c = "?", m.st.theme.Warn
+	case sideHeld:
 		ch, c = "╽", m.st.theme.Muted
-	case h == sideIdle:
+	case sideIdle:
 		ch, c = "╵", m.st.theme.Faint
 	}
-	return lipgloss.NewStyle().Foreground(c).Bold(h == sideNeed).Render(ch)
+	return ch, lipgloss.NewStyle().Foreground(c).Bold(h == sideNeed)
 }

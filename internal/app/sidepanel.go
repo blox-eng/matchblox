@@ -201,7 +201,8 @@ func (m Model) exitedRows(w int) []string {
 type sideHit struct {
 	k     paneKey
 	head  bool
-	group int
+	fold  foldKey
+	needs bool
 }
 
 // sidePanel is the list in h lines of w cells: each group under its head,
@@ -238,12 +239,23 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 	if !m.have {
 		groups = nil
 	}
-	if exited && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == desklist.Quiet }) {
-		at := slices.IndexFunc(groups, func(g sideGroup) bool { return g.group > desklist.Quiet })
+	if exited && !m.viewPrefs.ByChain && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == desklist.Quiet }) {
+		at := slices.IndexFunc(groups, func(g sideGroup) bool { return g.group == desklist.Held })
 		if at < 0 {
 			at = len(groups)
 		}
 		groups = slices.Insert(groups, at, sideGroup{group: desklist.Quiet}) // its head holds the exited agents
+	}
+	if exited && m.viewPrefs.ByChain && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == groupAlone }) {
+		groups = append(groups, sideGroup{group: groupAlone})
+	}
+	exitedIn := desklist.Quiet // the group that ends with the exited agents
+	if m.viewPrefs.ByChain {
+		exitedIn = groupAlone
+	}
+	var mine []chainKey // the chosen session's chains: their mates' marks light
+	if i := slices.IndexFunc(m.all.sessions, func(s sample.Session) bool { return paneOf(s) == chosen }); i >= 0 {
+		mine = m.chainsWith(m.all.sessions[i])
 	}
 	props, unowned := m.proposals(), m.unownedReviews()
 	if len(props)+len(unowned) > 0 && !slices.ContainsFunc(groups, func(g sideGroup) bool { return g.group == desklist.Waits }) {
@@ -255,62 +267,55 @@ func (m Model) sideList(w, h int) ([]string, []sideHit, []span) {
 		if g.group == desklist.Waits {
 			rules, loose = len(props), len(unowned)
 		}
-		if len(units) == 0 && rules+loose == 0 && (!exited || g.group != desklist.Quiet) {
+		if len(units) == 0 && rules+loose == 0 && (!exited || g.group != exitedIn) {
 			continue
 		}
 		if len(lines) > 0 {
 			add(st.hair.Render(strings.Repeat("─", w)), sideHit{}, false)
 		}
-		fold := "  −"
-		if m.sideFold[g.group] {
-			fold = "  +"
-		}
-		head := desklist.GroupNames[g.group]
-		if n := m.sideCount(g, units) + rules; n > 0 || loose == 0 { // no-session rows count nowhere
-			head += " · " + strconv.Itoa(n)
-		}
-		add(fit(" "+st.label.Render(head)+st.faint.Render(fold), w), sideHit{head: true, group: g.group}, false)
-		if m.sideFold[g.group] {
+		n := m.sideCount(g, units) + rules
+		lit := g.group == groupChain && slices.ContainsFunc(g.all, func(s sample.Session) bool { return paneOf(s) == chosen })
+		add(m.groupHead(g, n, n > 0 || loose == 0, lit, w), sideHit{head: true, fold: g.fold()}, false) // no-session rows count nowhere
+		if m.sideFold[g.fold()] {
 			continue
 		}
 		for _, p := range props[:rules] {
 			k := proposalKey(p.host, p.ID)
 			for _, l := range m.proposalCard(p, w, k == chosen) {
-				add(l, sideHit{k: k, group: g.group}, k == chosen)
+				add(l, sideHit{k: k, needs: true}, k == chosen)
 			}
 		}
 		for _, r := range unowned[:loose] {
 			for _, l := range m.unownedRow(r, w) {
-				add(l, sideHit{group: g.group}, false)
+				add(l, sideHit{}, false)
 			}
 		}
 		for _, u := range units {
-			lit := slices.ContainsFunc(u.members, func(s sample.Session) bool { return paneOf(s) == chosen }) ||
-				slices.ContainsFunc(u.waiting, func(v state.MateView) bool { return waitKey(u.chain, v) == chosen })
-			if u.chain != (chainKey{}) {
-				add(m.chainHead(u, w, lit), sideHit{}, false)
-			}
-			n := len(u.members) + len(u.waiting) + len(u.held)
+			n := len(u.members) + len(u.waiting) + len(u.elsewhere)
 			for i, s := range u.members {
-				link := sideLink{}
-				if u.chain != (chainKey{}) {
+				link := sideLink{lit: slices.ContainsFunc(m.chainsWith(s), func(k chainKey) bool { return slices.Contains(mine, k) })}
+				if g.group == groupChain {
 					link = sideLink{i: i, n: n, lit: lit}
 				}
 				for _, l := range m.sideRow(s, w, paneOf(s) == chosen, link) {
-					add(l, sideHit{k: paneOf(s), group: g.group}, paneOf(s) == chosen)
+					add(l, sideHit{k: paneOf(s), needs: m.sideStateOf(s) == sideNeed}, paneOf(s) == chosen)
 				}
 			}
 			for j, v := range u.waiting {
 				k := waitKey(u.chain, v)
-				for _, l := range m.waitRow(v, w, sideLink{i: len(u.members) + j, n: n, lit: lit}, k == chosen) {
-					add(l, sideHit{k: k, group: g.group}, k == chosen)
+				link := sideLink{}
+				if g.group == groupChain {
+					link = sideLink{i: len(u.members) + j, n: n, lit: lit}
+				}
+				for _, l := range m.waitRow(v, w, link, k == chosen) {
+					add(l, sideHit{k: k}, k == chosen)
 				}
 			}
-			for j, s := range u.held {
-				add(m.heldLine(s, w, sideLink{i: len(u.members) + len(u.waiting) + j, n: n, lit: lit}), sideHit{group: g.group}, false)
+			for j, e := range u.elsewhere {
+				add(m.elsewhereLine(e, w, sideLink{i: len(u.members) + len(u.waiting) + j, n: n, lit: lit}), sideHit{}, false)
 			}
 		}
-		if exited && g.group == desklist.Quiet {
+		if exited && g.group == exitedIn {
 			for _, l := range m.exitedRows(w) {
 				add(l, sideHit{}, false)
 			}
@@ -368,7 +373,7 @@ func (m Model) cutMark(arrow string, hidden []sideHit, w int) string {
 			continue
 		}
 		seen[h.k] = true
-		if h.group == desklist.Waits {
+		if h.needs {
 			need++
 		}
 	}
@@ -410,15 +415,16 @@ func (m Model) sideWords(w int) []string {
 }
 
 // sideCount is the sessions of units in the group of g: all of g.count
-// while no search or space narrows the list.
+// while no search, space or chain narrows the list.
 func (m Model) sideCount(g sideGroup, units []sideUnit) int {
-	if m.filter == "" && m.space == "" {
+	if m.filter == "" && m.space == "" && m.boardChain == "" && m.room == nil {
 		return g.count
 	}
 	n := 0
 	for _, u := range units {
+		n += len(u.waiting)
 		for _, s := range u.members {
-			if m.inBoard(s) && m.sideStateOf(s).group() == g.group {
+			if m.inBoard(s) {
 				n++
 			}
 		}

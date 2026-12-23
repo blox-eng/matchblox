@@ -12,7 +12,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
@@ -670,15 +669,19 @@ func (m Model) sideTap(x, y int) (tea.Model, tea.Cmd) {
 	}
 	if box.listW > 0 && x < box.listW {
 		lines, hits, foot := m.sideList(box.listW, m.bodyRows())
-		switch hit := hits[min(max(y, 0), len(hits)-1)]; {
+		hit := hits[min(max(y, 0), len(hits)-1)]
+		if hit.k != (paneKey{}) && y < len(lines)-1 {
+			m.flipRow(hit.k)
+		}
+		switch {
 		case y == len(lines)-1:
 			return m.footTap(foot, x)
 		case hit.head:
 			fold := maps.Clone(m.sideFold)
 			if fold == nil {
-				fold = map[int]bool{}
+				fold = map[foldKey]bool{}
 			}
-			fold[hit.group] = !fold[hit.group]
+			fold[hit.fold] = !fold[hit.fold]
 			m.sideFold = fold
 			return m, nil
 		case hit.k != (paneKey{}) && m.besideMode() && !m.onePaneAt(m.winW, m.winH):
@@ -818,9 +821,6 @@ func (m *Model) flipExited() tea.Cmd {
 func (m Model) sideWaits() []sample.Session {
 	var out []sample.Session
 	for _, g := range m.sideGroups() {
-		if g.group != desklist.Waits {
-			continue
-		}
 		for _, u := range m.sideShows(g) {
 			for _, s := range u.members {
 				if m.inBoard(s) && m.sideStateOf(s) == sideNeed {

@@ -1,14 +1,14 @@
  ▰ matchblox · all hosts ▾                                         ● 4 need you
  SESSIONS 15    machine
 ────────────────────────────────────────────────────────────────────────────────
- NEEDS YOU · 4  −               │ CHAIN login
- ≋ login        step 1 of 3 · 3 │
-▌  ├ ╿ flint-auth           2m ✻│ › what should login's stoker do?
-   │   Which way do we fix the …│
-   ├ ✦ flint-ui                ✻│
-   └ ✓ flint-api  #4560 ci 40m ✻│
-       said Opened #4560 and as…│
-                                │
+ NEEDS YOU · 1  −               │ CHAIN login
+▌  ╿ ✻ flint-auth ≋          2m │
+────────────────────────────────│ › what should login's stoker do?
+ WORKING · 1  −                 │
+   ✦ ✻ flint-ui ≋               │
+────────────────────────────────│
+ QUIET · 1  −                   │
+   ✓ ✻ flint-api ≋     #4560 ci │
                                 │
                                 │
                                 │

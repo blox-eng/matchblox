@@ -20,6 +20,7 @@ func TestASessionWorkingThroughSubagentsSaysAgents(t *testing.T) {
 			}
 		}
 		m, _ := loadedWith(t, w, st)
+		m.viewPrefs.List = viewAll
 		out := screen(selectPane(t, m, "%1")) // a working row says its words when chosen
 		var row string
 		for _, l := range strings.Split(out, "\n") {

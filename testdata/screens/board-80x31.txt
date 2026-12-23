@@ -2,30 +2,30 @@
  SESSIONS 15    machine
 ────────────────────────────────────────────────────────────────────────────────
  NEEDS YOU · 4  −               │ spark-search ✻ idle · #4548 ci       ctx 77%
-▌  ╿ spark-search #4548 ci 31m ✻│
-     CI failed · lint, twice    │
-   ╿ kindle-web #4556 green 9m ✻│
-     waits: approval · Bash · #…│
-   ╿ hearth-api             4m ✻│
-     waits: approval · The plan…│
- ≋ login        step 1 of 3 · 3 │
-   ├ ╿ flint-auth           2m ✻│
-   │   Which way do we fix the …│
-   ├ ✦ flint-ui                ✻│
-   └ ✓ flint-api  #4560 ci 40m ✻│
-       said Opened #4560 and as…│
+▌  ╿ ✻ spark-search   ci failed │
+   ╿ ✻ kindle-web  #4556 merge? │
+   ╿ ✻ hearth-api            4m │
+   ╿ ✻ flint-auth ≋          2m │
 ────────────────────────────────│
- WORKING · 2  −                 │
-   ✦ ember-billing@gpu-1       ✻│
-   ✦ spark-docs                ✻│
+ WORKING · 3  −                 │
+   ✦ ✻ flint-ui ≋               │
+   ✦ ✻ ember-billing@gpu-1      │
+   ✦ ✻ spark-docs               │
 ────────────────────────────────│
- QUIET · 6  −                   │
-   ✓ hearth-limits #4551 ci 4m ✻│
-     said Pushed. CI runs.      │
-   ╵ wick-mobile         23:50 ▣│
-   ✓ hearth-notes@gpu-1     1h ✻│
-     said Done.                 │
- ↓ 4 more                       │
+ QUIET · 7  −                   │
+   ✓ ✻ hearth-limits   #4551 ci │
+   ✓ ✻ flint-api ≋     #4560 ci │
+   ╵ ▣ wick-mobile        23:50 │
+   ✓ ✻ hearth-notes@gpu-1    1h │
+   ✓ ❋ cinder-ci@gpu-1   merged │
+   ✓ ⬢ ember-reports         3h │
+   ╵ · tinder-scratch@gpu-1  2d │
+────────────────────────────────│
+ HELD · 1  −                    │
+   ╽ ✻ kindle-legacy         5h │
+                                │
+                                │
+                                │
  + new · ✧ 7 tips               │ ›                      ⏎ send to spark-search
 ────────────────────────────────────────────────────────────────────────────────
  in the list · ↑↓ ⌥1-9 choose · ⏎ write · s hosts · g chain · m menu

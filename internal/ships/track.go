@@ -2,6 +2,7 @@ package ships
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +22,7 @@ const (
 	Running     = "running"       // it moves on its own
 	WaitsForYou = "waits-for-you" // a person takes the next step
 	Stuck       = "stuck"         // it will not move until someone fixes it
-	Done        = "done"          // live
+	Done        = "done"          // live, or merged with no known deploy
 	Unknown     = "unknown"       // GitHub could not be read
 )
 
@@ -33,20 +34,30 @@ type Stage struct {
 }
 
 type trackOut struct {
-	Stage  int
-	Kind   string
-	Note   string
-	Failed string // the failed check's name
-	Stages [5]Stage
-	LiveAt time.Time
+	Stage    int
+	Kind     string
+	Note     string
+	Word     string // the state in a word or two, for a row of the list
+	Untested bool   // nothing is there to check it
+	Failed   string // the failed check's name
+	Stages   [5]Stage
+	LiveAt   time.Time // when it was done
 }
 
 // NoteWaitsForMerge is the note of a ship that is green and only waits for
 // the person's merge.
 const NoteWaitsForMerge = "green · waits for your merge"
 
+// NoteNoChecks is the note of a ship that can merge though no check ran on
+// it: never green, as nothing tested it.
+const NoteNoChecks = "no checks · waits for your merge"
+
+// deploys matches the name of a workflow that deploys, in a repository
+// whose deploy workflows the config does not name.
+var deploys = regexp.MustCompile(`(?i)deploy|release|publish`)
+
 // noRunsGrace is how long after a merge a commit with no workflow run is
-// still waiting for its first one. Past it, nothing deploys: it is live.
+// still waiting for its first one. Past it, nothing deploys: it is done.
 const noRunsGrace = 5 * time.Minute
 
 // track places a pull request on its track and says its state in words.
@@ -65,6 +76,7 @@ func track(f facts, deploy []string, now time.Time) trackOut {
 		mergedTrack(&t, f, deploy, now)
 	case "CLOSED":
 		t.Stage, t.Kind, t.Note = StageOpen, Done, "closed"
+		t.Word = "closed"
 	default:
 		openTrack(&t, f, green, now)
 	}
@@ -73,11 +85,12 @@ func track(f facts, deploy []string, now time.Time) trackOut {
 }
 
 func openTrack(t *trackOut, f facts, green bool, now time.Time) {
+	// Nothing to check, nothing blocks: it can merge, and nothing tested it.
+	untested := f.Checks.Total == 0 && (f.MergeState == "CLEAN" || f.MergeState == "HAS_HOOKS" || f.MergeState == "UNSTABLE")
+	t.Untested = untested
 	switch {
 	case green:
 		t.Stage = StageGreen
-	case f.Checks.Total == 0 && (f.MergeState == "CLEAN" || f.MergeState == "HAS_HOOKS" || f.MergeState == "UNSTABLE"):
-		green, t.Stage = true, StageGreen // nothing to check, nothing blocks
 	case f.Checks.Total == 0:
 		t.Stage = StageOpen
 	default:
@@ -89,46 +102,50 @@ func openTrack(t *trackOut, f facts, green bool, now time.Time) {
 	}
 	switch {
 	case f.Mergeable == "CONFLICTING" || f.MergeState == "DIRTY":
-		t.Kind, t.Note = Stuck, "conflicts with "+base
+		t.Kind, t.Word, t.Note = Stuck, "conflicts", "conflicts with "+base
 	case f.Checks.Failed > 0:
-		t.Kind, t.Note = Stuck, "CI failed"
+		t.Kind, t.Word, t.Note = Stuck, "ci failed", "CI failed"
 		if f.Checks.FailedName != "" {
 			t.Note += " · " + f.Checks.FailedName
 			t.Failed = f.Checks.FailedName
 		}
 	case f.MergeState == "BEHIND":
-		t.Kind, t.Note = Stuck, "behind "+base
+		t.Kind, t.Word, t.Note = Stuck, "behind", "behind "+base
 	case f.Draft:
-		t.Kind, t.Note = Running, "draft"
+		t.Kind, t.Word, t.Note = Running, "draft", "draft"
 	case t.Stage == StageCI:
-		t.Kind, t.Note = Running, fmt.Sprintf("CI · %d of %d jobs", f.Checks.Completed, f.Checks.Total)+since(f.Checks.Started, now)
-	case !green:
-		t.Kind, t.Note = Running, "no checks yet"
+		t.Kind, t.Word = Running, fmt.Sprintf("ci %d/%d", f.Checks.Completed, f.Checks.Total)
+		t.Note = fmt.Sprintf("CI · %d of %d jobs", f.Checks.Completed, f.Checks.Total) + since(f.Checks.Started, now)
+	case !green && !untested:
+		t.Kind, t.Word, t.Note = Running, "open", "no checks yet"
 	case f.Review == "CHANGES_REQUESTED":
-		t.Kind, t.Note = Stuck, "changes requested"
+		t.Kind, t.Word, t.Note = Stuck, "changes", "changes requested"
 	case f.Review == "REVIEW_REQUIRED":
-		t.Kind, t.Note = WaitsForYou, "waits for review"
+		t.Kind, t.Word, t.Note = WaitsForYou, "review", "waits for review"
 	case f.MergeState == "BLOCKED":
 		// Every check it has passed, no review holds it: a branch rule
 		// still does, most often a required check that has not reported.
-		t.Stage, t.Kind, t.Note = StageCI, Running, "waits for a required check"
+		t.Stage, t.Kind, t.Word, t.Note = StageCI, Running, "blocked", "waits for a required check"
 	case f.Mergeable == "UNKNOWN" || f.Mergeable == "" || f.MergeState == "UNKNOWN":
-		t.Kind, t.Note = Running, "checking mergeability"
+		t.Kind, t.Word, t.Note = Running, "checking", "checking mergeability"
 	case f.AutoMerge:
-		t.Kind, t.Note = Running, "auto-merge on"
+		t.Kind, t.Word, t.Note = Running, "auto-merge", "auto-merge on"
+	case untested:
+		t.Kind, t.Word, t.Note = WaitsForYou, "no checks", NoteNoChecks
 	default:
-		t.Kind, t.Note = WaitsForYou, NoteWaitsForMerge
+		t.Kind, t.Word, t.Note = WaitsForYou, "merge?", NoteWaitsForMerge
 	}
 }
 
-// mergedTrack is live when every run on the merge commit finished and none
-// failed. A failed or cancelled run, or a skipped run of a named deploy
+// mergedTrack is done when every run on the merge commit finished and none
+// failed: live when one of them deploys, else merged, as nothing says where
+// the change runs. A failed or cancelled run, or a skipped run of a named deploy
 // workflow, counts when a newer run of its workflow on the default branch
 // succeeded: the default branch is healthy, and a later deploy carries the
 // change. A running note says how long its run has run, or waited.
 func mergedTrack(t *trackOut, f facts, deploy []string, now time.Time) {
 	t.Stage = StageMerged
-	runs, deploying, bad := 0, false, ""
+	runs, deployed, deploying, bad := 0, false, false, ""
 	var started, queued time.Time // the oldest run in progress, and waiting
 	oldest := func(at *time.Time, r run) {
 		if !r.Created.IsZero() && (at.IsZero() || r.Created.Before(*at)) {
@@ -140,6 +157,8 @@ func mergedTrack(t *trackOut, f facts, deploy []string, now time.Time) {
 			continue
 		}
 		runs++
+		ran := r.Conclusion == "SUCCESS" || r.Conclusion == "NEUTRAL" || r.Later == "success"
+		deployed = deployed || ran && (len(deploy) > 0 || deploys.MatchString(r.Workflow))
 		if r.Updated.After(t.LiveAt) {
 			t.LiveAt = r.Updated
 		}
@@ -176,8 +195,9 @@ func mergedTrack(t *trackOut, f facts, deploy []string, now time.Time) {
 	}
 	switch {
 	case bad != "":
-		t.Kind, t.Note = Stuck, bad
+		t.Kind, t.Word, t.Note = Stuck, "no deploy", bad
 	case deploying || runs == 0 && now.Sub(f.Merged) < noRunsGrace:
+		t.Word = "deploying"
 		switch {
 		case !started.IsZero():
 			t.Kind, t.Note = Running, "merged · deploying"+since(started, now)
@@ -190,8 +210,11 @@ func mergedTrack(t *trackOut, f facts, deploy []string, now time.Time) {
 		if t.LiveAt.IsZero() {
 			t.LiveAt = f.Merged
 		}
-		t.Stage, t.Kind, t.Note = StageLive, Done, "live"
-		t.Stages[StageLive].At = t.LiveAt
+		t.Kind, t.Word, t.Note = Done, "merged", "merged"
+		if deployed {
+			t.Stage, t.Word, t.Note = StageLive, "live", "live"
+			t.Stages[StageLive].At = t.LiveAt
+		}
 	}
 }
 

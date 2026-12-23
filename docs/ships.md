@@ -69,19 +69,22 @@ state in words:
 | `waits for a required check` | Its checks passed, but a branch rule still blocks the merge. |
 | `checking mergeability` | GitHub has not worked out yet whether it merges. |
 | `green · waits for your merge` | Every check passed: `p` merges it. |
+| `no checks · waits for your merge` | It can merge, but no check ran on it. It never says green: nothing tested it. `p` merges it. |
 | `auto-merge on` | It merges by itself. |
 | `merged · deploying · 2h` | Merged, and a run on the merge commit has been going for 2 hours. |
 | `merged · deploy queued · 1h` | Merged, and the runs on the merge commit have waited an hour to start. |
-| `live` | Every run on the merge commit finished, and none failed. |
+| `live` | Every run on the merge commit finished, none failed, and one of them deploys. |
+| `merged` | The same, but matchblox knows no run that deploys. |
 | `state unknown · <why>` | GitHub could not be read, or not lately. Nothing is guessed. |
 
 A failed, cancelled or skipped run counts when a newer run of the same
 workflow on the default branch passed: the default branch is healthy, and a
 newer deploy carried the change. A ship that
-went live leaves the list at the end of that day.
+is live or merged for good leaves the list at the end of that day.
 
-To count only the workflows that deploy a repository, name them in the
-[config](config.md):
+A run deploys when the name of its workflow says so: `deploy`, `release` or
+`publish`. To count only the workflows that deploy a repository, name them in
+the [config](config.md):
 
 ```toml
 [ships.deploy]
@@ -90,17 +93,40 @@ To count only the workflows that deploy a repository, name them in the
 
 ## In the list
 
-A row shows the badge of its session's leading ship at the right
-(`#4551 ci`). A session that drives more than one ship leads with the one
-that most needs you: stuck, then waiting for your merge, in flight,
-merged, live. A ship that waits for your merge, or is stuck while its
-session does not work, puts the session in `NEEDS YOU`, and its row says
-the state in words: `#4556 waits for your merge`, `CI failed · lint,
-twice`. See [The list](console.md#the-list).
+A row shows its session's leading ship at the right, in a word or two, and
+how many more the session drives: `#4551 ci failed +4`. The leading ship is
+the one that most needs you: stuck, then waiting for your merge, in flight,
+merged, live. `→` opens the row, with each ship on its track.
+
+| Word | It means |
+|---|---|
+| `draft`, `open` | It is a draft, or no check has started yet. |
+| `ci 6/9`, `ci failed` | 6 of 9 checks finished, or one failed. |
+| `no checks` | It can merge, and nothing tested it. |
+| `after #4551` | It merges into the branch of #4551, so it waits for that one. `p` does not merge it. |
+| `other base` | It merges into a branch that is not the default one. `p` does not merge it, unless the config names that branch. |
+| `retarget` | The pull request it is built on merged or closed, and its branch stayed. Change its base first: a merge would not reach the default branch. |
+| `conflicts`, `behind`, `changes`, `blocked` | It does not merge as it is. |
+| `review`, `merge?` | It waits for a review, or for your merge. |
+| `checking`, `auto-merge` | GitHub works out if it merges, or merges it by itself. |
+| `deploying`, `no deploy` | Merged, and its runs have not finished, or one failed. |
+| `merged`, `live` | Merged and done, or merged and deployed. |
+| `ci 6/9 · 6m old` | GitHub did not answer for 6 minutes. This is what it said last. A narrow row says `ci 6/9 6m`. |
+
+matchblox offers a merge only into the default branch. To allow another, name
+it in the [config](config.md):
+
+```toml
+[ships.targets]
+"owner/name" = ["develop"]
+```
+
+A ship that waits for your merge, or is stuck while its session does not
+work and left no shell running, puts the session in `NEEDS YOU`. See [The list](console.md#the-list).
 
 | Key | What it does |
 |---|---|
-| `p` | In the list, merges the chosen session's leading ship when it waits for your merge: a box shows `gh pr merge <n> --squash --match-head-commit <sha>` (the repository's merge method, pinned to the commit that was read green), and a typed `y` runs it. It is offered only on a read from the last two minutes. On any other session it says `no ship of <name> waits for a merge`. |
+| `p` | In the list, merges the chosen session's leading ship when it waits for your merge: a box shows `gh pr merge <n> --squash --match-head-commit <sha>` (the repository's merge method, pinned to the commit that was read), and a typed `y` runs it. It is offered only on a read from the last two minutes. On any other session it says `no ship of <name> waits for a merge`. |
 | `Ctrl+O` | Goes into the pane of the session that drives the ship, to tell it what to do. |
 
 `matchblox merge <who>` is the CLI twin of `p`: it merges the same leading

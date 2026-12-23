@@ -95,16 +95,16 @@ func TestAMenuBeatsABusyReport(t *testing.T) {
 	}
 }
 
-// TestAShellReportIsWorking: the turn ended and its background shells or
+// TestAShellReportIsInBackground: the turn ended and its background shells or
 // agents run; matchblox may see no shell of its own.
-func TestAShellReportIsWorking(t *testing.T) {
+func TestAShellReportIsInBackground(t *testing.T) {
 	s := reported("kindle-web", "shell", "")
 	s.Asks = true // the turn that started the shells ended on a question
-	if col, word, _ := laneOf(t, boardState(s)); col != sideWork || word != "shell" {
-		t.Fatalf("got %s %q, want WORKING shell", col, word)
+	if col, word, _ := laneOf(t, boardState(s)); col != sideBack || word != "shell" {
+		t.Fatalf("got %s %q, want IN BACKGROUND shell", col, word)
 	}
 	if !s.Works() {
-		t.Fatal("a shell report does not work")
+		t.Fatal("a kill does not confirm a running shell twice")
 	}
 }
 

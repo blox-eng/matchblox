@@ -89,7 +89,7 @@ func TestChatHasNoChainLineOutsideAChain(t *testing.T) {
 	m := loginChain(t, nil)
 	m.sideAt = paneKey{m.opt.Host, "%flint-auth"}
 	lines := plainLines(m.chatPanel(100, 12))
-	if got, want := strings.TrimSpace(lines[1]), "chain login · step 2 of 3   kindle-web done → flint-auth needs you → wick-mobile works"; got != want {
+	if got, want := strings.TrimSpace(lines[1]), "chain login   kindle-web done → flint-auth needs you → wick-mobile working"; got != want {
 		t.Fatalf("chain line %q, want %q", got, want)
 	}
 

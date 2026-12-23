@@ -108,6 +108,7 @@ func TestAsksWinsOverSigningIn(t *testing.T) {
 			}
 		}
 		m, _ := loadedWith(t, w, st)
+		m.viewPrefs.List = viewAll
 		m = selectPane(t, m, "%1").(Model) // the chosen card says what the row said
 		row := screen(m)
 		asks := strings.Contains(row, "asks") || strings.Contains(row, "needs your permission") || strings.Contains(row, "waits: approval") // the chat's head, or the row's words

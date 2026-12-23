@@ -51,6 +51,17 @@ type Ship struct {
 	Stage    int        `json:"stage"`    // StageOpen … StageLive
 	Kind     string     `json:"kind"`     // running | waits-for-you | stuck | done | unknown
 	Note     string     `json:"note"`
+	// Word is the state in a word or two, for a row of the list: "ci 6/9",
+	// "merge?". Empty from a service that sends none.
+	Word string `json:"word,omitempty"`
+	// Untested: it has no check at all, and nothing says one will come.
+	Untested bool `json:"untested,omitempty"`
+	// After is the open pull request whose branch this one merges into: it
+	// reaches the default branch only once that one did. 0: none.
+	After int `json:"after,omitempty"`
+	// ReadAt is when GitHub last answered, set only while the state is old:
+	// it says how old.
+	ReadAt time.Time `json:"read_at,omitzero"`
 	// Failed is the name of the check that failed, when one did.
 	Failed string   `json:"failed,omitempty"`
 	Stages [5]Stage `json:"stages"`
@@ -97,7 +108,7 @@ const (
 	// evidenceFor: older evidence starts no ship, so a long transcript
 	// read for the first time does not wake every PR it ever touched.
 	evidenceFor = 14 * 24 * time.Hour
-	// stuckFor: a merge that never went live leaves the list after a day.
+	// stuckFor: a merge that was never done leaves the list after a day.
 	stuckFor = 24 * time.Hour
 	// forgetAfter drops what the store keeps about finished PRs and gone
 	// transcripts.
@@ -128,7 +139,9 @@ type Tracker struct {
 	Git    gitscan.Runner
 	Remote string              // the remote that names a checkout's repository
 	Deploy map[string][]string // owner/name -> the workflows that deploy it
-	Now    func() time.Time
+	// Targets: owner/name -> the branches besides the default that take merges.
+	Targets map[string][]string
+	Now     func() time.Time
 
 	st         *store
 	repos      map[string]remote // directory -> its repository, as last read
@@ -797,7 +810,7 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 			p.Done = true // no such pull request in this repository, or closed
 		default:
 			p.Facts = f
-			if tr := track(*f, t.deploy(repo), now); tr.Stage == StageLive {
+			if tr := track(*f, t.deploy(repo), now); tr.Kind == Done {
 				p.LiveAt = tr.LiveAt
 			}
 		}
@@ -823,10 +836,12 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 
 // deploy is the deploy workflows the config names for a repository, in
 // any case.
-func (t *Tracker) deploy(repo string) []string {
-	for r, ws := range t.Deploy {
+func (t *Tracker) deploy(repo string) []string { return byRepo(t.Deploy, repo) }
+
+func byRepo(m map[string][]string, repo string) []string {
+	for r, vs := range m {
 		if strings.EqualFold(r, repo) {
-			return ws
+			return vs
 		}
 	}
 	return nil
@@ -849,8 +864,8 @@ func (t *Tracker) pause(ctx context.Context, now time.Time) {
 	}
 }
 
-// report builds the list. A live ship stays until the end of the day it
-// went live; a merge that never went live, a day after it merged.
+// report builds the list. A done ship stays until the end of the day it
+// was done; a merge that never was, a day after it merged.
 func (t *Tracker) report(now time.Time) Report {
 	rep := Report{At: now, Ships: []Ship{}, Unknown: t.reason}
 	for repo, w := range t.failed {
@@ -872,7 +887,11 @@ func (t *Tracker) report(now time.Time) Report {
 			p.Done, t.dirty = true, true
 			continue
 		}
-		rep.Ships = append(rep.Ships, t.ship(p, paused, now))
+		sh := t.ship(p, paused, now)
+		if f != nil && f.State == "OPEN" {
+			sh.stackOn(*f, byRepo(t.Targets, p.Repo))
+		}
+		rep.Ships = append(rep.Ships, sh)
 	}
 	order := map[string]int{WaitsForYou: 0, Stuck: 1, Running: 2, Unknown: 3, Done: 4}
 	sort.Slice(rep.Ships, func(i, j int) bool {
@@ -906,19 +925,23 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 			s.Repo = m[1] + "/" + m[2] // the case GitHub names it in
 		}
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
+		s.Word, s.Untested = tr.Word, tr.Untested
 		if at := tr.Stages[tr.Stage].At; !at.IsZero() {
 			s.Since = at
 		} else if !f.Created.IsZero() {
 			s.Since = f.Created
 		}
-		if tr.Note == NoteWaitsForMerge && f.HeadOID != "" {
-			// Pinned to the head that was read green: a push since fails it.
+		if (tr.Note == NoteWaitsForMerge || tr.Note == NoteNoChecks) && f.HeadOID != "" {
+			// Pinned to the head that was read: a push since fails it.
 			s.Merge = []string{"gh", "pr", "merge", strconv.Itoa(p.Number), "--" + f.Method, "--match-head-commit", f.HeadOID, "-R", s.Repo}
 		}
 	}
 	// A merge is offered only on a fresh read: not while paused, not when
 	// the repository's last poll failed, not two polls after the last read.
 	stale := p.Facts != nil && now.Sub(p.Facts.Fetched) > 2*PollEvery
+	if stale && p.inFlight() {
+		s.ReadAt = p.Facts.Fetched
+	}
 	switch {
 	case !p.inFlight():
 	case paused:

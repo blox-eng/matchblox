@@ -56,25 +56,29 @@ func why(err error) string {
 
 // facts are what GitHub said about a pull request at its last read.
 type facts struct {
-	Title      string    `json:"title"`
-	URL        string    `json:"url"`
-	State      string    `json:"state"` // OPEN | MERGED | CLOSED
-	Draft      bool      `json:"draft,omitempty"`
-	Mergeable  string    `json:"mergeable,omitempty"`   // MERGEABLE | CONFLICTING | UNKNOWN
-	MergeState string    `json:"merge_state,omitempty"` // CLEAN | BEHIND | BLOCKED | DIRTY | ...
-	Review     string    `json:"review,omitempty"`      // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED
-	AutoMerge  bool      `json:"auto_merge,omitempty"`
-	Base       string    `json:"base"`
-	Head       string    `json:"head"`
-	Fork       bool      `json:"fork,omitempty"`     // its head is a branch of another repository
-	HeadOID    string    `json:"head_oid,omitempty"` // the head commit: a merge is pinned to it
-	Created    time.Time `json:"created"`
-	Merged     time.Time `json:"merged,omitzero"`
-	MergeOID   string    `json:"merge_oid,omitempty"`
-	Checks     checks    `json:"checks"`
-	Runs       []run     `json:"runs,omitempty"` // the workflow runs on the merge commit
-	Method     string    `json:"method"`         // the repository's merge: squash, merge or rebase
-	Fetched    time.Time `json:"fetched"`
+	Title      string `json:"title"`
+	URL        string `json:"url"`
+	State      string `json:"state"` // OPEN | MERGED | CLOSED
+	Draft      bool   `json:"draft,omitempty"`
+	Mergeable  string `json:"mergeable,omitempty"`   // MERGEABLE | CONFLICTING | UNKNOWN
+	MergeState string `json:"merge_state,omitempty"` // CLEAN | BEHIND | BLOCKED | DIRTY | ...
+	Review     string `json:"review,omitempty"`      // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED
+	AutoMerge  bool   `json:"auto_merge,omitempty"`
+	Base       string `json:"base"`
+	Trunk      string `json:"trunk,omitempty"` // the repository's default branch
+	// BasePRs are the pull requests of the base branch itself, the newest
+	// first.
+	BasePRs  []basePR  `json:"base_prs,omitempty"`
+	Head     string    `json:"head"`
+	Fork     bool      `json:"fork,omitempty"`     // its head is a branch of another repository
+	HeadOID  string    `json:"head_oid,omitempty"` // the head commit: a merge is pinned to it
+	Created  time.Time `json:"created"`
+	Merged   time.Time `json:"merged,omitzero"`
+	MergeOID string    `json:"merge_oid,omitempty"`
+	Checks   checks    `json:"checks"`
+	Runs     []run     `json:"runs,omitempty"` // the workflow runs on the merge commit
+	Method   string    `json:"method"`         // the repository's merge: squash, merge or rebase
+	Fetched  time.Time `json:"fetched"`
 }
 
 // checks count the check runs and statuses of the head commit.
@@ -122,7 +126,7 @@ func (f *facts) superseded() bool {
 func query(owner, name string, numbers []int, history, open bool) string {
 	var b strings.Builder
 	b.WriteString("query{rateLimit{limit remaining resetAt}")
-	fmt.Fprintf(&b, "repository(owner:%q,name:%q){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed", owner, name)
+	fmt.Fprintf(&b, "repository(owner:%q,name:%q){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed trunk:defaultBranchRef{name}", owner, name)
 	if history {
 		b.WriteString(" defaultBranchRef{target{...on Commit{history(first:10){nodes{checkSuites(first:20){nodes{...suite}}}}}}}")
 	}
@@ -133,14 +137,31 @@ func query(owner, name string, numbers []int, history, open bool) string {
 		fmt.Fprintf(&b, " pr%d:pullRequest(number:%d){...pr}", n, n)
 	}
 	b.WriteString("}}")
-	b.WriteString(`fragment suite on CheckSuite{status conclusion updatedAt workflowRun{createdAt workflow{name}}}`)
+	// GitHub refuses a query whose fragment nothing uses.
+	if history || len(numbers) > 0 {
+		b.WriteString(`fragment suite on CheckSuite{status conclusion updatedAt workflowRun{createdAt workflow{name}}}`)
+	}
+	if len(numbers) == 0 {
+		return b.String()
+	}
 	b.WriteString(`fragment pr on PullRequest{number title url state isDraft mergeable mergeStateStatus reviewDecision ` +
-		`baseRefName headRefName isCrossRepository headRefOid createdAt mergedAt autoMergeRequest{enabledAt} ` +
+		`baseRefName baseRef{associatedPullRequests(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state baseRepository{nameWithOwner}}}} headRefName isCrossRepository headRefOid createdAt mergedAt autoMergeRequest{enabledAt} ` +
 		`mergeCommit{oid checkSuites(first:30){nodes{...suite}}} ` +
 		`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){` +
 		`checkRunCount checkRunCountsByState{state count} statusContextCount statusContextCountsByState{state count} ` +
 		`nodes{__typename ...on CheckRun{name status conclusion startedAt completedAt} ...on StatusContext{context state createdAt}}}}}}}}`)
 	return b.String()
+}
+
+// basePR is a pull request whose head is another one's base.
+type basePR struct {
+	Number int    `json:"number"`
+	State  string `json:"state"`
+	// Into is the repository it merges into: a fork's own pull requests are
+	// listed on the branch too.
+	Into *struct {
+		Name string `json:"nameWithOwner"`
+	} `json:"baseRepository,omitempty"`
 }
 
 type suiteJSON struct {
@@ -174,6 +195,11 @@ type prJSON struct {
 	MergeStateStatus string    `json:"mergeStateStatus"`
 	ReviewDecision   string    `json:"reviewDecision"`
 	BaseRefName      string    `json:"baseRefName"`
+	BaseRef          *struct { // nil: the branch is gone
+		From struct { // the pull requests that merge that branch into another
+			Nodes []basePR `json:"nodes"`
+		} `json:"associatedPullRequests"`
+	} `json:"baseRef"`
 	HeadRefName      string    `json:"headRefName"`
 	Fork             bool      `json:"isCrossRepository"`
 	HeadRefOid       string    `json:"headRefOid"`
@@ -295,6 +321,12 @@ func parseAnswer(b []byte, numbers []int, history bool, now time.Time) (answer, 
 		}
 		return a, errors.New("no repository")
 	}
+	var trunk struct {
+		Name string `json:"name"`
+	}
+	if raw, ok := repo["trunk"]; ok {
+		_ = json.Unmarshal(raw, &trunk)
+	}
 	method := "squash"
 	switch allowed := func(k string) bool { return string(repo[k]) == "true" }; {
 	case allowed("squashMergeAllowed"):
@@ -350,7 +382,7 @@ func parseAnswer(b []byte, numbers []int, history bool, now time.Time) (answer, 
 			return a, err
 		}
 		f := factsOf(p, runs, history, now)
-		f.Method = method
+		f.Method, f.Trunk = method, trunk.Name
 		a.PRs[n] = &f
 	}
 	return a, nil
@@ -371,6 +403,13 @@ func factsOf(p prJSON, history []suiteJSON, asked bool, now time.Time) facts {
 		Mergeable: p.Mergeable, MergeState: p.MergeStateStatus, Review: p.ReviewDecision,
 		AutoMerge: p.AutoMergeRequest != nil, Base: p.BaseRefName, Head: p.HeadRefName, Fork: p.Fork, HeadOID: p.HeadRefOid,
 		Created: p.CreatedAt, Merged: p.MergedAt, Fetched: now,
+	}
+	if m := pullURL.FindStringSubmatch(p.URL); m != nil && p.BaseRef != nil {
+		for _, b := range p.BaseRef.From.Nodes {
+			if b.Into != nil && strings.EqualFold(b.Into.Name, m[1]+"/"+m[2]) {
+				f.BasePRs = append(f.BasePRs, basePR{Number: b.Number, State: b.State})
+			}
+		}
 	}
 	if n := p.Commits.Nodes; len(n) > 0 && n[0].Commit.StatusCheckRollup != nil {
 		ctx := n[0].Commit.StatusCheckRollup.Contexts

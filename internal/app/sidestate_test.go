@@ -68,7 +68,7 @@ func TestSideHeads(t *testing.T) {
 	for h := sideNeed; h <= sideHeld; h++ {
 		got = append(got, h.head())
 	}
-	want := []string{"NEEDS YOU", "QUIET", "WORKING", "QUIET", "HELD"} // DONE and IDLE fold into QUIET
+	want := []string{"NEEDS YOU", "QUIET", "WORKING", "IN BACKGROUND", "QUIET", "QUIET", "HELD"} // DONE and IDLE fold into QUIET
 	for i := range want {
 		if got[i] != want[i] {
 			t.Fatalf("heads %v, want %v", got, want)

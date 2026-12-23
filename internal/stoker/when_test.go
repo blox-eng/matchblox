@@ -72,3 +72,22 @@ func TestTriggersEndWithTheRun(t *testing.T) {
 		t.Fatalf("off kept %+v", off.Triggers)
 	}
 }
+
+// TestATriggerFiresWithNoCIAndNoDeploy: a repository with no checks never
+// shows green, and one with no known deploy never shows live. A trigger on
+// either still fires once nothing more can come.
+func TestATriggerFiresWithNoCIAndNoDeploy(t *testing.T) {
+	noChecks := ships.Ship{Stage: ships.StageOpen, Kind: ships.WaitsForYou, Untested: true}
+	reviewed := ships.Ship{Stage: ships.StageOpen, Kind: ships.Stuck, Note: "changes requested", Untested: true}
+	settled := ships.Ship{Stage: ships.StageMerged, Kind: ships.Done, Note: "merged"}
+	deploying := ships.Ship{Stage: ships.StageMerged, Kind: ships.Running}
+	for _, c := range []struct {
+		sh    ships.Ship
+		stage string
+		want  bool
+	}{{noChecks, "green", true}, {noChecks, "merged", false}, {reviewed, "green", true}, {settled, "live", true}, {deploying, "live", false}} {
+		if got := reached(c.sh, c.stage); got != c.want {
+			t.Errorf("%q %s: %v, want %v", c.sh.Note, c.stage, got, c.want)
+		}
+	}
+}

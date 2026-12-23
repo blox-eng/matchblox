@@ -62,7 +62,7 @@ func TestACardNamesAnotherHost(t *testing.T) {
 	for _, w := range []int{60, 104, 160} {
 		m, _ := twoHostBoard(t, w, "ember-billing")
 		f := frameOf(m)
-		if l := lineWith(f, "✦ ember-b"); !strings.Contains(l, "@ws-1") && !strings.Contains(l, "@ws…") {
+		if l := lineWith(f, "✦ ✻ ember-b"); !strings.Contains(l, "@ws-1") && !strings.Contains(l, "@ws…") {
 			t.Errorf("%d columns: the long name's row lost its host word: %q\n%s", w, l, strings.Join(f, "\n"))
 		}
 	}

@@ -206,7 +206,9 @@ state. The code is `internal/app/match.go`.
 | held | `╽` | `muted` | still | parked by the owner, or held by the stoker |
 | spent | `│` | `faint` | still | the context is at or above the compact limit (`sessions.compact_tokens`, default 350k, or `sessions.compact_at`, default 85 %, whichever comes first) |
 
-Order: spent comes first. A session that works with a full context is spent.
+Order: a state comes first (owner, 2026-12-22, #737): a session that works or
+asks with a full context shows its state, and its open row says `its context
+is full`. Only one at rest is spent.
 A session the plan's limit stops (`out`) keeps the at-rest glyph, or spent
 when full; its word is `out` and the idle column holds its reset.
 
@@ -298,6 +300,15 @@ the head's speckles stand still; its heat colour still shows.
 
 > **2026-11-27, the desk:** at 100 columns or more, in the home session, and not on Pocket, the console is a four-pane desk. A header, the list, the agent's own pane, and a bar. Under 100 columns, and on Pocket, the console is today's sidebar, as [docs/console.md](docs/console.md) describes it: the list beside the chat, or one pane. It is not the board. The board is not the home. This ruling stands over the board ruling below.
 
+- **The list** (owner, 2026-12-22, #737): a session is one line: its match,
+  its agent's mark, its name, and the pull request that needs the owner most
+  with `+n` for the others. `→` or a tap opens the row, `v` turns the whole
+  list. Each session is in the group of its own state, never of its chain's:
+  a chain that needed the owner moved its working members under `NEEDS YOU`.
+  `C` groups by chain. `IN BACKGROUND` holds a turn that ended with a shell
+  still running. A state that nothing reads is `?`, and an old reading says
+  its age: the list never guesses. This replaces the list's rows and groups
+  below where they differ.
 - **The desk** (2026-11-27): the header is one row, with the repo spaces and `● N need you`. The list draws `NEEDS YOU`, `DONE`, `WORKING`, `IDLE`, `HELD`. `DONE` is a turn that ended after the owner last gave the keys. The agent's pane is that agent's own tmux pane. `g` tiles the chain's agents in that seat. `G` opens the chain's room in the list. The header and the bar stay. The bar names the mode (`LIST`, `AGENT`, `SHELL`, `REVIEW`), the hosts, the plan and the stoker, then the parts of the list's foot (2026-12-22: setup, tips, exited, a newer release), and `? keys` at the right. The list's foot keeps `+ new`. `?` opens the keys over the list. `,` opens Machine over the list. `t` opens a shell under the agent. `D` reviews the change in the agent seat. `⇥` does nothing on the desk. On the sidebar it still opens Machine.
 
 > **2026-11-10, the chain room (#326):** a chain opens into a room, as

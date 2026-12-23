@@ -48,6 +48,9 @@ func (m Model) keyItems() []keyItem {
 
 		{"the list", "open", sk.Enter, runList},
 		{"the list", "choose", sk.Up, runList},
+		{"the list", "open or close the row", sk.OpenRow, runList},
+		{"the list", "names, one line or everything", sk.View, runList},
+		{"the list", "by state or by chain", sk.ByChain, runList},
 		{"the list", "prev space", bk.SpacePrev, runList},
 		{"the list", "next space", bk.SpaceNext, runList},
 		{"the list", "shell", dk.Shell, runShell},

@@ -279,9 +279,8 @@ func TestTRowSaysShell(t *testing.T) {
 	}
 	line := sessionRow(m, "ux-pass")
 	plain := ansi.Strip(line)
-	word, mark := strings.Index(plain, "shell"), strings.Index(plain, "✻")
-	if word < 0 || mark < 0 || word > mark {
-		t.Fatalf("row %q, want shell before ✻", plain)
+	if !strings.Contains(plain, "✻ ux-pass shell") {
+		t.Fatalf("row %q, want shell after the name", plain)
 	}
 	if strings.Contains(plain, "▣") {
 		t.Fatalf("row uses ▣ for the shell: %q", plain)

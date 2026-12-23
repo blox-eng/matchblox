@@ -129,7 +129,7 @@ func reached(sh ships.Ship, stage string) bool {
 		return sh.Kind == ships.Stuck && sh.Failed != ""
 	}
 	i := slices.Index(stageNames[:], stage)
-	return i >= 0 && sh.Stage >= i
+	return i >= 0 && sh.Reached() >= i
 }
 
 // Why is a hold's why as it is kept and shown: each control key a space,

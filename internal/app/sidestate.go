@@ -18,23 +18,25 @@ const (
 	sideNeed sideState = iota
 	sideDone
 	sideWork
+	sideBack  // its turn ended, and a shell it left still runs
+	sideBlind // nothing reads its state
 	sideIdle
 	sideHeld // last: the builder put it away (#211)
 )
 
 // group is the desk list's group a session in state h sits in: a finished
-// turn and an idle agent are both QUIET.
+// turn, an idle agent and one nothing reads are QUIET.
 func (h sideState) group() int {
-	return [...]int{desklist.Waits, desklist.Quiet, desklist.Working, desklist.Quiet, desklist.Held}[h]
+	return [...]int{desklist.Waits, desklist.Quiet, desklist.Working, groupBack, desklist.Quiet, desklist.Quiet, desklist.Held}[h]
 }
 
 // head is the name of h's group.
-func (h sideState) head() string { return desklist.GroupNames[h.group()] }
+func (h sideState) head() string { return groupName(h.group()) }
 
 // String is the state's own word, for a test's words: two states share
 // QUIET.
 func (h sideState) String() string {
-	return [...]string{"needs you", "done", "working", "idle", "held"}[h]
+	return [...]string{"needs you", "done", "working", "in background", "no reading", "idle", "held"}[h]
 }
 
 // sideStateOf is the state of a session: the first rule that holds. A park
@@ -61,7 +63,14 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if held && !m.asksNow(s) && !m.goWaitsOn(s) {
 		return sideHeld // the stoker's hold, as the list has it, however old
 	}
+	back := !s.Busy && (s.Status == sample.StatusShell || s.Status != sample.StatusAgents && len(s.Shells) > 0)
 	if age := s.Age(); age == "cold" || age == "stale" || s.Stopped() {
+		if _, waits := m.shipOf(s, shipWaits); back && waits {
+			return sideNeed
+		}
+		if back && !s.Stopped() { // a wait of another day is cold; the shell runs on
+			return sideBack
+		}
 		return sideIdle
 	}
 	if m.asksNow(s) || m.goWaitsOn(s) {
@@ -70,14 +79,23 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if held {
 		return sideHeld
 	}
-	if s.Works() || len(s.Shells) > 0 {
+	if s.Busy || s.Status == sample.StatusAgents {
 		return sideWork
 	}
-	if _, waits := m.waitOf(s); waits {
+	if _, waits := m.waitOf(s); waits && !back { // a turn that ended with a shell left asks nothing: asksNow is above
 		return sideNeed
 	}
-	if _, ok := m.shipOf(s, shipWaits, shipStuck); ok {
+	if _, ok := m.shipOf(s, shipWaits); ok {
 		return sideNeed
+	}
+	if back { // a stuck pull request may be what the shell works on; the row says it
+		return sideBack
+	}
+	if _, ok := m.shipOf(s, shipStuck); ok {
+		return sideNeed
+	}
+	if s.Status == "" {
+		return sideBlind
 	}
 	if s.SigningIn {
 		return sideIdle
@@ -203,7 +221,12 @@ func (m Model) heldWhy(s sample.Session) string {
 	case !ok:
 		return ""
 	case h.By == holdByYou:
-		return "parked by you · z lets it go"
+		until := ""
+		if !h.Until.IsZero() {
+			at, _ := m.stoppedAt(h.Until)
+			until = " until " + at
+		}
+		return "parked by you" + until + " · z lets it go"
 	case h.Why != "":
 		return "held by the stoker · " + h.Why
 	}
@@ -225,14 +248,10 @@ func (m Model) needCount() int {
 	return n
 }
 
-// doneCount is the finished sessions in QUIET: a finished member that
-// still sits under a NEEDS YOU chain is not counted.
+// doneCount is the finished sessions in the list.
 func (m Model) doneCount() int {
 	n := 0
 	for _, g := range m.sideGroups() {
-		if g.group != desklist.Quiet {
-			continue
-		}
 		for _, u := range g.units {
 			for _, s := range u.members {
 				if m.sideStateOf(s) == sideDone {

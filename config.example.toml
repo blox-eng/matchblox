@@ -57,7 +57,9 @@ max_chains = 4           # the most chain stokers that run at once, one for each
 
 [ships]                  # pull requests sessions drive, through CI to live
 # [ships.deploy]         # the workflows that deploy a repository; a ship is live when they
-# "owner/name" = ["Release"]  # finish green. Default: every run on the merge commit
+# "owner/name" = ["Release"]  # finish green. Default: every run, one of them named deploy, release or publish
+# [ships.targets]        # the branches besides the default one that take merges
+# "owner/name" = ["develop"]  # a merge into any other branch is never offered
 
 [limits]                 # the 5-hour window and the week of each account
 quiet_hours = "23:00-08:00"  # hours you do not usually work, in this machine's time zone: the forecast counts them as a tenth

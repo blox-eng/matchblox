@@ -140,52 +140,28 @@ func (m Model) chatHead(s sample.Session, w int) string {
 	return spread(left, "", w)
 }
 
-// chatChain is the line of a session in a chain: the chain, its step, and
-// each member with its state in team order, the chosen one lit. false: the
-// session is in no chain.
+// chatChain is the line of a session in a chain: the chain, and each member
+// with its state in team order, the chosen one lit. false: the session is in
+// no chain.
 func (m Model) chatChain(s sample.Session, w int) (string, bool) {
+	ks := m.chainsWith(s)
+	if len(ks) == 0 {
+		return "", false
+	}
 	st := m.st
-	for _, g := range m.sideGroups() {
-		for _, u := range g.units {
-			if u.chain == (chainKey{}) || !slices.ContainsFunc(u.members, func(o sample.Session) bool { return paneOf(o) == paneOf(s) }) {
-				continue
-			}
-			n, of := u.step()
-			line := " " + st.muted.Render("chain ") + st.text.Bold(true).Render(m.chainLabel(u.chain)) +
-				st.muted.Render(" · step "+strconv.Itoa(n)+" of "+strconv.Itoa(of)) + "   "
-			for j, o := range u.members {
-				if j > 0 {
-					line += st.faint.Render(" → ")
-				}
-				ink := st.muted
-				if paneOf(o) == paneOf(s) {
-					ink = st.accent
-				}
-				line += ink.Render(m.cardName(o) + " " + m.chainWord(u, j))
-			}
-			return fit(line, w), true
+	line := " " + st.muted.Render("chain ") + st.text.Bold(true).Render(m.chainLabel(ks[0])) + "   "
+	mates, _ := m.members(ks[0])
+	for j, o := range mates {
+		if j > 0 {
+			line += st.faint.Render(" → ")
 		}
+		ink := st.muted
+		if paneOf(o) == paneOf(s) {
+			ink = st.accent
+		}
+		line += ink.Render(m.cardName(o) + " " + m.sideStateOf(o).String())
 	}
-	return "", false
-}
-
-// chainWord is the state of member j of a chain: an idle member before
-// the chain's step is done.
-func (m Model) chainWord(u sideUnit, j int) string {
-	switch m.sideStateOf(u.members[j]) {
-	case sideNeed:
-		return "needs you"
-	case sideDone:
-		return "done"
-	case sideWork:
-		return "works"
-	case sideHeld:
-		return "held"
-	}
-	if j < u.lead {
-		return "done"
-	}
-	return m.stateWord(u.members[j])
+	return fit(line, w), true
 }
 
 // chatConversation is the session's pane cut to its conversation: the

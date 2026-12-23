@@ -89,6 +89,7 @@ func TestBusyToIdleWithNoAskIsDone(t *testing.T) {
 	if !ok || g.count != 1 {
 		t.Fatalf("DONE %+v, want one session", g)
 	}
+	m.rowOpen = paneOf(s)
 	got := doneLines(m, s)
 	if len(got) == 0 || !strings.Contains(got[0], "now") {
 		t.Fatalf("row %q, want time now", got)
@@ -148,29 +149,19 @@ func TestStuckPRStaysNeedsYou(t *testing.T) {
 	}
 }
 
-func TestChainDoneMarkDoesNotCount(t *testing.T) {
+// TestAFinishedMemberCounts: a chain with a member that needs you hid its
+// finished one from the count.
+func TestAFinishedMemberCounts(t *testing.T) {
 	m := loginChain(t, func(_ *proto.State, ss map[string]*sample.Session) {
 		s := ss["kindle-web"]
-		s.Tokens, s.ContextPct, s.Context = 0, 0, ""
+		s.Tokens, s.ContextPct, s.Context = 0, 0, "" // not a full context, whose match is burnt
 	})
-	need, ok := groupOfState(m.sideGroups(), sideNeed)
-	if !ok || len(need.units) != 1 {
-		t.Fatalf("NEEDS YOU %+v, want the chain", need)
+	s := sessionNamed(m, "sid-kindle-web")
+	if h := m.sideStateOf(s); h != sideDone || m.doneCount() != 1 {
+		t.Fatalf("%s, %d done, want one", h, m.doneCount())
 	}
-	var finished sample.Session
-	for _, s := range need.units[0].members {
-		if s.Name == "kindle-web" {
-			finished = s
-		}
-	}
-	if m.sideStateOf(finished) != sideDone {
-		t.Fatalf("nested member %s, want DONE", m.sideStateOf(finished))
-	}
-	if n := m.doneCount(); n != 0 {
-		t.Fatalf("✓ %d done counted a nested finished member", n)
-	}
-	if g := ansi.Strip(m.sideMatch(finished, sideDone)); g != "✓" {
-		t.Fatalf("nested mark %q, want ✓", g)
+	if g := ansi.Strip(m.sideMatch(s, sideDone)); g != "✓" {
+		t.Fatalf("mark %q, want ✓", g)
 	}
 }
 

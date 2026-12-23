@@ -87,7 +87,7 @@ func TestANewQuestionRefusesTheDigit(t *testing.T) {
 	refusal := "not sent: flint-auth asks something new — look again"
 	next, _ := m.Update(resultMsg{ActID: "a" + strconv.Itoa(m.acts), Err: refusal})
 	m = newBoardState(t, next.(Model), askNew(boardFixture(t)))
-	m = pressOn(m, "down", "down", "down") // flint-auth, at the bottom of NEEDS YOU
+	m = chooseNamed(t, m, "flint-auth")
 	if got := noticeRow(m); got != refusal {
 		t.Errorf("the notice says %q, want %q", got, refusal)
 	}

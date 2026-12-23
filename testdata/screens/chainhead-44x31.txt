@@ -2,19 +2,19 @@
  SESSIONS 6    machine
 ────────────────────────────────────────────
  NEEDS YOU · 1  −
- ≋ hearth                   step 1 of 3 · 3
-▌  ├ ╿ kindle-web                       1m ✻
-   │   waits: approval · Bash · Do you want…
-   ├ ✦ hearth-api                          ✻
-   └ ✓ ember-billing                    3m ✻
-       said The invoice export is done and …
+▌  ╿ ✻ kindle-web ≋                      1m
 ────────────────────────────────────────────
- WORKING · 1  −
-   ✦ flint-auth                            ✻
+ WORKING · 2  −
+   ✦ ✻ hearth-api ≋
+   ✦ ✻ flint-auth
 ────────────────────────────────────────────
- QUIET · 1  −
-   │ spark-docs                         9m ✻
-     said I rewrote the quick start and the…
+ QUIET · 2  −
+   ✓ ✻ ember-billing ≋                   3m
+   ✓ ✻ spark-docs                        9m
+
+
+
+
 
 
 

@@ -191,6 +191,9 @@ func defaultKeys() keymaps {
 			HideList: bind(ks("ctrl+l"), "ctrl+l", "list"),
 			Jump:     bind(ks("alt+1", "alt+2", "alt+3", "alt+4", "alt+5", "alt+6", "alt+7", "alt+8", "alt+9"), "⌥1-9", "jump"),
 			Flip:     bind(ks("ctrl+q"), "ctrl+q", "agent"),
+			OpenRow:  bind(ks("right"), "→", "more"),
+			View:     bind(ks("v"), "v", "view"),
+			ByChain:  bind(ks("C", "shift+c"), "C", "by chain"),
 		},
 		review: reviewKeys{
 			NextHunk: bind(ks("n"), "n", "next hunk"),
@@ -353,7 +356,9 @@ func (k boardKeys) bindings() []bkey.Binding {
 // the chosen session. List comes back to the list from a chat that has the
 // screen; HideList hides or shows the list, from either place. Jump
 // chooses the session with that number on the chosen session's host.
-type sideKeys struct{ Enter, Erase, Leave, Up, Down, Unhide, List, HideList, Jump, Flip bkey.Binding }
+type sideKeys struct {
+	Enter, Erase, Leave, Up, Down, Unhide, List, HideList, Jump, Flip, OpenRow, View, ByChain bkey.Binding
+}
 
 // reviewKeys are the review pane's own: n and p go from hunk to hunk, v
 // marks the file viewed, s draws old and new side by side, y says the head
@@ -377,7 +382,7 @@ func (k deskKeys) bindings() []bkey.Binding {
 }
 
 func (k sideKeys) bindings() []bkey.Binding {
-	return []bkey.Binding{k.Enter, k.Erase, k.Leave, k.Up, k.Down, k.Unhide, k.List, k.HideList, k.Jump, k.Flip}
+	return []bkey.Binding{k.Enter, k.Erase, k.Leave, k.Up, k.Down, k.Unhide, k.List, k.HideList, k.Jump, k.Flip, k.OpenRow, k.View, k.ByChain}
 }
 
 // shellKeys are the Hosts list. Update and Dismiss act on a host on

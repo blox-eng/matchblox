@@ -6,6 +6,36 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Every session on one line.** Its state, its agent, its name, and the pull
+  request that needs you most, in a word: `#214 ci 6/9`, `ci failed +4`. `→`
+  or a tap opens the row: every pull request on its track, what the session
+  does, its chains and its inbox. `v` shows that for all rows, or names only.
+- **The list by chain.** `C` shows each chain with all its sessions and how
+  many are in each state, and `C` again goes back.
+- **`[ships.targets]`** names the branches besides the default one that take
+  merges, such as `develop`. matchblox offers no merge into any other.
+
+### Changed
+
+- **A session is in the group of its own state.** A chain that needed you
+  moved its working sessions under `NEEDS YOU`.
+- **`IN BACKGROUND` holds a turn that ended with a shell still running.** It
+  counted as working, for days. The phone still shows it in `WORKING`.
+
+### Fixed
+
+- **A pull request says what is known.** With no checks it says `no checks`,
+  not green. Merged with no known deploy it says `merged`, not live. An old
+  reading says its age, and a session that nothing reads is `?`, not idle.
+- **A pull request built on another waits for that one.** It says
+  `after #214`, or `retarget` when that one merged first. `p` merged it into
+  the branch of the other, and the change never reached the default one.
+- **A new pull request shows in a repository with no other in flight.** GitHub
+  refused that question, so it was never found.
+- **A full context no longer hides the state** of a session that works or asks.
+
 ## [0.90.1] - 2026-12-23
 
 ### Fixed

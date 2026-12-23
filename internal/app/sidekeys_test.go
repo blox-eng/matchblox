@@ -538,7 +538,7 @@ func TestShortOptionsInProseStillDrawTheQuestion(t *testing.T) {
 func TestListKeyWithNoJobSaysSo(t *testing.T) {
 	m, _ := sideConsole(t, boardState(boardMatch("flint-auth", time.Hour)))
 	m = pressOn(m, "esc")
-	for _, k := range []tea.KeyPressMsg{keyPress("backspace"), keyPress("left"), keyPress("right"), keyPress("esc")} {
+	for _, k := range []tea.KeyPressMsg{keyPress("backspace"), keyPress("left"), keyPress("esc")} {
 		m.noticeText = ""
 		next, cmd := m.Update(k)
 		drain(cmd)
