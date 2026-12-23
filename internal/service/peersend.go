@@ -57,8 +57,8 @@ func (s *Service) peerAct(a proto.Act) (string, bool) {
 // shows it all. The tag is matchblox's, from the
 // pane the service found for the sender. A mate that rests and reads a
 // prompt line gets it typed; a busy one hears it at its next step (Codex:
-// typed once it rests); OpenCode gets none. It is no stoker step: it counts
-// in no run, drives no pane and gives no go.
+// typed once it rests). An agent that hears neither refuses the send. It is
+// no stoker step: it counts in no run, drives no pane and gives no go.
 func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane string, a proto.Act) proto.Result {
 	if a.Confirm != "y" {
 		return proto.Result{Err: "needs confirm"}
@@ -104,6 +104,9 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	if no.send != "" {
 		return proto.Result{Err: no.send}
 	}
+	if why := hearsNothing(x.Name, x.Agent); why != "" {
+		return proto.Result{Err: why}
+	}
 	// Not into the inbox either: the agent would read it in its refresh turn.
 	if err := s.switchingErr(pane, nil); err != nil {
 		return proto.Result{Err: err.Error()}
@@ -125,10 +128,7 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 		s.logPeer(rec)
 		return proto.Result{Note: note}
 	}
-	switch {
-	case x.Agent == "opencode":
-		return inbox("kept for " + x.Name + ": OpenCode takes no typed lines. It shows in matchblox peek " + x.Name + ".")
-	case !readsPrompt[x.Agent]:
+	if !readsPrompt[x.Agent] {
 		return inbox("queued for " + x.Name + ": it takes no typed lines. It hears the line at its next step.")
 	}
 	wait := func(why string) proto.Result { return inbox(queuedFor(x, why)) }
@@ -167,6 +167,15 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	s.spark(chainID, now)
 	s.logPeer(rec)
 	return proto.Result{Ran: res.Ran, Note: "sent"}
+}
+
+// hearsNothing is why no message goes to who, which runs agent: "" when that
+// agent takes a typed line or hears its news.
+func hearsNothing(who, agent string) string {
+	if readsPrompt[agent] || hearsNews[agent] {
+		return ""
+	}
+	return fmt.Sprintf("not sent, and not kept: %s runs %s, which takes no messages from other agents yet", who, agent)
 }
 
 // typeSent types line into x's pane, as typeLine does, and puts what came of
@@ -396,6 +405,9 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 		return proto.Result{Err: "you are not chained with " + w.Name}
 	case no.send != "":
 		return proto.Result{Err: no.send}
+	}
+	if why := hearsNothing(w.Name, w.Agent); why != "" {
+		return proto.Result{Err: why}
 	}
 	now := s.now()
 	m, err := s.storeMessage(sender, sample.Session{SessionID: id, Name: w.Name}, a.Text, now)

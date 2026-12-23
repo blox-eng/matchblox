@@ -189,7 +189,8 @@ news waits for the next time. A tool call inside a subagent hears nothing:
 the news waits for the match's own.
 
 `matchblox send <who> "<text>"` from a match reaches every match on this host
-whose repository has the same GitHub owner. It needs no chain. A match of
+whose repository has the same GitHub owner. It needs no chain. A match whose
+agent can hear no message, such as OpenCode, refuses it at once. A match of
 another owner, or one in no GitHub repository, needs one: the send fails with
 the reason and the command that helps: `matchblox chain <who>`. The owner is the one in the
 repository's `origin`. The line carries the tag `[from <name> <pane>]`, which
@@ -239,8 +240,13 @@ restarted in between. When the recovery record
 forgets the match first, its mates hear `kindle-web left the chain`.
 
 Two matches may answer each other as often as they need. A match holds up to
-100 messages it has not heard. The next is refused: `not sent: web-cart has
-100 unread messages. Send again once it has read them.` No message is dropped
+100 messages that wait: its agent has not heard them yet. One that was typed or
+heard no longer counts, also when nobody ran `matchblox read` for its whole
+text. The next is refused: `not sent: web-cart has
+100 unread messages. Send again once it has read them.` A match that works
+hears up to 9,000 characters at each step, the oldest messages first, and the
+rest at its next steps. The sender of each hears `got your line` only once the
+match heard that one. No message is dropped
 in silence. When one that waited may no longer go, its sender hears why, such
 as `web-cart did not get your line: it is gone`.
 
@@ -280,8 +286,10 @@ What each agent gets:
   A line that does not show is tried 3 times, then dropped, and the sender
   hears `<who> could not take your line: it did not show after 3 tries`.
 - **OpenCode** can chain and shows on the fuse, but takes no typed line: a
-  typed line can send its draft. A send to it is kept: `kept for oc:
-  OpenCode takes no typed lines. It shows in matchblox peek oc.`
+  typed line can send its draft. It hears no news either, so a send to it is
+  refused at once and nothing is kept: `not sent, and not kept: oc runs
+  opencode, which takes no messages from other agents yet`. The same goes for
+  every agent not in this list, such as Gemini.
 - **Grok Build** hears the news when its session starts and after each tool
   call. It hears nothing when a prompt is sent: that hook cannot add text to
   the turn. matchblox types nothing into it, so a message to it waits for its

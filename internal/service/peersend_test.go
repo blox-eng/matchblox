@@ -363,7 +363,7 @@ func TestASendToAFullInboxIsRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newSendHost(t, busyMate)
 			h.s.mu.Lock()
-			h.s.waiting = map[string]state.WaitView{"s7": {Name: "kindle-web"}}
+			h.s.waiting = map[string]state.WaitView{"s7": {Name: "kindle-web", Agent: "claude"}}
 			_, err := h.s.chainsLocked().Join(chains.Member{SessionID: "s7"}, "peer-send")
 			h.s.mu.Unlock()
 			if err != nil {
@@ -866,19 +866,34 @@ func TestCursorGetsTheInboxOnly(t *testing.T) {
 	}
 }
 
-func TestSendToOpenCodeIsKept(t *testing.T) {
-	h := newSendHost(t, sample.Session{Agent: "opencode", Status: "idle", Idle: 5 * time.Minute})
-	res := h.send(t, "%2", "hi")
-	if want := "kept for mate: OpenCode takes no typed lines. It shows in matchblox peek mate."; res.Err != "" || res.Note != want {
-		t.Fatalf("%+v, want %q", res, want)
-	}
-	if k := h.keys(); len(k) != 0 {
-		t.Fatalf("ran %q", k)
-	}
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	if n, _ := h.s.Chains.InboxCount(chains.Member{SessionID: "s2"}); n != 1 {
-		t.Fatalf("inbox %d", n)
+// TestAnAgentThatHearsNothingIsRefused: its inbox would never empty, so the
+// sender hears it at once, also for one that waits for recover.
+func TestAnAgentThatHearsNothingIsRefused(t *testing.T) {
+	for _, agent := range []string{"opencode", "gemini", "aider"} {
+		h := newSendHost(t, sample.Session{Agent: agent, Status: "idle", Idle: 5 * time.Minute})
+		h.s.mu.Lock()
+		h.s.waiting = map[string]state.WaitView{"s7": {Name: "mate", Agent: agent}}
+		_, err := h.s.chainsLocked().Join(chains.Member{SessionID: "s7"}, "peer-send")
+		h.s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, to := range []string{"%2", "sid:s7"} {
+			res := h.send(t, to, "hi")
+			if want := "not sent, and not kept: mate runs " + agent + ", which takes no messages from other agents yet"; res.Err != want || res.Note != "" {
+				t.Errorf("to %s: %+v, want the error %q", to, res, want)
+			}
+		}
+		h.s.mu.Lock()
+		for _, id := range []string{"s2", "s7"} {
+			if n, _ := h.s.Chains.InboxCount(chains.Member{SessionID: id}); n != 0 {
+				t.Errorf("%s: the inbox of %s holds %d", agent, id, n)
+			}
+		}
+		h.s.mu.Unlock()
+		if k, ids := h.keys(), storedIDs(t, h.s); len(k) != 0 || len(ids) != 0 {
+			t.Errorf("%s: ran %q, stored %q", agent, k, ids)
+		}
 	}
 }
 
