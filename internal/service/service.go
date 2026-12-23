@@ -465,6 +465,8 @@ type Service struct {
 	// headRun reads the HEADs of chained worktrees, restRun types the lines
 	// that wait for a rest: each one run at a time, out of the sample loop.
 	headRun, restRun lone
+	// moveRun writes the new names of stored messages' sessions.
+	moveRun lone
 	// pruneRun removes old messages, last at prunedAt. Under mu.
 	pruneRun lone
 	prunedAt time.Time
@@ -473,8 +475,8 @@ type Service struct {
 	// do not have yet. Under mu.
 	messageMembers map[chains.Member]bool
 	messageMoves   map[chains.Member]chains.Member
-	// messageFiles is held while a stored message is changed, and taken
-	// before mu.
+	// messageFiles is held while a stored message is added or changed, and
+	// taken before mu. The sample loop never waits for it but once, at the start.
 	messageFiles sync.Mutex
 	// nextModes are the mode switches picked while a turn ran, by pane:
 	// restRun runs each at its turn's end. Under mu.
@@ -737,6 +739,7 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 	s.restRun.wait()
 	s.headRun.wait()
 	s.pruneRun.wait()
+	s.moveRun.wait()
 	s.memWG.Wait()
 	if !s.typingActs.wait(typingWait) {
 		fmt.Fprintln(os.Stderr, "matchblox: an act still typed into a pane after", typingWait, "and was cut off")
@@ -1013,7 +1016,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
-	s.moveMessages()
+	s.moveRun.start(s.moveMessages)
 	s.endUnlisted()
 	s.joinedOut(joined)
 	s.markMatches(snap.Sessions)

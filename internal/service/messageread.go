@@ -119,16 +119,22 @@ func (s *Service) markRead(id string, at time.Time) {
 	}
 }
 
-// readMessageMembers reads which sessions the stored messages name, once.
+// readMessageMembers reads which sessions the stored messages name, once: a
+// prune reads them again.
 func (s *Service) readMessageMembers() {
-	s.messageFiles.Lock()
-	defer s.messageFiles.Unlock()
 	s.mu.Lock()
 	known := s.messageMembers != nil
 	s.mu.Unlock()
 	if known {
 		return
 	}
+	s.messageFiles.Lock()
+	defer s.messageFiles.Unlock()
+	s.readMembers()
+}
+
+// readMembers is readMessageMembers for a caller that holds messageFiles.
+func (s *Service) readMembers() {
 	ms, err := s.Messages.Members()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: messages:", err)
@@ -137,6 +143,9 @@ func (s *Service) readMessageMembers() {
 	defer s.mu.Unlock()
 	s.messageMembers = map[chains.Member]bool{}
 	for _, m := range ms {
+		if now, ok := s.messageMoves[m]; ok { // renamed during the read
+			m = now
+		}
 		s.messageMembers[m] = true
 	}
 }
@@ -168,6 +177,11 @@ func (s *Service) renameMessagesLocked(cur func(chains.Member) (chains.Member, b
 func (s *Service) moveMessages() {
 	s.messageFiles.Lock()
 	defer s.messageFiles.Unlock()
+	s.writeMoves()
+}
+
+// writeMoves is moveMessages for a caller that holds messageFiles.
+func (s *Service) writeMoves() {
 	s.mu.Lock()
 	moves := s.messageMoves
 	s.messageMoves = nil
@@ -178,6 +192,11 @@ func (s *Service) moveMessages() {
 	if err := s.Messages.Rename(moves); err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: messages:", err)
 	}
+}
+
+func (s *Service) isListed(m chains.Member) bool {
+	_, ok := s.sessionOf(m)
+	return ok
 }
 
 // pruneMessages starts the removal of old messages when the last was
@@ -197,20 +216,18 @@ func (s *Service) pruneMessages(now time.Time) {
 	if s.Recovery != nil {
 		recorded = s.Recovery.List()
 	}
-	store := s.Messages
 	s.pruneRun.start(func() {
 		live := func(m chains.Member) bool {
 			return slices.ContainsFunc(sessions, func(x sample.Session) bool { return memberOf(x).Same(m) }) ||
-				m.SessionID != "" && slices.ContainsFunc(recorded, func(e recovery.Entry) bool { return e.ConversationID == m.SessionID })
+				m.SessionID != "" && slices.ContainsFunc(recorded, func(e recovery.Entry) bool { return e.ConversationID == m.SessionID }) ||
+				s.isListed(m) // by a name it got since the sample
 		}
 		s.messageFiles.Lock()
-		err := store.Prune(now, live)
-		s.messageFiles.Unlock()
-		if err != nil {
+		defer s.messageFiles.Unlock()
+		s.writeMoves()
+		if err := s.Messages.Prune(now, live); err != nil {
 			fmt.Fprintln(os.Stderr, "matchblox: messages:", err)
 		}
-		s.mu.Lock()
-		s.messageMembers = nil // read again: some are named no more
-		s.mu.Unlock()
+		s.readMembers() // some are named no more
 	})
 }

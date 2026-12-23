@@ -37,6 +37,39 @@ type Message struct {
 	ToName   string        `json:"to_name,omitempty"`
 	Text     string        `json:"text"`
 	ReadAt   time.Time     `json:"read_at,omitzero"`
+	// Renames is how many renames there were when From and To were written:
+	// the later ones apply to them.
+	Renames int `json:"renames,omitempty"`
+}
+
+// renames is names.json: each rename of sessions, oldest first. Gone counts
+// the ones no message needs any more, which are left out.
+type renames struct {
+	Gone int             `json:"gone,omitempty"`
+	List [][]renamedPair `json:"list"`
+}
+
+type renamedPair struct {
+	From chains.Member `json:"from"`
+	To   chains.Member `json:"to"`
+}
+
+func (r renames) count() int { return r.Gone + len(r.List) }
+
+// apply names m's sessions as they are named now.
+func (r renames) apply(m *Message) {
+	for _, pairs := range r.List[min(max(m.Renames-r.Gone, 0), len(r.List)):] {
+		from, to := m.From, m.To
+		for _, p := range pairs {
+			if from == p.From {
+				m.From = p.To
+			}
+			if to == p.From {
+				m.To = p.To
+			}
+		}
+	}
+	m.Renames = r.count()
 }
 
 // Store is the folder of messages. Add makes it.
@@ -51,7 +84,20 @@ func (s Store) file(id string) statefile.File {
 	return statefile.File{Dir: s.Dir, Name: id + ".json", Format: 1}
 }
 
-// Add stores m under a new id and returns the id.
+func (s Store) names() statefile.File {
+	return statefile.File{Dir: s.Dir, Name: "names.json", Format: 1}
+}
+
+func (s Store) renames() (renames, error) {
+	var r renames
+	err := s.names().Read(&r)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return r, err
+}
+
+// Add stores m under a new id and returns the id. Not while a Rename runs.
 func (s Store) Add(m Message) (string, error) {
 	if s.Dir == "" {
 		return "", errors.New("this service has no folder for messages")
@@ -59,6 +105,11 @@ func (s Store) Add(m Message) (string, error) {
 	if !utf8.ValidString(m.Text) { // JSON would change it
 		return "", errors.New("the message is not valid UTF-8")
 	}
+	r, err := s.renames()
+	if err != nil {
+		return "", err
+	}
+	m.Renames = r.count()
 	for {
 		m.ID = newID()
 		_, err := os.Lstat(filepath.Join(s.Dir, m.ID+".json"))
@@ -75,11 +126,26 @@ func (s Store) Add(m Message) (string, error) {
 	return m.ID, nil
 }
 
-// Get is the message id names, or ErrNone.
+// Get is the message id names, or ErrNone. Its sessions have the names they
+// have now.
 func (s Store) Get(id string) (Message, error) {
 	if !validID.MatchString(id) {
 		return Message{}, ErrNone
 	}
+	r, err := s.renames() // before the message: Prune drops what no message needs
+	if err != nil {
+		return Message{}, err
+	}
+	m, err := s.read(id)
+	if err != nil {
+		return Message{}, err
+	}
+	r.apply(&m)
+	return m, nil
+}
+
+// read is the message id names as its file has it.
+func (s Store) read(id string) (Message, error) {
 	var m Message
 	err := s.file(id).Read(&m)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -115,22 +181,39 @@ func (s Store) Remove(id string) error {
 }
 
 // Prune removes each message read Keep ago, and each whose sender and
-// receiver are both gone. live tells if a session is still here. A file that
-// does not read stays, and is in the error.
+// receiver are both gone, then the renames no message needs. live tells if a
+// session is still here. A file that does not read stays, and is in the error.
 func (s Store) Prune(now time.Time, live func(chains.Member) bool) error {
-	return s.each(func(m Message) error {
+	r, err := s.renames()
+	if err != nil {
+		return err
+	}
+	oldest := r.count()
+	err = s.each(func(m Message) error {
+		written := m.Renames
+		r.apply(&m)
 		old := !m.ReadAt.IsZero() && now.Sub(m.ReadAt) >= Keep
 		if !old && (live(m.From) || live(m.To)) {
+			oldest = min(oldest, written)
 			return nil
 		}
 		return s.Remove(m.ID)
 	})
+	if err != nil || oldest <= r.Gone { // a file that did not read may need them all
+		return err
+	}
+	return s.names().Write(renames{Gone: oldest, List: r.List[oldest-r.Gone:]})
 }
 
 // Members are the sessions that sent or got a message here, each once.
 func (s Store) Members() ([]chains.Member, error) {
+	r, err := s.renames()
+	if err != nil {
+		return nil, err
+	}
 	seen := map[chains.Member]bool{}
-	err := s.each(func(m Message) error {
+	err = s.each(func(m Message) error {
+		r.apply(&m)
 		seen[m.From], seen[m.To] = true, true
 		return nil
 	})
@@ -138,25 +221,21 @@ func (s Store) Members() ([]chains.Member, error) {
 }
 
 // Rename names each session that is a key of now by its value, in every
-// message.
+// message stored so far. It writes one file, however many messages there are.
 func (s Store) Rename(now map[chains.Member]chains.Member) error {
-	return s.each(func(m Message) error {
-		from, sent := now[m.From]
-		to, got := now[m.To]
-		if sent {
-			m.From = from
-		}
-		if got {
-			m.To = to
-		}
-		if !sent && !got {
-			return nil
-		}
-		return s.file(m.ID).Write(m)
-	})
+	r, err := s.renames()
+	if err != nil {
+		return err
+	}
+	var pairs []renamedPair
+	for from, to := range now {
+		pairs = append(pairs, renamedPair{from, to})
+	}
+	r.List = append(r.List, pairs)
+	return s.names().Write(r)
 }
 
-// each calls do with every message, and returns the errors of all.
+// each calls do with every message as its file has it, and returns the errors of all.
 func (s Store) each(do func(Message) error) error {
 	files, err := os.ReadDir(s.Dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -171,7 +250,7 @@ func (s Store) each(do func(Message) error) error {
 		if !ok || !validID.MatchString(id) {
 			continue
 		}
-		m, err := s.Get(id)
+		m, err := s.read(id)
 		if errors.Is(err, ErrNone) { // removed since the folder was read
 			continue
 		}

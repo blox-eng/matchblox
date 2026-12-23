@@ -208,3 +208,102 @@ func TestAMessageFollowsItsSessions(t *testing.T) {
 		t.Fatalf("the second message = %+v, %v", m, err)
 	}
 }
+
+// files are the names and texts of the store's files.
+func files(t *testing.T, s Store) map[string]string {
+	t.Helper()
+	list, err := os.ReadDir(s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, f := range list {
+		b, err := os.ReadFile(filepath.Join(s.Dir, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[f.Name()] = string(b)
+	}
+	return out
+}
+
+// TestARenameRewritesNoMessage: its time is the same for one message and for
+// thousands.
+func TestARenameRewritesNoMessage(t *testing.T) {
+	s := storeOf(t)
+	for range 20 {
+		add(t, s, "hi")
+	}
+	before := files(t, s)
+	if err := s.Rename(map[chains.Member]chains.Member{mem("b"): mem("b2")}); err != nil {
+		t.Fatal(err)
+	}
+	after := files(t, s)
+	if len(after) != len(before)+1 {
+		t.Fatalf("%d files, then %d", len(before), len(after))
+	}
+	for name, text := range before {
+		if after[name] != text {
+			t.Errorf("%s was written again", name)
+		}
+	}
+}
+
+// TestARenameLeavesLaterMessages: a name that comes back is another session's
+// or the same one's again. Only the messages stored before a rename follow it,
+// through each that came since.
+func TestARenameLeavesLaterMessages(t *testing.T) {
+	s := storeOf(t)
+	rename := func(from, to string) {
+		t.Helper()
+		if err := s.Rename(map[chains.Member]chains.Member{mem(from): mem(to)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := add(t, s, "first")
+	rename("b", "b2")
+	later := add(t, s, "later")
+	rename("b2", "b3")
+	if err := s.MarkRead(later, t0); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string, want map[string]string) {
+		t.Helper()
+		for id, to := range want {
+			if m, err := s.Get(id); err != nil || m.To != mem(to) || m.From != mem("a") {
+				t.Fatalf("%s: %q is to %+v, %v; want %s", when, m.Text, m.To, err, to)
+			}
+		}
+	}
+	check("after two renames", map[string]string{first: "b3", later: "b"})
+	if ms, err := s.Members(); err != nil || len(ms) != 3 || !slices.Contains(ms, mem("b3")) || !slices.Contains(ms, mem("b")) {
+		t.Fatalf("members = %v, %v", ms, err)
+	}
+
+	// Prune drops the renames only first needed, and the count goes on.
+	if err := s.Remove(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prune(t0, everyone); err != nil {
+		t.Fatal(err)
+	}
+	if got := files(t, s)["names.json"]; strings.Contains(got, `"b2"`) {
+		t.Fatalf("the names after a prune: %s", got)
+	}
+	last := add(t, s, "last")
+	rename("b", "b4")
+	check("after the prune", map[string]string{later: "b4", last: "b4"})
+}
+
+// TestBrokenNamesGiveNoMessage: without the renames, a message could go to a
+// session it is not for.
+func TestBrokenNamesGiveNoMessage(t *testing.T) {
+	s := storeOf(t)
+	id := add(t, s, "hi")
+	if err := os.WriteFile(filepath.Join(s.Dir, "names.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.Get(id); err == nil {
+		t.Fatalf("got %+v", m)
+	}
+}

@@ -421,9 +421,14 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 	return proto.Result{Note: fmt.Sprintf("%s waits for recover: your line waits in its inbox (%d now)", w.Name, n)}
 }
 
-// storeMessage stores text from sender to to.
+// storeMessage stores text from sender to to. messageFiles keeps it out of a
+// read of the members, which would miss it, and the renames noted before it
+// go first: they are not its own.
 func (s *Service) storeMessage(sender, to sample.Session, text string, now time.Time) (messages.Message, error) {
 	m := messages.Message{At: now, From: memberOf(sender), FromName: sender.Name, To: memberOf(to), ToName: to.Name, Text: text}
+	s.messageFiles.Lock()
+	defer s.messageFiles.Unlock()
+	s.writeMoves()
 	var err error
 	if m.ID, err = s.Messages.Add(m); err != nil {
 		return m, err

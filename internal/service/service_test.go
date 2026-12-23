@@ -1705,6 +1705,7 @@ func TestServeWaitsForTheRunsOffTheLoop(t *testing.T) {
 	for name, run := range map[string]func(s *Service) *lone{
 		"typing": func(s *Service) *lone { return &s.restRun },
 		"git":    func(s *Service) *lone { return &s.headRun },
+		"rename": func(s *Service) *lone { return &s.moveRun },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTest(t, time.Hour)

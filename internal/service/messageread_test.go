@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -429,5 +431,93 @@ func TestAMessageStaysWithItsRecord(t *testing.T) {
 	s.pruneRun.wait()
 	if ids := storedIDs(t, s); len(ids) != 1 {
 		t.Fatalf("stored %q", ids)
+	}
+}
+
+// TestASampleWaitsForNoMessageFile: a clear while the files are busy, as in
+// the hourly prune, holds up no sample. The receiver still reads its message
+// at once by its new id, and another session does not.
+func TestASampleWaitsForNoMessageFile(t *testing.T) {
+	h, id, text := readHost(t)
+	h.s.messageFiles.Lock()
+	unlock := sync.OnceFunc(h.s.messageFiles.Unlock)
+	defer unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.s.publish(sample.Snapshot{At: night0, Sessions: []sample.Session{
+			{Agent: "claude", Pane: "%1", PID: 101, Start: 1, SessionID: "s1", Name: "peer-send"},
+			{Agent: "claude", Pane: "%2", PID: 102, Start: 1, SessionID: "s2-new", Name: "mate"},
+			{Agent: "claude", Pane: "%3", PID: 103, Start: 1, SessionID: "s3", Name: "stranger"},
+		}}, func(state.Doc) {})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		unlock()
+		<-done
+		t.Fatal("the sample waited for the message files")
+	}
+	unlock()
+	if res := readAs(t, h, 203, proto.ClientCLI, "", id); res.Err != messages.ErrNone.Error() {
+		t.Fatalf("a stranger: %+v", res)
+	}
+	if res := readAs(t, h, 202, proto.ClientCLI, "", id); res.Err != "" || res.Text != text {
+		t.Fatalf("the receiver, by its new id: %+v", res)
+	}
+}
+
+// TestAPruneSeesAClear: a message of a session that cleared just before the
+// hourly prune is not one of a session that is gone.
+func TestAPruneSeesAClear(t *testing.T) {
+	h, _, _ := readHost(t)
+	h.s.mu.Lock()
+	h.s.prunedAt = time.Time{}
+	h.s.mu.Unlock()
+	h.s.publish(sample.Snapshot{At: night0, Sessions: []sample.Session{ // the sender is gone
+		{Agent: "claude", Pane: "%2", PID: 102, Start: 1, SessionID: "s2-new", Name: "mate"},
+	}}, func(state.Doc) {})
+	h.s.pruneRun.wait()
+	if n := len(storedIDs(t, h.s)); n != 1 {
+		t.Fatalf("%d messages after the prune", n)
+	}
+}
+
+// TestAMessageStoredDuringAReadOfTheMembers: the folder is listed before the
+// message is there. Its sessions are still known, so a clear renames them.
+func TestAMessageStoredDuringAReadOfTheMembers(t *testing.T) {
+	h, _, _ := readHost(t)
+	pipe := filepath.Join(h.s.Messages.Dir, "maaaaaa.json") // the read of it waits for a writer
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.s.mu.Lock()
+	h.s.messageMembers = nil
+	h.s.mu.Unlock()
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		h.s.readMessageMembers()
+	}()
+	w, err := os.OpenFile(pipe, os.O_WRONLY, 0) // returns once the read is at the pipe
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, to := sample.Session{Pane: "%3", SessionID: "s3"}, sample.Session{Pane: "%4", SessionID: "s4"}
+	stored := make(chan error, 1)
+	go func() {
+		_, err := h.s.storeMessage(from, to, "hi", night0)
+		stored <- err
+	}()
+	time.Sleep(100 * time.Millisecond) // the store ends now, or waits for the read
+	w.Close()
+	<-read
+	if err := <-stored; err != nil {
+		t.Fatal(err)
+	}
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	if !h.s.messageMembers[memberOf(from)] || !h.s.messageMembers[memberOf(to)] {
+		t.Fatalf("the sessions are not among %v", h.s.messageMembers)
 	}
 }

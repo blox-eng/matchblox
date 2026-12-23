@@ -199,7 +199,7 @@ func TestAMessageThatCannotBeStoredIsNotSent(t *testing.T) {
 
 func storedIDs(t *testing.T, s *Service) []string {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(s.Messages.Dir, "*"))
+	files, err := filepath.Glob(filepath.Join(s.Messages.Dir, "m??????.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
