@@ -6,6 +6,17 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A removed phone's mode pick ends.** A mode picked during a turn no longer
+  runs after you remove the phone that picked it, also on another machine.
+  The session says why. Update each machine that a phone reaches.
+- **A failed mode switch steps out of a mode that runs without asking.** It
+  could stop there on the way to the mode you picked. When a menu hides the
+  mode, the words name the last one.
+- **The chat shows all that a Codex call ran.** Code beside a patch was
+  hidden. Such a call now shows as its code, not as a diff.
+
 ## [0.90.0] - 2026-12-23
 
 ### Added
