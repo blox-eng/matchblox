@@ -210,9 +210,9 @@ func TestSendNamesThePaneAndTheSender(t *testing.T) {
 }
 
 // TestSendReadsStandardInput: "-" alone sends what comes on standard input,
-// as it is.
+// as it is but for the line break at its end.
 func TestSendReadsStandardInput(t *testing.T) {
-	text := "does this touch the table?\n\n\tyes: \"orders\" - and more\n"
+	text := "does this touch the table?\n\n\tyes: \"orders\" - and more"
 	words, err := sendWords([]string{"api", "-"}, strings.NewReader(text))
 	if err != nil {
 		t.Fatal(err)
@@ -220,6 +220,12 @@ func TestSendReadsStandardInput(t *testing.T) {
 	a, err := handAct(cliDoc(), "send", words, 0, "", "%9")
 	if err != nil || a.RecID != "message:%3" || a.Text != text {
 		t.Fatalf("%+v %v", a, err)
+	}
+	// A pipe ends its text with a line break, and the person's own send is one line.
+	for in, want := range map[string]string{"hi\n": "hi", "hi\r\n": "hi", "hi\n\n": "hi\n", "hi\r": "hi\r", "\nhi": "\nhi"} {
+		if got, err := sendWords([]string{"api", "-"}, strings.NewReader(in)); err != nil || got[1] != want {
+			t.Errorf("%q goes as %q, %v; want %q", in, got, err, want)
+		}
 	}
 	for name, words := range map[string][]string{"words": {"api", "a", "-", "b"}, "no words": {"api"}} {
 		if got, err := sendWords(words, strings.NewReader(text)); err != nil || !slices.Equal(got, words) {

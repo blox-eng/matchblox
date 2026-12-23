@@ -887,7 +887,11 @@ func sendWords(words []string, stdin io.Reader) ([]string, error) {
 	case !utf8.Valid(b): // JSON would change it on its way
 		return nil, errors.New("send: standard input is not UTF-8 text")
 	}
-	return []string{words[0], string(b)}, nil
+	text, cut := strings.CutSuffix(string(b), "\n") // the end of what a command prints
+	if cut {
+		text = strings.TrimSuffix(text, "\r")
+	}
+	return []string{words[0], text}, nil
 }
 
 // cliReadMessage prints the text of the message words names, and nothing

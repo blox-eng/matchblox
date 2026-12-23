@@ -197,7 +197,7 @@ repository's `origin`. The line carries the tag `[from <name> <pane>]`, which
 matchblox writes from the pane it found itself.
 
 A message has up to 32,000 characters, with line breaks. `matchblox send
-<who> -` reads it from standard input. One line of up to 400 characters
+<who> -` reads it from standard input, without the line break at its end. One line of up to 400 characters
 arrives whole. A longer one arrives as its start and a command:
 
 ```text
