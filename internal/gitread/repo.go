@@ -51,6 +51,9 @@ func (r *repo) take(n int64) error {
 
 var errNotRepo = errors.New("gitread: not a git repository")
 
+// ErrNoRepo is the answer for a folder with no .git in it or above it.
+var ErrNoRepo = fmt.Errorf("%w, and in none", errNotRepo)
+
 // open finds the repository dir is in and opens it, refused when it needs
 // what the reader does not do.
 func open(ctx context.Context, dir string) (*repo, error) {
@@ -190,7 +193,7 @@ func discover(dir string) (top, gitDir string, err error) {
 			return "", "", err
 		}
 		if filepath.Dir(p) == p {
-			return "", "", errNotRepo
+			return "", "", ErrNoRepo
 		}
 	}
 }

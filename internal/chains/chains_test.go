@@ -292,8 +292,7 @@ func TestALineToAWaitingMateOutlivesARestart(t *testing.T) {
 		s.Post(mem("b"), "news "+strconv.Itoa(i), t0)
 	}
 	s.PostLine(mem("b"), Item{From: mem("a"), Text: "[from a %a] the fix is on main", At: t0})
-	want, _ := s.TakeLine(mem("b"))
-	s.PostLine(mem("b"), Item{From: mem("a"), Text: want.Text, At: t0})
+	want := s.Lines(mem("b"))[0]
 	path := filepath.Join(t.TempDir(), "chains.json")
 	if err := s.Save(path); err != nil {
 		t.Fatal(err)
@@ -305,9 +304,12 @@ func TestALineToAWaitingMateOutlivesARestart(t *testing.T) {
 	if n, full := got.InboxCount(mem("b")); n != NewsMax+1 || !full {
 		t.Fatalf("after a restart b's inbox holds %d, full %v; want %d, full", n, full, NewsMax+1)
 	}
-	it, ok := got.TakeLine(mem("b"))
-	if !ok || it.Text != want.Text || !it.At.Equal(want.At) || it.From != want.From {
-		t.Fatalf("after a restart b's line = %+v, %v; want %+v", it, ok, want)
+	lines := got.Lines(mem("b"))
+	if len(lines) != 1 || lines[0].Text != want.Text || !lines[0].At.Equal(want.At) || lines[0].From != want.From {
+		t.Fatalf("after a restart b's lines = %+v; want %+v", lines, want)
+	}
+	if !got.TakeLine(mem("b"), lines[0]) || got.TakeLine(mem("b"), lines[0]) || got.HasLine(mem("b")) {
+		t.Fatal("a line is taken once")
 	}
 	got.Post(mem("b"), "after", t0) // a loaded inbox takes more
 	if n, _ := got.InboxCount(mem("b")); n != NewsMax {

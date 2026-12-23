@@ -1,10 +1,13 @@
 package service
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/gitremote"
 )
 
@@ -24,22 +27,24 @@ type ownerRead struct {
 }
 
 // repoOwner is the GitHub owner of the repository that cwd is in, by its
-// remote origin: "" when it has none, or it cannot be read. It runs git, so
-// callers must not hold mu.
-func (s *Service) repoOwner(cwd string) string {
-	if cwd == "" {
-		return ""
-	}
+// remote origin: "" when it has none. An error: it cannot be read now. It
+// runs git, so callers must not hold mu.
+func (s *Service) repoOwner(cwd string) (string, error) {
 	now := s.now()
 	s.owners.mu.Lock()
 	r, ok := s.owners.read[cwd]
 	s.owners.mu.Unlock()
 	if ok && now.Sub(r.at) < ownerFor {
-		return r.owner
+		return r.owner, nil
 	}
 	url, err := s.readGit(cwd, "remote", "get-url", "origin")
-	if err != nil {
-		return "" // not kept: the next ask reads again
+	if err != nil { // not kept: the next ask reads again
+		if errors.Is(err, gitread.ErrNoRepo) {
+			_, err = os.Stat(cwd) // a folder that is gone had one, maybe
+		} else if errors.Is(err, gitread.ErrNoRemote) {
+			err = nil
+		}
+		return "", err
 	}
 	owner := githubOwner(url)
 	s.owners.mu.Lock()
@@ -53,7 +58,7 @@ func (s *Service) repoOwner(cwd string) string {
 		}
 	}
 	s.owners.read[cwd] = ownerRead{owner, now}
-	return owner
+	return owner, nil
 }
 
 // githubOwner is the owner that a remote on github.com names, in lower case

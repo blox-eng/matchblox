@@ -2,6 +2,9 @@ package service
 
 import (
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -259,16 +262,16 @@ func TestAnOwnerIsKeptForAMinute(t *testing.T) {
 		want  string
 	}{{0, acmeAPI, "acme"}, {59 * time.Second, globex, "acme"}, {time.Minute, globex, "globex"}} {
 		now, remotes["%1"] = night0.Add(c.after), c.url
-		if got := h.s.repoOwner("/src/%1"); got != c.want {
-			t.Fatalf("after %s the owner = %q, want %q", c.after, got, c.want)
+		if got, err := h.s.repoOwner("/src/%1"); got != c.want || err != nil {
+			t.Fatalf("after %s the owner = %q, %v, want %q", c.after, got, err, c.want)
 		}
 	}
-	if got := h.s.repoOwner("/src/none"); got != "" {
-		t.Fatalf("a folder with no remote has the owner %q", got)
+	if got, err := h.s.repoOwner("/src/none"); got != "" || err == nil {
+		t.Fatalf("a folder that cannot be read has the owner %q, %v", got, err)
 	}
 	remotes["none"] = acmeAPI
-	if got := h.s.repoOwner("/src/none"); got != "acme" {
-		t.Fatalf("a failed read was kept: %q", got)
+	if got, err := h.s.repoOwner("/src/none"); got != "acme" || err != nil {
+		t.Fatalf("a failed read was kept: %q, %v", got, err)
 	}
 }
 
@@ -330,5 +333,83 @@ func TestALineFollowsItsSendersClear(t *testing.T) {
 	s.heard(d)
 	if got := chainInbox(s, one); len(got) != 1 || !strings.Contains(got[0], "two got your line") {
 		t.Fatalf("one heard %q", got)
+	}
+}
+
+// TestAFailedOwnerReadKeepsTheLine: an owner that cannot be read just then,
+// of either side, is no refusal. The line waits, its sender hears nothing,
+// and it goes once the owner can be read. A line of another sender passes it.
+func TestAFailedOwnerReadKeepsTheLine(t *testing.T) {
+	for _, agent := range []string{"claude", "codex", "hook"} {
+		for _, fails := range []string{"/src/%1", "/src/%2"} {
+			t.Run(agent+" "+fails, func(t *testing.T) {
+				mate := busyMate
+				if agent == "codex" {
+					mate.Agent = "codex"
+				}
+				h := ownerHost(t, mate, map[string]string{"%1": acmeAPI, "%2": acmeWeb, "%3": acmeWeb})
+				h.s.act(t.Context(), proto.Act{RecID: proto.ChainPrefix + "-", From: "%1"}) // only the owner links them
+				if res := h.send(t, "%2", "one"); res.Err != "" {
+					t.Fatalf("%+v", res)
+				}
+				if res := h.s.act(t.Context(), proto.Act{RecID: "message:%2", Confirm: "y", Text: "two", From: "%3", FromKnown: true, FromPlaced: true}); res.Err != "" {
+					t.Fatalf("%+v", res)
+				}
+				h.s.Now = func() time.Time { return night0.Add(ownerFor) } // the owners are read again
+				git, failing := h.s.Git, true
+				h.s.Git = func(dir string, args ...string) (string, error) {
+					if failing && dir == fails {
+						return "", errors.New("timed out")
+					}
+					return git(dir, args...)
+				}
+				mate.Status, mate.Busy = "idle", false
+				h.publish(mate)
+				hears := func() string {
+					if agent == "hook" {
+						d := h.s.news(proto.News{Pane: "%2"})
+						h.s.heard(d)
+						return d.text
+					}
+					before := len(h.keys())
+					h.s.deliverAtRest(night0)
+					return strings.Join(typedLine(h.keys()[before:]), "\n")
+				}
+				got := hears()
+				if strings.Contains(got, "] one") || strings.Contains(got, "] two") != (fails == "/src/%1") {
+					t.Fatalf("while the owner cannot be read, mate heard %q", got)
+				}
+				if told := h.heardBy("s1"); len(told) != 0 {
+					t.Fatalf("the sender heard %q", told)
+				}
+				failing = false
+				h.s.mu.Lock()
+				delete(h.s.sentAt, "%2") // the turn of the line that went is over
+				h.s.mu.Unlock()
+				if got := hears(); !strings.Contains(got, "[from peer-send %1] one") {
+					t.Fatalf("once it can be read, mate heard %q", got)
+				}
+			})
+		}
+	}
+}
+
+// TestADefiniteOwnerAnswer: a folder in no repository, and a repository with
+// no origin, have no owner. One that is gone, or a broken one, cannot tell.
+func TestADefiniteOwnerAnswer(t *testing.T) {
+	s := newTest(t, time.Hour)
+	s.Git = nil
+	noOrigin, broken := t.TempDir(), t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", noOrigin).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: /none/such\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := t.TempDir()
+	for dir, definite := range map[string]bool{plain: true, noOrigin: true, broken: false, filepath.Join(plain, "gone"): false, "": false} {
+		if owner, err := s.repoOwner(dir); owner != "" || (err == nil) != definite {
+			t.Errorf("%q: owner %q, %v; definite: %v", dir, owner, err, definite)
+		}
 	}
 }

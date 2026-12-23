@@ -236,18 +236,31 @@ func (s *Service) deliverAtRest(now time.Time) {
 	}
 }
 
-// typeWaiting types the oldest line in x's inbox, and tells its sender what
-// came of it. The caller claimed x's pane.
+// typeWaiting types the oldest line in x's inbox, past those whose owner
+// cannot be read now, and tells its sender what came of it. The caller claimed
+// x's pane.
 func (s *Service) typeWaiting(x sample.Session, now time.Time) {
 	me := memberOf(x)
 	s.mu.Lock()
-	it, ok := s.chainsLocked().TakeLine(me)
+	lines := s.chainsLocked().Lines(me)
 	s.mu.Unlock()
-	if !ok {
+	var no noReach
+	i := slices.IndexFunc(lines, func(it chains.Item) bool {
+		no = s.mayStillReach(it, x) // it runs git: the lines stay in the inbox meanwhile
+		return !no.unread
+	})
+	if i < 0 {
+		return
+	}
+	it := lines[i]
+	s.mu.Lock()
+	ok := s.chainsLocked().TakeLine(me, it)
+	s.mu.Unlock()
+	if !ok { // a hook heard it since
 		return
 	}
 	note := ""
-	if no := s.mayStillReach(it, x); no.late != "" {
+	if no.late != "" {
 		note = didNotGet(x.Name, no.late)
 	} else {
 		tag, _, _ := strings.Cut(it.Text, "] ")

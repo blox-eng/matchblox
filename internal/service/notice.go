@@ -79,12 +79,16 @@ func (s *Service) news(n proto.News) delivery {
 	s.mu.Unlock()
 	// Out of mu: it may run git.
 	var lost []chains.Lost
+	var waits []chains.Item
 	d.taken.Items = slices.DeleteFunc(d.taken.Items, func(it chains.Item) bool {
 		if it.From == (chains.Member{}) {
 			return false
 		}
 		no := s.mayStillReach(it, x)
-		if no.late != "" {
+		switch {
+		case no.unread:
+			waits = append(waits, it)
+		case no.late != "":
 			lost = append(lost, chains.Lost{To: d.me, Item: it, Why: no.late})
 		}
 		return no.late != ""
@@ -109,7 +113,7 @@ func (s *Service) news(n proto.News) delivery {
 	}
 	inbox, now, later := inboxNews(d.taken, newsMax-newsLen(strings.Join(blocks, "")+task))
 	d.taken = now
-	st.GiveBack(d.me, chains.Taken{Items: later})
+	st.GiveBack(d.me, chains.Taken{Items: append(waits, later...)})
 	for _, b := range []string{inbox, task} {
 		if b != "" {
 			blocks = append(blocks, b)

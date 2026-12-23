@@ -625,20 +625,24 @@ func (s *Store) HasLine(m Member) bool {
 	return slices.ContainsFunc(s.inbox[m.key()], func(it Item) bool { return !it.isNews() })
 }
 
-// TakeLine takes the oldest line a match sent from m's inbox, and leaves
-// its news.
-func (s *Store) TakeLine(m Member) (Item, bool) {
+// Lines are the lines matches sent that wait in m's inbox, oldest first.
+func (s *Store) Lines(m Member) []Item {
+	return slices.DeleteFunc(slices.Clone(s.inbox[m.key()]), Item.isNews)
+}
+
+// TakeLine takes line, one of Lines, from m's inbox. It tells if it was there
+// still.
+func (s *Store) TakeLine(m Member, line Item) bool {
 	k := m.key()
-	i := slices.IndexFunc(s.inbox[k], func(it Item) bool { return !it.isNews() })
+	i := slices.IndexFunc(s.inbox[k], func(it Item) bool { return it.seq == line.seq })
 	if i < 0 {
-		return Item{}, false
+		return false
 	}
-	it := s.inbox[k][i]
 	s.inbox[k] = slices.Delete(slices.Clone(s.inbox[k]), i, i+1)
 	if len(s.inbox[k]) == 0 {
 		s.empty(k)
 	}
-	return it, true
+	return true
 }
 
 // TakeLost empties the sent lines lost since it last ran.
