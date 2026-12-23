@@ -201,7 +201,7 @@ func TestTakeOutPicksTheLiveMemberAtAReusedPane(t *testing.T) {
 func TestASwitchCutByALostServerTakesNoNewAgent(t *testing.T) {
 	s, one, _ := rebootPair(t)
 	s.mu.Lock()
-	s.chainsLocked().Move(memberOf(one), time.Now())
+	s.chainsLocked().Move(memberOf(one), "", time.Now())
 	s.mu.Unlock()
 	loseServer(s)
 	other := sample.Session{Pane: "%1", PID: 300, Start: 300, SessionID: "x", Name: "other", Agent: "claude", Target: "other:1.0", Cwd: "/src/other"}

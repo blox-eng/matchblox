@@ -218,6 +218,84 @@ func TestAMessageOutlivesASwitch(t *testing.T) {
 	}
 }
 
+// TestAReusedPaneTakesNoPlace: a session that shows in a switched one's pane
+// takes its chain, its waiting line and its messages only when the switch can
+// have started it: in its time, and on its tmux server.
+func TestAReusedPaneTakesNoPlace(t *testing.T) {
+	for name, c := range map[string]struct {
+		shows   time.Duration // after the switch
+		started time.Duration // the same, 0: not known
+		server  string
+		takes   bool
+	}{
+		"in time":                              {shows: time.Minute, server: "100", takes: true},
+		"in time, by its start":                {shows: time.Minute, started: time.Second, server: "100", takes: true},
+		"started in time, seen late":           {shows: time.Hour, started: time.Second, server: "100", takes: true},
+		"late":                                 {shows: moveLandsIn + time.Second, server: "100"},
+		"late, by its start":                   {shows: time.Hour, started: 30 * time.Minute, server: "100"},
+		"started before the switch":            {shows: time.Second, started: -time.Minute, server: "100"},
+		"on another server":                    {shows: time.Second, server: "200"},
+		"on another server, by its start also": {shows: time.Second, started: time.Millisecond, server: "200"},
+	} {
+		for _, chained := range []bool{true, false} {
+			s, _ := switchTest(t)
+			clock := night0
+			s.Now = func() time.Time { return clock }
+			s.ChainsPath = filepath.Join(t.TempDir(), "chains.json")
+			publish := func(server string, work sample.Session) {
+				snap := lifeSnap(false)
+				snap.Sessions = append(slices.Clone(snap.Sessions[1:]), work)
+				for i := range snap.Panes {
+					snap.Panes[i].Socket, snap.Panes[i].Server, snap.Panes[i].ServerStart = "/tmp/sock", server, "1"+server
+				}
+				s.publish(snap, func(state.Doc) {})
+			}
+			from, to := lifeSnap(false).Sessions[2], lifeSnap(false).Sessions[0]
+			publish("100", to)
+			if chained {
+				if res := chainFrom(t, s, "%1", proto.ChainPrefix+"%3"); res.Err != "" {
+					t.Fatalf("%+v", res)
+				}
+			}
+			m, err := s.storeMessage(from, to, "the whole text", night0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.postMessage("", to, chains.Item{At: night0, Text: "[from cx %3] hi", From: memberOf(from), Owner: "acme", ID: m.ID}); err != nil {
+				t.Fatal(err)
+			}
+			if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "codex"})); res.Err != "" {
+				t.Fatal(res.Err)
+			}
+			chainInbox(s, from)
+			clock = night0.Add(c.shows)
+			codex := sample.Session{Agent: "codex", PID: 201, Start: 1, Pane: "%1", Cwd: "/work/app", SessionID: "c1", Name: "work", Status: "idle"}
+			if c.started != 0 {
+				codex.Started = night0.Add(c.started)
+			}
+			publish(c.server, codex)
+			publish(c.server, codex)
+
+			s.mu.Lock()
+			st := s.chainsLocked()
+			lines, teams, moves := st.HasLine(memberOf(codex)), len(st.TeamsOf(memberOf(codex))), len(st.Moves)
+			s.mu.Unlock()
+			if lines != c.takes || teams != 0 != (c.takes && chained) || moves != 0 {
+				t.Errorf("%s, chained %v: a line waits for it: %v, its chains: %d, moves: %d", name, chained, lines, teams, moves)
+			}
+			s.PeerPane = func(int) string { return "%1" }
+			s.procs = procTree(t, "5 1 5 tmux", "11 5 11 zsh", "201 11 11 codex", "301 201 11 matchblox")
+			if res := actOver(t, s, 301, proto.ClientCLI, proto.Act{RecID: proto.ReadPrefix + m.ID}); (res.Text != "") != c.takes {
+				t.Errorf("%s, chained %v: it read %+v", name, chained, res)
+			}
+			heard := slices.ContainsFunc(chainInbox(s, from), func(l string) bool { return strings.Contains(l, "did not get your line") })
+			if heard == c.takes {
+				t.Errorf("%s, chained %v: the sender heard of a lost line: %v", name, chained, heard)
+			}
+		}
+	}
+}
+
 // TestASwitchWithNoNewAgentLeavesItsMessages: the switch started none, so an
 // agent that shows in the pane later is not the receiver.
 func TestASwitchWithNoNewAgentLeavesItsMessages(t *testing.T) {

@@ -2120,9 +2120,11 @@ func TestASwitchKeepsTheChain(t *testing.T) {
 		t.Fatalf("while the pane starts the new agent: %+v", doc.Chains)
 	}
 	codex := sample.Session{Agent: "codex", PID: 201, Start: 9, Pane: "%1", Target: "app:1.1", Cwd: "/work/app", Name: "work", Status: "idle"}
-	*clock = clock.Add(10 * time.Minute) // no id read yet: a Codex chat before its first turn
-	if doc := switchSample(s, &codex); doc.Chains == nil || len(doc.Chains.Chains) != 1 {
-		t.Fatalf("before the new agent's id: %+v", doc.Chains)
+	for range 2 { // no id read yet: a Codex chat before its first turn, which may take long
+		if doc := switchSample(s, &codex); doc.Chains == nil || len(doc.Chains.Chains) != 1 {
+			t.Fatalf("before the new agent's id: %+v", doc.Chains)
+		}
+		*clock = clock.Add(10 * time.Minute)
 	}
 	codex.SessionID = "c1"
 	doc := switchSample(s, &codex)

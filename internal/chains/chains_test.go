@@ -709,7 +709,7 @@ func TestAGoneMatchsLeftoverNewsIsDropped(t *testing.T) {
 func TestRestampMovesTheClock(t *testing.T) {
 	var s Store
 	chainOf(t, &s, "a", "b")
-	s.Move(mem("a"), t0)
+	s.Move(mem("a"), "", t0)
 	s.Restamp(mem("a"), t0.Add(time.Minute))
 	if mv, ok := s.Moving(mem("a")); !ok || !mv.At.Equal(t0.Add(time.Minute)) {
 		t.Fatalf("move = %+v %v", mv, ok)
@@ -723,7 +723,7 @@ func TestRestampMovesTheClock(t *testing.T) {
 func TestPruneTellsAMoveThatNeverLanded(t *testing.T) {
 	var s Store
 	chainOf(t, &s, "a", "b", "c")
-	s.Move(mem("a"), t0)
+	s.Move(mem("a"), "", t0)
 	left := s.Prune(func(m Member) bool { return m.SessionID == "c" }, t0)
 	if len(left) != 2 || !left[0].Moving || left[1].Moving {
 		t.Fatalf("left = %+v", left)

@@ -367,9 +367,11 @@ func (s *Service) pruneChainsLocked(now time.Time, prev []sample.Session) error 
 		_, other := s.sessionAtLocked(m.Pane)
 		mv, moving := st.Moving(m)
 		switch {
-		case other && !moving:
-			return false // another agent runs in its pane: it is not this match
-		case !other && moving && now.Sub(mv.At) > moveLandsIn:
+		case other:
+			if _, ok := s.switchedToLocked(st, m); !ok {
+				return false // another agent runs in its pane: it is not this match
+			}
+		case moving && now.Sub(mv.At) > moveLandsIn:
 			return false // the switch started no agent
 		}
 		st.MarkUnseen(m, now)
@@ -488,7 +490,7 @@ func (s *Service) refreshMembersLocked(st *chains.Store) bool {
 func (s *Service) moveChainsLocked(x sample.Session, on bool) error {
 	st, m := s.chainsLocked(), memberOf(x)
 	if on {
-		st.Move(m, s.now())
+		st.Move(m, s.serverOfLocked(m.Pane), s.now())
 	} else {
 		st.Stay(m)
 	}
@@ -515,14 +517,35 @@ const moveLandsIn = 2 * time.Minute
 // shows there with another pid or start, with or without a session id.
 // Callers hold mu.
 func (s *Service) switchedToLocked(st *chains.Store, m chains.Member) (sample.Session, bool) {
-	if _, ok := st.Moving(m); !ok {
+	mv, ok := st.Moving(m)
+	if !ok {
 		return sample.Session{}, false
 	}
 	x, ok := s.sessionAtLocked(m.Pane)
 	if !ok || x.PID == m.PID && x.Start == m.Start {
 		return sample.Session{}, false
 	}
+	// Pane ids come again, and a person may start an agent there later: only
+	// one that started in the switch's time is its agent.
+	started := x.Started
+	if started.IsZero() { // its agent does not say: a sample sees it soon after
+		started = s.now()
+	}
+	if started.Before(mv.Since) || started.Sub(mv.At) > moveLandsIn || mv.Server != "" && mv.Server != s.serverOfLocked(m.Pane) {
+		return sample.Session{}, false
+	}
 	return x, true
+}
+
+// serverOfLocked is the tmux server that pane is on, "" when the sample does
+// not say. Callers hold mu.
+func (s *Service) serverOfLocked(pane string) string {
+	for _, p := range s.cur.Panes {
+		if p.ID == pane && p.Server != "" {
+			return recovery.Server(p.Server, p.ServerStart)
+		}
+	}
+	return ""
 }
 
 // nameLocked is the name of m, which may be gone since the sample prev:

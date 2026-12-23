@@ -131,10 +131,14 @@ type Left struct {
 }
 
 // Move is a switch that starts another agent in From's pane: the new agent
-// takes From's place when it shows there.
+// takes From's place when it shows there. At is when its wait began, Since
+// when the switch did, and Server the tmux server of the pane, "" when it is
+// not known: another server gives the same pane id again.
 type Move struct {
-	From Member    `json:"from"`
-	At   time.Time `json:"at"`
+	From   Member    `json:"from"`
+	At     time.Time `json:"at"`
+	Since  time.Time `json:"since,omitzero"`
+	Server string    `json:"server,omitempty"`
 }
 
 // Store is every chain of a host. The exported fields and the inboxes are
@@ -346,11 +350,12 @@ func (s *Store) SetOff(m Member, off bool) {
 	}
 }
 
-// Move records that a switch starts another agent in m's pane at now. Also
+// Move records that a switch starts another agent in m's pane, on the tmux
+// server named, at now. Also
 // for a match that nothing here names: its stored messages move with it.
-func (s *Store) Move(m Member, now time.Time) {
+func (s *Store) Move(m Member, server string, now time.Time) {
 	s.Stay(m)
-	s.Moves = append(s.Moves, Move{From: m, At: now})
+	s.Moves = append(s.Moves, Move{From: m, At: now, Since: now, Server: server})
 }
 
 // Stay drops the move of m: its switch did not happen, or its new agent
