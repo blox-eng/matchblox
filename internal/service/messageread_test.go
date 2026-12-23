@@ -29,7 +29,7 @@ func readHost(t *testing.T) (h *sendHost, id, text string) {
 		"12 5 12 zsh", "102 12 12 claude", "202 102 12 matchblox",
 		"13 5 13 zsh", "103 13 13 claude", "203 103 13 matchblox",
 		"14 5 14 zsh", "104 14 14 claude", "204 104 14 matchblox",
-		"70 1 70 zsh", "77 70 70 matchblox", "88 1 88 matchblox")
+		"60 1 60 sshd", "70 60 70 zsh", "77 70 70 matchblox", "88 1 88 matchblox")
 	text = strings.Repeat("a line of it\n", 50)
 	if res := h.send(t, "%2", text); res.Err != "" {
 		t.Fatalf("%+v", res)
@@ -132,16 +132,18 @@ func TestAnAgentTheSampleMissedReadsNothing(t *testing.T) {
 		pane string
 		tree []string
 	}{
-		"in a pane no sample listed": {"%9", []string{"9 1 9 zsh", "300 9 9 claude", "301 300 9 matchblox"}},
-		"its script runs in node":    {"%9", []string{"9 1 9 zsh", "300 9 9 node /opt/bin/codex", "301 300 9 matchblox"}},
-		"a print run":                {"%9", []string{"9 1 9 zsh", "300 9 9 node /opt/cursor-agent -p hi", "301 300 9 matchblox"}},
-		"a daemon":                   {"%9", []string{"9 1 9 zsh", "300 9 9 codex app-server", "301 300 9 matchblox"}},
-		"in a plain terminal":        {"", []string{"9 1 9 zsh", "300 9 9 claude", "301 300 9 matchblox"}},
-		"it left the agent's tree":   {"", []string{"9 1 9 zsh", "300 9 9 claude", "301 1 9 matchblox"}},
-		"its parent cannot be read":  {"%9", []string{"9 1 9 zsh", "301 300 301 matchblox"}},
+		"in a pane no sample listed": {"%9", []string{"5 1 5 tmux", "9 5 9 zsh", "300 9 9 claude", "301 300 9 matchblox"}},
+		"its script runs in node":    {"%9", []string{"5 1 5 tmux", "9 5 9 zsh", "300 9 9 node /opt/bin/codex", "301 300 9 matchblox"}},
+		"a print run":                {"%9", []string{"5 1 5 tmux", "9 5 9 zsh", "300 9 9 node /opt/cursor-agent -p hi", "301 300 9 matchblox"}},
+		"a daemon":                   {"%9", []string{"5 1 5 tmux", "9 5 9 zsh", "300 9 9 codex app-server", "301 300 9 matchblox"}},
+		"in a plain terminal":        {"", []string{"5 1 5 tmux", "9 5 9 zsh", "300 9 9 claude", "301 300 9 matchblox"}},
+		"it left the agent's tree":   {"", []string{"5 1 5 tmux", "9 5 9 zsh", "300 9 9 claude", "301 1 9 matchblox"}},
+		"its agent left a terminal":  {"", []string{"300 1 300 bash", "301 300 300 matchblox"}},
+		"and systemd took it over":   {"", []string{"8 1 8 systemd", "300 8 300 bash", "301 300 300 matchblox"}},
+		"its parent cannot be read":  {"%9", []string{"5 1 5 tmux", "9 5 9 zsh", "301 300 301 matchblox"}},
 		"it cannot be read":          {"%9", nil},
-		"in the receiver's pane":     {"%2", []string{"12 1 12 zsh", "300 12 12 claude", "301 300 12 matchblox"}},
-		"there, out of its tree":     {"%2", []string{"12 1 12 zsh", "300 12 12 claude", "301 1 12 matchblox"}},
+		"in the receiver's pane":     {"%2", []string{"5 1 5 tmux", "12 5 12 zsh", "300 12 12 claude", "301 300 12 matchblox"}},
+		"there, out of its tree":     {"%2", []string{"5 1 5 tmux", "12 5 12 zsh", "300 12 12 claude", "301 1 12 matchblox"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, id, _ := readHost(t)
@@ -155,12 +157,20 @@ func TestAnAgentTheSampleMissedReadsNothing(t *testing.T) {
 			}
 		})
 	}
-	h, id, text := readHost(t)
-	h.s.PeerPane = func(int) string { return "%9" }
-	h.s.procs = procTree(t, "9 1 9 zsh", "301 9 9 matchblox")
-	for _, client := range []string{proto.ClientCLI, proto.ClientConsole} {
-		if res := readAs(t, h, read, client, "", id); res.Err != "" || res.Text != text {
-			t.Errorf("the person in a shell pane, as %s: %+v", client, res)
+	for name, tree := range map[string][]string{
+		"a shell pane":        {"5 1 5 tmux", "9 5 9 zsh", "301 9 9 matchblox"},
+		"a terminal's window": {"8 1 8 systemd", "50 8 50 kitty", "9 50 9 zsh", "301 9 9 matchblox"},
+		"ssh with a command":  {"50 1 50 sshd", "301 50 301 matchblox"},
+		"a job of a script":   {"5 1 5 tmux", "9 5 9 zsh", "300 9 300 make", "301 300 300 matchblox"},
+	} {
+		h, id, text := readHost(t)
+		h.s.PeerPane = func(int) string { return "" }
+		h.s.TTYPane = func(int) (string, bool) { return "", true }
+		h.s.procs = procTree(t, tree...)
+		for _, client := range []string{proto.ClientCLI, proto.ClientConsole} {
+			if res := readAs(t, h, read, client, "", id); res.Err != "" || res.Text != text {
+				t.Errorf("the person in %s, as %s: %+v", name, client, res)
+			}
 		}
 	}
 }

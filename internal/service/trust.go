@@ -87,7 +87,8 @@ func (s *Service) folderChosen(ctx context.Context, x sample.Session, work strin
 
 // byPerson: the act came from a phone, or from a console, a pane or a
 // terminal the service knows and no agent has. Another process may be an
-// agent's, whatever it says it is.
+// agent's, whatever it says it is. It stops a mistake, not a hostile agent:
+// an agent runs as the person's own user, and can open the state folder.
 func (s *Service) byPerson(a proto.Act) bool {
 	return a.Phone != "" || !a.Unplaced && !s.hidesAgent(a) && !s.agentsPane(a) && (a.Console || a.FromPlaced)
 }

@@ -58,15 +58,17 @@ type callerLine struct {
 }
 
 // lineAbove reads the line of pid now: a sample may not list a new agent
-// yet. A line that cannot be read to its first process, or that left the one
-// that leads its terminal, may hide an agent. pid 0 is the service's own.
+// yet. A line that cannot be read to its first process may hide an agent, and
+// so may one that lacks the process that leads its terminal, or whose leader
+// lost what started it: a person's shell has tmux, sshd or a terminal's window
+// above it. pid 0 is the service's own.
 func (s *Service) lineAbove(pid int) callerLine {
 	if pid == 0 {
 		return callerLine{persons: true}
 	}
 	host := s.host()
 	var line callerLine
-	leader := 0
+	leader, above := 0, "" // above is what started leader
 	for cur, hops := pid, 0; cur > 1; hops++ {
 		p, ok := host.Proc(cur)
 		if !ok || hops == 64 {
@@ -78,11 +80,14 @@ func (s *Service) lineAbove(pid int) callerLine {
 				leader = leaderOf(pid)
 			}
 		}
+		if n := len(line.pids); n > 0 && line.pids[n-1] == leader {
+			above = p.Comm
+		}
 		line.pids = append(line.pids, cur)
 		line.agent = line.agent || sample.RunsAgent(s.agents, p.Comm, host.Argv(cur))
 		cur = p.PPID
 	}
-	line.persons = !line.agent && slices.Contains(line.pids, leader)
+	line.persons = !line.agent && above != "" && above != "systemd" // init and systemd take over what is left
 	return line
 }
 
