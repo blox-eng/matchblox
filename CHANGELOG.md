@@ -6,6 +6,11 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **The live chat shows the conversation, not "Couldn't read this entry".**
+  Claude Code's bookkeeping records no longer show as empty rows.
+
 ## [0.92.0] - 2026-12-23
 
 ### Added
