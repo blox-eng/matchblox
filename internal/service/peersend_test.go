@@ -829,7 +829,8 @@ func TestALineTypedAtRestIsLogged(t *testing.T) {
 		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil {
 			t.Fatal(err)
 		}
-		want := peerRecord{At: night0, From: "peer-send", FromPane: "%1", To: "mate", ToPane: "%2", Len: 8, SHA256: sum("the word"), Via: "typed at rest", Result: "sent"}
+		want := peerRecord{At: night0, From: "peer-send", FromPane: "%1", To: "mate", ToPane: "%2", Len: 8, SHA256: sum("the word"), Via: "typed at rest", Result: "sent",
+			ID: h.stored(t).ID, LineSHA256: sum("[from peer-send %1] the word"), ToSession: "s2"}
 		if len(lines) != 2 || !rec.At.Equal(want.At) || strings.Contains(string(b), "the word") {
 			t.Fatalf("%s: log %s", agent, b)
 		}

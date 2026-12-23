@@ -62,8 +62,9 @@ type codexItem struct {
 
 func (c codex) Decode(rec []byte, at string) []Entry {
 	var row struct {
-		Type    string    `json:"type"`
-		Payload codexItem `json:"payload"`
+		Type      string    `json:"type"`
+		Timestamp string    `json:"timestamp"`
+		Payload   codexItem `json:"payload"`
 	}
 	if json.Unmarshal(rec, &row) != nil {
 		// Another record's payload may not fit an item's fields: only
@@ -98,6 +99,7 @@ func (c codex) Decode(rec []byte, at string) []Entry {
 			c.counts.Add("codex/" + c.version)
 		}
 		e.ID, e.At = base+"#"+strconv.Itoa(i), at
+		e.stamp(row.Timestamp)
 		e.capText()
 		out = append(out, e)
 	}

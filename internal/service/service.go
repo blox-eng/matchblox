@@ -315,7 +315,9 @@ type Service struct {
 	Messages messages.Store
 	// PeerLog gets one JSON line for each peer send: who, to whom, when,
 	// and the text's length and sha256, never the text. Empty: none.
-	PeerLog string
+	PeerLog  string
+	sentOnce sync.Once
+	sent     *SentLines // through sentLines
 	// Git runs a read-only git command in dir: the HEADs of chained
 	// worktrees. Nil: git, with a short timeout.
 	Git func(dir string, args ...string) (string, error)

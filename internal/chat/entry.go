@@ -3,6 +3,7 @@ package chat
 
 import (
 	"strconv"
+	"time"
 	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -23,6 +24,9 @@ const (
 	KindDivider   Kind = "divider"
 	KindUnknown   Kind = "unknown"
 	KindCut       Kind = "cut"
+	// KindMessage is a line another agent sent. No decoder gives it: the
+	// transcript shows it as the person's, and the service knows its sends.
+	KindMessage Kind = "message"
 )
 
 // Entry is one block of a transcript record, as the chat shows it.
@@ -34,6 +38,16 @@ type Entry struct {
 	Kind    Kind
 	Text    string
 	Extra   map[string]string
+	// Time is when the agent took a user entry, zero when the record does
+	// not say. The apps do not get it.
+	Time time.Time `json:"-"`
+}
+
+// stamp gives a user entry the time its record names.
+func (e *Entry) stamp(timestamp string) {
+	if e.Kind == KindUser {
+		e.Time, _ = time.Parse(time.RFC3339, timestamp)
+	}
 }
 
 // Wire is es as the apps read them.

@@ -102,12 +102,13 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 		}
 		st.mu.Lock()
 		w, err := st.hist.Older(req.Before, chatSize(req.N))
+		es := s.sentLines().Entries(st.hist, w.Entries)
 		st.mu.Unlock()
 		if err != nil {
 			reply(proto.ChatEntries{Stream: st.id, Err: err.Error()})
 			return
 		}
-		reply(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries), More: w.More, Older: true})
+		reply(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(es), More: w.More, Older: true})
 	case proto.KindChatClose:
 		var req proto.ChatClose
 		_ = json.Unmarshal(env.Body, &req)
@@ -199,6 +200,7 @@ func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
 	st.mu.Lock()
 	st.hist = h
 	w := h.Tail(st.n)
+	w.Entries = s.sentLines().Entries(h, w.Entries)
 	st.mu.Unlock()
 	for _, e := range w.Entries {
 		if off, ok := chatOffset(e, fol.seg); ok {
@@ -313,6 +315,9 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 			}
 		}
 		if len(fresh) > 0 {
+			st.mu.Lock()
+			fresh = s.sentLines().Entries(st.hist, fresh)
+			st.mu.Unlock()
 			send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(fresh)})
 		}
 	}

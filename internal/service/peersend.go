@@ -115,7 +115,7 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	}
 	tag := peerTag(sender)
 	line := lineOf(tag, m)
-	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text)}
+	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text), ID: m.ID}
 	inbox := func(note string) proto.Result {
 		if err := s.postMessage(chainID, x, chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner, ID: m.ID}); err != nil {
 			s.forgetMessage(m.ID)
@@ -147,7 +147,8 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	if !s.peers.claim(pane) {
 		return wait("a line to it types now")
 	}
-	res, typed, cleared, stuck := s.typeLine(ctx, x, line, tag, peerLead, nil)
+	rec.Via = "typed"
+	res, typed, cleared, stuck := s.typeSent(ctx, x, line, tag, &rec)
 	s.peers.unclaim(pane)
 	if !typed || cleared {
 		why, _ := s.peerWait(pane, x)
@@ -159,15 +160,26 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 		return wait(why)
 	}
 	if stuck || res.Err != "" {
-		rec.Via, rec.Result = "typed", typedResult(res)
 		s.logPeer(rec)
 		return res
 	}
 	s.arrived(m.ID, now)
 	s.spark(chainID, now)
-	rec.Via, rec.Result = "typed", typedResult(res)
 	s.logPeer(rec)
 	return proto.Result{Ran: res.Ran, Note: "sent"}
+}
+
+// typeSent types line into x's pane, as typeLine does, and puts what came of
+// it in rec. The chat knows the line from before its Enter: an open one may
+// read it from the transcript at once.
+func (s *Service) typeSent(ctx context.Context, x sample.Session, line, tag string, rec *peerRecord) (res proto.Result, typed, cleared, stuck bool) {
+	rec.LineSHA256, rec.ToSession, rec.ToPID = lineSum(line), x.SessionID, x.PID
+	sent := s.sentLines().add(*rec)
+	res, typed, cleared, stuck = s.typeLine(ctx, x, line, tag, peerLead, nil)
+	if rec.Result = typedResult(res); rec.Result != "sent" {
+		s.sentLines().drop(sent)
+	}
+	return res, typed, cleared, stuck
 }
 
 // queuedFor is what the sender of a line that waits hears: why it waits. It
@@ -230,9 +242,10 @@ func (s *Service) typeWaiting(x sample.Session, now time.Time) {
 		note = didNotGet(x.Name, no.late)
 	} else {
 		tag, _, _ := strings.Cut(it.Text, "] ")
-		res, typed, cleared, stuck := s.typeLine(context.Background(), x, it.Text, tag+"]", peerLead, nil)
+		rec := s.waitedRecord(it, x)
+		res, typed, cleared, stuck := s.typeSent(context.Background(), x, it.Text, tag+"]", &rec)
 		if typed {
-			s.logTyped(it, x, res, now)
+			s.logPeer(rec)
 		}
 		switch {
 		case !typed: // no key went: it waits for a later rest
@@ -404,7 +417,7 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 	}
 	s.spark(chainID, now)
 	s.logPeer(peerRecord{At: now, From: sender.Name, FromPane: a.From, To: w.Name, ToPane: "sid:" + id,
-		Len: len(a.Text), SHA256: sum(a.Text), Via: "inbox", Result: "queued"})
+		Len: len(a.Text), SHA256: sum(a.Text), Via: "inbox", Result: "queued", ID: m.ID})
 	return proto.Result{Note: fmt.Sprintf("%s waits for recover: your line waits in its inbox (%d now)", w.Name, n)}
 }
 
@@ -617,16 +630,23 @@ type peerRecord struct {
 	SHA256   string    `json:"sha256"`
 	Via      string    `json:"via"`    // typed, typed at rest or inbox
 	Result   string    `json:"result"` // sent, queued, typed, cleared, or typed, not sent
+	// ID is the stored message. The rest tells the typed line in the
+	// receiver's transcript (SentLines).
+	ID         string `json:"id,omitempty"`
+	LineSHA256 string `json:"line_sha256,omitempty"`
+	ToSession  string `json:"to_session,omitempty"`
+	ToPID      int    `json:"to_pid,omitempty"`
 }
 
-// logTyped logs the line it, typed into x's prompt at its rest.
-func (s *Service) logTyped(it chains.Item, x sample.Session, res proto.Result, now time.Time) {
+// waitedRecord is the log line of it, a line that waited, as it is typed into
+// x's prompt at its rest.
+func (s *Service) waitedRecord(it chains.Item, x sample.Session) peerRecord {
 	m, err := s.Messages.Get(it.ID)
 	if err != nil { // a line from before messages were stored
 		m.Text = it.Text
 	}
-	s.logPeer(peerRecord{At: now, From: m.FromName, FromPane: it.From.Pane, To: x.Name, ToPane: x.Pane,
-		Len: len(m.Text), SHA256: sum(m.Text), Via: "typed at rest", Result: typedResult(res)})
+	return peerRecord{At: s.now(), From: m.FromName, FromPane: it.From.Pane, To: x.Name, ToPane: x.Pane,
+		Len: len(m.Text), SHA256: sum(m.Text), Via: "typed at rest", ID: it.ID}
 }
 
 func sum(text string) string {
