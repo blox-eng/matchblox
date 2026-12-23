@@ -65,14 +65,18 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			return refuseText(host + " is not reachable now")
 		}
 		a.Phone = device
-		return links.Act(ctx, host, a, "", nil)
+		res := links.Act(ctx, host, a, "", nil)
+		if mode && cl.phone && res.Err == "" && res.Note != "" { // queued for the turn's end
+			s.watchFarMode(host, sessions[at], a.Text, device)
+		}
+		return res
 	}
 	x := sessions[at]
 	if x.Pane == "" || x.PID <= 0 {
 		return refuseText(sessionEnded)
 	}
 	if mode {
-		return s.pickMode(ctx, x, a.Text)
+		return s.pickMode(ctx, x, a.Text, device)
 	}
 	switch a.RecID {
 	case proto.ChatDestinationsAct:

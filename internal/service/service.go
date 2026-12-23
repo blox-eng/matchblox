@@ -458,6 +458,8 @@ type Service struct {
 	// nextModes are the mode switches picked while a turn ran, by pane:
 	// restRun runs each at its turn's end. Under mu.
 	nextModes map[string]nextMode
+	// farModes are the switches phones of this desk queued on other hosts.
+	farModes []farMode
 	// typingActs are the acts that type into a pane now: Serve lets them
 	// finish before it returns.
 	typingActs inFlight
@@ -822,6 +824,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.workLoop(ctx)
 	go s.reviewsLoop(ctx)
 	go s.expireLoop(ctx)
+	go s.farModesLoop(ctx)
 	go s.saveChatCounts(ctx, chatCountsEvery)
 	s.startLinks(ctx)
 	s.loadHistory()
