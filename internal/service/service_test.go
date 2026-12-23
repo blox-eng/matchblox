@@ -51,6 +51,7 @@ func newTest(t *testing.T, interval time.Duration) *Service {
 	s := New(cfg, nil, func([]string) gitscan.Report { return gitReport })
 	s.sample = func() sample.Snapshot { snap := orphanSnap; snap.At = time.Now(); return snap }
 	s.StatePath = filepath.Join(t.TempDir(), "state.json")
+	s.Messages.Dir = filepath.Join(t.TempDir(), "messages")
 	s.Actions.Run = func([]string) error { return nil }
 	s.Actions.Check = nil // the guards of the fake snapshot do not hold on this machine
 	// Every caller has a person's terminal outside tmux: no terminal of

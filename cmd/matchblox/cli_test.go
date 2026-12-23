@@ -521,6 +521,8 @@ func TestSendSaysWhatHappened(t *testing.T) {
 		out, fail string
 	}{
 		{ran, nil, "send api: typed\ntmux send-keys -t %3 -l run the tests\ntmux send-keys -t %3 Enter\n", ""},
+		{proto.Result{Ran: ran.Ran[1:], Note: "sent"}, nil, "send api: typed\ntmux send-keys -t %3 Enter\n", ""},
+		{proto.Result{Ran: ran.Ran[1:], Note: "sent. 1 control character was left out."}, nil, "send api: typed\nsent. 1 control character was left out.\ntmux send-keys -t %3 Enter\n", ""},
 		{proto.Result{Err: "api asks a question: answer it with --pick"}, nil, "", "send api: refused: api asks a question: answer it with --pick"},
 		{proto.Result{Skipped: []string{"the pane has text you typed"}}, nil, "", "send api: refused: the pane has text you typed"},
 		{proto.Result{}, errNotSent, "", "send api: not typed: the service did not answer"},

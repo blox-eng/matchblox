@@ -318,9 +318,8 @@ func TestALineToAWaitingMateWaits(t *testing.T) {
 	send := func(from, recID, text string) proto.Result {
 		return s.act(context.Background(), proto.Act{RecID: recID, Confirm: "y", Text: text, From: from, FromKnown: true, FromPlaced: true})
 	}
-	bad := "the fix\nis on main"
-	if res, want := send("%5", "message:sid:s2", bad), checkPeerText(bad).Error(); res.Err != want {
-		t.Fatalf("a line with a newline = %+v, want %q", res, want)
+	if res := send("%5", "message:sid:s2", " \n"); res.Err != "the message is empty" {
+		t.Fatalf("an empty send = %+v", res)
 	}
 	if res := send("%7", "message:sid:s2", "hello"); res.Err != "you are not chained with two" {
 		t.Fatalf("an unchained send = %+v", res)

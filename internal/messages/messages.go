@@ -51,6 +51,9 @@ func (s Store) file(id string) statefile.File {
 
 // Add stores m under a new id and returns the id.
 func (s Store) Add(m Message) (string, error) {
+	if s.Dir == "" {
+		return "", errors.New("this service has no folder for messages")
+	}
 	if !utf8.ValidString(m.Text) { // JSON would change it
 		return "", errors.New("the message is not valid UTF-8")
 	}
@@ -110,6 +113,18 @@ func (s Store) Unread(to chains.Member) int {
 	return n
 }
 
+// Remove removes the message id names, if there is one.
+func (s Store) Remove(id string) error {
+	if !validID.MatchString(id) {
+		return ErrNone
+	}
+	err := os.Remove(filepath.Join(s.Dir, id+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // Prune removes each message read Keep ago, and each whose sender and
 // receiver are both gone. live tells if a session is still here. A file that
 // does not read stays, and is in the error.
@@ -119,7 +134,7 @@ func (s Store) Prune(now time.Time, live func(chains.Member) bool) error {
 		if !old && (live(m.From) || live(m.To)) {
 			return nil
 		}
-		return os.Remove(filepath.Join(s.Dir, m.ID+".json"))
+		return s.Remove(m.ID)
 	})
 }
 

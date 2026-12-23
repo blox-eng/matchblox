@@ -125,6 +125,10 @@ func (s *Service) holdLocked(d delivery, held bool) {
 // heard marks d's notices as told, and tells the sender of each line in
 // it that its match got it.
 func (s *Service) heard(d delivery) {
+	now := s.now()
+	for _, it := range d.taken.Items {
+		s.arrived(it.ID, now)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.holdLocked(d, false)

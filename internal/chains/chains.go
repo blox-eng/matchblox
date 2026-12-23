@@ -76,7 +76,8 @@ type Chain struct {
 // its sender, the zero Member for news. News of one Kind and Of is summed up
 // when it is heard; with no Kind it stays a line of its own. Subject is a
 // commit's. Owner is the GitHub owner a sent line's two matches shared, ""
-// for none: a line with one needs no team. seq is the order it was posted in.
+// for none: a line with one needs no team. ID is a sent line's stored
+// message. seq is the order it was posted in.
 type Item struct {
 	At      time.Time `json:"at"`
 	Text    string    `json:"text"`
@@ -85,6 +86,7 @@ type Item struct {
 	Of      Source    `json:"of,omitzero"`
 	Subject string    `json:"subject,omitempty"`
 	Owner   string    `json:"owner,omitempty"`
+	ID      string    `json:"id,omitempty"`
 	seq     uint64
 }
 

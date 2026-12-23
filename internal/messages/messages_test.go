@@ -82,12 +82,31 @@ func TestAnIDThatIsAPathIsRefused(t *testing.T) {
 		if _, err := s.Get(bad); !errors.Is(err, ErrNone) {
 			t.Errorf("Get(%q) = %v, want ErrNone", bad, err)
 		}
+		if err := s.Remove(bad); !errors.Is(err, ErrNone) {
+			t.Errorf("Remove(%q) = %v, want ErrNone", bad, err)
+		}
 		if err := s.MarkRead(bad, t0); !errors.Is(err, ErrNone) {
 			t.Errorf("MarkRead(%q) = %v, want ErrNone", bad, err)
 		}
 	}
 	if _, err := s.Get("maaaaaa"); !errors.Is(err, ErrNone) {
 		t.Errorf("an id that is not there: %v, want ErrNone", err)
+	}
+}
+
+func TestARemovedMessageIsGone(t *testing.T) {
+	s := storeOf(t)
+	id := add(t, s, "hi")
+	for range 2 { // the second finds nothing to do
+		if err := s.Remove(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Get(id); !errors.Is(err, ErrNone) {
+		t.Fatalf("still there: %v", err)
+	}
+	if _, err := (Store{}).Add(Message{Text: "hi"}); err == nil {
+		t.Fatal("a store with no folder took a message")
 	}
 }
 

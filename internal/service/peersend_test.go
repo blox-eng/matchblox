@@ -441,7 +441,7 @@ func TestPeerSendIsOneLine(t *testing.T) {
 	for _, text := range []string{"one\ntwo", "a\rb", "esc \x1b[2J", "line\u2028sep", "rtl \u202e", "tab\there"} {
 		s, ran, _ := peerTest(t)
 		res := s.act(t.Context(), peerAct("message:%1", text))
-		if !strings.Contains(res.Err, "one line") || len(*ran) != 0 {
+		if got := typedLine(*ran); res.Err != "" || len(got) != 1 || strings.ContainsFunc(got[0], notInALine) || len(*ran) != 2 {
 			t.Fatalf("%q: %+v, ran %q", text, res, *ran)
 		}
 	}
@@ -540,8 +540,8 @@ func TestPeerSendRateLimit(t *testing.T) {
 // A refused send uses no slot of the rate limit: the next one goes.
 func TestPeerSendRefusedUsesNoSlot(t *testing.T) {
 	s, ran, _ := peerTest(t)
-	if res := s.act(t.Context(), peerAct("message:%1", "two\nlines")); res.Err == "" || len(*ran) != 0 {
-		t.Fatalf("sent two lines: %+v", res)
+	if res := s.act(t.Context(), peerAct("message:%1", " ")); res.Err == "" || len(*ran) != 0 {
+		t.Fatalf("sent nothing: %+v", res)
 	}
 	if res := s.act(t.Context(), peerAct("message:%1", "x")); res.Err != "" || len(*ran) != 2 {
 		t.Fatalf("%+v, ran %q", res, *ran)
@@ -859,16 +859,6 @@ func TestTheTagNamesThePane(t *testing.T) {
 	}
 	if got := peerTag(sample.Session{Name: "]", Pane: "%14"}); got != "[from %14]" {
 		t.Fatalf("a name with nothing left: %q", got)
-	}
-}
-
-func TestHiddenFormatCharactersAreRefused(t *testing.T) {
-	h := newSendHost(t, idleMate)
-	if res := h.send(t, "%2", "merge\u200bnow"); !strings.Contains(res.Err, "one line") {
-		t.Fatalf("%+v", res)
-	}
-	if k := h.keys(); len(k) != 0 {
-		t.Fatalf("ran %q", k)
 	}
 }
 

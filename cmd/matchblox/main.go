@@ -1060,6 +1060,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.Ways = config.WaysPath()
 	s.LimitsLog = &limits.Store{Path: filepath.Join(filepath.Dir(s.StatePath), "limits.jsonl")}
 	s.ChainsPath = filepath.Join(filepath.Dir(s.StatePath), "chains.json")
+	s.Messages.Dir = filepath.Join(filepath.Dir(s.StatePath), "messages")
 	s.PeerLog = filepath.Join(filepath.Dir(s.StatePath), "peers.jsonl")
 	s.LearnRun = service.RunHeadless
 	openStores(s, filepath.Dir(s.StatePath), os.Stderr)

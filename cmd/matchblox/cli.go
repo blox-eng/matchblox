@@ -917,6 +917,11 @@ func handOutcome(w io.Writer, cmd, who string, res proto.Result, err error) erro
 		if _, err := fmt.Fprintf(w, "%s: typed\n", name); err != nil {
 			return err
 		}
+		if res.Note != "" && res.Note != "sent" { // what the line went without
+			if _, err := fmt.Fprintln(w, res.Note); err != nil {
+				return err
+			}
+		}
 	case cmd == "send" && res.Note != "":
 		// Nothing was typed: the service kept the line, and its note says where.
 		if _, err := fmt.Fprintln(w, res.Note); err != nil {

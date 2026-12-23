@@ -39,6 +39,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/memkill"
+	"github.com/blox-eng/matchblox/internal/messages"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panestream"
@@ -307,6 +308,8 @@ type Service struct {
 	// ([chains] send): "owner" (the sessions of its GitHub owner, and its
 	// chain), "chain", or "off" for no one.
 	ChainsSend string
+	// Messages are the texts agents sent each other, whole.
+	Messages messages.Store
 	// PeerLog gets one JSON line for each peer send: who, to whom, when,
 	// and the text's length and sha256, never the text. Empty: none.
 	PeerLog string
