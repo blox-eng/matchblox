@@ -38,13 +38,16 @@ type Message struct {
 	Text     string        `json:"text"`
 	ReadAt   time.Time     `json:"read_at,omitzero"`
 	// Renames is how many renames there were when From and To were written:
-	// the later ones apply to them.
-	Renames int `json:"renames,omitempty"`
+	// the later ones apply to them. RenameSet is the names.json it counts in.
+	Renames   int    `json:"renames,omitempty"`
+	RenameSet string `json:"rename_set,omitempty"`
 }
 
 // renames is names.json: each rename of sessions, oldest first. Gone counts
-// the ones no message needs any more, which are left out.
+// the ones no message needs any more, which are left out. Set tells this file
+// from one the person moved away: a count in that one means nothing here.
 type renames struct {
+	Set  string          `json:"set,omitempty"`
 	Gone int             `json:"gone,omitempty"`
 	List [][]renamedPair `json:"list"`
 }
@@ -56,9 +59,18 @@ type renamedPair struct {
 
 func (r renames) count() int { return r.Gone + len(r.List) }
 
+// since is how many renames there were when m was written: all of List is
+// later for a message that counts in another file.
+func (r renames) since(m Message) int {
+	if m.RenameSet != r.Set {
+		return r.Gone
+	}
+	return min(max(m.Renames, r.Gone), r.count())
+}
+
 // apply names m's sessions as they are named now.
 func (r renames) apply(m *Message) {
-	for _, pairs := range r.List[min(max(m.Renames-r.Gone, 0), len(r.List)):] {
+	for _, pairs := range r.List[r.since(*m)-r.Gone:] {
 		from, to := m.From, m.To
 		for _, p := range pairs {
 			if from == p.From {
@@ -69,7 +81,7 @@ func (r renames) apply(m *Message) {
 			}
 		}
 	}
-	m.Renames = r.count()
+	m.Renames, m.RenameSet = r.count(), r.Set
 }
 
 // Store is the folder of messages. Add makes it.
@@ -109,7 +121,7 @@ func (s Store) Add(m Message) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	m.Renames = r.count()
+	m.Renames, m.RenameSet = r.count(), r.Set
 	for {
 		m.ID = newID()
 		_, err := os.Lstat(filepath.Join(s.Dir, m.ID+".json"))
@@ -190,7 +202,7 @@ func (s Store) Prune(now time.Time, live func(chains.Member) bool) error {
 	}
 	oldest := r.count()
 	err = s.each(func(m Message) error {
-		written := m.Renames
+		written := r.since(m)
 		r.apply(&m)
 		old := !m.ReadAt.IsZero() && now.Sub(m.ReadAt) >= Keep
 		if !old && (live(m.From) || live(m.To)) {
@@ -202,7 +214,7 @@ func (s Store) Prune(now time.Time, live func(chains.Member) bool) error {
 	if err != nil || oldest <= r.Gone { // a file that did not read may need them all
 		return err
 	}
-	return s.names().Write(renames{Gone: oldest, List: r.List[oldest-r.Gone:]})
+	return s.names().Write(renames{Set: r.Set, Gone: oldest, List: r.List[oldest-r.Gone:]})
 }
 
 // Members are the sessions that sent or got a message here, each once.
@@ -230,6 +242,9 @@ func (s Store) Rename(now map[chains.Member]chains.Member) error {
 	var pairs []renamedPair
 	for from, to := range now {
 		pairs = append(pairs, renamedPair{from, to})
+	}
+	if r.Set == "" {
+		r.Set = newID()
 	}
 	r.List = append(r.List, pairs)
 	return s.names().Write(r)

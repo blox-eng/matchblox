@@ -1,7 +1,9 @@
 package service
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 
 	"github.com/blox-eng/matchblox/internal/chains"
@@ -22,13 +24,14 @@ type noReach struct {
 // chain they share, and owner the owner, "" for none. It runs git, so
 // callers must not hold mu.
 func (s *Service) mayReach(from, to sample.Session) (chain, owner string, no noReach) {
-	return s.reach(memberOf(from), to, func() (string, error) { return s.repoOwner(from.Cwd) })
+	return s.reach(memberOf(from), to, "", func() (string, error) { return s.repoOwner(from.Cwd) })
 }
 
 // mayStillReach is mayReach for a line that waited, as it goes. A sender
-// that ended counts with the owner it sent the line with.
+// that ended counts with the owner it sent the line with, and so does a side
+// whose folder is gone: that one can never be read again.
 func (s *Service) mayStillReach(it chains.Item, to sample.Session) noReach {
-	_, _, no := s.reach(it.From, to, func() (string, error) {
+	_, _, no := s.reach(it.From, to, it.Owner, func() (string, error) {
 		if from, ok := s.sessionOf(it.From); ok {
 			return s.repoOwner(from.Cwd)
 		}
@@ -37,7 +40,7 @@ func (s *Service) mayStillReach(it chains.Item, to sample.Session) noReach {
 	return no
 }
 
-func (s *Service) reach(from chains.Member, to sample.Session, fromOwner func() (string, error)) (chain, owner string, no noReach) {
+func (s *Service) reach(from chains.Member, to sample.Session, sent string, fromOwner func() (string, error)) (chain, owner string, no noReach) {
 	if s.ChainsSend == "off" {
 		return "", "", noReach{send: sendOff, late: "sends are off on this host"}
 	}
@@ -56,7 +59,13 @@ func (s *Service) reach(from chains.Member, to sample.Session, fromOwner func() 
 		return "", "", noReach{send: fmt.Sprintf("%s is not in your chain. Run `matchblox chain %s` first.", to.Name, to.Name), late: chains.LostUnchained}
 	}
 	mine, mineErr := fromOwner()
+	if errors.Is(mineErr, fs.ErrNotExist) {
+		mine, mineErr = sent, nil
+	}
 	theirs, theirsErr := s.repoOwner(to.Cwd)
+	if errors.Is(theirsErr, fs.ErrNotExist) {
+		theirs, theirsErr = sent, nil
+	}
 	if mine != "" && mine == theirs {
 		owner = mine
 	}

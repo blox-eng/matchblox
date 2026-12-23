@@ -307,3 +307,29 @@ func TestBrokenNamesGiveNoMessage(t *testing.T) {
 		t.Fatalf("got %+v", m)
 	}
 }
+
+// TestMessagesOutliveTheirNamesFile: the person moved a broken names.json
+// away. Each later rename still reaches the messages from before.
+func TestMessagesOutliveTheirNamesFile(t *testing.T) {
+	s := storeOf(t)
+	for _, to := range []string{"x2", "x3"} {
+		if err := s.Rename(map[chains.Member]chains.Member{mem("x"): mem(to)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := add(t, s, "hi")
+	if err := os.Remove(filepath.Join(s.Dir, "names.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Rename(map[chains.Member]chains.Member{mem("b"): mem("b2")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, when := range []string{"at once", "after a prune"} {
+		if m, err := s.Get(id); err != nil || m.To != mem("b2") {
+			t.Fatalf("%s: to %+v, %v; want b2", when, m.To, err)
+		}
+		if err := s.Prune(t0, everyone); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

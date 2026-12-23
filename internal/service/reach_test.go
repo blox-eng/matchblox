@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -410,6 +411,45 @@ func TestADefiniteOwnerAnswer(t *testing.T) {
 	for dir, definite := range map[string]bool{plain: true, noOrigin: true, broken: false, filepath.Join(plain, "gone"): false, "": false} {
 		if owner, err := s.repoOwner(dir); owner != "" || (err == nil) != definite {
 			t.Errorf("%q: owner %q, %v; definite: %v", dir, owner, err, definite)
+		}
+	}
+}
+
+// TestALineOutlivesAFolder: a worktree is removed while its session runs,
+// so its owner can never be read again. The line goes by the owner it was
+// sent with, or its sender hears that it does not.
+func TestALineOutlivesAFolder(t *testing.T) {
+	for _, gone := range []string{"/src/%1", "/src/%2"} {
+		for _, other := range []string{"", globex} {
+			t.Run(gone+" "+other, func(t *testing.T) {
+				remotes := map[string]string{"%1": acmeAPI, "%2": acmeWeb, "%3": acmeWeb}
+				h := ownerHost(t, busyMate, remotes)
+				h.s.act(t.Context(), proto.Act{RecID: proto.ChainPrefix + "-", From: "%1"}) // only the owner links them
+				if res := h.send(t, "%2", "one"); res.Err != "" {
+					t.Fatalf("%+v", res)
+				}
+				h.s.Now = func() time.Time { return night0.Add(ownerFor) } // the owners are read again
+				git := h.s.Git
+				h.s.Git = func(dir string, args ...string) (string, error) {
+					if dir == gone {
+						return "", gitread.ErrNoRepo // and the folder is not on this disk
+					}
+					if other != "" {
+						return other + "\n", nil
+					}
+					return git(dir, args...)
+				}
+				mate := busyMate
+				mate.Status, mate.Busy = "idle", false
+				h.publish(mate)
+				h.s.deliverAtRest(night0)
+				typed := len(h.keys()) > 0
+				told := h.heardBy("s1")
+				refused := slices.Contains(told, "mate did not get your line: you share no chain and no GitHub owner now")
+				if h.lineWaits("s2") || typed != (other == "") || refused != (other != "") {
+					t.Fatalf("typed %v, the sender heard %q, waits %v", typed, told, h.lineWaits("s2"))
+				}
+			})
 		}
 	}
 }
