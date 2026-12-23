@@ -6,6 +6,25 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Live chat on Pocket and the Mac.** Open a Claude Code or Codex session and
+  follow it as a chat, block by block, without the terminal. Your message
+  shows at once, and dots show while the agent works. Chat is the default
+  view; the terminal is one tap away.
+- **Answer every prompt in the chat.** Permission checks, questions, plan
+  mode's plan, the folder trust prompt and other menus come as cards. An
+  answer that lets the agent run without asking asks you first.
+- **The plan, the todo list and the Progress line stay pinned** at the top of
+  the chat.
+- **Switch the agent's mode from a chip.** A switch during a turn waits for
+  the turn to end, and you can cancel it. A mode that runs without asking
+  asks you first.
+- **One chat across switches.** A session that changes agent or account keeps
+  one chat, with a divider at each switch.
+- **`matchblox chat <name>`** reads the same chat in a terminal, also from
+  another machine through the desk.
+
 ## [0.89.1] - 2026-12-22
 
 ### Changed
