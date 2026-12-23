@@ -777,3 +777,56 @@ func TestAPressThatNeverShowsSaysTheModeCanChange(t *testing.T) {
 		t.Fatalf("got %q after %d presses, want %q", got.Err, m.pressed(), want)
 	}
 }
+
+// TestARevokeReachesAPickOfAnOlderLink: the desk dialed again before the
+// host saw the old link end, so the revoke comes by another link.
+func TestARevokeReachesAPickOfAnOlderLink(t *testing.T) {
+	s, _, m := modeDesk(t, "default", "auto")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	old, now := &client{relay: true}, &client{relay: true}
+	s.mu.Lock()
+	s.clients[old], s.clients[now] = struct{}{}, struct{}{}
+	s.mu.Unlock()
+	s.pickMode(t.Context(), working(viewAPI), "auto", picker{phone: "p", desk: old})
+	got := s.chatAct(t.Context(), now, "", proto.Act{RecID: proto.ModeRevokedAct, Text: "p", Person: true})
+	s.mu.Lock()
+	delete(s.clients, old)
+	delete(s.clients, now)
+	s.mu.Unlock()
+	if got.Err != "" {
+		t.Fatalf("the revoke: %q", got.Err)
+	}
+	endTurn(t, s, viewAPI)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses after the revoke", n)
+	}
+}
+
+// TestTwoLatePressesAreNoSuccess: the press taken for lost shows just
+// before the one after it, so the mode asked for only passes by.
+func TestTwoLatePressesAreNoSuccess(t *testing.T) {
+	slowSettle(t, 50*time.Millisecond)
+	s, p, m := modeDesk(t, "plan", "bypassPermissions", "default", "acceptEdits", "auto")
+	var second time.Time
+	s.ScreenOf = func(string) (string, bool, bool) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		shown := len(m.presses)
+		switch shown {
+		case 3: // 2 shows with 3, and 3 a little later
+			if second.IsZero() {
+				second = time.Now()
+			}
+			if time.Since(second) < modeSettle/2 {
+				shown = 2
+			}
+		case 2:
+			shown = 1
+		}
+		return footerScreen(m.cycle[shown%len(m.cycle)]), false, true
+	}
+	got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default"))
+	if got.Err == "" && m.mode() != "default" {
+		t.Fatalf("success with the agent in %q", m.mode())
+	}
+}

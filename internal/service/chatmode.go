@@ -91,6 +91,9 @@ func (s *Service) stepBack(ctx context.Context, x sample.Session, start, mode, l
 		if late {
 			s.awaitMode(ctx, x, last, modeLate*modeSettle)
 		}
+		if lost { // two presses may show one after the other
+			sleepCtx(ctx, modeSettle)
+		}
 		sleepCtx(ctx, modeSettle/5)
 		now := s.paneMode(x)
 		if now == mode {
@@ -329,13 +332,15 @@ const (
 	deskGone  = "the link to the desk that picked it ended"
 )
 
-// endPicks marks the queued picks that came by desk, of phone or, for "",
-// of any, so that none runs: each says why at its turn's end.
+// endPicks marks the queued picks that came by the link desk, or that any
+// desk relayed for phone, so that none runs: each says why at its turn's
+// end. A phone's picks go whatever link they came by: a desk that dialed
+// again speaks on another one.
 func (s *Service) endPicks(desk *client, phone, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for pane, next := range s.nextModes {
-		if next.mode != "" && next.by.desk == desk && (phone == "" || next.by.phone == phone) {
+		if next.mode != "" && next.by.desk != nil && (next.by.desk == desk || phone != "" && next.by.phone == phone) {
 			next.ended = why
 			s.nextModes[pane] = next
 		}
@@ -401,13 +406,15 @@ func (s *Service) revokeFarPhones(ctx context.Context) {
 			continue
 		}
 		wg.Go(func() {
+			// Forgotten before the word goes: a pick made meanwhile is kept anew.
+			s.mu.Lock()
+			delete(s.farPhones, f)
+			s.mu.Unlock()
 			ctx, cancel := context.WithTimeout(ctx, revokeWait)
 			defer cancel()
 			res := links.Act(ctx, f.host, proto.Act{RecID: proto.ModeRevokedAct, Text: f.phone, Phone: f.phone}, "", nil)
-			if res.Err == "" || res.Err == notOnList { // an older host queues no mode
-				s.mu.Lock()
-				delete(s.farPhones, f)
-				s.mu.Unlock()
+			if res.Err != "" && res.Err != notOnList { // an older host queues no mode
+				s.keepFarPhone(f)
 			}
 		})
 	}

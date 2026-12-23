@@ -21,7 +21,7 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			return refuseText(notOnList)
 		}
 		if a.RecID == proto.ModeRevokedAct {
-			s.endPicks(cl, a.Text, phoneGone)
+			s.endPicks(nil, a.Text, phoneGone)
 			return proto.Result{}
 		}
 	case cl.phone:
