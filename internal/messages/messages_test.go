@@ -1,0 +1,183 @@
+package messages
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/blox-eng/matchblox/internal/chains"
+)
+
+var t0 = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+func mem(name string) chains.Member { return chains.Member{SessionID: name, Pane: "%" + name} }
+
+func storeOf(t *testing.T) Store {
+	t.Helper()
+	return Store{Dir: filepath.Join(t.TempDir(), "messages")}
+}
+
+// add stores text from a to b at t0.
+func add(t *testing.T, s Store, text string) string {
+	t.Helper()
+	id, err := s.Add(Message{At: t0, From: mem("a"), FromName: "api", To: mem("b"), ToName: "web-cart", Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func everyone(chains.Member) bool { return true }
+
+func TestAMessageReadsBackByteForByte(t *testing.T) {
+	s := storeOf(t)
+	line := "does <this> & \"that\"\ttouch the table?\r\n\u2028👩‍💻\n"
+	text := strings.Repeat(line, 8000/utf8.RuneCountInString(line)+1)
+	text = string([]rune(text)[:8000])
+	id := add(t, s, text)
+	m, err := s.Get(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Text != text {
+		t.Fatalf("%d bytes read back as %d, or not the same", len(text), len(m.Text))
+	}
+	if m.ID != id || !m.At.Equal(t0) || m.From != mem("a") || m.To != mem("b") || m.FromName != "api" || m.ToName != "web-cart" || !m.ReadAt.IsZero() {
+		t.Fatalf("message = %+v", m)
+	}
+}
+
+func TestATextThatWouldNotReadBackIsRefused(t *testing.T) {
+	s := storeOf(t)
+	if id, err := s.Add(Message{Text: "half a rune \xf0\x9f"}); err == nil {
+		t.Fatalf("stored as %s", id)
+	}
+}
+
+func TestAMessageFileIsTheUsersAlone(t *testing.T) {
+	s := storeOf(t)
+	id := add(t, s, "hi")
+	for path, want := range map[string]os.FileMode{s.Dir: 0o700, filepath.Join(s.Dir, id+".json"): 0o600} {
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Errorf("%s has mode %o, want %o", filepath.Base(path), got, want)
+		}
+	}
+}
+
+// TestAnIDThatIsAPathIsRefused: each id would name a real message by a path.
+func TestAnIDThatIsAPathIsRefused(t *testing.T) {
+	s := storeOf(t)
+	id := add(t, s, "hi")
+	sub := Store{Dir: filepath.Join(s.Dir, "a")}
+	inSub := add(t, sub, "hi")
+	for _, bad := range []string{"", "../x", "a/b", "a/" + inSub, "../messages/" + id, id + "\n", strings.ToUpper(id), id + ".json"} {
+		if _, err := s.Get(bad); !errors.Is(err, ErrNone) {
+			t.Errorf("Get(%q) = %v, want ErrNone", bad, err)
+		}
+		if err := s.MarkRead(bad, t0); !errors.Is(err, ErrNone) {
+			t.Errorf("MarkRead(%q) = %v, want ErrNone", bad, err)
+		}
+	}
+	if _, err := s.Get("maaaaaa"); !errors.Is(err, ErrNone) {
+		t.Errorf("an id that is not there: %v, want ErrNone", err)
+	}
+}
+
+func TestUnreadCountsTheReceiversOwn(t *testing.T) {
+	s := storeOf(t)
+	if n := s.Unread(mem("b")); n != 0 {
+		t.Fatalf("no folder yet: %d", n)
+	}
+	first := add(t, s, "one")
+	add(t, s, "two")
+	if n := s.Unread(mem("b")); n != 2 {
+		t.Fatalf("unread = %d, want 2", n)
+	}
+	if n := s.Unread(mem("a")); n != 0 {
+		t.Fatalf("the sender has %d unread", n)
+	}
+	if err := s.MarkRead(first, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkRead(first, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.Unread(mem("b")); n != 1 {
+		t.Fatalf("unread after a read = %d, want 1", n)
+	}
+	if m, err := s.Get(first); err != nil || !m.ReadAt.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("read at %v, %v; want the first read", m.ReadAt, err)
+	}
+}
+
+func TestAReadMessageGoesAfter14Days(t *testing.T) {
+	s := storeOf(t)
+	if err := s.Prune(t0, everyone); err != nil {
+		t.Fatalf("no folder yet: %v", err)
+	}
+	read, unread := add(t, s, "read"), add(t, s, "unread")
+	if err := s.MarkRead(read, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Prune(t0.Add(Keep-time.Second), everyone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(read); err != nil {
+		t.Fatalf("gone before 14 days: %v", err)
+	}
+	receiver := func(m chains.Member) bool { return m.Same(mem("b")) }
+	if err := s.Prune(t0.Add(Keep), receiver); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(read); !errors.Is(err, ErrNone) {
+		t.Fatalf("read 14 days ago, still there: %v", err)
+	}
+	if _, err := s.Get(unread); err != nil {
+		t.Fatalf("an unread message of a live receiver went: %v", err)
+	}
+}
+
+func TestAMessageGoesWithBothItsSessions(t *testing.T) {
+	s := storeOf(t)
+	id := add(t, s, "hi")
+	if err := s.Prune(t0, func(m chains.Member) bool { return m.Same(mem("a")) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(id); err != nil {
+		t.Fatalf("its sender lives, and it went: %v", err)
+	}
+	if err := s.Prune(t0, func(chains.Member) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(id); !errors.Is(err, ErrNone) {
+		t.Fatalf("both are gone, and it stayed: %v", err)
+	}
+}
+
+// TestABrokenFileStopsNoOther: one file that does not parse is named, and
+// the others are still counted and pruned.
+func TestABrokenFileStopsNoOther(t *testing.T) {
+	s := storeOf(t)
+	id := add(t, s, "hi")
+	if err := os.WriteFile(filepath.Join(s.Dir, "maaaaaa.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.Unread(mem("b")); n != 1 {
+		t.Fatalf("unread = %d, want 1", n)
+	}
+	err := s.Prune(t0, func(chains.Member) bool { return false })
+	if err == nil || !strings.Contains(err.Error(), "maaaaaa.json") {
+		t.Fatalf("prune said %v, want the broken file's name", err)
+	}
+	if _, err := s.Get(id); !errors.Is(err, ErrNone) {
+		t.Fatalf("the broken file kept another: %v", err)
+	}
+}
