@@ -181,19 +181,38 @@ ends with the repo: `web-cart committed 1 file in api.go (in web)`, or
 `(in no repo matchblox knows)`: a folder outside every repo matchblox scans.
 Two repos with one name are told apart by their parent folder: `(in work/api)`. A
 match in no repo hears its chain-mates' commits, and posts
-none of its own: matchblox reads commits from a worktree. A match keeps at most 20 items. Past
-that the oldest go, and a line counts them. The hook never makes the agent
+none of its own: matchblox reads commits from a worktree. Several commits of one match are one line: `api committed 4 times, last "fix
+the token check"`. A match keeps at most 20 lines of news. Past
+that the oldest go, and a line counts them. News never pushes out a message. The hook never makes the agent
 wait: when the service does not answer in 30 ms, it prints nothing, and the
 news waits for the next time. A tool call inside a subagent hears nothing:
 the news waits for the match's own.
 
-`matchblox send <who> "<text>"` from a match reaches a match it shares a
-chain with. To any other match it fails with `<who> is not in your chain.`
-and nothing is typed. The line carries the tag `[from <name> <pane>]`.
+`matchblox send <who> "<text>"` from a match reaches every match on this host
+whose repository has the same GitHub owner. It needs no chain. A match of
+another owner, or one in no GitHub repository, needs one: the send fails with
+the reason and the command that helps: `matchblox chain <who>`. The owner is the one in the
+repository's `origin`. The line carries the tag `[from <name> <pane>]`, which
+matchblox writes from the pane it found itself.
+
+A message has up to 32,000 characters, with line breaks. `matchblox send
+<who> -` reads it from standard input. One line of up to 400 characters
+arrives whole. A longer one arrives as its start and a command:
+
+```text
+[from api %36] <the first 200 characters>… · 3,214 characters · matchblox read m7f3abc shows it all
+```
 
 `matchblox read <id>` prints a message whole, to its receiver, its sender and
-you. A long message, or one of several lines, comes as one line that ends with
-this command.
+you. Anyone else hears `no message has this id`. The sender hears of the
+first read. This stops a mistake, not a hostile agent: an agent runs as your
+own user, and can open matchblox's files. A message goes 14 days after it was
+read, or once both its matches are gone.
+
+[The chat](console.md) shows a message as an entry of its own, with its
+sender and its whole text, not as your words. `matchblox chat <who> --json`
+gives it the kind `message`. A message that a Claude Code match heard between
+its steps is not in its chat: only one typed into its prompt is.
 
 A send works like an inbox: the mate's state never refuses it. A mate at
 rest with an empty prompt gets the line typed, and the sender hears `sent`.
@@ -219,12 +238,15 @@ line arrives after recover reopens the match, also when the service
 restarted in between. When the recovery record
 forgets the match first, its mates hear `kindle-web left the chain`.
 
-A mate keeps at most 20 items. When a full inbox drops a line, its sender
-hears `[matchblox] 1 line to web-cart dropped: its inbox is full`. When the
-mate leaves the chain before it hears a line, the sender hears `web-cart
-did not get your line: you are no longer chained`. Each pair sends at most
-one message every 30 seconds, and a match sends at most 20 an hour.
-`[chains] send = "off"` turns these sends off.
+Two matches may answer each other as often as they need. A match holds up to
+100 messages it has not heard. The next is refused: `not sent: web-cart has
+100 unread messages. Send again once it has read them.` No message is dropped
+in silence. When one that waited may no longer go, its sender hears why, such
+as `web-cart did not get your line: it is gone`.
+
+`[chains] send = "chain"` in the [config](config.md#chains) lets a match reach
+its chain only, and `"off"` no one. `matchblox chain --off` in a match takes no
+messages.
 
 A send from a terminal, a tmux pane or the console goes as before. A send
 from a process with neither a pane nor a terminal (a cron job, a service, a
@@ -235,11 +257,11 @@ tell who answers this. Answer from a terminal, a tmux pane or the
 console.` On systems where the service cannot read who is on
 its socket, every send, answer and pick from the command line is refused,
 the console's still go, and no hook hears news. A send from a match the
-stoker drives goes as a stoker step, not through the chain gate: it counts
-and drives as the stoker's own, and the chain's limits do not apply.
+stoker drives goes as a stoker step: it counts and drives as the stoker's
+own, and the rules above do not apply.
 
-A chain gives a match the right to message its chain-mates, and nothing
-more. It grants no control over them, and every service guard still applies.
+A message gives no control over the match that gets it. It answers no question
+and no permission prompt, and every service guard still applies.
 
 A chain can have a stoker of its own. You talk to the chain, and its stoker
 answers: the talk line of the chain's room (`g` on a session of the chain),

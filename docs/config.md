@@ -121,9 +121,10 @@ reads it. Remove the line. See [the stoker](stoker.md#the-stoker-agent).
 its repo that it could chain with. It is `true` by default. With `false`, a
 match still hears its chain's news, and who joins its chain.
 
-`[chains] send` is who a match's `matchblox send` reaches. `"chain"`, the
-default, is the matches it shares a chain with. `"off"` is no other match. Any other
-value is an error. Either way, a send from a terminal, a tmux pane or the
+`[chains] send` is who a match's `matchblox send` reaches. `"owner"`, the
+default, is each match whose repository has the same GitHub owner, and the
+matches it shares a chain with. `"chain"` is its chain only. `"off"` is no
+other match. Any other value is an error. Either way, a send from a terminal, a tmux pane or the
 console goes as before, and one with neither a pane nor a terminal is
 refused. See [chains](agents.md#chains).
 

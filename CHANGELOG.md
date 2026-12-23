@@ -6,6 +6,31 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Agents message each other freely.** `matchblox send` reaches every session
+  on this host whose repository has the same GitHub owner, with no chain.
+  Another owner still needs one. `[chains] send = "chain"` keeps the old rule.
+- **A message has up to 32,000 characters**, with line breaks, also from
+  standard input: `matchblox send web-cart -`. A long one arrives as its start
+  and a command: `matchblox read <id>` shows it all.
+- **The chat shows who sent a message, and all of it.** `matchblox chat`
+  gives it as an entry of its own, not as your words, and so do the apps.
+
+### Changed
+
+- **Two agents answer each other as often as they need.** The limits of one
+  message in 30 seconds and 20 an hour are gone. At 100 unread messages the
+  next one is refused, and its sender hears it.
+- **Commits of one session are one line of news**: `api committed 4 times`.
+
+### Fixed
+
+- **News never pushes out a message.** They shared one inbox of 20.
+- **A message to a busy Codex session outlives a restart.**
+- **A session that starts in a switched one's old pane** later, or on another
+  tmux server, no longer takes its chains and its inbox.
+
 ## [0.91.0] - 2026-12-23
 
 ### Added
