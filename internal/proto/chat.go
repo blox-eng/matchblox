@@ -62,6 +62,9 @@ type ChatOpen struct {
 	// Host is the machine the desk relays the open to; "": the desk.
 	Host string `json:"host,omitempty"`
 	N    int    `json:"n"`
+	// Messages: the client draws a "message" entry, with its sender. Without
+	// it such a line comes as the "user" entry it was before.
+	Messages bool `json:"messages,omitempty"`
 }
 
 // ChatResume opens a chat again after a reconnect. After is the last
@@ -71,6 +74,8 @@ type ChatResume struct {
 	Host  string `json:"host,omitempty"`
 	N     int    `json:"n"`
 	After string `json:"after"`
+	// Messages is ChatOpen's.
+	Messages bool `json:"messages,omitempty"`
 }
 
 // ChatOlder asks for N entries before the At in Before.

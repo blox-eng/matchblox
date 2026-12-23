@@ -209,9 +209,9 @@ first read. This stops a mistake, not a hostile agent: an agent runs as your
 own user, and can open matchblox's files. A message goes 14 days after it was
 read, or once both its matches are gone.
 
-[The chat](console.md) shows a message as an entry of its own, with its
-sender and its whole text, not as your words. `matchblox chat <who> --json`
-gives it the kind `message`. A message that a Claude Code match heard between
+`matchblox chat <who>` shows a message as an entry of its own, with its sender
+and its whole text, not as your words. With `--json` its kind is `message`. An
+app that does not draw one yet shows the line the match got. A message that a Claude Code match heard between
 its steps is not in its chat: only one typed into its prompt is.
 
 A send works like an inbox: the mate's state never refuses it. A mate at

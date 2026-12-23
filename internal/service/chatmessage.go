@@ -68,6 +68,15 @@ func (s *Service) sentLines() *SentLines {
 	return s.sent
 }
 
+// sentEntries are es of st's chat, with the messages in it when st's client
+// draws them. Callers hold st.mu.
+func (s *Service) sentEntries(st *chatStream, es []chat.Entry) []chat.Entry {
+	if !st.messages {
+		return es
+	}
+	return s.sentLines().Entries(st.hist, es)
+}
+
 func (l *SentLines) add(r peerRecord) *sentLine {
 	l.mu.Lock()
 	defer l.mu.Unlock()

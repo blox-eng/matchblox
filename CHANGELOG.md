@@ -15,7 +15,8 @@ All notable changes to matchblox are in this file. The format follows
   standard input: `matchblox send web-cart -`. A long one arrives as its start
   and a command: `matchblox read <id>` shows it all.
 - **The chat shows who sent a message, and all of it.** `matchblox chat`
-  gives it as an entry of its own, not as your words, and so do the apps.
+  gives it as an entry of its own, not as your words. The apps show it as
+  before until their next version.
 
 ### Changed
 

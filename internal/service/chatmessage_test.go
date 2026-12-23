@@ -188,7 +188,7 @@ func TestAPhoneGetsMessageEntries(t *testing.T) {
 	h.s.Segments, _ = segments.Open("")
 	chatSeat(t, h.s, x)
 	c := helloOver(t, h.s, 0, chatHello)
-	ask := proto.ChatOpen{ID: sample.PhoneID(x), N: 40}
+	ask := proto.ChatOpen{ID: sample.PhoneID(x), N: 40, Messages: true}
 	chatAsk(t, c, proto.KindChatOpen, "o1", ask)
 	feed := chatFeed(c)
 	h.publish(x) // the sender is listed again
@@ -208,6 +208,13 @@ func TestAPhoneGetsMessageEntries(t *testing.T) {
 	older := chatAsk(t, c, proto.KindChatOlder, "p1", proto.ChatOlder{Stream: open.Stream, Before: open.Entries[3].At, N: 1})
 	if len(older.Entries) != 1 || older.Entries[0].Kind != "message" {
 		t.Fatalf("older: %+v", older)
+	}
+
+	// An app that does not draw the kind keeps the line with its sender.
+	ask.Messages = false
+	plain := chatAsk(t, helloOver(t, h.s, 0, chatHello), proto.KindChatOpen, "o3", ask)
+	if len(plain.Entries) != 4 || plain.Entries[2].Kind != "user" || plain.Entries[2].Text != "[from peer-send %1] two" {
+		t.Fatalf("an older app: %+v", plain)
 	}
 }
 

@@ -36,14 +36,16 @@ type chatStream struct {
 	// pid is the process the seat runs: a switch moves it; segs are the
 	// seat's segments last seen, kept when the seat is forgotten. Only the
 	// stream's open, then its follow, read and change them.
-	pid    int
-	segs   []segments.Segment
-	seq    uint64 // the stream's place in the order of opens
-	n      int
-	cancel context.CancelFunc
-	done   chan struct{} // closed when the follow ends
-	mu     sync.Mutex
-	hist   *chat.History // under mu: a replaced file replaces it
+	pid  int
+	segs []segments.Segment
+	seq  uint64 // the stream's place in the order of opens
+	n    int
+	// messages: the client draws message entries (proto.ChatOpen).
+	messages bool
+	cancel   context.CancelFunc
+	done     chan struct{} // closed when the follow ends
+	mu       sync.Mutex
+	hist     *chat.History // under mu: a replaced file replaces it
 }
 
 // chatFollow is where a stream follows its newest transcript. Entries at
@@ -102,7 +104,7 @@ func (s *Service) chatKind(connCtx context.Context, cl *client, h proto.Hello, p
 		}
 		st.mu.Lock()
 		w, err := st.hist.Older(req.Before, chatSize(req.N))
-		es := s.sentLines().Entries(st.hist, w.Entries)
+		es := s.sentEntries(st, w.Entries)
 		st.mu.Unlock()
 		if err != nil {
 			reply(proto.ChatEntries{Stream: st.id, Err: err.Error()})
@@ -149,7 +151,7 @@ func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, r
 	b := make([]byte, 16)
 	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
 	ctx, cancel := context.WithCancel(connCtx)
-	st := &chatStream{id: hex.EncodeToString(b), cl: cl, device: device, x: x, pid: x.PID, n: chatSize(req.N), cancel: cancel, done: make(chan struct{})}
+	st := &chatStream{id: hex.EncodeToString(b), cl: cl, device: device, x: x, pid: x.PID, n: chatSize(req.N), messages: req.Messages, cancel: cancel, done: make(chan struct{})}
 	w, fol := s.chatTail(st)
 	out := proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries), More: w.More}
 	if at, id, ok := strings.Cut(req.After, "|"); ok {
@@ -200,7 +202,7 @@ func (s *Service) chatTail(st *chatStream) (chat.Window, chatFollow) {
 	st.mu.Lock()
 	st.hist = h
 	w := h.Tail(st.n)
-	w.Entries = s.sentLines().Entries(h, w.Entries)
+	w.Entries = s.sentEntries(st, w.Entries)
 	st.mu.Unlock()
 	for _, e := range w.Entries {
 		if off, ok := chatOffset(e, fol.seg); ok {
@@ -316,7 +318,7 @@ func (s *Service) followChat(ctx context.Context, st *chatStream, fol chatFollow
 		}
 		if len(fresh) > 0 {
 			st.mu.Lock()
-			fresh = s.sentLines().Entries(st.hist, fresh)
+			fresh = s.sentEntries(st, fresh)
 			st.mu.Unlock()
 			send(proto.ChatEntries{Stream: st.id, Entries: chat.Wire(fresh)})
 		}
