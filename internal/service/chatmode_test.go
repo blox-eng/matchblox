@@ -440,7 +440,7 @@ func TestAQueuedModeRunsBeforeAWaitingLine(t *testing.T) {
 		return run(argv)
 	}
 	x, _ := h.s.sessionAt("%2")
-	if got := h.s.pickMode(t.Context(), x, "plan", ""); got.Err != "" {
+	if got := h.s.pickMode(t.Context(), x, "plan", picker{}); got.Err != "" {
 		t.Fatalf("plan: %q", got.Err)
 	}
 	if res := h.send(t, "%2", "hi"); !strings.HasPrefix(res.Note, "queued for mate") {
@@ -674,30 +674,106 @@ func TestAQueuedModeDiesWithItsPairing(t *testing.T) {
 	}
 }
 
-// TestARevokedPhonesModeOnAnotherHostIsCancelled: the host takes the desk's
-// word for the phone, so the desk takes the queued pick back.
-func TestARevokedPhonesModeOnAnotherHostIsCancelled(t *testing.T) {
+// farPick is a phone of the desk that queued auto on build-box mid-turn.
+func farPick(t *testing.T) (rig *phoneRig, m *modePane, rest func()) {
+	t.Helper()
 	x := working(viewAPI)
 	x.Mode = "default"
-	rig := newPhoneRig(t, nil, x)
+	m = &modePane{cycle: []string{"default", "acceptEdits", "plan", "auto"}}
+	rig = newPhoneRig(t, nil, x)
 	pairPocket(t, rig.desk.Home)
-	rig.box.ScreenOf = func(string) (string, bool, bool) { return footerScreen("default"), false, true }
-	a := confirmed(modeAct(x.Pane, x, "auto"))
-	a.Host = "build-box"
-	a.ID = sample.PhoneID(x)
+	rig.box.ScreenOf = func(string) (string, bool, bool) { return m.screen(), false, true }
+	rig.box.Actions.Run = func(argv []string) error {
+		if slices.Contains(argv, "BTab") {
+			m.press()
+		}
+		return nil
+	}
 	p := readPhone(helloOver(t, rig.desk, 0, chatHello))
 	eventually(t, "the phone lists the session", func() bool { return len(p.views()) == 1 })
+	a := confirmed(modeAct(x.Pane, x, "auto"))
+	a.Host = "build-box"
 	if got := p.act(t, "auto", a); got.Err != "" {
 		t.Fatalf("auto: %q", got.Err)
 	}
-	queued := func() string { return queuedOn(rig.box, x.Pane).mode }
-	rig.desk.cancelRevokedModes(t.Context())
-	if got := queued(); got != "auto" {
-		t.Fatalf("queued %q while the phone is paired, want auto", got)
+	return rig, m, func() {
+		publishSessions(rig.box, nil, viewAPI)
+		rig.box.switchModesAtRest(t.Context())
 	}
+}
+
+func TestAFarPickRunsWhileItsPhoneIsPaired(t *testing.T) {
+	rig, m, rest := farPick(t)
+	rig.desk.revokeFarPhones(t.Context())
+	rest()
+	if m.mode() != "auto" {
+		t.Fatalf("the agent is in %q, want auto", m.mode())
+	}
+}
+
+// TestARevokedPhonesFarPickNeverRuns: the host has the desk's word for the
+// phone, so the desk says when the pairing ends.
+func TestARevokedPhonesFarPickNeverRuns(t *testing.T) {
+	rig, m, rest := farPick(t)
 	unpair(t, rig.desk)
-	eventually(t, "build-box forgets the pick", func() bool {
-		rig.desk.cancelRevokedModes(t.Context())
-		return queued() == ""
-	})
+	rig.desk.revokeFarPhones(t.Context())
+	rest()
+	if _, failed := nextOf(rig.box, viewAPI); m.pressed() != 0 || failed != "Didn't switch to auto mode: the phone that picked it is not paired any more." {
+		t.Fatalf("%d presses, failed %q", m.pressed(), failed)
+	}
+}
+
+// TestAFarPickEndsWithTheDesksLink: a desk that is gone can no longer say
+// that the phone is.
+func TestAFarPickEndsWithTheDesksLink(t *testing.T) {
+	rig, m, rest := farPick(t)
+	rig.drop()
+	eventually(t, "build-box ends the pick", func() bool { return queuedOn(rig.box, viewAPI.Pane).ended != "" })
+	rest()
+	if _, failed := nextOf(rig.box, viewAPI); m.pressed() != 0 || failed != "Didn't switch to auto mode: the link to the desk that picked it ended." {
+		t.Fatalf("%d presses, failed %q", m.pressed(), failed)
+	}
+}
+
+// TestAPickAfterItsDeskLeftNeverRuns: the pick's act was still on its way
+// when the link ended.
+func TestAPickAfterItsDeskLeftNeverRuns(t *testing.T) {
+	s, _, m := modeDesk(t, "default", "auto")
+	publishSessions(s, nil, working(viewAPI), viewWeb, viewCursor)
+	s.pickMode(t.Context(), working(viewAPI), "auto", picker{phone: "p", desk: &client{relay: true}})
+	endTurn(t, s, viewAPI)
+	if n := m.pressed(); n != 0 {
+		t.Fatalf("%d presses", n)
+	}
+}
+
+func TestAPhoneCannotRevokeAnother(t *testing.T) {
+	_, p, _ := modeDesk(t, "default", "auto")
+	if got := p.act(t, "r", proto.Act{RecID: proto.ModeRevokedAct, ID: sample.PhoneID(viewAPI), Text: "x"}); got.Err != notOnList {
+		t.Fatalf("got %q, want %q", got.Err, notOnList)
+	}
+}
+
+// TestALatePressIsNeverPressedOver: presses that show long after a settle
+// draw no press on top, and the words name the mode the agent is in.
+func TestALatePressIsNeverPressedOver(t *testing.T) {
+	slowSettle(t, 40*time.Millisecond)
+	for _, settles := range []int{2, 3, 5} {
+		_, p, m := modeDesk(t, "plan", "bypassPermissions", "acceptEdits", "default", "auto")
+		m.lag = time.Duration(settles) * modeSettle
+		got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default"))
+		if m.pressedEarly() != 0 || got.Err != "" || m.mode() != "default" {
+			t.Fatalf("a lag of %d settles: %d early presses, %q, agent in %q", settles, m.pressedEarly(), got.Err, m.mode())
+		}
+	}
+}
+
+func TestAPressThatNeverShowsSaysTheModeCanChange(t *testing.T) {
+	slowSettle(t, 10*time.Millisecond)
+	_, p, m := modeDesk(t, "plan", "default")
+	m.lag = time.Hour
+	want := "Couldn't switch to default mode: Claude is in plan mode now. The last key did not show, so the mode can still change. Switch it in the terminal."
+	if got := p.act(t, "default", modeAct(viewAPI.Pane, viewAPI, "default")); got.Err != want || m.pressed() != 1 {
+		t.Fatalf("got %q after %d presses, want %q", got.Err, m.pressed(), want)
+	}
 }

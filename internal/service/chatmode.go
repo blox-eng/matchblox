@@ -3,8 +3,10 @@ package service
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/advice"
@@ -22,6 +24,10 @@ const modePresses = 5
 // modeSettle is how long a switch waits after a press for the footer to
 // show another mode.
 var modeSettle = 500 * time.Millisecond
+
+// modeLate is how many modeSettles a press that did not show gets before
+// the switch takes it for lost.
+const modeLate = 6
 
 // switchMode presses Shift+Tab in x's pane until its footer shows mode,
 // reading the pane after each press. It presses only while the footer
@@ -44,26 +50,26 @@ func (s *Service) switchModeHeld(ctx context.Context, x sample.Session, mode str
 	start := s.paneMode(x)
 	now := start
 	for presses := 0; now != mode; presses++ {
-		if now == "" && presses == 0 {
-			return s.modeFailed(x, mode, "")
+		if now == "" {
+			return s.modeFailed(x, mode, "", false)
 		}
-		if now == "" || presses == modePresses || presses > 0 && now == start {
-			return s.stepBack(ctx, x, start, mode, now)
+		if presses == modePresses || presses > 0 && now == start {
+			return s.stepBack(ctx, x, start, mode, now, false)
 		}
 		if res := s.pressMode(ctx, x); res.Err != "" {
 			if presses == 0 {
 				return res
 			}
-			return s.stepBack(ctx, x, start, mode, now)
+			return s.stepBack(ctx, x, start, mode, now, false)
 		}
 		was := now
-		if now = s.awaitMode(ctx, x, was); now == was || now == "" {
-			return s.stepBack(ctx, x, start, mode, was)
+		if now = s.awaitMode(ctx, x, was, modeSettle); now == was || now == "" {
+			return s.stepBack(ctx, x, start, mode, was, true)
 		}
 	}
 	sleepCtx(ctx, modeSettle/5)
 	if s.paneMode(x) != mode {
-		return s.stepBack(ctx, x, start, mode, mode)
+		return s.stepBack(ctx, x, start, mode, mode, true)
 	}
 	return proto.Result{}
 }
@@ -75,12 +81,17 @@ func (s *Service) pressMode(ctx context.Context, x sample.Session) proto.Result 
 }
 
 // stepBack ends a switch from start to mode that stopped on the way, with
-// last the mode seen last. While the footer names a mode that runs without
-// asking, and that is not start, it presses on. It reads after a settle,
-// for a press may still be on its way.
-func (s *Service) stepBack(ctx context.Context, x sample.Session, start, mode, last string) proto.Result {
-	for range modePresses {
-		sleepCtx(ctx, modeSettle)
+// last the mode seen last and late true while a press did not show yet.
+// While the footer names a mode that runs without asking, and that is not
+// start, it presses on. A late press gets modeLate settles to show first,
+// and a second one that does not show ends it.
+func (s *Service) stepBack(ctx context.Context, x sample.Session, start, mode, last string, late bool) proto.Result {
+	lost := false
+	for presses := 0; ; presses++ {
+		if late {
+			s.awaitMode(ctx, x, last, modeLate*modeSettle)
+		}
+		sleepCtx(ctx, modeSettle/5)
 		now := s.paneMode(x)
 		if now == mode {
 			return proto.Result{}
@@ -88,24 +99,26 @@ func (s *Service) stepBack(ctx context.Context, x sample.Session, start, mode, l
 		if now == "" {
 			break
 		}
-		last = now
-		if now == start || !said.Widens(now) || s.pressMode(ctx, x).Err != "" {
+		if now != last {
+			late, last = false, now
+		}
+		if now == start || !said.Widens(now) || presses == modePresses || late && lost {
 			break
 		}
-		if s.awaitMode(ctx, x, now) == now {
-			sleepCtx(ctx, modeSettle)
-			if s.paneMode(x) == now {
-				break
-			}
+		lost = late
+		if s.pressMode(ctx, x).Err != "" {
+			break
 		}
+		late = true
 	}
-	return s.modeFailed(x, mode, last)
+	return s.modeFailed(x, mode, last, late)
 }
 
 // modeFailed is the refusal of a switch to mode that did not arrive. It
 // names the mode x's footer shows, else last, the one it showed before a
-// menu hid it, and says so when that mode runs without asking.
-func (s *Service) modeFailed(x sample.Session, mode, last string) proto.Result {
+// menu hid it, and says so when that mode runs without asking. late says
+// that a press did not show yet, so the mode may still move.
+func (s *Service) modeFailed(x sample.Session, mode, last string, late bool) proto.Result {
 	words := "Couldn't switch to " + said.ModeLabel(mode)
 	if now := cmp.Or(s.paneMode(x), last); now != "" {
 		label := said.ModeLabel(now)
@@ -115,6 +128,9 @@ func (s *Service) modeFailed(x sample.Session, mode, last string) proto.Result {
 		words += ": Claude is in " + label + " now."
 		if said.Widens(now) {
 			words += " It runs without asking."
+		}
+		if late {
+			words += " The last key did not show, so the mode can still change."
 		}
 	} else {
 		words += "."
@@ -142,9 +158,9 @@ func (s *Service) paneMode(x sample.Session) string {
 }
 
 // awaitMode reads x's pane until its footer shows a mode other than was,
-// for up to modeSettle, and gives the mode it shows then.
-func (s *Service) awaitMode(ctx context.Context, x sample.Session, was string) string {
-	deadline := time.Now().Add(modeSettle)
+// for up to wait, and gives the mode it shows then.
+func (s *Service) awaitMode(ctx context.Context, x sample.Session, was string, wait time.Duration) string {
+	deadline := time.Now().Add(wait)
 	for {
 		now := s.paneMode(x)
 		if now != was || !time.Now().Before(deadline) {
@@ -158,14 +174,20 @@ func (s *Service) awaitMode(ctx context.Context, x sample.Session, was string) s
 
 // nextMode is a mode switch picked while a turn ran, for the agent with
 // pid and start: it runs when the turn ends. failed is why such a switch
-// did not run, kept until the next pick, turn or agent. phone is the
-// device that picked it, "" for a pick relayed by a desk: that desk takes
-// it back when the phone's pairing ends (cancelRevokedModes).
+// did not run, kept until the next pick, turn or agent.
 type nextMode struct {
 	mode, failed string
-	phone        string
+	by           picker
+	ended        string // why by's pick must not run
 	pid          int
 	start        uint64
+}
+
+// picker is the phone that picked a mode, and the desk's link it came by,
+// nil for a phone of this machine.
+type picker struct {
+	phone string
+	desk  *client
 }
 
 // atRest tells if x's turn has ended: a mode switch presses at once.
@@ -173,7 +195,7 @@ func atRest(x sample.Session) bool { return x.Resting() && !x.Works() }
 
 // pickMode switches x's pane to mode now if x rests, else at its turn's
 // end. The latest pick replaces a waiting one; the running mode cancels it.
-func (s *Service) pickMode(ctx context.Context, x sample.Session, mode, phone string) proto.Result {
+func (s *Service) pickMode(ctx context.Context, x sample.Session, mode string, by picker) proto.Result {
 	if atRest(x) {
 		s.setNextMode(x, nextMode{})
 		return s.switchMode(ctx, x, mode)
@@ -182,7 +204,7 @@ func (s *Service) pickMode(ctx context.Context, x sample.Session, mode, phone st
 		s.setNextMode(x, nextMode{})
 		return proto.Result{}
 	}
-	s.setNextMode(x, nextMode{mode: mode, phone: phone})
+	s.setNextMode(x, nextMode{mode: mode, by: by})
 	return proto.Result{Note: said.ModeLabel(mode) + " after this turn"}
 }
 
@@ -206,6 +228,11 @@ func (s *Service) setNextMode(x sample.Session, next nextMode) {
 			s.nextModes = map[string]nextMode{}
 		}
 		next.pid, next.start = x.PID, x.Start
+		if desk := next.by.desk; desk != nil {
+			if _, on := s.clients[desk]; !on {
+				next.ended = deskGone
+			}
+		}
 		s.nextModes[x.Pane] = next
 	}
 	s.applyNextModesLocked()
@@ -277,9 +304,13 @@ func (s *Service) runNextMode(ctx context.Context, pane string, pick nextMode) {
 	}
 	delete(s.nextModes, pane)
 	s.mu.Unlock()
+	why := pick.ended
+	if why == "" && pick.by.desk == nil && pick.by.phone != "" && !s.pairedPhone(pick.by.phone) {
+		why = phoneGone
+	}
 	var res proto.Result
-	if pick.phone != "" && !s.pairedPhone(pick.phone) {
-		res = refuseText("Didn't switch to " + said.ModeLabel(pick.mode) + ": the phone that picked it is not paired any more.")
+	if why != "" {
+		res = refuseText("Didn't switch to " + said.ModeLabel(pick.mode) + ": " + why + ".")
 	} else {
 		res = s.switchModeHeld(ctx, x, pick.mode)
 	}
@@ -292,30 +323,54 @@ func (s *Service) runNextMode(ctx context.Context, pane string, pick nextMode) {
 	s.broadcast()
 }
 
-// farMode is a mode a phone of this desk queued on another host.
-type farMode struct {
-	host, pane, mode, phone string
-	pid                     int
-	start                   uint64
-	shown                   bool // the host's doc showed it queued
-	asks                    int  // the looks made before it showed
-}
+// Why a queued pick does not run.
+const (
+	phoneGone = "the phone that picked it is not paired any more"
+	deskGone  = "the link to the desk that picked it ended"
+)
 
-// farModeAsks is how many looks, a chat.MovedEvery apart, a pick has to
-// show in its host's doc.
-const farModeAsks = 10
-
-// watchFarMode keeps the pick a phone queued on host for x's pane until it
-// ran or was replaced.
-func (s *Service) watchFarMode(host string, x sample.Session, mode, phone string) {
+// endPicks marks the queued picks that came by desk, of phone or, for "",
+// of any, so that none runs: each says why at its turn's end.
+func (s *Service) endPicks(desk *client, phone, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.farModes = slices.DeleteFunc(s.farModes, func(f farMode) bool { return f.host == host && f.pane == x.Pane })
-	s.farModes = append(s.farModes, farMode{host: host, pane: x.Pane, mode: mode, phone: phone, pid: x.PID, start: x.Start})
+	for pane, next := range s.nextModes {
+		if next.mode != "" && next.by.desk == desk && (phone == "" || next.by.phone == phone) {
+			next.ended = why
+			s.nextModes[pane] = next
+		}
+	}
 }
 
-// farModesLoop runs cancelRevokedModes once a chat.MovedEvery until ctx ends.
-func (s *Service) farModesLoop(ctx context.Context) {
+// farPhone is a phone of this desk that picked a mode on another host.
+type farPhone struct{ host, phone string }
+
+// revokeWait bounds one word to a host that a phone is gone.
+const revokeWait = 5 * time.Second
+
+// pickFar relays a phone's mode pick to host. The phone is kept before the
+// act leaves and again after it, so no pick there lacks its word when the
+// pairing ends. The act goes on when the phone's connection ends.
+func (s *Service) pickFar(ctx context.Context, links *HostLinks, host, phone string, a proto.Act) proto.Result {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*modeLate*modeSettle+revokeWait)
+	defer cancel()
+	a.Which = phone
+	s.keepFarPhone(farPhone{host, phone})
+	defer s.keepFarPhone(farPhone{host, phone})
+	return links.Act(ctx, host, a, "", nil)
+}
+
+func (s *Service) keepFarPhone(f farPhone) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.farPhones == nil {
+		s.farPhones = map[farPhone]bool{}
+	}
+	s.farPhones[f] = true
+}
+
+// farPhonesLoop runs revokeFarPhones once a chat.MovedEvery until ctx ends.
+func (s *Service) farPhonesLoop(ctx context.Context) {
 	t := time.NewTicker(chat.MovedEvery)
 	defer t.Stop()
 	for {
@@ -323,72 +378,38 @@ func (s *Service) farModesLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.cancelRevokedModes(ctx)
+			s.revokeFarPhones(ctx)
 		}
 	}
 }
 
-// cancelRevokedModes takes back each mode queued on another host by a
-// phone that is no longer paired here: the host has only this desk's word
-// for the phone. A host out of reach is asked again at the next look.
-func (s *Service) cancelRevokedModes(ctx context.Context) {
-	s.mu.Lock()
-	watched := slices.Clone(s.farModes)
-	s.mu.Unlock()
-	for _, f := range watched {
-		next := f
-		if s.lookFarMode(ctx, &next) {
-			s.keepFarMode(f, &next)
-		} else {
-			s.keepFarMode(f, nil)
-		}
-	}
-}
-
-// keepFarMode puts next in the place of was, or drops was for a nil next,
-// unless a newer pick took the place.
-func (s *Service) keepFarMode(was farMode, next *farMode) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := slices.Index(s.farModes, was)
-	switch {
-	case i < 0:
-	case next == nil:
-		s.farModes = slices.Delete(s.farModes, i, i+1)
-	default:
-		s.farModes[i] = *next
-	}
-}
-
-// lookFarMode tells if f still waits on its host, and cancels it there
-// when its phone is no longer paired.
-func (s *Service) lookFarMode(ctx context.Context, f *farMode) bool {
-	sessions, live := s.sessionsOn(f.host)
-	if !live {
-		return true
-	}
-	at := slices.IndexFunc(sessions, func(x sample.Session) bool {
-		return x.Pane == f.pane && x.PID == f.pid && x.Start == f.start
-	})
-	if at < 0 {
-		return false
-	}
-	x := sessions[at]
-	if x.Next == f.mode {
-		f.shown = true
-	} else if f.asks++; f.shown || f.asks > farModeAsks {
-		return false
-	}
-	if s.pairedPhone(f.phone) {
-		return true
-	}
+// revokeFarPhones tells each host that a phone which picked a mode there
+// is no longer paired here: the host has only this desk's word for it. A
+// host that does not answer is told at the next look. A host whose link
+// ended dropped the picks by itself.
+func (s *Service) revokeFarPhones(ctx context.Context) {
 	links := s.hostLinks()
 	if links == nil {
-		return true
+		return
 	}
-	// The mode the agent runs cancels a queued one. Default, when the host
-	// names none, asks before it acts.
-	res := links.Act(ctx, f.host, proto.Act{RecID: proto.ModePrefix + x.Pane, ID: sample.PhoneID(x),
-		Text: cmp.Or(x.Mode, "default"), Phone: f.phone}, "", nil)
-	return res.Err != ""
+	s.mu.Lock()
+	phones := slices.Collect(maps.Keys(s.farPhones))
+	s.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, f := range phones {
+		if s.pairedPhone(f.phone) {
+			continue
+		}
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(ctx, revokeWait)
+			defer cancel()
+			res := links.Act(ctx, f.host, proto.Act{RecID: proto.ModeRevokedAct, Text: f.phone, Phone: f.phone}, "", nil)
+			if res.Err == "" || res.Err == notOnList { // an older host queues no mode
+				s.mu.Lock()
+				delete(s.farPhones, f)
+				s.mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
 }

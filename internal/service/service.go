@@ -458,8 +458,9 @@ type Service struct {
 	// nextModes are the mode switches picked while a turn ran, by pane:
 	// restRun runs each at its turn's end. Under mu.
 	nextModes map[string]nextMode
-	// farModes are the switches phones of this desk queued on other hosts.
-	farModes []farMode
+	// farPhones are the phones of this desk that picked a mode on another
+	// host. Under mu.
+	farPhones map[farPhone]bool
 	// typingActs are the acts that type into a pane now: Serve lets them
 	// finish before it returns.
 	typingActs inFlight
@@ -824,7 +825,7 @@ func (s *Service) Run(ctx context.Context) {
 	go s.workLoop(ctx)
 	go s.reviewsLoop(ctx)
 	go s.expireLoop(ctx)
-	go s.farModesLoop(ctx)
+	go s.farPhonesLoop(ctx)
 	go s.saveChatCounts(ctx, chatCountsEvery)
 	s.startLinks(ctx)
 	s.loadHistory()
@@ -1604,6 +1605,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	}
 	cl.kick <- struct{}{}
 	s.join(cl)
+	defer s.endPicks(cl, "", deskGone) // after leave: no later pick of cl can run
 	defer s.leave(cl)
 	defer s.parkStreams(cl)
 	defer s.parkRelayed(cl)
@@ -1685,7 +1687,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch {
 		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,
-			a.RecID == proto.ChatViewAct, strings.HasPrefix(a.RecID, proto.ModePrefix):
+			a.RecID == proto.ChatViewAct, a.RecID == proto.ModeRevokedAct, strings.HasPrefix(a.RecID, proto.ModePrefix):
 			go func(id string) {
 				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
 				res.ActID = id

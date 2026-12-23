@@ -20,7 +20,14 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		if !a.Person || host != "" {
 			return refuseText(notOnList)
 		}
+		if a.RecID == proto.ModeRevokedAct {
+			s.endPicks(cl, a.Text, phoneGone)
+			return proto.Result{}
+		}
 	case cl.phone:
+		if a.RecID == proto.ModeRevokedAct {
+			return refuseText(notOnList)
+		}
 		if device == "" || !s.pairedPhone(device) {
 			return refuseText(notPaired)
 		}
@@ -65,18 +72,21 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			return refuseText(host + " is not reachable now")
 		}
 		a.Phone = device
-		res := links.Act(ctx, host, a, "", nil)
-		if mode && cl.phone && res.Err == "" && res.Note != "" { // queued for the turn's end
-			s.watchFarMode(host, sessions[at], a.Text, device)
+		if mode {
+			return s.pickFar(ctx, links, host, device, a)
 		}
-		return res
+		return links.Act(ctx, host, a, "", nil)
 	}
 	x := sessions[at]
 	if x.Pane == "" || x.PID <= 0 {
 		return refuseText(sessionEnded)
 	}
 	if mode {
-		return s.pickMode(ctx, x, a.Text, device)
+		by := picker{phone: device}
+		if cl.relay {
+			by = picker{phone: a.Which, desk: cl}
+		}
+		return s.pickMode(ctx, x, a.Text, by)
 	}
 	switch a.RecID {
 	case proto.ChatDestinationsAct:
