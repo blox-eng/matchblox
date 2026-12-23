@@ -338,20 +338,52 @@ func TestQueuedLineToAMateThatLeftIsDropped(t *testing.T) {
 	}
 }
 
-func TestADroppedLineTellsItsSender(t *testing.T) {
-	h := newSendHost(t, busyMate)
-	h.send(t, "%2", "hi")
+// fillInbox puts as many lines in the inbox of to as it takes.
+func (h *sendHost) fillInbox(t *testing.T, to chains.Member) {
+	t.Helper()
 	h.s.mu.Lock()
-	for i := range chains.InboxMax {
-		h.s.Chains.Post(chains.Member{SessionID: "s2", Pane: "%2"}, fmt.Sprint(i), night0)
+	defer h.s.mu.Unlock()
+	for i := range chains.MessagesMax {
+		if err := h.s.chainsLocked().PostLine(to, chains.Item{From: chains.Member{SessionID: "s4", Pane: "%4"}, Text: fmt.Sprint(i), At: night0}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	h.s.mu.Unlock()
-	h.publish(busyMate)
-	h.s.mu.Lock()
-	got := h.s.Chains.Take(chains.Member{SessionID: "s1"}).Texts()
-	h.s.mu.Unlock()
-	if !slices.Equal(got, []string{"[matchblox] 1 line to mate dropped: its inbox is full"}) {
-		t.Fatalf("sender heard %q", got)
+}
+
+// A match with 100 unread messages takes no more: the sender hears it at
+// once, and no line it has goes.
+func TestASendToAFullInboxIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		act string
+		to  chains.Member
+	}{
+		"mate":       {"%2", chains.Member{SessionID: "s2", Pane: "%2"}},
+		"kindle-web": {"sid:s7", chains.Member{SessionID: "s7"}}, // waits for recover
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newSendHost(t, busyMate)
+			h.s.mu.Lock()
+			h.s.waiting = map[string]state.WaitView{"s7": {Name: "kindle-web", Agent: "claude"}}
+			_, err := h.s.chainsLocked().Join(chains.Member{SessionID: "s7"}, "peer-send")
+			h.s.mu.Unlock()
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.fillInbox(t, c.to)
+			res := h.send(t, c.act, "hi")
+			if want := "not sent: " + name + " has 100 unread messages. Send again once it has read them."; res.Err != want || res.Note != "" {
+				t.Fatalf("%+v, want the error %q", res, want)
+			}
+			h.s.mu.Lock()
+			got := h.s.Chains.Take(c.to).Texts()
+			h.s.mu.Unlock()
+			if len(got) != chains.MessagesMax || got[0] != "0" {
+				t.Fatalf("the inbox = %q", got)
+			}
+			if res := h.send(t, c.act, "hi"); res.Err != "" {
+				t.Fatalf("once it was read: %+v", res)
+			}
+		})
 	}
 }
 
@@ -409,7 +441,7 @@ func TestPeerSendIsOneLine(t *testing.T) {
 	for _, text := range []string{"one\ntwo", "a\rb", "esc \x1b[2J", "line\u2028sep", "rtl \u202e", "tab\there"} {
 		s, ran, _ := peerTest(t)
 		res := s.act(t.Context(), peerAct("message:%1", text))
-		if !strings.Contains(res.Err, "one line") || len(*ran) != 0 {
+		if got := typedLine(*ran); res.Err != "" || len(got) != 1 || strings.ContainsFunc(got[0], notInALine) || len(*ran) != 2 {
 			t.Fatalf("%q: %+v, ran %q", text, res, *ran)
 		}
 	}
@@ -470,49 +502,32 @@ func TestPeerSendWithoutAStoker(t *testing.T) {
 	}
 }
 
-// Guard 6: one send a pair in PeerPairEvery, PeerSendsPerHour a sender.
-func TestPeerSendRateLimit(t *testing.T) {
-	s, ran, now := peerTest(t)
-	if res := s.act(t.Context(), peerAct("message:%1", "first")); res.Err != "" {
-		t.Fatal(res.Err)
-	}
-	*now = now.Add(10 * time.Second)
-	peerSample(s, *now)
-	res := s.act(t.Context(), peerAct("message:%1", "second"))
-	if !strings.Contains(res.Err, "one send to work in 30s") || !strings.Contains(res.Err, "in 20s") || len(*ran) != 2 {
-		t.Fatalf("%+v, ran %q", res, *ran)
-	}
-	for i := 1; i < PeerSendsPerHour; i++ {
-		*now = now.Add(PeerPairEvery)
-		peerSample(s, *now)
-		if res := s.act(t.Context(), peerAct("message:%1", "again")); res.Err != "" {
-			t.Fatalf("send %d: %s", i+1, res.Err)
-		}
-	}
-	*now = now.Add(PeerPairEvery)
-	peerSample(s, *now)
-	res = s.act(t.Context(), peerAct("message:%1", "one too many"))
-	if !strings.Contains(res.Err, "20 sends an hour") || !strings.Contains(res.Err, "the next is allowed at") || len(*ran) != 2*PeerSendsPerHour {
-		t.Fatalf("%+v, ran %d", res, len(*ran))
-	}
-	// A refused send does not count: the first ran at night0, so an hour
-	// after it the sender has one again.
-	*now = night0.Add(time.Hour + time.Second)
-	peerSample(s, *now)
-	if res := s.act(t.Context(), peerAct("message:%1", "later")); res.Err != "" {
-		t.Fatal(res.Err)
-	}
-}
-
-// A send a guard stopped uses no slot.
-// A refused send uses no slot of the rate limit: the next one goes.
-func TestPeerSendRefusedUsesNoSlot(t *testing.T) {
-	s, ran, _ := peerTest(t)
-	if res := s.act(t.Context(), peerAct("message:%1", "two\nlines")); res.Err == "" || len(*ran) != 0 {
-		t.Fatalf("sent two lines: %+v", res)
-	}
-	if res := s.act(t.Context(), peerAct("message:%1", "x")); res.Err != "" || len(*ran) != 2 {
-		t.Fatalf("%+v, ran %q", res, *ran)
+// Guard 6: no limit on how often. Two agents that rest and two that work
+// answer each other 50 times in a minute, and each message arrives once.
+func TestFiftyMessagesInAMinuteArrive(t *testing.T) {
+	for name, mate := range map[string]sample.Session{"at rest": idleMate, "at work": busyMate} {
+		t.Run(name, func(t *testing.T) {
+			h := newSendHost(t, mate)
+			now := night0
+			h.s.Now = func() time.Time { return now }
+			for i := range 50 {
+				from, to := "%2", "%4"
+				if i%2 == 1 {
+					from, to = to, from
+				}
+				res := h.s.act(t.Context(), proto.Act{RecID: "message:" + to, Confirm: "y", Text: fmt.Sprintf("word %d.", i), From: from, FromKnown: true, FromPlaced: true})
+				if res.Err != "" {
+					t.Fatalf("message %d: %+v", i, res)
+				}
+				now = now.Add(time.Second)
+			}
+			heard := strings.Join(typedLine(h.keys()), "\n") + strings.Join(h.heardBy("s2"), "\n") + strings.Join(h.heardBy("s4"), "\n")
+			for i := range 50 {
+				if n := strings.Count(heard, fmt.Sprintf("word %d.", i)); n != 1 {
+					t.Errorf("message %d arrived %d times", i, n)
+				}
+			}
+		})
 	}
 }
 
@@ -563,7 +578,9 @@ type sendHost struct {
 	inMode  map[string]string
 	stuck   map[string]chan struct{}
 	blocked chan string
-	clients string // what tmux list-clients prints
+	clients string            // what tmux list-clients prints
+	cwds    map[string]string // pane -> the folder its session works in
+	pids    map[string]int    // pane -> its session's process, which started at 1
 }
 
 func newSendHost(t *testing.T, mate sample.Session) *sendHost {
@@ -573,6 +590,7 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 	t.Cleanup(func() { peerShowWait = old })
 	s := newTest(t, time.Hour)
 	s.Now = func() time.Time { return night0 }
+	s.ChainsSend = "chain" // ownerHost sets the default
 	h := &sendHost{s: s, screens: map[string]string{}, hidden: map[string]bool{}, inMode: map[string]string{}, stuck: map[string]chan struct{}{}, blocked: make(chan string, 1)}
 	h.publish(mate)
 	chainUp(s, "%1", "%2", "%4")
@@ -619,12 +637,19 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 // publish samples the host with mate in %2 as given.
 func (h *sendHost) publish(mate sample.Session) {
 	mate.Pane, mate.SessionID, mate.Name = "%2", "s2", "mate"
-	h.s.publish(sample.Snapshot{At: night0, Sessions: []sample.Session{
+	sessions := []sample.Session{
 		{Agent: "claude", Pane: "%1", SessionID: "s1", Name: "peer-send", Status: "busy", Busy: true},
 		mate,
 		{Agent: "claude", Pane: "%3", SessionID: "s3", Name: "stranger", Status: "idle", Idle: 5 * time.Minute},
 		{Agent: "claude", Pane: "%4", SessionID: "s4", Name: "mate-2", Status: "idle", Idle: 5 * time.Minute},
-	}}, func(state.Doc) {})
+	}
+	for i := range sessions {
+		sessions[i].Cwd = h.cwds[sessions[i].Pane]
+		if pid := h.pids[sessions[i].Pane]; pid != 0 {
+			sessions[i].PID, sessions[i].Start = pid, 1
+		}
+	}
+	h.s.publish(sample.Snapshot{At: night0, Sessions: sessions}, func(state.Doc) {})
 }
 
 func (h *sendHost) send(t *testing.T, to, text string) proto.Result {
@@ -719,6 +744,102 @@ func TestCodexGetsItsQueuedLineAtRest(t *testing.T) {
 	}
 }
 
+// lineWaits tells if the session id has a line in its inbox.
+func (h *sendHost) lineWaits(id string) bool {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	return h.s.chainsLocked().HasLine(chains.Member{SessionID: id})
+}
+
+// TestACodexLineOutlivesARestart: the sender heard its line is queued, and
+// the service stops before its next sample. The line still goes, once.
+func TestACodexLineOutlivesARestart(t *testing.T) {
+	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
+	h := newSendHost(t, codex)
+	h.s.ChainsPath = filepath.Join(t.TempDir(), "chains.json")
+	if res := h.send(t, "%2", "hi"); res.Note != "queued for mate: it is busy. It gets the line at its next rest." {
+		t.Fatalf("%+v", res)
+	}
+	restart := func() {
+		h.s.mu.Lock()
+		h.s.Chains = nil
+		h.s.mu.Unlock()
+		h.s.peers = peerSends{}
+	}
+	restart()
+	codex.Status, codex.Busy = "idle", false
+	h.publish(codex)
+	h.s.deliverAtRest(night0)
+	if got := typedLine(h.keys()); !slices.Equal(got, []string{"[from peer-send %1] hi"}) {
+		t.Fatalf("typed %q", got)
+	}
+	restart()
+	h.publish(codex)
+	h.s.deliverAtRest(night0)
+	if got := typedLine(h.keys()); len(got) != 1 {
+		t.Fatalf("typed twice: %q", got)
+	}
+}
+
+func TestTheHundredAndFirstLineToABusyCodexIsRefused(t *testing.T) {
+	h := newSendHost(t, sample.Session{Agent: "codex", Status: "busy", Busy: true})
+	h.fillInbox(t, chains.Member{SessionID: "s2", Pane: "%2"})
+	res := h.send(t, "%2", "hi")
+	if want := "not sent: mate has 100 unread messages. Send again once it has read them."; res.Err != want {
+		t.Fatalf("%+v, want the error %q", res, want)
+	}
+}
+
+// TestLinesGoInTheOrderTheyWereSent: a line sent as the mate rests waits
+// behind one that waits already.
+func TestLinesGoInTheOrderTheyWereSent(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		mate := sample.Session{Agent: agent, Status: "busy", Busy: true}
+		h := newSendHost(t, mate)
+		h.send(t, "%2", "first")
+		mate.Status, mate.Busy = "idle", false
+		h.publish(mate)
+		h.s.Now = func() time.Time { return night0.Add(time.Minute) }
+		if res := h.send(t, "%2", "second"); res.Note != "queued for mate: a line to it waits before yours. It gets the line at its next rest." {
+			t.Fatalf("%s: %+v", agent, res)
+		}
+		h.s.deliverAtRest(night0)
+		if got := typedLine(h.keys()); !slices.Equal(got, []string{"[from peer-send %1] first"}) {
+			t.Fatalf("%s: typed %q", agent, got)
+		}
+	}
+}
+
+// TestALineTypedAtRestIsLogged: with who sent it, and never its text.
+func TestALineTypedAtRestIsLogged(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		mate := sample.Session{Agent: agent, Status: "busy", Busy: true}
+		h := newSendHost(t, mate)
+		h.s.PeerLog = filepath.Join(t.TempDir(), "peers.jsonl")
+		h.send(t, "%2", "the word")
+		mate.Status, mate.Busy = "idle", false
+		h.publish(mate)
+		h.s.deliverAtRest(night0)
+		b, err := os.ReadFile(h.s.PeerLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		var rec peerRecord
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil {
+			t.Fatal(err)
+		}
+		want := peerRecord{At: night0, From: "peer-send", FromPane: "%1", To: "mate", ToPane: "%2", Len: 8, SHA256: sum("the word"), Via: "typed at rest", Result: "sent",
+			ID: h.stored(t).ID, LineSHA256: sum("[from peer-send %1] the word"), ToSession: "s2"}
+		if len(lines) != 2 || !rec.At.Equal(want.At) || strings.Contains(string(b), "the word") {
+			t.Fatalf("%s: log %s", agent, b)
+		}
+		if rec.At = want.At; rec != want {
+			t.Fatalf("%s: %+v, want %+v", agent, rec, want)
+		}
+	}
+}
+
 // At most one line a sample: the next waits for the next rest.
 func TestCodexGetsOneQueuedLineEachSample(t *testing.T) {
 	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
@@ -745,19 +866,34 @@ func TestCursorGetsTheInboxOnly(t *testing.T) {
 	}
 }
 
-func TestSendToOpenCodeIsKept(t *testing.T) {
-	h := newSendHost(t, sample.Session{Agent: "opencode", Status: "idle", Idle: 5 * time.Minute})
-	res := h.send(t, "%2", "hi")
-	if want := "kept for mate: OpenCode takes no typed lines. It shows in matchblox peek mate."; res.Err != "" || res.Note != want {
-		t.Fatalf("%+v, want %q", res, want)
-	}
-	if k := h.keys(); len(k) != 0 {
-		t.Fatalf("ran %q", k)
-	}
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	if n, _ := h.s.Chains.InboxCount(chains.Member{SessionID: "s2"}); n != 1 {
-		t.Fatalf("inbox %d", n)
+// TestAnAgentThatHearsNothingIsRefused: its inbox would never empty, so the
+// sender hears it at once, also for one that waits for recover.
+func TestAnAgentThatHearsNothingIsRefused(t *testing.T) {
+	for _, agent := range []string{"opencode", "gemini", "aider"} {
+		h := newSendHost(t, sample.Session{Agent: agent, Status: "idle", Idle: 5 * time.Minute})
+		h.s.mu.Lock()
+		h.s.waiting = map[string]state.WaitView{"s7": {Name: "mate", Agent: agent}}
+		_, err := h.s.chainsLocked().Join(chains.Member{SessionID: "s7"}, "peer-send")
+		h.s.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, to := range []string{"%2", "sid:s7"} {
+			res := h.send(t, to, "hi")
+			if want := "not sent, and not kept: mate runs " + agent + ", which takes no messages from other agents yet"; res.Err != want || res.Note != "" {
+				t.Errorf("to %s: %+v, want the error %q", to, res, want)
+			}
+		}
+		h.s.mu.Lock()
+		for _, id := range []string{"s2", "s7"} {
+			if n, _ := h.s.Chains.InboxCount(chains.Member{SessionID: id}); n != 0 {
+				t.Errorf("%s: the inbox of %s holds %d", agent, id, n)
+			}
+		}
+		h.s.mu.Unlock()
+		if k, ids := h.keys(), storedIDs(t, h.s); len(k) != 0 || len(ids) != 0 {
+			t.Errorf("%s: ran %q, stored %q", agent, k, ids)
+		}
 	}
 }
 
@@ -824,16 +960,6 @@ func TestTheTagNamesThePane(t *testing.T) {
 	}
 }
 
-func TestHiddenFormatCharactersAreRefused(t *testing.T) {
-	h := newSendHost(t, idleMate)
-	if res := h.send(t, "%2", "merge\u200bnow"); !strings.Contains(res.Err, "one line") {
-		t.Fatalf("%+v", res)
-	}
-	if k := h.keys(); len(k) != 0 {
-		t.Fatalf("ran %q", k)
-	}
-}
-
 // An emoji sequence joins its parts with U+200D: it is one line, typed.
 func TestAZeroWidthJoinerIsAllowed(t *testing.T) {
 	h := newSendHost(t, idleMate)
@@ -861,7 +987,7 @@ func TestTwoSendsAtOnceToARestingCodexQueueTheSecond(t *testing.T) {
 		t.Fatal("the first send did not start typing")
 	}
 	done := make(chan proto.Result, 1)
-	go func() { // from mate-2: one sender has to wait PeerPairEvery
+	go func() { // from mate-2
 		done <- h.s.act(t.Context(), proto.Act{RecID: "message:%2", Confirm: "y", Text: "two", From: "%4", FromKnown: true, FromPlaced: true})
 	}()
 	var second proto.Result
@@ -878,7 +1004,7 @@ func TestTwoSendsAtOnceToARestingCodexQueueTheSecond(t *testing.T) {
 	if second.Err != "" || second.Note != "queued for mate: a line to it types now. It gets the line at its next rest." {
 		t.Fatalf("the second: %+v", second)
 	}
-	if !h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if !h.lineWaits("s2") {
 		t.Fatal("the second line does not wait")
 	}
 }
@@ -961,14 +1087,14 @@ func TestAQueuedLineThatDoesNotShowIsTriedAgain(t *testing.T) {
 	h.publish(codex)
 	h.hidden["%2"] = true
 	h.s.deliverAtRest(night0)
-	if k := h.keys(); keyCount(k, "C-u") != 1 || keyCount(k, "Enter") != 0 || !h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if k := h.keys(); keyCount(k, "C-u") != 1 || keyCount(k, "Enter") != 0 || !h.lineWaits("s2") {
 		t.Fatalf("the first rest: ran %q", k)
 	}
 	h.hidden["%2"] = false
 	h.s.deliverAtRest(night0)
 	h.s.deliverAtRest(night0)
 	k := h.keys()
-	if keyCount(k, "Enter") != 1 || len(typedLine(k)) != 2 || h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if keyCount(k, "Enter") != 1 || len(typedLine(k)) != 2 || h.lineWaits("s2") {
 		t.Fatalf("the second rest: ran %q", k)
 	}
 }
@@ -1053,14 +1179,14 @@ func TestCodexLinesSurviveAFailedSampleAndTellWhenTheMateIsGone(t *testing.T) {
 	h.send(t, "%2", "hi")
 	h.s.publish(sample.Snapshot{At: night0, Errors: []string{"tmux: no server"}}, func(state.Doc) {})
 	h.s.deliverAtRest(night0)
-	if !h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if !h.lineWaits("s2") {
 		t.Fatal("a failed sample dropped the waiting line")
 	}
 	h.s.publish(sample.Snapshot{At: night0, Sessions: []sample.Session{
 		{Agent: "claude", Pane: "%1", SessionID: "s1", Name: "peer-send", Status: "busy", Busy: true},
 	}}, func(state.Doc) {})
 	h.s.deliverAtRest(night0)
-	if h.s.peers.waits(chains.Member{SessionID: "s2"}) {
+	if h.lineWaits("s2") {
 		t.Fatal("a line waits for a mate that is gone")
 	}
 	h.s.mu.Lock()
@@ -1288,5 +1414,25 @@ func TestTypeLineChecksThePaneUnderItsHold(t *testing.T) {
 	}
 	if k := h.keys(); len(k) != 0 {
 		t.Fatalf("ran %q", k)
+	}
+}
+
+// TestLinesForAnAgentThatHearsNoneComeBack: the session switched to an
+// agent that takes no messages while lines waited for it.
+func TestLinesForAnAgentThatHearsNoneComeBack(t *testing.T) {
+	h := newSendHost(t, busyMate)
+	for _, text := range []string{"one", "two"} {
+		if res := h.send(t, "%2", text); !strings.HasPrefix(res.Note, "queued for mate") {
+			t.Fatalf("%+v", res)
+		}
+	}
+	now := busyMate
+	now.Agent = "opencode"
+	h.publish(now)
+	h.s.deliverAtRest(night0)
+	h.s.deliverAtRest(night0)
+	want := "mate did not get your line: it runs opencode now, which takes no messages"
+	if got := h.heardBy("s1"); !slices.Equal(got, []string{want, want}) || h.lineWaits("s2") {
+		t.Fatalf("the sender heard %q, a line still waits: %v", got, h.lineWaits("s2"))
 	}
 }

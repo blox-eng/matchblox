@@ -167,7 +167,7 @@ type Recover struct {
 // Chains are the matches on one host, in any repo, that hear from each other.
 type Chains struct {
 	Notice bool   `toml:"notice"` // the same-repo line between its steps
-	Send   string `toml:"send"`   // who send reaches: "chain" or "off"
+	Send   string `toml:"send"`   // who send reaches: "owner" (default), "chain" or "off"
 }
 
 // Push sends the buzz and the island to the phones through the relay.
@@ -315,7 +315,7 @@ func Default() Config {
 		Stoker: Stoker{NightEnds: "07:00", MaxSteps: 60, MaxChains: 4, Agent: "claude"},
 		Limits: Limits{QuietHours: "23:00-08:00", QuietDays: []string{"Sat", "Sun"}, Quiet: defaultQuiet},
 		Push:   Push{Relay: "https://matchblox.sh"},
-		Chains: Chains{Notice: true, Send: "chain"},
+		Chains: Chains{Notice: true, Send: "owner"},
 		Review: Review{Gate: "sensitive"},
 		Recover: Recover{
 			Auto:          true,
@@ -358,8 +358,8 @@ func Load(path string) (Config, error) {
 	if !c.Push.Off && !safeRelay(c.Push.Relay) {
 		return c, errors.New("push.relay: " + c.Push.Relay + " is not https (plain http only to this machine)")
 	}
-	if c.Chains.Send != "chain" && c.Chains.Send != "off" {
-		return c, errors.New(`chains.send: "` + c.Chains.Send + `" is not "chain" or "off"`)
+	if !slices.Contains([]string{"owner", "chain", "off"}, c.Chains.Send) {
+		return c, errors.New(`chains.send: "` + c.Chains.Send + `" is not "owner", "chain" or "off"`)
 	}
 	if m := c.Update.ModeOr(); m != UpdateOffer && m != UpdateAuto && m != UpdateOff {
 		return c, errors.New(`update.mode: "` + m + `" is not "offer", "auto" or "off"`)

@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -127,5 +129,37 @@ func TestChatOnAnUnknownSessionSaysHowToFindOne(t *testing.T) {
 func TestChatIsACommand(t *testing.T) {
 	if cmd, _, _, err := parseCommand([]string{"chat", "flint", "--json"}); err != nil || cmd != "chat" {
 		t.Fatalf("parseCommand(chat) = %q, %v", cmd, err)
+	}
+}
+
+// TestChatNamesTheSenderOfAMessage: a message is no line of the person's.
+func TestChatNamesTheSenderOfAMessage(t *testing.T) {
+	line := "[from api %36] does your change touch this table?"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "transcript.jsonl")
+	rows := `{"type":"user","uuid":"u1","timestamp":"2026-12-23T10:00:00.300Z","message":{"role":"user","content":"` + line + `"}}` + "\n" +
+		`{"type":"user","uuid":"u2","timestamp":"2026-12-23T11:00:00.000Z","message":{"role":"user","content":"` + line + `"}}` + "\n"
+	hash := sha256.Sum256([]byte(line))
+	sent := `{"at":"2026-12-23T10:00:00Z","from":"api","from_pane":"%36","to":"flint","to_pane":"%3","result":"sent","line_sha256":"` + hex.EncodeToString(hash[:]) + `","to_pid":42}` + "\n"
+	for name, text := range map[string]string{path: rows, filepath.Join(dir, "peers.jsonl"): sent} {
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := segments.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Observe(segments.Obs{Pane: "%3", Agent: "claude", Name: "flint", Transcript: path, PID: 42}, time.Now())
+	if err := g.Save(); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	if err := cliChat([]string{"flint"}, dir, &buf, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "message    from api %36: does your change touch this table?\nuser       " + line + "\n"
+	if buf.String() != want {
+		t.Fatalf("got %q, want %q", buf.String(), want)
 	}
 }

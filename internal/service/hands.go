@@ -263,6 +263,9 @@ func (s *Service) restsFor(pane, cmd string, a proto.Act) (sample.Session, error
 // stops a command, and the Enter waits for the command on the prompt.
 var readsPrompt = map[string]bool{"claude": true, "codex": true}
 
+// hearsNews are the agents with a hook that hears its match's news.
+var hearsNews = map[string]bool{"claude": true, sample.CursorAgent: true}
+
 // recScope refuses a rec or panel act of the host unit u whose action
 // reaches a match a chain unit owns: a pane its steps or guards name, or a
 // process of that match its guards name.

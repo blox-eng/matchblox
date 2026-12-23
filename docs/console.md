@@ -594,7 +594,8 @@ default, 0 for all); `--json` prints `name`, `pane`, `target`, `said`,
 `matchblox chat api` prints the chat of the session named api, as the
 apps show it: its newest 300 entries, one line each, the kind and then the
 text. A line break in a text prints as `\n`. A switch to another agent or
-login is a `divider` line. `--json` prints each entry with `id`, `at`,
+login is a `divider` line. A message that another agent sent is a `message`
+line and starts with its sender: `from web-cart %36: …`. `--json` prints each entry with `id`, `at`,
 `kind`, `text`, `extra` and `segment`. It reads the transcripts the agents
 write, so it needs no running service.
 

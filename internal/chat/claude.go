@@ -37,10 +37,11 @@ type claudeBlock struct {
 func (c claude) Decode(rec []byte, at string) []Entry {
 	var row struct {
 		RowFlags
-		Type    string `json:"type"`
-		UUID    string `json:"uuid"`
-		Version string `json:"version"`
-		Message struct {
+		Type      string `json:"type"`
+		UUID      string `json:"uuid"`
+		Version   string `json:"version"`
+		Timestamp string `json:"timestamp"`
+		Message   struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
@@ -85,6 +86,7 @@ func (c claude) Decode(rec []byte, at string) []Entry {
 			c.counts.Add("claude/" + row.Version)
 		}
 		e.ID, e.At = base+"#"+strconv.Itoa(i), at
+		e.stamp(row.Timestamp)
 		e.capText()
 		out = append(out, e)
 	}
@@ -96,6 +98,7 @@ func (c claude) Decode(rec []byte, at string) []Entry {
 // other attachment is bookkeeping and gives nothing.
 func queuedMessage(rec []byte, uuid, at string) []Entry {
 	var row struct {
+		Timestamp  string `json:"timestamp"`
 		Attachment struct {
 			Type       string `json:"type"`
 			Prompt     string `json:"prompt"`
@@ -114,6 +117,7 @@ func queuedMessage(rec []byte, uuid, at string) []Entry {
 		return nil
 	}
 	e.ID, e.At = cmp.Or(a.SourceUUID, uuid, at)+"#0", at
+	e.stamp(row.Timestamp)
 	e.capText()
 	return []Entry{e}
 }

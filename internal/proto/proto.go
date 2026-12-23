@@ -256,6 +256,9 @@ type Act struct {
 	// or because the service makes the act itself. A send that is not
 	// placed is refused. It never comes over the wire.
 	FromPlaced bool `json:"-"`
+	// Caller is the caller's process, 0 for the service's own. It never
+	// comes over the wire.
+	Caller int `json:"-"`
 	// Unplaced: the caller is a process in no pane and no terminal the
 	// service knows, whatever it says it is. FromPlaced takes a console at
 	// its word; this does not. It never comes over the wire.
@@ -286,6 +289,10 @@ const IntoPrefix = "into:"
 // agent in the pane after it. After it, "-" leaves the chain, "off" refuses
 // chains and "on" takes them again.
 const ChainPrefix = "chain:"
+
+// ReadPrefix starts an act that asks for the text of the stored message whose
+// id is after it. It reads; it needs no typed y.
+const ReadPrefix = "message-read:"
 
 // LitPrefix starts the text of a keys: act that types the text after it:
 // at most MaxLit bytes, with no control character.
@@ -469,6 +476,8 @@ type Result struct {
 	// new:session came to, or that a clone:stop came after the clone was
 	// done.
 	Note string `json:"note,omitempty"`
+	// Text answers a message-read: act: the message as it was sent.
+	Text string `json:"text,omitempty"`
 	// Names answers the names act: what each number of the island is
 	// called now.
 	Names *Names `json:"names,omitempty"`

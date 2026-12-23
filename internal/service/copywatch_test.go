@@ -193,8 +193,8 @@ func attachedClient(t *testing.T, sock, session string) string {
 	return name
 }
 
-// messages is what tmux showed client.
-func messages(sock, client string) string {
+// shownMessages is what tmux showed client.
+func shownMessages(sock, client string) string {
 	out, _ := exec.Command("tmux", "-S", sock, "show-messages", "-t", client).Output() //nolint:gosec // a test's own server
 	return string(out)
 }
@@ -213,7 +213,7 @@ func TestABigCopyIsCut(t *testing.T) {
 	}
 	tm("load-buffer", "-b", "buffer3", big)
 	waitUntil(t, "tmux tells the person", func() bool {
-		return strings.Contains(messages(sock, person), "not carried: 2.0 MB is over matchblox's 1 MB copy limit")
+		return strings.Contains(shownMessages(sock, person), "not carried: 2.0 MB is over matchblox's 1 MB copy limit")
 	})
 	tm("set-buffer", "-b", "buffer4", "small") // a person's next copy, later than one read
 	if got := copyOf(t, console); got != "small" {
@@ -231,7 +231,7 @@ func TestACopyWithNoConsoleSaysNothing(t *testing.T) {
 	person := attachedClient(t, sock, "work")
 	tm("set-buffer", "-b", "buffer5", "fine")
 	time.Sleep(3 * copyEvery)
-	if got := messages(sock, person); strings.Contains(got, "copied") {
+	if got := shownMessages(sock, person); strings.Contains(got, "copied") {
 		t.Fatalf("tmux showed %q", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -200,7 +201,7 @@ func TestTakeOutPicksTheLiveMemberAtAReusedPane(t *testing.T) {
 func TestASwitchCutByALostServerTakesNoNewAgent(t *testing.T) {
 	s, one, _ := rebootPair(t)
 	s.mu.Lock()
-	s.chainsLocked().Move(memberOf(one), time.Now())
+	s.chainsLocked().Move(memberOf(one), "", time.Now())
 	s.mu.Unlock()
 	loseServer(s)
 	other := sample.Session{Pane: "%1", PID: 300, Start: 300, SessionID: "x", Name: "other", Agent: "claude", Target: "other:1.0", Cwd: "/src/other"}
@@ -309,6 +310,7 @@ func TestTakeOutAWaitingMateBySessionID(t *testing.T) {
 // hears that it waits. The member gets it when recover reopens it.
 func TestALineToAWaitingMateWaits(t *testing.T) {
 	s, one, two := rebootPair(t)
+	s.ChainsSend = "chain"
 	loseServer(s)
 	one2 := reopened(one, "%5", 201)
 	three := sample.Session{Pane: "%7", PID: 203, Start: 203, SessionID: "s3", Name: "three", Agent: "claude", Target: "three:1.0", Cwd: "/src/three"}
@@ -316,9 +318,8 @@ func TestALineToAWaitingMateWaits(t *testing.T) {
 	send := func(from, recID, text string) proto.Result {
 		return s.act(context.Background(), proto.Act{RecID: recID, Confirm: "y", Text: text, From: from, FromKnown: true, FromPlaced: true})
 	}
-	bad := "the fix\nis on main"
-	if res, want := send("%5", "message:sid:s2", bad), checkPeerText(bad).Error(); res.Err != want {
-		t.Fatalf("a line with a newline = %+v, want %q", res, want)
+	if res := send("%5", "message:sid:s2", " \n"); res.Err != "the message is empty" {
+		t.Fatalf("an empty send = %+v", res)
 	}
 	if res := send("%7", "message:sid:s2", "hello"); res.Err != "you are not chained with two" {
 		t.Fatalf("an unchained send = %+v", res)
@@ -469,7 +470,7 @@ func TestADeliveredLineDoesNotComeBack(t *testing.T) {
 	s, one, two := rebootPair(t)
 	publishOn(s, "100", one, two)
 	s.mu.Lock()
-	s.chainsLocked().PostLine(memberOf(two), memberOf(one), "[from one %1] the fix is on main", time.Now())
+	s.chainsLocked().PostLine(memberOf(two), chains.Item{From: memberOf(one), Text: "[from one %1] the fix is on main", At: time.Now()})
 	if err := s.saveChainsLocked(); err != nil {
 		t.Fatal(err)
 	}

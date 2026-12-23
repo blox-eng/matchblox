@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/chains"
@@ -832,7 +833,7 @@ func handAct(doc state.Doc, cmd string, words []string, pick int, why, from stri
 		case pick > 0:
 			return pickAct(a, sess, pick)
 		case text == "":
-			return a, errors.New(`send needs words: matchblox send <who> "<text>"`)
+			return a, errors.New(`send needs words: matchblox send <who> "<text>", or - to send standard input`)
 		}
 		a.RecID, a.Text = "message:"+sess.Pane, text
 	case "compact":
@@ -867,9 +868,58 @@ func pickAct(a proto.Act, sess sample.Session, n int) (proto.Act, error) {
 	return a, nil
 }
 
+// maxStdin bounds what send reads from standard input, in bytes: more than
+// the longest message the service takes, which counts characters.
+const maxStdin = 1 << 20
+
+// sendWords are the words of a send, with the text of stdin for a "-" that
+// is all it sends.
+func sendWords(words []string, stdin io.Reader) ([]string, error) {
+	if len(words) != 2 || words[1] != "-" {
+		return words, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(stdin, maxStdin+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("send: standard input: %w", err)
+	case len(b) > maxStdin:
+		return nil, errors.New("send: standard input is too long for a message")
+	case !utf8.Valid(b): // JSON would change it on its way
+		return nil, errors.New("send: standard input is not UTF-8 text")
+	}
+	text, cut := strings.CutSuffix(string(b), "\n") // the end of what a command prints
+	if cut {
+		text = strings.TrimSuffix(text, "\r")
+	}
+	return []string{words[0], text}, nil
+}
+
+// cliReadMessage prints the text of the message words names, and nothing
+// else.
+func cliReadMessage(words []string, w io.Writer, path string) error {
+	if len(words) != 1 {
+		return errors.New("read needs one message: matchblox read <id>")
+	}
+	res, err := doAct(path, proto.Act{RecID: proto.ReadPrefix + words[0], From: os.Getenv("TMUX_PANE")})
+	if err == nil && res.Err != "" {
+		err = errors.New(res.Err)
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", words[0], err)
+	}
+	_, err = io.WriteString(w, res.Text)
+	return err
+}
+
 // cliHand runs one hand command: it reads the sessions, asks the service
 // for the act and reports what the service says.
-func cliHand(cmd string, words []string, pick int, why string, w io.Writer, path string) error {
+func cliHand(cmd string, words []string, pick int, why string, stdin io.Reader, w io.Writer, path string) error {
+	if cmd == "send" {
+		var err error
+		if words, err = sendWords(words, stdin); err != nil {
+			return err
+		}
+	}
 	doc, err := readDoc(path, staleAfter)
 	if err != nil {
 		return err
@@ -916,6 +966,11 @@ func handOutcome(w io.Writer, cmd, who string, res proto.Result, err error) erro
 	case cmd == "send" && len(res.Ran) > 0:
 		if _, err := fmt.Fprintf(w, "%s: typed\n", name); err != nil {
 			return err
+		}
+		if res.Note != "" && res.Note != "sent" { // what the line went without
+			if _, err := fmt.Fprintln(w, res.Note); err != nil {
+				return err
+			}
 		}
 	case cmd == "send" && res.Note != "":
 		// Nothing was typed: the service kept the line, and its note says where.

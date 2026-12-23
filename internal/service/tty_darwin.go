@@ -14,3 +14,12 @@ func ttyOf(pid int) (ttyDevice, bool) {
 	dev := uint64(uint32(k.Eproc.Tdev)) //nolint:gosec // dev_t is 32 bits on darwin
 	return ttyDevice{major: unix.Major(dev), minor: unix.Minor(dev)}, true
 }
+
+// leaderOf is the process that leads pid's session, 0 when it cannot be read.
+func leaderOf(pid int) int {
+	sid, err := unix.Getsid(pid)
+	if err != nil {
+		return 0
+	}
+	return sid
+}

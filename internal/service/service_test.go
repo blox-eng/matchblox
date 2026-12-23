@@ -51,6 +51,7 @@ func newTest(t *testing.T, interval time.Duration) *Service {
 	s := New(cfg, nil, func([]string) gitscan.Report { return gitReport })
 	s.sample = func() sample.Snapshot { snap := orphanSnap; snap.At = time.Now(); return snap }
 	s.StatePath = filepath.Join(t.TempDir(), "state.json")
+	s.Messages.Dir = filepath.Join(t.TempDir(), "messages")
 	s.Actions.Run = func([]string) error { return nil }
 	s.Actions.Check = nil // the guards of the fake snapshot do not hold on this machine
 	// Every caller has a person's terminal outside tmux: no terminal of
@@ -115,7 +116,7 @@ func connect(t *testing.T, ctx context.Context, s *Service) (transport.Conn, pro
 
 // waitLimit bounds every wait of a test: a service that never answers
 // fails the test with what it waited for, never hangs the run.
-const waitLimit = 10 * time.Second
+const waitLimit = time.Minute
 
 // stuck fails the test with the stack of every goroutine: a wait that
 // ran out on a CI runner names what held it (#305).
@@ -1704,6 +1705,7 @@ func TestServeWaitsForTheRunsOffTheLoop(t *testing.T) {
 	for name, run := range map[string]func(s *Service) *lone{
 		"typing": func(s *Service) *lone { return &s.restRun },
 		"git":    func(s *Service) *lone { return &s.headRun },
+		"rename": func(s *Service) *lone { return &s.moveRun },
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newTest(t, time.Hour)

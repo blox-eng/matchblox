@@ -17,18 +17,12 @@ import (
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/holds"
-	"github.com/blox-eng/matchblox/internal/panes"
+	"github.com/blox-eng/matchblox/internal/messages"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
+	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
-)
-
-// The limits of peer sends: one send from a session to another in
-// PeerPairEvery, and PeerSendsPerHour sends from one session in an hour.
-const (
-	PeerPairEvery    = 30 * time.Second
-	PeerSendsPerHour = 20
 )
 
 const sendOff = `send is off on this host: [chains] send = "off"`
@@ -57,25 +51,44 @@ func (s *Service) peerAct(a proto.Act) (string, bool) {
 	return pane, true
 }
 
-// peerSend sends one line from the session sender to its chain-mate in
-// pane, as "[from <sender> <pane>] <text>". The tag is matchblox's, from the
+// peerSend sends one line from the session sender to the one it may reach in
+// pane, as "[from <sender> <pane>] <text>". It stores the text first: a long
+// one, or one of several lines, goes as its start and the command that
+// shows it all. The tag is matchblox's, from the
 // pane the service found for the sender. A mate that rests and reads a
 // prompt line gets it typed; a busy one hears it at its next step (Codex:
-// typed once it rests); OpenCode gets none. It is no stoker step: it counts
-// in no run, drives no pane and gives no go.
+// typed once it rests). An agent that hears neither refuses the send. It is
+// no stoker step: it counts in no run, drives no pane and gives no go.
 func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane string, a proto.Act) proto.Result {
-	if s.ChainsSend == "off" {
-		return proto.Result{Err: sendOff}
-	}
 	if a.Confirm != "y" {
 		return proto.Result{Err: "needs confirm"}
 	}
-	if err := checkPeerText(a.Text); err != nil {
+	text, left, err := cleanMessage(a.Text)
+	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
+	a.Text = text
+	var res proto.Result
 	if id, ok := strings.CutPrefix(pane, "sid:"); ok {
-		return s.sendToWaiting(sender, id, a)
+		res = s.sendToWaiting(sender, id, a)
+	} else {
+		res = s.sendToPane(ctx, sender, pane, a)
 	}
+	if left > 0 && res.Err == "" {
+		res.Note = fmt.Sprintf("%s. %d control %s left out.", strings.TrimSuffix(res.Note, "."), left, wereLeft(left))
+	}
+	return res
+}
+
+func wereLeft(n int) string {
+	if n == 1 {
+		return "character was"
+	}
+	return "characters were"
+}
+
+// sendToPane is peerSend to a session that runs in pane.
+func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane string, a proto.Act) proto.Result {
 	_, own := s.unitOf(proto.Act{From: pane})
 	switch {
 	case own:
@@ -87,61 +100,55 @@ func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane stri
 	if !ok {
 		return proto.Result{Err: "no agent session in " + pane + " any more"}
 	}
-	chainID, ok := s.mateChain(memberOf(sender), memberOf(x))
-	if !ok {
-		return proto.Result{Err: fmt.Sprintf("%s is not in your chain. Run `matchblox chain %s` first.", x.Name, x.Name)}
+	chainID, owner, no := s.mayReach(sender, x)
+	if no.send != "" {
+		return proto.Result{Err: no.send}
+	}
+	if why := hearsNothing(x.Name, x.Agent); why != "" {
+		return proto.Result{Err: why}
 	}
 	// Not into the inbox either: the agent would read it in its refresh turn.
 	if err := s.switchingErr(pane, nil); err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	now := s.now()
-	slot, err := s.peers.reserve(a.From, pane, x.Name, now)
+	m, err := s.storeMessage(sender, x, a.Text, now)
 	if err != nil {
-		return proto.Result{Err: err.Error()}
+		return proto.Result{Err: notSent(x.Name, err)}
 	}
 	tag := peerTag(sender)
-	line := tag + " " + a.Text
-	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text)}
+	line := lineOf(tag, m)
+	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text), ID: m.ID}
 	inbox := func(note string) proto.Result {
-		s.postMessage(chainID, sender, x, line, now)
+		if err := s.postMessage(chainID, x, chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner, FromDir: sender.Cwd, ToDir: x.Cwd, ID: m.ID}); err != nil {
+			s.forgetMessage(m.ID)
+			return proto.Result{Err: notSent(x.Name, err)}
+		}
 		rec.Via, rec.Result = "inbox", "queued"
 		s.logPeer(rec)
 		return proto.Result{Note: note}
 	}
-	switch {
-	case x.Agent == "opencode":
-		return inbox("kept for " + x.Name + ": OpenCode takes no typed lines. It shows in matchblox peek " + x.Name + ".")
-	case !readsPrompt[x.Agent]:
+	if !readsPrompt[x.Agent] {
 		return inbox("queued for " + x.Name + ": it takes no typed lines. It hears the line at its next step.")
 	}
-	codex := x.Agent == "codex"
-	wait := func(why string) proto.Result {
-		if !codex {
-			return inbox(queuedFor(x, why))
-		}
-		s.peers.queue(peerLine{from: memberOf(sender), to: memberOf(x), line: line, tag: tag, rec: rec})
-		s.spark(chainID, now)
-		rec.Via, rec.Result = "at rest", "queued"
-		s.logPeer(rec)
-		return proto.Result{Note: queuedFor(x, why)}
-	}
+	wait := func(why string) proto.Result { return inbox(queuedFor(x, why)) }
 	why, err := s.peerWait(pane, x)
 	switch {
 	case err != nil:
-		s.peers.release(slot)
+		s.forgetMessage(m.ID)
 		return proto.Result{Err: err.Error()}
 	case why != "":
 		return wait(why)
-	case codex && s.peers.waits(memberOf(x)):
+	case s.lineWaits(x):
 		return wait("a line to it waits before yours")
 	}
-	// A Codex that rests takes one typed line at a time: a send while one
-	// types waits for its next rest.
+	// A pane takes one typed line at a time: a send while one types waits for
+	// its next rest.
 	if !s.peers.claim(pane) {
 		return wait("a line to it types now")
 	}
-	res, typed, cleared, stuck := s.typeLine(ctx, x, line, tag, peerLead, nil)
+	rec.Via = "typed"
+	res, typed, cleared, stuck := s.typeSent(ctx, x, line, tag, &rec)
 	s.peers.unclaim(pane)
 	if !typed || cleared {
 		why, _ := s.peerWait(pane, x)
@@ -153,19 +160,40 @@ func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane stri
 		return wait(why)
 	}
 	if stuck || res.Err != "" {
-		rec.Via, rec.Result = "typed", typedResult(res)
 		s.logPeer(rec)
 		return res
 	}
+	s.arrived(m.ID, now)
 	s.spark(chainID, now)
-	rec.Via, rec.Result = "typed", typedResult(res)
 	s.logPeer(rec)
 	return proto.Result{Ran: res.Ran, Note: "sent"}
 }
 
-// queuedFor is what the sender of a line that waits hears: why it waits.
-// A Codex line waits for its rest; a Claude Code line waits in the inbox,
-// and is typed at its rest unless its next step hears it first.
+// hearsNothing is why no message goes to who, which runs agent: "" when that
+// agent takes a typed line or hears its news.
+func hearsNothing(who, agent string) string {
+	if readsPrompt[agent] || hearsNews[agent] {
+		return ""
+	}
+	return fmt.Sprintf("not sent, and not kept: %s runs %s, which takes no messages from other agents yet", who, agent)
+}
+
+// typeSent types line into x's pane, as typeLine does, and puts what came of
+// it in rec. The chat knows the line from before its Enter: an open one may
+// read it from the transcript at once.
+func (s *Service) typeSent(ctx context.Context, x sample.Session, line, tag string, rec *peerRecord) (res proto.Result, typed, cleared, stuck bool) {
+	rec.LineSHA256, rec.ToSession, rec.ToPID = lineSum(line), x.SessionID, x.PID
+	sent := s.sentLines().add(*rec)
+	res, typed, cleared, stuck = s.typeLine(ctx, x, line, tag, peerLead, nil)
+	if rec.Result = typedResult(res); rec.Result != "sent" {
+		s.sentLines().drop(sent)
+	}
+	return res, typed, cleared, stuck
+}
+
+// queuedFor is what the sender of a line that waits hears: why it waits. It
+// is typed at the match's rest, unless a Claude Code match hears it first, at
+// its next step.
 func queuedFor(x sample.Session, why string) string {
 	return "queued for " + x.Name + ": " + why + ". It gets the line at its next rest."
 }
@@ -173,94 +201,33 @@ func queuedFor(x sample.Session, why string) string {
 // peerTries is how many rests a waiting line gets to show in the prompt.
 const peerTries = 3
 
-// deliverAtRest types the oldest line that waits for each Codex match that
-// rests now: one line a pane each sample. A line refused before any key
-// waits for a later rest, and so does one typed and cleared, up to
-// peerTries; then its sender hears it did not go. A line that may still be
-// in the prompt is dropped, so it is never typed twice. A line waits
-// while its match's pane lives, however long; one for a match that left
-// its team, or whose sender is no longer chained with it or may no longer
-// send, is dropped, and its sender hears why. A sample that missed the
+// lineWaits tells if a line waits in x's inbox.
+func (s *Service) lineWaits(x sample.Session) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.chainsLocked().HasLine(memberOf(x))
+}
+
+// deliverAtRest types the oldest line waiting in the inbox of each match
+// that rests now, with an empty prompt: one line a pane each sample. A line
+// no key reached waits for a later rest, and so does one typed and cleared,
+// up to peerTries; then its sender hears it did not go. A line that may
+// still be in the prompt is dropped, so it is never typed twice. A line
+// waits while its match lives, however long; one whose sender may no longer
+// send it is dropped, and its sender hears why. A sample that missed the
 // sessions changes nothing.
 func (s *Service) deliverAtRest(now time.Time) {
 	s.mu.Lock()
-	missed := s.sampleMissedLocked()
-	s.mu.Unlock()
-	if missed { // every mate would look gone
-		return
-	}
-	for _, l := range s.peers.firsts() {
-		x, ok := s.sessionOf(l.to)
-		if !ok {
-			if _, chained := s.mateChain(l.from, l.to); chained {
-				continue // its pane lives: the line waits for its agent
-			}
-			gone := s.peers.forget(l.to)
-			s.mu.Lock()
-			for _, g := range gone {
-				s.chainsLocked().Post(g.from, didNotGet(g.rec.To, "it is gone"), now)
-			}
-			s.mu.Unlock()
-			continue
-		}
-		why := ""
-		if _, chained := s.mateChain(l.from, l.to); !chained {
-			why = "you are no longer chained"
-		} else if s.ChainsSend == "off" {
-			why = "sends are off on this host"
-		}
-		if why != "" {
-			s.peers.drop(l.n)
-			s.mu.Lock()
-			s.chainsLocked().Post(l.from, didNotGet(x.Name, why), now)
-			s.mu.Unlock()
-			continue
-		}
-		if why, err := s.peerWait(x.Pane, x); err != nil || why != "" || !s.peers.claim(x.Pane) {
-			continue
-		}
-		res, typed, cleared, stuck := s.typeLine(context.Background(), x, l.line, l.tag, peerLead, nil)
-		s.peers.unclaim(x.Pane)
-		if !typed {
-			continue
-		}
-		rec := l.rec
-		rec.At, rec.ToPane, rec.Via, rec.Result = now, x.Pane, "typed at rest", typedResult(res)
-		s.logPeer(rec)
-		if cleared && s.peers.tried(l.n) < peerTries {
-			continue
-		}
-		s.peers.drop(l.n)
-		note := ""
-		switch {
-		case cleared:
-			note = fmt.Sprintf("%s could not take your line: it did not show after %d tries", x.Name, peerTries)
-		case stuck:
-			note = didNotGet(x.Name, "matchblox could not clear it")
-		case res.Err != "":
-			note = didNotGet(x.Name, "its prompt would not take it")
-		default:
-			note = gotYourLine(x.Name, "typed", now)
-		}
-		if note != "" {
-			s.mu.Lock()
-			s.chainsLocked().Post(l.from, note, now)
-			s.mu.Unlock()
-		}
-	}
-	s.typeInboxAtRest(now)
-}
-
-// typeInboxAtRest types the oldest line waiting in the inbox of each
-// Claude Code match that rests now, with an empty prompt: one line a pane
-// each sample. A line no key reached waits again; one typed that did not
-// show is dropped. Its sender hears what came of it.
-func (s *Service) typeInboxAtRest(now time.Time) {
-	s.mu.Lock()
 	var at []sample.Session
-	for _, x := range s.cur.Sessions {
-		if x.Agent == "claude" && !s.onStokerServer(x.Pane) && s.chainsLocked().HasLine(memberOf(x)) {
-			at = append(at, x)
+	if !s.sampleMissedLocked() {
+		for _, x := range s.cur.Sessions {
+			switch {
+			case s.onStokerServer(x.Pane) || !s.chainsLocked().HasLine(memberOf(x)):
+			case readsPrompt[x.Agent]:
+				at = append(at, x)
+			case hearsNothing(x.Name, x.Agent) != "":
+				s.returnLinesLocked(x, now)
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -268,40 +235,80 @@ func (s *Service) typeInboxAtRest(now time.Time) {
 		if why, err := s.peerWait(x.Pane, x); err != nil || why != "" || !s.peers.claim(x.Pane) {
 			continue
 		}
-		s.mu.Lock()
-		st := s.chainsLocked()
-		it, ok := st.TakeLine(memberOf(x))
-		if ok {
-			if _, shared := st.Shared(it.From, memberOf(x)); !shared {
-				st.Lose(memberOf(x), it, chains.LostUnchained)
-				ok = false
-			}
-		}
-		s.mu.Unlock()
-		if !ok {
-			s.peers.unclaim(x.Pane)
-			continue
-		}
-		tag, _, _ := strings.Cut(it.Text, "] ")
-		res, typed, cleared, stuck := s.typeLine(context.Background(), x, it.Text, tag+"]", peerLead, nil)
+		s.typeWaiting(x, now)
 		s.peers.unclaim(x.Pane)
-		s.mu.Lock()
-		st = s.chainsLocked()
+	}
+}
+
+// returnLinesLocked takes the lines that wait for x, which switched to an
+// agent that hears none, and tells each sender. Callers hold mu.
+func (s *Service) returnLinesLocked(x sample.Session, now time.Time) {
+	st := s.chainsLocked()
+	for _, it := range st.Lines(memberOf(x)) {
+		if st.TakeLine(memberOf(x), it) {
+			st.Post(it.From, didNotGet(x.Name, "it runs "+x.Agent+" now, which takes no messages"), now)
+		}
+	}
+	s.saveTakenLocked()
+}
+
+// typeWaiting types the oldest line in x's inbox, past those whose owner
+// cannot be read now, and tells its sender what came of it. The caller claimed
+// x's pane.
+func (s *Service) typeWaiting(x sample.Session, now time.Time) {
+	me := memberOf(x)
+	s.mu.Lock()
+	lines := s.chainsLocked().Lines(me)
+	s.mu.Unlock()
+	var no noReach
+	i := slices.IndexFunc(lines, func(it chains.Item) bool {
+		no = s.mayStillReach(it, x) // it runs git: the lines stay in the inbox meanwhile
+		return !no.unread
+	})
+	if i < 0 {
+		return
+	}
+	it := lines[i]
+	s.mu.Lock()
+	ok := s.chainsLocked().TakeLine(me, it)
+	s.mu.Unlock()
+	if !ok { // a hook heard it since
+		return
+	}
+	note := ""
+	if no.late != "" {
+		note = didNotGet(x.Name, no.late)
+	} else {
+		tag, _, _ := strings.Cut(it.Text, "] ")
+		rec := s.waitedRecord(it, x)
+		res, typed, cleared, stuck := s.typeSent(context.Background(), x, it.Text, tag+"]", &rec)
+		if typed {
+			s.logPeer(rec)
+		}
 		switch {
 		case !typed: // no key went: it waits for a later rest
-			st.GiveBack(memberOf(x), chains.Taken{Items: []chains.Item{it}})
-		case cleared: // never type and clear the same prompt each sample
-			st.Post(it.From, didNotGet(x.Name, "it did not show in its prompt"), now)
+		case cleared:
+			if it.Tries++; it.Tries == peerTries {
+				note = fmt.Sprintf("%s could not take your line: it did not show after %d tries", x.Name, peerTries)
+			}
 		case stuck:
-			st.Post(it.From, didNotGet(x.Name, "matchblox could not clear it"), now)
+			note = didNotGet(x.Name, "matchblox could not clear it")
 		case res.Err != "":
-			st.Post(it.From, didNotGet(x.Name, "its prompt would not take it"), now)
+			note = didNotGet(x.Name, "its prompt would not take it")
 		default:
-			st.Post(it.From, gotYourLine(x.Name, "typed", now), now)
+			s.arrived(it.ID, now)
+			note = gotYourLine(x.Name, "typed", now)
 		}
-		s.saveTakenLocked()
-		s.mu.Unlock()
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.chainsLocked()
+	if note == "" {
+		st.GiveBack(me, chains.Taken{Items: []chains.Item{it}})
+	} else {
+		st.Post(it.From, note, now)
+	}
+	s.saveTakenLocked()
 }
 
 // typeLine types line and Enter into x's pane, which rests: never over a
@@ -421,43 +428,96 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 		return proto.Result{Err: "no match waits for recover as " + id}
 	}
 	to := chains.Member{SessionID: id}
-	chainID, ok := s.mateChain(memberOf(sender), to)
-	if !ok {
+	cwd := s.recordedCwd(id)
+	chainID, owner, no := s.mayReach(sender, sample.Session{SessionID: id, Name: w.Name, Cwd: cwd})
+	switch {
+	case no.send != "" && s.ChainsSend == "chain":
 		return proto.Result{Err: "you are not chained with " + w.Name}
+	case no.send != "":
+		return proto.Result{Err: no.send}
+	}
+	if why := hearsNothing(w.Name, w.Agent); why != "" {
+		return proto.Result{Err: why}
 	}
 	now := s.now()
-	if _, err := s.peers.reserve(a.From, "sid:"+id, w.Name, now); err != nil {
-		return proto.Result{Err: err.Error()}
+	m, err := s.storeMessage(sender, sample.Session{SessionID: id, Name: w.Name}, a.Text, now)
+	if err != nil {
+		return proto.Result{Err: notSent(w.Name, err)}
 	}
 	s.mu.Lock()
 	st := s.chainsLocked()
-	st.PostLine(to, memberOf(sender), peerTag(sender)+" "+a.Text, now)
+	if err := st.PostLine(to, chains.Item{At: now, Text: lineOf(peerTag(sender), m), From: memberOf(sender), Owner: owner, FromDir: sender.Cwd, ToDir: cwd, ID: m.ID}); err != nil {
+		s.mu.Unlock()
+		s.forgetMessage(m.ID)
+		return proto.Result{Err: notSent(w.Name, err)}
+	}
 	n, _ := st.InboxCount(to)
-	err := s.saveChainsLocked() // it may wait for days, across restarts
+	err = s.saveChainsLocked() // it may wait for days, across restarts
 	s.mu.Unlock()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "matchblox: chains.json:", err)
 	}
 	s.spark(chainID, now)
 	s.logPeer(peerRecord{At: now, From: sender.Name, FromPane: a.From, To: w.Name, ToPane: "sid:" + id,
-		Len: len(a.Text), SHA256: sum(a.Text), Via: "inbox", Result: "queued"})
+		Len: len(a.Text), SHA256: sum(a.Text), Via: "inbox", Result: "queued", ID: m.ID})
 	return proto.Result{Note: fmt.Sprintf("%s waits for recover: your line waits in its inbox (%d now)", w.Name, n)}
 }
 
-// mateChain is the id of the chain from and to are both in.
-func (s *Service) mateChain(from, to chains.Member) (string, bool) {
+// storeMessage stores text from sender to to. messageFiles keeps it out of a
+// read of the members, which would miss it, and the renames noted before it
+// go first: they are not its own.
+func (s *Service) storeMessage(sender, to sample.Session, text string, now time.Time) (messages.Message, error) {
+	m := messages.Message{At: now, From: memberOf(sender), FromName: sender.Name, To: memberOf(to), ToName: to.Name, Text: text}
+	s.messageFiles.Lock()
+	defer s.messageFiles.Unlock()
+	s.writeMoves()
+	var err error
+	if m.ID, err = s.Messages.Add(m); err != nil {
+		return m, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.chainsLocked().Shared(from, to)
-	return c.ID, ok
+	if s.messageMembers != nil { // else they are not read yet, and it is among them
+		s.messageMembers[m.From], s.messageMembers[m.To] = true, true
+	}
+	return m, nil
 }
 
-// postMessage puts sender's line in x's inbox and sparks the chain.
-func (s *Service) postMessage(chainID string, sender, x sample.Session, line string, now time.Time) {
+// recordedCwd is the folder of the conversation id in the recovery record.
+func (s *Service) recordedCwd(id string) string {
+	if s.Recovery == nil {
+		return ""
+	}
+	entries := s.Recovery.List()
+	if i := slices.IndexFunc(entries, func(e recovery.Entry) bool { return e.ConversationID == id }); i >= 0 {
+		return entries[i].Cwd
+	}
+	return ""
+}
+
+// postMessage puts line in x's inbox, saves it and sparks the chain. It
+// fails when the inbox takes no more messages.
+func (s *Service) postMessage(chainID string, x sample.Session, line chains.Item) error {
 	s.mu.Lock()
-	s.chainsLocked().PostLine(memberOf(x), memberOf(sender), line, now)
+	err := s.chainsLocked().PostLine(memberOf(x), line)
+	if err == nil {
+		s.saveTakenLocked() // its sender hears it waits: a restart must not lose it
+	}
 	s.mu.Unlock()
-	s.spark(chainID, now)
+	if err != nil {
+		return err
+	}
+	s.spark(chainID, line.At)
+	return nil
+}
+
+// notSent is what the sender hears when the inbox of who refused its line
+// with err.
+func notSent(who string, err error) string {
+	if full, ok := errors.AsType[*chains.FullError](err); ok {
+		return fmt.Sprintf("not sent: %s has %d unread messages. Send again once it has read them.", who, full.Unread)
+	}
+	return "not sent: " + err.Error()
 }
 
 // spark marks the chain and sends the consoles the spark at once.
@@ -549,20 +609,10 @@ func gotYourLine(name, how string, at time.Time) string {
 	return fmt.Sprintf("[matchblox] %s got your line (%s %s)", name, how, at.Format("15:04"))
 }
 
-// checkPeerText refuses text that is not one line: a newline, a control
-// key, a line or paragraph separator, or a hidden format character (a
-// bidi control, a zero-width space) that would make the line read as
-// another. The zero-width joiner of an emoji sequence passes.
-func checkPeerText(text string) error {
-	if err := panes.CheckAnswer(text); err != nil {
-		return errors.New(strings.Replace(err.Error(), "the answer", "the message", 1))
-	}
-	if strings.ContainsFunc(text, notInALine) {
-		return errors.New("the message must be one line, without control keys")
-	}
-	return nil
-}
-
+// notInALine tells if r would end a line, press a key, or make the line read
+// as another: a control character, a line or paragraph separator, or a
+// hidden format character (a bidi control, a zero-width space). The
+// zero-width joiner of an emoji sequence passes.
 func notInALine(r rune) bool {
 	const zwj = 0x200d
 	return unicode.IsControl(r) || r == 0x2028 || r == 0x2029 || unicode.Is(unicode.Cf, r) && r != zwj || unicode.Is(unicode.Bidi_Control, r)
@@ -588,33 +638,11 @@ func peerTag(x sample.Session) string { return peerLead + tagName(x) + "]" }
 // peerLead starts every peer line, as the prompt shows it.
 const peerLead = "[from "
 
-// peerSent is one peer send that counts in the limits; n tells it from
-// the others.
-type peerSent struct {
-	from, to string
-	at       time.Time
-	n        uint64
-}
-
-// peerLine is a line from one match that waits for its Codex match to
-// rest; tries counts the rests it was typed at and did not show.
-type peerLine struct {
-	from, to  chains.Member
-	line, tag string
-	rec       peerRecord
-	n         uint64
-	tries     int
-}
-
-// peerSends are the peer sends of the last hour, oldest first, the lines
-// that wait for a rest, and the Codex panes a line types into now. mu is
-// held only to read or change them, never while a send types.
+// peerSends are the panes a line types into now. mu is held only to read or
+// change them, never while a send types.
 type peerSends struct {
-	mu      sync.Mutex
-	sent    []peerSent
-	waiting []peerLine
-	typing  map[string]bool
-	last    uint64
+	mu     sync.Mutex
+	typing map[string]bool
 }
 
 // claim takes pane for one typed line; false when a line types there now.
@@ -637,118 +665,6 @@ func (p *peerSends) unclaim(pane string) {
 	delete(p.typing, pane)
 }
 
-// reserve spends a slot of the limits for a send from to to, or says when
-// the next is allowed.
-func (p *peerSends) reserve(from, to, toName string, now time.Time) (uint64, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if err := p.check(from, to, toName, now); err != nil {
-		return 0, err
-	}
-	p.last++
-	p.sent = append(p.sent, peerSent{from: from, to: to, at: now, n: p.last})
-	return p.last, nil
-}
-
-// release gives back slot n: its send reached no pane.
-func (p *peerSends) release(n uint64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.sent = slices.DeleteFunc(p.sent, func(e peerSent) bool { return e.n == n })
-}
-
-func (p *peerSends) queue(l peerLine) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.last++
-	l.n = p.last
-	p.waiting = append(p.waiting, l)
-}
-
-func (p *peerSends) waits(m chains.Member) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.ContainsFunc(p.waiting, func(l peerLine) bool { return l.to.Same(m) })
-}
-
-// firsts is the oldest waiting line of each match.
-func (p *peerSends) firsts() []peerLine {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var out []peerLine
-	for _, l := range p.waiting {
-		if !slices.ContainsFunc(out, func(o peerLine) bool { return o.to.Same(l.to) }) {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
-// tried counts one more try of line n, and returns the count.
-func (p *peerSends) tried(n uint64) int {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for i := range p.waiting {
-		if p.waiting[i].n == n {
-			p.waiting[i].tries++
-			return p.waiting[i].tries
-		}
-	}
-	return 0
-}
-
-func (p *peerSends) drop(n uint64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.waiting = slices.DeleteFunc(p.waiting, func(l peerLine) bool { return l.n == n })
-}
-
-// forget drops every line that waits for m.
-func (p *peerSends) forget(m chains.Member) (gone []peerLine) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.waiting = slices.DeleteFunc(p.waiting, func(l peerLine) bool {
-		if l.to.Same(m) {
-			gone = append(gone, l)
-			return true
-		}
-		return false
-	})
-	return gone
-}
-
-// check is nil when from may send to the pane to (the session toName) at
-// now; else when it may. It drops the sends older than an hour. Callers
-// hold mu.
-func (p *peerSends) check(from, to, toName string, now time.Time) error {
-	var kept []peerSent
-	var mine []time.Time
-	var last time.Time
-	for _, e := range p.sent {
-		if now.Sub(e.at) >= time.Hour {
-			continue
-		}
-		kept = append(kept, e)
-		if e.from != from {
-			continue
-		}
-		mine = append(mine, e.at)
-		if e.to == to && e.at.After(last) {
-			last = e.at
-		}
-	}
-	p.sent = kept
-	if !last.IsZero() && now.Sub(last) < PeerPairEvery {
-		next := last.Add(PeerPairEvery)
-		return fmt.Errorf("one send to %s in %s: the next is allowed at %s (in %s)", toName, PeerPairEvery, next.Format("15:04:05"), next.Sub(now).Round(time.Second))
-	}
-	if len(mine) >= PeerSendsPerHour {
-		next := mine[len(mine)-PeerSendsPerHour].Add(time.Hour)
-		return fmt.Errorf("%d sends an hour from one session: the next is allowed at %s (in %s)", PeerSendsPerHour, next.Format("15:04:05"), next.Sub(now).Round(time.Second))
-	}
-	return nil
-}
-
 // peerRecord is the log line of a peer send. It holds the text's length
 // and sha256, never the text.
 type peerRecord struct {
@@ -759,8 +675,25 @@ type peerRecord struct {
 	ToPane   string    `json:"to_pane"`
 	Len      int       `json:"len"`
 	SHA256   string    `json:"sha256"`
-	Via      string    `json:"via"`    // typed, typed at rest, inbox or at rest
+	Via      string    `json:"via"`    // typed, typed at rest or inbox
 	Result   string    `json:"result"` // sent, queued, typed, cleared, or typed, not sent
+	// ID is the stored message. The rest tells the typed line in the
+	// receiver's transcript (SentLines).
+	ID         string `json:"id,omitempty"`
+	LineSHA256 string `json:"line_sha256,omitempty"`
+	ToSession  string `json:"to_session,omitempty"`
+	ToPID      int    `json:"to_pid,omitempty"`
+}
+
+// waitedRecord is the log line of it, a line that waited, as it is typed into
+// x's prompt at its rest.
+func (s *Service) waitedRecord(it chains.Item, x sample.Session) peerRecord {
+	m, err := s.Messages.Get(it.ID)
+	if err != nil { // a line from before messages were stored
+		m.Text = it.Text
+	}
+	return peerRecord{At: s.now(), From: m.FromName, FromPane: it.From.Pane, To: x.Name, ToPane: x.Pane,
+		Len: len(m.Text), SHA256: sum(m.Text), Via: "typed at rest", ID: it.ID}
 }
 
 func sum(text string) string {

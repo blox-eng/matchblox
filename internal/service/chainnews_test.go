@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/gitscan"
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -163,6 +164,33 @@ func TestACommitIsNamedOnce(t *testing.T) {
 	}
 	if doc.Chains == nil || doc.Chains.Chains[0].Spark.IsZero() {
 		t.Errorf("a commit did not spark: %+v", doc.Chains)
+	}
+}
+
+// TestCommitsOfOneMatchAreOneLine: what a mate missed is summed up for each
+// match, by commits and by finishes.
+func TestCommitsOfOneMatchAreOneLine(t *testing.T) {
+	s, g := newsTest(t, newsSessions, "%1", "%2", "%3")
+	long := strings.Repeat("é", 200)
+	for i, subject := range []string{"add the token", "test it", long, "fix the token check"} {
+		g.how["/dev/matchblox-299"] = "commit: " + subject
+		if i == 1 {
+			g.how["/dev/matchblox-299"] = "commit (amend): " + subject
+		}
+		g.set("/dev/matchblox-299", fmt.Sprintf("d%d", i), "peer-send")
+		chainSample(s, newsSessions...)
+		headsDone(s)
+		s.Hook(hookOf(newsSessions[0], "Stop"))
+		if i == 2 { // %3 hears the first three
+			want := []string{`peer-send committed 3 times, last "` + strings.Repeat("é", subjectMax) + `…"`, "peer-send finished 3 times"}
+			if got := inbox(s, newsSessions[2]); !slices.Equal(got, want) {
+				t.Fatalf("%%3 heard %q, want %q", got, want)
+			}
+		}
+	}
+	want := []string{`peer-send committed 4 times, last "fix the token check"`, "peer-send finished 4 times"}
+	if got := inbox(s, newsSessions[1]); !slices.Equal(got, want) {
+		t.Fatalf("%%2 heard %q, want %q", got, want)
 	}
 }
 
@@ -498,7 +526,7 @@ func TestAPostedMessageBroadcasts(t *testing.T) {
 	s.mu.Lock()
 	c := s.Chains.TeamsOf(memberOf(newsSessions[0]))[0]
 	s.mu.Unlock()
-	s.postMessage(c.ID, newsSessions[0], newsSessions[1], "[from peer-send %1] hi", time.Now())
+	s.postMessage(c.ID, newsSessions[1], chains.Item{At: time.Now(), Text: "[from peer-send %1] hi", From: memberOf(newsSessions[0])})
 	select {
 	case <-cl.kick:
 	default:

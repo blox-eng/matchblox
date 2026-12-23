@@ -10,3 +10,6 @@ func ttyOf(pid int) (ttyDevice, bool) {
 	}
 	return ttyDev(p.TTY), true
 }
+
+// leaderOf finds none: /proc names the leader of each process itself.
+func leaderOf(int) int { return 0 }

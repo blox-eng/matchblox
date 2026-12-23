@@ -35,6 +35,7 @@ var commandFlags = map[string][]string{
 	"accounts": {"json"},
 	"agents":   {"json", "file"},
 	"send":     {"pick"},
+	"read":     {},
 	"compact":  {},
 	"hold":     {"why"},
 	"release":  {},

@@ -72,7 +72,7 @@ off = false              # true: no buzz, no island, and no connection to the re
 
 [chains]                 # matches in one repo that hear from each other
 notice = true            # the same-repo line between its steps
-send = "chain"           # who send reaches: "chain" or "off"
+send = "owner"           # who send reaches: "owner" (matches in repositories of one GitHub owner, and its chain), "chain" or "off"
 
 [update]                 # a newer release of matchblox: one request a day to GitHub finds it
 mode = "offer"           # "offer" in the console, "auto" installs it a day later, "off" never looks

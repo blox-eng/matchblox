@@ -18,6 +18,9 @@ import (
 // errNo is git's plain no: an exit status of 1 with nothing to print.
 var errNo = errors.New("gitread: no")
 
+// ErrNoRemote is the answer for a remote the repository does not have.
+var ErrNoRemote = errors.New("gitread: no such remote")
+
 // refInfo is one ref: its name, the object it resolves to, and the ref a
 // symbolic one names.
 type refInfo struct {
@@ -542,7 +545,7 @@ func remoteCmd(r *repo, out *bytes.Buffer, args []string) error {
 	case len(args) == 2 && args[0] == "get-url":
 		fetch, _ := r.remoteURLs(args[1])
 		if len(fetch) == 0 {
-			return errNo
+			return ErrNoRemote
 		}
 		fmt.Fprintln(out, fetch[0])
 		return nil

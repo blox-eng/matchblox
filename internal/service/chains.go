@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -306,7 +307,7 @@ func (s *Service) chainable(st *chains.Store, from, to sample.Session) (repo, wh
 // of the sample before, which name a match that is gone. Callers hold mu.
 func (s *Service) pruneChainsLocked(now time.Time, prev []sample.Session) error {
 	st := s.chainsLocked()
-	s.tellLostLocked(st, now)
+	s.tellLostLocked(st, prev, now)
 	if s.sampleMissedLocked() {
 		return nil // every match would look gone
 	}
@@ -366,15 +367,18 @@ func (s *Service) pruneChainsLocked(now time.Time, prev []sample.Session) error 
 		_, other := s.sessionAtLocked(m.Pane)
 		mv, moving := st.Moving(m)
 		switch {
-		case other && !moving:
-			return false // another agent runs in its pane: it is not this match
-		case !other && moving && now.Sub(mv.At) > moveLandsIn:
+		case other:
+			if _, ok := s.switchedToLocked(st, m); !ok {
+				return false // another agent runs in its pane: it is not this match
+			}
+		case moving && now.Sub(mv.At) > moveLandsIn:
 			return false // the switch started no agent
 		}
 		st.MarkUnseen(m, now)
 		return true
 	}
 	left := st.Prune(live, now)
+	s.tellLostLocked(st, prev, now) // before the save below: the store does not keep what it lost
 	s.waiting = kept
 	defer maps.DeleteFunc(s.mateNames, func(pane, _ string) bool { return !panes[pane] })
 	defer maps.DeleteFunc(s.waitNames, func(id, _ string) bool { _, ok := waiting[id]; return !ok })
@@ -432,7 +436,7 @@ func (s *Service) nameTeamsLocked(st *chains.Store) (named bool) {
 }
 
 func (s *Service) refreshMembersLocked(st *chains.Store) bool {
-	return st.Refresh(func(m chains.Member) (chains.Member, bool) {
+	cur := func(m chains.Member) (chains.Member, bool) {
 		if x, ok := s.switchedToLocked(st, m); ok {
 			n := memberOf(x)
 			if n.SessionID == "" {
@@ -466,26 +470,31 @@ func (s *Service) refreshMembersLocked(st *chains.Store) bool {
 			}
 		}
 		return chains.Member{}, false
-	})
+	}
+	renamed := st.Refresh(cur)
+	if s.messageMembers == nil {
+		return renamed // not read yet: a switch's move waits for them
+	}
+	s.renameMessagesLocked(cur)
+	for _, mv := range slices.Clone(st.Moves) {
+		if _, ok := s.switchedToLocked(st, mv.From); ok {
+			st.Stay(mv.From)
+			renamed = true
+		}
+	}
+	return renamed
 }
 
 // moveChainsLocked records that a switch starts another agent in x's pane,
 // or, with on false, that it did not, and saves on a change. Callers hold mu.
 func (s *Service) moveChainsLocked(x sample.Session, on bool) error {
 	st, m := s.chainsLocked(), memberOf(x)
-	_, moving := st.Moving(m)
-	switch {
-	case on:
-		st.Move(m, s.now())
-		if _, now := st.Moving(m); !now && !moving {
-			return nil
-		}
-	case moving:
+	if on {
+		st.Move(m, s.serverOfLocked(m.Pane), s.now())
+	} else {
 		st.Stay(m)
-	default:
-		return nil
 	}
-	return s.saveChainsLocked()
+	return s.saveChainsLocked() // it writes only a change
 }
 
 // markClearedLocked marks n, a new chat in m's place, to be told its chain at
@@ -508,29 +517,56 @@ const moveLandsIn = 2 * time.Minute
 // shows there with another pid or start, with or without a session id.
 // Callers hold mu.
 func (s *Service) switchedToLocked(st *chains.Store, m chains.Member) (sample.Session, bool) {
-	if _, ok := st.Moving(m); !ok {
+	mv, ok := st.Moving(m)
+	if !ok {
 		return sample.Session{}, false
 	}
 	x, ok := s.sessionAtLocked(m.Pane)
 	if !ok || x.PID == m.PID && x.Start == m.Start {
 		return sample.Session{}, false
 	}
+	// Pane ids come again, and a person may start an agent there later: only
+	// one that started in the switch's time is its agent.
+	started := x.Started
+	if started.IsZero() { // its agent does not say: a sample sees it soon after
+		started = s.now()
+	}
+	if started.Before(mv.Since) || started.Sub(mv.At) > moveLandsIn || mv.Server != "" && mv.Server != s.serverOfLocked(m.Pane) {
+		return sample.Session{}, false
+	}
 	return x, true
+}
+
+// serverOfLocked is the tmux server that pane is on, "" when the sample does
+// not say. Callers hold mu.
+func (s *Service) serverOfLocked(pane string) string {
+	for _, p := range s.cur.Panes {
+		if p.ID == pane && p.Server != "" {
+			return recovery.Server(p.Server, p.ServerStart)
+		}
+	}
+	return ""
+}
+
+// nameLocked is the name of m, which may be gone since the sample prev:
+// its pane when nothing knows it. Callers hold mu.
+func (s *Service) nameLocked(m chains.Member, prev []sample.Session) string {
+	if x, ok := s.sessionOfLocked(m); ok {
+		return x.Name
+	}
+	if i := slices.IndexFunc(prev, func(x sample.Session) bool { return memberOf(x).Same(m) }); i >= 0 {
+		return prev[i].Name
+	}
+	if n, ok := s.waitNames[m.SessionID]; ok && m.SessionID != "" {
+		return n // its pane id may name another agent now
+	}
+	return cmp.Or(s.mateNames[m.Pane], m.Pane)
 }
 
 // leftText is the news of l: the match is gone, or its switch started no
 // agent in its pane, which still lives. Callers hold mu.
 func (s *Service) leftText(l chains.Left, prev []sample.Session, panes map[string]bool) string {
-	name := l.Who.Pane
-	if x, ok := s.sessionOfLocked(l.Who); ok {
-		name = x.Name
-	} else if i := slices.IndexFunc(prev, func(x sample.Session) bool { return memberOf(x).Same(l.Who) }); i >= 0 {
-		name = prev[i].Name
-	} else if n, ok := s.waitNames[l.Who.SessionID]; ok && l.Who.SessionID != "" {
-		name = n // its pane id may name another agent now
-	} else if n, ok := s.mateNames[l.Who.Pane]; ok {
-		name = n
-	}
+	name := s.nameLocked(l.Who, prev)
 	if _, agent := s.sessionAtLocked(l.Who.Pane); l.Moving && panes[l.Who.Pane] && !agent {
 		return name + " left the chain: the switch started no agent"
 	}
@@ -680,34 +716,25 @@ func (s *Service) sessionOfLocked(m chains.Member) (sample.Session, bool) {
 // tellLostLocked tells the sender of each line lost since the last sample
 // why its match will not hear it: once for each match it sent to. Callers
 // hold mu.
-func (s *Service) tellLostLocked(st *chains.Store, now time.Time) {
+func (s *Service) tellLostLocked(st *chains.Store, prev []sample.Session, now time.Time) {
 	type pair struct {
 		from, to chains.Member
 		why      string
 	}
-	var order []pair
-	count := map[pair]int{}
+	told := map[pair]bool{}
 	for _, l := range st.TakeLost() {
 		p := pair{l.Item.From, l.To, l.Why}
-		if count[p] == 0 {
-			order = append(order, p)
+		if told[p] {
+			continue
 		}
-		count[p]++
-	}
-	for _, p := range order {
-		name := p.to.Pane
-		if x, ok := s.sessionOfLocked(p.to); ok {
-			name = x.Name
-		}
-		text := didNotGet(name, "you are no longer chained")
-		if p.why == chains.LostFull {
-			lines := "1 line"
-			if n := count[p]; n > 1 {
-				lines = fmt.Sprintf("%d lines", n)
+		told[p] = true
+		name := s.nameLocked(p.to, prev)
+		if name == p.to.Pane { // gone for longer than a sample, or since before a restart
+			if m, err := s.Messages.Get(l.Item.ID); err == nil {
+				name = cmp.Or(m.ToName, name)
 			}
-			text = "[matchblox] " + lines + " to " + name + " dropped: its inbox is full"
 		}
-		st.Post(p.from, text, now)
+		st.Post(p.from, didNotGet(name, p.why), now)
 	}
 }
 

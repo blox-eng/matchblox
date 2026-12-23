@@ -815,7 +815,7 @@ func TestAMoveWithNoAgentGivesTheLinesBackUnchained(t *testing.T) {
 	s, clock := switchChainTest(t)
 	work, cx := lifeSnap(false).Sessions[0], lifeSnap(false).Sessions[2]
 	s.mu.Lock()
-	s.Chains.PostLine(memberOf(work), memberOf(cx), "the tests pass", *clock)
+	s.Chains.PostLine(memberOf(work), chains.Item{From: memberOf(cx), Text: "the tests pass", At: *clock})
 	s.mu.Unlock()
 	switchSlowly(t, s, clock, "codex", 0)
 	*clock = clock.Add(2*time.Minute + time.Second)

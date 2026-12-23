@@ -39,10 +39,12 @@ import (
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/memkill"
+	"github.com/blox-eng/matchblox/internal/messages"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/place"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/queue"
@@ -179,6 +181,8 @@ type Service struct {
 	procStart   func(pid int) (uint64, bool)                              // when pid started. Nil: startOf
 	procCwd     func(pid int) (string, bool)                              // the folder pid works in. Nil: cwdOf
 	ttyInTmux   func(pid int) bool                                        // whether tmux started pid's terminal's session. Nil: tmuxLeads on /proc
+	procs       procfs.Host                                               // reads the processes of a caller. Nil: actions.NewHost
+	agents      []string                                                  // the process names of agents
 	reviewRecs  recordsOpen                                               // the signed records of passes and pushes
 	remotes     remoteHeads                                               // what each remote had when the service last asked it
 	remoteEvery time.Duration                                             // how often a remote is asked. 0: remoteEvery
@@ -304,11 +308,16 @@ type Service struct {
 	// notice).
 	ChainsNotice bool
 	// ChainsSend is who matchblox send reaches from an agent's pane
-	// ([chains] send): "chain", or "off" for no one.
+	// ([chains] send): "owner" (the sessions of its GitHub owner, and its
+	// chain), "chain", or "off" for no one.
 	ChainsSend string
+	// Messages are the texts agents sent each other, whole.
+	Messages messages.Store
 	// PeerLog gets one JSON line for each peer send: who, to whom, when,
 	// and the text's length and sha256, never the text. Empty: none.
-	PeerLog string
+	PeerLog  string
+	sentOnce sync.Once
+	sent     *SentLines // through sentLines
 	// Git runs a read-only git command in dir: the HEADs of chained
 	// worktrees. Nil: git, with a short timeout.
 	Git func(dir string, args ...string) (string, error)
@@ -438,8 +447,9 @@ type Service struct {
 	// grantMu makes each y one check and one go: two consoles pressing it
 	// at once on one step give one go.
 	grantMu sync.Mutex
-	// peers are the peer sends of the last hour, for their limits.
-	peers peerSends
+	// peers are the panes a peer's line types into now.
+	peers  peerSends
+	owners repoOwners
 	// renames are the renames that wait for their session's rest, by pane.
 	renames renameState
 	// heads are the HEADs of the worktrees that hold a chained match, by
@@ -455,6 +465,19 @@ type Service struct {
 	// headRun reads the HEADs of chained worktrees, restRun types the lines
 	// that wait for a rest: each one run at a time, out of the sample loop.
 	headRun, restRun lone
+	// moveRun writes the new names of stored messages' sessions.
+	moveRun lone
+	// pruneRun removes old messages, last at prunedAt. Under mu.
+	pruneRun lone
+	prunedAt time.Time
+	// messageMembers are the sessions the stored messages name, nil before
+	// they are read, and messageMoves the new names of some, which the files
+	// do not have yet. Under mu.
+	messageMembers map[chains.Member]bool
+	messageMoves   map[chains.Member]chains.Member
+	// messageFiles is held while a stored message is added or changed, and
+	// taken before mu. The sample loop never waits for it but once, at the start.
+	messageFiles sync.Mutex
 	// nextModes are the mode switches picked while a turn ran, by pane:
 	// restRun runs each at its turn's end. Under mu.
 	nextModes map[string]nextMode
@@ -604,6 +627,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		interval:  cfg.Interval.Duration,
 		gitEvery:  cfg.Git.Interval.Duration,
 		git:       git,
+		agents:    setup.Agents(cfg.Agents),
 		clients:   map[*client]struct{}{},
 		gitKick:   make(chan struct{}, 1),
 		shipKick:  make(chan struct{}, 1),
@@ -714,6 +738,8 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 	// timeout.
 	s.restRun.wait()
 	s.headRun.wait()
+	s.pruneRun.wait()
+	s.moveRun.wait()
 	s.memWG.Wait()
 	if !s.typingActs.wait(typingWait) {
 		fmt.Fprintln(os.Stderr, "matchblox: an act still typed into a pane after", typingWait, "and was cut off")
@@ -888,6 +914,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	last := s.lastListed(known)
 	lastAgent := s.lastAccounts.lastAgent(lastAccountsPath(s.StatePath))
 	active := s.activePanes()
+	s.readMessageMembers()
 	s.mu.Lock()
 	s.setDoors(gen, ds)
 	prev := s.cur.Sessions
@@ -989,6 +1016,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
+	s.moveRun.start(s.moveMessages)
 	s.endUnlisted()
 	s.joinedOut(joined)
 	s.markMatches(snap.Sessions)
@@ -1011,6 +1039,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		s.Push.OnDoc(doc)
 	}
 	now := s.now()
+	s.pruneMessages(now) // after the record's update: it names who may come back
 	s.headRun.start(func() { s.chainHeads(now) })
 	s.broadcast()
 }
@@ -1683,7 +1712,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		placed := pid == 0 // a console in this process: no other caller reaches it
 		if pid > 0 {
 			a.From, a.FromPlaced = s.callerPane(pid)
-			a.FromKnown, placed = true, a.FromPlaced
+			a.FromKnown, placed, a.Caller = true, a.FromPlaced, pid
 		}
 		switch {
 		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,

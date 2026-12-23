@@ -361,7 +361,7 @@ func chatUntil(t *testing.T, feed <-chan proto.ChatEntries, n int) []proto.ChatE
 				t.Fatalf("got %+v, want entries appended", e)
 			}
 			got = append(got, e.Entries...)
-		case <-time.After(5 * time.Second):
+		case <-time.After(waitLimit):
 			t.Fatalf("got %v, want %d entries", ids(got), n)
 		}
 	}

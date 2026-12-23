@@ -20,8 +20,12 @@ import (
 	"github.com/blox-eng/matchblox/internal/statefile"
 )
 
-// InboxMax is how many items an inbox holds; the oldest go first.
-const InboxMax = 20
+// The limits of an inbox. News and messages count apart: past NewsMax the
+// oldest news goes, and at MessagesMax the next message is refused.
+const (
+	NewsMax     = 20
+	MessagesMax = 100
+)
 
 // The refusals of Form and Join.
 var (
@@ -69,20 +73,49 @@ type Chain struct {
 }
 
 // Item is one piece of news in an inbox, or a line a match sent: From is
-// its sender, the zero Member for news. seq is the order it was posted in.
+// its sender, the zero Member for news. News of one Kind and Of is summed up
+// when it is heard; with no Kind it stays a line of its own. Subject is a
+// commit's. Owner is the GitHub owner a sent line's two matches shared, ""
+// for none: a line with one needs no team. ID is a sent line's stored
+// message, and Tries how often it was typed and did not show. seq is the
+// order it was posted in.
 type Item struct {
-	At   time.Time `json:"at"`
-	Text string    `json:"text"`
-	From Member    `json:"from,omitzero"`
-	seq  uint64
+	At      time.Time `json:"at"`
+	Text    string    `json:"text"`
+	From    Member    `json:"from,omitzero"`
+	Kind    string    `json:"kind,omitempty"`
+	Of      Source    `json:"of,omitzero"`
+	Subject string    `json:"subject,omitempty"`
+	Owner   string    `json:"owner,omitempty"`
+	// FromDir and ToDir are the folders the two worked in then.
+	FromDir string `json:"from_dir,omitempty"`
+	ToDir   string `json:"to_dir,omitempty"`
+	ID      string `json:"id,omitempty"`
+	Tries   int    `json:"tries,omitempty"`
+	seq     uint64
 }
 
-// Why a sent line was lost before its match heard it.
+// The kinds of news that are summed up, in the words of their line.
 const (
-	// LostFull: the inbox was full, and the line was its oldest.
-	LostFull = "full"
-	// LostUnchained: its match no longer shares a team with its sender.
-	LostUnchained = "unchained"
+	KindCommit = "committed"
+	KindFinish = "finished"
+)
+
+// Source is the match that news is about, as its line names it: Where is
+// " (in web)" when it works in another repo than the one that hears it.
+type Source struct {
+	Member
+	Name  string `json:"name,omitempty"`
+	Where string `json:"where,omitempty"`
+}
+
+func (it Item) isNews() bool { return it.From == (Member{}) }
+
+// Why a sent line was lost before its match heard it, as its sender hears it.
+const (
+	LostUnchained = "you are no longer chained"
+	LostOff       = "it takes no messages now"
+	LostGone      = "it is gone"
 )
 
 // Lost is a sent line its match will not hear: To is the match.
@@ -101,10 +134,14 @@ type Left struct {
 }
 
 // Move is a switch that starts another agent in From's pane: the new agent
-// takes From's place when it shows there.
+// takes From's place when it shows there. At is when its wait began, Since
+// when the switch did, and Server the tmux server of the pane, "" when it is
+// not known: another server gives the same pane id again.
 type Move struct {
-	From Member    `json:"from"`
-	At   time.Time `json:"at"`
+	From   Member    `json:"from"`
+	At     time.Time `json:"at"`
+	Since  time.Time `json:"since,omitzero"`
+	Server string    `json:"server,omitempty"`
 }
 
 // Store is every chain of a host. The exported fields and the inboxes are
@@ -118,13 +155,16 @@ type Store struct {
 	// first missed, by its key.
 	Unseen map[string]time.Time `json:"unseen,omitempty"`
 
-	inbox   map[string][]Item
+	inbox map[string][]Item
+	// boxOf is whose each inbox is: a match in no team has no other place
+	// that names its pane.
+	boxOf   map[string]Member
 	dropped map[string]int
 	lost    []Lost
 	posted  uint64
-	// renamed is the key each refreshed member had before, to its key now:
-	// news given back under an old name reaches the match.
-	renamed map[string]string
+	// renamed is the key each refreshed member had before, to the member it
+	// is now: news given back under an old name reaches the match.
+	renamed map[string]Member
 	// wrote is what Save last wrote, and where: a Save with nothing new
 	// writes nothing.
 	wrote, wroteTo string
@@ -220,7 +260,7 @@ func (s *Store) leaveAt(m Member, i int) {
 		return
 	}
 	s.inbox[k] = slices.DeleteFunc(s.inbox[k], func(it Item) bool {
-		if it.From == (Member{}) {
+		if it.isNews() || it.Owner != "" {
 			return false
 		}
 		if _, shared := s.Shared(m, it.From); shared {
@@ -230,8 +270,13 @@ func (s *Store) leaveAt(m Member, i int) {
 		return true
 	})
 	if len(s.inbox[k]) == 0 {
-		delete(s.inbox, k)
+		s.empty(k)
 	}
+}
+
+func (s *Store) empty(k string) {
+	delete(s.inbox, k)
+	delete(s.boxOf, k)
 }
 
 func (s *Store) newID(first Member) string {
@@ -243,20 +288,34 @@ func (s *Store) newID(first Member) string {
 	}
 }
 
-// Leave takes m out of every team and drops its news.
+// Leave takes m out of every team and drops its news. A line that needs no
+// team stays.
 func (s *Store) Leave(m Member) {
-	s.leave(m)
-}
-
-// leave takes m out of every team, and drops its news: the ids of the
-// teams it was in.
-func (s *Store) leave(m Member) (ids []string) {
-	for _, it := range s.inbox[m.key()] {
-		if it.From != (Member{}) {
-			s.lost = append(s.lost, Lost{To: m, Item: it, Why: LostUnchained})
+	k := m.key()
+	var kept, rest []Item
+	for _, it := range s.inbox[k] {
+		if it.Owner != "" {
+			kept = append(kept, it)
+		} else {
+			rest = append(rest, it)
 		}
 	}
-	delete(s.inbox, m.key())
+	if len(kept) > 0 {
+		s.inbox[k] = rest
+	}
+	s.leave(m, LostUnchained)
+	s.put(m, kept, 0, false)
+}
+
+// leave takes m out of every team, and drops its inbox, each sent line of it
+// lost for why: the ids of the teams it was in.
+func (s *Store) leave(m Member, why string) (ids []string) {
+	for _, it := range s.inbox[m.key()] {
+		if !it.isNews() {
+			s.lost = append(s.lost, Lost{To: m, Item: it, Why: why})
+		}
+	}
+	s.empty(m.key())
 	delete(s.dropped, m.key())
 	for i := len(s.Chains) - 1; i >= 0; i-- {
 		if slices.ContainsFunc(s.Chains[i].Members, m.Same) {
@@ -288,22 +347,22 @@ func (s *Store) SetOff(m Member, off bool) {
 		s.Off = slices.DeleteFunc(s.Off, m.Same)
 		return
 	}
-	s.Leave(m)
+	s.leave(m, LostOff)
 	if !s.isOff(m) {
 		s.Off = append(s.Off, m)
 	}
 }
 
-// Move records that a switch starts another agent in m's pane at now. A
-// match no chain, off mark or inbox names has no place to keep.
-func (s *Store) Move(m Member, now time.Time) {
+// Move records that a switch starts another agent in m's pane, on the tmux
+// server named, at now. Also
+// for a match that nothing here names: its stored messages move with it.
+func (s *Store) Move(m Member, server string, now time.Time) {
 	s.Stay(m)
-	if s.holds(m.key()) {
-		s.Moves = append(s.Moves, Move{From: m, At: now})
-	}
+	s.Moves = append(s.Moves, Move{From: m, At: now, Since: now, Server: server})
 }
 
-// Stay drops the move of m: its switch did not happen.
+// Stay drops the move of m: its switch did not happen, or its new agent
+// took its place.
 func (s *Store) Stay(m Member) {
 	s.Moves = slices.DeleteFunc(s.Moves, func(mv Move) bool { return mv.From.Same(m) })
 }
@@ -325,7 +384,8 @@ func (s *Store) Moving(m Member) (Move, bool) {
 }
 
 // Refresh rewrites each member that cur names otherwise now, as a match
-// whose session id changed, in the chains, the off list and the inbox. It tells if any changed.
+// whose session id changed, in the chains, the off list and the inboxes, with
+// the senders of their lines. It tells if any changed.
 func (s *Store) Refresh(cur func(Member) (Member, bool)) (changed bool) {
 	renew := func(m *Member) {
 		n, ok := cur(*m)
@@ -334,17 +394,17 @@ func (s *Store) Refresh(cur func(Member) (Member, bool)) (changed bool) {
 		}
 		if old, now := m.key(), n.key(); old != now {
 			items, dropped := s.inbox[old], s.dropped[old]
-			delete(s.inbox, old)
+			s.empty(old)
 			delete(s.dropped, old)
-			s.put(n, now, items, dropped, true)
+			s.put(n, items, dropped, true)
 			if at, ok := s.Unseen[old]; ok {
 				delete(s.Unseen, old)
 				s.Unseen[now] = at
 			}
 			if s.renamed == nil {
-				s.renamed = map[string]string{}
+				s.renamed = map[string]Member{}
 			}
-			s.renamed[old] = now
+			s.renamed[old] = n
 		}
 		*m, changed = n, true
 	}
@@ -356,11 +416,25 @@ func (s *Store) Refresh(cur func(Member) (Member, bool)) (changed bool) {
 	for i := range s.Off {
 		renew(&s.Off[i])
 	}
+	for _, k := range slices.Sorted(maps.Keys(s.boxOf)) {
+		if m, ok := s.boxOf[k]; ok { // else renewed by now
+			if renew(&m); m.key() == k {
+				s.boxOf[k] = m
+			}
+		}
+	}
+	for _, items := range s.inbox {
+		for i := range items {
+			if !items[i].isNews() {
+				renew(&items[i].From)
+			}
+		}
+	}
 	return changed
 }
 
 // Prune drops members that are gone, from every team they are in, the off
-// marks of gone matches, teams of one, and the moves of a match nothing
+// marks of gone matches, teams of one, and the moves of a gone match nothing
 // names any more. live tells if a match is still here. left has one entry
 // for each team a gone member was in.
 func (s *Store) Prune(live func(Member) bool, now time.Time) (left []Left) {
@@ -374,23 +448,31 @@ func (s *Store) Prune(live func(Member) bool, now time.Time) (left []Left) {
 	}
 	for _, m := range gone {
 		_, moving := s.Moving(m)
-		for _, id := range s.leave(m) {
+		why := LostGone
+		if moving {
+			why = LostUnchained // its pane lives, with no agent of this match
+		}
+		for _, id := range s.leave(m, why) {
 			left = append(left, Left{Who: m, Chain: id, Moving: moving})
 		}
 	}
-	for k := range s.inbox {
-		if m := memberOfKey(k); !s.names(k) && !live(m) {
-			s.leave(m)
+	for k, m := range s.boxOf {
+		if !s.names(k) && !live(m) {
+			s.leave(m, LostGone)
 		}
 	}
 	for k := range s.dropped {
-		if m := memberOfKey(k); !s.names(k) && !live(m) {
-			s.leave(m)
+		if m := memberOfKey(k); s.boxOf[k] == (Member{}) && !s.names(k) && !live(m) {
+			delete(s.dropped, k)
 		}
 	}
 	s.Off = slices.DeleteFunc(s.Off, func(m Member) bool { return !live(m) })
-	s.Moves = slices.DeleteFunc(s.Moves, func(mv Move) bool { return !s.holds(mv.From.key()) })
-	maps.DeleteFunc(s.renamed, func(_, now string) bool { return !s.holds(now) })
+	for _, mv := range slices.Clone(s.Moves) { // live may drop a move itself
+		if !s.holds(mv.From.key()) && !live(mv.From) {
+			s.Stay(mv.From)
+		}
+	}
+	maps.DeleteFunc(s.renamed, func(_ string, now Member) bool { return !s.holds(now.key()) })
 	maps.DeleteFunc(s.Unseen, func(k string, _ time.Time) bool { return !s.holds(k) })
 	return left
 }
@@ -495,15 +577,45 @@ func (s *Store) Spark(chainID string, now time.Time) {
 	}
 }
 
-// Post puts news in to's inbox. Past InboxMax the oldest is dropped and counted.
+// Post puts news in to's inbox. Past NewsMax the oldest is dropped and counted.
 func (s *Store) Post(to Member, text string, now time.Time) {
-	s.PostLine(to, Member{}, text, now)
+	s.PostNews(to, Item{At: now, Text: text})
 }
 
-// PostLine puts a line from in to's inbox, as Post puts news.
-func (s *Store) PostLine(to, from Member, text string, now time.Time) {
+// PostNews is Post for news that may be summed up. Its Text is the line it
+// makes alone, which an older matchblox shows too.
+func (s *Store) PostNews(to Member, it Item) { s.post(to, it) }
+
+// PostLine puts a line that it.From sent in to's inbox. When to has
+// MessagesMax lines it has not heard, it gives a FullError and drops nothing.
+func (s *Store) PostLine(to Member, it Item) error {
+	unread := 0
+	for _, it := range s.inbox[to.key()] {
+		if !it.isNews() {
+			unread++
+		}
+	}
+	if unread >= MessagesMax {
+		return &FullError{To: to, Unread: unread}
+	}
+	s.post(to, it)
+	return nil
+}
+
+func (s *Store) post(to Member, it Item) {
 	s.posted++
-	s.put(to, to.key(), []Item{{At: now, Text: text, From: from, seq: s.posted}}, 0, false)
+	it.seq = s.posted
+	s.put(to, []Item{it}, 0, false)
+}
+
+// FullError refuses a line to a match with too many unread ones.
+type FullError struct {
+	To     Member
+	Unread int
+}
+
+func (e *FullError) Error() string {
+	return fmt.Sprintf("%s has %d unread messages", cmp.Or(e.To.Pane, e.To.SessionID), e.Unread)
 }
 
 // Lose marks a line to that its match will not hear, for why.
@@ -513,23 +625,27 @@ func (s *Store) Lose(to Member, it Item, why string) {
 
 // HasLine tells if m's inbox holds a line a match sent.
 func (s *Store) HasLine(m Member) bool {
-	return slices.ContainsFunc(s.inbox[m.key()], func(it Item) bool { return it.From != (Member{}) })
+	return slices.ContainsFunc(s.inbox[m.key()], func(it Item) bool { return !it.isNews() })
 }
 
-// TakeLine takes the oldest line a match sent from m's inbox, and leaves
-// its news.
-func (s *Store) TakeLine(m Member) (Item, bool) {
+// Lines are the lines matches sent that wait in m's inbox, oldest first.
+func (s *Store) Lines(m Member) []Item {
+	return slices.DeleteFunc(slices.Clone(s.inbox[m.key()]), Item.isNews)
+}
+
+// TakeLine takes line, one of Lines, from m's inbox. It tells if it was there
+// still.
+func (s *Store) TakeLine(m Member, line Item) bool {
 	k := m.key()
-	i := slices.IndexFunc(s.inbox[k], func(it Item) bool { return it.From != (Member{}) })
+	i := slices.IndexFunc(s.inbox[k], func(it Item) bool { return it.seq == line.seq })
 	if i < 0 {
-		return Item{}, false
+		return false
 	}
-	it := s.inbox[k][i]
 	s.inbox[k] = slices.Delete(slices.Clone(s.inbox[k]), i, i+1)
 	if len(s.inbox[k]) == 0 {
-		delete(s.inbox, k)
+		s.empty(k)
 	}
-	return it, true
+	return true
 }
 
 // TakeLost empties the sent lines lost since it last ran.
@@ -546,29 +662,34 @@ func (s *Store) InboxCount(m Member) (n int, full bool) {
 	return len(s.inbox[k]), s.dropped[k] > 0
 }
 
-// put adds items to the inbox of k, to's key, in the order they were
-// posted when back (given back after what came since), with dropped more
-// dropped. Past InboxMax the oldest go and are counted, and each sent line
-// among them is lost.
-func (s *Store) put(to Member, k string, items []Item, dropped int, back bool) {
+// put adds items to m's inbox in the order they were posted when back
+// (given back after what came since), with dropped more dropped. Past
+// NewsMax the oldest news goes and is counted; a sent line always stays.
+func (s *Store) put(m Member, items []Item, dropped int, back bool) {
 	if s.inbox == nil {
-		s.inbox, s.dropped = map[string][]Item{}, map[string]int{}
+		s.inbox, s.boxOf, s.dropped = map[string][]Item{}, map[string]Member{}, map[string]int{}
 	}
+	k := m.key()
 	items = append(slices.Clone(s.inbox[k]), items...)
 	if back {
 		slices.SortStableFunc(items, func(a, b Item) int { return cmp.Compare(a.seq, b.seq) })
 	}
-	if over := len(items) - InboxMax; over > 0 {
-		for _, it := range items[:over] {
-			if it.From != (Member{}) {
-				s.lost = append(s.lost, Lost{To: to, Item: it, Why: LostFull})
-			}
+	over := -NewsMax
+	for _, it := range items {
+		if it.isNews() {
+			over++
 		}
-		items = items[over:]
-		dropped += over
 	}
+	items = slices.DeleteFunc(items, func(it Item) bool {
+		if over <= 0 || !it.isNews() {
+			return false
+		}
+		over--
+		dropped++
+		return true
+	})
 	if len(items) > 0 {
-		s.inbox[k] = items
+		s.inbox[k], s.boxOf[k] = items, m
 	}
 	if dropped > 0 {
 		s.dropped[k] += dropped
@@ -583,10 +704,31 @@ type Taken struct {
 }
 
 // Texts are the texts of t's items, with a last one that counts the dropped.
+// News of one kind and source is one text, in the place of the newest.
 func (t Taken) Texts() []string {
+	type group struct {
+		kind string
+		of   Source
+	}
+	count, seen := map[group]int{}, map[group]int{}
+	for _, it := range t.Items {
+		count[group{it.Kind, it.Of}]++
+	}
 	var out []string
 	for _, it := range t.Items {
-		out = append(out, it.Text)
+		g := group{it.Kind, it.Of}
+		if it.Kind == "" || count[g] == 1 {
+			out = append(out, it.Text)
+			continue
+		}
+		if seen[g]++; seen[g] < count[g] {
+			continue
+		}
+		text := fmt.Sprintf("%s %s %d times", it.Of.Name, it.Kind, count[g])
+		if it.Subject != "" {
+			text += fmt.Sprintf(", last %q", it.Subject) // quoted: it can end no line
+		}
+		out = append(out, text+it.Of.Where)
 	}
 	if t.Dropped > 0 && len(out) > 0 {
 		out = append(out, fmt.Sprintf("and %d more", t.Dropped))
@@ -598,7 +740,7 @@ func (t Taken) Texts() []string {
 func (s *Store) Take(m Member) Taken {
 	k := m.key()
 	t := Taken{Items: s.inbox[k], Dropped: s.dropped[k]}
-	delete(s.inbox, k)
+	s.empty(k)
 	delete(s.dropped, k)
 	return t
 }
@@ -609,20 +751,25 @@ func (s *Store) GiveBack(m Member, t Taken) {
 	if len(t.Items) == 0 {
 		return
 	}
-	k := m.key()
-	for seen := 0; s.renamed[k] != "" && seen < len(s.renamed); seen++ {
-		k = s.renamed[k]
+	for range s.renamed { // no more steps than names: two could name each other
+		now, ok := s.renamed[m.key()]
+		if !ok {
+			break
+		}
+		m = now
 	}
-	s.put(m, k, t.Items, t.Dropped, true)
+	s.put(m, t.Items, t.Dropped, true)
 }
 
 // saved is the Store as chains.json holds it. A file with no inbox (saved
 // before inboxes were) loads with empty ones; an older matchblox ignores
-// the inbox of a newer file.
+// the inbox of a newer file. InboxOf is not in a file from before it was: an
+// inbox's key names its match there.
 type saved struct {
 	statefile.Head
 	*plainStore
 	Inbox   map[string][]Item `json:"inbox,omitempty"`
+	InboxOf map[string]Member `json:"inbox_of,omitempty"`
 	Dropped map[string]int    `json:"dropped,omitempty"`
 }
 
@@ -648,7 +795,7 @@ func resave(b []byte) ([]byte, error) {
 
 // MarshalJSON saves the exported fields and the inboxes.
 func (s *Store) MarshalJSON() ([]byte, error) {
-	return json.Marshal(saved{statefile.Head{Format: format, WrittenBy: statefile.Build}, (*plainStore)(s), s.inbox, s.dropped})
+	return json.Marshal(saved{statefile.Head{Format: format, WrittenBy: statefile.Build}, (*plainStore)(s), s.inbox, s.boxOf, s.dropped})
 }
 
 // UnmarshalJSON loads what MarshalJSON saved. Each item is numbered again
@@ -664,6 +811,14 @@ func (s *Store) UnmarshalJSON(b []byte) error {
 	}
 	if s.dropped == nil {
 		s.dropped = map[string]int{}
+	}
+	s.boxOf = map[string]Member{}
+	for k := range s.inbox {
+		if m, ok := v.InboxOf[k]; ok && m.key() == k {
+			s.boxOf[k] = m
+		} else {
+			s.boxOf[k] = memberOfKey(k)
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(s.inbox)) {
 		for i := range s.inbox[k] {

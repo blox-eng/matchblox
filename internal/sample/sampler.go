@@ -1105,17 +1105,7 @@ func (s *Sampler) agentRef(pid int, p procfs.Proc) agentRef {
 			name, daemon = "", true
 		}
 	} else if len(argv) > 0 {
-		at := 0
-		cmd := filepath.Base(argv[0])
-		if interpreter(cmd) {
-			cmd = ""
-			for i, a := range argv[1:] {
-				if !strings.HasPrefix(a, "-") {
-					at, cmd = i+1, filepath.Base(a)
-					break
-				}
-			}
-		}
+		cmd, at := program(argv)
 		switch {
 		case s.isAgent(cmd):
 			name = cmd
@@ -1136,6 +1126,35 @@ func (s *Sampler) agentRef(pid int, p procfs.Proc) agentRef {
 	}
 	s.names[key] = ref
 	return ref
+}
+
+// program is the name of the program argv runs, and its place in argv: the
+// script when an interpreter runs one, "" when that has none.
+func program(argv []string) (name string, at int) {
+	name = filepath.Base(argv[0])
+	if !interpreter(name) {
+		return name, 0
+	}
+	for i, a := range argv[1:] {
+		if !strings.HasPrefix(a, "-") {
+			return filepath.Base(a), i + 1
+		}
+	}
+	return "", 0
+}
+
+// RunsAgent tells if a process named comm that runs argv is one of agents,
+// in any form: also a print run and a daemon, which are no sessions.
+func RunsAgent(agents []string, comm string, argv []string) bool {
+	if slices.Contains(agents, comm) {
+		return true
+	}
+	if len(argv) == 0 {
+		return false
+	}
+	name, _ := program(argv)
+	return slices.Contains(agents, name) ||
+		slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, "/cursor-agent/versions/") })
 }
 
 type agentRef struct {

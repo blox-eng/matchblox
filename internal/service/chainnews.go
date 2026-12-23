@@ -28,12 +28,19 @@ type head struct{ commit, branch string }
 // checkout, past git's own options.
 var movesHead = regexp.MustCompile(`(^|[\s;&|(])git(\s+-[cC]\s+\S+|\s+-\S+)*\s+(commit|switch|checkout)\b`)
 
+// subjectMax is how many characters of a commit's subject news keeps.
+const subjectMax = 100
+
+// deed is what a match did, as news says it after its name. kind and
+// subject are the Item's.
+type deed struct{ line, kind, subject string }
+
 // chainNews posts what a hook event tells the chain-mates of its match: a
 // finish, a wait for the person, or a commit or branch change its shell ran.
 func (s *Service) chainNews(ev hooks.Event) {
 	now := s.now()
 	s.mu.Lock()
-	text := s.turnNewsLocked(ev)
+	turn := s.turnNewsLocked(ev)
 	x, ok := s.hookSessionLocked(ev.SessionID)
 	if !ok {
 		s.mu.Unlock()
@@ -44,8 +51,8 @@ func (s *Service) chainNews(ev hooks.Event) {
 		s.mu.Unlock()
 		return
 	}
-	if text != "" {
-		s.postLocked([]chains.Member{me}, x.Name+" "+text, false, now)
+	if turn.line != "" {
+		s.postLocked([]chains.Member{me}, x.Name, turn, false, now)
 	}
 	wt := ""
 	if ev.Name == "PostToolUse" && movesHead.MatchString(ev.Command) {
@@ -58,12 +65,12 @@ func (s *Service) chainNews(ev hooks.Event) {
 	old, had := s.heads[wt]
 	s.readingHead(wt, 1)
 	s.mu.Unlock()
-	cur, line, ok := s.readMove(wt, old, had)
+	cur, move, ok := s.readMove(wt, old, had)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.readingHead(wt, -1)
-	if ok && s.moveLocked(wt, old, had, cur) && line != "" {
-		s.postLocked(s.inTreeLocked(wt, me), x.Name+" "+line, true, now)
+	if ok && s.moveLocked(wt, old, had, cur) && move.line != "" {
+		s.postLocked(s.inTreeLocked(wt, me), x.Name, move, true, now)
 	}
 }
 
@@ -92,7 +99,7 @@ func (s *Service) inTreeLocked(wt string, me chains.Member) []chains.Member {
 
 // turnNewsLocked is the news of a Stop, or of a wait for the person that
 // starts: once per wait. Callers hold mu, after the queue took ev.
-func (s *Service) turnNewsLocked(ev hooks.Event) string {
+func (s *Service) turnNewsLocked(ev hooks.Event) deed {
 	waits := s.queue.Waits(ev.SessionID)
 	starts := waits && !s.chainWaits[ev.SessionID]
 	if waits {
@@ -105,11 +112,11 @@ func (s *Service) turnNewsLocked(ev hooks.Event) string {
 	}
 	switch {
 	case starts:
-		return "waits for the owner"
+		return deed{line: "waits for the owner"}
 	case ev.Name == "Stop":
-		return "finished"
+		return deed{line: chains.KindFinish, kind: chains.KindFinish}
 	}
-	return ""
+	return deed{}
 }
 
 // chainHeads reads the HEAD of each worktree that holds a chained match and
@@ -156,12 +163,12 @@ func (s *Service) chainHeads(now time.Time) {
 	s.mu.Unlock()
 	posted := false
 	for _, l := range looks {
-		cur, line, ok := s.readMove(l.wt, l.old, l.had)
+		cur, move, ok := s.readMove(l.wt, l.old, l.had)
 		if !ok {
 			continue
 		}
 		s.mu.Lock()
-		if s.moveLocked(l.wt, l.old, l.had, cur) && line != "" {
+		if s.moveLocked(l.wt, l.old, l.had, cur) && move.line != "" {
 			posted = true
 			name := "someone in " + filepath.Base(l.wt)
 			if len(l.in) == 1 {
@@ -171,7 +178,7 @@ func (s *Service) chainHeads(now time.Time) {
 			for i, x := range l.in {
 				from[i] = memberOf(x)
 			}
-			s.postLocked(from, name+" "+line, true, now)
+			s.postLocked(from, name, move, true, now)
 		}
 		s.mu.Unlock()
 	}
@@ -180,33 +187,37 @@ func (s *Service) chainHeads(now time.Time) {
 	}
 }
 
-// readMove reads wt's HEAD and, when it moved from old, the line that says
-// how. Out of mu: git is slow.
-func (s *Service) readMove(wt string, old head, had bool) (cur head, line string, ok bool) {
+// readMove reads wt's HEAD and, when it moved from old, how. Out of mu: git
+// is slow.
+func (s *Service) readMove(wt string, old head, had bool) (cur head, move deed, ok bool) {
 	out, err := s.readGit(wt, "rev-parse", "HEAD", "--abbrev-ref", "HEAD")
 	f := strings.Fields(out)
 	if err != nil || len(f) != 2 {
-		return head{}, "", false
+		return head{}, deed{}, false
 	}
 	cur = head{commit: f[0], branch: f[1]}
 	sha := cur.commit[:min(7, len(cur.commit))]
 	switch {
 	case !had || cur == old:
-		return cur, "", true
+		return cur, deed{}, true
 	case cur.branch == "HEAD" && old.branch != "HEAD":
-		return cur, "switched to a detached HEAD at " + sha, true
+		return cur, deed{line: "switched to a detached HEAD at " + sha}, true
 	case cur.branch != old.branch:
-		return cur, "switched to " + cur.branch, true
+		return cur, deed{line: "switched to " + cur.branch}, true
 	}
 	how, _ := s.readGit(wt, "reflog", "-1", "--format=%gs", "HEAD")
 	switch how = strings.TrimSpace(how); {
 	case strings.HasPrefix(how, "commit"):
-		return cur, commitLine(s.filesChanged(wt, old, cur), s.firstFiles(wt, old, cur)), true
+		_, subject, _ := strings.Cut(how, ": ") // after "commit" or "commit (amend)"
+		return cur, deed{
+			line: commitLine(s.filesChanged(wt, old, cur), s.firstFiles(wt, old, cur)),
+			kind: chains.KindCommit, subject: clipRunes(subject, subjectMax),
+		}, true
 	case strings.HasPrefix(how, "pull"):
 		n := s.filesChanged(wt, old, cur)
-		return cur, fmt.Sprintf("pulled %d %s into %s", n, plural(n, "file"), cur.branch), true
+		return cur, deed{line: fmt.Sprintf("pulled %d %s into %s", n, plural(n, "file"), cur.branch)}, true
 	}
-	return cur, "moved " + cur.branch + " to " + sha, true // a reset, a rebase, a merge
+	return cur, deed{line: "moved " + cur.branch + " to " + sha}, true // a reset, a rebase, a merge
 }
 
 // filesChanged is how many files differ between old and cur, as git's
@@ -255,9 +266,10 @@ func (s *Service) moveLocked(wt string, old head, had bool, cur head) bool {
 	return had && cur != old
 }
 
-// postLocked puts text in the inbox of every member of each team of from,
-// never in one of from's own; spark marks those teams. Callers hold mu.
-func (s *Service) postLocked(from []chains.Member, text string, spark bool, now time.Time) {
+// postLocked puts what name did in the inbox of every member of each team
+// of from, never in one of from's own; spark marks those teams. Callers hold
+// mu.
+func (s *Service) postLocked(from []chains.Member, name string, did deed, spark bool, now time.Time) {
 	st := s.chainsLocked()
 	var to []chains.Member
 	for _, m := range from {
@@ -273,7 +285,11 @@ func (s *Service) postLocked(from []chains.Member, text string, spark bool, now 
 		}
 	}
 	for _, o := range to {
-		st.Post(o, text+s.elsewhereLocked(from[0], o), now)
+		where := s.elsewhereLocked(from[0], o)
+		st.PostNews(o, chains.Item{
+			At: now, Text: name + " " + did.line + where, Kind: did.kind, Subject: did.subject,
+			Of: chains.Source{Member: from[0], Name: name, Where: where},
+		})
 	}
 	if spark {
 		s.cur.Chains = chainsView(st, s.waiting)
