@@ -191,6 +191,7 @@ func TestARefusedMessageIsNotKept(t *testing.T) {
 // that is not there.
 func TestAMessageThatCannotBeStoredIsNotSent(t *testing.T) {
 	h := newSendHost(t, idleMate)
+	h.s.pruneRun.wait() // it reads the store
 	h.s.Messages.Dir = "/dev/null/messages"
 	if res := h.send(t, "%2", "hi"); !strings.HasPrefix(res.Err, "not sent: ") || len(h.keys()) != 0 {
 		t.Fatalf("%+v", res)

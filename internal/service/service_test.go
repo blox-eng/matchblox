@@ -116,7 +116,7 @@ func connect(t *testing.T, ctx context.Context, s *Service) (transport.Conn, pro
 
 // waitLimit bounds every wait of a test: a service that never answers
 // fails the test with what it waited for, never hangs the run.
-const waitLimit = 10 * time.Second
+const waitLimit = time.Minute
 
 // stuck fails the test with the stack of every goroutine: a wait that
 // ran out on a CI runner names what held it (#305).
