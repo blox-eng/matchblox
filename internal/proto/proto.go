@@ -287,6 +287,10 @@ const IntoPrefix = "into:"
 // chains and "on" takes them again.
 const ChainPrefix = "chain:"
 
+// ReadPrefix starts an act that asks for the text of the stored message whose
+// id is after it. It reads; it needs no typed y.
+const ReadPrefix = "message-read:"
+
 // LitPrefix starts the text of a keys: act that types the text after it:
 // at most MaxLit bytes, with no control character.
 const (
@@ -469,6 +473,8 @@ type Result struct {
 	// new:session came to, or that a clone:stop came after the clone was
 	// done.
 	Note string `json:"note,omitempty"`
+	// Text answers a message-read: act: the message as it was sent.
+	Text string `json:"text,omitempty"`
 	// Names answers the names act: what each number of the island is
 	// called now.
 	Names *Names `json:"names,omitempty"`

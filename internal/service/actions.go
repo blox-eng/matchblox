@@ -197,6 +197,9 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 		// serves in every doc, so an agent's pane learns nothing new from it.
 		return s.names() // it reads; the stoker goes on resting
 	}
+	if id, ok := strings.CutPrefix(a.RecID, proto.ReadPrefix); ok {
+		return s.readMessage(a, id) // it reads; the stoker goes on resting
+	}
 	if strings.HasPrefix(a.RecID, focusPrefix) {
 		return s.focus(a) // it moves the consoles; the stoker goes on resting
 	}

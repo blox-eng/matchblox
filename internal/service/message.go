@@ -89,13 +89,12 @@ func (s *Service) arrived(id string, at time.Time) {
 		return
 	}
 	m, err := s.Messages.Get(id)
-	if err == nil {
-		if _, all := whole(m.Text); all {
-			err = s.Messages.MarkRead(id, at)
-		}
-	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "matchblox: message %s: %v\n", id, err)
+		return
+	}
+	if _, all := whole(m.Text); all {
+		s.markRead(id, at)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -198,5 +199,30 @@ func TestABrokenFileStopsNoOther(t *testing.T) {
 	}
 	if _, err := s.Get(id); !errors.Is(err, ErrNone) {
 		t.Fatalf("the broken file kept another: %v", err)
+	}
+}
+
+// TestAMessageFollowsItsSessions: a renamed session is renamed in each
+// message it sent or got, and the rest of the message stays.
+func TestAMessageFollowsItsSessions(t *testing.T) {
+	s := storeOf(t)
+	if ms, err := s.Members(); err != nil || len(ms) != 0 {
+		t.Fatalf("no folder yet: %v, %v", ms, err)
+	}
+	id := add(t, s, "hi")
+	add(t, s, "again")
+	ms, err := s.Members()
+	if err != nil || len(ms) != 2 || !slices.Contains(ms, mem("a")) || !slices.Contains(ms, mem("b")) {
+		t.Fatalf("members = %v, %v", ms, err)
+	}
+	if err := s.Rename(map[chains.Member]chains.Member{mem("b"): mem("b2"), mem("z"): mem("z2")}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Get(id)
+	if err != nil || m.From != mem("a") || m.To != mem("b2") || m.Text != "hi" || !m.At.Equal(t0) {
+		t.Fatalf("message = %+v, %v", m, err)
+	}
+	if n := s.Unread(mem("b2")); n != 2 {
+		t.Fatalf("b2 has %d unread, want 2", n)
 	}
 }

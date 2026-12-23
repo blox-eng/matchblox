@@ -60,7 +60,7 @@ func TestHooksDoorAllowsTheStokersHands(t *testing.T) {
 	want := []string{"Bash(matchblox sessions:*)", "Bash(matchblox ships:*)", "Bash(matchblox usage:*)",
 		"Bash(matchblox send:*)", "Bash(matchblox compact:*)", "Bash(matchblox hold:*)",
 		"Bash(matchblox release:*)", "Bash(matchblox stoker:*)", "Bash(matchblox peek:*)",
-		"Bash(matchblox chain:*)", "Bash(matchblox unchain:*)"}
+		"Bash(matchblox chain:*)", "Bash(matchblox unchain:*)", "Bash(matchblox read:*)"}
 	if !slices.Equal(HandRules, want) {
 		t.Fatalf("HandRules = %q", HandRules)
 	}

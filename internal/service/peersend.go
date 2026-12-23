@@ -412,8 +412,15 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 func (s *Service) storeMessage(sender, to sample.Session, text string, now time.Time) (messages.Message, error) {
 	m := messages.Message{At: now, From: memberOf(sender), FromName: sender.Name, To: memberOf(to), ToName: to.Name, Text: text}
 	var err error
-	m.ID, err = s.Messages.Add(m)
-	return m, err
+	if m.ID, err = s.Messages.Add(m); err != nil {
+		return m, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.messageMembers != nil { // else they are not read yet, and it is among them
+		s.messageMembers[m.From], s.messageMembers[m.To] = true, true
+	}
+	return m, nil
 }
 
 // recordedCwd is the folder of the conversation id in the recovery record.

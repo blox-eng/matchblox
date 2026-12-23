@@ -7,9 +7,11 @@ import (
 	"crypto/rand"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -135,6 +137,35 @@ func (s Store) Prune(now time.Time, live func(chains.Member) bool) error {
 			return nil
 		}
 		return s.Remove(m.ID)
+	})
+}
+
+// Members are the sessions that sent or got a message here, each once.
+func (s Store) Members() ([]chains.Member, error) {
+	seen := map[chains.Member]bool{}
+	err := s.each(func(m Message) error {
+		seen[m.From], seen[m.To] = true, true
+		return nil
+	})
+	return slices.Collect(maps.Keys(seen)), err
+}
+
+// Rename names each session that is a key of now by its value, in every
+// message.
+func (s Store) Rename(now map[chains.Member]chains.Member) error {
+	return s.each(func(m Message) error {
+		from, sent := now[m.From]
+		to, got := now[m.To]
+		if sent {
+			m.From = from
+		}
+		if got {
+			m.To = to
+		}
+		if !sent && !got {
+			return nil
+		}
+		return s.file(m.ID).Write(m)
 	})
 }
 

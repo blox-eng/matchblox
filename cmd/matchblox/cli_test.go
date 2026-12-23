@@ -209,6 +209,55 @@ func TestSendNamesThePaneAndTheSender(t *testing.T) {
 	}
 }
 
+// TestSendReadsStandardInput: "-" alone sends what comes on standard input,
+// as it is.
+func TestSendReadsStandardInput(t *testing.T) {
+	text := "does this touch the table?\n\n\tyes: \"orders\" - and more\n"
+	words, err := sendWords([]string{"api", "-"}, strings.NewReader(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := handAct(cliDoc(), "send", words, 0, "", "%9")
+	if err != nil || a.RecID != "message:%3" || a.Text != text {
+		t.Fatalf("%+v %v", a, err)
+	}
+	for name, words := range map[string][]string{"words": {"api", "a", "-", "b"}, "no words": {"api"}} {
+		if got, err := sendWords(words, strings.NewReader(text)); err != nil || !slices.Equal(got, words) {
+			t.Errorf("%s: %q, %v", name, got, err)
+		}
+	}
+	for name, in := range map[string]string{"UTF-8": "half a rune \xf0\x9f", "too long": strings.Repeat("x", maxStdin+1)} {
+		if _, err := sendWords([]string{"api", "-"}, strings.NewReader(in)); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestReadPrintsTheTextAlone(t *testing.T) {
+	sock := isolate(t)
+	t.Setenv("TMUX_PANE", "%7")
+	text := "line one\nline two, with no end"
+	got := actService(t, sock, proto.Result{Text: text})
+	var out bytes.Buffer
+	if err := cliReadMessage([]string{"m7f3abc"}, &out, sock); err != nil || out.String() != text {
+		t.Fatalf("printed %q, %v", out.String(), err)
+	}
+	if a := <-got; a.RecID != proto.ReadPrefix+"m7f3abc" || a.From != "%7" {
+		t.Fatalf("asked %+v", a)
+	}
+	out.Reset()
+	sock2 := filepath.Join(filepath.Dir(sock), "two.sock")
+	actService(t, sock2, proto.Result{Err: "no message has this id"})
+	if err := cliReadMessage([]string{"maaaaaa"}, &out, sock2); err == nil || err.Error() != "read maaaaaa: no message has this id" || out.Len() != 0 {
+		t.Fatalf("printed %q, %v", out.String(), err)
+	}
+	for _, words := range [][]string{nil, {"a", "b"}} {
+		if err := cliReadMessage(words, &out, sock); err == nil || !strings.Contains(err.Error(), "matchblox read <id>") {
+			t.Errorf("read %q: %v", words, err)
+		}
+	}
+}
+
 func TestHandRefusals(t *testing.T) {
 	for name, c := range map[string]struct {
 		cmd   string
@@ -438,7 +487,7 @@ func TestBriefNamesEveryCommand(t *testing.T) {
 		}
 	}
 	for _, c := range commands {
-		if !slices.ContainsFunc(hands, func(h string) bool { return strings.Fields(h)[0] == c }) && !slices.Contains([]string{"connect", "serve", "status", "setup", "pair", "devices", "update", "version", "agents", "chat", "switch", "scan", "recover", "chain", "unchain", "merge", "accounts"}, c) {
+		if !slices.ContainsFunc(hands, func(h string) bool { return strings.Fields(h)[0] == c }) && !slices.Contains([]string{"connect", "serve", "status", "setup", "pair", "devices", "update", "version", "agents", "chat", "switch", "scan", "recover", "chain", "unchain", "merge", "accounts", "read"}, c) {
 			t.Errorf("%s is a new command the stoker's hands do not list", c)
 		}
 	}

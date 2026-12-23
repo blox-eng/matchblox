@@ -191,6 +191,10 @@ the news waits for the match's own.
 chain with. To any other match it fails with `<who> is not in your chain.`
 and nothing is typed. The line carries the tag `[from <name> <pane>]`.
 
+`matchblox read <id>` prints a message whole, to its receiver, its sender and
+you. A long message, or one of several lines, comes as one line that ends with
+this command.
+
 A send works like an inbox: the mate's state never refuses it. A mate at
 rest with an empty prompt gets the line typed, and the sender hears `sent`.
 That holds while the mate waits for your answer in plain text too: the line

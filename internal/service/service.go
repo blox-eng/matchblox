@@ -460,6 +460,17 @@ type Service struct {
 	// headRun reads the HEADs of chained worktrees, restRun types the lines
 	// that wait for a rest: each one run at a time, out of the sample loop.
 	headRun, restRun lone
+	// pruneRun removes old messages, last at prunedAt. Under mu.
+	pruneRun lone
+	prunedAt time.Time
+	// messageMembers are the sessions the stored messages name, nil before
+	// they are read, and messageMoves the new names of some, which the files
+	// do not have yet. Under mu.
+	messageMembers map[chains.Member]bool
+	messageMoves   map[chains.Member]chains.Member
+	// messageFiles is held while a stored message is changed, and taken
+	// before mu.
+	messageFiles sync.Mutex
 	// nextModes are the mode switches picked while a turn ran, by pane:
 	// restRun runs each at its turn's end. Under mu.
 	nextModes map[string]nextMode
@@ -719,6 +730,7 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 	// timeout.
 	s.restRun.wait()
 	s.headRun.wait()
+	s.pruneRun.wait()
 	s.memWG.Wait()
 	if !s.typingActs.wait(typingWait) {
 		fmt.Fprintln(os.Stderr, "matchblox: an act still typed into a pane after", typingWait, "and was cut off")
@@ -893,6 +905,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	last := s.lastListed(known)
 	lastAgent := s.lastAccounts.lastAgent(lastAccountsPath(s.StatePath))
 	active := s.activePanes()
+	s.readMessageMembers()
 	s.mu.Lock()
 	s.setDoors(gen, ds)
 	prev := s.cur.Sessions
@@ -994,6 +1007,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 	s.cur.Off = s.offLines()
 	doc := s.cur
 	s.mu.Unlock()
+	s.moveMessages()
 	s.endUnlisted()
 	s.joinedOut(joined)
 	s.markMatches(snap.Sessions)
@@ -1016,6 +1030,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		s.Push.OnDoc(doc)
 	}
 	now := s.now()
+	s.pruneMessages(now) // after the record's update: it names who may come back
 	s.headRun.start(func() { s.chainHeads(now) })
 	s.broadcast()
 }

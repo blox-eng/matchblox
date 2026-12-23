@@ -264,7 +264,13 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		return cliHand(cmd, words, *o.pick, *o.why, os.Stdout, transport.SocketPath())
+		return cliHand(cmd, words, *o.pick, *o.why, os.Stdin, os.Stdout, transport.SocketPath())
+	case "read":
+		words, err := positionals(fl, args)
+		if err != nil {
+			return err
+		}
+		return cliReadMessage(words, os.Stdout, transport.SocketPath())
 	case "chain", "unchain":
 		words, err := positionals(fl, args)
 		if err != nil {
@@ -424,7 +430,7 @@ func askpassMain(prompt string) error {
 
 // commands are the commands a builder types. hook, authorize and gate run
 // from a hook, an ssh forced command and a connect.
-var commands = []string{"connect", "serve", "sessions", "ships", "agents", "chat", "status", "setup", "pair", "devices", "usage", "accounts", "update", "version", "send", "compact", "hold", "release", "stoker", "peek", "new", "rename", "kill", "merge", "switch", "scan", "recover", "chain", "unchain"}
+var commands = []string{"connect", "serve", "sessions", "ships", "agents", "chat", "status", "setup", "pair", "devices", "usage", "accounts", "update", "version", "send", "read", "compact", "hold", "release", "stoker", "peek", "new", "rename", "kill", "merge", "switch", "scan", "recover", "chain", "unchain"}
 
 type flags struct {
 	cfgPath, root         *string
@@ -477,6 +483,8 @@ Commands:
   matchblox peek <who>             what a session said last and what it asks (--lines, --json)
   matchblox chat <name>            a session's chat, as the apps show it (--json)
   matchblox send <who> "<text>"    type a line and Enter into a session (--pick n answers its question)
+  matchblox send <who> -           send standard input: from an agent's pane, up to 32,000 characters
+  matchblox read <id>              a message another agent sent, whole
   matchblox compact <who>          compact a Claude Code session at rest
   matchblox hold <who> --why "…"   finish this step, then stop and wait
   matchblox release <who>          let a held session carry on

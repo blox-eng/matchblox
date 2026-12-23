@@ -434,7 +434,7 @@ func (s *Service) nameTeamsLocked(st *chains.Store) (named bool) {
 }
 
 func (s *Service) refreshMembersLocked(st *chains.Store) bool {
-	return st.Refresh(func(m chains.Member) (chains.Member, bool) {
+	cur := func(m chains.Member) (chains.Member, bool) {
 		if x, ok := s.switchedToLocked(st, m); ok {
 			n := memberOf(x)
 			if n.SessionID == "" {
@@ -468,7 +468,10 @@ func (s *Service) refreshMembersLocked(st *chains.Store) bool {
 			}
 		}
 		return chains.Member{}, false
-	})
+	}
+	renamed := st.Refresh(cur)
+	s.renameMessagesLocked(cur)
+	return renamed
 }
 
 // moveChainsLocked records that a switch starts another agent in x's pane,
