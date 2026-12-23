@@ -442,7 +442,7 @@ type Service struct {
 	// grantMu makes each y one check and one go: two consoles pressing it
 	// at once on one step give one go.
 	grantMu sync.Mutex
-	// peers are the peer sends of the last hour, for their limits.
+	// peers are the panes a peer's line types into now.
 	peers  peerSends
 	owners repoOwners
 	// renames are the renames that wait for their session's rest, by pane.

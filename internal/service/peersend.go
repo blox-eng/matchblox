@@ -25,13 +25,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/sample"
 )
 
-// The limits of peer sends: one send from a session to another in
-// PeerPairEvery, and PeerSendsPerHour sends from one session in an hour.
-const (
-	PeerPairEvery    = 30 * time.Second
-	PeerSendsPerHour = 20
-)
-
 const sendOff = `send is off on this host: [chains] send = "off"`
 
 // didNotGet is what the sender of a waiting line hears when it is dropped
@@ -116,13 +109,8 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 		return proto.Result{Err: err.Error()}
 	}
 	now := s.now()
-	slot, err := s.peers.reserve(a.From, pane, x.Name, now)
-	if err != nil {
-		return proto.Result{Err: err.Error()}
-	}
 	m, err := s.storeMessage(sender, x, a.Text, now)
 	if err != nil {
-		s.peers.release(slot)
 		return proto.Result{Err: notSent(x.Name, err)}
 	}
 	tag := peerTag(sender)
@@ -130,7 +118,6 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	rec := peerRecord{At: now, From: sender.Name, FromPane: a.From, To: x.Name, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text)}
 	inbox := func(note string) proto.Result {
 		if err := s.postMessage(chainID, x, chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner, ID: m.ID}); err != nil {
-			s.peers.release(slot)
 			s.forgetMessage(m.ID)
 			return proto.Result{Err: notSent(x.Name, err)}
 		}
@@ -148,7 +135,6 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	why, err := s.peerWait(pane, x)
 	switch {
 	case err != nil:
-		s.peers.release(slot)
 		s.forgetMessage(m.ID)
 		return proto.Result{Err: err.Error()}
 	case why != "":
@@ -399,20 +385,14 @@ func (s *Service) sendToWaiting(sender sample.Session, id string, a proto.Act) p
 		return proto.Result{Err: no.send}
 	}
 	now := s.now()
-	slot, err := s.peers.reserve(a.From, "sid:"+id, w.Name, now)
-	if err != nil {
-		return proto.Result{Err: err.Error()}
-	}
 	m, err := s.storeMessage(sender, sample.Session{SessionID: id, Name: w.Name}, a.Text, now)
 	if err != nil {
-		s.peers.release(slot)
 		return proto.Result{Err: notSent(w.Name, err)}
 	}
 	s.mu.Lock()
 	st := s.chainsLocked()
 	if err := st.PostLine(to, chains.Item{At: now, Text: lineOf(peerTag(sender), m), From: memberOf(sender), Owner: owner, ID: m.ID}); err != nil {
 		s.mu.Unlock()
-		s.peers.release(slot)
 		s.forgetMessage(m.ID)
 		return proto.Result{Err: notSent(w.Name, err)}
 	}
@@ -591,22 +571,11 @@ func peerTag(x sample.Session) string { return peerLead + tagName(x) + "]" }
 // peerLead starts every peer line, as the prompt shows it.
 const peerLead = "[from "
 
-// peerSent is one peer send that counts in the limits; n tells it from
-// the others.
-type peerSent struct {
-	from, to string
-	at       time.Time
-	n        uint64
-}
-
-// peerSends are the peer sends of the last hour, oldest first, and the
-// panes a line types into now. mu is held only to read or change them, never
-// while a send types.
+// peerSends are the panes a line types into now. mu is held only to read or
+// change them, never while a send types.
 type peerSends struct {
 	mu     sync.Mutex
-	sent   []peerSent
 	typing map[string]bool
-	last   uint64
 }
 
 // claim takes pane for one typed line; false when a line types there now.
@@ -627,58 +596,6 @@ func (p *peerSends) unclaim(pane string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.typing, pane)
-}
-
-// reserve spends a slot of the limits for a send from to to, or says when
-// the next is allowed.
-func (p *peerSends) reserve(from, to, toName string, now time.Time) (uint64, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if err := p.check(from, to, toName, now); err != nil {
-		return 0, err
-	}
-	p.last++
-	p.sent = append(p.sent, peerSent{from: from, to: to, at: now, n: p.last})
-	return p.last, nil
-}
-
-// release gives back slot n: its send reached no pane.
-func (p *peerSends) release(n uint64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.sent = slices.DeleteFunc(p.sent, func(e peerSent) bool { return e.n == n })
-}
-
-// check is nil when from may send to the pane to (the session toName) at
-// now; else when it may. It drops the sends older than an hour. Callers
-// hold mu.
-func (p *peerSends) check(from, to, toName string, now time.Time) error {
-	var kept []peerSent
-	var mine []time.Time
-	var last time.Time
-	for _, e := range p.sent {
-		if now.Sub(e.at) >= time.Hour {
-			continue
-		}
-		kept = append(kept, e)
-		if e.from != from {
-			continue
-		}
-		mine = append(mine, e.at)
-		if e.to == to && e.at.After(last) {
-			last = e.at
-		}
-	}
-	p.sent = kept
-	if !last.IsZero() && now.Sub(last) < PeerPairEvery {
-		next := last.Add(PeerPairEvery)
-		return fmt.Errorf("one send to %s in %s: the next is allowed at %s (in %s)", toName, PeerPairEvery, next.Format("15:04:05"), next.Sub(now).Round(time.Second))
-	}
-	if len(mine) >= PeerSendsPerHour {
-		next := mine[len(mine)-PeerSendsPerHour].Add(time.Hour)
-		return fmt.Errorf("%d sends an hour from one session: the next is allowed at %s (in %s)", PeerSendsPerHour, next.Format("15:04:05"), next.Sub(now).Round(time.Second))
-	}
-	return nil
 }
 
 // peerRecord is the log line of a peer send. It holds the text's length

@@ -351,7 +351,7 @@ func (h *sendHost) fillInbox(t *testing.T, to chains.Member) {
 }
 
 // A match with 100 unread messages takes no more: the sender hears it at
-// once, no line it has goes, and the refused send uses no slot.
+// once, and no line it has goes.
 func TestASendToAFullInboxIsRefused(t *testing.T) {
 	for name, c := range map[string]struct {
 		act string
@@ -502,49 +502,32 @@ func TestPeerSendWithoutAStoker(t *testing.T) {
 	}
 }
 
-// Guard 6: one send a pair in PeerPairEvery, PeerSendsPerHour a sender.
-func TestPeerSendRateLimit(t *testing.T) {
-	s, ran, now := peerTest(t)
-	if res := s.act(t.Context(), peerAct("message:%1", "first")); res.Err != "" {
-		t.Fatal(res.Err)
-	}
-	*now = now.Add(10 * time.Second)
-	peerSample(s, *now)
-	res := s.act(t.Context(), peerAct("message:%1", "second"))
-	if !strings.Contains(res.Err, "one send to work in 30s") || !strings.Contains(res.Err, "in 20s") || len(*ran) != 2 {
-		t.Fatalf("%+v, ran %q", res, *ran)
-	}
-	for i := 1; i < PeerSendsPerHour; i++ {
-		*now = now.Add(PeerPairEvery)
-		peerSample(s, *now)
-		if res := s.act(t.Context(), peerAct("message:%1", "again")); res.Err != "" {
-			t.Fatalf("send %d: %s", i+1, res.Err)
-		}
-	}
-	*now = now.Add(PeerPairEvery)
-	peerSample(s, *now)
-	res = s.act(t.Context(), peerAct("message:%1", "one too many"))
-	if !strings.Contains(res.Err, "20 sends an hour") || !strings.Contains(res.Err, "the next is allowed at") || len(*ran) != 2*PeerSendsPerHour {
-		t.Fatalf("%+v, ran %d", res, len(*ran))
-	}
-	// A refused send does not count: the first ran at night0, so an hour
-	// after it the sender has one again.
-	*now = night0.Add(time.Hour + time.Second)
-	peerSample(s, *now)
-	if res := s.act(t.Context(), peerAct("message:%1", "later")); res.Err != "" {
-		t.Fatal(res.Err)
-	}
-}
-
-// A send a guard stopped uses no slot.
-// A refused send uses no slot of the rate limit: the next one goes.
-func TestPeerSendRefusedUsesNoSlot(t *testing.T) {
-	s, ran, _ := peerTest(t)
-	if res := s.act(t.Context(), peerAct("message:%1", " ")); res.Err == "" || len(*ran) != 0 {
-		t.Fatalf("sent nothing: %+v", res)
-	}
-	if res := s.act(t.Context(), peerAct("message:%1", "x")); res.Err != "" || len(*ran) != 2 {
-		t.Fatalf("%+v, ran %q", res, *ran)
+// Guard 6: no limit on how often. Two agents that rest and two that work
+// answer each other 50 times in a minute, and each message arrives once.
+func TestFiftyMessagesInAMinuteArrive(t *testing.T) {
+	for name, mate := range map[string]sample.Session{"at rest": idleMate, "at work": busyMate} {
+		t.Run(name, func(t *testing.T) {
+			h := newSendHost(t, mate)
+			now := night0
+			h.s.Now = func() time.Time { return now }
+			for i := range 50 {
+				from, to := "%2", "%4"
+				if i%2 == 1 {
+					from, to = to, from
+				}
+				res := h.s.act(t.Context(), proto.Act{RecID: "message:" + to, Confirm: "y", Text: fmt.Sprintf("word %d.", i), From: from, FromKnown: true, FromPlaced: true})
+				if res.Err != "" {
+					t.Fatalf("message %d: %+v", i, res)
+				}
+				now = now.Add(time.Second)
+			}
+			heard := strings.Join(typedLine(h.keys()), "\n") + strings.Join(h.heardBy("s2"), "\n") + strings.Join(h.heardBy("s4"), "\n")
+			for i := range 50 {
+				if n := strings.Count(heard, fmt.Sprintf("word %d.", i)); n != 1 {
+					t.Errorf("message %d arrived %d times", i, n)
+				}
+			}
+		})
 	}
 }
 
@@ -984,7 +967,7 @@ func TestTwoSendsAtOnceToARestingCodexQueueTheSecond(t *testing.T) {
 		t.Fatal("the first send did not start typing")
 	}
 	done := make(chan proto.Result, 1)
-	go func() { // from mate-2: one sender has to wait PeerPairEvery
+	go func() { // from mate-2
 		done <- h.s.act(t.Context(), proto.Act{RecID: "message:%2", Confirm: "y", Text: "two", From: "%4", FromKnown: true, FromPlaced: true})
 	}()
 	var second proto.Result
