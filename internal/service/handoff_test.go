@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/segments"
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
@@ -431,5 +433,171 @@ func TestAHandOffToARemovedAccountIsRefused(t *testing.T) {
 	}
 	if x, ok := r.s.sessionAt("%1"); !ok || x.PID != 101 || x.Start != 7 {
 		t.Errorf("the session is not as it was: %+v, %v", x, ok)
+	}
+}
+
+// recordIn3 begins a hand off of %1 to Codex and waits until its switch
+// returned: the record lives in step 3, and the old agent is listed in the
+// pane again, as a sample that still sees it lists it.
+func (r *handoffRig) recordIn3(t *testing.T) string {
+	t.Helper()
+	id := started(t, r.handOff(t, "%1", `{"agent":"codex","account":"default","when":"after"}`))
+	r.ended(t, "%1")
+	r.s.publish(moveSnap(), func(state.Doc) {})
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 3 || got[0].Err != "" {
+		t.Fatalf("the record = %+v, want %s in step 3", got, id)
+	}
+	return id
+}
+
+// emptyPane lists the sessions with no agent in %1.
+func (r *handoffRig) emptyPane() {
+	snap := moveSnap()
+	snap.Sessions = snap.Sessions[1:]
+	r.s.publish(snap, func(state.Doc) {})
+}
+
+func TestARecordsIdNamesItsPanesSession(t *testing.T) {
+	r := handoffTest(t)
+	r.s.Host = "desk"
+	r.s.Segments, _ = segments.Open("")
+	r.s.Segments.Observe(segments.Obs{Pane: "%1", Agent: "claude", SessionID: moveID, PID: 101}, time.Now())
+	pairPocket(t, r.home)
+	release := r.holdPane(t)
+	id := r.begins(t, "%1", `{"agent":"codex","account":"default","when":"after"}`)
+	within(t, r.entered, "respawn")
+
+	// The old agent still runs: the phone's list names its row by the record.
+	p := readPhone(helloOver(t, r.s, 0, chatHello))
+	p.sees(t, "desk", id)
+	if got := p.act(t, "view", proto.Act{RecID: proto.ChatViewAct, ID: id, Text: proto.ViewTerminal}); got.Err != "" {
+		t.Fatalf("chat-view by the record's id: %q", got.Err)
+	}
+	if st, _ := r.s.Segments.Seat("%1", 101); st.View != proto.ViewTerminal {
+		t.Fatalf("the seat of the pane's session keeps %q, want terminal", st.View)
+	}
+	c := helloOver(t, r.s, 0, chatHello)
+	if got := chatAsk(t, c, proto.KindChatOpen, "o1", proto.ChatOpen{ID: id, N: 40}); got.Code != "" || got.Err != "" || got.Stream == "" {
+		t.Fatalf("a chat open by the record's id: %+v", got)
+	}
+	if x, ok := r.s.sessionOfPhoneID(id); !ok || x.Pane != "%1" || x.PID != 101 {
+		t.Fatalf("the record's session = %+v, %v", x, ok)
+	}
+	if x, err := r.s.paneOfPhoneID(id); err != nil || x.PID != 101 {
+		t.Fatalf("the record's pane session = %+v, %v", x, err)
+	}
+	if x, why := r.s.listedSession("", "%1", id); why != "" || x.PID != 101 {
+		t.Fatalf("the listed session of the record = %+v, %q", x, why)
+	}
+	if _, why := r.s.listedSession("", "%2", id); why != sessionEnded {
+		t.Fatalf("the record's id in another pane: %q, want %q", why, sessionEnded)
+	}
+
+	release()
+	r.ended(t, "%1")
+	r.s.publish(moveSnap(), func(state.Doc) {})
+	before := len(r.launches())
+	if got := p.act(t, "send", proto.Act{RecID: proto.ChatSendAct, ID: id, Text: "Check the test", Confirm: "y"}); got.Err != "" {
+		t.Fatalf("chat-send by the record's id: %q", got.Err)
+	}
+	typed := r.launches()[before:]
+	if !slices.ContainsFunc(typed, func(argv []string) bool {
+		return slices.Contains(argv, "%1") && slices.Contains(argv, "Check the test")
+	}) {
+		t.Fatalf("the message did not reach the pane: %q", typed)
+	}
+
+	// No agent in the pane: the id names no session.
+	r.emptyPane()
+	before = len(r.launches())
+	for name, a := range map[string]proto.Act{
+		"send": {RecID: proto.ChatSendAct, ID: id, Text: "Check the test", Confirm: "y"},
+		"view": {RecID: proto.ChatViewAct, ID: id, Text: proto.ViewChat},
+	} {
+		if got := p.act(t, "gone-"+name, a); got.Err != sessionEnded {
+			t.Errorf("%s with no agent in the pane: %q, want %q", name, got.Err, sessionEnded)
+		}
+	}
+	if got := chatAsk(t, c, proto.KindChatOpen, "o2", proto.ChatOpen{ID: id, N: 40}); got.Code != proto.CodeGone || got.Stream != "" {
+		t.Errorf("a chat open with no agent in the pane: %+v", got)
+	}
+	if _, err := r.s.paneOfPhoneID(id); !errors.Is(err, errNotListed) {
+		t.Errorf("a terminal open with no agent in the pane: %v", err)
+	}
+	if _, why := r.s.listedSession("", "%1", id); why != sessionEnded {
+		t.Errorf("a row act with no agent in the pane: %q, want %q", why, sessionEnded)
+	}
+	if ran := r.launches()[before:]; len(ran) != 0 {
+		t.Errorf("ran %q", ran)
+	}
+}
+
+func TestARecordIdOfAnotherPhoneIsNotListed(t *testing.T) {
+	r := handoffTest(t)
+	pairPocket(t, r.home)
+	id := r.recordIn3(t)
+	before := len(r.launches())
+
+	// The phone is paired, and no list it got named the record.
+	phone := &client{phone: true}
+	for name, a := range map[string]proto.Act{
+		"send":         {RecID: proto.ChatSendAct, ID: id, Text: "Check the test", Confirm: "y"},
+		"view":         {RecID: proto.ChatViewAct, ID: id, Text: proto.ViewTerminal},
+		"destinations": {RecID: proto.ChatDestinationsAct, ID: id},
+		"hand off":     {RecID: proto.ChatHandoffAct, ID: id, Confirm: "y", Text: `{"agent":"codex","account":"work","when":"now"}`},
+	} {
+		if got := r.s.chatAct(t.Context(), phone, pocketDevice, a); got.Err != notOnList || len(got.Body) != 0 {
+			t.Errorf("%s: %q %s, want %q", name, got.Err, got.Body, notOnList)
+		}
+	}
+	if _, why := r.s.listedSession("", "%1", id); why != notOnList {
+		t.Errorf("a row act: %q, want %q", why, notOnList)
+	}
+	var opened proto.ChatEntries
+	r.s.chatOpen(t.Context(), phone, pocketDevice, proto.ChatResume{ID: id, N: 40}, func(e proto.ChatEntries) { opened = e })
+	if opened.Code != proto.CodeNotListed || opened.Stream != "" {
+		t.Errorf("a chat open: %+v", opened)
+	}
+	if ran := r.launches()[before:]; len(ran) != 0 {
+		t.Errorf("ran %q", ran)
+	}
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 3 {
+		t.Errorf("the record changed: %+v", got)
+	}
+}
+
+func TestAServiceThatRestartsKeepsNoRecord(t *testing.T) {
+	r := handoffTest(t)
+	id := r.recordIn3(t)
+	r.s.mu.Lock()
+	doc := r.s.cur
+	r.s.mu.Unlock()
+	if err := state.Write(r.s.StatePath, doc); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := state.Read(r.s.StatePath); err != nil || len(old.Handoffs) != 1 {
+		t.Fatalf("the state file of the first service: %+v, %v", old.Handoffs, err)
+	}
+
+	again := newTest(t, time.Hour)
+	again.Home, again.StatePath = r.home, r.s.StatePath
+	again.publish(moveSnap(), func(state.Doc) {})
+	if got := again.State().Handoffs; len(got) != 0 {
+		t.Fatalf("the new service keeps %+v", got)
+	}
+	if _, ok := again.handoffPane(id); ok {
+		t.Fatal("the new service knows the record's id")
+	}
+	x, ok := again.sessionAt("%1")
+	if !ok {
+		t.Fatal("no session in %1")
+	}
+	rows := proto.Phone(again.State().Doc, "desk").Sessions
+	at := slices.IndexFunc(rows, func(row proto.PhoneSession) bool { return row.Pane == "%1" })
+	if at < 0 || rows[at].ID != sample.PhoneID(x) || rows[at].Handoff != nil {
+		t.Fatalf("the row of the pane = %+v", rows)
+	}
+	if _, ok := again.sessionOfPhoneID(id); ok {
+		t.Fatal("the record's id names a session of the new service")
 	}
 }

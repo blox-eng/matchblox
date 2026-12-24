@@ -31,18 +31,14 @@ func (s *Service) paneOfPhoneID(id string) (sample.Session, error) {
 	if !proto.IsPhoneID(id) {
 		return sample.Session{}, errNotListed
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, x := range s.cur.Sessions {
-		if sample.PhoneID(x) != id {
-			continue
-		}
-		if x.Pane == "" {
-			return sample.Session{}, errOutsideTmux
-		}
-		return x, nil
+	x, ok := s.sessionOfPhoneID(id)
+	if !ok {
+		return sample.Session{}, errNotListed
 	}
-	return sample.Session{}, errNotListed
+	if x.Pane == "" {
+		return sample.Session{}, errOutsideTmux
+	}
+	return x, nil
 }
 
 // outputEvery is how long a stream gathers a pane's output into one
@@ -439,6 +435,9 @@ func (s *Service) endUnlisted() {
 	listed := make(map[string]bool, len(s.cur.Sessions))
 	for _, x := range s.cur.Sessions {
 		listed[sample.PhoneID(x)] = true
+	}
+	for _, h := range s.cur.Handoffs { // a stream opened under a hand off's id
+		listed[h.ID] = true
 	}
 	s.mu.Unlock()
 	var gone []*paneStream

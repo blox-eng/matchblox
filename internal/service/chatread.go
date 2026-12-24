@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -12,7 +11,8 @@ import (
 )
 
 // chatAct takes a listed phone id. The owning host resolves the current
-// process and applies the same guards as the console.
+// process and applies the same guards as the console. The id of a hand
+// off's record names the session in its pane.
 func (s *Service) chatAct(ctx context.Context, cl *client, device string, a proto.Act) proto.Result {
 	host := s.hostOf(a.Host)
 	switch {
@@ -45,23 +45,23 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	if !live {
 		return refuseText(host + " is not reachable now")
 	}
-	at := slices.IndexFunc(sessions, func(x sample.Session) bool { return sample.PhoneID(x) == a.ID })
-	if at < 0 {
+	x, ok := rowSession(s.handoffsOn(host), sessions, a.ID)
+	if !ok {
 		return refuseText(sessionEnded)
 	}
-	if a.RecID == proto.ChatViewAct && viewOf(sessions[at].Agent, "") == "" {
+	if a.RecID == proto.ChatViewAct && viewOf(x.Agent, "") == "" {
 		return refuseText("This session has no chat.")
 	}
 	modePane, mode := strings.CutPrefix(a.RecID, proto.ModePrefix)
-	if mode && modePane != sessions[at].Pane {
+	if mode && modePane != x.Pane {
 		return refuseText(notOnList)
 	}
-	if mode && !said.IsMode(sessions[at].Agent, a.Text) {
-		return refuseText("That is not a mode of " + sessions[at].Agent + ".")
+	if mode && !said.IsMode(x.Agent, a.Text) {
+		return refuseText("That is not a mode of " + x.Agent + ".")
 	}
 	// A pick of the running mode mid-turn only cancels a queued switch.
 	if mode && said.Widens(a.Text) && a.Confirm != "y" &&
-		(atRest(sessions[at]) || a.Text != s.runningMode(host, sessions[at])) {
+		(atRest(x) || a.Text != s.runningMode(host, x)) {
 		return refuseText("Runs without asking. Confirm to switch.")
 	}
 	if host != "" {
@@ -77,7 +77,6 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		}
 		return links.Act(ctx, host, a, "", nil)
 	}
-	x := sessions[at]
 	if x.Pane == "" || x.PID <= 0 {
 		return refuseText(sessionEnded)
 	}

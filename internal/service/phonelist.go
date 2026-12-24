@@ -2,6 +2,7 @@ package service
 
 import (
 	"cmp"
+	"slices"
 
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -20,7 +21,8 @@ const linking = "linking…"
 // and every live one, in the console's groups and order, and each machine
 // with its reach. self is this machine, named with its host keys; home is
 // its state. A machine the desk cannot reach now lists none of its rows,
-// not even the last ones it sent.
+// not even the last ones it sent. A pane in a hand off has one row under
+// its record's id, with an agent in it or with none.
 func phoneList(self proto.PhoneHost, home state.Doc, links []proto.HostLink) proto.PhoneState {
 	return phoneListSettled(self, home, links, nil)
 }
@@ -70,7 +72,7 @@ func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLi
 	sent := map[desklist.ChainKey]bool{}
 	for _, r := range rows {
 		host, doc := r.Session.Host, docs[r.Session.Host]
-		ps, ok := cards[host][sample.PhoneID(r.Session)]
+		ps, ok := cards[host][proto.RowID(doc, r.Session)]
 		if !ok { // a head whose agent is gone: no session of its host
 			doc.Sessions = []sample.Session{r.Session}
 			ps = proto.Phone(doc, host).Sessions[0]
@@ -86,6 +88,33 @@ func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLi
 			p.Chains = append(p.Chains, phoneChain(k, ix.Blocks[k], docs[host]))
 		}
 		p.Sessions = append(p.Sessions, ps)
+	}
+	// A hand off whose pane holds no agent is no row of the desk's list:
+	// the pane's row goes first in its group, so each group stays whole.
+	for _, h := range p.Hosts {
+		doc := docs[h.Name]
+		for _, rec := range doc.Handoffs {
+			if slices.ContainsFunc(doc.Sessions, func(x sample.Session) bool { return x.Pane == rec.Pane }) {
+				continue
+			}
+			ps := cards[h.Name][rec.ID]
+			group := desklist.Working
+			ps.Dot = "b"
+			if rec.Err != "" {
+				group, ps.Dot = desklist.Waits, "w"
+			}
+			ps.Group = desklist.GroupNames[group]
+			at := slices.IndexFunc(p.Sessions, func(x proto.PhoneSession) bool { return x.Group == ps.Group })
+			if at < 0 { // the first of its group: before the groups after it
+				at = slices.IndexFunc(p.Sessions, func(x proto.PhoneSession) bool {
+					return slices.Index(desklist.GroupNames[:], x.Group) > group
+				})
+			}
+			if at < 0 {
+				at = len(p.Sessions)
+			}
+			p.Sessions = slices.Insert(p.Sessions, at, ps)
+		}
 	}
 	return p
 }

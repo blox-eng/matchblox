@@ -54,6 +54,34 @@ func (s *Service) handoffPane(id string) (string, bool) {
 	return "", false
 }
 
+// handoffSession is the session the record id names: the one in its
+// record's pane. handoffs and sessions are one host's, so the desk asks it
+// of another machine's state too. With no agent in the pane it is false.
+func handoffSession(handoffs []proto.HandoffRecord, sessions []sample.Session, id string) (sample.Session, bool) {
+	for _, h := range handoffs {
+		if h.ID != id || h.Pane == "" {
+			continue
+		}
+		for _, x := range sessions {
+			if x.Pane == h.Pane {
+				return x, true
+			}
+		}
+	}
+	return sample.Session{}, false
+}
+
+// rowSession is the session a phone's row id names: the process with
+// that id, else the one in the pane of the hand off with it.
+func rowSession(handoffs []proto.HandoffRecord, sessions []sample.Session, id string) (sample.Session, bool) {
+	for _, x := range sessions {
+		if sample.PhoneID(x) == id {
+			return x, true
+		}
+	}
+	return handoffSession(handoffs, sessions, id)
+}
+
 // applyHandoffsLocked puts the hand offs in the doc, by pane. A doc sent
 // outside the lock may share the array: it writes a new one. Hold s.mu.
 func (s *Service) applyHandoffsLocked() {
