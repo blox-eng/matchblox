@@ -69,6 +69,20 @@ func (s *Service) noteListed(p proto.PhoneState) {
 	}
 }
 
+// listNow keeps id on host ("": this machine) as listed now: an answer
+// gave it to a phone before any list did.
+func (s *Service) listNow(host, id string) {
+	s.listedMu.Lock()
+	defer s.listedMu.Unlock()
+	if s.listed == nil {
+		s.listed = map[string]map[string]time.Time{}
+	}
+	if s.listed[host] == nil {
+		s.listed[host] = map[string]time.Time{}
+	}
+	s.listed[host][id] = s.now()
+}
+
 // wasListed tells if id on host was listed to a phone within listedFor.
 func (s *Service) wasListed(host, id string) bool {
 	s.listedMu.Lock()

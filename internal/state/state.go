@@ -44,7 +44,6 @@ type Login struct {
 	Windows []limits.Window `json:"windows,omitempty"`
 }
 
-// Doc is everything the console knows at one moment.
 // Handoff is one pane's hand off from the app: to another agent, or to
 // another account of the same agent.
 type Handoff struct {
@@ -75,6 +74,7 @@ type HandoffEnd struct {
 	Account string `json:"account"`
 }
 
+// Doc is everything the console knows at one moment.
 type Doc struct {
 	sample.Snapshot
 	Git             *gitscan.Report `json:"git,omitempty"`

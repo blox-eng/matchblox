@@ -486,9 +486,11 @@ type Service struct {
 	// restRun runs each at its turn's end. Under mu.
 	nextModes map[string]nextMode
 	// handoffs are the hand offs a phone began, by pane, and handoffSeen
-	// gets each change of one (tests keep them). Under mu.
+	// gets each change of one (tests keep them). switches are the panes a
+	// switch runs in, a console's or a hand off's (claimSwitch). Under mu.
 	handoffs    map[string]*handoffRun
 	handoffSeen func(proto.HandoffRecord)
+	switches    map[string]bool
 	// life is Run's context: what a phone began goes on after its act
 	// answered. Nil before Run. Under mu.
 	life context.Context
@@ -852,6 +854,7 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.loadFound()
 	s.loadUsed()
+	s.giveKeptPanesBack() // before the first sample writes the state file anew
 	if s.Exe != "" {
 		// The matches launched before run the forwarders by this binary now.
 		if err := review.WriteHooks(s.hooksRoot(), s.Exe); err != nil {
@@ -906,8 +909,9 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 // restWork is what waits for a session's rest. A hand off goes first: the
-// old agent takes no mode and no line then. A queued mode switch goes
-// before a line: the line starts a turn, and the mode applies to it.
+// old agent takes no mode and no line then, since both skip a pane in a
+// hand off. A queued mode switch goes before a line: the line starts a
+// turn, and the mode applies to it.
 func (s *Service) restWork(ctx context.Context, now time.Time) {
 	s.handoffsAtRest(ctx)
 	s.switchModesAtRest(ctx)

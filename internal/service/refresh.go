@@ -163,7 +163,7 @@ func (s *Service) refreshRecord(ctx context.Context, x sample.Session, n proto.S
 	sent := s.now()
 	run, done := s.startRefresh(x, sent.Add(refreshLimit))
 	if run == nil {
-		return "", refreshNotRun, release, errors.New("switching already")
+		return "", refreshNotRun, release, errors.New(switchingAlready)
 	}
 	defer func() {
 		s.mu.Lock()

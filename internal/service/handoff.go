@@ -16,6 +16,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // handoffRun is one pane's hand off from the app. info is what the doc
@@ -46,6 +47,21 @@ const handoffRuns = "The hand off runs now."
 // holds an agent.
 const handoffAgentRuns = "An agent runs in this session."
 
+// handoffUnread refuses a restart while the last sample did not read the
+// sessions: an agent may run in the pane.
+const handoffUnread = "The host could not read its sessions just now. Try again."
+
+// handoffNoPhone refuses a hand off that a desk relays without the phone's
+// name, as a desk of an older release does: its record could not end with
+// the phone's pairing.
+const handoffNoPhone = "The desk did not say which phone hands off. Update matchblox on the desk."
+
+// handoffNoNote refuses a note on a move: the conversation goes with it.
+const handoffNoNote = "A move carries no note."
+
+// switchingAlready refuses a second switch or hand off of a pane.
+const switchingAlready = "switching already"
+
 // handoffLimit is how long a new agent has, from step 3, to show in its
 // pane before the hand off counts as failed.
 var handoffLimit = time.Minute
@@ -68,6 +84,66 @@ func (s *Service) handingOff(pane string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.handingOffLocked(pane)
+}
+
+// takenLocked reports whether pane is in a hand off, a switch or a record
+// refresh: it takes no other hand off then. Hold s.mu.
+func (s *Service) takenLocked(pane string) bool {
+	return s.handingOffLocked(pane) || s.switches[pane] || s.refreshes[pane] != nil
+}
+
+// claimSwitch takes pane for one switch, from its first check to past its
+// respawn: of a console's switch and a phone's hand off, one runs. own is
+// the hand off that runs the switch, nil for the console's. With no
+// refusal the claim is the caller's, which releases it on every way out.
+func (s *Service) claimSwitch(pane string, own *handoffRun) (release func(), refusal string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	run := s.handoffs[pane]
+	switch {
+	case s.switches[pane]:
+		return nil, switchingAlready
+	case own != nil || run == nil || run.info.Err != "":
+	case run.info.Step == 0:
+		return nil, run.info.Name + " hands off to " + sample.AgentLabel(run.info.To.Agent) + " after this turn, from the app: drop it there, or wait"
+	default:
+		return nil, switchingAlready
+	}
+	if s.switches == nil {
+		s.switches = map[string]bool{}
+	}
+	s.switches[pane] = true
+	return func() {
+		s.mu.Lock()
+		delete(s.switches, pane)
+		s.mu.Unlock()
+	}, ""
+}
+
+// dropHandoffLocked takes run's record away. Every end of a record goes
+// through it. The func it returns gives the pane back to tmux when the
+// record kept it: call it once s.mu is free. Hold s.mu.
+func (s *Service) dropHandoffLocked(run *handoffRun) (giveBack func()) {
+	if s.handoffs[run.info.Pane] == run {
+		delete(s.handoffs, run.info.Pane)
+		s.applyHandoffsLocked()
+	}
+	return func() { s.keepPane(run, false) }
+}
+
+// giveKeptPanesBack stops keeping the panes of the hand offs in the state
+// file of the service before this one: its records ended with it.
+func (s *Service) giveKeptPanesBack() {
+	if s.StatePath == "" || s.KeepPane == nil {
+		return
+	}
+	old, err := state.Read(s.StatePath)
+	if err != nil {
+		return // no file yet, or one of another build: nothing to give back
+	}
+	for _, h := range old.Handoffs {
+		_ = s.KeepPane(h.Pane, false) // a pane that is gone keeps nothing
+	}
 }
 
 // handoffPane is the pane of the hand off with the record id.
@@ -138,17 +214,26 @@ func (s *Service) changeHandoff(run *handoffRun, change func(*proto.HandoffRecor
 // the record shows its steps. A hand off it refuses leaves no record and
 // runs nothing.
 func (s *Service) startHandoff(ctx context.Context, x sample.Session, h proto.ChatHandoff, by picker) proto.Result {
+	if by.desk != nil && by.phone == "" {
+		return refuseText(handoffNoPhone)
+	}
 	if id, ok := s.handoffNow(x.Pane, h); ok {
 		return proto.Result{Body: []byte(`{"id":"` + id + `"}`)}
 	}
 	if s.waitsOn(x.Pane, x) {
 		return refuseText(handoffAsks)
 	}
-	if s.handingOff(x.Pane) || s.switching(x.Pane) {
-		return refuseText("switching already")
+	s.mu.Lock()
+	taken := s.takenLocked(x.Pane)
+	s.mu.Unlock()
+	if taken {
+		return refuseText(switchingAlready)
 	}
 	if err := proto.CheckExtra(h.Note); err != nil {
 		return refuse(err)
+	}
+	if h.Note != "" && h.Agent == x.Agent {
+		return refuseText(handoffNoNote)
 	}
 	if h.When != proto.HandoffAfter && h.When != proto.HandoffNow {
 		return refuseText("Choose after this turn or now.")
@@ -191,15 +276,24 @@ func (s *Service) startHandoff(ctx context.Context, x sample.Session, h proto.Ch
 		}
 	}
 	// Again, with the record's own lock: of two picks at once, one runs.
-	if s.handingOffLocked(x.Pane) || s.refreshes[x.Pane] != nil {
+	if s.takenLocked(x.Pane) {
 		s.mu.Unlock()
-		return refuseText("switching already")
+		return refuseText(switchingAlready)
+	}
+	giveBack := func() {}
+	if failed := s.handoffs[x.Pane]; failed != nil {
+		giveBack = s.dropHandoffLocked(failed)
 	}
 	if s.handoffs == nil {
 		s.handoffs = map[string]*handoffRun{}
 	}
 	s.handoffs[x.Pane] = run
 	s.mu.Unlock()
+	giveBack()
+	if by.desk == nil {
+		// The answer gives the phone the record's id: its next act may name it.
+		s.listNow("", run.info.ID)
+	}
 	if waits {
 		s.changeHandoff(run, func(*proto.HandoffRecord) {})
 	} else {
@@ -277,7 +371,7 @@ func (s *Service) handoffAllowed(run *handoffRun) error {
 // once its session rests. One whose agent left the pane is dropped.
 func (s *Service) handoffsAtRest(ctx context.Context) {
 	var due []*handoffRun
-	dropped := false
+	var dropped []func()
 	s.mu.Lock()
 	missed := s.sampleMissedLocked()
 	for pane, run := range s.handoffs {
@@ -288,18 +382,17 @@ func (s *Service) handoffsAtRest(ctx context.Context) {
 		switch {
 		case missed: // every pane would look empty
 		case !ok || x.PID != run.old.PID || x.Start != run.old.Start:
-			delete(s.handoffs, pane)
-			dropped = true
+			dropped = append(dropped, s.dropHandoffLocked(run))
 		case atRest(x) && x.Ask == nil && !x.Permits:
 			run.old = x // where it rests: its folder may have moved
 			due = append(due, run)
 		}
 	}
-	if dropped {
-		s.applyHandoffsLocked()
-	}
 	s.mu.Unlock()
-	if dropped {
+	for _, giveBack := range dropped {
+		giveBack()
+	}
+	if len(dropped) > 0 {
 		s.broadcast()
 	}
 	for _, run := range due {
@@ -325,10 +418,9 @@ func (s *Service) cancelHandoff(id string) proto.Result {
 		s.mu.Unlock()
 		return refuseText(handoffRuns)
 	}
-	delete(s.handoffs, run.info.Pane)
-	s.applyHandoffsLocked()
+	giveBack := s.dropHandoffLocked(run)
 	s.mu.Unlock()
-	s.keepPane(run, false)
+	giveBack()
 	s.broadcast()
 	return proto.Result{}
 }
@@ -337,10 +429,11 @@ func (s *Service) cancelHandoff(id string) proto.Result {
 // The new agent is in the pane: the record ends. The pane's command ended,
 // or no agent showed within handoffLimit of step 3: the record says the
 // agent did not start, with the pane's last lines. A record whose pane is
-// gone from tmux goes too. One that failed stays until it is dismissed.
+// gone from tmux goes too. One that failed stays until it is dismissed, its
+// hour is over, or an agent shows in the pane after all.
 func (s *Service) watchHandoffs(now time.Time) {
-	var failed, ended []*handoffRun
-	changed := false
+	var failed []*handoffRun
+	var ended []func()
 	s.mu.Lock()
 	if s.sampleMissedLocked() { // every pane would look gone
 		s.mu.Unlock()
@@ -363,32 +456,27 @@ func (s *Service) watchHandoffs(now time.Time) {
 		}
 		switch {
 		case !agent && !there[pane]:
-			delete(s.handoffs, pane)
-			changed = true
+			ended = append(ended, s.dropHandoffLocked(run))
 		case run.info.Err != "" && now.Sub(run.failedAt) >= handoffKeep:
 			// A terminal opens by a failed record's id: not for ever.
-			delete(s.handoffs, pane)
-			ended = append(ended, run)
-			changed = true
-		case run.info.Err != "" || run.info.Step != 3 || !returned:
+			ended = append(ended, s.dropHandoffLocked(run))
+		case run.info.Step != 3 || !returned || run.info.Back:
 		case agent && (x.PID != run.old.PID || x.Start != run.old.Start):
-			delete(s.handoffs, pane)
-			ended = append(ended, run)
-			changed = true
+			// The new agent, seen after the limit too: no row says it did
+			// not start while it runs.
+			ended = append(ended, s.dropHandoffLocked(run))
+		case run.info.Err != "":
 		case dead[pane] || now.Sub(run.at3) >= handoffLimit:
 			failed = append(failed, run)
 			run.failedAt = now
 		}
 	}
-	if changed {
-		s.applyHandoffsLocked()
-	}
 	s.mu.Unlock()
-	if changed {
-		s.broadcast()
+	for _, giveBack := range ended {
+		giveBack()
 	}
-	for _, run := range ended {
-		s.keepPane(run, false)
+	if len(ended) > 0 {
+		s.broadcast()
 	}
 	for _, run := range failed {
 		lines := s.paneTail(run.info.Pane)
@@ -447,7 +535,9 @@ func (s *Service) failedHandoffPane(id string) (sample.Session, bool) {
 // restartHandoff starts the old agent of the failed hand off with the
 // record id again in its pane, with its conversation, on its account and
 // in its folder, and drops the record. It is refused while an agent runs
-// in the pane, and while the hand off may still bring its own.
+// in the pane, and while the hand off may still bring its own. The last
+// sample is one word for that, and it is seconds old: a sample that missed
+// refuses, and tmux is read again right before the respawn.
 func (s *Service) restartHandoff(ctx context.Context, id string) proto.Result {
 	pane, ok := s.handoffPane(id)
 	if !ok {
@@ -464,9 +554,12 @@ func (s *Service) restartHandoff(ctx context.Context, id string) proto.Result {
 	}
 	old, failed := run.old, run.info.Err != ""
 	_, agent := s.sessionAtLocked(pane)
+	missed := s.sampleMissedLocked()
 	s.mu.Unlock()
 	bin := s.agentBin(old.Agent)
 	switch {
+	case missed: // every pane would look empty
+		return refuseText(handoffUnread)
 	case agent:
 		return refuseText(handoffAgentRuns)
 	case !failed:
@@ -477,20 +570,39 @@ func (s *Service) restartHandoff(ctx context.Context, id string) proto.Result {
 		return refuseText(hiddenFolder(old.Name))
 	}
 	act := advice.Action{Label: "restart", Steps: mux.Tmux{}.Respawn(pane, old.Cwd, nil, s.restartArgv(old, bin))}
+	// No guard of a step says that a pane runs nothing: tmux says it here.
+	if runs, err := s.paneRuns(pane); err != nil {
+		return refuse(err)
+	} else if runs {
+		return refuseText(handoffAgentRuns)
+	}
 	res := s.Actions.Do(ctx, act, "")
 	if res.Err != "" || len(res.Ran) < len(act.Steps) {
 		return res
 	}
 	s.mu.Lock()
-	if s.handoffs[pane] == run {
-		delete(s.handoffs, pane)
-		s.applyHandoffsLocked()
-	}
+	giveBack := s.dropHandoffLocked(run)
 	s.mu.Unlock()
-	s.keepPane(run, false)
+	giveBack()
 	s.broadcast()
 	s.sampleSoon()
 	return res
+}
+
+// paneRuns asks tmux now whether pane's command runs: an agent that came
+// up since the last sample is one. A pane tmux does not list runs nothing,
+// and its respawn fails by itself.
+func (s *Service) paneRuns(pane string) (bool, error) {
+	m := s.mux()
+	if server, _ := sample.SplitPane(pane); server != "" {
+		m = s.tmuxOn(server)
+	}
+	listed, err := m.ListStrict()
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(listed, func(p mux.Pane) bool { return p.ID == pane })
+	return i >= 0 && !listed[i].Dead, nil
 }
 
 // restartArgv is the command that starts old's agent again, run as bin:
@@ -558,6 +670,12 @@ func (s *Service) runHandoff(ctx context.Context, run *handoffRun) {
 		s.changeHandoff(run, func(h *proto.HandoffRecord) { h.Err = err.Error() })
 		return
 	}
+	release, refusal := s.claimSwitch(x.Pane, run)
+	if refusal != "" {
+		s.changeHandoff(run, func(h *proto.HandoffRecord) { h.Err = refusal })
+		return
+	}
+	defer release()
 	back := false
 	res := s.switchAgentSteps(ctx, x.Pane, proto.Act{Text: string(body), Confirm: "y", FromPlaced: true, Console: true},
 		func(step int) {

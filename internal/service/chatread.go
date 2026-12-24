@@ -100,6 +100,16 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), proto.RefreshLimit+time.Minute)
 			defer cancel()
+			res := links.Act(ctx, host, a, "", nil)
+			// The answer gives the phone the record's id: its next act may
+			// name it before a list of that host does.
+			var record struct {
+				ID string `json:"id"`
+			}
+			if res.Err == "" && json.Unmarshal(res.Body, &record) == nil && proto.IsPhoneID(record.ID) {
+				s.listNow(host, record.ID)
+			}
+			return res
 		}
 		return links.Act(ctx, host, a, "", nil)
 	}

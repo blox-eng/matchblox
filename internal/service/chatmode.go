@@ -277,13 +277,14 @@ func (s *Service) applyNextModesLocked() {
 }
 
 // switchModesAtRest runs each waiting mode switch whose agent now rests.
-// A switch that fails leaves its words on the session.
+// A switch that fails leaves its words on the session. An agent that a hand
+// off replaces takes none: its pick waits, and goes with it.
 func (s *Service) switchModesAtRest(ctx context.Context) {
 	dues := map[string]nextMode{}
 	s.mu.Lock()
 	for _, x := range s.cur.Sessions {
 		next, ok := s.nextModes[x.Pane]
-		if ok && next.mode != "" && next.pid == x.PID && next.start == x.Start && atRest(x) {
+		if ok && next.mode != "" && next.pid == x.PID && next.start == x.Start && atRest(x) && !s.handingOffLocked(x.Pane) {
 			dues[x.Pane] = next
 		}
 	}
@@ -301,7 +302,7 @@ func (s *Service) runNextMode(ctx context.Context, pane string, pick nextMode) {
 	defer unlock()
 	s.mu.Lock()
 	x, ok := s.sessionAtLocked(pane)
-	if !ok || s.nextModes[pane] != pick || x.PID != pick.pid || x.Start != pick.start || !atRest(x) {
+	if !ok || s.nextModes[pane] != pick || x.PID != pick.pid || x.Start != pick.start || !atRest(x) || s.handingOffLocked(pane) {
 		s.mu.Unlock()
 		return
 	}
@@ -334,8 +335,8 @@ const (
 
 // endPicks marks the queued picks and the hand offs that came by the link
 // desk, or that any desk relayed for phone, so that none runs: each says
-// why at its turn's end. A phone's picks go whatever link they came by: a desk that dialed
-// again speaks on another one.
+// why at its turn's end. A phone's picks go whatever link they came by: a
+// desk that dialed again speaks on another one.
 func (s *Service) endPicks(desk *client, phone, why string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -131,6 +131,31 @@ func TestFullDestinationsNameEveryAccount(t *testing.T) {
 	}
 }
 
+// TestFullDestinationsOfACodexSession: only Claude Code moves between its
+// accounts, so a Codex session is offered no other Codex account, though
+// the host knows two. docs/phone.md says the same.
+func TestFullDestinationsOfACodexSession(t *testing.T) {
+	s, _, _, _ := destinationsTest(t)
+	d, _ := destinationsOf(t, s, "%3", proto.ChatFull)
+	var rows []string
+	for _, c := range d.Choices {
+		rows = append(rows, c.Agent+"/"+c.Account)
+	}
+	want := []string{"claude/default", "claude/spare", "claude/work", sample.CursorAgent + "/default"}
+	if !slices.Equal(rows, want) {
+		t.Fatalf("the rows of a Codex session = %q, want %q", rows, want)
+	}
+	logins := 0
+	for _, l := range s.State().Logins {
+		if l.Agent == "codex" {
+			logins++
+		}
+	}
+	if logins != 2 {
+		t.Fatalf("the host knows %d Codex accounts, want 2", logins)
+	}
+}
+
 func TestDestinationsWithoutFullAreAsToday(t *testing.T) {
 	s, _, _, _ := destinationsTest(t)
 	d, body := destinationsOf(t, s, "%1", "")
