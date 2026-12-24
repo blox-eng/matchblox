@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1109,8 +1111,8 @@ func TestANewAgentThatEndsFailsTheHandOff(t *testing.T) {
 	if !slices.Equal(got[0].Lines, want) {
 		t.Fatalf("the lines = %q, want %q", got[0].Lines, want)
 	}
-	// The record stays, and the pane takes a new hand off.
-	r.s.watchHandoffs(time.Now().Add(time.Hour))
+	// The record stays for its hour, and the pane takes a new hand off.
+	r.s.watchHandoffs(time.Now().Add(59 * time.Minute))
 	if got := r.records(); len(got) != 1 || got[0].Err != codexDidNotStart {
 		t.Fatalf("after another look: %+v", got)
 	}
@@ -1380,5 +1382,81 @@ func TestTheTerminalOpensOnAFailedHandOff(t *testing.T) {
 	r.s.publish(snap, func(state.Doc) {})
 	if _, err := r.s.paneOfPhoneID(id); !errors.Is(err, errNotListed) {
 		t.Errorf("a terminal open of a pane that is gone: %v", err)
+	}
+}
+
+// keeps records what the service asks tmux to keep of a pane after its
+// command ends.
+func (r *handoffRig) keeps() *[]string {
+	var asked []string
+	r.s.KeepPane = func(pane string, on bool) error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		asked = append(asked, fmt.Sprintf("%s %t", pane, on))
+		return nil
+	}
+	return &asked
+}
+
+func TestAHandOffKeepsThePaneOfAStartThatFails(t *testing.T) {
+	r := handoffTest(t)
+	asked := r.keeps()
+	r.recordIn3(t)
+	if got := *asked; !slices.Equal(got, []string{"%1 true"}) {
+		t.Fatalf("before the new agent is seen, the pane's keep = %q", got)
+	}
+	r.newAgent()
+	r.s.watchHandoffs(time.Now())
+	if got := *asked; !slices.Equal(got, []string{"%1 true", "%1 false"}) {
+		t.Fatalf("after the new agent is seen, the pane's keep = %q", got)
+	}
+}
+
+func TestARefusedHandOffKeepsNoPane(t *testing.T) {
+	r := handoffTest(t)
+	asked := r.keeps()
+	r.handOff(t, "%1", `{"agent":"claude","account":"spare","when":"after"}`)
+	if got := *asked; len(got) != 0 {
+		t.Fatalf("the pane's keep = %q, want none", got)
+	}
+}
+
+func TestAFailedRecordGoesAfterAnHour(t *testing.T) {
+	r := handoffTest(t)
+	now := night0
+	r.s.Now = func() time.Time { return now }
+	asked := r.keeps()
+	id := r.recordIn3(t)
+	r.deadPane()
+	r.s.watchHandoffs(now)
+	if got := r.records(); len(got) != 1 || got[0].Err != codexDidNotStart {
+		t.Fatalf("the failed record: %+v", got)
+	}
+	r.s.watchHandoffs(now.Add(time.Hour - time.Second))
+	if got := r.records(); len(got) != 1 {
+		t.Fatalf("at 59 min 59 s: %+v", got)
+	}
+	r.s.watchHandoffs(now.Add(time.Hour))
+	if got := r.records(); len(got) != 0 {
+		t.Fatalf("at 1 h: %+v", got)
+	}
+	if _, ok := r.s.failedHandoffPane(id); ok {
+		t.Error("a terminal still opens on the record that is gone")
+	}
+	if got := *asked; !slices.Equal(got, []string{"%1 true", "%1 false"}) {
+		t.Errorf("the pane's keep = %q", got)
+	}
+}
+
+func TestAFarHandOffGoesOnWhenThePhoneLeaves(t *testing.T) {
+	rig := newPhoneRig(t, nil, working(viewAPI))
+	pairPocket(t, rig.desk.Home)
+	p := readPhone(helloOver(t, rig.desk, 0, chatHello))
+	eventually(t, "the phone lists the session", func() bool { return len(p.views()) == 1 })
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	a := proto.Act{RecID: proto.ChatHandoffAct, ID: sample.PhoneID(viewAPI), Host: "build-box", Text: toCodex}
+	if got := rig.desk.chatAct(gone, &client{phone: true}, pocketDevice, a); strings.Contains(got.Err, "the desk stopped") {
+		t.Fatalf("the relay ended with the phone's request: %q", got.Err)
 	}
 }

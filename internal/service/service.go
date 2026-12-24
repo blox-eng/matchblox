@@ -214,6 +214,10 @@ type Service struct {
 	// with its styles: the guard tells Claude Code's grey suggestion from a
 	// draft a person typed.
 	Capture func(panes []string) map[string]string
+	// KeepPane makes a pane stay when its command ends, or not: a hand
+	// off's new agent that ends at once leaves its words on the screen.
+	// Nil: no pane is kept.
+	KeepPane func(pane string, on bool) error
 	// Mux is the multiplexer chains and sends reach panes through. Nil:
 	// tmux, through TmuxOut and Capture.
 	Mux mux.Mux
@@ -675,6 +679,10 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		s.sample = smp.Sample
 	}
 	s.Capture, s.PaneMouse = sample.CapturePanesStyled, sample.PaneMouse
+	s.KeepPane = func(pane string, on bool) error {
+		_, err := s.runStep(mux.Tmux{}.KeepOnExit(pane, on))
+		return err
+	}
 	s.PaneHistory, s.CaptureBack = sample.PaneHistory, sample.CaptureBackStyled
 	s.PeerPane, s.TTYPane = s.paneOfPeer, s.paneOfTTY
 	s.Activity = sample.ClientActivity

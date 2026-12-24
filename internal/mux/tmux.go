@@ -315,6 +315,16 @@ func (t Tmux) Respawn(pane, dir string, env []string, argv []string) [][]string 
 	return [][]string{step}
 }
 
+// KeepOnExit makes pane stay, with its last screen, when its command ends;
+// off, the pane takes its window's setting again.
+func (t Tmux) KeepOnExit(pane string, on bool) []string {
+	tmux, bare := t.targetArgv(pane)
+	if on {
+		return slices.Concat(tmux, []string{"set-option", "-p", "-t", bare, "remain-on-exit", "on"})
+	}
+	return slices.Concat(tmux, []string{"set-option", "-p", "-u", "-t", bare, "remain-on-exit"})
+}
+
 // Split opens a pane beside target and returns its id, with the server
 // (OnServer) as List writes it. The command follows --, so no word of argv
 // is a flag.

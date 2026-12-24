@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/said"
@@ -93,6 +94,12 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			a.Which = device
 			s.keepFarPhone(farPhone{host, device})
 			defer s.keepFarPhone(farPhone{host, device})
+			// The act goes on when the phone's connection ends, as a mode
+			// pick does: the phone is kept again only after the host's
+			// answer. An older host answers when its switch is over.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), proto.RefreshLimit+time.Minute)
+			defer cancel()
 		}
 		return links.Act(ctx, host, a, "", nil)
 	}

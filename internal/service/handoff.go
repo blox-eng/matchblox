@@ -32,6 +32,10 @@ type handoffRun struct {
 	begun bool // its switch was started, or refused: once
 	done  chan struct{}
 	at3   time.Time // when step 3 began
+	// failedAt is when a look first saw the record's Err; kept, that the pane was
+	// asked to stay when its command ends.
+	failedAt time.Time
+	kept     bool
 }
 
 // handoffRuns refuses the cancel of a hand off past its wait, and a
@@ -324,6 +328,7 @@ func (s *Service) cancelHandoff(id string) proto.Result {
 	delete(s.handoffs, run.info.Pane)
 	s.applyHandoffsLocked()
 	s.mu.Unlock()
+	s.keepPane(run, false)
 	s.broadcast()
 	return proto.Result{}
 }
@@ -334,7 +339,7 @@ func (s *Service) cancelHandoff(id string) proto.Result {
 // agent did not start, with the pane's last lines. A record whose pane is
 // gone from tmux goes too. One that failed stays until it is dismissed.
 func (s *Service) watchHandoffs(now time.Time) {
-	var failed []*handoffRun
+	var failed, ended []*handoffRun
 	changed := false
 	s.mu.Lock()
 	if s.sampleMissedLocked() { // every pane would look gone
@@ -353,16 +358,26 @@ func (s *Service) watchHandoffs(now time.Time) {
 			returned = true
 		default:
 		}
+		if run.info.Err != "" && run.failedAt.IsZero() {
+			run.failedAt = now // this look's clock: the limit counts from it
+		}
 		switch {
 		case !agent && !there[pane]:
 			delete(s.handoffs, pane)
 			changed = true
+		case run.info.Err != "" && now.Sub(run.failedAt) >= handoffKeep:
+			// A terminal opens by a failed record's id: not for ever.
+			delete(s.handoffs, pane)
+			ended = append(ended, run)
+			changed = true
 		case run.info.Err != "" || run.info.Step != 3 || !returned:
 		case agent && (x.PID != run.old.PID || x.Start != run.old.Start):
 			delete(s.handoffs, pane)
+			ended = append(ended, run)
 			changed = true
 		case dead[pane] || now.Sub(run.at3) >= handoffLimit:
 			failed = append(failed, run)
+			run.failedAt = now
 		}
 	}
 	if changed {
@@ -372,6 +387,9 @@ func (s *Service) watchHandoffs(now time.Time) {
 	if changed {
 		s.broadcast()
 	}
+	for _, run := range ended {
+		s.keepPane(run, false)
+	}
 	for _, run := range failed {
 		lines := s.paneTail(run.info.Pane)
 		s.changeHandoff(run, func(h *proto.HandoffRecord) {
@@ -379,6 +397,23 @@ func (s *Service) watchHandoffs(now time.Time) {
 				h.Err, h.Lines = sample.AgentLabel(h.To.Agent)+" did not start.", lines
 			}
 		})
+	}
+}
+
+// handoffKeep is how long a failed hand off keeps its record.
+var handoffKeep = time.Hour
+
+// keepPane asks tmux to keep run's pane when its command ends, or to stop:
+// only a pane that was kept is given back.
+func (s *Service) keepPane(run *handoffRun, on bool) {
+	s.mu.Lock()
+	change := run.kept != on && s.KeepPane != nil
+	if change {
+		run.kept = on
+	}
+	s.mu.Unlock()
+	if change {
+		_ = s.KeepPane(run.info.Pane, on) // a pane that closes drops its record
 	}
 }
 
@@ -452,6 +487,7 @@ func (s *Service) restartHandoff(ctx context.Context, id string) proto.Result {
 		s.applyHandoffsLocked()
 	}
 	s.mu.Unlock()
+	s.keepPane(run, false)
 	s.broadcast()
 	s.sampleSoon()
 	return res
@@ -534,8 +570,16 @@ func (s *Service) runHandoff(ctx context.Context, run *handoffRun) {
 					run.at3 = at
 				}
 			})
-		}, func() error { return s.handoffAllowed(run) }, func() { back = true })
+		}, func() error {
+			if err := s.handoffAllowed(run); err != nil {
+				return err
+			}
+			s.keepPane(run, true)
+			return nil
+		}, func() { back = true })
 	if res.Err != "" {
+		// The old agent runs, or went back: its pane closes as before.
+		s.keepPane(run, false)
 		s.changeHandoff(run, func(h *proto.HandoffRecord) { h.Err, h.Back = res.Err, back })
 	}
 }
