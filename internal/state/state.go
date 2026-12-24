@@ -45,6 +45,36 @@ type Login struct {
 }
 
 // Doc is everything the console knows at one moment.
+// Handoff is one pane's hand off from the app: to another agent, or to
+// another account of the same agent.
+type Handoff struct {
+	// ID is 12 hex digits, as a listed session's.
+	ID   string     `json:"id"`
+	Pane string     `json:"pane"`
+	Name string     `json:"name"`
+	From HandoffEnd `json:"from"`
+	To   HandoffEnd `json:"to"`
+	// Kind is agent or account.
+	Kind string `json:"kind"`
+	// Step is 0 while it waits for the turn's end, then 1 to 3. Kind agent:
+	// 1 the task record is written, 2 the old agent stops, 3 the new agent
+	// starts. Kind account: 1 the old agent stops, 2 the conversation is
+	// copied, 3 the agent starts.
+	Step int    `json:"step"`
+	Err  string `json:"err,omitempty"`
+	// Lines are the pane's last lines, at most 6.
+	Lines []string `json:"lines,omitempty"`
+	// Back: a move that went back, so the old agent runs.
+	Back bool      `json:"back,omitempty"`
+	At   time.Time `json:"at"`
+}
+
+// HandoffEnd is one end of a hand off: an agent on an account.
+type HandoffEnd struct {
+	Agent   string `json:"agent"`
+	Account string `json:"account"`
+}
+
 type Doc struct {
 	sample.Snapshot
 	Git             *gitscan.Report `json:"git,omitempty"`
@@ -94,6 +124,9 @@ type Doc struct {
 	LastAgent string `json:"last_agent,omitempty"`
 	// Renames are the names sessions take at their next rest, by pane.
 	Renames map[string]string `json:"renames,omitempty"`
+	// Handoffs are the hand offs a phone began that have not ended, by
+	// pane: each outlives the process it began on.
+	Handoffs []Handoff `json:"handoffs,omitempty"`
 	// Focus is the session a tap on the island or a buzz opened on a phone,
 	// for a short while after: each console acts on it once, by its At.
 	// Nil: none.

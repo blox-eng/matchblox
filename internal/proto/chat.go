@@ -1,6 +1,10 @@
 package proto
 
-import "time"
+import (
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/state"
+)
 
 const (
 	ChatSendAct         = "chat-send"
@@ -42,6 +46,35 @@ type ChatDestinations struct {
 	Now   *ChatDestination `json:"now,omitempty"`
 	State string           `json:"state,omitempty"`
 }
+
+// ChatHandoff is chat-handoff's Act.Text. Note is one line for the new
+// agent, after the handoff. When is after (this turn) or now; "" from an
+// app of today, whose act answers when the switch is over.
+type ChatHandoff struct {
+	Agent   string `json:"agent"`
+	Account string `json:"account"`
+	Note    string `json:"note,omitempty"`
+	When    string `json:"when,omitempty"`
+}
+
+// The times of ChatHandoff.When.
+const (
+	HandoffAfter = "after"
+	HandoffNow   = "now"
+)
+
+// The kinds of a HandoffRecord.
+const (
+	HandoffAgent   = "agent"
+	HandoffAccount = "account"
+)
+
+// HandoffRecord is one pane's hand off, in state.Doc.Handoffs. Handoff is
+// the first message of a switch, so the record has this name.
+type HandoffRecord = state.Handoff
+
+// HandoffEnd is one end of a hand off: an agent on an account.
+type HandoffEnd = state.HandoffEnd
 
 type ChatPullRequest struct {
 	Repo   string `json:"repo"`

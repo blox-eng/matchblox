@@ -81,11 +81,11 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	if x.Pane == "" || x.PID <= 0 {
 		return refuseText(sessionEnded)
 	}
+	by := picker{phone: device}
+	if cl.relay {
+		by = picker{phone: a.Which, desk: cl}
+	}
 	if mode {
-		by := picker{phone: device}
-		if cl.relay {
-			by = picker{phone: a.Which, desk: cl}
-		}
 		return s.pickMode(ctx, x, a.Text, by)
 	}
 	switch a.RecID {
@@ -117,8 +117,13 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		}
 		return result
 	case proto.ChatHandoffAct:
+		// An app of today names no time: its act answers when the switch is over.
+		var h proto.ChatHandoff
+		if err := json.Unmarshal([]byte(a.Text), &h); err == nil && h.When != "" {
+			return s.startHandoff(ctx, x, h, by)
+		}
 		if s.waitsOn(x.Pane, x) {
-			return refuseText("Answer the session's prompt before handing off.")
+			return refuseText(handoffAsks)
 		}
 		var destination proto.ChatDestination
 		if err := json.Unmarshal([]byte(a.Text), &destination); err != nil || destination.Agent == "" || destination.Account == "" {

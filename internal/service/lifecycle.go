@@ -400,6 +400,21 @@ func (s *Service) askKill(u *stokerUnit, from, pane string, x sample.Session) {
 // queue state goes with it. Like kill, a session that works or waits
 // takes a second confirm (Anyway).
 func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) proto.Result {
+	if s.handingOff(pane) {
+		return refuseText("switching already")
+	}
+	return s.switchAgentSteps(ctx, pane, a, nil)
+}
+
+// switchAgentSteps is switchAgent for a hand off that shows its steps:
+// step, when not nil, gets each of 1 to 3 as it begins. To another agent:
+// 1 before the record refresh, 2 before the respawn, 3 once it ran. To
+// another account: 1 before the respawn, 2 and 3 once the move copied the
+// conversation.
+func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int)) proto.Result {
+	if step == nil {
+		step = func(int) {}
+	}
 	if a.Confirm != "y" {
 		return refuseText("needs confirm")
 	}
@@ -463,6 +478,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	}
 	if word != "" && !n.Anyway {
 		return refuseText(x.Name + " " + word + ": y again switches it mid-turn")
+	}
+	if !move {
+		step(1)
 	}
 	// The refresh waits before the account is held: a wait of minutes would
 	// hold up every start on that account.
@@ -571,6 +589,11 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		}
 	}
 	s.mu.Unlock()
+	if move {
+		step(1)
+	} else {
+		step(2)
+	}
 	res := s.Actions.Do(ctx, act, "y")
 	release()
 	if res.Err != "" || len(res.Ran) < len(act.Steps) {
@@ -603,6 +626,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		}
 		return res
 	}
+	if !move {
+		step(3)
+	}
 	res.Skipped = append(res.Skipped, notes...)
 	res.StartedIn, res.WorkRefused = work, workRefused
 	s.undrive(pane)
@@ -614,7 +640,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	s.mu.Unlock()
 	if move {
 		var back bool
-		if res.Err, back = s.moved(ctx, bundle, x.Name, login); back {
+		if res.Err, back = s.moved(ctx, bundle, x.Name, login, func() { step(2); step(3) }); back {
 			untrust()
 		}
 	}

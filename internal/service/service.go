@@ -481,6 +481,13 @@ type Service struct {
 	// nextModes are the mode switches picked while a turn ran, by pane:
 	// restRun runs each at its turn's end. Under mu.
 	nextModes map[string]nextMode
+	// handoffs are the hand offs a phone began, by pane, and handoffSeen
+	// gets each change of one (tests keep them). Under mu.
+	handoffs    map[string]*handoffRun
+	handoffSeen func(proto.HandoffRecord)
+	// life is Run's context: what a phone began goes on after its act
+	// answered. Nil before Run. Under mu.
+	life context.Context
 	// farPhones are the phones of this desk that picked a mode on another
 	// host. Under mu.
 	farPhones map[farPhone]bool
@@ -829,6 +836,7 @@ func (s *Service) Run(ctx context.Context) {
 	if len(s.clients) == 0 {
 		s.alone = s.now() // Now is set by now
 	}
+	s.life = ctx
 	s.mu.Unlock()
 	rec := s.recorder()
 	if err := s.loadFamily(); err != nil {
@@ -989,6 +997,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		s.placesLocked()
 	}
 	s.applyNextModesLocked()
+	s.applyHandoffsLocked()
 	joined, err := s.joinNewLocked(s.now())
 	if err != nil {
 		s.cur.Errors = append(s.cur.Errors, "chains: "+err.Error())

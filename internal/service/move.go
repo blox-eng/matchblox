@@ -132,8 +132,10 @@ func moveCopied(dir string) string { return filepath.Join(dir, "copied") }
 
 // moved waits for the word of the move in dir, and is why it did not go
 // through: "" when the agent is up on the new account. back: the move says it
-// failed; with no word in time, the agent may still come up there.
-func (s *Service) moved(ctx context.Context, dir, name, to string) (why string, back bool) {
+// failed; with no word in time, the agent may still come up there. copied
+// runs once, when the move says it copied the conversation: before the
+// agent is up, or with it for a move that says only that.
+func (s *Service) moved(ctx context.Context, dir, name, to string, copied func()) (why string, back bool) {
 	limit := accounts.MoveLimit
 	if s.settle > 0 {
 		limit = s.settle
@@ -143,12 +145,22 @@ func (s *Service) moved(ctx context.Context, dir, name, to string) (why string, 
 	look := time.NewTicker(50 * time.Millisecond)
 	defer look.Stop()
 	report, up := moveSays(dir)
+	said := false
 	for {
+		if !said {
+			if _, err := os.Stat(moveCopied(dir)); err == nil {
+				said = true
+				copied()
+			}
+		}
 		if b, err := os.ReadFile(report); err == nil && len(b) > 0 {
 			_ = os.RemoveAll(dir)
 			return strings.TrimSpace(string(b)), true
 		}
 		if _, err := os.Stat(up); err == nil {
+			if !said {
+				copied()
+			}
 			_ = os.RemoveAll(dir)
 			return "", false
 		}
