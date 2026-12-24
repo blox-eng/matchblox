@@ -403,7 +403,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	if s.handingOff(pane) {
 		return refuseText("switching already")
 	}
-	return s.switchAgentSteps(ctx, pane, a, nil, nil)
+	return s.switchAgentSteps(ctx, pane, a, nil, nil, nil)
 }
 
 // switchAgentSteps is switchAgent for a hand off that shows its steps:
@@ -411,8 +411,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 // 1 before the record refresh, 2 before the respawn, 3 once it ran. To
 // another account: 1 before the respawn, 2 and 3 once the move copied the
 // conversation. allow, when not nil, is asked right before the respawn: its
-// error refuses the switch, and the old agent runs on.
-func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int), allow func() error) proto.Result {
+// error refuses the switch, and the old agent runs on. back, when not nil,
+// runs for a move that went back: the old agent started again.
+func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int), allow func() error, back func()) proto.Result {
 	if step == nil {
 		step = func(int) {}
 	}
@@ -651,9 +652,12 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 	s.cur.Queue = s.queue.Items()
 	s.mu.Unlock()
 	if move {
-		var back bool
-		if res.Err, back = s.moved(ctx, bundle, x.Name, login, func() { step(2); step(3) }); back {
+		var wentBack bool
+		if res.Err, wentBack = s.moved(ctx, bundle, x.Name, login, func() { step(2); step(3) }); wentBack {
 			untrust()
+			if back != nil {
+				back()
+			}
 		}
 	}
 	s.sampleSoon()

@@ -16,6 +16,10 @@ const (
 // one that waits for the turn's end, or one that failed.
 const ChatHandoffCancelAct = "chat-handoff-cancel"
 
+// ChatRestartAct starts the old agent again, with its conversation, in the
+// pane of the failed hand off whose record id is in Act.ID.
+const ChatRestartAct = "chat-restart"
+
 // ChatFull is the Act.Text of chat-destinations from an app that reads
 // every account, its login and its limits. Without it the answer names one
 // account an agent.

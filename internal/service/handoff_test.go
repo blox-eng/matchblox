@@ -1041,3 +1041,344 @@ func TestAFarHandOffKeepsItsPhone(t *testing.T) {
 		t.Fatal("the desk does not keep the phone of a far hand off")
 	}
 }
+
+const (
+	codexDidNotStart = "Codex did not start."
+	agentRuns        = "An agent runs in this session."
+)
+
+// deadPane lists %1 with no agent and its command ended.
+func (r *handoffRig) deadPane() {
+	snap := moveSnap()
+	snap.Sessions = snap.Sessions[1:]
+	snap.Panes[0].Dead = true
+	r.s.publish(snap, func(state.Doc) {})
+}
+
+// newAgent lists Codex in %1, as the sample after a hand off sees it.
+func (r *handoffRig) newAgent() {
+	snap := moveSnap()
+	snap.Sessions[0].Agent, snap.Sessions[0].PID, snap.Sessions[0].SessionID = "codex", 201, "c1"
+	r.s.publish(snap, func(state.Doc) {})
+}
+
+// failed hands the session in %1, as change leaves it, to Codex, which
+// ends at once: the record has its error, and the pane holds no agent.
+func (r *handoffRig) failed(t *testing.T, change func(*sample.Session)) string {
+	t.Helper()
+	snap := moveSnap()
+	if change != nil {
+		change(&snap.Sessions[0])
+	}
+	r.s.publish(snap, func(state.Doc) {})
+	id := started(t, r.handOff(t, "%1", toCodex))
+	r.ended(t, "%1")
+	r.deadPane()
+	r.s.watchHandoffs(time.Now())
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Err != codexDidNotStart {
+		t.Fatalf("the record = %+v, want %s with %q", got, id, codexDidNotStart)
+	}
+	return id
+}
+
+// restart sends the desk's chat-restart for the record id.
+func (r *handoffRig) restart(t *testing.T, id string) proto.Result {
+	t.Helper()
+	return r.s.chatAct(t.Context(), r.desk, "", proto.Act{ID: id, RecID: proto.ChatRestartAct, Person: true})
+}
+
+func TestANewAgentThatEndsFailsTheHandOff(t *testing.T) {
+	r := handoffTest(t)
+	r.s.Capture = func([]string) map[string]string {
+		return map[string]string{"%1": "\x1b[1mcodex\x1b[0m 1.2\n\nzero\none\n   \ntwo\nthree\t3\nfour\n\x1b[31merror: no login\x1b[0m  \n\nPane is dead (status 1)\n\n"}
+	}
+	id := r.recordIn3(t)
+	// The old agent is still listed: no word yet.
+	r.s.watchHandoffs(time.Now())
+	if got := r.records(); len(got) != 1 || got[0].Err != "" || got[0].Step != 3 {
+		t.Fatalf("before the pane's command ended: %+v", got)
+	}
+
+	r.deadPane()
+	r.s.watchHandoffs(time.Now())
+	got := r.records()
+	if len(got) != 1 || got[0].ID != id || got[0].Step != 3 || got[0].Err != codexDidNotStart || got[0].Back {
+		t.Fatalf("the record = %+v, want the error %q", got, codexDidNotStart)
+	}
+	want := []string{"one", "two", "three 3", "four", "error: no login", "Pane is dead (status 1)"}
+	if !slices.Equal(got[0].Lines, want) {
+		t.Fatalf("the lines = %q, want %q", got[0].Lines, want)
+	}
+	// The record stays, and the pane takes a new hand off.
+	r.s.watchHandoffs(time.Now().Add(time.Hour))
+	if got := r.records(); len(got) != 1 || got[0].Err != codexDidNotStart {
+		t.Fatalf("after another look: %+v", got)
+	}
+	if r.s.handingOff("%1") {
+		t.Error("the failed hand off still holds the pane")
+	}
+}
+
+func TestNoAgentAfter60SecondsFailsTheHandOff(t *testing.T) {
+	r := handoffTest(t)
+	now := night0
+	r.s.Now = func() time.Time { return now }
+	id := r.recordIn3(t)
+	r.emptyPane() // the pane lives, with no agent in it
+	r.s.watchHandoffs(now.Add(59 * time.Second))
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 3 || got[0].Err != "" {
+		t.Fatalf("at 59 s: %+v", got)
+	}
+	r.s.watchHandoffs(now.Add(60 * time.Second))
+	got := r.records()
+	if len(got) != 1 || got[0].ID != id || got[0].Step != 3 || got[0].Err != codexDidNotStart {
+		t.Fatalf("at 60 s: %+v, want the error %q", got, codexDidNotStart)
+	}
+	if len(got[0].Lines) == 0 || len(got[0].Lines) > 6 {
+		t.Errorf("the lines = %q", got[0].Lines)
+	}
+}
+
+func TestANewAgentEndsTheRecord(t *testing.T) {
+	r := handoffTest(t)
+	id := r.recordIn3(t)
+	r.s.watchHandoffs(time.Now())
+	if got := r.records(); len(got) != 1 || got[0].ID != id {
+		t.Fatalf("while the sample still lists the old agent: %+v", got)
+	}
+	r.newAgent()
+	r.s.watchHandoffs(time.Now())
+	if got := r.records(); len(got) != 0 {
+		t.Fatalf("the records after the new agent is seen = %+v", got)
+	}
+	if _, ok := r.s.handoffPane(id); ok {
+		t.Error("the ended record still names a pane")
+	}
+	x, _ := r.s.sessionAt("%1")
+	rows := proto.Phone(r.s.State().Doc, "desk").Sessions
+	at := slices.IndexFunc(rows, func(row proto.PhoneSession) bool { return row.Pane == "%1" })
+	if at < 0 || rows[at].ID != sample.PhoneID(x) || rows[at].Handoff != nil {
+		t.Fatalf("the row of the pane = %+v", rows)
+	}
+}
+
+func TestAFinishedHandOffFreesThePane(t *testing.T) {
+	r := handoffTest(t)
+	r.recordIn3(t)
+	toClaude := switchAct(t, "%1", proto.SwitchAgent{Agent: "claude", Handoff: proto.DefaultHandoff})
+	if res := r.s.act(t.Context(), toClaude); res.Err != switchingNow {
+		t.Fatalf("the console's switch before the new agent is seen: %+v", res)
+	}
+
+	r.newAgent()
+	r.s.watchHandoffs(time.Now())
+	if r.s.handingOff("%1") {
+		t.Fatal("the finished hand off still holds the pane")
+	}
+	if res := r.s.act(t.Context(), toClaude); res.Err == switchingNow {
+		t.Fatalf("the console's switch: %+v", res)
+	}
+	r.newAgent()
+	res := r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"now"}`)
+	if res.Err == switchingNow {
+		t.Fatalf("a new hand off: %+v", res)
+	}
+	if res.Err == "" {
+		r.ended(t, "%1") // it began: its switch ends before the test does
+	}
+}
+
+func TestAMoveThatFailsGoesBack(t *testing.T) {
+	r := handoffTest(t)
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "work is not signed in: it went back" }
+	id := started(t, r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"now"}`))
+	r.ended(t, "%1")
+	got := r.records()
+	if len(got) != 1 || got[0].ID != id || !got[0].Back || got[0].Err != "work is not signed in: it went back" {
+		t.Fatalf("the record = %+v, want it back with the move's report", got)
+	}
+	// The old agent runs again, as another process: the record stays.
+	snap := moveSnap()
+	snap.Sessions[0].PID = 301
+	r.s.publish(snap, func(state.Doc) {})
+	r.s.watchHandoffs(time.Now().Add(time.Hour))
+	if got := r.records(); len(got) != 1 || got[0].ID != id || !got[0].Back || got[0].Err == "" {
+		t.Fatalf("while the old agent runs again: %+v", got)
+	}
+	if r.s.handingOff("%1") {
+		t.Error("the hand off that went back still holds the pane")
+	}
+}
+
+func TestRestartStartsTheOldAgentAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*handoffRig, *sample.Session)
+		want   func(*handoffRig) []string
+	}{
+		"on the default account": {
+			want: func(*handoffRig) []string {
+				return []string{"env", "-u", "CLAUDE_CONFIG_DIR", "claude", "--resume", moveID, "--name", "work"}
+			},
+		},
+		"on an account": {
+			change: func(r *handoffRig, x *sample.Session) { x.AccountDir = r.work },
+			want: func(r *handoffRig) []string {
+				return slices.Concat(accounts.EnvArgv("claude", r.work, false), []string{"claude", "--resume", moveID, "--name", "work"})
+			},
+		},
+		"with no conversation": {
+			change: func(_ *handoffRig, x *sample.Session) { x.SessionID = "" },
+			want: func(*handoffRig) []string {
+				return []string{"env", "-u", "CLAUDE_CONFIG_DIR", "claude", "--name", "work"}
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := handoffTest(t)
+			id := r.failed(t, func(x *sample.Session) {
+				if c.change != nil {
+					c.change(r, x)
+				}
+			})
+			before := len(r.launches())
+			if res := r.restart(t, id); res.Err != "" {
+				t.Fatalf("the restart: %+v", res)
+			}
+			ran := r.launches()[before:]
+			want := c.want(r)
+			if len(ran) != 1 || len(ran[0]) < len(want) || !slices.Equal(ran[0][len(ran[0])-len(want):], want) {
+				t.Fatalf("ran %q, want one respawn that ends with %q", ran, want)
+			}
+			if i := slices.Index(ran[0], "-c"); !slices.Contains(ran[0], "respawn-pane") || !slices.Contains(ran[0], "%1") || i < 0 || ran[0][i+1] != "/work/app" {
+				t.Fatalf("ran %q, want a respawn of %%1 in /work/app", ran[0])
+			}
+			if got := r.records(); len(got) != 0 {
+				t.Fatalf("the records after the restart = %+v", got)
+			}
+			// The record is gone: a second tap starts nothing.
+			if res := r.restart(t, id); res.Err != notOnList || len(r.launches()) != before+1 {
+				t.Fatalf("a second restart: %+v", res)
+			}
+		})
+	}
+}
+
+func TestRestartIsRefusedWhileAnAgentRuns(t *testing.T) {
+	r := handoffTest(t)
+	refused := func(what, id, want string) {
+		t.Helper()
+		before := len(r.launches())
+		if res := r.restart(t, id); res.Err != want || !res.Refused {
+			t.Fatalf("a restart %s: %+v, want %q", what, res, want)
+		}
+		if ran := r.launches()[before:]; len(ran) != 0 {
+			t.Fatalf("a restart %s ran %q", what, ran)
+		}
+	}
+	// A move that went back: the old agent runs.
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "it went back" }
+	id := started(t, r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"now"}`))
+	r.ended(t, "%1")
+	r.rests()
+	refused("of a move that went back", id, agentRuns)
+	if res := r.cancel(t, id); res.Err != "" {
+		t.Fatalf("the dismiss: %+v", res)
+	}
+
+	// A start that failed, and then an agent the builder started there.
+	id = r.failed(t, nil)
+	r.newAgent()
+	refused("with an agent in the pane", id, agentRuns)
+	if res := r.cancel(t, id); res.Err != "" {
+		t.Fatalf("the dismiss: %+v", res)
+	}
+
+	// A hand off that still runs: its new agent may be on its way.
+	r.rests()
+	id = r.recordIn3(t)
+	r.emptyPane()
+	refused("of a hand off that runs", id, handOffRuns)
+}
+
+func TestRestartOfAnUnknownIdIsRefused(t *testing.T) {
+	r := handoffTest(t)
+	phone := r.pocket(t) // the list it got has no hand off
+	id := r.failed(t, nil)
+	before := len(r.launches())
+	other, _ := r.s.sessionAt("%2")
+	for name, res := range map[string]proto.Result{
+		"an id of no record":             r.restart(t, "0123456789ab"),
+		"the id of a session":            r.restart(t, sample.PhoneID(other)),
+		"an id that is no phone id":      r.restart(t, "%1"),
+		"a record the phone did not get": r.s.chatAct(t.Context(), phone, pocketDevice, proto.Act{ID: id, RecID: proto.ChatRestartAct}),
+	} {
+		if res.Err != notOnList || !res.Refused {
+			t.Errorf("%s: %+v, want %q", name, res, notOnList)
+		}
+	}
+	if res := r.s.chatAct(t.Context(), phone, "ba9876543210", proto.Act{ID: id, RecID: proto.ChatRestartAct}); res.Err != notPaired {
+		t.Errorf("a phone that is not paired: %+v, want %q", res, notPaired)
+	}
+	if ran := r.launches()[before:]; len(ran) != 0 {
+		t.Fatalf("ran %q", ran)
+	}
+	if got := r.records(); len(got) != 1 || got[0].ID != id {
+		t.Fatalf("the record changed: %+v", got)
+	}
+}
+
+func TestAFailedRecordIsDismissed(t *testing.T) {
+	r := handoffTest(t)
+	id := r.failed(t, nil)
+	if res := r.cancel(t, id); res.Err != "" {
+		t.Fatalf("the dismiss of a failed record: %+v", res)
+	}
+	if got := r.records(); len(got) != 0 {
+		t.Fatalf("the records after the dismiss = %+v", got)
+	}
+
+	// A sample that did not read tmux drops no record.
+	r.rests()
+	id = r.failed(t, nil)
+	r.s.publish(sample.Snapshot{At: night0, Errors: []string{"tmux: no answer"}}, func(state.Doc) {})
+	r.s.watchHandoffs(time.Now())
+	if got := r.records(); len(got) != 1 || got[0].ID != id {
+		t.Fatalf("after a sample that missed: %+v", got)
+	}
+	// The pane is gone from tmux: its record goes too.
+	snap := moveSnap()
+	snap.Sessions, snap.Panes = snap.Sessions[1:], snap.Panes[1:]
+	r.s.publish(snap, func(state.Doc) {})
+	r.s.watchHandoffs(time.Now())
+	if got := r.records(); len(got) != 0 {
+		t.Fatalf("the records after the pane is gone = %+v", got)
+	}
+	if _, ok := r.s.handoffPane(id); ok {
+		t.Error("the record of a pane that is gone still names it")
+	}
+}
+
+func TestTheTerminalOpensOnAFailedHandOff(t *testing.T) {
+	r := handoffTest(t)
+	id := r.recordIn3(t)
+	r.deadPane()
+	// It did not fail yet: the id names no session, as before.
+	if _, err := r.s.paneOfPhoneID(id); !errors.Is(err, errNotListed) {
+		t.Fatalf("a terminal open before the hand off failed: %v", err)
+	}
+	r.s.watchHandoffs(time.Now())
+	x, err := r.s.paneOfPhoneID(id)
+	if err != nil || x.Pane != "%1" || x.Name != "work" || x.PID != 0 {
+		t.Fatalf("the pane of a failed hand off = %+v, %v", x, err)
+	}
+	if _, err := r.s.paneOfPhoneID("0123456789ab"); !errors.Is(err, errNotListed) {
+		t.Errorf("an id of no record: %v", err)
+	}
+	// The pane is gone: there is no terminal to open.
+	snap := moveSnap()
+	snap.Sessions, snap.Panes = snap.Sessions[1:], snap.Panes[1:]
+	r.s.publish(snap, func(state.Doc) {})
+	if _, err := r.s.paneOfPhoneID(id); !errors.Is(err, errNotListed) {
+		t.Errorf("a terminal open of a pane that is gone: %v", err)
+	}
+}

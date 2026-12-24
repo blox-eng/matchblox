@@ -26,12 +26,17 @@ var (
 )
 
 // paneOfPhoneID resolves id only against the listed sessions, so a phone
-// can never name a pane that is not an agent's.
+// can never name a pane that is not an agent's. The id of a failed hand
+// off names its pane with no agent in it: the terminal shows what the
+// start said.
 func (s *Service) paneOfPhoneID(id string) (sample.Session, error) {
 	if !proto.IsPhoneID(id) {
 		return sample.Session{}, errNotListed
 	}
 	x, ok := s.sessionOfPhoneID(id)
+	if !ok {
+		x, ok = s.failedHandoffPane(id)
+	}
 	if !ok {
 		return sample.Session{}, errNotListed
 	}

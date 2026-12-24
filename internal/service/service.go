@@ -868,6 +868,7 @@ func (s *Service) Run(ctx context.Context) {
 	for first := true; ; first = false {
 		s.readSpool()
 		s.publish(s.sample(), rec)
+		s.watchHandoffs(s.now())
 		if first {
 			s.restorePockets() // the first sample names every server an agent runs on
 		}
@@ -1727,7 +1728,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch {
 		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,
-			a.RecID == proto.ChatHandoffCancelAct, a.RecID == proto.ChatViewAct, a.RecID == proto.ModeRevokedAct,
+			a.RecID == proto.ChatHandoffCancelAct, a.RecID == proto.ChatRestartAct, a.RecID == proto.ChatViewAct,
+			a.RecID == proto.ModeRevokedAct,
 			strings.HasPrefix(a.RecID, proto.ModePrefix):
 			go func(id string) {
 				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
