@@ -6,6 +6,14 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A host tells the app every account, with its login and limits.** A hand
+  off from the app can go to another Claude Code account and keep the
+  conversation. It runs step by step, waits for the turn's end when you ask,
+  and a start that fails offers the old agent again. The app that shows this
+  comes next.
+
 ### Fixed
 
 - **The live chat shows the conversation, not "Couldn't read this entry".**

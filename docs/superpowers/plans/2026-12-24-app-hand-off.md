@@ -526,3 +526,8 @@ this ships in the next pull request`.
   the pane.
 - Task 7: the terminal opens on a failed hand off by the record's id.
   Reason: the failure card offers "Open terminal".
+- After Task 7: a pane is kept when its command ends for the time of a
+  hand off (tmux closes it otherwise, and no card could show). A failed
+  record goes after one hour. A relayed hand off goes on when the phone's
+  request ends. Reason: the failure card of the spec, and two findings of
+  the commit security review.

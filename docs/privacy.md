@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 23 December 2026_
+_Last updated: 25 December 2026_
 
 matchblox is a console for running and steering your coding agents. **Matchblox
 Pocket** is its app for iPhone and iPad. This policy explains what the app does
@@ -33,6 +33,12 @@ a host — by scanning a QR code — is the only setup, and it is the consent.
 When you open a host, the app connects to it **directly over SSH**, from your
 device to the host you paired with. The contents of your terminal sessions are
 not sent to matchblox servers, to any third party, or to any AI model.
+
+## Your accounts
+
+When you hand a session off in the app, the host lists its agent accounts.
+The login of each account (its email and plan) goes to a paired phone, as
+the limits do, over the same SSH link. It does not go to matchblox servers.
 
 ## Messages between your agents
 

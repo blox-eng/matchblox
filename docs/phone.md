@@ -847,6 +847,36 @@ tap is never consent). The new agent starts in the same pane with the same name,
 started that agent on, and the console jumps to it.
 See [`A` in Keys](keys.md).
 
+### What the host answers to the app
+
+The app's hand off asks the host, not the console. A host of this version
+answers with more, to an app that asks for it:
+
+- **The choices** are every account the host knows for Claude Code and
+  Codex, each with its login and its limits, and one row for any other
+  agent. An account that no session runs on shows its last reading and the
+  time of it. A row that cannot help says why and takes no hand off: `Same
+  login as work. The limits are the same.` or `Not signed in.`
+- **A hand off** answers at once and runs under one record. The list shows
+  one row for the session with the record's step: the task record is
+  written, the old agent stops, the new agent starts. A move to another
+  Claude Code account keeps the conversation: the old agent stops, the
+  conversation is copied, the agent starts.
+- **After this turn or now.** A hand off of a working session waits for the
+  turn's end, and `chat-handoff-cancel` drops it. `now` stops the turn.
+- **A note** of one line, at most 333 characters, goes after the handoff.
+- **A start that fails** shows the last lines of the pane, which stays
+  for that. `chat-restart` starts the old agent again with its
+  conversation. A move that fails goes back to the old account by itself.
+  A failed hand off stays in the list for one hour, or until you put it
+  away.
+- **A phone that is removed** ends its hand offs that have not replaced
+  the agent yet.
+
+The host refuses a hand off of a session that asks, a pick of the same
+login, and a note that is too long. An older app gets the answers of
+before.
+
 ## The phone layout
 
 A phone is read by its shape at the tallest height seen at its width, so
