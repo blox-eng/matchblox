@@ -314,3 +314,39 @@ func TestPhoneStateNamesHostsAndGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestAMeterCarriesOutWhenTheWeekRunsShort(t *testing.T) {
+	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	reset := at.Add(5 * 24 * time.Hour)
+	out := reset.Add(-2 * 24 * time.Hour)
+	week := func(pct float64) []limits.Window {
+		return []limits.Window{
+			{UsedPct: 25, Minutes: 300, ResetsAt: at.Add(time.Hour)},
+			{UsedPct: pct, Minutes: limits.WeekMinutes, ResetsAt: reset},
+		}
+	}
+	doc := state.Doc{}
+	doc.At = at
+	doc.Limits = []limits.Account{
+		{Provider: "anthropic", Account: "work", Windows: week(84), Forecast: &limits.Outlook{Out: out}},
+		{Provider: "anthropic", Account: "personal", Windows: week(10), Forecast: &limits.Outlook{Lasts: true}},
+		{Provider: "anthropic", Account: "late", Windows: week(50), Forecast: &limits.Outlook{Out: reset.Add(time.Hour)}},
+		{Provider: "anthropic", Account: "none", Windows: week(50)},
+	}
+	got := map[string]time.Time{}
+	for _, m := range Phone(doc, "ws-1").Meters {
+		got[m.Account+" "+m.Window] = m.Out
+	}
+	if len(got) != 8 {
+		t.Fatalf("meters = %v, want 8", got)
+	}
+	for key, o := range got {
+		if key == "work wk" {
+			if !o.Equal(out) {
+				t.Errorf("%s out = %v, want %v", key, o, out)
+			}
+		} else if !o.IsZero() {
+			t.Errorf("%s out = %v, want none", key, o)
+		}
+	}
+}

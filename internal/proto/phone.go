@@ -11,6 +11,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/holds"
+	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -221,6 +222,22 @@ type PhoneMeter struct {
 	Window  string    `json:"window"`
 	Percent float64   `json:"percent"`
 	Resets  time.Time `json:"resets,omitzero"`
+	// Out is when the account runs out, on its week's meter, when that is
+	// before the week resets.
+	Out time.Time `json:"out,omitzero"`
+}
+
+// MetersOf are a's windows as the phone shows them, under label.
+func MetersOf(a limits.Account, label string, at time.Time) []PhoneMeter {
+	var out []PhoneMeter
+	for _, u := range a.Uses(at) {
+		m := PhoneMeter{Account: label, Window: u.Name, Percent: u.Pct, Resets: u.Resets}
+		if f := a.Forecast; f != nil && !f.Lasts && u.Name == "wk" && f.Out.Before(u.Resets) {
+			m.Out = f.Out
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // phoneSaid bounds the said lines a card shows.
@@ -274,9 +291,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 		if label == "" {
 			label = a.Provider
 		}
-		for _, u := range a.Uses(doc.At) {
-			p.Meters = append(p.Meters, PhoneMeter{Account: label, Window: u.Name, Percent: u.Pct, Resets: u.Resets})
-		}
+		p.Meters = append(p.Meters, MetersOf(a, label, doc.At)...)
 	}
 	return p
 }
