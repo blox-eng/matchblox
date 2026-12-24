@@ -12,7 +12,8 @@ import (
 
 // chatAct takes a listed phone id. The owning host resolves the current
 // process and applies the same guards as the console. The id of a hand
-// off's record names the session in its pane.
+// off's record names the session in its pane; an act on the record itself
+// needs no agent there.
 func (s *Service) chatAct(ctx context.Context, cl *client, device string, a proto.Act) proto.Result {
 	host := s.hostOf(a.Host)
 	switch {
@@ -41,12 +42,18 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		return refuseText("The view is chat or terminal.")
 	}
 
+	// The record's own host answers for it.
+	ofRecord := a.RecID == proto.ChatHandoffCancelAct
+	if ofRecord && host == "" {
+		return s.cancelHandoff(a.ID)
+	}
+
 	sessions, live := s.sessionsOn(host)
 	if !live {
 		return refuseText(host + " is not reachable now")
 	}
 	x, ok := rowSession(s.handoffsOn(host), sessions, a.ID)
-	if !ok {
+	if !ok && !ofRecord {
 		return refuseText(sessionEnded)
 	}
 	if a.RecID == proto.ChatViewAct && viewOf(x.Agent, "") == "" {
@@ -74,6 +81,14 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		a.Phone = device
 		if mode {
 			return s.pickFar(ctx, links, host, device, a)
+		}
+		var h proto.ChatHandoff
+		if a.RecID == proto.ChatHandoffAct && json.Unmarshal([]byte(a.Text), &h) == nil && h.When != "" {
+			// Its record ends with the phone's pairing, as a mode pick does:
+			// the host has only this desk's word for it.
+			a.Which = device
+			s.keepFarPhone(farPhone{host, device})
+			defer s.keepFarPhone(farPhone{host, device})
 		}
 		return links.Act(ctx, host, a, "", nil)
 	}

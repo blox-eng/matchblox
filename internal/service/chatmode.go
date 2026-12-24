@@ -332,9 +332,9 @@ const (
 	deskGone  = "the link to the desk that picked it ended"
 )
 
-// endPicks marks the queued picks that came by the link desk, or that any
-// desk relayed for phone, so that none runs: each says why at its turn's
-// end. A phone's picks go whatever link they came by: a desk that dialed
+// endPicks marks the queued picks and the hand offs that came by the link
+// desk, or that any desk relayed for phone, so that none runs: each says
+// why at its turn's end. A phone's picks go whatever link they came by: a desk that dialed
 // again speaks on another one.
 func (s *Service) endPicks(desk *client, phone, why string) {
 	s.mu.Lock()
@@ -343,6 +343,12 @@ func (s *Service) endPicks(desk *client, phone, why string) {
 		if next.mode != "" && next.by.desk != nil && (next.by.desk == desk || phone != "" && next.by.phone == phone) {
 			next.ended = why
 			s.nextModes[pane] = next
+		}
+	}
+	// A hand off is marked at any step: it asks again right before its respawn.
+	for _, run := range s.handoffs {
+		if run.info.Err == "" && run.by.desk != nil && (run.by.desk == desk || phone != "" && run.by.phone == phone) {
+			run.ended = why
 		}
 	}
 }

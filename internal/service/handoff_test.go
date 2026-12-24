@@ -28,6 +28,8 @@ const asksFirst = "Answer the session's prompt before handing off."
 type handoffRig struct {
 	s                 *Service
 	home, work, spare string
+	// desk is the link of the desk that relays the phone's acts.
+	desk *client
 
 	mu   sync.Mutex
 	seen []proto.HandoffRecord
@@ -40,8 +42,9 @@ type handoffRig struct {
 
 func handoffTest(t *testing.T) *handoffRig {
 	t.Helper()
-	r := &handoffRig{entered: make(chan struct{}, 8)}
+	r := &handoffRig{entered: make(chan struct{}, 8), desk: &client{relay: true}}
 	r.s, r.home, r.work, r.spare = destinationsTest(t)
+	r.s.join(r.desk)
 	writeTest(t, accounts.LoginFile(r.home, "codex", ""), `{"auth_mode":"apikey","OPENAI_API_KEY":"demo-key"}`)
 	r.s.publish(moveSnap(), func(state.Doc) {})
 	r.s.handoffSeen = func(h proto.HandoffRecord) {
@@ -84,7 +87,7 @@ func (r *handoffRig) handOff(t *testing.T, pane, text string) proto.Result {
 	if !ok {
 		t.Fatalf("no session in %s", pane)
 	}
-	return r.s.chatAct(t.Context(), &client{relay: true}, "", proto.Act{
+	return r.s.chatAct(t.Context(), r.desk, "", proto.Act{
 		ID: sample.PhoneID(x), RecID: proto.ChatHandoffAct, Person: true, Confirm: "y", Text: text,
 	})
 }
@@ -599,5 +602,442 @@ func TestAServiceThatRestartsKeepsNoRecord(t *testing.T) {
 	}
 	if _, ok := again.sessionOfPhoneID(id); ok {
 		t.Fatal("the record's id names a session of the new service")
+	}
+}
+
+const (
+	toCodex      = `{"agent":"codex","account":"default","when":"after"}`
+	toCodexNow   = `{"agent":"codex","account":"default","when":"now"}`
+	phoneIsGone  = "Didn't hand off: the phone that picked it is not paired any more."
+	deskIsGone   = "Didn't hand off: the link to the desk that picked it ended."
+	handOffRuns  = "The hand off runs now."
+	switchingNow = "switching already"
+)
+
+// works lists the session in %1 in a turn, and rests lists it at rest.
+func (r *handoffRig) works() {
+	snap := moveSnap()
+	snap.Sessions[0].Busy, snap.Sessions[0].Status = true, "busy"
+	r.s.publish(snap, func(state.Doc) {})
+}
+
+func (r *handoffRig) rests() { r.s.publish(moveSnap(), func(state.Doc) {}) }
+
+// cancel sends the desk's chat-handoff-cancel for the record id.
+func (r *handoffRig) cancel(t *testing.T, id string) proto.Result {
+	t.Helper()
+	return r.s.chatAct(t.Context(), r.desk, "", proto.Act{ID: id, RecID: proto.ChatHandoffCancelAct, Person: true})
+}
+
+// pocket is the link of the paired phone pocketDevice, with the rows of
+// now listed to it.
+func (r *handoffRig) pocket(t *testing.T) *client {
+	t.Helper()
+	pairPocket(t, r.home)
+	r.s.noteListed(proto.Phone(r.s.State().Doc, r.s.hostName()))
+	return &client{phone: true}
+}
+
+// unpair removes every phone's key line.
+func (r *handoffRig) unpair(t *testing.T) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(r.home, ".ssh", "authorized_keys")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// oldAgentRuns fails unless the session in %1 is the process it was.
+func (r *handoffRig) oldAgentRuns(t *testing.T) {
+	t.Helper()
+	if x, ok := r.s.sessionAt("%1"); !ok || x.PID != 101 || x.Start != 7 {
+		t.Errorf("the session is not as it was: %+v, %v", x, ok)
+	}
+}
+
+// waitsForRecord makes the session in %1 a match with a task record, as
+// refreshTest does: a hand off to another agent asks it for the record and
+// waits. typed gets a word when the request's Enter went. Only a respawn
+// reaches the rig's pane.
+func (r *handoffRig) waitsForRecord(t *testing.T) (typed chan struct{}) {
+	t.Helper()
+	limit, poll := refreshLimit, refreshPoll
+	refreshLimit, refreshPoll = waitLimit, 5*time.Millisecond
+	t.Cleanup(func() { refreshLimit, refreshPoll = limit, poll })
+	bundle := filepath.Join(r.s.matchContextRoot(), "outgoing")
+	writeTest(t, filepath.Join(bundle, "handover.md"), formRecord("/work/app", "> Fix exports", ""))
+	snap := moveSnap()
+	snap.Sessions[0].Transcript = filepath.Join(t.TempDir(), "s1.jsonl")
+	snap.Sessions[0].MatchContext = filepath.Join(bundle, "awareness.md")
+	r.s.publish(snap, func(state.Doc) {})
+	r.s.TmuxOut = func(argv []string) (string, error) {
+		if slices.Contains(argv, "#{pane_in_mode}") {
+			return "0\n", nil
+		}
+		return "%42\n", nil
+	}
+	var mu sync.Mutex
+	screen := idleScreen
+	r.s.Capture = func([]string) map[string]string {
+		mu.Lock()
+		defer mu.Unlock()
+		return map[string]string{"%1": screen, "%3": idleScreen}
+	}
+	typed = make(chan struct{}, 1)
+	pane := r.s.Actions.Run
+	r.s.Actions.Run = func(argv []string) error {
+		if slices.Contains(argv, "respawn-pane") {
+			return pane(argv)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		last := argv[len(argv)-1]
+		switch {
+		case slices.Contains(argv, "-l"):
+			screen = strings.Replace(idleScreen, "> \n", "> "+last+"\n", 1)
+		case last == "Enter":
+			screen = idleScreen
+			typed <- struct{}{}
+		case last == "C-u":
+			screen = idleScreen
+		}
+		return nil
+	}
+	return typed
+}
+
+func TestAHandOffAfterThisTurnWaits(t *testing.T) {
+	r := handoffTest(t)
+	r.works()
+	id := started(t, r.handOff(t, "%1", toCodex))
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 0 || got[0].Err != "" {
+		t.Fatalf("the record of a hand off that waits = %+v", got)
+	}
+	// The turn runs on: nothing runs.
+	r.s.restWork(t.Context(), time.Now())
+	if ran := r.launches(); len(ran) != 0 {
+		t.Fatalf("ran %q while the turn ran", ran)
+	}
+	r.oldAgentRuns(t)
+	if got := r.records(); len(got) != 1 || got[0].Step != 0 {
+		t.Fatalf("after a look while the turn ran: %+v", got)
+	}
+	if res := r.handOff(t, "%1", toCodexNow); res.Err != switchingNow || !res.Refused {
+		t.Fatalf("a second hand off of a pane that waits: %+v", res)
+	}
+
+	r.rests()
+	r.s.restWork(t.Context(), time.Now())
+	r.ended(t, "%1")
+	if got := r.steps(t, id, "agent"); !slices.Equal(got, []int{0, 1, 2, 3}) {
+		t.Fatalf("the steps = %v, want 0, 1, 2, 3", got)
+	}
+	if ran := r.launches(); len(ran) != 1 || !slices.Contains(ran[0], "respawn-pane") || !slices.Contains(ran[0], "codex") {
+		t.Fatalf("ran %q, want one launch of Codex", ran)
+	}
+	// It runs once.
+	r.s.restWork(t.Context(), time.Now())
+	if ran := r.launches(); len(ran) != 1 {
+		t.Fatalf("a second look ran %q", ran)
+	}
+}
+
+func TestAWaitingHandOffIsDropped(t *testing.T) {
+	r := handoffTest(t)
+	r.works()
+	id := started(t, r.handOff(t, "%1", toCodex))
+	if res := r.cancel(t, id); res.Err != "" {
+		t.Fatalf("the cancel of a hand off that waits: %+v", res)
+	}
+	if got := r.records(); len(got) != 0 {
+		t.Fatalf("the records after the cancel = %+v", got)
+	}
+	if _, ok := r.s.handoffPane(id); ok {
+		t.Fatal("the dropped record still names a pane")
+	}
+	r.rests()
+	r.s.restWork(t.Context(), time.Now())
+	if ran := r.launches(); len(ran) != 0 {
+		t.Fatalf("a dropped hand off ran %q", ran)
+	}
+	r.oldAgentRuns(t)
+	if res := r.cancel(t, id); res.Err != notOnList || !res.Refused {
+		t.Fatalf("a second cancel: %+v, want %q", res, notOnList)
+	}
+
+	// Another agent took the pane before the turn's end: the record goes.
+	r.works()
+	started(t, r.handOff(t, "%1", toCodex))
+	snap := moveSnap()
+	snap.Sessions[0].PID = 201
+	r.s.publish(snap, func(state.Doc) {})
+	r.s.restWork(t.Context(), time.Now())
+	if got, ran := r.records(), r.launches(); len(got) != 0 || len(ran) != 0 {
+		t.Fatalf("after another agent took the pane: %+v, ran %q", got, ran)
+	}
+
+	// A hand off that runs is not dropped.
+	r.rests()
+	release := r.holdPane(t)
+	id = r.begins(t, "%1", `{"agent":"claude","account":"work","when":"after"}`)
+	within(t, r.entered, "respawn")
+	if got := r.records(); len(got) != 1 || got[0].Step != 1 {
+		t.Fatalf("the hand off is not in step 1: %+v", got)
+	}
+	if res := r.cancel(t, id); res.Err != handOffRuns || !res.Refused {
+		t.Fatalf("a cancel in step 1: %+v, want %q", res, handOffRuns)
+	}
+	release()
+	r.ended(t, "%1")
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 3 || got[0].Err != "" {
+		t.Fatalf("the hand off after a refused cancel = %+v", got)
+	}
+}
+
+func TestAHandOffNowStopsTheTurn(t *testing.T) {
+	r := handoffTest(t)
+	r.works()
+	id := started(t, r.handOff(t, "%1", toCodexNow))
+	r.s.mu.Lock()
+	n := r.s.handoffs["%1"].switchOf()
+	r.s.mu.Unlock()
+	if !n.Anyway || !n.NoRefresh || n.ExpectedPID != 101 || n.Agent != "codex" {
+		t.Fatalf("the switch of a hand off now, mid-turn = %+v", n)
+	}
+	r.ended(t, "%1")
+	// No step 0: it did not wait for the turn's end.
+	if got := r.steps(t, id, "agent"); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("the steps = %v, want 1, 2, 3", got)
+	}
+	if got := r.records(); len(got) != 1 || got[0].Err != "" {
+		t.Fatalf("the record = %+v", got)
+	}
+	if ran := r.launches(); len(ran) != 1 || !slices.Contains(ran[0], "respawn-pane") || !slices.Contains(ran[0], "codex") {
+		t.Fatalf("ran %q, want one launch of Codex", ran)
+	}
+
+	// At rest, a hand off is the switch of today: it stops no turn.
+	rest := handoffTest(t)
+	started(t, rest.handOff(t, "%1", toCodexNow))
+	rest.s.mu.Lock()
+	n = rest.s.handoffs["%1"].switchOf()
+	rest.s.mu.Unlock()
+	if n.Anyway || n.NoRefresh {
+		t.Fatalf("the switch of a hand off at rest = %+v", n)
+	}
+	rest.ended(t, "%1")
+}
+
+func TestHandOffNowSkipsTheRecordWait(t *testing.T) {
+	r := handoffTest(t)
+	typed := r.waitsForRecord(t)
+	id := started(t, r.handOff(t, "%1", toCodex))
+	within(t, typed, "request for the task record")
+	if got := r.records(); len(got) != 1 || got[0].Step != 1 || len(refreshes(r.s)) != 1 {
+		t.Fatalf("the hand off does not wait for the record: %+v", got)
+	}
+	for name, text := range map[string]string{
+		"the same pick, after this turn": toCodex,
+		"another account, now":           `{"agent":"claude","account":"work","when":"now"}`,
+	} {
+		if res := r.handOff(t, "%1", text); res.Err != switchingNow || !res.Refused || res.Body != nil {
+			t.Errorf("%s: %+v, want %q", name, res, switchingNow)
+		}
+	}
+	if len(refreshes(r.s)) != 1 || len(r.launches()) != 0 {
+		t.Fatal("a refused hand off ended the wait")
+	}
+
+	if again := started(t, r.handOff(t, "%1", toCodexNow)); again != id {
+		t.Fatalf("hand off now answered with %s, want the record %s", again, id)
+	}
+	r.ended(t, "%1")
+	if got := r.steps(t, id, "agent"); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("the steps = %v, want 1, 2, 3", got)
+	}
+	if ran := r.launches(); len(ran) != 1 || !slices.Contains(ran[0], "codex") {
+		t.Fatalf("ran %q, want one launch of Codex", ran)
+	}
+	if got := r.records(); len(got) != 1 || got[0].Err != "" {
+		t.Fatalf("the record = %+v", got)
+	}
+	// No wait is left to end.
+	if res := r.handOff(t, "%1", toCodexNow); res.Err != switchingNow {
+		t.Fatalf("hand off now after the wait: %+v", res)
+	}
+}
+
+func TestAWaitingHandOffEndsWithItsPhonesPairing(t *testing.T) {
+	for name, c := range map[string]struct {
+		begin func(*testing.T, *handoffRig) proto.Result
+		end   func(*testing.T, *handoffRig)
+		want  string
+	}{
+		"a phone of this machine": {
+			begin: func(t *testing.T, r *handoffRig) proto.Result {
+				phone := r.pocket(t)
+				x, _ := r.s.sessionAt("%1")
+				return r.s.chatAct(t.Context(), phone, pocketDevice, proto.Act{ID: sample.PhoneID(x), RecID: proto.ChatHandoffAct, Confirm: "y", Text: toCodex})
+			},
+			end:  func(t *testing.T, r *handoffRig) { r.unpair(t) },
+			want: phoneIsGone,
+		},
+		"a phone of the desk": {
+			begin: func(t *testing.T, r *handoffRig) proto.Result {
+				x, _ := r.s.sessionAt("%1")
+				return r.s.chatAct(t.Context(), r.desk, "", proto.Act{ID: sample.PhoneID(x), RecID: proto.ChatHandoffAct, Person: true, Confirm: "y", Text: toCodex, Which: pocketDevice})
+			},
+			end: func(t *testing.T, r *handoffRig) {
+				// The desk dialed again: its word comes by another link.
+				res := r.s.chatAct(t.Context(), &client{relay: true}, "", proto.Act{RecID: proto.ModeRevokedAct, Person: true, Text: pocketDevice})
+				if res.Err != "" {
+					t.Fatalf("the desk's word: %+v", res)
+				}
+			},
+			want: phoneIsGone,
+		},
+		"the desk's link ends": {
+			begin: func(t *testing.T, r *handoffRig) proto.Result { return r.handOff(t, "%1", toCodex) },
+			end: func(_ *testing.T, r *handoffRig) {
+				r.s.leave(r.desk)
+				r.s.endPicks(r.desk, "", deskGone)
+			},
+			want: deskIsGone,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := handoffTest(t)
+			r.works()
+			id := started(t, c.begin(t, r))
+			c.end(t, r)
+			if got := r.records(); len(got) != 1 || got[0].Step != 0 || got[0].Err != "" {
+				t.Fatalf("before the turn's end: %+v", got)
+			}
+			r.rests()
+			r.s.restWork(t.Context(), time.Now())
+			r.ended(t, "%1")
+			if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Err != c.want || got[0].Step != 0 {
+				t.Fatalf("the record = %+v, want the error %q", got, c.want)
+			}
+			if ran := r.launches(); len(ran) != 0 {
+				t.Fatalf("ran %q", ran)
+			}
+			r.oldAgentRuns(t)
+			// It does not run at a later rest.
+			r.s.restWork(t.Context(), time.Now())
+			if ran := r.launches(); len(ran) != 0 {
+				t.Fatalf("a later rest ran %q", ran)
+			}
+		})
+	}
+}
+
+// A pick that comes by a link the desk has ended already never runs.
+func TestAHandOffByAnEndedLinkDoesNotRun(t *testing.T) {
+	r := handoffTest(t)
+	r.s.leave(r.desk)
+	r.s.endPicks(r.desk, "", deskGone)
+	id := started(t, r.handOff(t, "%1", toCodexNow))
+	r.ended(t, "%1")
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Err != deskIsGone {
+		t.Fatalf("the record = %+v, want the error %q", got, deskIsGone)
+	}
+	if ran := r.launches(); len(ran) != 0 {
+		t.Fatalf("ran %q", ran)
+	}
+	r.oldAgentRuns(t)
+}
+
+func TestAPhoneUnpairedDuringTheRecordWaitGetsNoSwitch(t *testing.T) {
+	r := handoffTest(t)
+	typed := r.waitsForRecord(t)
+	phone := r.pocket(t)
+	x, _ := r.s.sessionAt("%1")
+	a := proto.Act{ID: sample.PhoneID(x), RecID: proto.ChatHandoffAct, Confirm: "y", Text: toCodex}
+	id := started(t, r.s.chatAct(t.Context(), phone, pocketDevice, a))
+	within(t, typed, "request for the task record")
+	if got := r.records(); len(got) != 1 || got[0].Step != 1 || got[0].Err != "" {
+		t.Fatalf("the hand off does not wait for the record: %+v", got)
+	}
+
+	r.unpair(t)
+	// The phone that is gone ends no wait.
+	a.Text = toCodexNow
+	if res := r.s.chatAct(t.Context(), phone, pocketDevice, a); res.Err != notPaired || len(refreshes(r.s)) != 1 {
+		t.Fatalf("hand off now from a phone that is not paired: %+v", res)
+	}
+	// The builder's console does: the switch goes on to its respawn.
+	if res := r.s.act(t.Context(), switchNowAct("%1")); res.Err != "" {
+		t.Fatalf("switch now: %+v", res)
+	}
+	r.ended(t, "%1")
+
+	if ran := r.launches(); len(ran) != 0 {
+		t.Fatalf("ran %q, want no respawn", ran)
+	}
+	r.oldAgentRuns(t)
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Err != phoneIsGone {
+		t.Fatalf("the record = %+v, want the error %q", got, phoneIsGone)
+	}
+	if r.s.switching("%1") {
+		t.Error("the refused switch left its mark")
+	}
+}
+
+func TestCancelWithAnIdThatWasNotListedIsRefused(t *testing.T) {
+	r := handoffTest(t)
+	phone := r.pocket(t) // the list it got has no hand off yet
+	r.works()
+	id := started(t, r.handOff(t, "%1", toCodex))
+	cancel := proto.Act{ID: id, RecID: proto.ChatHandoffCancelAct}
+	if res := r.s.chatAct(t.Context(), phone, pocketDevice, cancel); res.Err != notOnList || !res.Refused {
+		t.Errorf("a record's id the phone was not listed: %+v, want %q", res, notOnList)
+	}
+	if res := r.s.chatAct(t.Context(), phone, "ba9876543210", cancel); res.Err != notPaired || !res.Refused {
+		t.Errorf("a phone that is not paired: %+v, want %q", res, notPaired)
+	}
+	if res := r.cancel(t, "0123456789ab"); res.Err != notOnList || !res.Refused {
+		t.Errorf("an id of no record: %+v, want %q", res, notOnList)
+	}
+	if res := r.s.act(t.Context(), proto.Act{ID: id, RecID: proto.ChatHandoffCancelAct, Console: true, Confirm: "y"}); res.Err == "" {
+		t.Errorf("a cancel outside the chat acts: %+v", res)
+	}
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 0 || got[0].Err != "" {
+		t.Fatalf("a refused cancel changed the record: %+v", got)
+	}
+
+	// Once its list names the record, the phone drops it.
+	r.s.noteListed(proto.Phone(r.s.State().Doc, r.s.hostName()))
+	if res := r.s.chatAct(t.Context(), phone, pocketDevice, cancel); res.Err != "" {
+		t.Fatalf("the cancel of a listed record: %+v", res)
+	}
+	if got := r.records(); len(got) != 0 {
+		t.Fatalf("the records after the cancel = %+v", got)
+	}
+}
+
+// TestAFarHandOffKeepsItsPhone: the host that owns a session has only the
+// desk's word for the phone. The desk names it with the hand off (the host
+// reads it in TestAWaitingHandOffEndsWithItsPhonesPairing), and keeps it
+// to say when its pairing ends.
+func TestAFarHandOffKeepsItsPhone(t *testing.T) {
+	rig := newPhoneRig(t, nil, working(viewAPI))
+	pairPocket(t, rig.desk.Home)
+	p := readPhone(helloOver(t, rig.desk, 0, chatHello))
+	eventually(t, "the phone lists the session", func() bool { return len(p.views()) == 1 })
+	kept := func() bool {
+		rig.desk.mu.Lock()
+		defer rig.desk.mu.Unlock()
+		return rig.desk.farPhones[farPhone{"build-box", pocketDevice}]
+	}
+	// The host answers for its own accounts: only the desk's part is read here.
+	a := proto.Act{RecID: proto.ChatHandoffAct, ID: sample.PhoneID(viewAPI), Host: "build-box", Text: `{"agent":"codex","account":"default"}`}
+	p.act(t, "of today", a)
+	if kept() {
+		t.Fatal("the desk keeps the phone of a hand off with no record")
+	}
+	a.Text = toCodex
+	p.act(t, "after this turn", a)
+	if !kept() {
+		t.Fatal("the desk does not keep the phone of a far hand off")
 	}
 }

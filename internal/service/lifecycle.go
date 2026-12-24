@@ -403,17 +403,21 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	if s.handingOff(pane) {
 		return refuseText("switching already")
 	}
-	return s.switchAgentSteps(ctx, pane, a, nil)
+	return s.switchAgentSteps(ctx, pane, a, nil, nil)
 }
 
 // switchAgentSteps is switchAgent for a hand off that shows its steps:
 // step, when not nil, gets each of 1 to 3 as it begins. To another agent:
 // 1 before the record refresh, 2 before the respawn, 3 once it ran. To
 // another account: 1 before the respawn, 2 and 3 once the move copied the
-// conversation.
-func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int)) proto.Result {
+// conversation. allow, when not nil, is asked right before the respawn: its
+// error refuses the switch, and the old agent runs on.
+func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int), allow func() error) proto.Result {
 	if step == nil {
 		step = func(int) {}
+	}
+	if allow == nil {
+		allow = func() error { return nil }
 	}
 	if a.Confirm != "y" {
 		return refuseText("needs confirm")
@@ -589,12 +593,19 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 		}
 	}
 	s.mu.Unlock()
-	if move {
+	var res proto.Result
+	barred := allow()
+	switch {
+	case barred != nil:
+		res = refuse(barred) // what follows puts the seat back as it was
+		_ = os.RemoveAll(bundle)
+	case move:
 		step(1)
-	} else {
+		res = s.Actions.Do(ctx, act, "y")
+	default:
 		step(2)
+		res = s.Actions.Do(ctx, act, "y")
 	}
-	res := s.Actions.Do(ctx, act, "y")
 	release()
 	if res.Err != "" || len(res.Ran) < len(act.Steps) {
 		untrust()
@@ -616,6 +627,7 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 			res.Err = strings.Join(res.Skipped, "; ")
 			res.Skipped = nil
 			res.Refused = len(res.Ran) == 0
+		case barred != nil:
 		case len(res.Ran) == len(act.Steps)-1:
 			res.Err += ": the pane may have no agent now"
 		}

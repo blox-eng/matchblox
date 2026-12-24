@@ -896,9 +896,11 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// restWork is what waits for a session's rest. A queued mode switch goes
-// first: a line typed then starts a turn, and the mode applies to it.
+// restWork is what waits for a session's rest. A hand off goes first: the
+// old agent takes no mode and no line then. A queued mode switch goes
+// before a line: the line starts a turn, and the mode applies to it.
 func (s *Service) restWork(ctx context.Context, now time.Time) {
+	s.handoffsAtRest(ctx)
 	s.switchModesAtRest(ctx)
 	s.deliverAtRest(now)
 }
@@ -1725,7 +1727,8 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch {
 		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,
-			a.RecID == proto.ChatViewAct, a.RecID == proto.ModeRevokedAct, strings.HasPrefix(a.RecID, proto.ModePrefix):
+			a.RecID == proto.ChatHandoffCancelAct, a.RecID == proto.ChatViewAct, a.RecID == proto.ModeRevokedAct,
+			strings.HasPrefix(a.RecID, proto.ModePrefix):
 			go func(id string) {
 				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
 				res.ActID = id
