@@ -510,3 +510,19 @@ this ships in the next pull request`.
   the third. Reason: the callers of `moveSays` need no change.
 - Before Task 1, the first full run of the suite had one failure and the
   second had none. The output was cut, so the test is not named.
+- Task 4: the record is `state.Handoff`, with the alias
+  `proto.HandoffRecord`. Reason: `proto.Handoff` is a function already,
+  and `proto` imports `state`.
+- Task 4: a hand off to a row with `No` is refused on the host with the
+  row's words. Reason: a row that cannot help takes no pick.
+- Task 5: every place that reads a row's id resolves a record's id, not
+  only `chatAct` and `listedSession`: the terminal open, the chat open,
+  the desk's relays and the answer tickets. The row of a pane with no
+  agent goes first in its group.
+- Tasks 6 and 7, from the commit security review of Task 4: the phone's
+  pairing is checked again right before the old agent is replaced, a far
+  host learns of a removed phone as it does for a mode pick, and a record
+  ends when the new agent is seen, so a finished hand off does not hold
+  the pane.
+- Task 7: the terminal opens on a failed hand off by the record's id.
+  Reason: the failure card offers "Open terminal".
