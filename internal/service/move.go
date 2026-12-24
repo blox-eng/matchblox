@@ -112,6 +112,7 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 		return nil, "", 0, err
 	}
 	m.Report, m.Up = moveSays(dir)
+	m.Copied = moveCopied(dir)
 	spec := filepath.Join(dir, "move.json")
 	if err := m.Save(spec); err != nil {
 		return nil, "", 0, errors.Join(err, os.RemoveAll(dir))
@@ -124,6 +125,10 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 func moveSays(dir string) (report, up string) {
 	return filepath.Join(dir, "report"), filepath.Join(dir, "up")
 }
+
+// moveCopied is the file in a move's folder that its pane makes once the
+// copy is complete.
+func moveCopied(dir string) string { return filepath.Join(dir, "copied") }
 
 // moved waits for the word of the move in dir, and is why it did not go
 // through: "" when the agent is up on the new account. back: the move says it

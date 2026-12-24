@@ -46,6 +46,9 @@ type Move struct {
 	OldStart     uint64   `json:"old_start"`
 	Report       string   `json:"report"` // the file a move that went back writes why to
 	Up           string   `json:"up"`     // the file it makes once the agent is up on To
+	// Copied is the file it makes once the copy is complete, before the
+	// agent starts on To. Empty: none.
+	Copied string `json:"copied,omitempty"`
 }
 
 // Save writes m for RunMove, readable by its owner only.
@@ -114,6 +117,11 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	if _, err := CopyConversation(m.From, m.To, m.Conversation, time.Now()); err != nil {
 		why = "the conversation did not copy: " + err.Error()
 	} else {
+		if m.Copied != "" {
+			if err := os.WriteFile(m.Copied, nil, 0o600); err != nil {
+				tell(errOut, err.Error())
+			}
+		}
 		code, up := m.agent(m.New, m.To, in, out, errOut, limit, m.Up)
 		if up || code == 0 {
 			return code

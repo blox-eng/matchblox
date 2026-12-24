@@ -506,4 +506,7 @@ this ships in the next pull request`.
 
 ## Changes during build
 
-(none)
+- Task 3: `moveSays` keeps its two paths, and `moveCopied(dir)` names
+  the third. Reason: the callers of `moveSays` need no change.
+- Before Task 1, the first full run of the suite had one failure and the
+  second had none. The output was cut, so the test is not named.
