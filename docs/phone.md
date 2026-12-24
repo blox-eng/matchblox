@@ -852,9 +852,11 @@ See [`A` in Keys](keys.md).
 The app's hand off asks the host, not the console. A host of this version
 answers with more, to an app that asks for it:
 
-- **The choices** are every account the host knows for Claude Code and
-  Codex, each with its login and its limits, and one row for any other
-  agent. An account that no session runs on shows its last reading and the
+- **The choices** are every account the host knows of each other agent
+  that has accounts (Claude Code and Codex), each with its login and its
+  limits, and one row for any other agent. Another account of the running
+  agent is offered for Claude Code only: a Codex session gets no Codex
+  row. An account that no session runs on shows its last reading and the
   time of it. A row that cannot help says why and takes no hand off: `Same
   login as work. The limits are the same.` or `Not signed in.`
 - **A hand off** answers at once and runs under one record. The list shows
@@ -864,18 +866,21 @@ answers with more, to an app that asks for it:
   conversation is copied, the agent starts.
 - **After this turn or now.** A hand off of a working session waits for the
   turn's end, and `chat-handoff-cancel` drops it. `now` stops the turn.
-- **A note** of one line, at most 333 characters, goes after the handoff.
+- **A note** of one line, at most 333 characters, goes to another agent,
+  after the handoff. A move to another account carries none: the
+  conversation goes with it.
 - **A start that fails** shows the last lines of the pane, which stays
   for that. `chat-restart` starts the old agent again with its
   conversation. A move that fails goes back to the old account by itself.
-  A failed hand off stays in the list for one hour, or until you put it
-  away.
+  A failed hand off stays in the list for one hour, while the service
+  runs, or until you put it away. It goes too when an agent shows in the
+  pane after all.
 - **A phone that is removed** ends its hand offs that have not replaced
   the agent yet.
 
 The host refuses a hand off of a session that asks, a pick of the same
-login, and a note that is too long. An older app gets the answers of
-before.
+login, a note that is too long, and a note on a move. An older app gets
+the answers of before.
 
 ## The phone layout
 
