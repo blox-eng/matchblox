@@ -90,14 +90,7 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	}
 	switch a.RecID {
 	case proto.ChatDestinationsAct:
-		destinations := proto.ChatDestinations{Pane: x.Pane, Choices: []proto.ChatDestination{}}
-		for _, agent := range s.startable() {
-			if agent == x.Agent {
-				continue
-			}
-			account, _ := s.switchAccount(agent)
-			destinations.Choices = append(destinations.Choices, proto.ChatDestination{Agent: agent, Account: account})
-		}
+		destinations := s.destinations(x, a.Text == proto.ChatFull)
 		s.mu.Lock()
 		if report := s.cur.Ships; report != nil && x.SessionID != "" {
 			for _, pr := range report.Ships {

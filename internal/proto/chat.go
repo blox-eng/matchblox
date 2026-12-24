@@ -1,20 +1,46 @@
 package proto
 
+import "time"
+
 const (
 	ChatSendAct         = "chat-send"
 	ChatDestinationsAct = "chat-destinations"
 	ChatHandoffAct      = "chat-handoff"
 )
 
+// ChatFull is the Act.Text of chat-destinations from an app that reads
+// every account, its login and its limits. Without it the answer names one
+// account an agent.
+const ChatFull = "full"
+
+// ChatDestination is one choice of a hand off: an agent on an account.
+// Only a full answer holds more than the two.
 type ChatDestination struct {
 	Agent   string `json:"agent"`
 	Account string `json:"account"`
+	// Login is the email and the plan, as state.Login.Login.
+	Login  string       `json:"login,omitempty"`
+	Meters []PhoneMeter `json:"meters,omitempty"`
+	// AsOf is when the meters were read. Zero: they are live.
+	AsOf time.Time `json:"as_of,omitzero"`
+	// Keeps: the conversation stays.
+	Keeps bool `json:"keeps,omitempty"`
+	// Most: the most room in its week, of the choices that keep the
+	// conversation.
+	Most bool `json:"most,omitempty"`
+	// No is why the row takes no pick, and Fix what to do about it.
+	No  string `json:"no,omitempty"`
+	Fix string `json:"fix,omitempty"`
 }
 
 type ChatDestinations struct {
 	Pane         string            `json:"pane"`
 	Choices      []ChatDestination `json:"choices"`
 	PullRequests []ChatPullRequest `json:"pull_requests,omitempty"`
+	// Now is what the session runs on, and State is rests, works or asks:
+	// only in a full answer.
+	Now   *ChatDestination `json:"now,omitempty"`
+	State string           `json:"state,omitempty"`
 }
 
 type ChatPullRequest struct {
