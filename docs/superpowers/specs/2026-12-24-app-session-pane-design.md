@@ -297,3 +297,9 @@ privacy page says so.
 
 The exact field names, the Swift view names, and the motion, inside
 `DESIGN.md` §5.
+
+## Rulings
+
+- 2026-12-24: spec approved. Decided by: owner.
+- 2026-12-24: part 1 ships as two pull requests, the host and then the
+  app. Decided by: the builder, because an app of today keeps its answers.
