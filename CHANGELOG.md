@@ -6,6 +6,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A message from another agent is a card in the chat.** Pocket and the Mac
+  show who sent it to whom, the time and the whole text, with its line breaks.
+  A long one opens in place. A line you type yourself stays your own words.
+
 ### Fixed
 
 - **The live chat shows the conversation, not "Couldn't read this entry".**

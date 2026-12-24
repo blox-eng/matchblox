@@ -51,4 +51,19 @@ final class ChatWireTests: XCTestCase {
         XCTAssertEqual(try keys(ChatOpen(id: "a1b2c3d4e5f6", n: 40)), ["id", "n"], "the desk's own session sends no host")
         XCTAssertEqual(try keys(ChatResume(id: "a1b2c3d4e5f6", host: "build-box", n: 40, after: "1:2|u1#0")), ["id", "host", "n", "after"])
     }
+
+    /// The app asks for messages between agents: `"messages":true`, as proto.ChatOpen reads it.
+    func testChatAsksForMessages() throws {
+        XCTAssertEqual(try keys(ChatOpen(id: "a1", n: 40, messages: true)), ["id", "n", "messages"])
+        XCTAssertEqual(try keys(ChatResume(id: "a1", n: 40, after: "1:2|u1#0", messages: true)), ["id", "n", "after", "messages"])
+        XCTAssertEqual(
+            try decode(ChatOpen.self, #"{"id":"a1","n":40,"messages":true}"#),
+            ChatOpen(id: "a1", n: 40, messages: true)
+        )
+        let message = #"{"id":"u9#0","at":"7:3","kind":"message","text":"line one\nline two","extra":{"from":"api","pane":"%3","to":"web-cart","id":"m1","time":"2026-12-23T10:00:00Z"},"segment":7}"#
+        XCTAssertEqual(try decode(ChatEntry.self, message), ChatEntry(
+            id: "u9#0", at: "7:3", kind: "message", text: "line one\nline two",
+            extra: ["from": "api", "pane": "%3", "to": "web-cart", "id": "m1", "time": "2026-12-23T10:00:00Z"], segment: 7
+        ))
+    }
 }
