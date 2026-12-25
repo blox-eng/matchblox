@@ -8,10 +8,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Added
 
-- **A message from another agent is a card in the chat.** Pocket and the Mac
-  show who sent it to whom, the time and the whole text, with its line breaks.
-  A long one opens in place. A line you type yourself stays your own words.
-- **A host tells the app every account, with its login and limits.** A hand
+- **Another agent's message is a card.** Pocket and the Mac show who sent
+  it to whom, the time and the whole text, with its line breaks. A long one
+  opens in place. A line you type yourself stays your own words.
+
+## [0.93.0] - 2026-12-25
+
+### Added
+
+- **A host lists every account's limits.** The app gets each login too. A hand
   off from the app can go to another Claude Code account and keep the
   conversation. It runs step by step, waits for the turn's end when you ask,
   and a start that fails offers the old agent again. The app that shows this
@@ -3022,7 +3027,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.92.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.93.0...HEAD
+[0.93.0]: https://github.com/blox-eng/matchblox/compare/v0.92.1...v0.93.0
 [0.92.1]: https://github.com/blox-eng/matchblox/compare/v0.92.0...v0.92.1
 [0.92.0]: https://github.com/blox-eng/matchblox/compare/v0.91.0...v0.92.0
 [0.91.0]: https://github.com/blox-eng/matchblox/compare/v0.90.1...v0.91.0
