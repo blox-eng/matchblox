@@ -85,14 +85,9 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 		return nil, "", 0, fmt.Errorf("the conversation did not copy: %w. %s stays on %s", err, x.Name, m.FromName)
 	}
 	resume := append([]string{s.agentBin("claude"), "--resume", x.SessionID}, "--name", x.Name)
-	var env []string
-	if record := s.managedRecord(x); record != "" {
-		bundle := filepath.Dir(record)
+	env, bundle := s.matchKeeps(x)
+	if bundle != "" {
 		resume = append(resume, "--add-dir", bundle, "--append-system-prompt", matchBootstrap(bundle))
-		env = append(env, matchContextEnv+"="+filepath.Join(bundle, "awareness.md"))
-		hold, unheld := s.holdEnv(bundle)
-		env = append(env, hold...)
-		s.setUnheld(x.Name, unheld)
 	}
 	on := func(folder string) []string {
 		argv := []string{"env", "-u", "CLAUDE_CONFIG_DIR"}
@@ -118,6 +113,22 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 		return nil, "", 0, errors.Join(err, os.RemoveAll(dir))
 	}
 	return []string{exe, accounts.MoveRun, spec}, dir, copied, nil
+}
+
+// matchKeeps is what a match's agent keeps when matchblox starts it again
+// in its pane: env, the variables that name its brief and hold its pushes
+// for the review, and bundle, the folder of its brief and record. Both are
+// empty for a session matchblox keeps no record of.
+func (s *Service) matchKeeps(x sample.Session) (env []string, bundle string) {
+	record := s.managedRecord(x)
+	if record == "" {
+		return nil, ""
+	}
+	bundle = filepath.Dir(record)
+	env = []string{matchContextEnv + "=" + filepath.Join(bundle, "awareness.md")}
+	hold, unheld := s.holdEnv(bundle)
+	s.setUnheld(x.Name, unheld)
+	return append(env, hold...), bundle
 }
 
 // moveSays are the files in a move's folder that its pane writes: why it

@@ -612,7 +612,7 @@ func (s *Service) paneRuns(pane string) (bool, error) {
 
 // restartArgv is the command that starts old's agent again, run as bin:
 // behind its account's environment, with its conversation when it has
-// one, under its session's name.
+// one, under its session's name, and with what its match keeps.
 func (s *Service) restartArgv(old sample.Session, bin string) []string {
 	agent := []string{bin}
 	var env []string
@@ -630,6 +630,17 @@ func (s *Service) restartArgv(old sample.Session, bin string) []string {
 	}
 	if old.Agent == "claude" {
 		agent = append(agent, "--name", old.Name)
+	}
+	// A restart is a start by matchblox: the match's pushes wait for the
+	// review as before, and its agent reads its brief.
+	if keeps, bundle := s.matchKeeps(old); bundle != "" {
+		if len(env) == 0 {
+			env = []string{"env"}
+		}
+		env = append(env, keeps...)
+		if old.Agent == "claude" {
+			agent = append(agent, "--add-dir", bundle, "--append-system-prompt", matchBootstrap(bundle))
+		}
 	}
 	return append(env, guardArgv(s.guardLink(), s.goos(), old.Agent, old.Name, agent)...)
 }

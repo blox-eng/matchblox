@@ -1748,3 +1748,29 @@ func TestANoteOnAMoveIsRefused(t *testing.T) {
 	started(t, r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"now"}`))
 	r.ended(t, "%1")
 }
+
+// A restart is a start by matchblox: the agent's pushes wait for the review
+// as before, and it reads its brief.
+func TestARestartedAgentKeepsItsHoldAndItsBrief(t *testing.T) {
+	r := handoffTest(t)
+	bundle := filepath.Join(r.s.matchContextRoot(), "match-1")
+	id := r.failed(t, func(x *sample.Session) { x.MatchContext = filepath.Join(bundle, "awareness.md") })
+	before := len(r.launches())
+	if res := r.restart(t, id); res.Err != "" {
+		t.Fatalf("the restart: %+v", res)
+	}
+	ran := r.launches()[before:]
+	if len(ran) != 1 {
+		t.Fatalf("ran %q, want one respawn", ran)
+	}
+	line := strings.Join(ran[0], " ")
+	hold, _ := r.s.holdEnv(bundle)
+	if len(hold) == 0 {
+		t.Fatal("the rig gives no hold to compare with")
+	}
+	for _, want := range append(hold, matchContextEnv+"="+filepath.Join(bundle, "awareness.md"), "--add-dir "+bundle, "--append-system-prompt "+matchBootstrap(bundle)) {
+		if !strings.Contains(line, want) {
+			t.Errorf("the restart ran %q, without %q", line, want)
+		}
+	}
+}
