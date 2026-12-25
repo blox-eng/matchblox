@@ -38,11 +38,24 @@ struct ChatTranscriptView: View {
     @State private var sent = 0
     @State private var operationIssue: String?
     @State private var operationInProgress = false
-    @State private var choosingDestination = false
     @State private var destinations: ChatDestinations?
-    @State private var destination: ChatDestination?
+    /// The hand off's sheet: its model stays while the sheet closes.
+    @State private var sheet: HandoffSheetModel?
+    @State private var sheetShown = false
     @State private var waitingFor: ChatDestination?
     @State private var handoffSourceID: String?
+    /// The session's name and pane, as the list last named them.
+    @State private var name: String?
+    @State private var pane: String?
+    /// The id of the record the host answered a hand off with, until the list shows its row.
+    @State private var startedRecord: String?
+    /// The pane's row while it carries a hand off: its id is the record's.
+    @State private var handoffRow: PhoneSession?
+    /// The hand off that ended with the new agent up, as a line in the chat.
+    @State private var arrival: HandoffArrival?
+    @State private var droppingHandoff = false
+    /// Counts each "Not now", so the card before the limit is read again.
+    @State private var limitHides = 0
     @State private var pendingSelectedSession: String?
     @State private var followsLatest = true
     @State private var hasNewMessages = false
@@ -55,7 +68,17 @@ struct ChatTranscriptView: View {
     /// The agent waits on a permission whose menu its machine could not read.
     @State private var needsPermission = false
 
-    private var activeID: String { handoffSourceID ?? currentID ?? session }
+    /// The id the chat follows: the record's while a hand off lives, else the session's.
+    private var activeID: String { handoffSourceID ?? handoffRow?.id ?? currentID ?? session }
+    private var handoffCard: HandoffCardModel? {
+        handoffRow.flatMap { HandoffCardModel(session: $0) }
+    }
+
+    /// The host's name, for the sheet's words.
+    private var hostName: String {
+        if let machine, !machine.isEmpty { return machine }
+        return core.name
+    }
     private var needsAnswer: Bool {
         if let feed, Self.asks(feed) { return true }
         return needsPermission
@@ -120,6 +143,7 @@ struct ChatTranscriptView: View {
         }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
+        .sheet(isPresented: $sheetShown) { handoffSheet }
         .task(id: opened ? "\(activeID)#\(revision)" : nil) {
             guard opened else { return }
             await follow(activeID)
@@ -133,11 +157,13 @@ struct ChatTranscriptView: View {
                 await readSession()
             }
         }
-        .task(id: visible && contextOpen.wrappedValue ? activeID : nil) {
-            guard visible, contextOpen.wrappedValue else { return }
+        // The choices of a hand off, with each account's limits: read when the chat shows, when
+        // its details open, and every 5 minutes. A failure is said only in the open details.
+        .task(id: visible ? "\(activeID)#\(contextOpen.wrappedValue)" : nil) {
+            guard visible else { return }
             let id = activeID
             while !Task.isCancelled {
-                if !operationInProgress && waitingFor == nil {
+                if !operationInProgress && waitingFor == nil && handoffRow == nil {
                     do {
                         let next = try await core.chatDestinations(id: id, machine: machine)
                         if !Task.isCancelled, id == activeID {
@@ -148,10 +174,12 @@ struct ChatTranscriptView: View {
                             }
                         }
                     } catch {
-                        if !Task.isCancelled, id == activeID, destinations == nil { showOperationError(error) }
+                        if !Task.isCancelled, id == activeID, destinations == nil, contextOpen.wrappedValue {
+                            showOperationError(error)
+                        }
                     }
                 }
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(300))
             }
         }
     }
@@ -186,7 +214,7 @@ struct ChatTranscriptView: View {
                     .transition(reduceMotion ? AnyTransition.opacity : .move(edge: .top).combined(with: .opacity))
             }
             if let feed, !feed.entries.isEmpty || !feed.sending.isEmpty || feed.working || feed.prompt != nil
-                || !feed.chosen.isEmpty || choosingDestination || needsPermission {
+                || !feed.chosen.isEmpty || handoffRow != nil || arrival != nil || needsPermission {
                 messages(feed)
                 if let line = stateLine(feed.state) {
                     chatNotice(line, terminalFallback: true)
@@ -213,11 +241,62 @@ struct ChatTranscriptView: View {
                     .transition(entryTransition)
             }
             if !needsAnswer && feed?.state != .needsUpdate {
+                if let limit = limitCard {
+                    LimitCard(
+                        model: limit,
+                        onContinue: { most in Task { await openSheet(pick: most) } },
+                        onOtherChoices: { Task { await openSheet() } },
+                        onNotNow: { hide(limit) }
+                    )
+                    .frame(maxWidth: 620)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity)
+                    .disabled(operationInProgress)
+                    .transition(entryTransition)
+                }
                 composer.fixedSize(horizontal: false, vertical: true)
             }
         }
         .animation(entryMotion, value: feed?.progress == nil)
         .animation(entryMotion, value: feed?.todo == nil)
+        .animation(entryMotion, value: limitCard)
+    }
+
+    /// The card before the limit, for the account the session runs on. It does not show during
+    /// a hand off, and "Not now" hides it until the host's forecast changes.
+    private var limitCard: LimitCardModel? {
+        _ = limitHides
+        guard handoffRow == nil, waitingFor == nil, let destinations, let account = destinations.now?.account else {
+            return nil
+        }
+        let hidden = UserDefaults.standard.object(forKey: limitKey(account)) as? Date
+        return LimitCardModel(destinations, hidden: hidden, now: Date())
+    }
+
+    private func limitKey(_ account: String) -> String {
+        "limit-card-hidden|\(core.name)|\(machine ?? "")|\(account)"
+    }
+
+    private func hide(_ card: LimitCardModel) {
+        guard let account = destinations?.now?.account else { return }
+        UserDefaults.standard.set(card.out, forKey: limitKey(account))
+        limitHides += 1
+    }
+
+    @ViewBuilder private var handoffSheet: some View {
+        if let model = sheet {
+            HandoffSheet(
+                model: Binding(get: { sheet ?? model }, set: { sheet = $0 }),
+                busy: operationInProgress,
+                onStart: { pick in Task { await start(pick) } },
+                onShowQuestion: {
+                    sheetShown = false
+                    jumpToLatest += 1
+                },
+                onCancel: { sheetShown = false }
+            )
+        }
     }
 
     /// The words of a chat that cannot show: nil while it can.
@@ -285,16 +364,17 @@ struct ChatTranscriptView: View {
                         Text(AgentMark.name(agent) ?? agent)
                     }
                 }
-                if let destinations {
-                    ForEach(destinations.choices, id: \.self) { choice in
-                        Button(destinationTitle(choice)) { Task { await handoff(choice) } }
-                            .buttonStyle(.borderless)
-                            .disabled(operationInProgress || waitingFor != nil || needsAnswer)
-                    }
-                } else {
-                    Button("Load handoff destinations") { Task { await loadDestinations() } }
-                        .disabled(operationInProgress)
+                Button {
+                    Task { await openSheet() }
+                } label: {
+                    Text("Hand off")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
+                .disabled(operationInProgress || waitingFor != nil || handoffRuns
+                    || (needsAnswer && destinations?.isFull != true))
+                .accessibilityIdentifier("chat-context-handoff")
                 Text("Pull requests").font(.headline)
                 if let pulls = destinations?.pullRequests {
                     ForEach(pulls, id: \.self) { pr in
@@ -343,6 +423,9 @@ struct ChatTranscriptView: View {
                             .onDisappear { askedOlder = false }
                     }
                     let rows = ChatRow.rows(feed.entries)
+                    if let arrival, arrival.atTop {
+                        HandoffArrivalLine(text: arrival.line)
+                    }
                     ForEach(rows) { row in
                         ChatEntryRow(
                             row: row, agent: currentAgent ?? agent, editLabel: feed.mode?.editLabel ?? "Changed",
@@ -354,6 +437,9 @@ struct ChatTranscriptView: View {
                             ChatChoiceRow(text: chosen.text, settled: true)
                                 .id(chosen.id)
                                 .transition(.opacity)
+                        }
+                        if let arrival, !arrival.atTop, Self.holds(row, arrival.after) {
+                            HandoffArrivalLine(text: arrival.line)
                         }
                     }
                     ForEach(feed.chosen.filter { chosen in !rows.contains { Self.holds($0, chosen.after) } }) { chosen in
@@ -384,7 +470,16 @@ struct ChatTranscriptView: View {
                         Text("Open Terminal to see the command and answer its permission prompt.")
                             .foregroundStyle(Theme.muted)
                     }
-                    if choosingDestination && !needsAnswer { handoffChoices }
+                    if let arrival, !arrival.atTop, !rows.contains(where: { Self.holds($0, arrival.after) }) {
+                        HandoffArrivalLine(text: arrival.line)
+                    }
+                    if let card = handoffCard {
+                        HandoffCard(
+                            model: card, busy: operationInProgress, offersTerminal: onOpenTerminal != nil,
+                            onDismiss: { act(.drop) }
+                        ) { act($0) }
+                        .transition(entryTransition)
+                    }
                     Color.clear.frame(height: 1).id("live-chat-end")
                 }
                 .environment(\.openURL, OpenURLAction { url in
@@ -397,6 +492,8 @@ struct ChatTranscriptView: View {
                 .animation(entryMotion, value: feed.working)
                 .animation(entryMotion, value: feed.prompt?.id)
                 .animation(entryMotion, value: feed.chosen.map(\.id))
+                .animation(entryMotion, value: handoffRow?.id)
+                .animation(entryMotion, value: arrival)
                 .frame(maxWidth: 620, alignment: .leading)
                 .padding(22)
                 .frame(maxWidth: .infinity)
@@ -420,7 +517,12 @@ struct ChatTranscriptView: View {
                     followsLatest = false
                 }
             }
-            .onChange(of: feed.entries.last?.id) {
+            .onChange(of: feed.entries.last?.id) { last, next in
+                // The arrival's line stays over what the new agent says after it.
+                if let last, next != nil, var line = arrival, !line.atTop, line.after == nil {
+                    line.after = last
+                    arrival = line
+                }
                 if followsLatest {
                     reader.scrollTo("live-chat-end", anchor: .bottom)
                 } else {
@@ -453,8 +555,11 @@ struct ChatTranscriptView: View {
                         .padding(12)
                 }
             }
-            .onChange(of: choosingDestination) { _, open in
-                if open { reader.scrollTo("live-chat-end", anchor: .bottom) }
+            .onChange(of: handoffRow?.handoff) { _, record in
+                if record != nil { reader.scrollTo("live-chat-end", anchor: .bottom) }
+            }
+            .onChange(of: arrival?.line) { _, line in
+                if line != nil { reader.scrollTo("live-chat-end", anchor: .bottom) }
             }
             .onChange(of: feed.prompt?.id) { _, id in
                 if id != nil { reader.scrollTo("live-chat-end", anchor: .bottom) }
@@ -477,15 +582,74 @@ struct ChatTranscriptView: View {
         Task { await feed.older() }
     }
 
-    /// The snapshot's prompt and busy state of the session.
+    /// The snapshot's prompt and busy state of the session, and its pane's hand off. During a
+    /// hand off the list names the pane's row by the record's id, so the row is found by the id
+    /// the chat follows, then by the id the host answered the hand off with, then by its pane.
     private func readSession() async {
         let id = activeID
         let row = await core.chatSession(id: id)
+        var inPane = row
+        if inPane == nil, let startedRecord { inPane = await core.chatSession(id: startedRecord) }
+        if inPane == nil, let pane = pane ?? destinations?.pane {
+            inPane = await core.chatSession(pane: pane, on: machine)
+        }
         guard id == activeID, !Task.isCancelled else { return }
+        if let row {
+            name = row.name
+            if !row.pane.isEmpty { pane = row.pane }
+        }
         feed?.session(busy: row?.busy ?? false)
         feed?.session(prompt: row?.prompt)
         feed?.session(mode: row?.mode ?? "", next: row?.next ?? "", failed: row?.modeFailed ?? "")
         needsPermission = row?.permits == true && row?.prompt == nil
+        trackHandoff(inPane)
+    }
+
+    /// Keeps the pane's hand off as the list shows it. When its record is gone, the chat follows
+    /// the session the pane holds now, and says that the new agent arrived when it did. A record
+    /// that is gone with the session of before in the pane, or with none (the hand off was
+    /// dropped, or the service started again), leaves no card: the input is on again.
+    private func trackHandoff(_ row: PhoneSession?) {
+        let before = currentID ?? session
+        if let row, row.handoff != nil {
+            let appeared = handoffRow?.id != row.id
+            handoffRow = row
+            startedRecord = nil
+            // The terminal follows the record's id too: the old agent's own id ends with it.
+            if appeared, row.id != before { onHandoff(row.id, currentAgent ?? agent ?? row.agent) }
+            return
+        }
+        guard let ended = handoffRow?.handoff else {
+            // The hand off this chat started ended before the list showed its record.
+            if startedRecord != nil, let row, row.id != before {
+                startedRecord = nil
+                adopt(row)
+            }
+            return
+        }
+        handoffRow = nil
+        guard let row else { return }
+        guard row.id != before else {
+            // The session of before holds the pane: the terminal follows its id again.
+            onHandoff(row.id, currentAgent ?? agent ?? row.agent)
+            return
+        }
+        if ended.err.isEmpty, ended.step > 0, row.agent == ended.to.agent {
+            arrival = HandoffArrival(
+                line: HandoffCardModel.arrival(ended, at: Date()),
+                atTop: ended.kind == HandoffRecord.agentKind
+            )
+        }
+        adopt(row)
+    }
+
+    /// The chat goes on with the session the pane holds now.
+    private func adopt(_ row: PhoneSession) {
+        currentID = row.id
+        if !row.agent.isEmpty { currentAgent = row.agent }
+        pendingSelectedSession = nil
+        destinations = nil
+        onHandoff(row.id, row.agent)
     }
 
     /// The row an answer's line goes under: the entry it came after, or the call that folds it in.
@@ -509,32 +673,35 @@ struct ChatTranscriptView: View {
                     .transition(.opacity)
                     .accessibilityIdentifier("chat-mode-line")
             }
-            HStack(spacing: 8) {
-                if let feed, let mode = feed.mode {
-                    ChatModeChip(mode: mode, next: feed.next) { next, confirmed in
-                        _ = feed.switchMode(to: next, confirmed: confirmed)
+            VStack(alignment: .leading, spacing: 0) {
+                if let line = handoffCard?.inputLine {
+                    // The input is off while no agent can read it. The draft is kept.
+                    Text(line)
+                        .foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hair).allowsHitTesting(false) }
+                        .accessibilityIdentifier("chat-input-off")
+                } else {
+                    TextField(feed?.mode?.placeholder ?? "Message", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(send)
+                }
+                HStack(spacing: 8) {
+                    agentChip
+                    if let feed, let mode = feed.mode {
+                        ChatModeChip(mode: mode, next: feed.next) { next, confirmed in
+                            _ = feed.switchMode(to: next, confirmed: confirmed)
+                        }
                     }
-                }
-                TextField(feed?.mode?.placeholder ?? "Message", text: $draft)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(send)
-                Button {
-                    if choosingDestination {
-                        choosingDestination = false
-                        destination = nil
-                    } else {
-                        choosingDestination = true
-                        Task { await loadDestinations() }
+                    Spacer(minLength: 0)
+                    Button(action: send) {
+                        Image(systemName: "arrow.up").frame(minWidth: 36, minHeight: 44)
                     }
-                } label: {
-                    Image(systemName: "arrow.left.arrow.right").frame(minWidth: 36, minHeight: 44)
+                    .disabled(feed == nil || handoffCard?.inputLine != nil
+                        || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Send message")
                 }
-                .accessibilityLabel("Hand off")
-                Button(action: send) {
-                    Image(systemName: "arrow.up").frame(minWidth: 36, minHeight: 44)
-                }
-                .disabled(feed == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("Send message")
             }
             .padding(4)
             .modifier(ChatModeTint(color: feed?.mode?.color))
@@ -550,48 +717,113 @@ struct ChatTranscriptView: View {
         #endif
     }
 
-    private var handoffChoices: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Hand off this conversation").font(.headline)
-            if let destinations {
-                if destinations.choices.isEmpty {
-                    Text("No other agents are available on this host.").foregroundStyle(Theme.muted)
-                }
-                ForEach(destinations.choices, id: \.self) { choice in
-                    Button { destination = choice } label: {
-                        HStack {
-                            ChatAgentMark(agent: choice.agent)
-                            Text(destinationTitle(choice))
-                            Spacer()
-                            if destination == choice { Image(systemName: "checkmark") }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(destination == choice ? .isSelected : [])
-                }
+    /// A hand off runs its steps: no other starts, and the chip opens nothing.
+    private var handoffRuns: Bool {
+        guard let card = handoffCard else { return false }
+        return !card.waits && !card.failed
+    }
+
+    /// The agent and the account that carry the session. A tap opens the hand off's sheet; while
+    /// a hand off waits for the turn's end, the chip says so and a tap offers to drop it.
+    private var agentChip: some View {
+        let running = destinations?.now
+        let id = running?.agent ?? currentAgent ?? agent ?? ""
+        let account = running?.account ?? ""
+        let title = account.isEmpty ? (AgentMark.name(id) ?? (id.isEmpty ? "Hand off" : id)) : account
+        let card = handoffCard
+        let waits = card?.waits == true
+        return ChatAgentChip(agent: id, title: title, waits: waits ? HandoffCardModel.waitLine : nil) {
+            if waits {
+                droppingHandoff = true
+            } else {
+                Task { await openSheet() }
             }
-            HStack {
-                Button("Cancel") {
-                    choosingDestination = false
-                    destination = nil
-                }
-                Spacer()
-                if let destination {
-                    Button("Continue with " + destinationTitle(destination)) {
-                        Task { await handoff(destination) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.accent)
+        }
+        .disabled(handoffRuns)
+        .confirmationDialog(card?.title ?? "", isPresented: $droppingHandoff, titleVisibility: .visible) {
+            if let drop = card?.buttons.first(where: { $0.act == .drop }) {
+                Button(drop.title) { act(.drop) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    /// Reads the choices of now and opens the hand off's sheet on them, with `pick` picked when
+    /// it takes a pick. Nothing starts before the sheet's button.
+    private func openSheet(pick: ChatDestination? = nil) async {
+        await loadDestinations()
+        guard let destinations else { return }
+        if name == nil { name = await core.chatSession(id: activeID)?.name }
+        var model = HandoffSheetModel(destinations, session: name ?? "this session", host: hostName, now: Date())
+        if let pick, let row = model.choices.first(where: {
+            $0.destination.agent == pick.agent && $0.destination.account == pick.account
+        }) {
+            model.pick(row)
+        }
+        sheet = model
+        sheetShown = true
+        #if os(iOS)
+        contextOpen.wrappedValue = false
+        #endif
+    }
+
+    /// The sheet's button: the host starts the hand off and answers with its record's id. An
+    /// older host hands off as before the sheet, and answers when the switch is over.
+    private func start(_ pick: HandoffSheetModel.Start) async {
+        guard destinations?.isFull == true else {
+            await handoff(pick.destination)
+            return
+        }
+        guard !operationInProgress, waitingFor == nil else { return }
+        operationInProgress = true
+        operationIssue = nil
+        defer { operationInProgress = false }
+        do {
+            startedRecord = try await core.handoffChat(
+                to: pick.destination, note: pick.note, when: pick.when, id: activeID, machine: machine
+            )
+            sheetShown = false
+            arrival = nil
+            await readSession()
+        } catch {
+            sheetShown = false
+            showOperationError(error)
+        }
+    }
+
+    /// A button of the hand off's card. The host takes each act by the record's id.
+    private func act(_ act: HandoffCardModel.Act) {
+        guard let row = handoffRow, let record = row.handoff else { return }
+        let to = ChatDestination(agent: record.to.agent, account: record.to.account)
+        switch act {
+        case .terminal:
+            onOpenTerminal?()
+        case .retry:
+            Task { await openSheet(pick: to) }
+        case .drop:
+            Task { await operate { try await core.cancelHandoff(id: row.id, machine: machine) } }
+        case .restart:
+            Task { await operate { try await core.restartAgent(id: row.id, machine: machine) } }
+        case .now:
+            Task {
+                await operate {
+                    _ = try await core.handoffChat(to: to, note: "", when: ChatHandoff.now, id: row.id, machine: machine)
                 }
             }
         }
-        .disabled(operationInProgress)
-        .padding(12)
-        .background(Theme.wash, in: RoundedRectangle(cornerRadius: 8))
     }
 
-    private func destinationTitle(_ choice: ChatDestination) -> String {
-        (AgentMark.name(choice.agent) ?? choice.agent) + " · " + choice.account
+    private func operate(_ work: () async throws -> Void) async {
+        guard !operationInProgress else { return }
+        operationInProgress = true
+        operationIssue = nil
+        defer { operationInProgress = false }
+        do {
+            try await work()
+            await readSession()
+        } catch {
+            showOperationError(error)
+        }
     }
 
     private func loadDestinations() async {
@@ -616,8 +848,7 @@ struct ChatTranscriptView: View {
         do {
             try await core.handoffChat(to: choice, id: sourceID, machine: machine)
             waitingFor = choice
-            choosingDestination = false
-            destination = nil
+            sheetShown = false
             #if os(iOS)
             contextOpen.wrappedValue = false
             #endif
@@ -626,6 +857,7 @@ struct ChatTranscriptView: View {
             handoffSourceID = nil
             if let pendingSelectedSession { followSelectedSession(pendingSelectedSession) }
             pendingSelectedSession = nil
+            sheetShown = false
             showOperationError(error)
         }
     }
@@ -633,9 +865,16 @@ struct ChatTranscriptView: View {
     private func followSelectedSession(_ next: String) {
         guard currentID != next else { return }
         currentID = next
+        // The list names a pane in a hand off by its record's id: that is the same chat.
+        guard handoffRow?.id != next else { return }
         currentAgent = nil
         destinations = nil
-        destination = nil
+        sheetShown = false
+        handoffRow = nil
+        startedRecord = nil
+        arrival = nil
+        name = nil
+        pane = nil
     }
 
     private func followHandoff() async {
@@ -656,7 +895,7 @@ struct ChatTranscriptView: View {
     /// Shows the message at once as sending, and follows the chat down to it.
     private func send() {
         let line = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let feed, !line.isEmpty, waitingFor == nil, !needsAnswer else { return }
+        guard let feed, !line.isEmpty, waitingFor == nil, !needsAnswer, handoffCard?.inputLine == nil else { return }
         draft = ""
         feed.send(line)
         sent += 1
@@ -665,6 +904,14 @@ struct ChatTranscriptView: View {
 }
 
 
+
+/// The line of a hand off that ended with the new agent up. It shows over the new agent's own
+/// chat (`atTop`), or under the entry that was the last one when the next came (`after`).
+private struct HandoffArrival: Equatable {
+    let line: String
+    let atTop: Bool
+    var after: String?
+}
 
 struct ChatContextButton: View {
     @Binding var isOpen: Bool
