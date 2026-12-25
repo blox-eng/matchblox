@@ -871,7 +871,8 @@ answers with more, to an app that asks for it:
   conversation goes with it.
 - **A start that fails** shows the last lines of the pane, which stays
   for that. `chat-restart` starts the old agent again with its
-  conversation. A move that fails goes back to the old account by itself.
+  conversation, in a pane where nothing runs. When a command still runs
+  there, it says so: stop it in the terminal first. A move that fails goes back to the old account by itself.
   A failed hand off stays in the list for one hour, while the service
   runs, or until you put it away. It goes too when an agent shows in the
   pane after all.

@@ -1503,7 +1503,7 @@ func TestRestartAfterAMissedSampleIsRefused(t *testing.T) {
 	// last sample: the restart reads the pane first.
 	id = r.failed(t, nil)
 	r.tmuxLists(false)
-	refused("of a pane that runs a command now", id, agentRuns)
+	refused("of a pane that runs a command now", id, "Something still runs in this pane. Stop it in the terminal, then start again.")
 	r.tmuxLists(true)
 	before := len(r.launches())
 	if res := r.restart(t, id); res.Err != "" {

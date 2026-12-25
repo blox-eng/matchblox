@@ -47,6 +47,10 @@ const handoffRuns = "The hand off runs now."
 // holds an agent.
 const handoffAgentRuns = "An agent runs in this session."
 
+// handoffPaneRuns refuses a restart in a pane whose command lives and is
+// no agent the sample saw: the builder ends it, and nothing is killed.
+const handoffPaneRuns = "Something still runs in this pane. Stop it in the terminal, then start again."
+
 // handoffUnread refuses a restart while the last sample did not read the
 // sessions: an agent may run in the pane.
 const handoffUnread = "The host could not read its sessions just now. Try again."
@@ -574,7 +578,8 @@ func (s *Service) restartHandoff(ctx context.Context, id string) proto.Result {
 	if runs, err := s.paneRuns(pane); err != nil {
 		return refuse(err)
 	} else if runs {
-		return refuseText(handoffAgentRuns)
+		// The sample saw no agent there: a start that hangs, or a shell.
+		return refuseText(handoffPaneRuns)
 	}
 	res := s.Actions.Do(ctx, act, "")
 	if res.Err != "" || len(res.Ran) < len(act.Steps) {
