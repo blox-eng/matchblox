@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/said"
@@ -12,7 +12,9 @@ import (
 )
 
 // chatAct takes a listed phone id. The owning host resolves the current
-// process and applies the same guards as the console.
+// process and applies the same guards as the console. The id of a hand
+// off's record names the session in its pane; an act on the record itself
+// needs no agent there.
 func (s *Service) chatAct(ctx context.Context, cl *client, device string, a proto.Act) proto.Result {
 	host := s.hostOf(a.Host)
 	switch {
@@ -41,27 +43,37 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		return refuseText("The view is chat or terminal.")
 	}
 
+	// The record's own host answers for it.
+	ofRecord := a.RecID == proto.ChatHandoffCancelAct || a.RecID == proto.ChatRestartAct
+	switch {
+	case !ofRecord || host != "":
+	case a.RecID == proto.ChatRestartAct:
+		return s.restartHandoff(ctx, a.ID)
+	default:
+		return s.cancelHandoff(a.ID)
+	}
+
 	sessions, live := s.sessionsOn(host)
 	if !live {
 		return refuseText(host + " is not reachable now")
 	}
-	at := slices.IndexFunc(sessions, func(x sample.Session) bool { return sample.PhoneID(x) == a.ID })
-	if at < 0 {
+	x, ok := rowSession(s.handoffsOn(host), sessions, a.ID)
+	if !ok && !ofRecord {
 		return refuseText(sessionEnded)
 	}
-	if a.RecID == proto.ChatViewAct && viewOf(sessions[at].Agent, "") == "" {
+	if a.RecID == proto.ChatViewAct && viewOf(x.Agent, "") == "" {
 		return refuseText("This session has no chat.")
 	}
 	modePane, mode := strings.CutPrefix(a.RecID, proto.ModePrefix)
-	if mode && modePane != sessions[at].Pane {
+	if mode && modePane != x.Pane {
 		return refuseText(notOnList)
 	}
-	if mode && !said.IsMode(sessions[at].Agent, a.Text) {
-		return refuseText("That is not a mode of " + sessions[at].Agent + ".")
+	if mode && !said.IsMode(x.Agent, a.Text) {
+		return refuseText("That is not a mode of " + x.Agent + ".")
 	}
 	// A pick of the running mode mid-turn only cancels a queued switch.
 	if mode && said.Widens(a.Text) && a.Confirm != "y" &&
-		(atRest(sessions[at]) || a.Text != s.runningMode(host, sessions[at])) {
+		(atRest(x) || a.Text != s.runningMode(host, x)) {
 		return refuseText("Runs without asking. Confirm to switch.")
 	}
 	if host != "" {
@@ -75,29 +87,45 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		if mode {
 			return s.pickFar(ctx, links, host, device, a)
 		}
+		var h proto.ChatHandoff
+		if a.RecID == proto.ChatHandoffAct && json.Unmarshal([]byte(a.Text), &h) == nil && h.When != "" {
+			// Its record ends with the phone's pairing, as a mode pick does:
+			// the host has only this desk's word for it.
+			a.Which = device
+			s.keepFarPhone(farPhone{host, device})
+			defer s.keepFarPhone(farPhone{host, device})
+			// The act goes on when the phone's connection ends, as a mode
+			// pick does: the phone is kept again only after the host's
+			// answer. An older host answers when its switch is over.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), proto.RefreshLimit+time.Minute)
+			defer cancel()
+			res := links.Act(ctx, host, a, "", nil)
+			// The answer gives the phone the record's id: its next act may
+			// name it before a list of that host does.
+			var record struct {
+				ID string `json:"id"`
+			}
+			if res.Err == "" && json.Unmarshal(res.Body, &record) == nil && proto.IsPhoneID(record.ID) {
+				s.listNow(host, record.ID)
+			}
+			return res
+		}
 		return links.Act(ctx, host, a, "", nil)
 	}
-	x := sessions[at]
 	if x.Pane == "" || x.PID <= 0 {
 		return refuseText(sessionEnded)
 	}
+	by := picker{phone: device}
+	if cl.relay {
+		by = picker{phone: a.Which, desk: cl}
+	}
 	if mode {
-		by := picker{phone: device}
-		if cl.relay {
-			by = picker{phone: a.Which, desk: cl}
-		}
 		return s.pickMode(ctx, x, a.Text, by)
 	}
 	switch a.RecID {
 	case proto.ChatDestinationsAct:
-		destinations := proto.ChatDestinations{Pane: x.Pane, Choices: []proto.ChatDestination{}}
-		for _, agent := range s.startable() {
-			if agent == x.Agent {
-				continue
-			}
-			account, _ := s.switchAccount(agent)
-			destinations.Choices = append(destinations.Choices, proto.ChatDestination{Agent: agent, Account: account})
-		}
+		destinations := s.destinations(x, a.Text == proto.ChatFull)
 		s.mu.Lock()
 		if report := s.cur.Ships; report != nil && x.SessionID != "" {
 			for _, pr := range report.Ships {
@@ -124,8 +152,13 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 		}
 		return result
 	case proto.ChatHandoffAct:
+		// An app of today names no time: its act answers when the switch is over.
+		var h proto.ChatHandoff
+		if err := json.Unmarshal([]byte(a.Text), &h); err == nil && h.When != "" {
+			return s.startHandoff(ctx, x, h, by)
+		}
 		if s.waitsOn(x.Pane, x) {
-			return refuseText("Answer the session's prompt before handing off.")
+			return refuseText(handoffAsks)
 		}
 		var destination proto.ChatDestination
 		if err := json.Unmarshal([]byte(a.Text), &destination); err != nil || destination.Agent == "" || destination.Account == "" {

@@ -14,6 +14,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 )
 
 func TestPhoneMachineUsesTheFullestDiskAndOmitsPaths(t *testing.T) {
@@ -381,5 +382,86 @@ func TestPhoneListCarriesThePlace(t *testing.T) {
 	st := phoneList(proto.PhoneHost{Name: "desk"}, d, nil)
 	if p := phoneRow(t, st, "cold"); p.Place != 2500 {
 		t.Fatalf("cold's place is %v, want 2500", p.Place)
+	}
+}
+
+// TestTheDesksListKeepsOneRowThroughAHandOff: a pane in a hand off has one
+// row under its record's id, on this machine and on another, also while
+// no agent is in the pane; and each group's rows stay together.
+func TestTheDesksListKeepsOneRowThroughAHandOff(t *testing.T) {
+	work := state.Handoff{ID: "0123456789ab", Pane: "%1", Name: "work", Kind: proto.HandoffAgent, Step: 1,
+		From: proto.HandoffEnd{Agent: "claude", Account: "default"}, To: proto.HandoffEnd{Agent: "codex", Account: "default"}}
+	auth := state.Handoff{ID: "ba9876543210", Pane: "%7", Name: "flint-auth", Kind: proto.HandoffAccount, Step: 3,
+		From: proto.HandoffEnd{Agent: "claude", Account: "work"}, To: proto.HandoffEnd{Agent: "claude", Account: "personal"}}
+	gone := state.Handoff{ID: "aaaaaaaaaaaa", Pane: "%8", Name: "hearth-api", Kind: proto.HandoffAgent, Step: 3,
+		From: proto.HandoffEnd{Agent: "claude", Account: "default"}, To: proto.HandoffEnd{Agent: "codex", Account: "default"}}
+	home := state.Doc{
+		Sessions: []sample.Session{
+			{Pane: "%1", Name: "work", Agent: "claude", PID: 101, Start: 7, Status: "busy", Busy: true},
+			{Pane: "%2", Name: "notes", Agent: "claude", PID: 102, Start: 7, Status: "idle"},
+		},
+		Handoffs: []state.Handoff{work, gone},
+	}
+	far := proto.State{Doc: state.Doc{
+		Sessions: []sample.Session{
+			{Pane: "%5", Name: "build", Agent: "claude", PID: 201, Start: 7, Status: "busy", Busy: true},
+			{Pane: "%6", Name: "docs", Agent: "codex", PID: 202, Start: 7, Status: "idle"},
+		},
+		Handoffs: []state.Handoff{auth},
+	}}
+	links := []proto.HostLink{{Name: "build-box", Status: linkLive, State: &far}}
+
+	for name, failed := range map[string]string{"it runs": "", "it failed": "codex: command not found"} {
+		t.Run(name, func(t *testing.T) {
+			far.Handoffs = []state.Handoff{auth}
+			far.Handoffs[0].Err = failed
+			p := phoneList(proto.PhoneHost{Name: "desk"}, home, links)
+			rows := map[string][]proto.PhoneSession{}
+			for _, x := range p.Sessions {
+				rows[x.Host+" "+x.Pane] = append(rows[x.Host+" "+x.Pane], x)
+			}
+			if len(p.Sessions) != 6 {
+				t.Fatalf("%d rows, want 6: %+v", len(p.Sessions), p.Sessions)
+			}
+			one := func(key string, h state.Handoff) proto.PhoneSession {
+				t.Helper()
+				got := rows[key]
+				if len(got) != 1 || got[0].ID != h.ID || got[0].Handoff == nil || got[0].Handoff.ID != h.ID {
+					t.Fatalf("the rows of %s = %+v, want one under %s", key, got, h.ID)
+				}
+				return got[0]
+			}
+			if x := one("desk %1", work); x.Agent != "claude" || x.Group != desklist.GroupNames[desklist.Working] || x.Dot == "" {
+				t.Errorf("the row of the old agent = %+v", x)
+			}
+			if x := one("desk %8", gone); x.Agent != "codex" || x.Group != desklist.GroupNames[desklist.Working] || x.Word != proto.HandsOff {
+				t.Errorf("the row of the pane with no agent = %+v", x)
+			}
+			want := desklist.GroupNames[desklist.Working]
+			if failed != "" {
+				want = desklist.GroupNames[desklist.Waits]
+			}
+			if x := one("build-box %7", auth); x.Name != "flint-auth" || x.Agent != "claude" || x.Group != want || x.Word != proto.HandsOff {
+				t.Errorf("the row of the other machine's pane = %+v, want it in %s", x, want)
+			}
+			// The phone starts a group where the word changes, in the
+			// whole list and in one machine's rows.
+			for _, host := range []string{"", "desk", "build-box"} {
+				var groups []string
+				for _, x := range p.Sessions {
+					if host != "" && x.Host != host {
+						continue
+					}
+					if len(groups) == 0 || groups[len(groups)-1] != x.Group {
+						groups = append(groups, x.Group)
+					}
+				}
+				if !slices.IsSortedFunc(groups, func(a, b string) int {
+					return slices.Index(desklist.GroupNames[:], a) - slices.Index(desklist.GroupNames[:], b)
+				}) || len(slices.Compact(slices.Sorted(slices.Values(groups)))) != len(groups) {
+					t.Errorf("the groups of %q = %q: a group is split or out of order", host, groups)
+				}
+			}
+		})
 	}
 }

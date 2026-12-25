@@ -11,6 +11,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/holds"
+	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -127,7 +128,7 @@ func PhoneReviews(doc state.Doc) []PhoneReview {
 		if Held(doc, s) {
 			continue
 		}
-		pr := PhoneReview{ID: sample.PhoneID(s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head, Base: r.Base,
+		pr := PhoneReview{ID: RowID(doc, s), Number: s.Number, Pane: s.Pane, Name: s.Name, Branch: r.Branch, Head: r.Head, Base: r.Base,
 			State: r.State, Commits: r.Commits, Files: r.Files, Added: r.Added, Removed: r.Removed, Drops: r.Drops}
 		for _, w := range r.Why {
 			pr.Why = append(pr.Why, w.Label)
@@ -152,7 +153,8 @@ func PhoneToken(key []byte, s string) string {
 // busy last changed its status, so the phone tells an unseen finished turn.
 type PhoneSession struct {
 	// ID names the agent's process for as long as it runs. It keeps cards
-	// apart where the pane and the number do not: outside tmux, past 9.
+	// apart where the pane and the number do not: outside tmux, past 9. In
+	// a hand off it is the record's id.
 	ID     string `json:"id"`
 	Number int    `json:"number,omitempty"`
 	Pane   string `json:"pane"`
@@ -199,6 +201,9 @@ type PhoneSession struct {
 	// ends; ModeFailed, why the last such switch did not run.
 	Next       string `json:"next,omitempty"`
 	ModeFailed string `json:"mode_failed,omitempty"`
+	// Handoff is the pane's hand off while it lives. The row has its ID
+	// then, and keeps it when the agent in the pane changes.
+	Handoff *HandoffRecord `json:"handoff,omitempty"`
 }
 
 type PhoneChain struct {
@@ -221,6 +226,22 @@ type PhoneMeter struct {
 	Window  string    `json:"window"`
 	Percent float64   `json:"percent"`
 	Resets  time.Time `json:"resets,omitzero"`
+	// Out is when the account runs out, on its week's meter, when that is
+	// before the week resets.
+	Out time.Time `json:"out,omitzero"`
+}
+
+// MetersOf are a's windows as the phone shows them, under label.
+func MetersOf(a limits.Account, label string, at time.Time) []PhoneMeter {
+	var out []PhoneMeter
+	for _, u := range a.Uses(at) {
+		m := PhoneMeter{Account: label, Window: u.Name, Percent: u.Pct, Resets: u.Resets}
+		if f := a.Forecast; f != nil && !f.Lasts && u.Name == "wk" && f.Out.Before(u.Resets) {
+			m.Out = f.Out
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // phoneSaid bounds the said lines a card shows.
@@ -232,7 +253,7 @@ func Phone(doc state.Doc, host string) PhoneState {
 	p := PhoneState{Host: host, At: doc.At, Sessions: []PhoneSession{}}
 	for _, s := range doc.Sessions {
 		ps := PhoneSession{
-			ID:         sample.PhoneID(s),
+			ID:         RowID(doc, s),
 			Number:     s.Number,
 			Pane:       s.Pane,
 			Name:       s.Name,
@@ -256,7 +277,19 @@ func Phone(doc state.Doc, host string) PhoneState {
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt
 		}
+		if h, ok := handoffOf(doc, s.Pane); ok {
+			ps.Handoff = &h
+		}
 		p.Sessions = append(p.Sessions, ps)
+	}
+	// A hand off whose pane holds no agent now keeps the pane's row.
+	for _, h := range doc.Handoffs {
+		if slices.ContainsFunc(doc.Sessions, func(s sample.Session) bool { return s.Pane == h.Pane }) {
+			continue
+		}
+		p.Sessions = append(p.Sessions, PhoneSession{
+			ID: h.ID, Pane: h.Pane, Name: h.Name, Agent: h.To.Agent, Host: host, Word: HandsOff, Handoff: &h,
+		})
 	}
 	if doc.Chains != nil {
 		for _, c := range doc.Chains.Chains {
@@ -274,11 +307,35 @@ func Phone(doc state.Doc, host string) PhoneState {
 		if label == "" {
 			label = a.Provider
 		}
-		for _, u := range a.Uses(doc.At) {
-			p.Meters = append(p.Meters, PhoneMeter{Account: label, Window: u.Name, Percent: u.Pct, Resets: u.Resets})
-		}
+		p.Meters = append(p.Meters, MetersOf(a, label, doc.At)...)
 	}
 	return p
+}
+
+// HandsOff is the word of a row whose pane holds no agent in a hand off.
+const HandsOff = "hands off"
+
+// handoffOf is the hand off of pane.
+func handoffOf(doc state.Doc, pane string) (HandoffRecord, bool) {
+	if pane == "" {
+		return HandoffRecord{}, false
+	}
+	for _, h := range doc.Handoffs {
+		if h.Pane == pane {
+			return h, true
+		}
+	}
+	return HandoffRecord{}, false
+}
+
+// RowID is the id of s's row on a phone: its pane's hand off's while one
+// lives, so the row keeps its id when the agent changes, else the id of
+// its process.
+func RowID(doc state.Doc, s sample.Session) string {
+	if h, ok := handoffOf(doc, s.Pane); ok {
+		return h.ID
+	}
+	return sample.PhoneID(s)
 }
 
 // IsPhoneID reports whether v has the form of a PhoneID: 12 lowercase hex

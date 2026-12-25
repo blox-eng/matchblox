@@ -191,3 +191,20 @@ func TestMoveSpecRoundTrip(t *testing.T) {
 		t.Error("the spec stays after it is read")
 	}
 }
+
+func TestAMoveMarksTheCopyBeforeTheAgentStarts(t *testing.T) {
+	m, out := moveOf(t, "", "echo on old")
+	m.Copied = filepath.Join(filepath.Dir(m.Report), "copied")
+	// The agent sees the mark when it starts.
+	m.New = []string{"sh", "-c", "test -f '" + m.Copied + "' && echo marked"}
+	if code := run(m, out); code != 0 || out.String() != "marked\n" {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	m, out = moveOf(t, "echo on new", "echo on old")
+	if code := run(m, out); code != 0 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(m.Report), "copied")); !os.IsNotExist(err) {
+		t.Error("a move that names no mark made one")
+	}
+}

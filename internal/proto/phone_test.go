@@ -314,3 +314,93 @@ func TestPhoneStateNamesHostsAndGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestAMeterCarriesOutWhenTheWeekRunsShort(t *testing.T) {
+	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	reset := at.Add(5 * 24 * time.Hour)
+	out := reset.Add(-2 * 24 * time.Hour)
+	week := func(pct float64) []limits.Window {
+		return []limits.Window{
+			{UsedPct: 25, Minutes: 300, ResetsAt: at.Add(time.Hour)},
+			{UsedPct: pct, Minutes: limits.WeekMinutes, ResetsAt: reset},
+		}
+	}
+	doc := state.Doc{}
+	doc.At = at
+	doc.Limits = []limits.Account{
+		{Provider: "anthropic", Account: "work", Windows: week(84), Forecast: &limits.Outlook{Out: out}},
+		{Provider: "anthropic", Account: "personal", Windows: week(10), Forecast: &limits.Outlook{Lasts: true}},
+		{Provider: "anthropic", Account: "late", Windows: week(50), Forecast: &limits.Outlook{Out: reset.Add(time.Hour)}},
+		{Provider: "anthropic", Account: "none", Windows: week(50)},
+	}
+	got := map[string]time.Time{}
+	for _, m := range Phone(doc, "ws-1").Meters {
+		got[m.Account+" "+m.Window] = m.Out
+	}
+	if len(got) != 8 {
+		t.Fatalf("meters = %v, want 8", got)
+	}
+	for key, o := range got {
+		if key == "work wk" {
+			if !o.Equal(out) {
+				t.Errorf("%s out = %v, want %v", key, o, out)
+			}
+		} else if !o.IsZero() {
+			t.Errorf("%s out = %v, want none", key, o)
+		}
+	}
+}
+
+func TestTheListKeepsOneRowAndOneIdThroughAHandOff(t *testing.T) {
+	old := sample.Session{Number: 1, Pane: "%1", Name: "work", Agent: "claude", PID: 101, Start: 7}
+	next := sample.Session{Number: 1, Pane: "%1", Name: "work", Agent: "codex", PID: 202, Start: 9}
+	other := sample.Session{Number: 2, Pane: "%2", Name: "notes", Agent: "claude", PID: 102, Start: 7}
+	record := state.Handoff{
+		ID: "0123456789ab", Pane: "%1", Name: "work", Kind: HandoffAgent, Step: 1,
+		From: HandoffEnd{Agent: "claude", Account: "default"}, To: HandoffEnd{Agent: "codex", Account: "work"},
+	}
+	// rowOf is the one row of %1.
+	rowOf := func(t *testing.T, doc state.Doc) PhoneSession {
+		t.Helper()
+		var rows []PhoneSession
+		for _, s := range Phone(doc, "desk").Sessions {
+			if s.Pane == "%1" {
+				rows = append(rows, s)
+			}
+		}
+		if len(rows) != 1 {
+			t.Fatalf("%d rows for the pane, want 1: %+v", len(rows), rows)
+		}
+		return rows[0]
+	}
+
+	t.Run("the old agent still runs", func(t *testing.T) {
+		row := rowOf(t, state.Doc{Sessions: []sample.Session{old, other}, Handoffs: []state.Handoff{record}})
+		if row.ID != record.ID || row.Handoff == nil || !reflect.DeepEqual(*row.Handoff, record) || row.Agent != "claude" {
+			t.Fatalf("the row = %+v, hand off %+v", row, row.Handoff)
+		}
+	})
+	t.Run("no agent in the pane", func(t *testing.T) {
+		record := record
+		record.Step = 3
+		doc := state.Doc{Sessions: []sample.Session{other}, Handoffs: []state.Handoff{record}}
+		row := rowOf(t, doc)
+		if row.ID != record.ID || row.Handoff == nil || row.Handoff.Step != 3 ||
+			row.Name != "work" || row.Agent != "codex" || row.Word != "hands off" || row.Host != "desk" {
+			t.Fatalf("the row = %+v, hand off %+v", row, row.Handoff)
+		}
+		if got := Phone(doc, "desk").Sessions; len(got) != 2 || got[0].ID != sample.PhoneID(other) || got[0].Handoff != nil {
+			t.Fatalf("the other pane's row changed: %+v", got)
+		}
+	})
+	t.Run("the new agent runs", func(t *testing.T) {
+		row := rowOf(t, state.Doc{Sessions: []sample.Session{next, other}})
+		if row.ID != sample.PhoneID(next) || row.Handoff != nil || row.Agent != "codex" {
+			t.Fatalf("the row = %+v", row)
+		}
+	})
+	b, err := json.Marshal(Phone(state.Doc{Sessions: []sample.Session{next}}, "desk"))
+	if err != nil || strings.Contains(string(b), "handoff") {
+		t.Fatalf("a row with no hand off names one: %s, %v", b, err)
+	}
+}

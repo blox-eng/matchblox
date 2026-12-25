@@ -214,6 +214,10 @@ type Service struct {
 	// with its styles: the guard tells Claude Code's grey suggestion from a
 	// draft a person typed.
 	Capture func(panes []string) map[string]string
+	// KeepPane makes a pane stay when its command ends, or not: a hand
+	// off's new agent that ends at once leaves its words on the screen.
+	// Nil: no pane is kept.
+	KeepPane func(pane string, on bool) error
 	// Mux is the multiplexer chains and sends reach panes through. Nil:
 	// tmux, through TmuxOut and Capture.
 	Mux mux.Mux
@@ -481,6 +485,15 @@ type Service struct {
 	// nextModes are the mode switches picked while a turn ran, by pane:
 	// restRun runs each at its turn's end. Under mu.
 	nextModes map[string]nextMode
+	// handoffs are the hand offs a phone began, by pane, and handoffSeen
+	// gets each change of one (tests keep them). switches are the panes a
+	// switch runs in, a console's or a hand off's (claimSwitch). Under mu.
+	handoffs    map[string]*handoffRun
+	handoffSeen func(proto.HandoffRecord)
+	switches    map[string]bool
+	// life is Run's context: what a phone began goes on after its act
+	// answered. Nil before Run. Under mu.
+	life context.Context
 	// farPhones are the phones of this desk that picked a mode on another
 	// host. Under mu.
 	farPhones map[farPhone]bool
@@ -668,6 +681,10 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 		s.sample = smp.Sample
 	}
 	s.Capture, s.PaneMouse = sample.CapturePanesStyled, sample.PaneMouse
+	s.KeepPane = func(pane string, on bool) error {
+		_, err := s.runStep(mux.Tmux{}.KeepOnExit(pane, on))
+		return err
+	}
 	s.PaneHistory, s.CaptureBack = sample.PaneHistory, sample.CaptureBackStyled
 	s.PeerPane, s.TTYPane = s.paneOfPeer, s.paneOfTTY
 	s.Activity = sample.ClientActivity
@@ -829,6 +846,7 @@ func (s *Service) Run(ctx context.Context) {
 	if len(s.clients) == 0 {
 		s.alone = s.now() // Now is set by now
 	}
+	s.life = ctx
 	s.mu.Unlock()
 	rec := s.recorder()
 	if err := s.loadFamily(); err != nil {
@@ -836,6 +854,7 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	s.loadFound()
 	s.loadUsed()
+	s.giveKeptPanesBack() // before the first sample writes the state file anew
 	if s.Exe != "" {
 		// The matches launched before run the forwarders by this binary now.
 		if err := review.WriteHooks(s.hooksRoot(), s.Exe); err != nil {
@@ -860,6 +879,7 @@ func (s *Service) Run(ctx context.Context) {
 	for first := true; ; first = false {
 		s.readSpool()
 		s.publish(s.sample(), rec)
+		s.watchHandoffs(s.now())
 		if first {
 			s.restorePockets() // the first sample names every server an agent runs on
 		}
@@ -888,9 +908,12 @@ func (s *Service) Run(ctx context.Context) {
 	}
 }
 
-// restWork is what waits for a session's rest. A queued mode switch goes
-// first: a line typed then starts a turn, and the mode applies to it.
+// restWork is what waits for a session's rest. A hand off goes first: the
+// old agent takes no mode and no line then, since both skip a pane in a
+// hand off. A queued mode switch goes before a line: the line starts a
+// turn, and the mode applies to it.
 func (s *Service) restWork(ctx context.Context, now time.Time) {
+	s.handoffsAtRest(ctx)
 	s.switchModesAtRest(ctx)
 	s.deliverAtRest(now)
 }
@@ -989,6 +1012,7 @@ func (s *Service) publish(snap sample.Snapshot, rec func(state.Doc)) {
 		s.placesLocked()
 	}
 	s.applyNextModesLocked()
+	s.applyHandoffsLocked()
 	joined, err := s.joinNewLocked(s.now())
 	if err != nil {
 		s.cur.Errors = append(s.cur.Errors, "chains: "+err.Error())
@@ -1716,7 +1740,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch {
 		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,
-			a.RecID == proto.ChatViewAct, a.RecID == proto.ModeRevokedAct, strings.HasPrefix(a.RecID, proto.ModePrefix):
+			a.RecID == proto.ChatHandoffCancelAct, a.RecID == proto.ChatRestartAct, a.RecID == proto.ChatViewAct,
+			a.RecID == proto.ModeRevokedAct,
+			strings.HasPrefix(a.RecID, proto.ModePrefix):
 			go func(id string) {
 				res := s.chatAct(connCtx, cl, s.phoneOf(h, pid, a), a)
 				res.ActID = id

@@ -15,7 +15,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/panestream"
 	"github.com/blox-eng/matchblox/internal/proto"
-	"github.com/blox-eng/matchblox/internal/sample"
 )
 
 // relayDevice names a desk's link on the host it reaches, as a phone's
@@ -236,11 +235,7 @@ func (s *Service) relayOpen(ctx context.Context, cl *client, envID, device strin
 		send(proto.PaneOpened{Err: host + " is not reachable now"})
 		return
 	}
-	found := false
-	for _, x := range sessions {
-		found = found || sample.PhoneID(x) == req.ID
-	}
-	if !found {
+	if _, found := rowSession(s.handoffsOn(host), sessions, req.ID); !found {
 		send(proto.PaneOpened{Code: proto.CodeGone})
 		return
 	}
@@ -693,7 +688,7 @@ func (s *Service) relayChatOpen(connCtx context.Context, cl *client, device, hos
 		reply(proto.ChatEntries{Err: host + " is not reachable now"})
 		return
 	}
-	if !slices.ContainsFunc(link.State.Sessions, func(x sample.Session) bool { return sample.PhoneID(x) == req.ID }) {
+	if _, found := rowSession(link.State.Handoffs, link.State.Sessions, req.ID); !found {
 		reply(proto.ChatEntries{Code: proto.CodeGone})
 		return
 	}

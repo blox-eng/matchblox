@@ -11,6 +11,11 @@ All notable changes to matchblox are in this file. The format follows
 - **A message from another agent is a card in the chat.** Pocket and the Mac
   show who sent it to whom, the time and the whole text, with its line breaks.
   A long one opens in place. A line you type yourself stays your own words.
+- **A host tells the app every account, with its login and limits.** A hand
+  off from the app can go to another Claude Code account and keep the
+  conversation. It runs step by step, waits for the turn's end when you ask,
+  and a start that fails offers the old agent again. The app that shows this
+  comes next.
 
 ## [0.92.1] - 2026-12-23
 
