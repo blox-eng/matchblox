@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.93.0] - 2026-12-25
+
 ### Added
 
 - **A host tells the app every account, with its login and limits.** A hand
@@ -3019,7 +3021,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.92.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.93.0...HEAD
+[0.93.0]: https://github.com/blox-eng/matchblox/compare/v0.92.1...v0.93.0
 [0.92.1]: https://github.com/blox-eng/matchblox/compare/v0.92.0...v0.92.1
 [0.92.0]: https://github.com/blox-eng/matchblox/compare/v0.91.0...v0.92.0
 [0.91.0]: https://github.com/blox-eng/matchblox/compare/v0.90.1...v0.91.0
