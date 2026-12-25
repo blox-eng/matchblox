@@ -25,7 +25,7 @@ struct ChatRow: Identifiable {
             if entry.kind == "todo" { continue }
             if entry.kind == "result", let call = entry.extra["call"], calls.contains(call) { continue }
             let result = entry.isCall ? entry.extra["call"].flatMap { results[$0] } : nil
-            let startsTurn = entry.kind == "assistant" && (previous == nil || previous == "user" || previous == "divider")
+            let startsTurn = entry.kind == "assistant" && (previous == nil || previous == "user" || previous == "message" || previous == "divider")
             rows.append(ChatRow(entry: entry, result: result, startsTurn: startsTurn))
             previous = entry.kind
         }
@@ -52,6 +52,8 @@ struct ChatEntryRow: View {
         switch entry.kind {
         case "user":
             ChatUserBubble(text: entry.text)
+        case "message":
+            ChatMessageCard(entry: entry)
         case "assistant":
             VStack(alignment: .leading, spacing: 6) {
                 if row.startsTurn, let agent {
@@ -160,6 +162,50 @@ struct ChatEntryRow: View {
 /// A message of the person's, on the right. One sent from here shows at once, faded with a
 /// clock until the transcript has it, red with Retry when it did not go, and with a quiet line
 /// when it went but the transcript does not have it yet.
+/// A line another agent sent with `matchblox send`: who to whom, when, and the whole text. A
+/// long one shows its first lines and opens in place.
+struct ChatMessageCard: View {
+    let entry: ChatEntry
+    @State private var open = false
+
+    private static let shownLines = 6
+    private var long: Bool { entry.text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.shownLines }
+
+    private var time: String? {
+        guard let raw = entry.extra["time"], let date = try? Date(raw, strategy: .iso8601) else { return nil }
+        return date.formatted(date: .omitted, time: .shortened)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "arrow.left.arrow.right").font(.caption2)
+                Text(ChatText.messageHeader(entry.extra)).font(.caption.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                if let time { Text(time).font(.caption2).monospacedDigit() }
+            }
+            .foregroundStyle(Theme.muted)
+            Text(entry.text)
+                .font(.callout)
+                .lineSpacing(3)
+                .lineLimit(open || !long ? nil : Self.shownLines)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if long {
+                Button(open ? "Show less" : "Show all") {
+                    withAnimation(.snappy(duration: 0.25)) { open.toggle() }
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.accent)
+            }
+        }
+        .padding(12)
+        .background(Theme.wash, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.hair, lineWidth: 1))
+    }
+}
+
 struct ChatUserBubble: View {
     let text: String
     var phase: ChatFeed.Sending.Phase? = nil
