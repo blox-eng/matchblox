@@ -407,6 +407,7 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(body["id"] as? String, id)
         XCTAssertEqual(body["n"] as? Int, 40)
         XCTAssertNil(body["host"])
+        XCTAssertEqual(body["messages"] as? Bool, true, "the app draws messages between agents")
         let request = try XCTUnwrap(open["id"] as? String)
         let window = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u1#0", at: "7:0", kind: "user", text: "hi", segment: 7)], more: true)
         await link.say(try envelope("chat-entries", id: request, window))

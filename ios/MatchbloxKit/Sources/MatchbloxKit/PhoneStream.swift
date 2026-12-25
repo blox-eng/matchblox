@@ -133,9 +133,9 @@ public actor PhoneStream {
     public func openChat(id: String, host: String?, n: Int, after: String?, request: String) async -> Bool {
         let host = host?.isEmpty == false ? host : nil
         if let after {
-            return await say("chat-resume", ChatResume(id: id, host: host, n: n, after: after), id: request)
+            return await say("chat-resume", ChatResume(id: id, host: host, n: n, after: after, messages: true), id: request)
         }
-        return await say("chat-open", ChatOpen(id: id, host: host, n: n), id: request)
+        return await say("chat-open", ChatOpen(id: id, host: host, n: n, messages: true), id: request)
     }
 
     public func olderChat(stream: String, before: String, n: Int) async -> Bool {

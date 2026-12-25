@@ -31,6 +31,14 @@ public enum ChatText {
         return firstLine(text)
     }
 
+    /// Who sent a message to whom, as its card heads it: "api → web-cart". The sender alone when
+    /// the receiver is not named, and "An agent" when the sender is not.
+    public static func messageHeader(_ extra: [String: String]) -> String {
+        let from = extra["from"].flatMap { $0.isEmpty ? nil : $0 } ?? "An agent"
+        guard let to = extra["to"], !to.isEmpty else { return from }
+        return from + " → " + to
+    }
+
     private static func firstLine(_ text: String) -> String? {
         text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(120)) }
     }
