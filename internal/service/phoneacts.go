@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,20 @@ func (s *Service) noteListed(p proto.PhoneState) {
 	}
 }
 
+// listNow keeps id on host ("": this machine) as listed now: an answer
+// gave it to a phone before any list did.
+func (s *Service) listNow(host, id string) {
+	s.listedMu.Lock()
+	defer s.listedMu.Unlock()
+	if s.listed == nil {
+		s.listed = map[string]map[string]time.Time{}
+	}
+	if s.listed[host] == nil {
+		s.listed[host] = map[string]time.Time{}
+	}
+	s.listed[host][id] = s.now()
+}
+
 // wasListed tells if id on host was listed to a phone within listedFor.
 func (s *Service) wasListed(host, id string) bool {
 	s.listedMu.Lock()
@@ -100,10 +115,26 @@ func (s *Service) sessionsOn(host string) ([]sample.Session, bool) {
 	return nil, false
 }
 
+// handoffsOn are host's hand offs now ("": this machine's).
+func (s *Service) handoffsOn(host string) []proto.HandoffRecord {
+	if host == "" {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.cur.Handoffs
+	}
+	for _, l := range s.hostsState().Hosts {
+		if l.Name == host && l.Status == linkLive && l.State != nil {
+			return l.State.Handoffs
+		}
+	}
+	return nil
+}
+
 // listedSession is the session in pane on host that a phone's act may
 // reach, or why not. id is the phone id of the row the act names; ""
 // takes the session in pane now (an answer, whose ticket or question
 // names its own agent). Either was listed to a phone in the last 24 h.
+// The id of the pane's hand off names the session as its own id does.
 func (s *Service) listedSession(host, pane, id string) (sample.Session, string) {
 	if pane == "" || (id != "" && !s.wasListed(host, id)) {
 		return sample.Session{}, notOnList
@@ -112,16 +143,21 @@ func (s *Service) listedSession(host, pane, id string) (sample.Session, string) 
 	if !live && id != "" {
 		return sample.Session{}, host + " is not reachable now"
 	}
+	handoffs := s.handoffsOn(host)
 	for _, x := range sessions {
 		if x.Pane != pane {
 			continue
 		}
-		switch {
-		case id == "" && s.wasListed(host, sample.PhoneID(x)):
-			return x, ""
-		case id == "":
+		own := sample.PhoneID(x)
+		if id == "" {
+			// Its row was listed under its hand off's id, if it has one.
+			at := slices.IndexFunc(handoffs, func(h proto.HandoffRecord) bool { return h.Pane == pane })
+			if s.wasListed(host, own) || at >= 0 && s.wasListed(host, handoffs[at].ID) {
+				return x, ""
+			}
 			return sample.Session{}, notOnList
-		case sample.PhoneID(x) == id:
+		}
+		if y, ok := handoffSession(handoffs, sessions, id); own == id || ok && y.Pane == pane {
 			return x, ""
 		}
 		return sample.Session{}, sessionEnded

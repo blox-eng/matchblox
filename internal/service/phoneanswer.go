@@ -3,7 +3,6 @@ package service
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/push"
 	"github.com/blox-eng/matchblox/internal/said"
-	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/setup"
 )
 
@@ -190,11 +188,10 @@ func (s *Service) ticketPrompts(st *proto.PhoneState, device string) {
 		}
 		host := s.hostOf(x.Host)
 		sessions, _ := s.sessionsOn(host)
-		at := slices.IndexFunc(sessions, func(y sample.Session) bool { return sample.PhoneID(y) == x.ID })
-		if at < 0 {
+		y, ok := rowSession(s.handoffsOn(host), sessions, x.ID)
+		if !ok {
 			continue
 		}
-		y := sessions[at]
 		ticketed := *p
 		ticketed.Ticket = s.menuTicket(host, y.Pane, y.PID, y.Start, p.Sign, device)
 		st.Sessions[i].Prompt = &ticketed

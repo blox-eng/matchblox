@@ -1,21 +1,88 @@
 package proto
 
+import (
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/state"
+)
+
 const (
 	ChatSendAct         = "chat-send"
 	ChatDestinationsAct = "chat-destinations"
 	ChatHandoffAct      = "chat-handoff"
 )
 
+// ChatHandoffCancelAct drops the hand off whose record id is in Act.ID:
+// one that waits for the turn's end, or one that failed.
+const ChatHandoffCancelAct = "chat-handoff-cancel"
+
+// ChatRestartAct starts the old agent again, with its conversation, in the
+// pane of the failed hand off whose record id is in Act.ID.
+const ChatRestartAct = "chat-restart"
+
+// ChatFull is the Act.Text of chat-destinations from an app that reads
+// every account, its login and its limits. Without it the answer names one
+// account an agent.
+const ChatFull = "full"
+
+// ChatDestination is one choice of a hand off: an agent on an account.
+// Only a full answer holds more than the two.
 type ChatDestination struct {
 	Agent   string `json:"agent"`
 	Account string `json:"account"`
+	// Login is the email and the plan, as state.Login.Login.
+	Login  string       `json:"login,omitempty"`
+	Meters []PhoneMeter `json:"meters,omitempty"`
+	// AsOf is when the meters were read. Zero: they are live.
+	AsOf time.Time `json:"as_of,omitzero"`
+	// Keeps: the conversation stays.
+	Keeps bool `json:"keeps,omitempty"`
+	// Most: the most room in its week, of the choices that keep the
+	// conversation.
+	Most bool `json:"most,omitempty"`
+	// No is why the row takes no pick, and Fix what to do about it.
+	No  string `json:"no,omitempty"`
+	Fix string `json:"fix,omitempty"`
 }
 
 type ChatDestinations struct {
 	Pane         string            `json:"pane"`
 	Choices      []ChatDestination `json:"choices"`
 	PullRequests []ChatPullRequest `json:"pull_requests,omitempty"`
+	// Now is what the session runs on, and State is rests, works or asks:
+	// only in a full answer.
+	Now   *ChatDestination `json:"now,omitempty"`
+	State string           `json:"state,omitempty"`
 }
+
+// ChatHandoff is chat-handoff's Act.Text. Note is one line for the new
+// agent, after the handoff. When is after (this turn) or now; "" from an
+// app of today, whose act answers when the switch is over.
+type ChatHandoff struct {
+	Agent   string `json:"agent"`
+	Account string `json:"account"`
+	Note    string `json:"note,omitempty"`
+	When    string `json:"when,omitempty"`
+}
+
+// The times of ChatHandoff.When.
+const (
+	HandoffAfter = "after"
+	HandoffNow   = "now"
+)
+
+// The kinds of a HandoffRecord.
+const (
+	HandoffAgent   = "agent"
+	HandoffAccount = "account"
+)
+
+// HandoffRecord is one pane's hand off, in state.Doc.Handoffs. Handoff is
+// the first message of a switch, so the record has this name.
+type HandoffRecord = state.Handoff
+
+// HandoffEnd is one end of a hand off: an agent on an account.
+type HandoffEnd = state.HandoffEnd
 
 type ChatPullRequest struct {
 	Repo   string `json:"repo"`

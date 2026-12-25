@@ -215,14 +215,15 @@ func (s *Service) lineWaits(x sample.Session) bool {
 // still be in the prompt is dropped, so it is never typed twice. A line
 // waits while its match lives, however long; one whose sender may no longer
 // send it is dropped, and its sender hears why. A sample that missed the
-// sessions changes nothing.
+// sessions changes nothing. A match in a hand off takes no line: it waits
+// for the agent that comes.
 func (s *Service) deliverAtRest(now time.Time) {
 	s.mu.Lock()
 	var at []sample.Session
 	if !s.sampleMissedLocked() {
 		for _, x := range s.cur.Sessions {
 			switch {
-			case s.onStokerServer(x.Pane) || !s.chainsLocked().HasLine(memberOf(x)):
+			case s.onStokerServer(x.Pane) || s.handingOffLocked(x.Pane) || !s.chainsLocked().HasLine(memberOf(x)):
 			case readsPrompt[x.Agent]:
 				at = append(at, x)
 			case hearsNothing(x.Name, x.Agent) != "":

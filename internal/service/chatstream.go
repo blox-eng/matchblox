@@ -211,16 +211,12 @@ func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, r
 	go s.followChat(ctx, st, fol)
 }
 
-// sessionOfPhoneID is this machine's session of the phone id.
+// sessionOfPhoneID is this machine's session of the phone id: a hand
+// off's id names the session in its pane.
 func (s *Service) sessionOfPhoneID(id string) (sample.Session, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, x := range s.cur.Sessions {
-		if sample.PhoneID(x) == id {
-			return x, true
-		}
-	}
-	return sample.Session{}, false
+	return rowSession(s.cur.Handoffs, s.cur.Sessions, id)
 }
 
 // chatTail reads st's history afresh and gives its newest n entries, and

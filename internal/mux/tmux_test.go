@@ -865,3 +865,11 @@ func TestMuxParsePanesExact14(t *testing.T) {
 		t.Fatalf("exited pane: %+v", p)
 	}
 }
+
+func TestKeepOnExitSetsAndUnsetsThePanesOwnOption(t *testing.T) {
+	on := strings.Join(Tmux{}.KeepOnExit("%4", true), " ")
+	off := strings.Join(Tmux{}.KeepOnExit("%4", false), " ")
+	if !strings.HasSuffix(on, "set-option -p -t %4 remain-on-exit on") || !strings.HasSuffix(off, "set-option -p -u -t %4 remain-on-exit") {
+		t.Fatalf("on = %q, off = %q", on, off)
+	}
+}

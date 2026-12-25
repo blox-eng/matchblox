@@ -278,7 +278,7 @@ func (s *Service) kill(ctx context.Context, pane string, a proto.Act) proto.Resu
 		return proto.Result{Err: "needs confirm"}
 	}
 	if s.switching(pane) {
-		return proto.Result{Err: "switching already"}
+		return proto.Result{Err: switchingAlready}
 	}
 	if _, own := s.unitOf(proto.Act{From: pane}); own {
 		return proto.Result{Err: "the stoker is not killed here: Q on Machine › stoker quits it"}
@@ -400,11 +400,34 @@ func (s *Service) askKill(u *stokerUnit, from, pane string, x sample.Session) {
 // queue state goes with it. Like kill, a session that works or waits
 // takes a second confirm (Anyway).
 func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) proto.Result {
+	release, refusal := s.claimSwitch(pane, nil)
+	if refusal != "" {
+		return refuseText(refusal)
+	}
+	defer release()
+	return s.switchAgentSteps(ctx, pane, a, nil, nil, nil)
+}
+
+// switchAgentSteps is switchAgent for a hand off that shows its steps:
+// step, when not nil, gets each of 1 to 3 as it begins. To another agent:
+// 1 before the record refresh, 2 before the respawn, 3 once it ran. To
+// another account: 1 before the respawn, 2 and 3 once the move copied the
+// conversation. allow, when not nil, is asked right before the respawn: its
+// error refuses the switch, and the old agent runs on. back, when not nil,
+// runs for a move that went back: the old agent started again. The caller
+// holds the pane's claim (claimSwitch) until it returns.
+func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int), allow func() error, back func()) proto.Result {
+	if step == nil {
+		step = func(int) {}
+	}
+	if allow == nil {
+		allow = func() error { return nil }
+	}
 	if a.Confirm != "y" {
 		return refuseText("needs confirm")
 	}
 	if s.switching(pane) {
-		return refuseText("switching already")
+		return refuseText(switchingAlready)
 	}
 	var n proto.SwitchAgent
 	if err := json.Unmarshal([]byte(a.Text), &n); err != nil {
@@ -463,6 +486,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	}
 	if word != "" && !n.Anyway {
 		return refuseText(x.Name + " " + word + ": y again switches it mid-turn")
+	}
+	if !move {
+		step(1)
 	}
 	// The refresh waits before the account is held: a wait of minutes would
 	// hold up every start on that account.
@@ -571,7 +597,19 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 		}
 	}
 	s.mu.Unlock()
-	res := s.Actions.Do(ctx, act, "y")
+	var res proto.Result
+	barred := allow()
+	switch {
+	case barred != nil:
+		res = refuse(barred) // what follows puts the seat back as it was
+		_ = os.RemoveAll(bundle)
+	case move:
+		step(1)
+		res = s.Actions.Do(ctx, act, "y")
+	default:
+		step(2)
+		res = s.Actions.Do(ctx, act, "y")
+	}
 	release()
 	if res.Err != "" || len(res.Ran) < len(act.Steps) {
 		untrust()
@@ -593,6 +631,7 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 			res.Err = strings.Join(res.Skipped, "; ")
 			res.Skipped = nil
 			res.Refused = len(res.Ran) == 0
+		case barred != nil:
 		case len(res.Ran) == len(act.Steps)-1:
 			res.Err += ": the pane may have no agent now"
 		}
@@ -602,6 +641,9 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 			}
 		}
 		return res
+	}
+	if !move {
+		step(3)
 	}
 	res.Skipped = append(res.Skipped, notes...)
 	res.StartedIn, res.WorkRefused = work, workRefused
@@ -613,9 +655,12 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 	s.cur.Queue = s.queue.Items()
 	s.mu.Unlock()
 	if move {
-		var back bool
-		if res.Err, back = s.moved(ctx, bundle, x.Name, login); back {
+		var wentBack bool
+		if res.Err, wentBack = s.moved(ctx, bundle, x.Name, login, func() { step(2); step(3) }); wentBack {
 			untrust()
+			if back != nil {
+				back()
+			}
 		}
 	}
 	s.sampleSoon()

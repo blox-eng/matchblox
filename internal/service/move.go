@@ -85,14 +85,9 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 		return nil, "", 0, fmt.Errorf("the conversation did not copy: %w. %s stays on %s", err, x.Name, m.FromName)
 	}
 	resume := append([]string{s.agentBin("claude"), "--resume", x.SessionID}, "--name", x.Name)
-	var env []string
-	if record := s.managedRecord(x); record != "" {
-		bundle := filepath.Dir(record)
+	env, bundle := s.matchKeeps(x)
+	if bundle != "" {
 		resume = append(resume, "--add-dir", bundle, "--append-system-prompt", matchBootstrap(bundle))
-		env = append(env, matchContextEnv+"="+filepath.Join(bundle, "awareness.md"))
-		hold, unheld := s.holdEnv(bundle)
-		env = append(env, hold...)
-		s.setUnheld(x.Name, unheld)
 	}
 	on := func(folder string) []string {
 		argv := []string{"env", "-u", "CLAUDE_CONFIG_DIR"}
@@ -112,11 +107,28 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 		return nil, "", 0, err
 	}
 	m.Report, m.Up = moveSays(dir)
+	m.Copied = moveCopied(dir)
 	spec := filepath.Join(dir, "move.json")
 	if err := m.Save(spec); err != nil {
 		return nil, "", 0, errors.Join(err, os.RemoveAll(dir))
 	}
 	return []string{exe, accounts.MoveRun, spec}, dir, copied, nil
+}
+
+// matchKeeps is what a match's agent keeps when matchblox starts it again
+// in its pane: env, the variables that name its brief and hold its pushes
+// for the review, and bundle, the folder of its brief and record. Both are
+// empty for a session matchblox keeps no record of.
+func (s *Service) matchKeeps(x sample.Session) (env []string, bundle string) {
+	record := s.managedRecord(x)
+	if record == "" {
+		return nil, ""
+	}
+	bundle = filepath.Dir(record)
+	env = []string{matchContextEnv + "=" + filepath.Join(bundle, "awareness.md")}
+	hold, unheld := s.holdEnv(bundle)
+	s.setUnheld(x.Name, unheld)
+	return append(env, hold...), bundle
 }
 
 // moveSays are the files in a move's folder that its pane writes: why it
@@ -125,10 +137,16 @@ func moveSays(dir string) (report, up string) {
 	return filepath.Join(dir, "report"), filepath.Join(dir, "up")
 }
 
+// moveCopied is the file in a move's folder that its pane makes once the
+// copy is complete.
+func moveCopied(dir string) string { return filepath.Join(dir, "copied") }
+
 // moved waits for the word of the move in dir, and is why it did not go
 // through: "" when the agent is up on the new account. back: the move says it
-// failed; with no word in time, the agent may still come up there.
-func (s *Service) moved(ctx context.Context, dir, name, to string) (why string, back bool) {
+// failed; with no word in time, the agent may still come up there. copied
+// runs once, when the move says it copied the conversation: before the
+// agent is up, or with it for a move that says only that.
+func (s *Service) moved(ctx context.Context, dir, name, to string, copied func()) (why string, back bool) {
 	limit := accounts.MoveLimit
 	if s.settle > 0 {
 		limit = s.settle
@@ -138,12 +156,22 @@ func (s *Service) moved(ctx context.Context, dir, name, to string) (why string, 
 	look := time.NewTicker(50 * time.Millisecond)
 	defer look.Stop()
 	report, up := moveSays(dir)
+	said := false
 	for {
+		if !said {
+			if _, err := os.Stat(moveCopied(dir)); err == nil {
+				said = true
+				copied()
+			}
+		}
 		if b, err := os.ReadFile(report); err == nil && len(b) > 0 {
 			_ = os.RemoveAll(dir)
 			return strings.TrimSpace(string(b)), true
 		}
 		if _, err := os.Stat(up); err == nil {
+			if !said {
+				copied()
+			}
 			_ = os.RemoveAll(dir)
 			return "", false
 		}
