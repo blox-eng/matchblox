@@ -856,14 +856,16 @@ sheet.
 - **Pick who carries the session on.** The first group is the same agent on
   another account: it keeps the conversation. The second group is another
   agent: it starts from the task record. Each row shows its limits and the
-  time of the reading, and `runs out` with a time when the week ends before
-  its reset. A row that cannot help takes no pick and says why, for example
+  time of the reading. The line of the account that runs now says
+  `runs out` with a time when its week ends before its reset. A row that
+  cannot help takes no pick and says why, for example
   `Same login as work. The limits are the same.`
 - **Read what happens.** Under the rows, the sheet says each step in plain
   words, for example `The conversation is copied to personal.` The one gold
   button names the pick: `Continue on personal` or
-  `Hand off to Codex`. No tap on a row hands off.
-- **A session that works** offers `After this turn` and `It works now`.
+  `Hand off to Codex · work`. No tap on a row hands off.
+- **A session that works** offers `After this turn` and `Now`, and the
+  button reads `Hand off after this turn` for the first.
   After this turn, the agent ends its turn first. Now stops it in the
   middle of the turn, and it writes no new task record.
 - **A session that asks** takes no hand off: the sheet says to answer it
@@ -874,12 +876,14 @@ sheet.
   list keeps its place. `Do not hand off` drops a hand off that waits for
   the turn's end. `Hand off now` stops the wait.
 - **When the new agent does not start**, the card says so with the last
-  lines of the pane. It offers the old agent again, the same pick again, or
-  `Open terminal`. A move that fails goes back to the old account, and the
-  card says that the old agent runs as before.
+  lines of the pane. While the old agent still runs, it offers the same
+  pick again or `Open terminal`. With no agent in the pane, it offers
+  `Start <agent> again` or `Open terminal`: start the old agent, then hand
+  off again. A move that fails goes back to the old account, and the card
+  says so.
 - **When a week runs low**, a card in the chat names the account with the
   most room that keeps the conversation, and `Continue on <account>` opens
-  the sheet on it. `Not now` puts the card away.
+  the sheet on it. `Not now` puts the card away until the week resets.
 
 A host of an older version gives the app only agent names. The sheet then
 says `Update matchblox on <host> to see accounts and limits.`

@@ -304,7 +304,7 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(restart.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(restart.label, "Start Claude Code again")
         XCTAssertTrue(app.staticTexts["Codex did not start"].exists, app.debugDescription)
-        XCTAssertEqual(app.buttons["handoff-retry"].label, "Try Codex again")
+        XCTAssertFalse(app.buttons["handoff-retry"].exists, "the host reads no choices for a pane with no agent")
         XCTAssertEqual(app.staticTexts["chat-input-off"].label, "No agent runs")
         XCTAssertFalse(app.descendants(matching: .any)["chat-draft"].exists, "the input is on with no agent")
         snapshot(app, "The new agent did not start")

@@ -458,8 +458,8 @@ final class HandoffTests: XCTestCase {
         XCTAssertEqual(card.lines, ["codex: not signed in. Run codex login."])
         XCTAssertTrue(card.noAgentRuns)
         XCTAssertEqual(card.says, "hearth-api runs no agent now. The conversation and the task record are kept.")
-        XCTAssertEqual(card.buttons.map(\.title), ["Start Claude Code again", "Try Codex again", "Open terminal"])
-        XCTAssertEqual(card.buttons.map(\.act), [.restart, .retry, .terminal])
+        XCTAssertEqual(card.buttons.map(\.title), ["Start Claude Code again", "Open terminal"])
+        XCTAssertEqual(card.buttons.map(\.act), [.restart, .terminal], "the host reads no choices for a pane with no agent")
         XCTAssertEqual(card.inputLine, "No agent runs")
         XCTAssertEqual(card.steps.map(\.text).last, "Codex starts on work", "a failed step does not run")
 
@@ -489,7 +489,12 @@ final class HandoffTests: XCTestCase {
 
         let gone = HandoffCardModel(record(kind: "account", to: personal, step: 3, err: "Claude Code did not start."), agentRuns: false)
         XCTAssertEqual(gone.says, "hearth-api runs no agent now. The conversation is kept.")
-        XCTAssertEqual(gone.buttons.map(\.title), ["Start Claude Code again", "Try personal again", "Open terminal"])
+        XCTAssertEqual(gone.buttons.map(\.title), ["Start Claude Code again", "Open terminal"])
+
+        let died = HandoffCardModel(record(kind: "account", to: personal, step: 3, err: "the copy failed", back: true), agentRuns: false)
+        XCTAssertTrue(died.noAgentRuns, "the old agent ended after the move went back")
+        XCTAssertEqual(died.buttons.map(\.act), [.restart, .terminal])
+        XCTAssertEqual(died.inputLine, "No agent runs")
     }
 
     func testTheLimitCardShowsOnceForAForecast() throws {
@@ -504,9 +509,13 @@ final class HandoffTests: XCTestCase {
         XCTAssertEqual(LimitCardModel.otherChoices, "Other choices")
         XCTAssertEqual(LimitCardModel.notNow, "Not now")
 
-        XCTAssertNil(LimitCardModel(full(out: thursday), hidden: card.out, now: now, zone: utc), "Not now hides this forecast")
+        XCTAssertEqual(card.hides, sunday, "Not now keeps the week, not the forecast")
+        XCTAssertNil(LimitCardModel(full(out: thursday), hidden: card.hides, now: now, zone: utc), "Not now hides this week")
         let later = at("2026-12-25T09:00:00Z")
-        let again = try XCTUnwrap(LimitCardModel(full(out: later), hidden: card.out, now: now, zone: utc), "a new forecast shows again")
+        XCTAssertNil(LimitCardModel(full(out: later), hidden: card.hides, now: now, zone: utc), "a new forecast of the same week stays hidden")
+        XCTAssertNil(LimitCardModel(full(out: now), hidden: card.hides, now: now, zone: utc), "at 100% the forecast is the reading's time")
+        let lastWeek = at("2026-12-20T00:00:00Z")
+        let again = try XCTUnwrap(LimitCardModel(full(out: later), hidden: lastWeek, now: now, zone: utc), "a new week shows again")
         XCTAssertEqual(again.title, "work runs out Fri ~09:00")
 
         let alone = ChatDestinations(

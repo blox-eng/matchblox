@@ -409,7 +409,7 @@ public struct HandoffCardModel: Equatable, Sendable {
         waits = !failed && record.step == 0
         err = record.err
         lines = record.lines
-        noAgentRuns = failed && !record.back && !agentRuns
+        noAgentRuns = failed && !agentRuns
         if !failed {
             title = "Handing off to \(HandoffWords.title(record.to.agent, record.to.account))"
             sign = nil
@@ -422,26 +422,27 @@ public struct HandoffCardModel: Equatable, Sendable {
             } else {
                 buttons = []
             }
-        } else if record.back {
-            title = "\(new) did not start on \(record.to.account)"
-            sign = "✗"
-            says = "It went back to \(record.from.account)."
-            inputLine = nil
-            buttons = [retry, terminal]
-        } else if agentRuns {
-            title = "\(new) did not start"
-            sign = "✗"
-            says = "\(old) runs as before."
-            inputLine = nil
-            buttons = [retry, terminal]
-        } else {
+        } else if !agentRuns {
+            // The host reads no choices for a pane with no agent, so the card offers no pick again.
             title = "\(new) did not start"
             sign = "✗"
             says = move
                 ? "\(record.name) runs no agent now. The conversation is kept."
                 : "\(record.name) runs no agent now. The conversation and the task record are kept."
             inputLine = "No agent runs"
-            buttons = [Button(act: .restart, title: "Start \(old) again"), retry, terminal]
+            buttons = [Button(act: .restart, title: "Start \(old) again"), terminal]
+        } else if record.back {
+            title = "\(new) did not start on \(record.to.account)"
+            sign = "✗"
+            says = "It went back to \(record.from.account)."
+            inputLine = nil
+            buttons = [retry, terminal]
+        } else {
+            title = "\(new) did not start"
+            sign = "✗"
+            says = "\(old) runs as before."
+            inputLine = nil
+            buttons = [retry, terminal]
         }
     }
 
@@ -454,16 +455,18 @@ public struct HandoffCardModel: Equatable, Sendable {
 }
 
 /// The card before the limit: the running account's week ends before it resets. It shows once
-/// for each forecast: "Not now" keeps the card's `out`, and the card is nil while the host
-/// sends that same `out`.
+/// for each week: "Not now" keeps the card's `hides`, and the card is nil until the week resets.
+/// The forecast is no key: the host rounds it to the hour, and at 100% it is the reading's time.
 public struct LimitCardModel: Equatable, Sendable {
     /// The button that opens the sheet.
     public static let otherChoices = "Other choices"
-    /// The button that hides the card until the forecast changes.
+    /// The button that hides the card until the week resets.
     public static let notNow = "Not now"
 
-    /// When the account runs out: what "Not now" keeps.
+    /// When the account runs out.
     public let out: Date
+    /// What "Not now" keeps: the week's reset; the forecast for a week with no reset.
+    public let hides: Date
     /// `!`.
     public let sign: String
     /// `work runs out Thu ~16:00`.
@@ -475,11 +478,11 @@ public struct LimitCardModel: Equatable, Sendable {
     /// `Continue on personal`; nil with no such choice: the card offers `Other choices` only.
     public let button: String?
 
-    /// `hidden`: the `out` of the card the person hid with "Not now". Nil when the running
-    /// account has no `out`, and when that `out` is the hidden one.
+    /// `hidden`: the `hides` of the card the person hid with "Not now". Nil when the running
+    /// account has no `out`, and when its week is the hidden one.
     public init?(_ destinations: ChatDestinations, hidden: Date? = nil, now: Date, zone: TimeZone = .current) {
         guard let running = destinations.now, let week = HandoffWords.week(running.meters), let out = week.out,
-              out != hidden else { return nil }
+              (week.resets ?? out) != hidden else { return nil }
         let most = destinations.choices.first { $0.most && $0.no.isEmpty }
         var detail = "The week on \(running.account) is at \(Int(week.percent.rounded()))%."
         if let most {
@@ -490,6 +493,7 @@ public struct LimitCardModel: Equatable, Sendable {
             }
         }
         self.out = out
+        hides = week.resets ?? out
         sign = "!"
         title = "\(running.account) runs out \(IslandLook.when(out, now: now, zone: zone, approx: true))"
         self.detail = detail

@@ -264,7 +264,7 @@ struct ChatTranscriptView: View {
     }
 
     /// The card before the limit, for the account the session runs on. It does not show during
-    /// a hand off, and "Not now" hides it until the host's forecast changes.
+    /// a hand off, and "Not now" hides it until the week resets.
     private var limitCard: LimitCardModel? {
         _ = limitHides
         guard handoffRow == nil, waitingFor == nil, let destinations, let account = destinations.now?.account else {
@@ -280,7 +280,7 @@ struct ChatTranscriptView: View {
 
     private func hide(_ card: LimitCardModel) {
         guard let account = destinations?.now?.account else { return }
-        UserDefaults.standard.set(card.out, forKey: limitKey(account))
+        UserDefaults.standard.set(card.hides, forKey: limitKey(account))
         limitHides += 1
     }
 
@@ -372,7 +372,7 @@ struct ChatTranscriptView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .disabled(operationInProgress || waitingFor != nil || handoffRuns
+                .disabled(operationInProgress || waitingFor != nil || handoffRuns || handoffCard?.waits == true
                     || (needsAnswer && destinations?.isFull != true))
                 .accessibilityIdentifier("chat-context-handoff")
                 Text("Pull requests").font(.headline)
@@ -770,7 +770,8 @@ struct ChatTranscriptView: View {
     /// The sheet's button: the host starts the hand off and answers with its record's id. An
     /// older host hands off as before the sheet, and answers when the switch is over.
     private func start(_ pick: HandoffSheetModel.Start) async {
-        guard destinations?.isFull == true else {
+        // The pick says which host it is for: `when` is empty only for an older host.
+        guard !pick.when.isEmpty else {
             await handoff(pick.destination)
             return
         }
