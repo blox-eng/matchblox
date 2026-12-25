@@ -12,10 +12,12 @@ All notable changes to matchblox are in this file. The format follows
   show who sent it to whom, the time and the whole text, with its line breaks.
   A long one opens in place. A line you type yourself stays your own words.
 
+## [0.92.1] - 2026-12-23
+
 ### Fixed
 
-- **The live chat shows the conversation, not "Couldn't read this entry".**
-  Claude Code's bookkeeping records no longer show as empty rows.
+- **The live chat shows the conversation.** Claude Code's bookkeeping
+  records no longer show as "Couldn't read this entry" rows.
 
 ## [0.92.0] - 2026-12-23
 
@@ -3015,7 +3017,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.92.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.92.1...HEAD
+[0.92.1]: https://github.com/blox-eng/matchblox/compare/v0.92.0...v0.92.1
 [0.92.0]: https://github.com/blox-eng/matchblox/compare/v0.91.0...v0.92.0
 [0.91.0]: https://github.com/blox-eng/matchblox/compare/v0.90.1...v0.91.0
 [0.90.1]: https://github.com/blox-eng/matchblox/compare/v0.90.0...v0.90.1
