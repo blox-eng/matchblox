@@ -29,6 +29,18 @@ final class ChatDemoTests: XCTestCase {
         }
     }
 
+    /// The demo shows a review the app sent, as the host draws one: a review entry with its
+    /// comments, then the agent's answer.
+    func testTheDemoHasASentReview() {
+        let chat = ChatDemo()
+        let reviews = chat.entries.enumerated().filter { if case .review = $0.element { true } else { false } }
+        XCTAssertEqual(reviews.count, 1)
+        guard let (i, entry) = reviews.first, case let .review(extra, text) = entry else { return }
+        XCTAssertEqual(ChatText.reviewHeader(extra), "Review · 2 comments")
+        XCTAssertTrue(text.hasPrefix("Review of api-fix against main: 2 comments."), text)
+        guard case .message(.claude?, _) = chat.entries[i + 1] else { return XCTFail("no answer after the review") }
+    }
+
     func testSameHarnessAndBlankDraftLeaveTheConversationAlone() {
         var chat = ChatDemo()
         let before = chat.entries

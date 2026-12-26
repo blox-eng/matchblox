@@ -198,6 +198,8 @@ struct ChatDemoView: View {
                 .transition(.opacity)
         case let .plan(text):
             ChatPlanCard(text: text, waits: chat.prompt?.kind == "plan")
+        case let .review(extra, text):
+            ChatMessageCard(entry: ChatEntry(id: "demo-review", at: "", kind: "review", text: text, extra: extra, segment: 0))
         case let .question(harness, prompt, choices):
             VStack(alignment: .leading, spacing: 8) {
                 ChatMessageView(author: harness.name, agent: harness.rawValue, isUser: false, text: prompt)

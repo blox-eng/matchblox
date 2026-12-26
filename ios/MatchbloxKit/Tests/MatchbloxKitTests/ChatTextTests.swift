@@ -38,6 +38,13 @@ final class ChatTextTests: XCTestCase {
         XCTAssertEqual(ChatText.toolSummary(code), String(code.prefix(120)))
     }
 
+    /// The card shows the comments: the pasted review without its first line, which the
+    /// header says.
+    func testAReviewCardBody() {
+        XCTAssertEqual(ChatText.reviewBody("Review of api against main: 1 comment.\n\n1. a.go:3\n   x\n   y\n"), "1. a.go:3\n   x\n   y")
+        XCTAssertEqual(ChatText.reviewBody("one line"), "one line")
+    }
+
     func testAReviewCardHeader() {
         XCTAssertEqual(ChatText.reviewHeader(["comments": "2", "against": "a1b2c3d"]), "Review · 2 comments")
         XCTAssertEqual(ChatText.reviewHeader(["comments": "1"]), "Review · 1 comment")

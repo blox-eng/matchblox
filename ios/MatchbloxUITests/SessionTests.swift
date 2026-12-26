@@ -174,6 +174,19 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(opened.waitForExistence(timeout: 10), "the next act does not open the review: \(app.debugDescription)")
     }
 
+    /// A review the app sent shows in the chat as one card of the builder's, with its count.
+    @MainActor
+    func testASentReviewIsACard() {
+        let app = launched()
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+        let card = app.staticTexts["chat-review-card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(card.label, "Review · 2 comments")
+    }
+
     /// The review opened from the sidebar is covered in the app switcher too: it shows over the
     /// session screen's own cover.
     @MainActor
