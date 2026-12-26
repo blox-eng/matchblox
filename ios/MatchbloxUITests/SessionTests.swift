@@ -223,6 +223,8 @@ final class SessionTests: XCTestCase {
         let chip = app.buttons["chat-agent-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(chip.value as? String, "work")
+        // Probe, to remove: does the sheet open when the tap comes 3 s after the chat?
+        Thread.sleep(forTimeInterval: 3)
 
         let confirm = openHandOff(app)
         XCTAssertFalse(confirm.isEnabled, "the button is on before a pick")
