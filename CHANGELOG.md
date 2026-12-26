@@ -6,6 +6,14 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Hand off to another account.** In a session's chat on Pocket and the
+  Mac, tap the chip beside the message line. A sheet lists each account with
+  its limits and says each step before you confirm. A card shows the hand off
+  as it runs, and a start that fails offers the old agent again. When a week
+  runs low, a card names the account with the most room.
+
 ## [0.94.0] - 2026-12-25
 
 ### Added

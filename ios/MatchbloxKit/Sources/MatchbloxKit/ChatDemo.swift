@@ -109,7 +109,7 @@ public struct ChatDemo {
 
     public var draft = Self.followUp
     public private(set) var harness: Harness = .claude
-    public private(set) var account = "Personal"
+    public private(set) var account = "Work"
     public private(set) var selectedAccounts: [Harness: String] = [:]
     public private(set) var limitedAccounts: [Harness: Set<String>] = [:]
     public private(set) var files: [String] = []
@@ -163,6 +163,13 @@ public struct ChatDemo {
         self.next = nil
         atLimit = false
         if resume { entries.append(.resumed(next, nextAccount)) }
+    }
+
+    /// The same agent goes on, on another of its accounts: the conversation stays as it is.
+    public mutating func move(to nextAccount: String) {
+        guard !needsAnswer, nextAccount != account, eligibleAccounts(for: harness).contains(nextAccount) else { return }
+        account = nextAccount
+        atLimit = false
     }
 
     public mutating func reachLimit() {

@@ -56,6 +56,20 @@ final class ChatDemoTests: XCTestCase {
         XCTAssertNil(chat.preferredAccount(for: .codex))
     }
 
+    /// The same agent goes on, on another of its accounts: nothing is added to the conversation.
+    func testAMoveKeepsTheAgentAndTheConversation() {
+        var chat = ChatDemo()
+        let before = chat.entries
+        XCTAssertEqual(chat.account, "Work")
+        chat.move(to: "Personal")
+        XCTAssertEqual(chat.harness, .claude)
+        XCTAssertEqual(chat.account, "Personal")
+        XCTAssertEqual(chat.entries, before)
+
+        chat.move(to: "Spare")
+        XCTAssertEqual(chat.account, "Personal", "an account the agent does not have took the move")
+    }
+
     func testQuestionGuardsHandoffAndKeepsTheDraft() {
         var chat = ChatDemo()
         chat.askQuestion()

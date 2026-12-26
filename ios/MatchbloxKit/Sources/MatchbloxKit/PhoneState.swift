@@ -114,6 +114,9 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var next = ""
     /// Why the last switch that waited for the turn's end did not run, in the service's words.
     public var modeFailed = ""
+    /// The pane's hand off while it lives. The row has the record's id then, and keeps it when
+    /// the agent in the pane changes. Nil with no hand off, or from an older machine.
+    public var handoff: HandoffRecord?
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 
@@ -122,7 +125,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         chain: String? = nil, word: String, busy: Bool = false, permits: Bool = false, ask: PhoneAsk? = nil,
         said: [String] = [], statusAt: Date? = nil, turnEnd: Date? = nil,
         group: String = "", asks: Bool = false, headless: Bool = false, heldUntil: Date? = nil, dot: String = "",
-        chainID: String = "", inBlock: Bool = false, head: Bool = false, prompt: PhonePrompt? = nil
+        chainID: String = "", inBlock: Bool = false, head: Bool = false, prompt: PhonePrompt? = nil,
+        handoff: HandoffRecord? = nil
     ) {
         self.id = id
         self.number = number
@@ -148,6 +152,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         self.inBlock = inBlock
         self.head = head
         self.prompt = prompt
+        self.handoff = handoff
     }
 
     /// The session among its host's: its pane, or its id for an agent outside tmux, which has no
@@ -177,6 +182,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         case inBlock = "in_block"
         case head, place, view, prompt, mode, next
         case modeFailed = "mode_failed"
+        case handoff
     }
 
     public init(from decoder: Decoder) throws {
@@ -211,6 +217,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
         next = try c.decodeIfPresent(String.self, forKey: .next) ?? ""
         modeFailed = try c.decodeIfPresent(String.self, forKey: .modeFailed) ?? ""
+        handoff = try c.decodeIfPresent(HandoffRecord.self, forKey: .handoff)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -244,6 +251,106 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if !mode.isEmpty { try c.encode(mode, forKey: .mode) }
         if !next.isEmpty { try c.encode(next, forKey: .next) }
         if !modeFailed.isEmpty { try c.encode(modeFailed, forKey: .modeFailed) }
+        try c.encodeIfPresent(handoff, forKey: .handoff)
+    }
+}
+
+/// One end of a hand off: an agent on an account (`state.HandoffEnd`).
+public struct HandoffEnd: Codable, Hashable, Sendable {
+    public var agent: String
+    public var account: String
+
+    public init(agent: String, account: String) {
+        self.agent = agent
+        self.account = account
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agent, account
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? ""
+        account = try c.decodeIfPresent(String.self, forKey: .account) ?? ""
+    }
+}
+
+/// One pane's hand off (`state.Handoff`): to another agent, or to another account of the same
+/// agent. `step` is 0 while it waits for the turn's end, then 1 to 3. Kind `agent`: 1 the task
+/// record is written, 2 the old agent stops, 3 the new agent starts. Kind `account`: 1 the old
+/// agent stops, 2 the conversation is copied, 3 the agent starts.
+public struct HandoffRecord: Codable, Equatable, Sendable {
+    /// The kinds of a hand off.
+    public static let agentKind = "agent"
+    public static let accountKind = "account"
+
+    /// The id the row has while the record lives: 12 hex digits, as a session's.
+    public var id: String
+    public var pane: String
+    /// The session's name.
+    public var name: String
+    public var from: HandoffEnd
+    public var to: HandoffEnd
+    public var kind: String
+    public var step: Int
+    /// Why the hand off failed, in the host's words; empty while it runs.
+    public var err: String
+    /// The pane's last lines at the failure, at most 6.
+    public var lines: [String]
+    /// A move that went back: the old agent runs.
+    public var back: Bool
+    public var at: Date?
+
+    public init(
+        id: String, pane: String = "", name: String, from: HandoffEnd, to: HandoffEnd, kind: String, step: Int,
+        err: String = "", lines: [String] = [], back: Bool = false, at: Date? = nil
+    ) {
+        self.id = id
+        self.pane = pane
+        self.name = name
+        self.from = from
+        self.to = to
+        self.kind = kind
+        self.step = step
+        self.err = err
+        self.lines = lines
+        self.back = back
+        self.at = at
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, pane, name, from, to, kind, step, err, lines, back, at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        pane = try c.decodeIfPresent(String.self, forKey: .pane) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        from = try c.decodeIfPresent(HandoffEnd.self, forKey: .from) ?? HandoffEnd(agent: "", account: "")
+        to = try c.decodeIfPresent(HandoffEnd.self, forKey: .to) ?? HandoffEnd(agent: "", account: "")
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? ""
+        step = try c.decodeIfPresent(Int.self, forKey: .step) ?? 0
+        err = try c.decodeIfPresent(String.self, forKey: .err) ?? ""
+        lines = try c.decodeIfPresent([String].self, forKey: .lines) ?? []
+        back = try c.decodeIfPresent(Bool.self, forKey: .back) ?? false
+        at = try RFC3339.decode(c, .at)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(pane, forKey: .pane)
+        try c.encode(name, forKey: .name)
+        try c.encode(from, forKey: .from)
+        try c.encode(to, forKey: .to)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(step, forKey: .step)
+        if !err.isEmpty { try c.encode(err, forKey: .err) }
+        if !lines.isEmpty { try c.encode(lines, forKey: .lines) }
+        if back { try c.encode(back, forKey: .back) }
+        try RFC3339.encode(at, &c, .at)
     }
 }
 
@@ -540,21 +647,24 @@ public struct PhoneChain: Codable, Equatable, Sendable {
 }
 
 /// One window of one account's plan limits.
-public struct PhoneMeter: Codable, Equatable, Sendable {
+public struct PhoneMeter: Codable, Hashable, Sendable {
     public var account: String
     public var window: String
     public var percent: Double
     public var resets: Date?
+    /// When the account runs out, on its week's meter, when that is before the week resets.
+    public var out: Date?
 
-    public init(account: String, window: String, percent: Double, resets: Date? = nil) {
+    public init(account: String, window: String, percent: Double, resets: Date? = nil, out: Date? = nil) {
         self.account = account
         self.window = window
         self.percent = percent
         self.resets = resets
+        self.out = out
     }
 
     enum CodingKeys: String, CodingKey {
-        case account, window, percent, resets
+        case account, window, percent, resets, out
     }
 
     public init(from decoder: Decoder) throws {
@@ -563,6 +673,7 @@ public struct PhoneMeter: Codable, Equatable, Sendable {
         window = try c.decodeIfPresent(String.self, forKey: .window) ?? ""
         percent = try c.decodeIfPresent(Double.self, forKey: .percent) ?? 0
         resets = try RFC3339.decode(c, .resets)
+        out = try RFC3339.decode(c, .out)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -571,5 +682,6 @@ public struct PhoneMeter: Codable, Equatable, Sendable {
         try c.encode(window, forKey: .window)
         try c.encode(percent, forKey: .percent)
         try RFC3339.encode(resets, &c, .resets)
+        try RFC3339.encode(out, &c, .out)
     }
 }

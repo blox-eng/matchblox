@@ -106,6 +106,47 @@ struct ChatModeChip: View {
     }
 }
 
+/// The agent and the account that carry the session, as a chip by the input. A tap opens the
+/// hand off's sheet. While a hand off waits for the turn's end the chip reads `after this turn`,
+/// and a tap offers to drop it.
+struct ChatAgentChip: View {
+    let agent: String
+    /// The account's name; the agent's name where the host names no account.
+    let title: String
+    /// `after this turn`, while a hand off waits for the turn's end.
+    var waits: String?
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                ChatAgentMark(agent: agent)
+                Text(waits ?? title)
+                    .lineLimit(1)
+                    .contentTransition(reduceMotion ? .opacity : .interpolate)
+                Image(systemName: "chevron.down")
+                    .imageScale(.small)
+                    .foregroundStyle(Theme.muted)
+                    .accessibilityHidden(true)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(Theme.fg)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .overlay { Capsule().strokeBorder(Theme.hair).allowsHitTesting(false) }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.3, dampingFraction: 0.85), value: waits)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Hand off: change the agent or the account")
+        .accessibilityValue(waits.map { "\(title), \($0)" } ?? title)
+        .accessibilityIdentifier("chat-agent-chip")
+    }
+}
+
 /// The mode's tint on the input. A change sweeps the new tint in from the leading edge over the
 /// old one; with Reduce Motion it cross-fades.
 struct ChatModeTint: ViewModifier {

@@ -39,6 +39,9 @@ targets:
       - path: Shared/ChatEntryRow.swift
       - path: Shared/ChatPromptCard.swift
       - path: Shared/ChatModeChip.swift
+      - path: Shared/HandoffSheet.swift
+      - path: Shared/HandoffCard.swift
+      - path: Shared/LimitCard.swift
       - path: Shared/ChatPinned.swift
       # The console's command table. testdata/keys/commands.json links to this file.
       - path: ../internal/keycmd/commands.json
@@ -151,6 +154,9 @@ targets:
       - path: Shared/ChatEntryRow.swift
       - path: Shared/ChatPromptCard.swift
       - path: Shared/ChatModeChip.swift
+      - path: Shared/HandoffSheet.swift
+      - path: Shared/HandoffCard.swift
+      - path: Shared/LimitCard.swift
       - path: Shared/ChatPinned.swift
       # Speech to text on the device, shared with Pocket's Stoker screen.
       - path: Shared/Listening.swift

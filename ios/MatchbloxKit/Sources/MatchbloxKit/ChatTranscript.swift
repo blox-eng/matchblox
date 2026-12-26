@@ -24,19 +24,152 @@ public struct ChatReadError: LocalizedError, Sendable {
     }
 }
 
+/// One choice of a hand off: an agent on an account (`proto.ChatDestination`). Only a full
+/// answer holds more than the two; an older host sends the two.
 public struct ChatDestination: Codable, Hashable, Sendable {
     public let agent: String
     public let account: String
+    /// The account's email and plan; empty for an agent whose login the host does not read.
+    public let login: String
+    public let meters: [PhoneMeter]
+    /// When the meters were read; nil: they are live.
+    public let asOf: Date?
+    /// The conversation stays.
+    public let keeps: Bool
+    /// The most room in its week, of the choices that keep the conversation.
+    public let most: Bool
+    /// Why the row takes no pick, and what to do about it; both empty for a row that takes one.
+    public let no: String
+    public let fix: String
+
+    public init(
+        agent: String, account: String, login: String = "", meters: [PhoneMeter] = [], asOf: Date? = nil,
+        keeps: Bool = false, most: Bool = false, no: String = "", fix: String = ""
+    ) {
+        self.agent = agent
+        self.account = account
+        self.login = login
+        self.meters = meters
+        self.asOf = asOf
+        self.keeps = keeps
+        self.most = most
+        self.no = no
+        self.fix = fix
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agent, account, login, meters, keeps, most, no, fix
+        case asOf = "as_of"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? ""
+        account = try c.decodeIfPresent(String.self, forKey: .account) ?? ""
+        login = try c.decodeIfPresent(String.self, forKey: .login) ?? ""
+        meters = try c.decodeIfPresent([PhoneMeter].self, forKey: .meters) ?? []
+        asOf = try RFC3339.decode(c, .asOf)
+        keeps = try c.decodeIfPresent(Bool.self, forKey: .keeps) ?? false
+        most = try c.decodeIfPresent(Bool.self, forKey: .most) ?? false
+        no = try c.decodeIfPresent(String.self, forKey: .no) ?? ""
+        fix = try c.decodeIfPresent(String.self, forKey: .fix) ?? ""
+    }
+
+    /// As the host writes it: an empty field is left out.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(agent, forKey: .agent)
+        try c.encode(account, forKey: .account)
+        if !login.isEmpty { try c.encode(login, forKey: .login) }
+        if !meters.isEmpty { try c.encode(meters, forKey: .meters) }
+        try RFC3339.encode(asOf, &c, .asOf)
+        if keeps { try c.encode(keeps, forKey: .keeps) }
+        if most { try c.encode(most, forKey: .most) }
+        if !no.isEmpty { try c.encode(no, forKey: .no) }
+        if !fix.isEmpty { try c.encode(fix, forKey: .fix) }
+    }
 }
 
+/// The choices of a session's hand off (`proto.ChatDestinations`). `now` and `state` come only
+/// in a full answer: an older host sends neither.
 public struct ChatDestinations: Decodable, Sendable {
     public let pane: String
     public let choices: [ChatDestination]
     public let pullRequests: [ChatPullRequest]?
+    /// What the session runs on.
+    public let now: ChatDestination?
+    /// `rests`, `works` or `asks`; empty from an older host.
+    public let state: String
+
+    /// The host named every account, its login and its limits.
+    public var isFull: Bool { now != nil }
+
+    public init(
+        pane: String, choices: [ChatDestination], pullRequests: [ChatPullRequest]? = nil, now: ChatDestination? = nil,
+        state: String = ""
+    ) {
+        self.pane = pane
+        self.choices = choices
+        self.pullRequests = pullRequests
+        self.now = now
+        self.state = state
+    }
 
     enum CodingKeys: String, CodingKey {
-        case pane, choices
+        case pane, choices, now, state
         case pullRequests = "pull_requests"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pane = try c.decode(String.self, forKey: .pane)
+        choices = try c.decodeIfPresent([ChatDestination].self, forKey: .choices) ?? []
+        pullRequests = try c.decodeIfPresent([ChatPullRequest].self, forKey: .pullRequests)
+        now = try c.decodeIfPresent(ChatDestination.self, forKey: .now)
+        state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
+    }
+}
+
+/// The text of a `chat-handoff` act (`proto.ChatHandoff`). `note` is one line for the new agent,
+/// after the handoff. `when` is `after` (this turn) or `now`. With neither it is the act of an
+/// app from before the sheet, which an older host reads too.
+public struct ChatHandoff: Codable, Equatable, Sendable {
+    /// The times of `when`.
+    public static let after = "after"
+    public static let now = "now"
+    /// The most characters of a note: the limit of `--extra` (`proto.ExtraLimit`).
+    public static let noteLimit = 333
+
+    public var agent: String
+    public var account: String
+    public var note: String
+    public var when: String
+
+    public init(to destination: ChatDestination, note: String = "", when: String = "") {
+        agent = destination.agent
+        account = destination.account
+        self.note = note
+        self.when = when
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agent, account, note, when
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent) ?? ""
+        account = try c.decodeIfPresent(String.self, forKey: .account) ?? ""
+        note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
+        when = try c.decodeIfPresent(String.self, forKey: .when) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(agent, forKey: .agent)
+        try c.encode(account, forKey: .account)
+        if !note.isEmpty { try c.encode(note, forKey: .note) }
+        if !when.isEmpty { try c.encode(when, forKey: .when) }
     }
 }
 
@@ -65,8 +198,10 @@ extension HostLinkCore {
         )
     }
 
+    /// The session's hand off choices. The ask says `full`: a host that knows the word names
+    /// every account, its login and its limits; an older host answers as before.
     public func chatDestinations(id: String, machine: String?) async throws -> ChatDestinations {
-        let body = try await chatAsk("chat-destinations", id: id, machine: machine)
+        let body = try await chatAsk("chat-destinations", id: id, machine: machine, text: "full")
         guard let body, let destinations = try? JSONDecoder().decode(ChatDestinations.self, from: body) else {
             throw ChatReadError("The host sent unreadable handoff options.")
         }
@@ -93,9 +228,37 @@ extension HostLinkCore {
         _ = try await chatAsk("chat-send", id: id, machine: machine, text: line, confirmed: true)
     }
 
+    /// The hand off of an app from before the sheet: the agent and the account only. The host
+    /// answers when the switch is over.
     public func handoffChat(to destination: ChatDestination, id: String, machine: String?) async throws {
-        let text = try String(decoding: JSONEncoder().encode(destination), as: UTF8.self)
+        let text = try String(decoding: JSONEncoder().encode(ChatHandoff(to: destination)), as: UTF8.self)
         _ = try await chatAsk("chat-handoff", id: id, machine: machine, text: text, confirmed: true)
+    }
+
+    /// Hands the session to `destination`, with one line for the new agent and `after` this turn
+    /// or `now`. The host answers at once with the id of the hand off's record, which the
+    /// session's row has while the hand off lives; nil from an older host, which sends none.
+    public func handoffChat(
+        to destination: ChatDestination, note: String, when: String, id: String, machine: String?
+    ) async throws -> String? {
+        let pick = ChatHandoff(to: destination, note: note, when: when)
+        let text = try String(decoding: JSONEncoder().encode(pick), as: UTF8.self)
+        let body = try await chatAsk("chat-handoff", id: id, machine: machine, text: text, confirmed: true)
+        guard let body, let started = try? JSONDecoder().decode(HandoffStarted.self, from: body),
+              let record = started.id, !record.isEmpty else { return nil }
+        return record
+    }
+
+    /// Drops the hand off whose record has `id`: one that waits for the turn's end, or one that
+    /// failed.
+    public func cancelHandoff(id: String, machine: String?) async throws {
+        _ = try await chatAsk("chat-handoff-cancel", id: id, machine: machine, confirmed: true)
+    }
+
+    /// Starts the old agent again, with its conversation, in the pane of the failed hand off
+    /// whose record has `id`. The host refuses it while an agent runs in the pane.
+    public func restartAgent(id: String, machine: String?) async throws {
+        _ = try await chatAsk("chat-restart", id: id, machine: machine, confirmed: true)
     }
 
     /// Answers the session's prompt as the snapshot shows it now: a question with `pick:` and its
@@ -163,4 +326,9 @@ extension HostLinkCore {
         }
         return reply.body
     }
+}
+
+/// The host's answer to a hand off: its record's id.
+private struct HandoffStarted: Decodable {
+    let id: String?
 }

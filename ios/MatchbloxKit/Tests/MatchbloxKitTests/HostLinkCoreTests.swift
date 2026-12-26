@@ -389,6 +389,146 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(received.choices.map(\.account), ["Work"])
     }
 
+    /// The ask for the choices says `full`: a host that knows the word names every account.
+    func testAskingSendsFull() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let read = Task { try await core.chatDestinations(id: session, machine: nil) }
+        await until("the ask") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "chat-destinations")
+        XCTAssertEqual(body["text"] as? String, "full")
+        XCTAssertEqual(body["id"] as? String, session)
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(#"{"kind":"result","id":"\#(request)","body":{"body":{"pane":"%1","choices":[{"agent":"claude","account":"personal","keeps":true}],"now":{"agent":"claude","account":"work"},"state":"rests"}}}"#)
+        let received = try await read.value
+        XCTAssertTrue(received.isFull)
+        XCTAssertEqual(received.state, "rests")
+        XCTAssertEqual(received.choices.map(\.keeps), [true])
+    }
+
+    /// A hand off carries its note and its time, and gives the id of its record. An empty note
+    /// is left out, and an older host's answer with no id gives none.
+    func testHandoffSendsNoteAndWhen() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let session = id
+        let to = ChatDestination(agent: "codex", account: "work", login: "alice@work.example")
+        let handed = Task {
+            try await core.handoffChat(to: to, note: "Start with the lint failure.", when: "after", id: session, machine: "build-box")
+        }
+        await until("the hand off") { await sent("act", on: link).count == 1 }
+        let acts = await sent("act", on: link)
+        let body = try XCTUnwrap(acts.first?["body"] as? [String: Any])
+        XCTAssertEqual(body["rec_id"] as? String, "chat-handoff")
+        XCTAssertEqual(body["confirm"] as? String, "y")
+        XCTAssertEqual(body["id"] as? String, session)
+        XCTAssertEqual(body["host"] as? String, "build-box")
+        let text = try XCTUnwrap(body["text"] as? String)
+        let pick = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: String])
+        XCTAssertEqual(pick, ["agent": "codex", "account": "work", "note": "Start with the lint failure.", "when": "after"])
+        let request = try XCTUnwrap(acts.first?["id"] as? String)
+        await link.say(#"{"kind":"result","id":"\#(request)","body":{"body":{"id":"0a1b2c3d4e5f"}}}"#)
+        let record = try await handed.value
+        XCTAssertEqual(record, "0a1b2c3d4e5f")
+
+        let plain = Task { try await core.handoffChat(to: to, note: "", when: "now", id: session, machine: nil) }
+        await until("the second hand off") { await sent("act", on: link).count == 2 }
+        let next = await sent("act", on: link)
+        let plainBody = try XCTUnwrap(next.last?["body"] as? [String: Any])
+        let plainText = try XCTUnwrap(plainBody["text"] as? String)
+        let plainPick = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(plainText.utf8)) as? [String: String])
+        XCTAssertEqual(plainPick, ["agent": "codex", "account": "work", "when": "now"])
+        let plainRequest = try XCTUnwrap(next.last?["id"] as? String)
+        await link.say(try envelope("result", id: plainRequest, [String: String]()))
+        let none = try await plain.value
+        XCTAssertNil(none, "an older host sends no id")
+    }
+
+    /// Dropping a hand off and starting the old agent again name the hand off's record.
+    func testCancelAndRestartSendTheId() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let record = "0a1b2c3d4e5f"
+        let dropped = Task { try await core.cancelHandoff(id: record, machine: "build-box") }
+        await until("the drop") { await sent("act", on: link).count == 1 }
+        let drops = await sent("act", on: link)
+        let drop = try XCTUnwrap(drops.first?["body"] as? [String: Any])
+        XCTAssertEqual(drop["rec_id"] as? String, "chat-handoff-cancel")
+        XCTAssertEqual(drop["id"] as? String, record)
+        XCTAssertEqual(drop["confirm"] as? String, "y")
+        XCTAssertEqual(drop["host"] as? String, "build-box")
+        let dropRequest = try XCTUnwrap(drops.first?["id"] as? String)
+        await link.say(try envelope("result", id: dropRequest, [String: String]()))
+        try await dropped.value
+
+        let restarted = Task { try await core.restartAgent(id: record, machine: nil) }
+        await until("the restart") { await sent("act", on: link).count == 2 }
+        let restarts = await sent("act", on: link)
+        let restart = try XCTUnwrap(restarts.last?["body"] as? [String: Any])
+        XCTAssertEqual(restart["rec_id"] as? String, "chat-restart")
+        XCTAssertEqual(restart["id"] as? String, record)
+        XCTAssertEqual(restart["confirm"] as? String, "y")
+        let restartRequest = try XCTUnwrap(restarts.last?["id"] as? String)
+        await link.say(try envelope("result", id: restartRequest, ["err": "An agent runs in this pane."]))
+        do {
+            try await restarted.value
+            XCTFail("the host refused the restart")
+        } catch let error as ChatReadError {
+            XCTAssertEqual(error.errorDescription, "An agent runs in this pane.")
+        }
+    }
+
+    /// During a hand off the list names the pane's row by the record's id. The row is found by
+    /// its pane then, and so is the session the pane holds when the record is gone.
+    func testAPanesRowIsFoundWhateverItsId() async throws {
+        let link = FakeLink()
+        let core = HostLinkCore(transport: link, label: "desk")
+        var feed = core.feed().makeAsyncIterator()
+        await until("the dial") { await link.dials == 1 }
+        await link.say(hello())
+        _ = await feed.next()
+
+        let record = "0a1b2c3d4e5f"
+        let other = #"{"id":"ffeeddccbbaa","host":"desk","pane":"%2","name":"flint-auth","word":"idle"}"#
+        let handsOff = #"{"id":"\#(record)","host":"desk","pane":"%1","name":"hearth-api","agent":"claude","word":"busy","#
+            + #""handoff":{"id":"\#(record)","pane":"%1","name":"hearth-api","#
+            + #""from":{"agent":"claude","account":"work"},"to":{"agent":"codex","account":"work"},"kind":"agent","step":1}}"#
+        await link.say(#"{"kind":"snapshot","body":{"host":"desk","sessions":[\#(other),\#(handsOff)]}}"#)
+        await until("the record") { await core.chatSession(pane: "%1", on: nil)?.handoff?.step == 1 }
+        let row = await core.chatSession(pane: "%1", on: "")
+        XCTAssertEqual(row?.id, record)
+        let far = await core.chatSession(pane: "%1", on: "build-box")
+        XCTAssertNil(far, "a pane of another machine was found")
+        let none = await core.chatSession(pane: "", on: nil)
+        XCTAssertNil(none)
+
+        let session = id
+        let next = #"{"id":"\#(session)","host":"desk","pane":"%1","name":"hearth-api","agent":"codex","word":"idle"}"#
+        await link.say(#"{"kind":"snapshot","body":{"host":"desk","sessions":[\#(other),\#(next)]}}"#)
+        await until("the new session") { await core.chatSession(pane: "%1", on: nil)?.id == session }
+        let arrived = await core.chatSession(pane: "%1", on: nil)
+        XCTAssertNil(arrived?.handoff)
+        XCTAssertEqual(arrived?.agent, "codex")
+    }
+
     /// A chat's frames reach it by the open's id, then by its stream; after a drop it resumes
     /// after the newest entry it holds.
     func testAChatFollowsItsStreamAndResumesAfterADrop() async throws {

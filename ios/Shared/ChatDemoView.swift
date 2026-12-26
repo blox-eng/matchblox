@@ -29,9 +29,15 @@ struct ChatDemoView: View {
     @Binding var chat: ChatDemo
     var contextVisibility: Binding<Bool>? = nil
     @FocusState private var composing: Bool
-    @State private var choosingHarness = false
-    @State private var destination: ChatDemo.Harness?
-    @State private var account: String?
+    /// The hand off's sheet: its model stays while the sheet closes.
+    @State private var sheet: HandoffSheetModel?
+    @State private var sheetShown = false
+    /// The demo's hand off while it lives, as a host's list would carry it.
+    @State private var record: HandoffRecord?
+    @State private var handoffPlay: Task<Void, Never>?
+    /// The line of each hand off that arrived, by the entry it is drawn at.
+    @State private var arrivals: [Int: String] = [:]
+    @State private var droppingHandoff = false
     @State private var localContext = false
     @State private var importing = false
     @State private var fileIssue: String?
@@ -46,6 +52,11 @@ struct ChatDemoView: View {
     private var contextOpen: Binding<Bool> { contextVisibility ?? $localContext }
 
     var body: some View {
+        // The body reads the sheet's state. Without this read, setting the state redraws
+        // nothing while the agent rests, and the sheet does not open: found on the simulator,
+        // where it opened only while a working agent's motion redrew the view.
+        let _ = sheetShown
+        let _ = sheet == nil
         VStack(spacing: 0) {
             if contextVisibility == nil {
                 HStack {
@@ -64,6 +75,7 @@ struct ChatDemoView: View {
         }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
+        .sheet(isPresented: $sheetShown) { handoffSheet }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
@@ -85,7 +97,14 @@ struct ChatDemoView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
                         ForEach(chat.entries.indices, id: \.self) { index in
-                            row(chat.entries[index], last: index == chat.entries.count - 1)
+                            if case .switched = chat.entries[index], let line = arrivals[index] {
+                                HandoffArrivalLine(text: line)
+                            } else {
+                                row(chat.entries[index], last: index == chat.entries.count - 1)
+                                if let line = arrivals[index] {
+                                    HandoffArrivalLine(text: line)
+                                }
+                            }
                         }
                         if let prompt = chat.prompt {
                             ChatPromptCard(prompt: prompt, phase: promptPhase) { option, line, confirmed in
@@ -95,7 +114,10 @@ struct ChatDemoView: View {
                             }
                             .transition(.asymmetric(insertion: arrival, removal: .opacity))
                         }
-                        if choosingHarness { handoff }
+                        if let card = handoffCard {
+                            HandoffCard(model: card, offersTerminal: false) { act($0) }
+                                .transition(arrival)
+                        }
                         Color.clear.frame(height: 1).id("composer-edge")
                     }
                     .frame(maxWidth: 620, alignment: .leading)
@@ -105,22 +127,22 @@ struct ChatDemoView: View {
                 .defaultScrollAnchor(.bottom)
                 .animation(motion, value: chat.prompt)
                 .animation(motion, value: chat.entries.count)
+                .animation(motion, value: record)
+                .animation(motion, value: arrivals)
                 .onChange(of: chat.entries.count) { _, _ in reader.scrollTo("composer-edge", anchor: .bottom) }
                 .onChange(of: chat.prompt) { _, prompt in
                     if prompt != nil { reader.scrollTo("composer-edge", anchor: .bottom) }
                 }
-                .onChange(of: choosingHarness) { _, open in
-                    if open { reader.scrollTo("composer-edge", anchor: .bottom) }
+                .onChange(of: record) { _, next in
+                    if next != nil { reader.scrollTo("composer-edge", anchor: .bottom) }
                 }
-                .onChange(of: destination) { _, _ in
-                    if choosingHarness { reader.scrollTo("composer-edge", anchor: .bottom) }
-                }
+                .onChange(of: arrivals) { _, _ in reader.scrollTo("composer-edge", anchor: .bottom) }
             }
             if chat.atLimit {
                 HStack {
                     Text("Account limit reached").foregroundStyle(Theme.muted)
                     if let next = chat.preferredAccount(for: chat.harness) {
-                        Button("Resume with \(next)") { chat.resumeAfterLimit() }
+                        Button("Resume with \(next.lowercased())") { chat.resumeAfterLimit() }
                     } else {
                         Text("No eligible account").foregroundStyle(Theme.muted)
                     }
@@ -162,7 +184,7 @@ struct ChatDemoView: View {
             .accessibilityLabel("Switched from \(from.name) to \(to.name)")
             .accessibilityIdentifier("chat-switch")
         case let .resumed(harness, account):
-            Label("Resumed with \(harness.name) · \(account)", systemImage: "arrow.clockwise")
+            Label("Resumed with \(harness.name) · \(account.lowercased())", systemImage: "arrow.clockwise")
                 .font(.footnote)
                 .foregroundStyle(Theme.muted)
         case let .files(names):
@@ -261,13 +283,22 @@ struct ChatDemoView: View {
                     .padding(.horizontal, 8)
                     .transition(.opacity)
             }
-            TextField(chat.mode?.placeholder ?? "Message or type / for skills", text: $chat.draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...4)
-                .focused($composing)
-                .padding(.horizontal, 8)
-                .accessibilityLabel(chat.mode?.placeholder ?? "Message")
-                .accessibilityIdentifier("chat-draft")
+            if let line = handoffCard?.inputLine {
+                // The input is off while no agent can read it. The draft is kept.
+                Text(line)
+                    .foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("chat-input-off")
+            } else {
+                TextField(chat.mode?.placeholder ?? "Message or type / for skills", text: $chat.draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(1...4)
+                    .focused($composing)
+                    .padding(.horizontal, 8)
+                    .accessibilityLabel(chat.mode?.placeholder ?? "Message")
+                    .accessibilityIdentifier("chat-draft")
+            }
             HStack(spacing: 4) {
                 Button { importing = true } label: {
                     Image(systemName: "paperclip").frame(width: 44, height: 44)
@@ -283,29 +314,16 @@ struct ChatDemoView: View {
                     }
                 }
                 Spacer(minLength: 2)
-                Button {
-                    if choosingHarness { closeHandoff() } else { openHandoff() }
-                } label: {
-                    HStack(spacing: 5) {
-                        ChatAgentMark(agent: chat.harness.rawValue)
-                        Text(chat.harness.name).lineLimit(1)
-                        Text(chat.account).lineLimit(1).foregroundStyle(Theme.muted)
-                        Image(systemName: "arrow.left.arrow.right").imageScale(.small)
-                    }
-                    .font(.caption)
-                    .padding(.horizontal, 6)
-                    .frame(minHeight: 44)
-                    .background(Theme.wash, in: RoundedRectangle(cornerRadius: 6))
-                }
-                .accessibilityLabel("Hand off, current agent \(chat.harness.name), \(chat.account)")
-                .accessibilityIdentifier("chat-harness")
+                agentChip
                 Button {
                     if chat.send() {
                         command = false
                         let turn = chat.turn
                         Task {
-                            try? await Task.sleep(for: .seconds(2))
+                            try? await Task.sleep(for: Self.turnTime)
                             chat.endTurn(turn)
+                            // A hand off that waited for this turn's end runs now.
+                            if let waiting = record, waiting.step == 0 { play(waiting, from: 1) }
                         }
                     }
                 } label: {
@@ -315,7 +333,7 @@ struct ChatDemoView: View {
                         .background(Theme.wash, in: RoundedRectangle(cornerRadius: 6))
                 }
                 .foregroundStyle(Theme.accent)
-                .disabled(!chat.canSend || choosingHarness || commandPrefix != nil)
+                .disabled(!chat.canSend || handoffCard?.inputLine != nil || commandPrefix != nil)
                 .accessibilityLabel("Send message")
                 .accessibilityIdentifier("chat-send")
             }
@@ -374,51 +392,188 @@ struct ChatDemoView: View {
         .background(Theme.wash, in: RoundedRectangle(cornerRadius: 5))
     }
 
-    private var handoff: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Hand off this conversation").font(.headline)
-            ForEach(chat.handoffTargets, id: \.self) { agent in
-                pick(agent.name, selected: destination == agent, agent: agent) {
-                    destination = agent
-                    account = chat.preferredAccount(for: agent)
-                }
-                .disabled(chat.eligibleAccounts(for: agent).isEmpty)
-                .accessibilityIdentifier("chat-target-\(agent.rawValue)")
-            }
-            if let destination {
-                Text("Account").font(.footnote).foregroundStyle(Theme.muted)
-                ForEach(chat.eligibleAccounts(for: destination), id: \.self) { candidate in
-                    pick(candidate, selected: account == candidate) { account = candidate }
-                }
-            }
-            HStack {
-                Button("Cancel") { closeHandoff() }
-                    .keyboardShortcut(.cancelAction)
-                Spacer(minLength: 4)
-                Button(destination.map { "Continue with \($0.name) · \(account ?? "")" } ?? "Choose an agent") {
-                    guard let destination, let account else { return }
-                    chat.handoff(to: destination, account: account)
-                    closeHandoff()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.accent)
-                .disabled(account == nil)
-                .accessibilityIdentifier("chat-confirm-handoff")
+    // MARK: The hand off
+
+    /// `-demoHandoffFails`: the new agent does not start, and the pane holds no agent.
+    private static let failsStart = ProcessInfo.processInfo.arguments.contains("-demoHandoffFails")
+    /// `-demoSlowTurn`: the demo's agent works for a minute after a message, so a hand off can
+    /// wait for the turn's end.
+    private static let turnTime: Duration =
+        ProcessInfo.processInfo.arguments.contains("-demoSlowTurn") ? .seconds(60) : .seconds(2)
+    private static let stepTime: Duration = .milliseconds(1200)
+
+    private var handoffCard: HandoffCardModel? {
+        record.map { HandoffCardModel($0, agentRuns: $0.err.isEmpty) }
+    }
+
+    /// The demo's choices, as a host names them: the running account with its week near the
+    /// end, the agent's other accounts, one account of the same login, and the other agents.
+    private var destinations: ChatDestinations {
+        let now = Date()
+        let day: TimeInterval = 86_400
+        func meters(_ account: String, week: Double, out: Date? = nil) -> [PhoneMeter] {
+            [
+                PhoneMeter(account: account, window: "5h", percent: (week / 3).rounded(), resets: now.addingTimeInterval(3 * 3600)),
+                PhoneMeter(account: account, window: "wk", percent: week, resets: now.addingTimeInterval(4 * day), out: out),
+            ]
+        }
+        func login(_ account: String) -> String {
+            account.contains(" ") ? "" : "alice@\(account).example · Max"
+        }
+        let running = chat.harness
+        let account = chat.account.lowercased()
+        var choices: [ChatDestination] = []
+        let others = chat.eligibleAccounts(for: running).map { $0.lowercased() }.filter { $0 != account }
+        for (index, other) in others.enumerated() {
+            choices.append(ChatDestination(
+                agent: running.rawValue, account: other, login: login(other),
+                meters: meters(other, week: 11), keeps: running == .claude, most: running == .claude && index == 0
+            ))
+        }
+        if running == .claude {
+            choices.append(ChatDestination(
+                agent: running.rawValue, account: "spare", no: "Same login as \(account).", fix: "The limits are the same."
+            ))
+        }
+        for agent in chat.handoffTargets {
+            guard let first = chat.preferredAccount(for: agent) else { continue }
+            choices.append(ChatDestination(
+                agent: agent.rawValue, account: first.lowercased(), login: "alice@work.example",
+                meters: agent == .codex ? [PhoneMeter(account: first.lowercased(), window: "wk", percent: 0)] : []
+            ))
+        }
+        let state = chat.needsAnswer ? "asks" : (chat.working ? "works" : "rests")
+        return ChatDestinations(
+            pane: "demo", choices: choices,
+            now: ChatDestination(
+                agent: running.rawValue, account: account, login: login(account),
+                meters: meters(account, week: 84, out: now.addingTimeInterval(2 * day))
+            ),
+            state: state
+        )
+    }
+
+    /// The agent and the account that carry the demo's session. A tap opens the hand off's
+    /// sheet; while a hand off waits for the turn's end, a tap offers to drop it.
+    private var agentChip: some View {
+        let card = handoffCard
+        let waits = card?.waits == true
+        return ChatAgentChip(
+            agent: chat.harness.rawValue, title: chat.account.lowercased(),
+            waits: waits ? HandoffCardModel.waitLine : nil
+        ) {
+            if waits {
+                droppingHandoff = true
+            } else {
+                openHandoff()
             }
         }
-        .padding(12)
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hair).allowsHitTesting(false) }
+        .disabled(card.map { !$0.waits && !$0.failed } ?? false)
+        .confirmationDialog(card?.title ?? "", isPresented: $droppingHandoff, titleVisibility: .visible) {
+            if let drop = card?.buttons.first(where: { $0.act == .drop }) {
+                Button(drop.title) { act(.drop) }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
-    private func openHandoff() {
+    @ViewBuilder private var handoffSheet: some View {
+        if let model = sheet {
+            HandoffSheet(
+                model: Binding(get: { sheet ?? model }, set: { sheet = $0 }),
+                onStart: { start in
+                    sheetShown = false
+                    begin(start)
+                },
+                onShowQuestion: { sheetShown = false },
+                onCancel: { sheetShown = false }
+            )
+        }
+    }
+
+    /// Opens the sheet on the demo's choices, with `pick` picked when it takes a pick.
+    private func openHandoff(to pick: HandoffEnd? = nil) {
         composing = false
-        choosingHarness = true
+        var model = HandoffSheetModel(destinations, session: "api-fix", host: "desk", now: Date())
+        if let end = pick, let row = model.choices.first(where: {
+            $0.destination.agent == end.agent && $0.destination.account == end.account
+        }) {
+            model.pick(row)
+        }
+        sheet = model
+        sheetShown = true
     }
 
-    private func closeHandoff() {
-        choosingHarness = false
-        destination = nil
-        account = nil
+    /// The sheet's button: the hand off gets its record. It waits at step 0 for the end of a
+    /// turn that runs, else it plays from step 1.
+    private func begin(_ start: HandoffSheetModel.Start) {
+        let from = HandoffEnd(agent: chat.harness.rawValue, account: chat.account.lowercased())
+        let to = HandoffEnd(agent: start.destination.agent, account: start.destination.account)
+        let next = HandoffRecord(
+            id: "demo-handoff", pane: "demo", name: "api-fix", from: from, to: to,
+            kind: from.agent == to.agent ? HandoffRecord.accountKind : HandoffRecord.agentKind,
+            step: 0, at: Date()
+        )
+        if chat.working, start.when == ChatHandoff.after {
+            handoffPlay?.cancel()
+            record = next
+        } else {
+            play(next, from: 1)
+        }
+    }
+
+    /// Plays the record's steps, each for a moment, as a host's list would show them. Then the
+    /// new agent is up; with `-demoHandoffFails` its start fails instead.
+    private func play(_ start: HandoffRecord, from first: Int) {
+        handoffPlay?.cancel()
+        handoffPlay = Task {
+            var next = start
+            next.err = ""
+            next.lines = []
+            for step in first...3 {
+                next.step = step
+                record = next
+                try? await Task.sleep(for: Self.stepTime)
+                if Task.isCancelled { return }
+            }
+            if Self.failsStart {
+                next.err = "the pane's command ended"
+                next.lines = ["$ \(next.to.agent)", "\(next.to.agent): not signed in. Run \(next.to.agent) login."]
+                record = next
+            } else {
+                arrive(next)
+            }
+        }
+    }
+
+    /// The new agent is up: the record ends, and the chat says who carries the session on.
+    private func arrive(_ ended: HandoffRecord) {
+        record = nil
+        let line = HandoffCardModel.arrival(ended, at: Date())
+        if ended.kind == HandoffRecord.accountKind {
+            guard let next = chat.harness.accounts.first(where: { $0.lowercased() == ended.to.account }) else { return }
+            chat.move(to: next)
+        } else {
+            guard let agent = ChatDemo.Harness(rawValue: ended.to.agent) else { return }
+            chat.handoff(to: agent, account: agent.accounts.first { $0.lowercased() == ended.to.account })
+        }
+        arrivals[chat.entries.count - 1] = line
+    }
+
+    /// A button of the hand off's card.
+    private func act(_ act: HandoffCardModel.Act) {
+        guard let live = record else { return }
+        switch act {
+        case .drop, .restart:
+            handoffPlay?.cancel()
+            record = nil
+        case .now:
+            play(live, from: 2)
+        case .retry:
+            openHandoff(to: live.to)
+        case .terminal:
+            break
+        }
     }
 
     private func pick(_ title: String, selected: Bool, agent: ChatDemo.Harness? = nil, action: @escaping () -> Void) -> some View {
@@ -452,14 +607,23 @@ struct ChatDemoView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Current agent").font(.headline)
-                ForEach(ChatDemo.Harness.allCases, id: \.self) { agent in
-                    let account = agent == chat.harness ? chat.account : chat.preferredAccount(for: agent)
-                    pick(agent.name + (account.map { " · " + $0 } ?? ""), selected: agent == chat.harness, agent: agent) {
-                        closeHandoff()
-                        chat.handoff(to: agent, resume: true)
-                    }
-                    .disabled(chat.needsAnswer || account == nil)
+                HStack {
+                    ChatAgentMark(agent: chat.harness.rawValue)
+                    Text(chat.harness.name + " · " + chat.account.lowercased())
                 }
+                Button {
+                    openHandoff()
+                    #if os(iOS)
+                    contextOpen.wrappedValue = false
+                    #endif
+                } label: {
+                    Text("Hand off")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(chat.needsAnswer || record != nil)
+                .accessibilityIdentifier("chat-context-handoff")
                 Divider()
                 Text("Pull requests").font(.headline)
                 DisclosureGroup("#24 Retry timeouts only") {
@@ -471,7 +635,6 @@ struct ChatDemoView: View {
                 Menu("Preview a session state") {
                     ForEach(ChatDemo.prompts, id: \.kind) { prompt in
                         Button(Self.preview(prompt.kind)) {
-                            closeHandoff()
                             promptPhase = .open
                             chat.ask(prompt)
                             #if os(iOS)
@@ -480,14 +643,12 @@ struct ChatDemoView: View {
                         }
                     }
                     Button("Agent works through its todo list") {
-                        closeHandoff()
                         workTodo()
                         #if os(iOS)
                         contextOpen.wrappedValue = false
                         #endif
                     }
                     Button("Agent asks a question") {
-                        closeHandoff()
                         chat.askQuestion()
                         #if os(iOS)
                         contextOpen.wrappedValue = false

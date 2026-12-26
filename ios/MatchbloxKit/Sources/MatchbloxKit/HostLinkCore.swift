@@ -670,6 +670,17 @@ public actor HostLinkCore {
         return list.sessions.first { $0.id == id }
     }
 
+    /// The row of `pane` on `host`, whatever its id: the one with a hand off's record while one
+    /// lives, else the session of the agent the pane runs. Nil when the list has no row of it.
+    public func chatSession(pane: String, on host: String?) -> PhoneSession? {
+        guard case .state(let list)? = state, !pane.isEmpty else { return nil }
+        let rows = list.sessions.filter { row in
+            let machine = row.host == helloHost || row.host == list.host ? "" : row.host
+            return machine == (host ?? "") && row.pane == pane
+        }
+        return rows.first { $0.handoff != nil } ?? rows.first
+    }
+
     private func key(of stream: String) -> Int? {
         panes.first(where: { $0.value.screen.stream == stream })?.key
     }
