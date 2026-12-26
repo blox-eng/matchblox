@@ -38,6 +38,12 @@ final class ChatTextTests: XCTestCase {
         XCTAssertEqual(ChatText.toolSummary(code), String(code.prefix(120)))
     }
 
+    func testAReviewCardHeader() {
+        XCTAssertEqual(ChatText.reviewHeader(["comments": "2", "against": "a1b2c3d"]), "Review · 2 comments")
+        XCTAssertEqual(ChatText.reviewHeader(["comments": "1"]), "Review · 1 comment")
+        XCTAssertEqual(ChatText.reviewHeader([:]), "Review")
+    }
+
     func testAMessageCardNamesItsSenderAndReceiver() {
         XCTAssertEqual(ChatText.messageHeader(["from": "api", "to": "web-cart"]), "api → web-cart")
         XCTAssertEqual(ChatText.messageHeader(["from": "api"]), "api")

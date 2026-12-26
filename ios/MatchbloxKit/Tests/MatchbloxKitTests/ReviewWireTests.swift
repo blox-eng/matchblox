@@ -98,6 +98,19 @@ final class ReviewWireTests: XCTestCase {
         XCTAssertEqual(ReviewActs.dismiss(pane: "%3", head: head, dir: dir, for: push).confirm, "y")
     }
 
+    /// A comment on lines 12 to 15 sends `end` and names its place as a range; one line sends
+    /// no `end`.
+    func testARangeComment() throws {
+        var c = ReviewComment(file: "a.go", line: 12, side: "new", code: "x", text: "y")
+        XCTAssertEqual(c.place, "a.go:12")
+        XCTAssertNil(try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(c)) as? [String: Any])["end"])
+        c.end = 15
+        XCTAssertEqual(c.place, "a.go:12-15")
+        let back = try JSONDecoder().decode(ReviewComment.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back.end, 15)
+        XCTAssertEqual(try JSONDecoder().decode(ReviewComment.self, from: Data(#"{"file":"a.go","line":12}"#.utf8)).end, 0)
+    }
+
     func testChangedWordsCutTheLine() {
         let line = ReviewLine(kind: "add", new: 41, text: "\t\treturn fmt.Errorf(path)", marks: [.init(from: 9, to: 19)])
         XCTAssertEqual(line.pieces.map { $0.text }, ["\t\treturn ", "fmt.Errorf", "(path)"])

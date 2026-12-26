@@ -351,32 +351,38 @@ public struct ReviewComment: Codable, Equatable, Sendable {
     /// The file's name before a rename; empty for none.
     public var old: String
     public var line: Int
+    /// The last line of a range on the same side; 0 for the one line.
+    public var end: Int
     /// `old` or `new`: the side of the diff the line is on.
     public var side: String
     public var code: String
     public var text: String
     public var head: String
 
-    public init(file: String, old: String = "", line: Int, side: String, code: String, text: String, head: String = "") {
+    public init(
+        file: String, old: String = "", line: Int, end: Int = 0, side: String, code: String, text: String, head: String = ""
+    ) {
         self.file = file
         self.old = old
         self.line = line
+        self.end = end
         self.side = side
         self.code = code
         self.text = text
         self.head = head
     }
 
-    /// `api/limits.go:42`.
-    public var place: String { "\(file):\(line)" }
+    /// `api/limits.go:42`, or `api/limits.go:42-45` for a range.
+    public var place: String { end > line ? "\(file):\(line)-\(end)" : "\(file):\(line)" }
 
-    enum CodingKeys: String, CodingKey { case file, old, line, side, code, text, head }
+    enum CodingKeys: String, CodingKey { case file, old, line, end, side, code, text, head }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         file = try c.decodeIfPresent(String.self, forKey: .file) ?? ""
         old = try c.decodeIfPresent(String.self, forKey: .old) ?? ""
         line = try c.decodeIfPresent(Int.self, forKey: .line) ?? 0
+        end = try c.decodeIfPresent(Int.self, forKey: .end) ?? 0
         side = try c.decodeIfPresent(String.self, forKey: .side) ?? ""
         code = try c.decodeIfPresent(String.self, forKey: .code) ?? ""
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
@@ -388,6 +394,7 @@ public struct ReviewComment: Codable, Equatable, Sendable {
         try c.encode(file, forKey: .file)
         if !old.isEmpty { try c.encode(old, forKey: .old) }
         try c.encode(line, forKey: .line)
+        if end > line { try c.encode(end, forKey: .end) }
         try c.encode(side, forKey: .side)
         try c.encode(code, forKey: .code)
         try c.encode(text, forKey: .text)

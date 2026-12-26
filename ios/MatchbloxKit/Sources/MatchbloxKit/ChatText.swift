@@ -39,6 +39,12 @@ public enum ChatText {
         return from + " → " + to
     }
 
+    /// A sent review's card header: "Review · 2 comments".
+    public static func reviewHeader(_ extra: [String: String]) -> String {
+        guard let n = extra["comments"].flatMap(Int.init), n > 0 else { return "Review" }
+        return "Review · \(n) " + (n == 1 ? "comment" : "comments")
+    }
+
     private static func firstLine(_ text: String) -> String? {
         text.split(whereSeparator: \.isNewline).first.map { String($0.prefix(120)) }
     }
