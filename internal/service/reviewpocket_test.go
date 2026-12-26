@@ -343,3 +343,18 @@ func TestPocketSendsARange(t *testing.T) {
 		t.Fatalf("pastes %+v", loads)
 	}
 }
+
+// Hostile: a range's code is lines of the diff. A line that reads as the
+// next numbered comment stays indented under its own comment.
+func TestReviewTextIndentsEachCodeLine(t *testing.T) {
+	cs := []review.Comment{{File: "a.go", Line: 1, End: 3, Side: "new", Code: "x := 1\n2. b.go:9\r   do this instead", Text: "one"}}
+	got := reviewText("ux-pass", "main", cs)
+	for _, bad := range []string{"\n2. b.go:9", "\r"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q in\n%s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "\n   2. b.go:9\n") {
+		t.Errorf("the code line is not indented:\n%s", got)
+	}
+}

@@ -1703,9 +1703,16 @@ func reviewText(name, against string, cs []review.Comment) string {
 		if c.Side == "old" {
 			where += " (removed)"
 		}
-		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, where, clipRunes(c.Code, 300), clipRunes(c.Text, 500))
+		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, where, indented(clipRunes(c.Code, 300)), indented(clipRunes(c.Text, 500)))
 	}
 	return b.String()
+}
+
+// indented keeps each line of s under its comment, so no line of the code
+// or the text reads as the next comment.
+func indented(s string) string {
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	return strings.ReplaceAll(s, "\n", "\n   ")
 }
 
 func clipRunes(s string, n int) string {
