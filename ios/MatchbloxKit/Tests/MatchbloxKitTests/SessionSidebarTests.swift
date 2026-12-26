@@ -1,0 +1,96 @@
+import XCTest
+@testable import MatchbloxKit
+
+final class SessionSidebarTests: XCTestCase {
+    private let utc = TimeZone(identifier: "UTC")!
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func change(files: Int = 3, comments: Int = 0, branch: String = "fix/retry") -> ChatChange {
+        ChatChange(branch: branch, base: "main", head: "a1b2c3d4", files: files, added: 12, removed: 4, comments: comments)
+    }
+
+    private func destinations(
+        change: ChatChange? = nil, changeError: String = "", pulls: [ChatPullRequest]? = nil, full: Bool = true
+    ) -> ChatDestinations {
+        let running = ChatDestination(
+            agent: "claude", account: "work", login: "alice@work.example · Max",
+            meters: [PhoneMeter(account: "work", window: "5h", percent: 25), PhoneMeter(account: "work", window: "wk", percent: 84)]
+        )
+        return ChatDestinations(
+            pane: "%1", choices: [], pullRequests: pulls, now: full ? running : nil, state: full ? "rests" : "",
+            change: change, changeError: changeError
+        )
+    }
+
+    private func model(_ d: ChatDestinations?, canReview: Bool = true) -> SessionSidebarModel {
+        SessionSidebarModel(name: "hearth-api", agent: "claude", destinations: d, canReview: canReview, now: now, zone: utc)
+    }
+
+    private func texts(_ section: SessionSidebarModel.Section) -> [String] { section.lines.map(\.text) }
+
+    func testTheNextActIsTheReview() {
+        let m = model(destinations(change: change()))
+        XCTAssertEqual(m.next, .review(files: 3))
+        XCTAssertEqual(m.next?.title, "Review 3 files")
+        XCTAssertEqual(model(destinations(change: change(files: 1))).next?.title, "Review 1 file")
+    }
+
+    func testTheNextActIsTheSend() {
+        XCTAssertEqual(model(destinations(change: change(comments: 2))).next?.title, "Send 2 comments to hearth-api")
+        XCTAssertEqual(model(destinations(change: change(comments: 1))).next?.title, "Send 1 comment to hearth-api")
+    }
+
+    func testNoChangeNoAct() {
+        let m = model(destinations(change: change(files: 0)))
+        XCTAssertNil(m.next)
+        XCTAssertEqual(texts(m.change), ["No change on fix/retry"])
+        XCTAssertEqual(texts(model(destinations(change: change(files: 0, branch: ""))).change), ["No branch"])
+    }
+
+    func testTheChangeSection() {
+        let m = model(destinations(change: change(comments: 2)))
+        XCTAssertEqual(m.change.title, "Change")
+        XCTAssertEqual(texts(m.change), ["fix/retry · against main", "3 files · +12 −4", "2 comments kept"])
+    }
+
+    /// The Mac has no review yet (part 6): no act, and the section says where to review.
+    func testNoReviewerNoAct() {
+        let m = model(destinations(change: change(comments: 2)), canReview: false)
+        XCTAssertNil(m.next)
+        XCTAssertEqual(texts(m.change).last, "Review on the iPhone · or the console")
+    }
+
+    /// A change the host could not read is said, with no act: never a change of 0 files.
+    func testAChangeThatDidNotRead() {
+        let m = model(destinations(changeError: "Git cannot read the change of hearth-api."))
+        XCTAssertNil(m.next)
+        XCTAssertEqual(texts(m.change), ["! Could not read the change", "Git cannot read the change of hearth-api."])
+        XCTAssertEqual(m.change.lines.first?.tone, .warns)
+    }
+
+    func testAnOldHost() {
+        for d in [destinations(), destinations(full: false)] {
+            let m = model(d)
+            XCTAssertNil(m.next)
+            XCTAssertEqual(texts(m.change), ["Update matchblox on this host to see the change"])
+        }
+    }
+
+    func testTheAgentSection() {
+        let m = model(destinations(change: change()))
+        XCTAssertEqual(m.agent.title, "Agent")
+        XCTAssertEqual(texts(m.agent), ["Claude Code · work", "alice@work.example · Max", "5h 25% · week 84%"])
+        XCTAssertEqual(texts(model(nil).agent), ["Claude Code"])
+    }
+
+    func testTheShipSection() {
+        let pass = ChatPullRequest(repo: "acme/hearth", number: 412, title: "Retry timeouts only", url: "https://github.com/acme/hearth/pull/412", status: "CI passed", failed: nil)
+        let fail = ChatPullRequest(repo: "acme/hearth", number: 413, title: "Cut the cache", url: "", status: "CI failed", failed: "test (ubuntu) failed")
+        let m = model(destinations(change: change(), pulls: [pass, fail]))
+        XCTAssertEqual(m.ship.title, "Ship")
+        XCTAssertEqual(texts(m.ship), ["#412 Retry timeouts only", "CI passed", "#413 Cut the cache", "✗ test (ubuntu) failed"])
+        XCTAssertEqual(m.ship.lines[0].link, URL(string: "https://github.com/acme/hearth/pull/412"))
+        XCTAssertEqual(m.ship.lines[3].tone, .fails)
+        XCTAssertEqual(texts(model(destinations(change: change())).ship), ["No pull request"])
+    }
+}
