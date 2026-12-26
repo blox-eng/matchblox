@@ -1390,6 +1390,12 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		if c == nil || c.File == "" || c.Line < 1 || c.Side != "old" && c.Side != "new" {
 			return proto.Result{Err: "the comment names no line"}
 		}
+		if c.End == c.Line {
+			c.End = 0
+		}
+		if c.End != 0 && (c.End < c.Line || c.End-c.Line >= review.MaxRange) {
+			return proto.Result{Err: fmt.Sprintf("the comment's lines do not read: %d to %d", c.Line, c.End)}
+		}
 		c.Head, c.At = head, s.now().UTC()
 		if in.Was != nil {
 			return errResult(store.Move(*in.Was, *c))
@@ -1691,6 +1697,9 @@ func reviewText(name, against string, cs []review.Comment) string {
 	fmt.Fprintf(&b, "Review of %s against %s: %s.\n", name, against, plural(len(cs), "comment"))
 	for i, c := range cs {
 		where := c.File + ":" + fmt.Sprint(c.Line)
+		if c.End > c.Line {
+			where += "-" + fmt.Sprint(c.End)
+		}
 		if c.Side == "old" {
 			where += " (removed)"
 		}

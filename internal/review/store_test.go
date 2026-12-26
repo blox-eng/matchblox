@@ -220,3 +220,23 @@ func TestACommentReplacesItsLine(t *testing.T) {
 		t.Fatalf("unsent %+v, want keep only", u)
 	}
 }
+
+// A range is one comment by its lines: the same range again replaces it,
+// and the line alone is another comment.
+func TestARangeKeepsOneComment(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "feat/ux-pass")
+	ranged := func(end int, text string) Comment {
+		c := comment("3f9a2c1", "main.go", 12, text)
+		c.End = end
+		return c
+	}
+	for _, c := range []Comment{ranged(15, "first"), ranged(15, "again"), ranged(0, "the line alone")} {
+		if err := s.Comment(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.Unsent("3f9a2c1")
+	if len(got) != 2 || got[0].Text != "again" || got[0].End != 15 || got[1].End != 0 {
+		t.Fatalf("kept %+v", got)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/transport"
 )
 
@@ -286,5 +287,59 @@ func TestARevokedPhoneReadsNoReview(t *testing.T) {
 	}
 	if keys := firstSnapshot(t, s, pocketHello); len(keys["reviews"]) > 0 {
 		t.Errorf("a revoked phone got review cards: %s", keys["reviews"])
+	}
+}
+
+// Hostile: the phone's comment names a range that does not read. Each is
+// refused with a reason, and the store keeps nothing.
+func TestARangeThatDoesNotReadIsRefused(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("a.go")
+	read := readReview(t, w, pocketHello)
+	for _, c := range []struct{ line, end int }{
+		{9, 3},      // ends before it starts
+		{9, -1},     // a negative line
+		{9, 10_000}, // longer than any hunk the phone shows
+	} {
+		comment := reviewComment("a.go", c.line, "x")
+		comment.End = c.end
+		res := reviewActAs(t, w, pocketHello, proto.ReviewCommentPrefix, proto.ReviewAct{Head: head, Dir: read.Dir, Comment: comment})
+		if res.Err == "" {
+			t.Errorf("lines %d-%d were kept", c.line, c.end)
+		}
+	}
+	if n := len(w.store("feat").Unsent(head)); n != 0 {
+		t.Fatalf("the store keeps %d comments", n)
+	}
+}
+
+func TestReviewTextNamesTheRange(t *testing.T) {
+	cs := []review.Comment{
+		{File: "a.go", Line: 12, End: 15, Side: "new", Code: "x", Text: "one"},
+		{File: "a.go", Line: 20, Side: "new", Code: "y", Text: "two"},
+		{File: "b.go", Line: 3, End: 4, Side: "old", Code: "z", Text: "three"},
+	}
+	got := reviewText("ux-pass", "main", cs)
+	for _, want := range []string{"1. a.go:12-15\n", "2. a.go:20\n", "3. b.go:3-4 (removed)\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+}
+
+func TestPocketSendsARange(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	head := w.commit("a.go")
+	read := readReview(t, w, pocketHello)
+	c := reviewComment("a.go", 1, "these lines go together")
+	c.End = 3
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewCommentPrefix, proto.ReviewAct{Head: head, Dir: read.Dir, Comment: c}); res.Err != "" {
+		t.Fatalf("comment: %+v", res)
+	}
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewSendPrefix, proto.ReviewAct{Head: head, Dir: read.Dir}); res.Err != "" {
+		t.Fatalf("send: %+v", res)
+	}
+	if loads := fake.Loads(); len(loads) != 1 || !strings.Contains(loads[0].Text, "a.go:1-3") {
+		t.Fatalf("pastes %+v", loads)
 	}
 }

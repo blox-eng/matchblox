@@ -21,13 +21,18 @@ import (
 // ErrNothingToSend means the head has no unsent comments.
 var ErrNothingToSend = errors.New("review: no unsent comments")
 
-// Comment is one remark on one line of a change.
+// MaxRange is the most lines one comment covers.
+const MaxRange = 500
+
+// Comment is one remark on one line of a change, or on the lines Line to
+// End of one side.
 type Comment struct {
 	File string    `json:"file"`
 	Old  string    `json:"old,omitempty"` // the file's name before a rename
 	Line int       `json:"line"`
-	Side string    `json:"side"` // "old" or "new"
-	Code string    `json:"code"` // the source line
+	End  int       `json:"end,omitempty"` // 0: the one line
+	Side string    `json:"side"`          // "old" or "new"
+	Code string    `json:"code"`          // the source line
 	Text string    `json:"text"`
 	Head string    `json:"head"`
 	At   time.Time `json:"at"`
@@ -160,7 +165,7 @@ func (s *Store) Move(was, c Comment) error {
 }
 
 func (c Comment) sameLine(o Comment) bool {
-	return o.Head == c.Head && o.File == c.File && o.Line == c.Line && o.Side == c.Side
+	return o.Head == c.Head && o.File == c.File && o.Line == c.Line && o.End == c.End && o.Side == c.Side
 }
 
 // comment keeps c as Comment does, and reports whether k changed.
