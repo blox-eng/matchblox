@@ -106,6 +106,11 @@ struct ChatTranscriptView: View {
     }
 
     var body: some View {
+        // The body reads the sheet's state. Without this read, setting the state redraws
+        // nothing while the agent rests, and the sheet does not open: found on the simulator,
+        // where it opened only while a working agent's motion redrew the view.
+        let _ = sheetShown
+        let _ = sheet == nil
         VStack(spacing: 0) {
             if contextVisibility == nil {
                 HStack {
@@ -284,12 +289,10 @@ struct ChatTranscriptView: View {
         limitHides += 1
     }
 
-    /// The model is read through its binding: the sheet's content is made with the view's
-    /// value of before the tap, where the model set in that tap is still nil.
     @ViewBuilder private var handoffSheet: some View {
-        if let model = $sheet.wrappedValue {
+        if let model = sheet {
             HandoffSheet(
-                model: Binding(get: { $sheet.wrappedValue ?? model }, set: { $sheet.wrappedValue = $0 }),
+                model: Binding(get: { sheet ?? model }, set: { sheet = $0 }),
                 busy: operationInProgress,
                 onStart: { pick in Task { await start(pick) } },
                 onShowQuestion: {
