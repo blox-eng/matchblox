@@ -53,6 +53,22 @@ type ChatDestinations struct {
 	// only in a full answer.
 	Now   *ChatDestination `json:"now,omitempty"`
 	State string           `json:"state,omitempty"`
+	// Change is what the session changed, only in a full answer.
+	// ChangeError says why a full answer has no Change.
+	Change      *ChatChange `json:"change,omitempty"`
+	ChangeError string      `json:"change_error,omitempty"`
+}
+
+// ChatChange is a session's change: its branch at Head against Base, the
+// branch the review diffs against, and the review comments kept for Head.
+type ChatChange struct {
+	Branch   string `json:"branch"`
+	Base     string `json:"base"`
+	Head     string `json:"head"`
+	Files    int    `json:"files"`
+	Added    int    `json:"added"`
+	Removed  int    `json:"removed"`
+	Comments int    `json:"comments"`
 }
 
 // ChatHandoff is chat-handoff's Act.Text. Note is one line for the new

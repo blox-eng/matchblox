@@ -125,7 +125,11 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	}
 	switch a.RecID {
 	case proto.ChatDestinationsAct:
-		destinations := s.destinations(x, a.Text == proto.ChatFull)
+		full := a.Text == proto.ChatFull
+		destinations := s.destinations(x, full)
+		if full {
+			destinations.Change, destinations.ChangeError = s.changeOf(ctx, x)
+		}
 		s.mu.Lock()
 		if report := s.cur.Ships; report != nil && x.SessionID != "" {
 			for _, pr := range report.Ships {
