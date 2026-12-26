@@ -1685,7 +1685,7 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 	if res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text}); res.Err != "" {
 		return res
 	}
-	if err := store.Sent(head); err != nil && !errors.Is(err, review.ErrNothingToSend) {
+	if err := store.SentPaste(head, lineSum(text)); err != nil && !errors.Is(err, review.ErrNothingToSend) {
 		return proto.Result{Note: plural(len(cs), "comment") + " went to " + x.Name + " · the history did not keep them: " + err.Error()}
 	}
 	return proto.Result{}
@@ -1694,7 +1694,7 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 // reviewText is the paste of a review's comments, in the desk's words.
 func reviewText(name, against string, cs []review.Comment) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Review of %s against %s: %s.\n", name, against, plural(len(cs), "comment"))
+	fmt.Fprintf(&b, reviewLead+"%s against %s: %s.\n", name, against, plural(len(cs), "comment"))
 	for i, c := range cs {
 		where := c.File + ":" + fmt.Sprint(c.Line)
 		if c.End > c.Line {

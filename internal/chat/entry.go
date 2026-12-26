@@ -27,6 +27,8 @@ const (
 	// KindMessage is a line another agent sent. No decoder gives it: the
 	// transcript shows it as the person's, and the service knows its sends.
 	KindMessage Kind = "message"
+	// KindReview is a review the app sent: the service knows its sends too.
+	KindReview Kind = "review"
 )
 
 // Entry is one block of a transcript record, as the chat shows it.

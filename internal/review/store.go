@@ -46,7 +46,9 @@ type Entry struct {
 	Files    []string  `json:"files,omitempty"`
 	Comments []Comment `json:"comments,omitempty"`
 	Kind     string    `json:"kind"` // "send" or "ok"
-	At       time.Time `json:"at"`
+	// Paste is the hex SHA-256 of the text a send pasted, trimmed.
+	Paste string    `json:"paste,omitempty"`
+	At    time.Time `json:"at"`
 }
 
 // Store keeps the approvals and comments of one repository and branch
@@ -209,7 +211,10 @@ func (s *Store) Older(head string) []Comment {
 }
 
 // Sent moves the unsent comments of head into the history, sent at head.
-func (s *Store) Sent(head string) error {
+func (s *Store) Sent(head string) error { return s.SentPaste(head, "") }
+
+// SentPaste is Sent of a send that pasted the text whose hash is paste.
+func (s *Store) SentPaste(head, paste string) error {
 	return s.update(func(k *kept) (bool, *Entry, error) {
 		var sent, rest []Comment
 		for _, c := range k.Comments {
@@ -229,7 +234,7 @@ func (s *Store) Sent(head string) error {
 				files = append(files, c.File)
 			}
 		}
-		return true, &Entry{Head: head, Files: files, Comments: sent, Kind: "send"}, nil
+		return true, &Entry{Head: head, Files: files, Comments: sent, Kind: "send", Paste: paste}, nil
 	})
 }
 
