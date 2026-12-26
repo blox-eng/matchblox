@@ -20,7 +20,8 @@ struct ChatTranscriptView: View {
     var refreshRequest = 0
     var onReloadAvailability: (Bool) -> Void = { _ in }
     var onOpenTerminal: (() -> Void)? = nil
-    /// Opens the review of the session's change; nil where the app has no review (the Mac).
+    /// Opens the review of the session's change; nil where the app has no review: the Mac, and a
+    /// session on another machine, whose review acts the desk would run on its own pane.
     var openReview: ((ReviewCard) -> Void)? = nil
     /// Counts each review that closed: the sidebar reads the change again.
     var changeReads = 0
@@ -366,8 +367,17 @@ struct ChatTranscriptView: View {
     private var sidebar: SessionSidebarModel {
         SessionSidebarModel(
             name: name ?? "this session", agent: currentAgent ?? agent, destinations: destinations,
-            canReview: openReview != nil
+            reviewer: openReview != nil ? .here : .elsewhere(noReview)
         )
+    }
+
+    /// Where to review a change the app does not review here.
+    private var noReview: String {
+        #if os(macOS)
+        "Review on the iPhone · or the console"
+        #else
+        machine.flatMap { $0.isEmpty ? nil : "Review on the console of " + $0 } ?? "Review on the console"
+        #endif
     }
 
     private var context: some View {

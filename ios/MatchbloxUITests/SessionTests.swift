@@ -174,6 +174,26 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(opened.waitForExistence(timeout: 10), "the next act does not open the review: \(app.debugDescription)")
     }
 
+    /// The review opened from the sidebar is covered in the app switcher too: it shows over the
+    /// session screen's own cover.
+    @MainActor
+    func testTheAppSwitcherSeesNoReview() {
+        let app = launched(extra: ["-uiTestCoverLog"])
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+        app.buttons["chat-context"].tap()
+        let next = app.buttons["chat-context-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5), app.debugDescription)
+        next.tap()
+        sendToTheBackground(app)
+        app.activate()
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        XCTAssertTrue(log.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue((log.value as? String ?? "").contains("review-cover"), "the review's cover never showed: \(log.value ?? "nil")")
+    }
+
     @MainActor
     func testChatDemoKeepsTheConversationWhenTheHarnessChanges() {
         let app = launched()

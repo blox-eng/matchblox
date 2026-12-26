@@ -14,9 +14,24 @@ struct ReviewEntry: View {
     var onBox: (() -> Void)?
     let onClose: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The app switcher keeps a snapshot of the screen: away from it, the review's diff is
+    /// covered, as the session screen covers its pane. A full screen cover sits above that one.
     var body: some View {
         ReviewStage(review: review, host: host, onChat: onChat, onBox: onBox, onClose: onClose)
             .ignoresSafeArea(.keyboard)
+            .overlay {
+                if scenePhase != .active {
+                    Theme.bg
+                        .ignoresSafeArea()
+                        .accessibilityElement()
+                        .accessibilityIdentifier("review-privacy-cover")
+                        #if DEBUG
+                        .onAppear { UITestLog.shared.add("review-cover") }
+                        #endif
+                }
+            }
     }
 }
 

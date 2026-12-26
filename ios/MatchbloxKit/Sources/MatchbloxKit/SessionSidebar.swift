@@ -10,9 +10,15 @@ extension ReviewCard {
 
 /// The sidebar of a session's chat: what runs it (Agent), what it changed (Change) and where
 /// the change goes (Ship), and the one next act, the sidebar's only gold button. `name` is the
-/// session's, so an act names its session: `Send 2 comments to hearth-api`. `canReview` is
-/// false where the app has no review: there the Change section says where to review.
+/// session's, so an act names its session: `Send 2 comments to hearth-api`. Where the change is
+/// not reviewed here, the Change section says where it is, with no act.
 public struct SessionSidebarModel: Equatable, Sendable {
+    /// Where the change is reviewed: here, by the gold button, or where the line says.
+    public enum Reviewer: Equatable, Sendable {
+        case here
+        case elsewhere(String)
+    }
+
     public struct Line: Equatable, Hashable, Sendable {
         public enum Tone: Equatable, Hashable, Sendable { case plain, muted, warns, fails }
         public let text: String
@@ -44,7 +50,7 @@ public struct SessionSidebarModel: Equatable, Sendable {
     public let next: NextAct?
 
     public init(
-        name: String, agent: String?, destinations: ChatDestinations?, canReview: Bool,
+        name: String, agent: String?, destinations: ChatDestinations?, reviewer: Reviewer,
         now: Date = Date(), zone: TimeZone = .current
     ) {
         var agentLines: [Line] = []
@@ -69,8 +75,8 @@ public struct SessionSidebarModel: Equatable, Sendable {
                     if c.comments > 0 {
                         changeLines.append(Line(text: "\(c.comments) " + (c.comments == 1 ? "comment" : "comments") + " kept", tone: .muted))
                     }
-                    if !canReview {
-                        changeLines.append(Line(text: "Review on the iPhone · or the console", tone: .muted))
+                    if case let .elsewhere(line) = reviewer {
+                        changeLines.append(Line(text: line, tone: .muted))
                     } else if c.comments > 0 {
                         next = .send(comments: c.comments, to: name)
                     } else if c.files > 0 {

@@ -622,7 +622,7 @@ struct ChatDemoView: View {
         return SessionSidebarModel(
             name: Self.session, agent: chat.harness.rawValue,
             destinations: ChatDestinations(pane: "%1", choices: [], pullRequests: [pull], now: running, state: "rests", change: Self.change),
-            canReview: openReview != nil
+            reviewer: openReview != nil ? .here : .elsewhere("Review on the iPhone · or the console")
         )
     }
 

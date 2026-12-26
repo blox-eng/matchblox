@@ -22,8 +22,8 @@ final class SessionSidebarTests: XCTestCase {
         )
     }
 
-    private func model(_ d: ChatDestinations?, canReview: Bool = true) -> SessionSidebarModel {
-        SessionSidebarModel(name: "hearth-api", agent: "claude", destinations: d, canReview: canReview, now: now, zone: utc)
+    private func model(_ d: ChatDestinations?, reviewer: SessionSidebarModel.Reviewer = .here) -> SessionSidebarModel {
+        SessionSidebarModel(name: "hearth-api", agent: "claude", destinations: d, reviewer: reviewer, now: now, zone: utc)
     }
 
     private func texts(_ section: SessionSidebarModel.Section) -> [String] { section.lines.map(\.text) }
@@ -62,11 +62,14 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(texts(m.change), ["fix/retry · against main", "3 files · +12 −4", "2 comments kept"])
     }
 
-    /// The Mac has no review yet (part 6): no act, and the section says where to review.
+    /// The Mac has no review yet (part 6), and the iPhone reviews only the desk's own sessions:
+    /// no act, and the section says where to review.
     func testNoReviewerNoAct() {
-        let m = model(destinations(change: change(comments: 2)), canReview: false)
-        XCTAssertNil(m.next)
-        XCTAssertEqual(texts(m.change).last, "Review on the iPhone · or the console")
+        for line in ["Review on the iPhone · or the console", "Review on the console of build-box"] {
+            let m = model(destinations(change: change(comments: 2)), reviewer: .elsewhere(line))
+            XCTAssertNil(m.next)
+            XCTAssertEqual(texts(m.change).last, line)
+        }
     }
 
     /// A change the host could not read is said, with no act: never a change of 0 files.
