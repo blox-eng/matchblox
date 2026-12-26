@@ -322,9 +322,15 @@ final class SessionTests: XCTestCase {
     private func openHandOff(_ app: XCUIApplication) -> XCUIElement {
         let chip = app.buttons["chat-agent-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        let before = "enabled \(chip.isEnabled), hittable \(chip.isHittable), frame \(chip.frame)"
         chip.tap()
         let confirm = app.buttons["chat-confirm-handoff"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        if !confirm.waitForExistence(timeout: 5) {
+            let title = app.staticTexts["handoff-title"].exists
+            chip.tap()
+            let second = confirm.waitForExistence(timeout: 5)
+            XCTFail("the first tap on the chip opened no sheet (\(before); title \(title)); a second tap: \(second)")
+        }
         app.staticTexts["handoff-title"].swipeUp()
         return confirm
     }
