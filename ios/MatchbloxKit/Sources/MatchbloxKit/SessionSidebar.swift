@@ -1,5 +1,13 @@
 import Foundation
 
+extension ReviewCard {
+    /// The review of a session with no card, from its sidebar: the read names no head, so the
+    /// host reads the session's change at its HEAD, and Finish approves no branch.
+    public static func session(id: String, pane: String, name: String, branch: String) -> ReviewCard {
+        ReviewCard(id: id, pane: pane, name: name, branch: branch, state: "")
+    }
+}
+
 /// The sidebar of a session's chat: what runs it (Agent), what it changed (Change) and where
 /// the change goes (Ship), and the one next act, the sidebar's only gold button. `name` is the
 /// session's, so an act names its session: `Send 2 comments to hearth-api`. `canReview` is

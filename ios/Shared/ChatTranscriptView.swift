@@ -20,6 +20,10 @@ struct ChatTranscriptView: View {
     var refreshRequest = 0
     var onReloadAvailability: (Bool) -> Void = { _ in }
     var onOpenTerminal: (() -> Void)? = nil
+    /// Opens the review of the session's change; nil where the app has no review (the Mac).
+    var openReview: ((ReviewCard) -> Void)? = nil
+    /// Counts each review that closed: the sidebar reads the change again.
+    var changeReads = 0
     var onHandoff: (String, String) -> Void = { _, _ in }
 
     static let needsUpdate = "This machine needs a matchblox update to show chat."
@@ -164,7 +168,7 @@ struct ChatTranscriptView: View {
         }
         // The choices of a hand off, with each account's limits: read when the chat shows, when
         // its details open, and every 5 minutes. A failure is said only in the open details.
-        .task(id: visible ? "\(activeID)#\(contextOpen.wrappedValue)" : nil) {
+        .task(id: visible ? "\(activeID)#\(contextOpen.wrappedValue)#\(changeReads)" : nil) {
             guard visible else { return }
             let id = activeID
             while !Task.isCancelled {
@@ -359,47 +363,34 @@ struct ChatTranscriptView: View {
         if operationNeedsUpdate { contextOpen.wrappedValue = false }
     }
 
+    private var sidebar: SessionSidebarModel {
+        SessionSidebarModel(
+            name: name ?? "this session", agent: currentAgent ?? agent, destinations: destinations,
+            canReview: openReview != nil
+        )
+    }
+
     private var context: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if let agent = currentAgent ?? agent {
-                    Text("Current agent").font(.headline)
-                    HStack {
-                        ChatAgentMark(agent: agent)
-                        Text(AgentMark.name(agent) ?? agent)
+            VStack(alignment: .leading, spacing: 14) {
+                SessionSidebarSections(
+                    model: sidebar, agentMark: destinations?.now?.agent ?? currentAgent ?? agent,
+                    onNext: openReview == nil ? nil : { _ in openSessionReview() }
+                ) {
+                    Button {
+                        Task { await openSheet() }
+                    } label: {
+                        Text("Hand off")
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
+                    .disabled(operationInProgress || waitingFor != nil || handoffRuns || handoffCard?.waits == true
+                        || (needsAnswer && destinations?.isFull != true))
+                    .accessibilityIdentifier("chat-context-handoff")
                 }
-                Button {
-                    Task { await openSheet() }
-                } label: {
-                    Text("Hand off")
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(operationInProgress || waitingFor != nil || handoffRuns || handoffCard?.waits == true
-                    || (needsAnswer && destinations?.isFull != true))
-                .accessibilityIdentifier("chat-context-handoff")
-                Text("Pull requests").font(.headline)
-                if let pulls = destinations?.pullRequests {
-                    ForEach(pulls, id: \.self) { pr in
-                        VStack(alignment: .leading, spacing: 4) {
-                            let title = "#\(pr.number) · \(pr.title)"
-                            if let url = pr.webURL { Link(title, destination: url) }
-                            else { Text(title) }
-                            Text(pr.repo).foregroundStyle(Theme.muted)
-                            Text(pr.status).foregroundStyle(Theme.muted)
-                            if let failed = pr.failed { Text(failed).foregroundStyle(Theme.neg) }
-                        }
-                        .font(.footnote)
-                    }
-                }
-                if let reviews {
-                    let cards = reviews.reviews.filter { $0.id == activeID }
-                    if cards.isEmpty, destinations?.pullRequests?.isEmpty != false {
-                        Text("No review activity for this session.")
-                            .foregroundStyle(Theme.muted)
-                    }
+                if let cards = reviews?.reviews.filter({ $0.id == activeID }), !cards.isEmpty {
+                    Text("Earlier reviews").font(.headline)
                     ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
                         DisclosureGroup(card.number.map { "#\($0) · \(card.branch)" } ?? card.branch) {
                             Text(card.line).frame(maxWidth: .infinity, alignment: .leading)
@@ -407,13 +398,18 @@ struct ChatTranscriptView: View {
                         }
                         .font(.footnote)
                     }
-                } else {
-                    ProgressView().accessibilityLabel("Reading review activity")
                 }
             }
             .padding(16)
         }
         .background(Theme.bg)
+    }
+
+    /// Opens the review of the session's change at its HEAD, as the sidebar's gold button.
+    private func openSessionReview() {
+        guard let openReview, let destinations, let change = destinations.change else { return }
+        openReview(ReviewCard.session(id: activeID, pane: pane ?? destinations.pane, name: name ?? "", branch: change.branch))
+        contextOpen.wrappedValue = false
     }
 
     private func messages(_ feed: ChatFeed) -> some View {

@@ -35,6 +35,15 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(model(destinations(change: change(files: 1))).next?.title, "Review 1 file")
     }
 
+    /// The sidebar's review reads the session's HEAD: the read names no head, and Finish
+    /// approves no branch.
+    func testTheReviewOfASessionNamesNoHead() {
+        let card = ReviewCard.session(id: "a1", pane: "%1", name: "hearth-api", branch: "fix/retry")
+        XCTAssertEqual(card.head, "")
+        XCTAssertNotEqual(card.state, "ready")
+        XCTAssertEqual(ReviewActs.read(pane: card.pane, branch: card.branch, head: card.head).recID, "review:%1")
+    }
+
     func testTheNextActIsTheSend() {
         XCTAssertEqual(model(destinations(change: change(comments: 2))).next?.title, "Send 2 comments to hearth-api")
         XCTAssertEqual(model(destinations(change: change(comments: 1))).next?.title, "Send 1 comment to hearth-api")

@@ -28,6 +28,8 @@ struct ChatDemoSheet: View {
 struct ChatDemoView: View {
     @Binding var chat: ChatDemo
     var contextVisibility: Binding<Bool>? = nil
+    /// Opens the review of the demo session's change; nil where the app has no review.
+    var openReview: ((ReviewCard) -> Void)? = nil
     @FocusState private var composing: Bool
     /// The hand off's sheet: its model stays while the sheet closes.
     @State private var sheet: HandoffSheetModel?
@@ -603,32 +605,55 @@ struct ChatDemoView: View {
         }
     }
 
+    /// The demo session, its change and its pull request, as a host's full destinations name them.
+    private static let session = "api-fix"
+    private static let change = ChatChange(
+        branch: "fix/retry-policy", base: "main", head: "3f9a2c1d", files: 3, added: 14, removed: 3, comments: 0
+    )
+
+    private var sidebar: SessionSidebarModel {
+        let running = ChatDestination(
+            agent: chat.harness.rawValue, account: chat.account.lowercased(), login: "alice@work.example · Max",
+            meters: [PhoneMeter(account: chat.account, window: "5h", percent: 25), PhoneMeter(account: chat.account, window: "wk", percent: 84)]
+        )
+        let pull = ChatPullRequest(
+            repo: "acme/hearth", number: 24, title: "Retry timeouts only", url: "", status: "Checks passed · Review requested", failed: nil
+        )
+        return SessionSidebarModel(
+            name: Self.session, agent: chat.harness.rawValue,
+            destinations: ChatDestinations(pane: "%1", choices: [], pullRequests: [pull], now: running, state: "rests", change: Self.change),
+            canReview: openReview != nil
+        )
+    }
+
+    /// Opens the review of api-fix, the demo session (its phone id in the demo's list).
+    private func openDemoReview() {
+        openReview?(ReviewCard.session(id: "a3c65041dd67", pane: "%1", name: Self.session, branch: Self.change.branch))
+        #if os(iOS)
+        contextOpen.wrappedValue = false
+        #endif
+    }
+
     private var context: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Current agent").font(.headline)
-                HStack {
-                    ChatAgentMark(agent: chat.harness.rawValue)
-                    Text(chat.harness.name + " · " + chat.account.lowercased())
-                }
-                Button {
-                    openHandoff()
-                    #if os(iOS)
-                    contextOpen.wrappedValue = false
-                    #endif
-                } label: {
-                    Text("Hand off")
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(chat.needsAnswer || record != nil)
-                .accessibilityIdentifier("chat-context-handoff")
-                Divider()
-                Text("Pull requests").font(.headline)
-                DisclosureGroup("#24 Retry timeouts only") {
-                    Text("fix/retry-policy → main").foregroundStyle(Theme.muted)
-                    Text("Checks passed · Review requested")
+                SessionSidebarSections(
+                    model: sidebar, agentMark: chat.harness.rawValue,
+                    onNext: openReview == nil ? nil : { _ in openDemoReview() }
+                ) {
+                    Button {
+                        openHandoff()
+                        #if os(iOS)
+                        contextOpen.wrappedValue = false
+                        #endif
+                    } label: {
+                        Text("Hand off")
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(chat.needsAnswer || record != nil)
+                    .accessibilityIdentifier("chat-context-handoff")
                 }
                 Divider()
                 Toggle("Resume automatically", isOn: $chat.autoResume)

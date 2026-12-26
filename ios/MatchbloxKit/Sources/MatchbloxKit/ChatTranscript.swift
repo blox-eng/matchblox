@@ -212,6 +212,15 @@ public struct ChatPullRequest: Decodable, Hashable, Sendable {
     public let status: String
     public let failed: String?
 
+    public init(repo: String, number: Int, title: String, url: String, status: String, failed: String? = nil) {
+        self.repo = repo
+        self.number = number
+        self.title = title
+        self.url = url
+        self.status = status
+        self.failed = failed
+    }
+
     public var webURL: URL? {
         guard let link = URL(string: url), link.scheme == "https", link.host == "github.com" else { return nil }
         return link

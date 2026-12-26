@@ -146,6 +146,34 @@ final class SessionTests: XCTestCase {
                              "the agent's pane stopped: \(terminal.value ?? "nil")")
     }
 
+    /// The chat's sidebar has Agent, Change and Ship, and its one gold button is the next act:
+    /// a tap opens the review of the session's change (#757).
+    @MainActor
+    func testTheSidebarShowsItsThreeSections() {
+        let app = launched()
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+        let details = app.buttons["chat-context"]
+        XCTAssertTrue(details.waitForExistence(timeout: 5))
+        details.tap()
+        let sidebar = app.descendants(matching: .any).matching(identifier: "chat-context-sidebar").firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        for title in ["Agent", "Change", "Ship"] {
+            XCTAssertTrue(app.staticTexts[title].exists, "no \(title) section: \(app.debugDescription)")
+        }
+        XCTAssertTrue(app.staticTexts["fix/retry-policy · against main"].exists, app.debugDescription)
+        let next = app.buttons["chat-context-next"]
+        XCTAssertTrue(next.exists, app.debugDescription)
+        XCTAssertEqual(next.label, "Review 3 files")
+
+        next.tap()
+        let opened = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["review-note", "review-range", "review-line"])).firstMatch
+        XCTAssertTrue(opened.waitForExistence(timeout: 10), "the next act does not open the review: \(app.debugDescription)")
+    }
+
     @MainActor
     func testChatDemoKeepsTheConversationWhenTheHarnessChanges() {
         let app = launched()
@@ -166,7 +194,7 @@ final class SessionTests: XCTestCase {
         details.tap()
         let sidebar = app.descendants(matching: .any).matching(identifier: "chat-context-sidebar").firstMatch
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Pull requests"].exists)
+        XCTAssertTrue(app.staticTexts["Ship"].exists)
         XCTAssertTrue(details.isHittable)
         details.tap()
         XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
