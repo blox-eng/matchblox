@@ -472,10 +472,12 @@ struct ChatDemoView: View {
         }
     }
 
+    /// The model is read through its binding: the sheet's content is made with the view's
+    /// value of before the tap, where the model set in that tap is still nil.
     @ViewBuilder private var handoffSheet: some View {
-        if let model = sheet {
+        if let model = $sheet.wrappedValue {
             HandoffSheet(
-                model: Binding(get: { sheet ?? model }, set: { sheet = $0 }),
+                model: Binding(get: { $sheet.wrappedValue ?? model }, set: { $sheet.wrappedValue = $0 }),
                 onStart: { start in
                     sheetShown = false
                     begin(start)
