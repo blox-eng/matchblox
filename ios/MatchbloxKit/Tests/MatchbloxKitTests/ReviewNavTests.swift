@@ -8,6 +8,73 @@ final class ReviewNavTests: XCTestCase {
         return nav
     }
 
+    /// One hunk of `a.go`: ctx 10, then del/add 11, 12 and 13 (rows 1 to 6: del at odd rows).
+    private func rangeNav() -> ReviewNav {
+        var nav = ReviewNav(card: ReviewSample.card, before: .commands)
+        nav.loaded(Review(head: "3f9a2c1d", files: [
+            ReviewFile(old: "a.go", new: "a.go", added: 3, removed: 3, hunks: [ReviewSample.hunk(10, changed: 3)]),
+        ]))
+        nav.open(file: 0)
+        return nav
+    }
+
+    func testASecondTapMakesARange() {
+        var nav = rangeNav()
+        nav.tap(line: 2)
+        nav.tap(line: 6, draft: "")
+        XCTAssertEqual(nav.editing?.comment.line, 11)
+        XCTAssertEqual(nav.editing?.comment.end, 13)
+        XCTAssertEqual(nav.editing?.comment.place, "a.go:11-13")
+        XCTAssertEqual(nav.cursor?.span, 2...6)
+    }
+
+    func testASecondTapOnTheOtherSideStartsAgain() {
+        var nav = rangeNav()
+        nav.tap(line: 2)
+        nav.tap(line: 3, draft: "")
+        XCTAssertEqual(nav.editing?.comment.side, "old")
+        XCTAssertEqual(nav.editing?.comment.line, 12)
+        XCTAssertEqual(nav.editing?.comment.end, 0)
+    }
+
+    func testATapAboveMakesTheRangeFromThere() {
+        var nav = rangeNav()
+        nav.tap(line: 6)
+        nav.tap(line: 2, draft: "")
+        XCTAssertEqual(nav.editing?.comment.place, "a.go:11-13")
+    }
+
+    func testATapOnTheChosenLineDropsTheRange() {
+        var nav = rangeNav()
+        nav.tap(line: 2)
+        nav.tap(line: 6, draft: "")
+        nav.tap(line: 2, draft: "")
+        XCTAssertEqual(nav.editing?.comment.place, "a.go:11")
+        XCTAssertEqual(nav.cursor?.span, 2...2)
+    }
+
+    /// A tap while the field holds words opens that line's own comment, as before ranges.
+    func testATapWithWordsInTheFieldMakesNoRange() {
+        var nav = rangeNav()
+        nav.tap(line: 2)
+        nav.tap(line: 6, draft: "why")
+        XCTAssertEqual(nav.editing?.comment.place, "a.go:13")
+    }
+
+    /// A kept range marks each of its rows; its text shows once, under its first line.
+    func testAKeptRangeMarksItsRows() {
+        var nav = rangeNav()
+        nav.tap(line: 2)
+        nav.tap(line: 6, draft: "")
+        let comment = nav.save("say why")!
+        nav.saved(comment)
+        nav.open(file: 0)
+        XCTAssertTrue(nav.isMarked(line: 4))
+        XCTAssertFalse(nav.isMarked(line: 0))
+        XCTAssertEqual(nav.comment(atLine: 2)?.text, "say why")
+        XCTAssertNil(nav.comment(atLine: 4))
+    }
+
     func testCardOpensFiles() {
         let nav = ReviewNav(card: ReviewSample.card, before: .steer)
         XCTAssertEqual(nav.screen, .files)

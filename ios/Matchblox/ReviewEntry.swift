@@ -197,7 +197,7 @@ final class ReviewModel {
     func tap(line: Int) {
         guard !busy else { return }
         let was = nav.editing
-        nav.tap(line: line)
+        nav.tap(line: line, draft: draft)
         if nav.editing != was { draft = nav.editing?.comment.text ?? "" }
     }
 

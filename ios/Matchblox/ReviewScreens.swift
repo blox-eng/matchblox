@@ -252,9 +252,9 @@ private struct ReviewHunkView: View {
                             .onTapGesture { model.dismiss() }
                         ForEach(Array(shown.hunk.lines.enumerated()), id: \.offset) { i, line in
                             let editing = model.nav.editing?.line == i
-                            ReviewLineRow(line: line, chosen: cursor.chosen == i, lit: lit,
+                            ReviewLineRow(line: line, chosen: cursor.span?.contains(i) == true, lit: lit,
                                           comment: editing ? nil : model.nav.comment(atLine: i),
-                                          marked: model.nav.comment(atLine: i) != nil)
+                                          marked: model.nav.isMarked(line: i))
                                 .onTapGesture { model.tap(line: i) }
                             if editing {
                                 ReviewCommentField(model: model, lit: lit)
