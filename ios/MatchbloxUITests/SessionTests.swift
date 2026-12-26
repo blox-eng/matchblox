@@ -176,43 +176,157 @@ final class SessionTests: XCTestCase {
         mode.tap()
         XCTAssertTrue(original.waitForExistence(timeout: 5))
 
-        let harness = app.buttons["chat-harness"]
-        harness.tap()
-        let grok = app.buttons["chat-target-cursor-agent"]
-        XCTAssertTrue(grok.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["chat-target-codex"].exists)
-        XCTAssertTrue(app.buttons["chat-target-opencode"].exists)
-
-        let picker = XCTAttachment(screenshot: app.screenshot())
-        picker.name = "Choose a handoff target"
-        picker.lifetime = .keepAlways
-        add(picker)
+        let chip = app.buttons["chat-agent-chip"]
+        var confirm = openHandOff(app)
+        XCTAssertFalse(confirm.isEnabled, "the button is on before a pick")
+        let grok = app.buttons["handoff-row-cursor-agent-personal"]
+        XCTAssertTrue(grok.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["handoff-row-codex-work"].exists)
+        XCTAssertTrue(app.buttons["handoff-row-opencode-host credentials"].exists)
+        snapshot(app, "Choose a handoff target")
 
         grok.tap()
-        app.buttons["Cancel"].tap()
-        let markers = app.descendants(matching: .any).matching(identifier: "chat-switch")
-        XCTAssertFalse(markers.firstMatch.exists)
+        XCTAssertTrue(waitForLabel(confirm, "Hand off to Grok Build · personal"), confirm.label)
+        app.buttons["handoff-cancel"].tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5), "Cancel left the sheet open")
+        let arrivals = app.descendants(matching: .any).matching(identifier: "handoff-arrival")
+        XCTAssertFalse(app.descendants(matching: .any)["handoff-card"].exists, "Cancel started a hand off")
+        XCTAssertFalse(arrivals.firstMatch.exists)
 
-        harness.tap()
+        confirm = openHandOff(app)
         grok.tap()
-        app.buttons["chat-confirm-handoff"].tap()
-        XCTAssertTrue(markers.firstMatch.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(arrivals.firstMatch.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(original.exists)
+        XCTAssertEqual(chip.value as? String, "personal")
 
-        harness.tap()
-        XCTAssertTrue(app.buttons["chat-target-claude"].waitForExistence(timeout: 5))
-        app.buttons["chat-target-opencode"].tap()
-        app.buttons["chat-confirm-handoff"].tap()
-        XCTAssertTrue(markers.element(boundBy: 1).waitForExistence(timeout: 5))
+        confirm = openHandOff(app)
+        XCTAssertTrue(app.buttons["handoff-row-claude-work"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["handoff-row-opencode-host credentials"].tap()
+        confirm.tap()
+        XCTAssertTrue(arrivals.element(boundBy: 1).waitForExistence(timeout: 15), app.debugDescription)
 
         app.buttons["chat-send"].tap()
         let reply = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Add a test for HTTP 401.")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 5))
-        XCTAssertTrue(markers.element(boundBy: 1).exists)
-        let conversation = XCTAttachment(screenshot: app.screenshot())
-        conversation.name = "Conversation after two handoffs"
-        conversation.lifetime = .keepAlways
-        add(conversation)
+        XCTAssertTrue(arrivals.element(boundBy: 1).exists)
+        snapshot(app, "Conversation after two handoffs")
+    }
+
+    /// The chip by the input opens the hand off's sheet: what runs now with its limits, and the
+    /// choices. An account of the same login takes no pick. Another account of the same agent
+    /// keeps the conversation: the card shows the three steps, then the chat says who goes on.
+    @MainActor
+    func testHandOffPicksAnAccount() {
+        let app = launched()
+        openChat(app)
+        let chip = app.buttons["chat-agent-chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(chip.value as? String, "work")
+
+        let confirm = openHandOff(app)
+        XCTAssertFalse(confirm.isEnabled, "the button is on before a pick")
+        let now = app.descendants(matching: .any)["handoff-now"]
+        XCTAssertTrue(now.label.contains("Claude Code · work"), now.label)
+        XCTAssertTrue(now.label.contains("week 84%"), now.label)
+        let spare = app.descendants(matching: .any)["handoff-row-claude-spare"]
+        XCTAssertTrue(spare.label.contains("Same login as work. The limits are the same."), spare.label)
+        XCTAssertFalse(app.buttons["handoff-row-claude-spare"].exists, "a row that cannot help is a button")
+
+        let personal = app.buttons["handoff-row-claude-personal"]
+        XCTAssertTrue(personal.label.contains("week 11%"), personal.label)
+        personal.tap()
+        XCTAssertTrue(personal.isSelected)
+        XCTAssertTrue(waitForLabel(confirm, "Continue on personal"), confirm.label)
+        XCTAssertFalse(app.descendants(matching: .any)["handoff-note"].exists, "a move takes a note")
+        snapshot(app, "The hand off sheet with an account picked")
+
+        confirm.tap()
+        let card = app.descendants(matching: .any)["handoff-card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 5), app.debugDescription)
+        let steps = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "handoff-step-"))
+        XCTAssertEqual(steps.count, 3, app.debugDescription)
+
+        let arrival = app.descendants(matching: .any)["handoff-arrival"]
+        XCTAssertTrue(arrival.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(arrival.label.hasPrefix("Claude Code · work → Claude Code · personal · "), arrival.label)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5), "the card stayed after the arrival")
+        XCTAssertTrue(chatOpening(app).exists, "the move lost the conversation")
+        XCTAssertEqual(chip.value as? String, "personal")
+        XCTAssertTrue(app.descendants(matching: .any)["chat-draft"].exists, "the input did not come back")
+        snapshot(app, "The agent goes on, on another account")
+    }
+
+    /// While the agent works, a hand off waits for the turn's end: the chip says so, the input
+    /// stays on, and "Do not hand off" drops it.
+    @MainActor
+    func testAWaitingHandOffIsDropped() {
+        let app = launched(extra: ["-demoSlowTurn"])
+        openChat(app)
+        app.buttons["chat-send"].tap()
+        let reply = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Add a test for HTTP 401.")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 5), app.debugDescription)
+
+        let confirm = openHandOff(app)
+        let after = app.buttons["handoff-when-after"]
+        XCTAssertTrue(after.waitForExistence(timeout: 5), "the sheet does not ask when: " + app.debugDescription)
+        XCTAssertTrue(after.isSelected)
+        app.buttons["handoff-row-codex-work"].tap()
+        XCTAssertTrue(waitForLabel(confirm, "Hand off after this turn"), confirm.label)
+        confirm.tap()
+
+        let drop = app.buttons["handoff-drop"]
+        XCTAssertTrue(drop.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(drop.label, "Do not hand off")
+        let chip = app.buttons["chat-agent-chip"]
+        XCTAssertEqual(chip.value as? String, "work, after this turn")
+        XCTAssertTrue(app.descendants(matching: .any)["chat-draft"].exists, "the input is off while the hand off waits")
+        snapshot(app, "A hand off waits for the turn's end")
+
+        drop.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["handoff-card"].waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(chip.value as? String, "work")
+        XCTAssertFalse(app.descendants(matching: .any)["handoff-arrival"].exists, "a dropped hand off arrived")
+    }
+
+    /// With `-demoHandoffFails` the new agent does not start. The card says so in the host's
+    /// words, the input is off, and "Start Claude Code again" brings the input back.
+    @MainActor
+    func testAFailedStartRecovers() {
+        let app = launched(extra: ["-demoHandoffFails"])
+        openChat(app)
+        let confirm = openHandOff(app)
+        app.buttons["handoff-row-codex-work"].tap()
+        XCTAssertTrue(waitForLabel(confirm, "Hand off to Codex · work"), confirm.label)
+        confirm.tap()
+
+        let restart = app.buttons["handoff-restart"]
+        XCTAssertTrue(restart.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(restart.label, "Start Claude Code again")
+        XCTAssertTrue(app.staticTexts["Codex did not start"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["handoff-retry"].exists, "the host reads no choices for a pane with no agent")
+        XCTAssertEqual(app.staticTexts["chat-input-off"].label, "No agent runs")
+        XCTAssertFalse(app.descendants(matching: .any)["chat-draft"].exists, "the input is on with no agent")
+        snapshot(app, "The new agent did not start")
+
+        restart.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat-draft"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["handoff-card"].exists)
+        XCTAssertEqual(app.buttons["chat-agent-chip"].value as? String, "work")
+        XCTAssertTrue(chatOpening(app).exists, "the conversation is gone")
+    }
+
+    /// Opens the hand off's sheet from the chip by the input, at its full height, and gives its
+    /// button.
+    @MainActor
+    private func openHandOff(_ app: XCUIApplication) -> XCUIElement {
+        let chip = app.buttons["chat-agent-chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        chip.tap()
+        let confirm = app.buttons["chat-confirm-handoff"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "the tap on the chip opened no sheet: " + app.debugDescription)
+        app.staticTexts["handoff-title"].swipeUp()
+        return confirm
     }
 
     /// A permission is a card under the chat, with the agent's own options: Allow, Allow always,
