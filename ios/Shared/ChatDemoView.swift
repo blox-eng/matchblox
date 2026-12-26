@@ -70,6 +70,12 @@ struct ChatDemoView: View {
         }
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
+        // Probe, to remove: says whether the chip's tap reached the demo.
+        .background {
+            Text(verbatim: "probe")
+                .opacity(0.01)
+                .accessibilityIdentifier("probe-sheet-\(sheetShown ? "on" : "off")-\(sheet == nil ? "nil" : "model")")
+        }
         .sheet(isPresented: $sheetShown) { handoffSheet }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {

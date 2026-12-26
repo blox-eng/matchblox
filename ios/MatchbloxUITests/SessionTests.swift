@@ -223,8 +223,6 @@ final class SessionTests: XCTestCase {
         let chip = app.buttons["chat-agent-chip"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(chip.value as? String, "work")
-        // Probe, to remove: does the sheet open when the tap comes 3 s after the chat?
-        Thread.sleep(forTimeInterval: 3)
 
         let confirm = openHandOff(app)
         XCTAssertFalse(confirm.isEnabled, "the button is on before a pick")
@@ -326,9 +324,19 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         let before = "enabled \(chip.isEnabled), hittable \(chip.isHittable), frame \(chip.frame)"
         chip.tap()
+        // Probe, to remove: what the screen and the demo's state are right after the tap.
+        for wait in [0.3, 1.0] {
+            Thread.sleep(forTimeInterval: wait)
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = "probe after the chip"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        let probe = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "probe-sheet-")).firstMatch
+        let state = probe.exists ? probe.identifier : "no probe"
         let confirm = app.buttons["chat-confirm-handoff"]
         if !confirm.waitForExistence(timeout: 5) {
-            let title = app.staticTexts["handoff-title"].exists
+            let title = "\(app.staticTexts["handoff-title"].exists), state \(state)"
             chip.tap()
             let second = confirm.waitForExistence(timeout: 5)
             XCTFail("the first tap on the chip opened no sheet (\(before); title \(title)); a second tap: \(second)")
