@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/gitread"
@@ -1696,7 +1697,7 @@ func reviewText(name, against string, cs []review.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, reviewLead+"%s against %s: %s.\n", name, against, plural(len(cs), "comment"))
 	for i, c := range cs {
-		where := c.File + ":" + fmt.Sprint(c.Line)
+		where := printed(c.File) + ":" + fmt.Sprint(c.Line)
 		if c.End > c.Line {
 			where += "-" + fmt.Sprint(c.End)
 		}
@@ -1708,11 +1709,30 @@ func reviewText(name, against string, cs []review.Comment) string {
 	return b.String()
 }
 
-// indented keeps each line of s under its comment, so no line of the code
-// or the text reads as the next comment.
+// indented keeps each line of s under its comment, each break of any kind
+// a new line, so no line of the code or the text reads as the next comment.
 func indented(s string) string {
-	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
-	return strings.ReplaceAll(s, "\n", "\n   ")
+	lines := strings.FieldsFunc(strings.ReplaceAll(s, "\r\n", "\n"), func(r rune) bool {
+		return r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029'
+	})
+	for i, line := range lines {
+		lines[i] = printed(line)
+	}
+	return strings.Join(lines, "\n   ")
+}
+
+// printed is s with each character that does not print, but a tab, shown
+// as <U+XXXX>: what the agent reads is what the phone sent.
+func printed(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r == '\t' || unicode.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "<U+%04X>", r)
+		}
+	}
+	return b.String()
 }
 
 func clipRunes(s string, n int) string {

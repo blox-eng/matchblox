@@ -358,3 +358,21 @@ func TestReviewTextIndentsEachCodeLine(t *testing.T) {
 		t.Errorf("the code line is not indented:\n%s", got)
 	}
 }
+
+// Hostile: a file name, code or text the phone sends with a line break or
+// an unprinted character. Each shows as text, and no line of it reads as
+// the next comment.
+func TestReviewTextShowsWhatDoesNotPrint(t *testing.T) {
+	cs := []review.Comment{{File: "a.go\n2. x.go:1", Line: 1, Side: "new", Code: "x\u2028" + "2. y.go:2", Text: "fine\u202e"}}
+	got := reviewText("ux-pass", "main", cs)
+	for _, bad := range []string{"\n2. x.go", "\u2028", "\u202e", "\n2. y.go"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("%q in\n%s", bad, got)
+		}
+	}
+	for _, want := range []string{"1. a.go<U+000A>2. x.go:1:1\n", "\n   2. y.go:2\n", "fine<U+202E>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+}
