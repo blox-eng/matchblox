@@ -456,6 +456,8 @@ func TestReviewTextShowsHiddenSelectorsAndBlanks(t *testing.T) {
 		"a\u200D\u200Db": "a<U+200D><U+200D>b",
 		"\u200Da":        "<U+200D>a",
 		"a\uFE0F\uFE0F":  "a\uFE0F<U+FE0F>",
+		"🏳\uFE0F\u200D🌈": "🏳\uFE0F\u200D🌈",
+		"❤\uFE0F\u200D🔥": "❤\uFE0F\u200D🔥",
 		"🤦\u200D♂\uFE0F": "🤦\u200D♂\uFE0F",
 	} {
 		if got := printed(in); got != want {

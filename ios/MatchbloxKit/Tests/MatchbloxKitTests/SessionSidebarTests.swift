@@ -63,6 +63,7 @@ final class SessionSidebarTests: XCTestCase {
         let m = model(destinations(change: change(branch: "")))
         XCTAssertNil(m.next)
         XCTAssertEqual(texts(m.change).first, "No branch · against main")
+        XCTAssertEqual(texts(m.change).last, "Check out a branch to review")
     }
 
     func testNoChangeNoAct() {

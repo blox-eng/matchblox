@@ -865,8 +865,9 @@ has three sections: Agent, Change and Ship.
 The one gold button is the next act. `Review 3 files` opens the review of
 the session's change, also with no card in Needs you. With comments kept,
 `Send 2 comments to hearth-api` opens the review on Finish, where Face ID
-sends them. A session on another machine, or on a detached HEAD, gets no
-gold button: the section says where to review. The Mac shows the sections
+sends them. A session on another machine gets no gold button, and the
+section says where to review. On a detached HEAD it says
+`Check out a branch to review`. The Mac shows the sections
 with no review.
 
 A review you send shows in the chat as one card: `Review · 2 comments`,

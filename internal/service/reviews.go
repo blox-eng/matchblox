@@ -1742,7 +1742,11 @@ func printed(s string) string {
 		keep := r == '\t' || unicode.Is(unicode.Zs, r) || shown(i)
 		switch r {
 		case '\u200c', '\u200d':
-			keep = shown(i-1) && shown(i+1)
+			before := i - 1
+			if before > 0 && (rs[before] == '\ufe0f' || rs[before] == '\ufe0e') && shown(before-1) {
+				before-- // an emoji's selector, as in 🏳️‍🌈
+			}
+			keep = shown(before) && shown(i+1)
 		case '\ufe0e', '\ufe0f':
 			keep = shown(i - 1)
 		}
