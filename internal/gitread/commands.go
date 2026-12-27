@@ -37,6 +37,9 @@ func (r *repo) refs(prefixes ...string) ([]refInfo, error) {
 	}
 	var out []refInfo
 	err = iter.ForEach(func(ref *plumbing.Reference) error {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
 		name := ref.Name().String()
 		if !strings.HasPrefix(name, "refs/") || len(prefixes) > 0 && !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
 			return nil
@@ -52,8 +55,11 @@ func (r *repo) refs(prefixes ...string) ([]refInfo, error) {
 		out = append(out, info)
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
 	slices.SortFunc(out, func(a, b refInfo) int { return strings.Compare(a.name, b.name) })
-	return slices.CompactFunc(out, func(a, b refInfo) bool { return a.name == b.name }), err
+	return slices.CompactFunc(out, func(a, b refInfo) bool { return a.name == b.name }), r.ctx.Err()
 }
 
 func revParse(r *repo, out *bytes.Buffer, args []string) error {
@@ -365,6 +371,9 @@ func forEachRef(r *repo, out *bytes.Buffer, args []string) error {
 		return unsupported("for-each-ref without --format")
 	}
 	for _, ref := range refs {
+		if err := r.ctx.Err(); err != nil {
+			return err
+		}
 		if count == 0 {
 			break
 		}
@@ -379,16 +388,41 @@ func forEachRef(r *repo, out *bytes.Buffer, args []string) error {
 				continue
 			}
 		}
-		line := format
-		for k, v := range map[string]string{"%(objectname)": ref.hash.String(), "%(refname)": ref.name, "%(symref)": ref.symref, "%(refname:short)": r.short(ref.name, true)} {
-			line = strings.ReplaceAll(line, k, v)
+		if err := r.writeRef(out, format, ref); err != nil {
+			return err
 		}
-		if strings.Contains(line, "%(") {
-			return unsupported("format " + format)
-		}
-		out.WriteString(line + "\n")
 		count--
 	}
+	return r.ctx.Err()
+}
+
+// A ref name can itself contain a format atom such as %(symref).
+func (r *repo) writeRef(out *bytes.Buffer, format string, ref refInfo) error {
+	for rest := format; rest != ""; {
+		text, after, found := strings.Cut(rest, "%(")
+		out.WriteString(text)
+		if !found {
+			break
+		}
+		atom, tail, closed := strings.Cut(after, ")")
+		if !closed {
+			return unsupported("format " + format)
+		}
+		switch atom {
+		case "objectname":
+			out.WriteString(ref.hash.String())
+		case "refname":
+			out.WriteString(ref.name)
+		case "refname:short":
+			out.WriteString(r.short(ref.name, true))
+		case "symref":
+			out.WriteString(ref.symref)
+		default:
+			return unsupported("format " + format)
+		}
+		rest = tail
+	}
+	out.WriteByte('\n')
 	return nil
 }
 

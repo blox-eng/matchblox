@@ -1,6 +1,7 @@
 package gitread
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -69,13 +70,19 @@ func readSmall(path string) ([]byte, error) {
 // regularFS is the git folder as go-git reads it, every file opened
 // without blocking and taken only when regular: a FIFO or a device put
 // for a ref, an object, a pack or the index is errUnread at once.
-type regularFS struct{ billy.Filesystem }
+type regularFS struct {
+	billy.Filesystem
+	ctx context.Context
+}
 
 func (fs regularFS) Open(name string) (billy.File, error) {
 	return fs.OpenFile(name, os.O_RDONLY, 0)
 }
 
 func (fs regularFS) OpenFile(name string, flag int, perm os.FileMode) (billy.File, error) {
+	if err := fs.ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !filepath.IsLocal(name) {
 		return nil, billy.ErrCrossedBoundary
 	}
@@ -87,7 +94,15 @@ func (fs regularFS) OpenFile(name string, flag int, perm os.FileMode) (billy.Fil
 		_ = f.Close()
 		return nil, errUnread
 	}
-	return regularFile{f, name}, nil
+	return regularFile{f, name, fs.ctx}, nil
+}
+
+// go-git walks loose refs and reads packed-refs before it hands back an iterator.
+func (fs regularFS) ReadDir(path string) ([]os.FileInfo, error) {
+	if err := fs.ctx.Err(); err != nil {
+		return nil, err
+	}
+	return fs.Filesystem.ReadDir(path)
 }
 
 func (fs regularFS) Chroot(path string) (billy.Filesystem, error) {
@@ -95,7 +110,7 @@ func (fs regularFS) Chroot(path string) (billy.Filesystem, error) {
 	if err != nil {
 		return nil, err
 	}
-	return regularFS{inner}, nil
+	return regularFS{inner, fs.ctx}, nil
 }
 
 // regularFile is a file regularFS opened, named as go-git asked for it.
@@ -103,6 +118,14 @@ func (fs regularFS) Chroot(path string) (billy.Filesystem, error) {
 type regularFile struct {
 	*os.File
 	name string
+	ctx  context.Context
+}
+
+func (f regularFile) Read(p []byte) (int, error) {
+	if err := f.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return f.File.Read(p)
 }
 
 func (f regularFile) Name() string { return f.name }
