@@ -1721,16 +1721,18 @@ func indented(s string) string {
 	return strings.Join(lines, "\n   ")
 }
 
-// printed is s with each control character but a tab, each line break and
-// each character that turns text around shown as <U+XXXX>: what the agent
-// reads is what the phone sent. Spaces and joiners stay, for words and emoji.
+// printed is s with every character the reader cannot see shown as
+// <U+XXXX>: what the agent reads is what the phone sent. It keeps a tab,
+// what prints, spaces, and the zero width joiners that emoji and some
+// scripts are made of; a control, a line break, a tag, a character that
+// turns text around or one with no meaning yet shows as its code.
 func printed(s string) string {
 	var b strings.Builder
 	for _, r := range s {
-		if r != '\t' && (unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control, unicode.Zl, unicode.Zp)) {
-			fmt.Fprintf(&b, "<U+%04X>", r)
-		} else {
+		if r == '\t' || r == '\u200c' || r == '\u200d' || unicode.IsPrint(r) || unicode.Is(unicode.Zs, r) {
 			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "<U+%04X>", r)
 		}
 	}
 	return b.String()

@@ -432,3 +432,14 @@ func TestReviewTextShowsWhatDoesNotPrint(t *testing.T) {
 		}
 	}
 }
+
+// Hostile: a character the reader cannot see, as a tag character or a zero
+// width space, in the file name, the code or the text, shows as <U+XXXX>.
+func TestReviewTextShowsInvisibleCharacters(t *testing.T) {
+	hidden := "\U000E0041\u200B"
+	cs := []review.Comment{{File: "a" + hidden + ".go", Line: 1, Side: "new", Code: "x" + hidden, Text: "y" + hidden}}
+	got := reviewText("ux-pass", "main", cs)
+	if strings.Contains(got, "\U000E0041") || strings.Contains(got, "\u200B") || strings.Count(got, "<U+E0041><U+200B>") != 3 {
+		t.Fatalf("got\n%q", got)
+	}
+}
