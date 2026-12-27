@@ -84,6 +84,8 @@ public struct SessionSidebarModel: Equatable, Sendable {
                     }
                     if case let .elsewhere(line) = reviewer {
                         changeLines.append(Line(text: line, tone: .muted))
+                    } else if c.branch.isEmpty {
+                        // A review keeps its comments by branch: on a detached HEAD there is no act.
                     } else if c.comments > 0 {
                         next = .send(comments: c.comments, to: name)
                     } else if c.files > 0 {

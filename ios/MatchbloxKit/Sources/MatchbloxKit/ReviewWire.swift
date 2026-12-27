@@ -166,20 +166,24 @@ public struct ReviewBody: Decodable, Equatable, Sendable {
     public var dir: String
     public var against: String
     public var review: Review
+    /// The host keeps a comment on a range of lines; false from an older host.
+    public var ranges: Bool
 
-    public init(dir: String, against: String, review: Review) {
+    public init(dir: String, against: String, review: Review, ranges: Bool = false) {
         self.dir = dir
         self.against = against
         self.review = review
+        self.ranges = ranges
     }
 
-    enum CodingKeys: String, CodingKey { case dir, against, review }
+    enum CodingKeys: String, CodingKey { case dir, against, review, ranges }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         dir = try c.decodeIfPresent(String.self, forKey: .dir) ?? ""
         against = try c.decodeIfPresent(String.self, forKey: .against) ?? ""
         review = try c.decode(Review.self, forKey: .review)
+        ranges = try c.decodeIfPresent(Bool.self, forKey: .ranges) ?? false
     }
 }
 

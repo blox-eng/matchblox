@@ -58,6 +58,13 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(model(destinations(change: change(comments: 1))).next?.title, "Send 1 comment to hearth-api")
     }
 
+    /// A detached HEAD: the host keeps no comment with no branch, so there is no act.
+    func testNoBranchNoAct() {
+        let m = model(destinations(change: change(branch: "")))
+        XCTAssertNil(m.next)
+        XCTAssertEqual(texts(m.change).first, "No branch · against main")
+    }
+
     func testNoChangeNoAct() {
         let m = model(destinations(change: change(files: 0)))
         XCTAssertNil(m.next)

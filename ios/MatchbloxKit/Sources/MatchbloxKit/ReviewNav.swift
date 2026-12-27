@@ -165,9 +165,9 @@ public struct ReviewEdit: Equatable, Sendable {
 }
 
 extension ReviewComment {
-    /// The same line or range: one comment each, as the host keeps them.
+    /// The same first line: one comment each, a line or a range from it, as the host keeps them.
     public func sameLine(_ other: ReviewComment) -> Bool {
-        file == other.file && line == other.line && end == other.end && side == other.side
+        file == other.file && line == other.line && side == other.side
     }
 
     /// The comment covers `other`'s line, on its side.
@@ -202,6 +202,8 @@ public struct ReviewNav: Equatable, Sendable {
     public private(set) var comments: [ReviewComment] = []
     /// The comment being written, under its line.
     public private(set) var editing: ReviewEdit?
+    /// The host keeps a comment on a range of lines.
+    public private(set) var ranges = false
 
     public init(card: ReviewCard, before: BeltLayout) {
         self.card = card
@@ -214,9 +216,10 @@ public struct ReviewNav: Equatable, Sendable {
     /// The layout the belt turns back to when the review closes.
     public var leave: BeltLayout { before == .review ? .steer : before }
 
-    public mutating func loaded(_ review: Review, comments: [ReviewComment] = []) {
+    public mutating func loaded(_ review: Review, comments: [ReviewComment] = [], ranges: Bool = false) {
         cursor = ReviewCursor(review)
         self.comments = comments
+        self.ranges = ranges
     }
 
     /// The comments as the host has them now.
@@ -261,7 +264,7 @@ public struct ReviewNav: Equatable, Sendable {
     /// line, and the field moves under the range's last row.
     public mutating func tap(line: Int, draft: String = "") {
         guard screen == .hunks, let lines = cursor?.current?.hunk.lines, lines.indices.contains(line) else { return }
-        if let open = editing, open.isNew, draft.isEmpty, var ranged = cursor, ranged.extend(to: line),
+        if ranges, let open = editing, open.isNew, draft.isEmpty, var ranged = cursor, ranged.extend(to: line),
            let span = ranged.span, let at = ranged.anchor() {
             cursor = ranged
             editing = ReviewEdit(line: span.upperBound, comment: at, isNew: true)

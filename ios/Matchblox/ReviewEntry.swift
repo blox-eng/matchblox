@@ -178,7 +178,7 @@ final class ReviewModel {
         switch await ReviewSession.load(card, from: host) {
         case .ready(let shown, let comments):
             self.shown = shown
-            nav.loaded(shown.review, comments: comments.unsent)
+            nav.loaded(shown.review, comments: comments.unsent, ranges: shown.ranges)
             if let place = ReviewBox.places.take(for: card) { nav.restore(place) }
             phase = .ready
         case .failed(let why), .unreached(let why):
