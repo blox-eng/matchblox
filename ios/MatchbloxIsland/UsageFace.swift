@@ -36,15 +36,17 @@ struct UsageExpanded: View {
     let m: IslandModel
     init(_ m: IslandModel) { self.m = m }
 
-    /// The bars of two accounts, else of each account its percentages.
+    /// The bars of the accounts, else those with no button (a tap opens the same), else each
+    /// account's percentages: two accounts' bars are taller than the island.
     var body: some View {
         FitsUnder(limit: IslandLook.expandedHeight) {
-            face(bars: true)
-            face(bars: false)
+            face(bars: true, button: true)
+            face(bars: true, button: false)
+            face(bars: false, button: true)
         }
     }
 
-    private func face(bars: Bool) -> some View {
+    private func face(bars: Bool, button: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if bars {
                 ForEach(Array(m.state.accounts.prefix(2).enumerated()), id: \.offset) { _, a in
@@ -55,7 +57,7 @@ struct UsageExpanded: View {
                 AccountGrid(accounts: row.accounts, more: row.more, names: m.names,
                             columns: IslandLook.lockAccountColumns, allWindows: true)
             }
-            if let link = m.link {
+            if button, let link = m.link {
                 HStack {
                     Spacer()
                     IslandButton(title: "Open", link: link)

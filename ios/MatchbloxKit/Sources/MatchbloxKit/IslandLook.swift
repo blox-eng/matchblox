@@ -150,11 +150,14 @@ public enum IslandLook {
     public static let expandedHeight = 104.0
     public static let smallHeight = 81.5
 
-    /// The accounts of one row of `lockAccountColumns` cells, and how many it leaves to `+N`,
-    /// which takes a cell.
-    public static func accountRow(_ s: IslandState) -> (accounts: [AccountUse], more: Int) {
+    /// The small face's accounts in a row: its narrowest screen has no width for four.
+    public static let smallAccountColumns = 3
+
+    /// The accounts of one row of `columns` cells, and how many it leaves to `+N`, which takes
+    /// a cell.
+    public static func accountRow(_ s: IslandState, columns: Int = lockAccountColumns) -> (accounts: [AccountUse], more: Int) {
         let all = s.accounts.count + s.moreAccounts
-        let shown = all <= lockAccountColumns ? s.accounts : Array(s.accounts.prefix(lockAccountColumns - 1))
+        let shown = all <= columns ? s.accounts : Array(s.accounts.prefix(columns - 1))
         return (shown, all - shown.count)
     }
 

@@ -125,9 +125,10 @@ struct AccountFooter: View {
 
     var body: some View {
         if oneRow {
-            let row = IslandLook.accountRow(m.state)
+            let columns = small ? IslandLook.smallAccountColumns : IslandLook.lockAccountColumns
+            let row = IslandLook.accountRow(m.state, columns: columns)
             AccountGrid(accounts: row.accounts, more: row.more, names: m.names,
-                        columns: IslandLook.lockAccountColumns, size: small ? 10 : 11, showWindow: false)
+                        columns: columns, size: small ? 10 : 11, showWindow: false)
         } else if !m.state.accounts.isEmpty || m.state.moreAccounts > 0 {
             Rectangle().fill(Tokens.hair).frame(height: 1)
             AccountGrid(accounts: m.state.accounts, more: m.state.moreAccounts, names: m.names,

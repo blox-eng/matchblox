@@ -28,6 +28,9 @@ final class IslandLookTests: XCTestCase {
         s.accounts = (1...4).map(account)
         XCTAssertEqual(IslandLook.accountRow(s).accounts.count, 4)
         XCTAssertEqual(IslandLook.accountRow(s).more, 0)
+        let small = IslandLook.accountRow(s, columns: IslandLook.smallAccountColumns)
+        XCTAssertEqual(small.accounts.map(\.n), [1, 2])
+        XCTAssertEqual(small.more, 2)
         s.moreAccounts = 2
         XCTAssertEqual(IslandLook.accountRow(s).accounts.count, 3)
         XCTAssertEqual(IslandLook.accountRow(s).more, 3)
