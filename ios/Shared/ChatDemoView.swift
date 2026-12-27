@@ -29,7 +29,7 @@ struct ChatDemoView: View {
     @Binding var chat: ChatDemo
     var contextVisibility: Binding<Bool>? = nil
     /// Opens the review of the demo session's change; nil where the app has no review.
-    var openReview: ((ReviewCard) -> Void)? = nil
+    var openReview: ((ReviewCard, ReviewPlace?) -> Void)? = nil
     @FocusState private var composing: Bool
     /// The hand off's sheet: its model stays while the sheet closes.
     @State private var sheet: HandoffSheetModel?
@@ -629,8 +629,11 @@ struct ChatDemoView: View {
     }
 
     /// Opens the review of api-fix, the demo session (its phone id in the demo's list).
-    private func openDemoReview() {
-        openReview?(ReviewCard.session(id: "a3c65041dd67", pane: "%1", name: Self.session, branch: Self.change.branch))
+    private func openDemoReview(_ act: SessionSidebarModel.NextAct) {
+        openReview?(
+            ReviewCard.session(id: "a3c65041dd67", pane: "%1", name: Self.session, branch: Self.change.branch),
+            act.place(head: Self.change.head)
+        )
         #if os(iOS)
         contextOpen.wrappedValue = false
         #endif
@@ -641,7 +644,7 @@ struct ChatDemoView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SessionSidebarSections(
                     model: sidebar, agentMark: chat.harness.rawValue,
-                    onNext: openReview == nil ? nil : { _ in openDemoReview() }
+                    onNext: openReview == nil ? nil : { openDemoReview($0) }
                 ) {
                     Button {
                         openHandoff()

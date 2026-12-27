@@ -44,6 +44,15 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(ReviewActs.read(pane: card.pane, branch: card.branch, head: card.head).recID, "review:%1")
     }
 
+    /// The send opens the review on Finish, at the head the sidebar read; the review on its files.
+    func testTheSendOpensOnFinish() {
+        XCTAssertEqual(
+            SessionSidebarModel.NextAct.send(comments: 2, to: "hearth-api").place(head: "a1b2c3d4"),
+            ReviewPlace(head: "a1b2c3d4", screen: .finish, stop: 0, line: 0)
+        )
+        XCTAssertNil(SessionSidebarModel.NextAct.review(files: 3).place(head: "a1b2c3d4"))
+    }
+
     func testTheNextActIsTheSend() {
         XCTAssertEqual(model(destinations(change: change(comments: 2))).next?.title, "Send 2 comments to hearth-api")
         XCTAssertEqual(model(destinations(change: change(comments: 1))).next?.title, "Send 1 comment to hearth-api")

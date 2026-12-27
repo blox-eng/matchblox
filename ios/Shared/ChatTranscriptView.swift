@@ -22,7 +22,7 @@ struct ChatTranscriptView: View {
     var onOpenTerminal: (() -> Void)? = nil
     /// Opens the review of the session's change; nil where the app has no review: the Mac, and a
     /// session on another machine, whose review acts the desk would run on its own pane.
-    var openReview: ((ReviewCard) -> Void)? = nil
+    var openReview: ((ReviewCard, ReviewPlace?) -> Void)? = nil
     /// Counts each review that closed: the sidebar reads the change again.
     var changeReads = 0
     var onHandoff: (String, String) -> Void = { _, _ in }
@@ -385,7 +385,7 @@ struct ChatTranscriptView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SessionSidebarSections(
                     model: sidebar, agentMark: destinations?.now?.agent ?? currentAgent ?? agent,
-                    onNext: openReview == nil ? nil : { _ in openSessionReview() }
+                    onNext: openReview == nil ? nil : { openSessionReview($0) }
                 ) {
                     Button {
                         Task { await openSheet() }
@@ -416,9 +416,12 @@ struct ChatTranscriptView: View {
     }
 
     /// Opens the review of the session's change at its HEAD, as the sidebar's gold button.
-    private func openSessionReview() {
+    private func openSessionReview(_ act: SessionSidebarModel.NextAct) {
         guard let openReview, let destinations, let change = destinations.change else { return }
-        openReview(ReviewCard.session(id: activeID, pane: pane ?? destinations.pane, name: name ?? "", branch: change.branch))
+        openReview(
+            ReviewCard.session(id: activeID, pane: pane ?? destinations.pane, name: name ?? "", branch: change.branch),
+            act.place(head: change.head)
+        )
         contextOpen.wrappedValue = false
     }
 

@@ -270,9 +270,12 @@ struct SessionView: View {
     /// The chat's sidebar opens the review of the session's change, for a session on the host
     /// the app reaches. A review act names no machine, so for a session the desk relays from
     /// another machine the desk would read and paste into its own pane: no review there.
-    private var openReview: ((ReviewCard) -> Void)? {
+    private var openReview: ((ReviewCard, ReviewPlace?) -> Void)? {
         guard stream.core != nil, stream.machine?.isEmpty ?? true, stream.computer == stream.via else { return nil }
-        return { sessionReview = $0 }
+        return { card, place in
+            if let place { ReviewBox.places.keep(place, for: card) }
+            sessionReview = card
+        }
     }
 
     private func closeReview() {

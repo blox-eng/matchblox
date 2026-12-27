@@ -42,6 +42,13 @@ public struct SessionSidebarModel: Equatable, Sendable {
             case let .send(comments, to): "Send \(comments) " + (comments == 1 ? "comment" : "comments") + " to " + to
             }
         }
+
+        /// Where the review opens for the act, at `head`: a send opens on Finish, where the
+        /// comments go; a review opens on its files.
+        public func place(head: String) -> ReviewPlace? {
+            guard case .send = self else { return nil }
+            return ReviewPlace(head: head, screen: .finish, stop: 0, line: 0)
+        }
     }
 
     public let agent: Section
