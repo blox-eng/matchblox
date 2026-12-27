@@ -6,6 +6,11 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Reviews scan branches faster.** When a review lists branches, it skips
+  the short name lookup for each branch. The scan stops when canceled.
+
 ## [0.95.0] - 2026-12-26
 
 ### Added

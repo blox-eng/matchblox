@@ -99,7 +99,7 @@ func open(ctx context.Context, dir string) (*repo, error) {
 		return nil, errors.New("gitread: refused: the repository borrows objects from another")
 	}
 	r.all = append(userConfig(), r.local...)
-	fs := dotgit.NewRepositoryFilesystem(regularFS{osfs.New(r.gitDir)}, regularFS{osfs.New(r.common)})
+	fs := dotgit.NewRepositoryFilesystem(regularFS{osfs.New(r.gitDir), ctx}, regularFS{osfs.New(r.common), ctx})
 	st := filesystem.NewStorageWithOptions(fs, cache.NewObjectLRUDefault(), filesystem.Options{LargeObjectThreshold: maxBlob})
 	r.st = &verified{Storage: st, ok: map[plumbing.Hash]bool{}}
 	shallow, err := r.st.Shallow()
