@@ -40,7 +40,10 @@ line, and `⏎` sends the comments. `y` says the head is ok to push.
 ### Comments
 
 `c` opens a comment on the chosen line. `⏎` adds it. A comment left
-empty takes the line's comment away. With no comment open, `⏎` sends
+empty takes the line's comment away. On the phone, a comment can cover
+lines: while a new comment is empty, tap a second line of the hunk, on
+the same side. The comment goes on the lines between, as `a.go:12-15`;
+a tap on the first line again makes it one line. With no comment open, `⏎` sends
 every comment to that agent's pane as one message: each comment with its
 `file:line` and the line of code. Nothing goes to any other pane.
 

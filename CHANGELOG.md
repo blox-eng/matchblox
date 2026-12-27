@@ -8,6 +8,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Added
 
+- **Review from the session's sidebar.** In a session's chat on Pocket, the
+  sidebar has three sections: Agent, Change and Ship. Its one gold button
+  is the next act: `Review 3 files`, then `Send 2 comments to hearth-api`.
+  A comment can cover a range of lines, and a review you send shows in the
+  chat as one card. The Mac shows the sections.
+
 - **Hand off to another account.** In a session's chat on Pocket and the
   Mac, tap the chip beside the message line. A sheet lists each account with
   its limits and says each step before you confirm. A card shows the hand off

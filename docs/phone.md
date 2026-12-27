@@ -847,6 +847,32 @@ tap is never consent). The new agent starts in the same pane with the same name,
 started that agent on, and the console jumps to it.
 See [`A` in Keys](keys.md).
 
+### The session's sidebar
+
+In a session's chat, the details button at the top opens the sidebar. It
+has three sections: Agent, Change and Ship.
+
+- **Agent** names the agent and its account, the login and the limits,
+  for example `5h 25% · week 84%`. `Hand off` opens the hand off sheet.
+- **Change** names the branch, the branch the diff is against, the files
+  with `+n −n`, and the comments you keep for the head. A session with no
+  change says `No change on fix/retry`. When the host cannot read the
+  change, the section says why. A host older than the app says
+  `Update matchblox on this host to see the change`.
+- **Ship** names each pull request of the session and its checks. A failed
+  check starts with `✗`.
+
+The one gold button is the next act. `Review 3 files` opens the review of
+the session's change, also with no card in Needs you. With comments kept,
+`Send 2 comments to hearth-api` opens the review on Finish, where Face ID
+sends them. A session on another machine is reviewed on that machine's
+console, and the Mac shows the sections with no review: the section says
+where to review.
+
+A review you send shows in the chat as one card: `Review · 2 comments`,
+what it is against, and each comment with its lines. The agent's answer
+follows it. A review you type yourself stays your own line.
+
 ### Hand off in the app
 
 In a session's chat, the chip beside the message line shows the agent's
