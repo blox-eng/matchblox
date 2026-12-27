@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -68,6 +69,10 @@ func (l *memLog) run(_ context.Context, argv []string) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
+// deadPID is past the most pids Linux and macOS give: a small one can be a
+// real process of the machine, and then recover rightly refuses.
+const deadPID = 5_000_001
+
 // memTest is recoverTest with a fake log, a clock, and web, a claude agent
 // in %4 on the builder's server, sampled live.
 func memTest(t *testing.T) (*Service, *[][]string, *memLog, *fakeClock, sample.Session) {
@@ -79,7 +84,7 @@ func memTest(t *testing.T) (*Service, *[][]string, *memLog, *fakeClock, sample.S
 	s.Now = clk.now
 	s.Cgroup = func(int) string { return "" }
 	web := agentIn(t, s, "claude", "c1", "web", "%4")
-	web.PID, web.Start, web.Started = 4242, 1, clk.now().Add(-time.Hour)
+	web.PID, web.Start, web.Started = deadPID, 1, clk.now().Add(-time.Hour)
 	publishOn(s, "100", web)
 	return s, ran, log, clk, web
 }
@@ -947,7 +952,7 @@ func TestNudgeAfterClearReachesTheNewID(t *testing.T) {
 	agentIn(t, s, "claude", "c2", "web", "%4")
 	registry := filepath.Join(s.Home, ".claude", "sessions")
 	must(t, os.MkdirAll(registry, 0o700))
-	must(t, os.WriteFile(filepath.Join(registry, "4242.json"), []byte(`{"sessionId":"c2"}`), 0o600))
+	must(t, os.WriteFile(filepath.Join(registry, strconv.Itoa(deadPID)+".json"), []byte(`{"sessionId":"c2"}`), 0o600))
 	oomIn(s, log, clk, web)
 	afterDelay(s, clk)
 	if steps := respawnCalls(*ran); len(steps) != 1 || steps[0][len(steps[0])-1] != "c2" {
@@ -1028,7 +1033,7 @@ func TestSwitchSurvivesClearThenRecover(t *testing.T) {
 	agentIn(t, s, "claude", "c2", "web", "%4")
 	registry := filepath.Join(s.Home, ".claude", "sessions")
 	must(t, os.MkdirAll(registry, 0o700))
-	must(t, os.WriteFile(filepath.Join(registry, "4242.json"), []byte(`{"sessionId":"c2"}`), 0o600))
+	must(t, os.WriteFile(filepath.Join(registry, strconv.Itoa(deadPID)+".json"), []byte(`{"sessionId":"c2"}`), 0o600))
 	oomIn(s, log, clk, web)
 	afterDelay(s, clk)
 	if r := rows(recoverAct(t, s, proto.Recover{Names: []string{"web"}}, ""))["web"]; r.State != proto.RecoverReopened || r.Conversation != "c2" {
