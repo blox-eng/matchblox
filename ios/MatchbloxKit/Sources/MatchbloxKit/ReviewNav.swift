@@ -233,6 +233,29 @@ public struct ReviewNav: Equatable, Sendable {
         return comments.last { $0.file == at.file && $0.side == at.side && $0.line == at.line }
     }
 
+    /// The comments drawn under row `i`, those that end there: a range's text stands below all
+    /// of its code. The one open in its field is not drawn.
+    public func comments(under i: Int) -> [ReviewComment] {
+        guard let at = single(i) else { return [] }
+        return comments.filter { c in
+            c.file == at.file && c.side == at.side && max(c.line, c.end) == at.line
+                && !(editing.map { !$0.isNew && $0.comment.sameLine(c) } ?? false)
+        }
+    }
+
+    /// The first and the last row of the hunk shown that `comment` covers.
+    private func rows(of comment: ReviewComment) -> (first: Int, last: Int)? {
+        let covered = (cursor?.current?.hunk.lines ?? []).indices.filter { i in single(i).map(comment.covers) ?? false }
+        guard let first = covered.first, let last = covered.last else { return nil }
+        return (first, last)
+    }
+
+    /// The comment a tap on row `i` opens: the one that starts there, else a range over it.
+    private func kept(at i: Int) -> ReviewComment? {
+        guard let at = single(i) else { return nil }
+        return comment(atLine: i) ?? comments.last { $0.covers(at) }
+    }
+
     /// Line `i` of the hunk shown has a comment, on it or on a range over it.
     public func isMarked(line i: Int) -> Bool {
         guard let at = single(i) else { return false }
@@ -259,13 +282,21 @@ public struct ReviewNav: Equatable, Sendable {
     }
 
     /// A tap on a line of the hunk shown: it is chosen, and its comment opens under it, its
-    /// text ready to edit, or a new one. A tap on the line already open keeps it open. While a
-    /// new comment's field is open and empty (`draft`), a tap on its side makes a range to that
-    /// line, and the field moves under the range's last row.
+    /// text ready to edit, or a new one; a tap on any row of a kept range opens the range. A tap
+    /// on what is already open keeps it open. While a new comment's field is open and empty
+    /// (`draft`), a tap on a line of its side with no comment makes a range to that line, and the
+    /// field moves under the range's last row.
     public mutating func tap(line: Int, draft: String = "") {
         guard screen == .hunks, let lines = cursor?.current?.hunk.lines, lines.indices.contains(line) else { return }
+        if let kept = kept(at: line) {
+            if let editing, !editing.isNew, editing.comment.sameLine(kept) { return }
+            choose(line: rows(of: kept)?.first ?? line)
+            _ = press(.comment)
+            return
+        }
         if ranges, let open = editing, open.isNew, draft.isEmpty, var ranged = cursor, ranged.extend(to: line),
-           let span = ranged.span, let at = ranged.anchor() {
+           let span = ranged.span, let at = ranged.anchor(), at.end - at.line < ReviewComment.maxRange,
+           !comments.contains(where: { $0.sameLine(at) }) {
             cursor = ranged
             editing = ReviewEdit(line: span.upperBound, comment: at, isNew: true)
             return
@@ -329,9 +360,14 @@ public struct ReviewNav: Equatable, Sendable {
             editing = nil
             screen = .finish
         case .comment:
-            guard screen == .hunks, editing == nil, let cursor, let line = cursor.chosen, let at = cursor.anchor() else { return nil }
-            let kept = comments.last { $0.sameLine(at) }
-            editing = ReviewEdit(line: line, comment: kept ?? at, isNew: kept == nil)
+            guard screen == .hunks, editing == nil, let span = cursor?.span, let at = cursor?.anchor() else { return nil }
+            guard let kept = comments.last(where: { $0.sameLine(at) }) else {
+                editing = ReviewEdit(line: span.upperBound, comment: at, isNew: true)
+                return nil
+            }
+            let last = rows(of: kept)?.last ?? span.upperBound
+            _ = cursor?.extend(to: last)
+            editing = ReviewEdit(line: last, comment: kept, isNew: false)
         case .back:
             if editing != nil {
                 editing = nil

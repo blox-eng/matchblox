@@ -159,13 +159,9 @@ struct ChatEntryRow: View {
     }
 }
 
-/// A message of the person's, on the right. One sent from here shows at once, faded with a
-/// clock until the transcript has it, red with Retry when it did not go, and with a quiet line
-/// when it went but the transcript does not have it yet.
-/// A line another agent sent with `matchblox send`: who to whom, when, and the whole text. A
-/// long one shows its first lines and opens in place.
-/// A message from another agent, or a review the app sent: the builder's, set in from the
-/// left as the builder's lines are.
+/// A line another agent sent with `matchblox send`, who to whom, or a review the app sent, set in
+/// from the left as the builder's lines are: when, and the whole text. A long one shows its first
+/// lines and opens in place.
 struct ChatMessageCard: View {
     let entry: ChatEntry
     @State private var open = false
@@ -217,6 +213,9 @@ struct ChatMessageCard: View {
     }
 }
 
+/// A message of the person's, on the right. One sent from here shows at once, faded with a
+/// clock until the transcript has it, red with Retry when it did not go, and with a quiet line
+/// when it went but the transcript does not have it yet.
 struct ChatUserBubble: View {
     let text: String
     var phase: ChatFeed.Sending.Phase? = nil

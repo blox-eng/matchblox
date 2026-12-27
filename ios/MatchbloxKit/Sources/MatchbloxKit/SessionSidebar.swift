@@ -4,7 +4,19 @@ extension ReviewCard {
     /// The review of a session with no card, from its sidebar: the read names no head, so the
     /// host reads the session's change at its HEAD, and Finish approves no branch.
     public static func session(id: String, pane: String, name: String, branch: String) -> ReviewCard {
-        ReviewCard(id: id, pane: pane, name: name, branch: branch, state: "")
+        var card = ReviewCard(id: id, pane: pane, name: name, branch: branch, state: "")
+        card.session = id
+        return card
+    }
+
+    /// The review of the session's `change`: its card in `cards` when the list has one at that
+    /// branch and head, so Finish knows a push that waits from a branch to approve; else `session`.
+    public static func session(id: String, pane: String, name: String, change: ChatChange, cards: [ReviewCard]) -> ReviewCard {
+        guard var card = cards.first(where: { $0.id == id && $0.branch == change.branch && $0.head == change.head }) else {
+            return session(id: id, pane: pane, name: name, branch: change.branch)
+        }
+        card.session = id
+        return card
     }
 }
 
@@ -24,6 +36,8 @@ public struct SessionSidebarModel: Equatable, Sendable {
         public let text: String
         public var tone: Tone = .plain
         public var link: URL?
+        /// The line names a thing, and the lines after it tell about it.
+        public var isTitle = false
     }
 
     public struct Section: Equatable, Sendable {
@@ -56,17 +70,18 @@ public struct SessionSidebarModel: Equatable, Sendable {
     public let ship: Section
     public let next: NextAct?
 
+    /// `failed`: why the host's answer did not come, while there is none.
     public init(
-        name: String, agent: String?, destinations: ChatDestinations?, reviewer: Reviewer,
+        name: String, agent: String?, destinations: ChatDestinations?, failed: String? = nil, reviewer: Reviewer,
         now: Date = Date(), zone: TimeZone = .current
     ) {
         var agentLines: [Line] = []
         if let running = destinations?.now {
-            agentLines.append(Line(text: HandoffWords.title(running.agent, running.account)))
+            agentLines.append(Line(text: HandoffWords.title(running.agent, running.account), isTitle: true))
             if !running.login.isEmpty { agentLines.append(Line(text: running.login, tone: .muted)) }
             agentLines.append(Line(text: HandoffWords.limits(running.meters, asOf: running.asOf, now: now, zone: zone), tone: .muted))
         } else if let agent {
-            agentLines.append(Line(text: HandoffWords.name(agent)))
+            agentLines.append(Line(text: HandoffWords.name(agent), isTitle: true))
         }
         self.agent = Section(title: "Agent", lines: agentLines)
 
@@ -75,9 +90,9 @@ public struct SessionSidebarModel: Equatable, Sendable {
         if let destinations {
             if let c = destinations.change {
                 if c.files == 0 && c.comments == 0 {
-                    changeLines.append(Line(text: c.branch.isEmpty ? "No branch" : "No change on " + c.branch))
+                    changeLines.append(Line(text: c.branch.isEmpty ? "No branch" : "No change on " + c.branch, isTitle: true))
                 } else {
-                    changeLines.append(Line(text: (c.branch.isEmpty ? "No branch" : c.branch) + " · against " + c.base))
+                    changeLines.append(Line(text: (c.branch.isEmpty ? "No branch" : c.branch) + " · against " + c.base, isTitle: true))
                     changeLines.append(Line(text: "\(c.files) " + (c.files == 1 ? "file" : "files") + " · +\(c.added) −\(c.removed)", tone: .muted))
                     if c.comments > 0 {
                         changeLines.append(Line(text: "\(c.comments) " + (c.comments == 1 ? "comment" : "comments") + " kept", tone: .muted))
@@ -94,26 +109,35 @@ public struct SessionSidebarModel: Equatable, Sendable {
                     }
                 }
             } else if !destinations.changeError.isEmpty {
-                changeLines.append(Line(text: "! Could not read the change", tone: .warns))
+                changeLines.append(Line(text: "! Could not read the change", tone: .warns, isTitle: true))
                 changeLines.append(Line(text: destinations.changeError, tone: .muted))
             } else {
                 changeLines.append(Line(text: "Update matchblox on this host to see the change", tone: .muted))
             }
+        } else if let failed {
+            changeLines.append(Line(text: "! Could not read the session", tone: .warns, isTitle: true))
+            changeLines.append(Line(text: failed, tone: .muted))
+        } else {
+            changeLines.append(Line(text: "Reading the change…", tone: .muted))
         }
         self.change = Section(title: "Change", lines: changeLines)
         self.next = next
 
         var shipLines: [Line] = []
-        for pr in destinations?.pullRequests ?? [] {
-            shipLines.append(Line(text: "#\(pr.number) \(pr.title)", link: pr.webURL))
+        let pulls = destinations?.pullRequests ?? []
+        let manyRepos = Set(pulls.map(\.repo)).count > 1
+        for pr in pulls {
+            shipLines.append(Line(text: "#\(pr.number) \(pr.title)", link: pr.webURL, isTitle: true))
+            let repo = manyRepos ? pr.repo + " · " : ""
             if let failed = pr.failed {
-                shipLines.append(Line(text: "✗ " + failed, tone: .fails))
+                shipLines.append(Line(text: "✗ " + repo + failed, tone: .fails))
             } else {
-                shipLines.append(Line(text: pr.status, tone: .muted))
+                shipLines.append(Line(text: repo + pr.status, tone: .muted))
             }
         }
-        if shipLines.isEmpty, destinations != nil {
-            shipLines.append(Line(text: "No pull request", tone: .muted))
+        if shipLines.isEmpty {
+            let empty = destinations != nil ? "No pull request" : failed != nil ? "Not read" : "Reading the pull requests…"
+            shipLines.append(Line(text: empty, tone: .muted))
         }
         self.ship = Section(title: "Ship", lines: shipLines)
     }

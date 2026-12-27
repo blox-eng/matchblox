@@ -141,8 +141,8 @@ public struct ChatDemo {
         .message(.claude, "The client now retries timeouts only. It stops after three attempts. The timeout test passes."),
         .review(
             extra: [
-                "against": "main", "comments": "2", "files": "internal/retry/retry.go,internal/retry/retry_test.go",
-                "head": "3f9a2c1d", "time": "2026-12-27T10:12:00Z",
+                "against": "main", "comments": "2",
+                "time": "2026-12-27T10:12:00Z",
             ],
             text: """
             Review of api-fix against main: 2 comments.

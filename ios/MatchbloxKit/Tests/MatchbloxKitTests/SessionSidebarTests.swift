@@ -44,6 +44,56 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(ReviewActs.read(pane: card.pane, branch: card.branch, head: card.head).recID, "review:%1")
     }
 
+    /// The acts of a review opened from a chat name its session; a card's own do not.
+    func testTheActsNameTheSession() throws {
+        func session(_ act: PhoneAct) throws -> String? {
+            try (JSONSerialization.jsonObject(with: Data(act.text.utf8)) as? [String: Any])?["session"] as? String
+        }
+        XCTAssertEqual(try session(ReviewActs.send(pane: "%1", head: "a", dir: "d", for: ReviewFor(), session: "a1")), "a1")
+        XCTAssertNil(try session(ReviewActs.send(pane: "%1", head: "a", dir: "d", for: ReviewFor())))
+        XCTAssertEqual(ReviewCard.session(id: "a1", pane: "%1", name: "hearth-api", branch: "fix/retry").session, "a1")
+    }
+
+    /// A change the list has a card for opens that card: Finish approves a ready branch, and
+    /// does not say it pushes.
+    func testTheReviewOfAListedChangeIsItsCard() {
+        let ready = ReviewCard(id: "a1", pane: "%1", name: "hearth-api", branch: "fix/retry", head: "a1b2c3d4", state: "ready")
+        var old = ready
+        old.head = "00000000"
+        var other = ready
+        other.id = "b2"
+        let open = { (cards: [ReviewCard]) in
+            ReviewCard.session(id: "a1", pane: "%1", name: "hearth-api", change: self.change(), cards: cards)
+        }
+        XCTAssertEqual(open([old, other, ready]).state, "ready")
+        XCTAssertEqual(open([ready]).session, "a1")
+        XCTAssertEqual(open([old, other]), ReviewCard.session(id: "a1", pane: "%1", name: "hearth-api", branch: "fix/retry"))
+    }
+
+    /// Until the host answers, each section says so; an answer that did not come says why.
+    func testTheAnswerThatIsNotHere() {
+        let reading = model(nil)
+        XCTAssertEqual(texts(reading.change), ["Reading the change…"])
+        XCTAssertEqual(texts(reading.ship), ["Reading the pull requests…"])
+        let failed = SessionSidebarModel(name: "hearth-api", agent: "claude", destinations: nil, failed: "The host did not answer.", reviewer: .here)
+        XCTAssertEqual(texts(failed.change), ["! Could not read the session", "The host did not answer."])
+        XCTAssertEqual(texts(failed.ship), ["Not read"])
+        XCTAssertNil(failed.next)
+    }
+
+    /// Pull requests of two repositories say which each is of, and each title stands out.
+    func testPullRequestsOfTwoRepositories() {
+        let api = ChatPullRequest(repo: "acme/api", number: 7, title: "Retry", url: "", status: "CI passed")
+        let web = ChatPullRequest(repo: "acme/web", number: 9, title: "Show it", url: "", status: "CI failed", failed: "lint failed")
+        let ship = model(destinations(change: change(), pulls: [api, web])).ship
+        XCTAssertEqual(texts(ship), ["#7 Retry", "acme/api · CI passed", "#9 Show it", "✗ acme/web · lint failed"])
+        XCTAssertEqual(ship.lines.map(\.isTitle), [true, false, true, false])
+    }
+
+    func testCommentsWithNoFileLeftStillSend() {
+        XCTAssertEqual(model(destinations(change: change(files: 0, comments: 1))).next, .send(comments: 1, to: "hearth-api"))
+    }
+
     /// The send opens the review on Finish, at the head the sidebar read; the review on its files.
     func testTheSendOpensOnFinish() {
         XCTAssertEqual(

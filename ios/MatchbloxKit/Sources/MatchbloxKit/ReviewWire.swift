@@ -80,6 +80,9 @@ public struct ReviewCard: Decodable, Equatable, Sendable {
     public var why: [String]
     /// Of a rewrite: the commits the push takes off the remote.
     public var drops: Int
+    /// The phone id each act is bound to, for a review opened from a session's chat: the host
+    /// refuses the acts once another session runs in the pane. Empty from a list.
+    public var session = ""
 
     public init(id: String, number: Int? = nil, pane: String, name: String, branch: String = "", head: String = "",
                 base: String = "", state: String = "waits", commits: Int = 0, files: Int = 0, added: Int = 0, removed: Int = 0,
@@ -376,8 +379,14 @@ public struct ReviewComment: Codable, Equatable, Sendable {
         self.head = head
     }
 
+    /// The most lines one comment covers (`review.MaxRange`).
+    public static let maxRange = 500
+
     /// `api/limits.go:42`, or `api/limits.go:42-45` for a range.
-    public var place: String { end > line ? "\(file):\(line)-\(end)" : "\(file):\(line)" }
+    public var place: String { "\(file):\(lines)" }
+
+    /// `42`, or `42-45` for a range.
+    public var lines: String { end > line ? "\(line)-\(end)" : "\(line)" }
 
     enum CodingKeys: String, CodingKey { case file, old, line, end, side, code, text, head }
 
@@ -508,9 +517,10 @@ public enum ReviewActs {
         let dir: String
         var comment: ReviewComment?
         var typed: String?
+        var session = ""
         var pushFor: ReviewFor?
 
-        enum CodingKeys: String, CodingKey { case head, dir, comment, typed }
+        enum CodingKeys: String, CodingKey { case head, dir, comment, typed, session }
 
         func encode(to encoder: Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
@@ -518,40 +528,41 @@ public enum ReviewActs {
             try c.encode(dir, forKey: .dir)
             try c.encodeIfPresent(comment, forKey: .comment)
             try c.encodeIfPresent(typed, forKey: .typed)
+            if !session.isEmpty { try c.encode(session, forKey: .session) }
             // ReviewFor is embedded in Go's ReviewAct: its fields sit beside head and dir.
             try pushFor?.encode(to: encoder)
         }
     }
 
     /// Reads the change of the card on `branch` at `head`; no folder is known yet.
-    public static func read(pane: String, branch: String, head: String) -> PhoneAct {
-        act("review:", pane, Text(head: head, dir: "", pushFor: ReviewFor(branch: branch)), confirm: "")
+    public static func read(pane: String, branch: String, head: String, session: String = "") -> PhoneAct {
+        act("review:", pane, Text(head: head, dir: "", session: session, pushFor: ReviewFor(branch: branch)), confirm: "")
     }
 
-    public static func comments(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
-        act("review-comments:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "")
+    public static func comments(pane: String, head: String, dir: String, for push: ReviewFor, session: String = "") -> PhoneAct {
+        act("review-comments:", pane, Text(head: head, dir: dir, session: session, pushFor: push), confirm: "")
     }
 
     /// Keeps `comment` on its line; an empty text takes the line's comment away.
-    public static func comment(_ comment: ReviewComment, pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
-        act("review-comment:", pane, Text(head: head, dir: dir, comment: comment, pushFor: push), confirm: "")
+    public static func comment(_ comment: ReviewComment, pane: String, head: String, dir: String, for push: ReviewFor, session: String = "") -> PhoneAct {
+        act("review-comment:", pane, Text(head: head, dir: dir, comment: comment, session: session, pushFor: push), confirm: "")
     }
 
-    public static func send(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
-        act("review-send:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "y")
+    public static func send(pane: String, head: String, dir: String, for push: ReviewFor, session: String = "") -> PhoneAct {
+        act("review-send:", pane, Text(head: head, dir: dir, session: session, pushFor: push), confirm: "y")
     }
 
-    public static func discard(pane: String, head: String, dir: String, typed: String, for push: ReviewFor) -> PhoneAct {
-        act("review-discard:", pane, Text(head: head, dir: dir, typed: typed, pushFor: push), confirm: "y")
+    public static func discard(pane: String, head: String, dir: String, typed: String, for push: ReviewFor, session: String = "") -> PhoneAct {
+        act("review-discard:", pane, Text(head: head, dir: dir, typed: typed, session: session, pushFor: push), confirm: "y")
     }
 
-    public static func ok(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
-        act("review-ok:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "y")
+    public static func ok(pane: String, head: String, dir: String, for push: ReviewFor, session: String = "") -> PhoneAct {
+        act("review-ok:", pane, Text(head: head, dir: dir, session: session, pushFor: push), confirm: "y")
     }
 
     /// Drops the card of a held push for good; the push still waits on the desk.
-    public static func dismiss(pane: String, head: String, dir: String, for push: ReviewFor) -> PhoneAct {
-        act("review-dismiss:", pane, Text(head: head, dir: dir, pushFor: push), confirm: "y")
+    public static func dismiss(pane: String, head: String, dir: String, for push: ReviewFor, session: String = "") -> PhoneAct {
+        act("review-dismiss:", pane, Text(head: head, dir: dir, session: session, pushFor: push), confirm: "y")
     }
 
     private static func act(_ prefix: String, _ pane: String, _ text: Text, confirm: String) -> PhoneAct {

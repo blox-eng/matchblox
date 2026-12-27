@@ -200,11 +200,15 @@ final class SessionTests: XCTestCase {
         let next = app.buttons["chat-context-next"]
         XCTAssertTrue(next.waitForExistence(timeout: 5), app.debugDescription)
         next.tap()
+        let opened = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["review-note", "review-range", "review-line"])).firstMatch
+        XCTAssertTrue(opened.waitForExistence(timeout: 10), app.debugDescription)
         sendToTheBackground(app)
         app.activate()
         let log = app.descendants(matching: .any)["ui-test-log"]
         XCTAssertTrue(log.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue((log.value as? String ?? "").contains("review-cover"), "the review's cover never showed: \(log.value ?? "nil")")
+        XCTAssertTrue(app.descendants(matching: .any)["review-privacy-cover"].waitForNonExistence(timeout: 10), "the cover stays")
     }
 
     @MainActor

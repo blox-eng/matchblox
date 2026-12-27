@@ -78,7 +78,7 @@ public struct ReviewFinish: Equatable, Sendable {
     public func send(via host: some ReviewHost, check: some OwnerCheck) async -> ReviewOutcome {
         guard !comments.isEmpty else { return .refused("no comments to send") }
         guard await check.check("Send \(Self.count(comments.count)) to \(card.name).") else { return .notChecked }
-        let act = ReviewActs.send(pane: card.pane, head: shown.review.head, dir: shown.dir, for: push)
+        let act = ReviewActs.send(pane: card.pane, head: shown.review.head, dir: shown.dir, for: push, session: card.session)
         return Self.outcome(await host.ask(act), card: card, host: host, done: "\(Self.count(comments.count)) sent to \(card.name)")
     }
 
@@ -92,10 +92,10 @@ public struct ReviewFinish: Equatable, Sendable {
         if asksConfirm && typed != "yes" { return .needsYes }
         guard await check.check(approves ? "Approve \(card.branch)." : "Push \(card.name).") else { return .notChecked }
         if asksConfirm {
-            let discarded = await host.ask(ReviewActs.discard(pane: card.pane, head: head, dir: shown.dir, typed: typed, for: pushFor))
+            let discarded = await host.ask(ReviewActs.discard(pane: card.pane, head: head, dir: shown.dir, typed: typed, for: pushFor, session: card.session))
             guard case .answered = discarded else { return Self.outcome(discarded, card: card, host: host, done: "") }
         }
-        let act = ReviewActs.ok(pane: card.pane, head: head, dir: shown.dir, for: pushFor)
+        let act = ReviewActs.ok(pane: card.pane, head: head, dir: shown.dir, for: pushFor, session: card.session)
         let done = approves ? "\(card.branch) approved · \(card.name) gets the review ok line" : "ok to push sent to \(card.name)"
         return Self.outcome(await host.ask(act), card: card, host: host, done: done)
     }
@@ -107,7 +107,7 @@ public struct ReviewFinish: Equatable, Sendable {
         let head = shown.review.head
         guard !head.isEmpty, !shown.dir.isEmpty else { return .refused("\(card.name) changed · review it again") }
         guard await check.check("Dismiss the review of \(card.name).") else { return .notChecked }
-        let act = ReviewActs.dismiss(pane: card.pane, head: head, dir: shown.dir, for: push)
+        let act = ReviewActs.dismiss(pane: card.pane, head: head, dir: shown.dir, for: push, session: card.session)
         return Self.outcome(await host.ask(act), card: card, host: host, done: "\(card.name)'s card is dismissed · the push still waits")
     }
 
@@ -146,7 +146,7 @@ public enum ReviewSession {
     /// Reads the change of the card's branch and head, then the comments kept at its head. A read
     /// the desk refuses ("fetch first: …", "update matchblox on …") fails in its own words.
     public static func load(_ card: ReviewCard, from host: some ReviewHost) async -> Loaded {
-        switch await host.ask(ReviewActs.read(pane: card.pane, branch: card.branch, head: card.head)) {
+        switch await host.ask(ReviewActs.read(pane: card.pane, branch: card.branch, head: card.head, session: card.session)) {
         case .unreached:
             return .unreached(unreached(host: host.name, card: card))
         case .refused(let why):
@@ -161,7 +161,7 @@ public enum ReviewSession {
 
     /// Reads the comments kept at the head shown, and the push an ok would be for.
     public static func comments(_ card: ReviewCard, shown: ReviewBody, via host: some ReviewHost) async -> Loaded {
-        switch await host.ask(ReviewActs.comments(pane: card.pane, head: shown.review.head, dir: shown.dir, for: named(shown))) {
+        switch await host.ask(ReviewActs.comments(pane: card.pane, head: shown.review.head, dir: shown.dir, for: named(shown), session: card.session)) {
         case .unreached:
             return .unreached(unreached(host: host.name, card: card))
         case .refused(let why):
@@ -176,7 +176,7 @@ public enum ReviewSession {
 
     /// Keeps a comment on the host, at the head shown; one with no text takes the line's away.
     public static func keep(_ comment: ReviewComment, card: ReviewCard, shown: ReviewBody, via host: some ReviewHost) async -> ReviewOutcome {
-        let act = ReviewActs.comment(comment, pane: card.pane, head: shown.review.head, dir: shown.dir, for: named(shown))
+        let act = ReviewActs.comment(comment, pane: card.pane, head: shown.review.head, dir: shown.dir, for: named(shown), session: card.session)
         let done = comment.text.isEmpty ? "comment removed from \(comment.place)" : "comment kept on \(comment.place)"
         return ReviewFinish.outcome(await host.ask(act), card: card, host: host, done: done)
     }

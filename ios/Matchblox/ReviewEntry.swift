@@ -181,6 +181,7 @@ final class ReviewModel {
             nav.loaded(shown.review, comments: comments.unsent, ranges: shown.ranges)
             if let place = ReviewBox.places.take(for: card) { nav.restore(place) }
             phase = .ready
+            if nav.screen == .finish { await readFinish() } // the sidebar's send, or back from the box
         case .failed(let why), .unreached(let why):
             phase = .failed(why)
         }

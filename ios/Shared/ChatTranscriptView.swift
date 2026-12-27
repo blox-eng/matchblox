@@ -44,6 +44,9 @@ struct ChatTranscriptView: View {
     @State private var operationIssue: String?
     @State private var operationInProgress = false
     @State private var destinations: ChatDestinations?
+    /// Why the sidebar has no destinations, and how often the builder asked again.
+    @State private var destinationsIssue: String?
+    @State private var destinationsRetry = 0
     /// The hand off's sheet: its model stays while the sheet closes.
     @State private var sheet: HandoffSheetModel?
     @State private var sheetShown = false
@@ -168,9 +171,10 @@ struct ChatTranscriptView: View {
             }
         }
         // The choices of a hand off, with each account's limits: read when the chat shows, when
-        // its details open, and every 5 minutes. A failure is said only in the open details.
-        .task(id: visible ? "\(activeID)#\(contextOpen.wrappedValue)#\(changeReads)" : nil) {
+        // its details open, and every 5 minutes. A failure is said in the details, which try again.
+        .task(id: visible ? "\(activeID)#\(contextOpen.wrappedValue)#\(changeReads)#\(destinationsRetry)" : nil) {
             guard visible else { return }
+            destinationsIssue = nil
             let id = activeID
             while !Task.isCancelled {
                 if !operationInProgress && waitingFor == nil && handoffRow == nil {
@@ -184,8 +188,11 @@ struct ChatTranscriptView: View {
                             }
                         }
                     } catch {
-                        if !Task.isCancelled, id == activeID, destinations == nil, contextOpen.wrappedValue {
-                            showOperationError(error)
+                        if !Task.isCancelled, id == activeID, destinations == nil {
+                            destinationsIssue = error.localizedDescription
+                            if contextOpen.wrappedValue, (error as? ChatReadError)?.requiresHostUpdate == true {
+                                showOperationError(error)
+                            }
                         }
                     }
                 }
@@ -366,7 +373,7 @@ struct ChatTranscriptView: View {
 
     private var sidebar: SessionSidebarModel {
         SessionSidebarModel(
-            name: name ?? "this session", agent: currentAgent ?? agent, destinations: destinations,
+            name: name ?? "this session", agent: currentAgent ?? agent, destinations: destinations, failed: destinationsIssue,
             reviewer: openReview != nil ? .here : .elsewhere(noReview)
         )
     }
@@ -385,7 +392,8 @@ struct ChatTranscriptView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SessionSidebarSections(
                     model: sidebar, agentMark: destinations?.now?.agent ?? currentAgent ?? agent,
-                    onNext: openReview == nil ? nil : { openSessionReview($0) }
+                    onNext: openReview == nil ? nil : { openSessionReview($0) },
+                    onRetry: destinations == nil && destinationsIssue != nil ? { destinationsRetry += 1 } : nil
                 ) {
                     Button {
                         Task { await openSheet() }
@@ -400,7 +408,7 @@ struct ChatTranscriptView: View {
                     .accessibilityIdentifier("chat-context-handoff")
                 }
                 if let cards = reviews?.reviews.filter({ $0.id == activeID }), !cards.isEmpty {
-                    Text("Earlier reviews").font(.headline)
+                    Text("Pushes to review").font(.headline).accessibilityAddTraits(.isHeader)
                     ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
                         DisclosureGroup(card.number.map { "#\($0) · \(card.branch)" } ?? card.branch) {
                             Text(card.line).frame(maxWidth: .infinity, alignment: .leading)
@@ -419,7 +427,9 @@ struct ChatTranscriptView: View {
     private func openSessionReview(_ act: SessionSidebarModel.NextAct) {
         guard let openReview, let destinations, let change = destinations.change else { return }
         openReview(
-            ReviewCard.session(id: activeID, pane: pane ?? destinations.pane, name: name ?? "", branch: change.branch),
+            ReviewCard.session(
+                id: activeID, pane: pane ?? destinations.pane, name: name ?? "", change: change, cards: reviews?.reviews ?? []
+            ),
             act.place(head: change.head)
         )
         contextOpen.wrappedValue = false
