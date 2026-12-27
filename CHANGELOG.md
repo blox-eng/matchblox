@@ -14,6 +14,10 @@ All notable changes to matchblox are in this file. The format follows
   A comment can cover a range of lines, and a review you send shows in the
   chat as one card. The Mac shows the sections.
 
+## [0.95.0] - 2026-12-26
+
+### Added
+
 - **Hand off to another account.** In a session's chat on Pocket and the
   Mac, tap the chip beside the message line. A sheet lists each account with
   its limits and says each step before you confirm. A card shows the hand off
@@ -3043,7 +3047,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.94.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.95.0...HEAD
+[0.95.0]: https://github.com/blox-eng/matchblox/compare/v0.94.0...v0.95.0
 [0.94.0]: https://github.com/blox-eng/matchblox/compare/v0.93.0...v0.94.0
 [0.93.0]: https://github.com/blox-eng/matchblox/compare/v0.92.1...v0.93.0
 [0.92.1]: https://github.com/blox-eng/matchblox/compare/v0.92.0...v0.92.1
