@@ -250,6 +250,11 @@ func (s *Store) SentPaste(e Entry) error {
 	})
 }
 
+// SameText: o is c's line with c's words.
+func (c Comment) SameText(o Comment) bool {
+	return o.File == c.File && o.Line == c.Line && o.Side == c.Side && o.Text == c.Text
+}
+
 func (c Comment) equal(o Comment) bool {
 	same := c.At.Equal(o.At)
 	c.At, o.At = time.Time{}, time.Time{}

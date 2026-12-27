@@ -1437,6 +1437,17 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		}
 		return res
 	case proto.ReviewSentPrefix:
+		if len(in.Sent) > 0 { // what the console pasted, not what came since
+			cs := slices.DeleteFunc(store.Unsent(head), func(c review.Comment) bool { return !slices.ContainsFunc(in.Sent, c.SameText) })
+			if len(cs) == 0 {
+				return proto.Result{}
+			}
+			if err := store.SentPaste(review.Entry{Head: head, Comments: cs}); err != nil {
+				return proto.Result{Err: err.Error()}
+			}
+			s.learnAfterSend(repo)
+			return proto.Result{}
+		}
 		if err := store.Sent(head); errors.Is(err, review.ErrNothingToSend) {
 			return proto.Result{}
 		} else if err != nil {
@@ -1677,8 +1688,10 @@ func fitReviewRead(read proto.ReviewRead, max int) ([]byte, error) {
 // desk's review does, and moves them to the history once the paste went.
 // base is the card's, "" none. A paste that did not go whole keeps them.
 func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head, base string) proto.Result {
-	s.reviewSends.one.Lock() // a second send at the same time finds nothing to send
-	defer s.reviewSends.one.Unlock()
+	defer s.reviewSends.lock(x.Pane)() // a second send at the same time finds nothing to send
+	if ctx.Err() != nil {
+		return proto.Result{Err: "another send to " + x.Name + " took too long · try again"}
+	}
 	cs := store.Unsent(head)
 	if len(cs) == 0 {
 		return proto.Result{Err: "no comments to send"}

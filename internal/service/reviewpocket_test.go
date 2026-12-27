@@ -23,6 +23,9 @@ var pocketHello = proto.Hello{Version: proto.Version, Client: proto.ClientPhone,
 // authorized_keys, as matchblox pair leaves it.
 func pairPocket(t *testing.T, home string) {
 	t.Helper()
+	if home == "" {
+		t.Fatal("no home: the key would go into the source tree")
+	}
 	line := `command="'/opt/matchblox' gate phone ` + pocketDevice + `" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPocket0 matchblox:phone:pocket` + "\n"
 	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)

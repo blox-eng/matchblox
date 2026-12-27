@@ -221,8 +221,7 @@ func TestAPhoneGetsReviewEntries(t *testing.T) {
 	x.Agent, x.Transcript = "claude", writeRows(t, chatLines(0, 2))
 	home := w.s.Home
 	chatSeat(t, w.s, x)
-	w.s.Home = home
-	pairPocket(t, home)
+	w.s.Home = home // where the review world paired the phone
 	c := helloOver(t, w.s, 0, chatHello)
 	ask := proto.ChatOpen{ID: sample.PhoneID(x), N: 40, Reviews: true}
 	chatAsk(t, c, proto.KindChatOpen, "o1", ask)
@@ -294,5 +293,61 @@ func TestAnOKTheAgentDidNotTakeSaysSo(t *testing.T) {
 	res := reviewActAs(t, w, pocketHello, proto.ReviewOKPrefix, at)
 	if res.Err != "" || !strings.Contains(res.Note, "ux-pass was not told: it asks you now") {
 		t.Fatalf("ok: %+v", res)
+	}
+}
+
+// The same review went twice, and a chat that knows neither send reads the
+// newer line first: each line is the card of its own send.
+func TestTheSameReviewSentTwice(t *testing.T) {
+	first := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	text := "Review of ux-pass against main: 1 comment.\n"
+	send := func(at time.Time) review.Entry { return review.Entry{Kind: "send", Paste: lineSum(text), At: at} }
+	kept := []review.Entry{send(first), send(first.Add(time.Hour))}
+	var r reviewSends
+	for _, c := range []struct {
+		id   string
+		at   time.Duration
+		want time.Time
+	}{{"new", time.Hour + time.Second, kept[1].At}, {"old", time.Second, kept[0].At}} {
+		h, ok := r.find(chat.Entry{ID: c.id, Kind: chat.KindUser, Text: text, Time: first.Add(c.at)}, kept)
+		if !ok || !h.At.Equal(c.want) {
+			t.Fatalf("%s: %v, %v", c.id, h.At, ok)
+		}
+	}
+}
+
+// A send of one session does not wait for the paste into another, and one
+// that waited too long for its own says so.
+func TestASendWaitsOnlyForItsPane(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	at := keptComment(t, w)
+	defer w.s.reviewSends.lock("%1")()
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewSendPrefix, at); res.Err != "" || len(fake.Loads()) != 1 {
+		t.Fatalf("send: %+v", res)
+	}
+}
+
+// The console's sent marks only what it pasted: a comment the phone kept
+// meanwhile stays. A console that names none marks them all, as before.
+func TestTheConsolesSentMarksWhatItPasted(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	at := keptComment(t, w)
+	at.Dir = w.repo
+	pasted := w.store("feat").Unsent(at.Head)[0]
+	late := *reviewComment("a.go", 2, "late")
+	late.Head = at.Head
+	if err := w.store("feat").Comment(late); err != nil {
+		t.Fatal(err)
+	}
+	in := at
+	in.Sent = []review.Comment{{File: pasted.File, Line: pasted.Line, Side: pasted.Side, Text: pasted.Text}}
+	if res := w.reviewAct(proto.ReviewSentPrefix, in); res.Err != "" {
+		t.Fatalf("sent: %+v", res)
+	}
+	if left := w.store("feat").Unsent(at.Head); len(left) != 1 || left[0].Text != "late" {
+		t.Fatalf("left %+v", left)
+	}
+	if res := w.reviewAct(proto.ReviewSentPrefix, at); res.Err != "" || len(w.store("feat").Unsent(at.Head)) != 0 {
+		t.Fatalf("an old console: %+v", res)
 	}
 }

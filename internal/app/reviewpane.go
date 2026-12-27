@@ -199,7 +199,11 @@ func (m *frameModel) reviewSentResult(res proto.Result) tea.Cmd {
 		r.note = "not sent: " + reviewClip(reviewVisible(why), 200)
 		return nil
 	}
-	sent := m.reviewSendAct(proto.ReviewSentPrefix, proto.ReviewAct{}) // the kept comments are sent now
+	var pasted []review.Comment
+	for _, c := range r.sorted() {
+		pasted = append(pasted, *c.kept())
+	}
+	sent := m.reviewSendAct(proto.ReviewSentPrefix, proto.ReviewAct{Sent: pasted}) // these comments are sent now
 	_, hand := m.reviewHand(reviewAct{Act: "sent", Host: r.spec.host, Pane: r.spec.pane, N: r.n})
 	return func() tea.Msg { // the mark goes out before the list ends the pane
 		var lost tea.Msg

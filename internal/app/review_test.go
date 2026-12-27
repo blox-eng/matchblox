@@ -544,6 +544,8 @@ func TestTwoCommentsSendOnePaste(t *testing.T) {
 	_ = f
 	if sent := d.actsOn(proto.ReviewSentPrefix); len(sent) != 1 || sent[0].RecID != proto.ReviewSentPrefix+"%7" {
 		t.Fatalf("the kept comments were not marked sent: %+v", sent)
+	} else if in := reviewOf(t, sent[0]); len(in.Sent) != 2 || in.Sent[0].Text != "name this" {
+		t.Fatalf("the act names %+v, want the two it pasted", in.Sent)
 	}
 	d.poll(t)
 	if got := d.m.flash; got != "sent a review of 2 comments to ux-pass · now in WORKING" {

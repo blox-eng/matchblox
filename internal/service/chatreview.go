@@ -30,10 +30,18 @@ var reviewStoreTimeout = 2 * time.Second
 // reviewSends are the reviews the app sends: those whose paste is on its
 // way, and the chat entry that shows each send.
 type reviewSends struct {
-	one     sync.Mutex // held by the one send that runs
+	panes   sync.Map // pane → *sync.Mutex, held by the one send that runs there
 	mu      sync.Mutex
 	pending []review.Entry
 	shown   map[string]string // a send's paste and time → its entry's id
+}
+
+// lock waits for a send that runs into pane, and gives its unlock.
+func (r *reviewSends) lock(pane string) func() {
+	v, _ := r.panes.LoadOrStore(pane, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
 
 // began notes a send before its paste; the func it gives ends it.
@@ -49,13 +57,13 @@ func (r *reviewSends) began(e review.Entry) func() {
 }
 
 // find is the send among kept and those on their way that wrote e: the same
-// words, after it. One send is one entry: the same words again are the
-// builder's.
+// words, the newest before it that no other entry shows. One send is one
+// entry: the same words again are the builder's.
 func (r *reviewSends) find(e chat.Entry, kept []review.Entry) (review.Entry, bool) {
 	paste := lineSum(e.Text)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, h := range slices.Concat(kept, r.pending) {
+	for _, h := range slices.Backward(slices.Concat(kept, r.pending)) {
 		// A transcript's times are in milliseconds.
 		inTime := !e.Time.Before(h.At.Truncate(time.Millisecond)) && e.Time.Sub(h.At) <= reviewWithin
 		if h.Kind != "send" || h.Paste != paste || !inTime {
