@@ -14,6 +14,16 @@ All notable changes to matchblox are in this file. The format follows
   A comment can cover a range of lines, and a review you send shows in the
   chat as one card. The Mac shows the sections.
 
+### Fixed
+
+- **The Watch and island fit their screens.** With many sessions or
+  accounts, the Watch, the lock screen and the expanded island were taller
+  than their space, and the system cut them. They now drop the second row
+  of dots and accounts, and count the rest as `+N`.
+- **A review that did not go says so.** When the agent stopped taking text
+  during a send from Pocket, the app said sent and took the comments away.
+  They now stay, and the app says why.
+
 ## [0.95.0] - 2026-12-26
 
 ### Added

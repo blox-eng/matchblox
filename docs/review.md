@@ -43,8 +43,10 @@ line, and `⏎` sends the comments. `y` says the head is ok to push.
 empty takes the line's comment away. On the phone, a comment can cover
 lines: while a new comment is empty, tap a second line of the hunk, on
 the same side. The comment goes on the lines between, as `a.go:12-15`;
-a tap on the first line again makes it one line. A tap on a kept range's
-first line opens it. A host older than the app keeps one line a comment,
+a tap on the first line again makes it one line. A tap on any line of a
+kept range opens it, and so does a tap on a line that has a comment: a
+range never takes the place of one. A range covers 500 lines at most. The
+console sends a range from the phone with all its lines. A host older than the app keeps one line a comment,
 so there the second tap opens that line's comment. With no comment open, `⏎` sends
 every comment to that agent's pane as one message: each comment with its
 `file:line` and the line of code. Nothing goes to any other pane.
