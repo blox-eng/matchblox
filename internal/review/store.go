@@ -46,9 +46,11 @@ type Entry struct {
 	Files    []string  `json:"files,omitempty"`
 	Comments []Comment `json:"comments,omitempty"`
 	Kind     string    `json:"kind"` // "send" or "ok"
-	// Paste is the hex SHA-256 of the text a send pasted, trimmed.
-	Paste string    `json:"paste,omitempty"`
-	At    time.Time `json:"at"`
+	// Paste is the hex SHA-256 of the text a send pasted, trimmed, and
+	// Against what that text names its change against.
+	Paste   string    `json:"paste,omitempty"`
+	Against string    `json:"against,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 // Store keeps the approvals and comments of one repository and branch
@@ -160,6 +162,9 @@ func (s *Store) Move(was, c Comment) error {
 		if i < 0 {
 			return false, nil, nil
 		}
+		if kept := k.Comments[i]; c.End == 0 && kept.End != 0 { // a move that names no end keeps the range's
+			c.End, c.Code = c.Line+kept.End-kept.Line, kept.Code
+		}
 		k.Comments = slices.Delete(k.Comments, i, i+1)
 		k.comment(c)
 		return true, nil, nil
@@ -183,8 +188,8 @@ func (k *kept) comment(c Comment) bool {
 	case c.Text == "":
 		k.Comments = slices.Delete(k.Comments, i, i+1)
 	default:
-		if c.End == 0 { // an edit that names no end keeps the range's
-			c.End = k.Comments[i].End
+		if was := k.Comments[i]; c.End == 0 && was.End != 0 { // an edit that names no end keeps the range's
+			c.End, c.Code = was.End, was.Code
 		}
 		k.Comments[i] = c
 	}
@@ -216,10 +221,7 @@ func (s *Store) Older(head string) []Comment {
 }
 
 // Sent moves the unsent comments of head into the history, sent at head.
-func (s *Store) Sent(head string) error { return s.SentPaste(head, "") }
-
-// SentPaste is Sent of a send that pasted the text whose hash is paste.
-func (s *Store) SentPaste(head, paste string) error {
+func (s *Store) Sent(head string) error {
 	return s.update(func(k *kept) (bool, *Entry, error) {
 		var sent, rest []Comment
 		for _, c := range k.Comments {
@@ -233,14 +235,55 @@ func (s *Store) SentPaste(head, paste string) error {
 			return false, nil, ErrNothingToSend
 		}
 		k.Comments = rest
-		var files []string
-		for _, c := range sent {
-			if !slices.Contains(files, c.File) {
-				files = append(files, c.File)
-			}
-		}
-		return true, &Entry{Head: head, Files: files, Comments: sent, Kind: "send", Paste: paste}, nil
+		return true, &Entry{Head: head, Files: filesOf(sent), Comments: sent, Kind: "send"}, nil
 	})
+}
+
+// SentPaste keeps e, a send of e.Comments, in the history and takes those
+// comments from the unsent ones. One kept or changed since stays unsent:
+// the agent did not get it.
+func (s *Store) SentPaste(e Entry) error {
+	return s.update(func(k *kept) (bool, *Entry, error) {
+		k.Comments = slices.DeleteFunc(k.Comments, func(c Comment) bool { return slices.ContainsFunc(e.Comments, c.equal) })
+		e.Kind, e.Files = "send", filesOf(e.Comments)
+		return true, &e, nil
+	})
+}
+
+func (c Comment) equal(o Comment) bool {
+	same := c.At.Equal(o.At)
+	c.At, o.At = time.Time{}, time.Time{}
+	return same && c == o
+}
+
+func filesOf(cs []Comment) []string {
+	var files []string
+	for _, c := range cs {
+		if !slices.Contains(files, c.File) {
+			files = append(files, c.File)
+		}
+	}
+	return files
+}
+
+// ClipCode is code cut to about n characters: a long line is cut, and of
+// more lines the first ones stay whole, then how many are left out.
+func ClipCode(code string, n int) string {
+	lines, used := strings.Split(code, "\n"), 0
+	for i, line := range lines {
+		r := []rune(line)
+		if i == 0 && len(r) > n {
+			lines[0] = string(r[:n]) + "…"
+		}
+		if used += len(r); i > 0 && used > n {
+			more := "lines"
+			if len(lines)-i == 1 {
+				more = "line"
+			}
+			return strings.Join(lines[:i], "\n") + fmt.Sprintf("\n… %d more %s", len(lines)-i, more)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // Target is the remote ref an ok is given for: the remote's url, the ref
@@ -416,7 +459,10 @@ func (s *Store) update(change func(*kept) (bool, *Entry, error)) error {
 	if e == nil {
 		return nil
 	}
-	e.Repo, e.Branch, e.At = s.repo, s.branch, time.Now().UTC()
+	e.Repo, e.Branch = s.repo, s.branch
+	if e.At.IsZero() {
+		e.At = time.Now().UTC()
+	}
 	return s.appendHistory(*e)
 }
 

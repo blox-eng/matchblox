@@ -1860,6 +1860,25 @@ func TestUnsentCommentsFollowTheChange(t *testing.T) {
 	}
 }
 
+// A range kept from the phone follows the change with all its lines, or
+// not at all, and the console sends each of them.
+func TestARangeFollowsTheChange(t *testing.T) {
+	lines := []reviewLine{{kind: ' ', text: "x", old: 1, new: 1}, {kind: '+', text: "a", new: 2}, {kind: '-', text: "gone", old: 2}, {kind: '+', text: "", new: 3}, {kind: '+', text: "c", new: 4}}
+	r := &reviewPane{diff: &reviewDiff{files: []reviewFile{{path: "a.go", loaded: true, lines: lines}}}}
+	c := review.Comment{File: "a.go", Line: 12, End: 14, Side: "new", Code: "a\n\nc", Text: "why"}
+	_, rc, ok := r.anchor(c)
+	if !ok || rc.line != 2 || rc.end != 4 || rc.kept().End != 4 || rc.kept().Code != c.Code {
+		t.Fatalf("anchor %+v, %v", rc, ok)
+	}
+	if text := reviewText("ux-pass", "main", []reviewComment{rc}); !strings.Contains(text, "1. a.go:2-4\n   a\n\n   c\n   why\n") {
+		t.Fatalf("text:\n%s", text)
+	}
+	c.Code = "a\n\nd"
+	if _, rc, ok := r.anchor(c); ok {
+		t.Fatalf("a range with another last line is at %+v", rc)
+	}
+}
+
 // A comment whose line is gone at the new head shows under the head it
 // was made at, and y counts it before it approves.
 func TestAnUnsentCommentWhoseLineIsGone(t *testing.T) {

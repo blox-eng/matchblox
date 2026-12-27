@@ -385,6 +385,9 @@ type ReviewAct struct {
 	Dir     string          `json:"dir"`
 	Comment *review.Comment `json:"comment,omitempty"`
 	Typed   string          `json:"typed,omitempty"` // discard: what the owner typed to confirm
+	// Session: the phone id of the session the review was opened on, "" from
+	// a card or an old app. Another session in its pane is refused.
+	Session string `json:"session,omitempty"`
 	// Was: a comment kept unsent at an older head that Comment, its line
 	// found again at this head, takes the place of.
 	Was *review.Comment `json:"was,omitempty"`

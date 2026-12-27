@@ -2,10 +2,14 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -19,13 +23,13 @@ var changeTimeout = 3 * time.Second
 // card's head and branch, else x's HEAD against the branch x started from.
 // The error is a line for the builder.
 func (s *Service) changeOf(ctx context.Context, x sample.Session) (*proto.ChatChange, string) {
-	s.mu.Lock()
-	card, carded := review.CardOf(s.cur.Reviews, x.Pane, x.Name)
-	s.mu.Unlock()
-	if carded && card.Dir != "" {
-		x.Cwd = card.Dir
+	x, card, carded := s.reviewCheckout(x)
+	if x.Cwd == "" {
+		return nil, "The folder of " + x.Name + " is not known."
 	}
-	x.Cwd = realPath(x.Cwd)
+	if carded && card.Head == "" {
+		return nil, "The review of " + x.Name + " cannot be read now."
+	}
 	ctx, cancel := context.WithTimeout(ctx, changeTimeout)
 	defer cancel()
 	run := s.reviewGit()
@@ -43,13 +47,12 @@ func (s *Service) changeOf(ctx context.Context, x sample.Session) (*proto.ChatCh
 	if !carded {
 		var err error
 		if head, err = git("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"); err != nil {
-			if _, in := git("rev-parse", "--is-inside-work-tree"); in != nil && ctx.Err() == nil {
+			if errors.Is(err, gitread.ErrNoRepo) {
 				return &proto.ChatChange{}, "" // no repository: no change
 			}
 			return unread()
 		}
 		branch, _ = git("symbolic-ref", "--short", "-q", "HEAD")
-		card = review.Summary{}
 	}
 	against, sha, _ := s.reviewBase(git, x)
 	if card.Base != "" {
@@ -73,9 +76,13 @@ func (s *Service) changeOf(ctx context.Context, x sample.Session) (*proto.ChatCh
 	}
 	if branch != "" {
 		repo := s.reviewRepo(ctx, run, git, x, card, branch)
+		if ctx.Err() != nil {
+			return unread() // the name is a guess: it can be another store
+		}
 		store, err := review.Open(s.reviewsRoot(), repo, branch)
-		if err != nil {
-			return nil, "The review of " + x.Name + " cannot open its comments: " + err.Error()
+		if err != nil { // the error can name a path of this machine
+			fmt.Fprintln(os.Stderr, "matchblox: review comments:", err)
+			return nil, "The comments kept for " + x.Name + " cannot be read on this host."
 		}
 		c.Comments = len(store.Unsent(head))
 	}

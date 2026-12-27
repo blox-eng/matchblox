@@ -1320,11 +1320,19 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	}
 	var in proto.ReviewAct // the read names no card: it reads CardOf's
 	parsed := json.Unmarshal([]byte(a.Text), &in) == nil
+	if in.Session != "" {
+		if y, ok := s.sessionOfPhoneID(in.Session); !ok || y.Pane != x.Pane || y.PID != x.PID {
+			return proto.Result{Err: "the session of this review ended · open the chat again"}
+		}
+	}
 	s.mu.Lock()
 	card, carded := review.CardAt(s.cur.Reviews, x.Pane, x.Name, in.Branch, in.Head)
 	s.mu.Unlock()
 	if carded && card.Dir != "" { // as checkoutOf, of the card the act names
 		x.Cwd = card.Dir
+	}
+	if x.Cwd == "" { // its real path is the service's own folder
+		return proto.Result{Err: "the folder of " + x.Name + " is not known"}
 	}
 	x.Cwd = realPath(x.Cwd)
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
@@ -1667,8 +1675,10 @@ func fitReviewRead(read proto.ReviewRead, max int) ([]byte, error) {
 
 // reviewSend pastes the comments kept unsent at head to x's agent, as the
 // desk's review does, and moves them to the history once the paste went.
-// base is the card's, "" none.
+// base is the card's, "" none. A paste that did not go whole keeps them.
 func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head, base string) proto.Result {
+	s.reviewSends.one.Lock() // a second send at the same time finds nothing to send
+	defer s.reviewSends.one.Unlock()
 	cs := store.Unsent(head)
 	if len(cs) == 0 {
 		return proto.Result{Err: "no comments to send"}
@@ -1683,10 +1693,16 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 	}
 	s.typingActs.add()
 	defer s.typingActs.done()
-	if res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text}); res.Err != "" {
+	send := review.Entry{Kind: "send", Head: head, Comments: cs, Paste: lineSum(text), Against: against, At: s.now().UTC()}
+	defer s.reviewSends.began(send)() // the chat can show the line before the history has it
+	res := refusedStep(s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text}))
+	if res.Err != "" {
+		if len(res.Ran) > 0 {
+			res.Err = "the review is in the prompt of " + x.Name + ", not entered: " + res.Err
+		}
 		return res
 	}
-	if err := store.SentPaste(head, lineSum(text)); err != nil && !errors.Is(err, review.ErrNothingToSend) {
+	if err := store.SentPaste(send); err != nil {
 		return proto.Result{Note: fmt.Sprintf("%d %s", len(cs), plural(len(cs), "comment")) + " went to " + x.Name + " · the history did not keep them: " + err.Error()}
 	}
 	return proto.Result{}
@@ -1704,22 +1720,25 @@ func reviewText(name, against string, cs []review.Comment) string {
 		if c.Side == "old" {
 			where += " (removed)"
 		}
-		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, where, indented(clipRunes(c.Code, 300)), indented(clipRunes(c.Text, 500)))
+		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, where, indented(review.ClipCode(c.Code, 300)), indented(clipRunes(strings.TrimSpace(c.Text), 500)))
 	}
 	return b.String()
 }
 
 // indented keeps each line of s under its comment, each break of any kind
 // a new line, so no line of the code or the text reads as the next comment.
+// A blank line stays blank.
 func indented(s string) string {
-	lines := strings.FieldsFunc(strings.ReplaceAll(s, "\r\n", "\n"), func(r rune) bool {
-		return r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029'
-	})
+	lines := strings.Split(lineBreaks.Replace(s), "\n")
 	for i, line := range lines {
-		lines[i] = printed(line)
+		if lines[i] = printed(line); i > 0 && line != "" {
+			lines[i] = "   " + lines[i]
+		}
 	}
-	return strings.Join(lines, "\n   ")
+	return strings.Join(lines, "\n")
 }
+
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
 
 // printed is s with every character the reader cannot see shown as
 // <U+XXXX>: what the agent reads is what the phone sent. It keeps a tab,

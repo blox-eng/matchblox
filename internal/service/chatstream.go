@@ -82,9 +82,11 @@ type chatStream struct {
 	// messages: the client draws message entries (proto.ChatOpen).
 	messages bool
 	// reviews: the client draws review entries; reviewStore is the store
-	// of x's review, read at the first review line.
+	// of x's repository, named at the first review line, and reviewTried
+	// when git was last asked for it.
 	reviews     bool
 	reviewStore *review.Store
+	reviewTried time.Time
 	cancel      context.CancelFunc
 	done        chan struct{} // closed when the follow ends
 	mu          sync.Mutex

@@ -297,9 +297,9 @@ func TestARangeThatDoesNotReadIsRefused(t *testing.T) {
 	head := w.commit("a.go")
 	read := readReview(t, w, pocketHello)
 	for _, c := range []struct{ line, end int }{
-		{9, 3},      // ends before it starts
-		{9, -1},     // a negative line
-		{9, 10_000}, // longer than any hunk the phone shows
+		{9, 3},                   // ends before it starts
+		{9, -1},                  // a negative line
+		{9, 9 + review.MaxRange}, // one line too many
 	} {
 		comment := reviewComment("a.go", c.line, "x")
 		comment.End = c.end
@@ -310,6 +310,17 @@ func TestARangeThatDoesNotReadIsRefused(t *testing.T) {
 	}
 	if n := len(w.store("feat").Unsent(head)); n != 0 {
 		t.Fatalf("the store keeps %d comments", n)
+	}
+	for _, c := range []struct{ line, end, kept int }{{9, 8 + review.MaxRange, 8 + review.MaxRange}, {20, 20, 0}} {
+		comment := reviewComment("a.go", c.line, "x")
+		comment.End = c.end
+		if res := reviewActAs(t, w, pocketHello, proto.ReviewCommentPrefix, proto.ReviewAct{Head: head, Dir: read.Dir, Comment: comment}); res.Err != "" {
+			t.Fatalf("lines %d-%d: %+v", c.line, c.end, res)
+		}
+		got := w.store("feat").Unsent(head)
+		if got[len(got)-1].End != c.kept {
+			t.Errorf("lines %d-%d kept to %d", c.line, c.end, got[len(got)-1].End)
+		}
 	}
 }
 

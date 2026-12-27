@@ -247,3 +247,44 @@ func TestARangeKeepsOneComment(t *testing.T) {
 		t.Fatalf("a delete by the first line kept %+v", got)
 	}
 }
+
+// A range keeps its lines and its code through an edit and a move that name
+// no end, as an older console makes them, and into the history.
+func TestARangeKeepsItsLines(t *testing.T) {
+	s := openStore(t, t.TempDir(), "acme/shop", "feat/ux-pass")
+	c := comment("3f9a2c1", "main.go", 12, "why")
+	c.End, c.Code = 14, "a\nb\nc"
+	edit := comment("3f9a2c1", "main.go", 12, "why not")
+	edit.Code = "a"
+	moved := comment("8b0e4d2", "main.go", 20, "why not")
+	moved.Code = "a"
+	for _, err := range []error{s.Comment(c), s.Comment(edit), s.Move(edit, moved)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.Unsent("8b0e4d2")
+	if len(got) != 1 || got[0].Line != 20 || got[0].End != 22 || got[0].Code != "a\nb\nc" || got[0].Text != "why not" {
+		t.Fatalf("kept %+v", got)
+	}
+	if err := s.SentPaste(Entry{Head: "8b0e4d2", Comments: got, Paste: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	h := s.History()
+	if len(s.Unsent("8b0e4d2")) != 0 || len(h) != 1 || h[0].Kind != "send" || h[0].Comments[0].End != 22 {
+		t.Fatalf("history %+v", h)
+	}
+}
+
+func TestClipCode(t *testing.T) {
+	for _, c := range []struct{ code, want string }{
+		{"ab\n\ncd", "ab\n\ncd"},
+		{"abcdefgh", "abcde…"},
+		{"abc\ndef\ng", "abc\n… 2 more lines"},
+		{"abc\ndef", "abc\n… 1 more line"},
+	} {
+		if got := ClipCode(c.code, 5); got != c.want {
+			t.Errorf("ClipCode(%q) = %q, want %q", c.code, got, c.want)
+		}
+	}
+}
