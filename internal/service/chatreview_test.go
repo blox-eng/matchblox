@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/chat"
+	"github.com/blox-eng/matchblox/internal/gitread"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -255,5 +258,41 @@ func TestReviewTextClipsByWholeLines(t *testing.T) {
 	got := reviewText("ux-pass", "main", []review.Comment{{File: "a.go", Line: 1, End: 13, Side: "new", Code: code, Text: "why\n"}})
 	if !strings.Contains(got, "1. a.go:1-13\n   func a() {\n\n   \treturn\n   xxx") || !strings.Contains(got, "x\n   … 8 more lines\n   why\n") {
 		t.Fatalf("text:\n%s", got)
+	}
+}
+
+// Hostile: the agent of the review ends after the act was checked, and
+// another starts in its pane. The review does not go to it.
+func TestAReviewNeverGoesToTheNextAgent(t *testing.T) {
+	w, fake := reviewActWorld(t)
+	at := keptComment(t, w)
+	x, _ := w.s.sessionAt("%0")
+	at.Session = sample.PhoneID(x)
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		w.s.mu.Lock()
+		w.s.cur.Sessions[0].PID = x.PID + 1 // git runs after the check
+		w.s.mu.Unlock()
+		return gitread.Run(ctx, dir, args...)
+	}
+	res := reviewActAs(t, w, pocketHello, proto.ReviewSendPrefix, at)
+	if res.Err != "another agent runs in %0 now" || len(fake.Loads()) != 0 || len(w.store("feat").Unsent(at.Head)) != 1 {
+		t.Fatalf("send %+v, pasted %d", res, len(fake.Loads()))
+	}
+}
+
+// An ok whose line the agent did not take is kept, and says so.
+func TestAnOKTheAgentDidNotTakeSaysSo(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("a.go")
+	at := proto.ReviewAct{Head: head, Dir: readReview(t, w, pocketHello).Dir}
+	var kept proto.ReviewComments
+	if res := reviewActAs(t, w, pocketHello, proto.ReviewCommentsPrefix, at); res.Err != "" || json.Unmarshal(res.Body, &kept) != nil || kept.For == nil {
+		t.Fatalf("comments: %+v", res)
+	}
+	at.ReviewFor = *kept.For
+	w.s.Actions.Check = func(advice.Guard) error { return errors.New("it asks you now") }
+	res := reviewActAs(t, w, pocketHello, proto.ReviewOKPrefix, at)
+	if res.Err != "" || !strings.Contains(res.Note, "ux-pass was not told: it asks you now") {
+		t.Fatalf("ok: %+v", res)
 	}
 }

@@ -1695,7 +1695,7 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 	defer s.typingActs.done()
 	send := review.Entry{Kind: "send", Head: head, Comments: cs, Paste: lineSum(text), Against: against, At: s.now().UTC()}
 	defer s.reviewSends.began(send)() // the chat can show the line before the history has it
-	res := refusedStep(s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text}))
+	res := refusedStep(s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text, PID: x.PID, Start: x.Start}))
 	if res.Err != "" {
 		if len(res.Ran) > 0 {
 			res.Err = "the review is in the prompt of " + x.Name + ", not entered: " + res.Err
@@ -1870,7 +1870,7 @@ func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.
 	case head == zeroSHA:
 		text = "review ok · delete " + to.Branch
 	}
-	res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text})
+	res := refusedStep(s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text, PID: x.PID, Start: x.Start}))
 	if res.Err != "" {
 		return proto.Result{Note: "ok to push " + short + " is kept · " + x.Name + " was not told: " + res.Err}
 	}
