@@ -414,6 +414,8 @@ type ReviewRead struct {
 	Dir     string        `json:"dir"`
 	Against string        `json:"against"`
 	Review  review.Review `json:"review"`
+	// Ranges: the host keeps a comment on a range of lines (Comment.End).
+	Ranges bool `json:"ranges,omitempty"`
 }
 
 // ReviewComments is the Body of a review-comments read: the comments at

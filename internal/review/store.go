@@ -166,8 +166,10 @@ func (s *Store) Move(was, c Comment) error {
 	})
 }
 
+// sameLine: one comment a first line. A range's end is not part of it, so
+// the console and an old app, which send no end, reach a range by its line.
 func (c Comment) sameLine(o Comment) bool {
-	return o.Head == c.Head && o.File == c.File && o.Line == c.Line && o.End == c.End && o.Side == c.Side
+	return o.Head == c.Head && o.File == c.File && o.Line == c.Line && o.Side == c.Side
 }
 
 // comment keeps c as Comment does, and reports whether k changed.
@@ -181,6 +183,9 @@ func (k *kept) comment(c Comment) bool {
 	case c.Text == "":
 		k.Comments = slices.Delete(k.Comments, i, i+1)
 	default:
+		if c.End == 0 { // an edit that names no end keeps the range's
+			c.End = k.Comments[i].End
+		}
 		k.Comments[i] = c
 	}
 	return true

@@ -1577,7 +1577,7 @@ func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(.
 		return proto.Result{Err: "No changes to review: git cannot read " + x.Name + "."}
 	}
 	r.Session, r.Branch, r.Note = x.Name, branch, note
-	raw, err := fitReviewRead(proto.ReviewRead{Dir: dir, Against: against, Review: r}, reviewReadMaxBody)
+	raw, err := fitReviewRead(proto.ReviewRead{Dir: dir, Against: against, Review: r, Ranges: true}, reviewReadMaxBody)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
@@ -1687,7 +1687,7 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 		return res
 	}
 	if err := store.SentPaste(head, lineSum(text)); err != nil && !errors.Is(err, review.ErrNothingToSend) {
-		return proto.Result{Note: plural(len(cs), "comment") + " went to " + x.Name + " · the history did not keep them: " + err.Error()}
+		return proto.Result{Note: fmt.Sprintf("%d %s", len(cs), plural(len(cs), "comment")) + " went to " + x.Name + " · the history did not keep them: " + err.Error()}
 	}
 	return proto.Result{}
 }
@@ -1695,7 +1695,7 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 // reviewText is the paste of a review's comments, in the desk's words.
 func reviewText(name, against string, cs []review.Comment) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, reviewLead+"%s against %s: %s.\n", name, against, plural(len(cs), "comment"))
+	fmt.Fprintf(&b, reviewLead+"%s against %s: %d %s.\n", name, against, len(cs), plural(len(cs), "comment"))
 	for i, c := range cs {
 		where := printed(c.File) + ":" + fmt.Sprint(c.Line)
 		if c.End > c.Line {
@@ -1721,15 +1721,16 @@ func indented(s string) string {
 	return strings.Join(lines, "\n   ")
 }
 
-// printed is s with each character that does not print, but a tab, shown
-// as <U+XXXX>: what the agent reads is what the phone sent.
+// printed is s with each control character but a tab, each line break and
+// each character that turns text around shown as <U+XXXX>: what the agent
+// reads is what the phone sent. Spaces and joiners stay, for words and emoji.
 func printed(s string) string {
 	var b strings.Builder
 	for _, r := range s {
-		if r == '\t' || unicode.IsPrint(r) {
-			b.WriteRune(r)
-		} else {
+		if r != '\t' && (unicode.IsControl(r) || unicode.In(r, unicode.Bidi_Control, unicode.Zl, unicode.Zp)) {
 			fmt.Fprintf(&b, "<U+%04X>", r)
+		} else {
+			b.WriteRune(r)
 		}
 	}
 	return b.String()

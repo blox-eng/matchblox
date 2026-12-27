@@ -221,8 +221,9 @@ func TestACommentReplacesItsLine(t *testing.T) {
 	}
 }
 
-// A range is one comment by its lines: the same range again replaces it,
-// and the line alone is another comment.
+// A comment is one a first line: the same range again replaces it, and a
+// comment on the first line with no end (the console's, an old app's)
+// edits the range and keeps its end.
 func TestARangeKeepsOneComment(t *testing.T) {
 	s := openStore(t, t.TempDir(), "acme/shop", "feat/ux-pass")
 	ranged := func(end int, text string) Comment {
@@ -236,7 +237,13 @@ func TestARangeKeepsOneComment(t *testing.T) {
 		}
 	}
 	got := s.Unsent("3f9a2c1")
-	if len(got) != 2 || got[0].Text != "again" || got[0].End != 15 || got[1].End != 0 {
+	if len(got) != 1 || got[0].Text != "the line alone" || got[0].End != 15 {
 		t.Fatalf("kept %+v", got)
+	}
+	if err := s.Comment(ranged(0, "")); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Unsent("3f9a2c1"); len(got) != 0 {
+		t.Fatalf("a delete by the first line kept %+v", got)
 	}
 }

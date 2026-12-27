@@ -1,8 +1,14 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/gitread"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -58,12 +64,47 @@ func TestDestinationsNotFullHaveNoChange(t *testing.T) {
 // A change git cannot read is said, never sent as a change of 0 files.
 func TestDestinationsOfAChangeThatDoesNotRead(t *testing.T) {
 	w, _ := reviewActWorld(t)
-	w.s.mu.Lock()
-	w.s.cur.Sessions[0].Cwd = t.TempDir() // no repository
-	w.s.mu.Unlock()
+	w.commit("a.go")
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		if args[0] == "diff" {
+			return nil, errors.New("bad object")
+		}
+		return gitread.Run(ctx, dir, args...)
+	}
 	d := changeDestinations(t, w, true)
 	if d.Change != nil || d.ChangeError == "" {
 		t.Fatalf("change = %+v, error %q", d.Change, d.ChangeError)
+	}
+}
+
+// A session in a folder that is no repository has no change: no branch,
+// no file, and no warning.
+func TestDestinationsOfASessionWithNoRepository(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.s.mu.Lock()
+	w.s.cur.Sessions[0].Cwd = t.TempDir()
+	w.s.mu.Unlock()
+	d := changeDestinations(t, w, true)
+	if d.Change == nil || *d.Change != (proto.ChatChange{}) || d.ChangeError != "" {
+		t.Fatalf("change = %+v, error %q", d.Change, d.ChangeError)
+	}
+}
+
+// A slow git does not hold the hand off sheet: the change has its own
+// time, and past it the answer says so.
+func TestASlowChangeDoesNotHoldTheDestinations(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	old := changeTimeout
+	changeTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { changeTimeout = old })
+	w.s.ReviewGit = func(ctx context.Context, dir string, args ...string) ([]byte, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	start := time.Now()
+	d := changeDestinations(t, w, true)
+	if d.Change != nil || !strings.Contains(d.ChangeError, "too long") || time.Since(start) > 5*time.Second {
+		t.Fatalf("change = %+v, error %q after %v", d.Change, d.ChangeError, time.Since(start))
 	}
 }
 

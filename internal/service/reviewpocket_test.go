@@ -313,6 +313,62 @@ func TestARangeThatDoesNotReadIsRefused(t *testing.T) {
 	}
 }
 
+// What the agent reads keeps the builder's spaces and emoji: only what does
+// not print, or turns text around, is shown as <U+XXXX>.
+func TestReviewTextKeepsSpacesAndEmoji(t *testing.T) {
+	text := "Pourquoi\u00a0? 🤦\u200d♂️"
+	got := reviewText("ux-pass", "main", []review.Comment{{File: "a.go", Line: 1, Side: "new", Text: text}})
+	if !strings.Contains(got, text) || strings.Contains(got, "<U+") {
+		t.Fatalf("got\n%s", got)
+	}
+}
+
+// The paste's first line counts its comments.
+func TestReviewTextCountsItsComments(t *testing.T) {
+	two := []review.Comment{{File: "a.go", Line: 1, Side: "new"}, {File: "a.go", Line: 2, Side: "new"}}
+	if got := reviewText("ux-pass", "main", two); !strings.HasPrefix(got, "Review of ux-pass against main: 2 comments.\n") {
+		t.Fatalf("got\n%s", got)
+	}
+	if got := reviewText("ux-pass", "main", two[:1]); !strings.HasPrefix(got, "Review of ux-pass against main: 1 comment.\n") {
+		t.Fatalf("got\n%s", got)
+	}
+}
+
+// The console and an old app send no end: a delete or an edit on a range's
+// first line reaches the range, and an edit keeps its lines.
+func TestARangeIsDeletedByItsFirstLine(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	head := w.commit("a.go")
+	read := readReview(t, w, pocketHello)
+	act := func(c *review.Comment) {
+		t.Helper()
+		if res := reviewActAs(t, w, pocketHello, proto.ReviewCommentPrefix, proto.ReviewAct{Head: head, Dir: read.Dir, Comment: c}); res.Err != "" {
+			t.Fatalf("comment: %+v", res)
+		}
+	}
+	ranged := reviewComment("a.go", 1, "say why")
+	ranged.End = 3
+	act(ranged)
+	act(reviewComment("a.go", 1, "edited"))
+	if got := w.store("feat").Unsent(head); len(got) != 1 || got[0].Text != "edited" || got[0].End != 3 {
+		t.Fatalf("after the edit: %+v", got)
+	}
+	act(reviewComment("a.go", 1, ""))
+	if got := w.store("feat").Unsent(head); len(got) != 0 {
+		t.Fatalf("after the delete: %+v", got)
+	}
+}
+
+// The review read says the host keeps ranges: an app on an older host
+// makes none.
+func TestTheReviewReadSaysItKeepsRanges(t *testing.T) {
+	w, _ := reviewActWorld(t)
+	w.commit("a.go")
+	if !readReview(t, w, pocketHello).Ranges {
+		t.Fatal("the read does not say it keeps ranges")
+	}
+}
+
 func TestReviewTextNamesTheRange(t *testing.T) {
 	cs := []review.Comment{
 		{File: "a.go", Line: 12, End: 15, Side: "new", Code: "x", Text: "one"},

@@ -4,11 +4,16 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 )
+
+// changeTimeout is how long the change of a session may take to read: the
+// hand off sheet waits for the same answer.
+var changeTimeout = 3 * time.Second
 
 // changeOf is x's change as a review of x that names no card reads it: the
 // card's head and branch, else x's HEAD against the branch x started from.
@@ -21,19 +26,27 @@ func (s *Service) changeOf(ctx context.Context, x sample.Session) (*proto.ChatCh
 		x.Cwd = card.Dir
 	}
 	x.Cwd = realPath(x.Cwd)
-	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
+	ctx, cancel := context.WithTimeout(ctx, changeTimeout)
 	defer cancel()
 	run := s.reviewGit()
 	git := func(args ...string) (string, error) {
 		out, err := run(ctx, x.Cwd, args...)
 		return strings.TrimSpace(string(out)), err
 	}
-	unread := "Git cannot read the change of " + x.Name + "."
+	unread := func() (*proto.ChatChange, string) {
+		if ctx.Err() != nil {
+			return nil, "The change of " + x.Name + " took too long to read."
+		}
+		return nil, "Git cannot read the change of " + x.Name + "."
+	}
 	head, branch := card.Head, card.Branch
 	if !carded {
 		var err error
 		if head, err = git("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"); err != nil {
-			return nil, unread
+			if _, in := git("rev-parse", "--is-inside-work-tree"); in != nil && ctx.Err() == nil {
+				return &proto.ChatChange{}, "" // no repository: no change
+			}
+			return unread()
 		}
 		branch, _ = git("symbolic-ref", "--short", "-q", "HEAD")
 		card = review.Summary{}
@@ -47,7 +60,7 @@ func (s *Service) changeOf(ctx context.Context, x sample.Session) (*proto.ChatCh
 	}
 	stat, err := git("diff", "--numstat", sha+"..."+head)
 	if err != nil {
-		return nil, unread
+		return unread()
 	}
 	c := proto.ChatChange{Branch: branch, Base: against, Head: head}
 	for line := range strings.Lines(stat) {
