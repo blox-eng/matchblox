@@ -19,8 +19,8 @@ public struct SessionSidebarModel: Equatable, Sendable {
         case elsewhere(String)
     }
 
-    public struct Line: Equatable, Hashable, Sendable {
-        public enum Tone: Equatable, Hashable, Sendable { case plain, muted, warns, fails }
+    public struct Line: Equatable, Sendable {
+        public enum Tone: Equatable, Sendable { case plain, muted, warns, fails }
         public let text: String
         public var tone: Tone = .plain
         public var link: URL?
