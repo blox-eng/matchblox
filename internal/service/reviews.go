@@ -1723,13 +1723,30 @@ func indented(s string) string {
 
 // printed is s with every character the reader cannot see shown as
 // <U+XXXX>: what the agent reads is what the phone sent. It keeps a tab,
-// what prints, spaces, and the zero width joiners that emoji and some
-// scripts are made of; a control, a line break, a tag, a character that
-// turns text around or one with no meaning yet shows as its code.
+// what prints, and spaces. A joiner stays only alone between two visible
+// characters, and an emoji's selector only once after one, as emoji are
+// made; a control, a line break, a tag, any other selector, a character
+// that turns text around or one that shows nothing shows as its code.
 func printed(s string) string {
+	rs := []rune(s)
+	shown := func(i int) bool { // a character the reader sees
+		if i < 0 || i >= len(rs) {
+			return false
+		}
+		r := rs[i]
+		return unicode.IsPrint(r) && r != '\u2800' &&
+			!unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+	}
 	var b strings.Builder
-	for _, r := range s {
-		if r == '\t' || r == '\u200c' || r == '\u200d' || unicode.IsPrint(r) || unicode.Is(unicode.Zs, r) {
+	for i, r := range rs {
+		keep := r == '\t' || unicode.Is(unicode.Zs, r) || shown(i)
+		switch r {
+		case '\u200c', '\u200d':
+			keep = shown(i-1) && shown(i+1)
+		case '\ufe0e', '\ufe0f':
+			keep = shown(i - 1)
+		}
+		if keep {
 			b.WriteRune(r)
 		} else {
 			fmt.Fprintf(&b, "<U+%04X>", r)

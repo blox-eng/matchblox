@@ -443,3 +443,23 @@ func TestReviewTextShowsInvisibleCharacters(t *testing.T) {
 		t.Fatalf("got\n%q", got)
 	}
 }
+
+// Hostile: selectors and blanks that hide bytes or look like nothing show
+// as <U+XXXX>; a joiner shows unless it joins two visible characters.
+func TestReviewTextShowsHiddenSelectorsAndBlanks(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\uFE00":        "a<U+FE00>",
+		"a\U000E0100":    "a<U+E0100>",
+		"\u3164":         "<U+3164>",
+		"a\u034Fb":       "a<U+034F>b",
+		"\u2800":         "<U+2800>",
+		"a\u200D\u200Db": "a<U+200D><U+200D>b",
+		"\u200Da":        "<U+200D>a",
+		"a\uFE0F\uFE0F":  "a\uFE0F<U+FE0F>",
+		"🤦\u200D♂\uFE0F": "🤦\u200D♂\uFE0F",
+	} {
+		if got := printed(in); got != want {
+			t.Errorf("printed(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
