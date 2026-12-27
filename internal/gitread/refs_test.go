@@ -67,6 +67,21 @@ func TestPackedRefScan(t *testing.T) {
 		}
 	})
 
+	t.Run("short names scan packed refs once more", func(t *testing.T) {
+		opens := 0
+		r := openRepo(t, t.Context(), func() { opens++ })
+		var out bytes.Buffer
+		if err := forEachRef(r, &out, []string{"--format=%(refname:short)"}); err != nil {
+			t.Fatal(err)
+		}
+		if want := "main\norigin/main\n"; out.String() != want {
+			t.Fatalf("refs = %q, want %q", out.String(), want)
+		}
+		if opens != 2 {
+			t.Errorf("opened packed-refs %d times for two short names, want twice: the refs, then the names", opens)
+		}
+	})
+
 	t.Run("cancellation during storage enumeration", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

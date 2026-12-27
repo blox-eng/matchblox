@@ -9,7 +9,9 @@ All notable changes to matchblox are in this file. The format follows
 ### Fixed
 
 - **Reviews scan branches faster.** When a review lists branches, it skips
-  the short name lookup for each branch. The scan stops when canceled.
+  the short name lookup for each branch. A list of short names reads the
+  packed branches twice, not again for each branch. The scan stops when
+  canceled.
 
 ## [0.95.0] - 2026-12-26
 
