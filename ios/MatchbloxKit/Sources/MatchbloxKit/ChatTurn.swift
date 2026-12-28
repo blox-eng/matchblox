@@ -208,7 +208,7 @@ public struct ChatNewLine: Equatable, Sendable {
 
 /// The last entry the person saw in each chat, by its id: the app stores no entry text. It
 /// keeps the newest `limit` chats, so the store does not grow with every session that ends.
-public struct ChatSeen: @unchecked Sendable {
+public struct ChatSeen {
     public static let limit = 200
     static let storeKey = "chat-seen"
 

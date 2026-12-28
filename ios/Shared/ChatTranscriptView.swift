@@ -593,7 +593,11 @@ struct ChatTranscriptView: View {
                 if state != .loading { animatesEntries = true }
                 readSeen(feed)
             }
-            .onChange(of: visible) { _, _ in readSeen(feed) }
+            .onChange(of: visible) { _, shown in
+                // A chat that is kept while another shows reads its last visit again when it
+                // comes back.
+                if shown { readSeen(feed) } else { seenFor = nil }
+            }
             .onChange(of: feed.sending.count) { _, _ in
                 reader.scrollTo("live-chat-end", anchor: .bottom)
             }
