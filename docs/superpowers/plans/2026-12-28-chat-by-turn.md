@@ -384,6 +384,8 @@ the merge wait for the owner's yes.
 - Task 1: `Entry.Time` keeps `json:"-"`. The conformance test marshals
   entries and compares them with the goldens, so a new key would change
   every golden. `Wire` sends the time, which is what the apps read.
+- Task 2: the builder of a `PhoneSession` is `proto.Phone`, so the test is
+  in `internal/proto/phone_test.go`, not in `internal/service`.
 
 ## Lens findings
 
