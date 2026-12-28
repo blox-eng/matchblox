@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/review"
@@ -13,6 +14,15 @@ import (
 
 // noQueueMove refuses the stoker a move in the merge queue.
 const noQueueMove = "the stoker does not move the merge queue: S is yours"
+
+// onlyYouMoveTheQueue refuses a move from an agent's pane, whatever its
+// hello says: the order of the merges is the person's.
+const onlyYouMoveTheQueue = "only you move the merge queue: S in the list, or the app"
+
+// queuesOne tells an act that moves the merge queue.
+func queuesOne(recID string) bool {
+	return strings.HasPrefix(recID, proto.QueuePrefix) || strings.HasPrefix(recID, proto.QueuePlacePrefix)
+}
 
 // queueOff answers a move while the service keeps no queue.
 const queueOff = "the merge queue is off: the service could not open its file"

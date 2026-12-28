@@ -94,7 +94,7 @@ func (s *Service) orderable(u *stokerUnit, a proto.Act) error {
 	if a.RecID == proto.HostUpdateAct {
 		return errors.New("the stoker does not update matchblox: u on Hosts is yours")
 	}
-	if strings.HasPrefix(a.RecID, proto.QueuePrefix) || strings.HasPrefix(a.RecID, proto.QueuePlacePrefix) {
+	if queuesOne(a.RecID) {
 		return errors.New(noQueueMove)
 	}
 	if strings.HasPrefix(a.RecID, "door:") {

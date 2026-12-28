@@ -255,6 +255,11 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: noDoor}
 		}
 	}
+	if queuesOne(a.RecID) { // likewise for the merge queue
+		if _, ok := s.sessionAt(a.From); ok && !agent {
+			return refuseText(onlyYouMoveTheQueue)
+		}
+	}
 	if !agent && picksOne(a) { // likewise for an account
 		// Not for a caller with no place: the console of another machine is
 		// one, through ssh, and picks an account as at home.
@@ -289,7 +294,7 @@ func yours(recID string) bool {
 		// matchblox stoker quit, new and order are the builder's in a shell too.
 		return verb != "plan" && verb != "step" && verb != "when" && verb != "quit" && verb != "new" && verb != "order-chain"
 	}
-	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, memRecoverPrefix) || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, proto.PlacePrefix) || strings.HasPrefix(recID, proto.QueuePrefix) || strings.HasPrefix(recID, proto.QueuePlacePrefix) || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
+	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, memRecoverPrefix) || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, proto.PlacePrefix) || queuesOne(recID) || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
 }
 
 // personsOwn are the acts that change the person's own files or binary: a

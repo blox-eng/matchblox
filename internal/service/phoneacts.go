@@ -180,7 +180,8 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 	if device == "" {
 		return proto.Result{Err: phoneOnlyPicks}, true
 	}
-	if movesQueue(prefix) && !s.pairedPhone(device) {
+	// The pairing is asked for again, as the act comes.
+	if queuesOne(prefix) && !s.pairedPhone(device) {
 		return refuseText(notPaired), true
 	}
 	if prefix == proto.QueuePrefix && host != "" {
@@ -244,13 +245,7 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 
 // rowAct: a phone's act of prefix names its row's session by its id.
 func rowAct(prefix string) bool {
-	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix || movesQueue(prefix)
-}
-
-// movesQueue: a phone's act of prefix moves the merge queue. It asks for the
-// phone's pairing again, as it acts.
-func movesQueue(prefix string) bool {
-	return prefix == proto.QueuePrefix || prefix == proto.QueuePlacePrefix
+	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix || queuesOne(prefix)
 }
 
 // phonePaneActOf is phonePaneAct for a, as the phone names its host.

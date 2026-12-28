@@ -197,6 +197,20 @@ func TestAnAgentDoesNotMoveTheQueue(t *testing.T) {
 			t.Errorf("the stoker: %s: %q", id, res.Err)
 		}
 	}
+	// A console's hello makes no person of an agent, here or on another host.
+	for _, id := range []string{proto.QueuePrefix + "%1", proto.QueuePlacePrefix + "%1"} {
+		a := proto.Act{RecID: id, Text: "9", Console: true, From: "%2", FromPlaced: true, FromKnown: true}
+		if strings.HasPrefix(id, proto.QueuePrefix) {
+			a.Text = "off"
+		}
+		if res := s.act(context.Background(), a); res.Err != onlyYouMoveTheQueue {
+			t.Errorf("an agent that says it is a console: %s: %q", id, res.Err)
+		}
+		a.Host = "build-box"
+		if res := s.relay(context.Background(), &client{}, a); res.Err != onlyYouMoveTheQueue {
+			t.Errorf("the same, for build-box: %s: %q", id, res.Err)
+		}
+	}
 	if p := spotIn(s, "%1"); p.State != mergeq.In || p.Place != 0 {
 		t.Errorf("the queue moved: %+v", p)
 	}
