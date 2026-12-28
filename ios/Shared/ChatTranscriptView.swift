@@ -78,6 +78,9 @@ struct ChatTranscriptView: View {
     /// What is new since the last visit, read once for the session `seenFor` when its chat shows.
     @State private var newLine: ChatNewLine?
     @State private var seenFor: String?
+    /// The id that read found, and when: entries of the time away may come after the read.
+    @State private var seenStored: String?
+    @State private var seenReadAt = Date.distantPast
     /// The session whose entries `feed` holds: the id it was opened with.
     @State private var feedSession: String?
     /// How full the session's context is, in percent; nil when its machine does not say.
@@ -572,6 +575,7 @@ struct ChatTranscriptView: View {
                     arrival = line
                 }
                 readSeen(feed)
+                readLate(feed)
                 if followsLatest {
                     reader.scrollTo("live-chat-end", anchor: .bottom)
                     markSeen(feed)
@@ -605,6 +609,8 @@ struct ChatTranscriptView: View {
                 if phase == .active { readSeen(feed) } else { seenFor = nil }
             }
             .onChange(of: feed.sending.count) { _, _ in
+                // The person writes: what comes now is no news of a time away.
+                seenStored = nil
                 reader.scrollTo("live-chat-end", anchor: .bottom)
             }
             .onChange(of: feed.working) { _, working in
@@ -664,11 +670,19 @@ struct ChatTranscriptView: View {
         guard visible, scenePhase == .active, let session = feedSession, feed === self.feed, seenFor != session,
               feed.state != .loading, !feed.entries.isEmpty else { return }
         seenFor = session
-        newLine = ChatNewLine(
-            seen: ChatSeen().entry(for: seenKey(session)), turns: ChatTurn.turns(feed.entries, working: feed.turnRuns),
-            now: .now
-        )
+        seenStored = ChatSeen().entry(for: seenKey(session))
+        seenReadAt = .now
+        newLine = ChatNewLine(seen: seenStored, turns: ChatTurn.turns(feed.entries, working: feed.turnRuns), now: .now)
         markSeen(feed)
+    }
+
+    /// A phone that was locked for long was suspended: the entries of that time come a moment
+    /// after the chat shows again, when the read is done. For that moment, new entries still
+    /// build the line from the id the read found.
+    private func readLate(_ feed: ChatFeed) {
+        guard newLine == nil, let seenStored, feed === self.feed, seenFor == feedSession,
+              Date.now.timeIntervalSince(seenReadAt) < 10 else { return }
+        newLine = ChatNewLine(seen: seenStored, turns: ChatTurn.turns(feed.entries, working: feed.turnRuns), now: .now)
     }
 
     /// Keeps the latest entry as the last one the person saw: its id, never its text.
