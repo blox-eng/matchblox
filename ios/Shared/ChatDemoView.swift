@@ -28,6 +28,8 @@ struct ChatDemoSheet: View {
 struct ChatDemoView: View {
     @Binding var chat: ChatDemo
     var contextVisibility: Binding<Bool>? = nil
+    /// Opens the review of the demo session's change; nil where the app has no review.
+    var openReview: ((ReviewCard, ReviewPlace?) -> Void)? = nil
     @FocusState private var composing: Bool
     /// The hand off's sheet: its model stays while the sheet closes.
     @State private var sheet: HandoffSheetModel?
@@ -196,6 +198,8 @@ struct ChatDemoView: View {
                 .transition(.opacity)
         case let .plan(text):
             ChatPlanCard(text: text, waits: chat.prompt?.kind == "plan")
+        case let .review(extra, text):
+            ChatMessageCard(entry: ChatEntry(id: "demo-review", at: "", kind: "review", text: text, extra: extra, segment: 0))
         case let .question(harness, prompt, choices):
             VStack(alignment: .leading, spacing: 8) {
                 ChatMessageView(author: harness.name, agent: harness.rawValue, isUser: false, text: prompt)
@@ -603,32 +607,58 @@ struct ChatDemoView: View {
         }
     }
 
+    /// The demo session, its change and its pull request, as a host's full destinations name them.
+    private static let session = "api-fix"
+    private static let change = ChatChange(
+        branch: "fix/retry-policy", base: "main", head: "3f9a2c1d", files: 3, added: 14, removed: 3, comments: 0
+    )
+
+    private var sidebar: SessionSidebarModel {
+        let running = ChatDestination(
+            agent: chat.harness.rawValue, account: chat.account.lowercased(), login: "alice@work.example · Max",
+            meters: [PhoneMeter(account: chat.account, window: "5h", percent: 25), PhoneMeter(account: chat.account, window: "wk", percent: 84)]
+        )
+        let pull = ChatPullRequest(
+            repo: "acme/hearth", number: 24, title: "Retry timeouts only", url: "", status: "Checks passed · Review requested", failed: nil
+        )
+        return SessionSidebarModel(
+            name: Self.session, agent: chat.harness.rawValue,
+            destinations: ChatDestinations(pane: "%1", choices: [], pullRequests: [pull], now: running, state: "rests", change: Self.change),
+            reviewer: openReview != nil ? .here : .elsewhere("Review on the iPhone · or the console")
+        )
+    }
+
+    /// Opens the review of api-fix, the demo session (its phone id in the demo's list).
+    private func openDemoReview(_ act: SessionSidebarModel.NextAct) {
+        openReview?(
+            ReviewCard.session(id: "a3c65041dd67", pane: "%1", name: Self.session, branch: Self.change.branch),
+            act.place(head: Self.change.head)
+        )
+        #if os(iOS)
+        contextOpen.wrappedValue = false
+        #endif
+    }
+
     private var context: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Current agent").font(.headline)
-                HStack {
-                    ChatAgentMark(agent: chat.harness.rawValue)
-                    Text(chat.harness.name + " · " + chat.account.lowercased())
-                }
-                Button {
-                    openHandoff()
-                    #if os(iOS)
-                    contextOpen.wrappedValue = false
-                    #endif
-                } label: {
-                    Text("Hand off")
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .disabled(chat.needsAnswer || record != nil)
-                .accessibilityIdentifier("chat-context-handoff")
-                Divider()
-                Text("Pull requests").font(.headline)
-                DisclosureGroup("#24 Retry timeouts only") {
-                    Text("fix/retry-policy → main").foregroundStyle(Theme.muted)
-                    Text("Checks passed · Review requested")
+                SessionSidebarSections(
+                    model: sidebar, agentMark: chat.harness.rawValue,
+                    onNext: openReview == nil ? nil : { openDemoReview($0) }
+                ) {
+                    Button {
+                        openHandoff()
+                        #if os(iOS)
+                        contextOpen.wrappedValue = false
+                        #endif
+                    } label: {
+                        Text("Hand off")
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(chat.needsAnswer || record != nil)
+                    .accessibilityIdentifier("chat-context-handoff")
                 }
                 Divider()
                 Toggle("Resume automatically", isOn: $chat.autoResume)

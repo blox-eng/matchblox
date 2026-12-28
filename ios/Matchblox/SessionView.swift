@@ -234,6 +234,9 @@ struct SessionView: View {
     @State private var showsChatContext = false
     @State private var chatNeedsReload = false
     @State private var chatReload = 0
+    /// The review the chat's sidebar opened, and a count of the ones that closed.
+    @State private var sessionReview: ReviewCard?
+    @State private var reviewsClosed = 0
 
     private var isDemo: Bool { stream.path.place.target.host.isDemo }
 
@@ -264,6 +267,23 @@ struct SessionView: View {
         chatMode = open
     }
 
+    /// The chat's sidebar opens the review of the session's change, for a session on the host
+    /// the app reaches: `machine` is "" for its own. A review act names no machine, so for a
+    /// session the desk relays from another machine, or one no list names yet, the desk would
+    /// read and paste into its own pane: no review there.
+    private var openReview: ((ReviewCard, ReviewPlace?) -> Void)? {
+        guard stream.core != nil, stream.machine == "", stream.computer == stream.via else { return nil }
+        return { card, place in
+            if let place { ReviewBox.places.keep(place, for: card) }
+            sessionReview = card
+        }
+    }
+
+    private func closeReview() {
+        sessionReview = nil
+        reviewsClosed += 1
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -273,7 +293,7 @@ struct SessionView: View {
             ZStack {
                 if showsChat {
                     if isDemo {
-                        ChatDemoView(chat: $chat, contextVisibility: $showsChatContext)
+                        ChatDemoView(chat: $chat, contextVisibility: $showsChatContext, openReview: openReview)
                     }
                 } else {
                     terminal
@@ -284,7 +304,7 @@ struct SessionView: View {
                         n: 40, agent: chatAgent ?? agent, visible: showsChat,
                         contextVisibility: $showsChatContext, refreshRequest: chatReload,
                         onReloadAvailability: { chatNeedsReload = $0 },
-                        onOpenTerminal: { setChat(false) }
+                        onOpenTerminal: { setChat(false) }, openReview: openReview, changeReads: reviewsClosed
                     ) { id, next in
                         chatAgent = next
                         stream.followHandoff(to: id)
@@ -296,6 +316,11 @@ struct SessionView: View {
             }
         }
         .ignoresSafeArea(showsChat ? [] : .keyboard)
+        .fullScreenCover(isPresented: Binding(get: { sessionReview != nil }, set: { if !$0 { closeReview() } })) {
+            if let card = sessionReview, let core = stream.core {
+                ReviewEntry(review: card, host: core, onChat: { _ in closeReview() }, onBox: onBox, onClose: closeReview)
+            }
+        }
         .background(Theme.bg.ignoresSafeArea())
         .overlay {
             if scenePhase != .active {

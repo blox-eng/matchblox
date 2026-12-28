@@ -252,9 +252,9 @@ private struct ReviewHunkView: View {
                             .onTapGesture { model.dismiss() }
                         ForEach(Array(shown.hunk.lines.enumerated()), id: \.offset) { i, line in
                             let editing = model.nav.editing?.line == i
-                            ReviewLineRow(line: line, chosen: cursor.chosen == i, lit: lit,
-                                          comment: editing ? nil : model.nav.comment(atLine: i),
-                                          marked: model.nav.comment(atLine: i) != nil)
+                            ReviewLineRow(line: line, chosen: cursor.span?.contains(i) == true, lit: lit,
+                                          comments: model.nav.comments(under: i),
+                                          marked: model.nav.isMarked(line: i))
                                 .onTapGesture { model.tap(line: i) }
                             if editing {
                                 ReviewCommentField(model: model, lit: lit)
@@ -282,8 +282,8 @@ private struct ReviewLineRow: View {
     let line: ReviewLine
     let chosen: Bool
     let lit: LitColours
-    /// The comment drawn under the line; nil while its field is open.
-    let comment: ReviewComment?
+    /// The comments drawn under the line, but the one whose field is open.
+    let comments: [ReviewComment]
     let marked: Bool
 
     var body: some View {
@@ -321,8 +321,8 @@ private struct ReviewLineRow: View {
                         .accessibilityHidden(true)
                 }
             }
-            if let comment {
-                Text(comment.text)
+            ForEach(Array(comments.enumerated()), id: \.offset) { _, comment in
+                Text(comment.end > comment.line ? comment.lines + " · " + comment.text : comment.text)
                     .font(.footnote)
                     .foregroundStyle(Color(hex: lit.syntaxComment))
                     .padding(.vertical, 6)
@@ -411,7 +411,31 @@ private struct ReviewCommentField: View {
 
     private var isNew: Bool { model.nav.editing?.isNew ?? true }
 
+    /// The lines the comment goes on, and while a second tap makes a range, that it does.
+    private var place: String {
+        guard let comment = model.nav.editing?.comment else { return "" }
+        let lines = (comment.end > comment.line ? "Lines " : "Line ") + comment.lines
+        return isNew && model.nav.ranges && model.draft.isEmpty ? lines + " · tap another line for a range" : lines
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(place)
+                .font(.caption)
+                .foregroundStyle(Theme.muted)
+                .accessibilityIdentifier("review-comment-place")
+            field
+        }
+        .padding(.leading, 70)
+        .padding(.trailing, 8)
+        .padding(.vertical, 6)
+        .background(Color(hex: lit.hunkRow))
+        .overlay(alignment: .top) { Theme.accent.frame(height: 1) }
+        .disabled(model.busy)
+        .onAppear { focused = true }
+    }
+
+    private var field: some View {
         HStack(spacing: 8) {
             TextField(isNew ? "Say it or type it" : "Empty takes it away", text: $model.draft)
                 .focused($focused)
@@ -433,13 +457,6 @@ private struct ReviewCommentField: View {
             .foregroundStyle(Theme.muted)
             .accessibilityLabel("Close without saving")
         }
-        .padding(.leading, 70)
-        .padding(.trailing, 8)
-        .padding(.vertical, 6)
-        .background(Color(hex: lit.hunkRow))
-        .overlay(alignment: .top) { Theme.accent.frame(height: 1) }
-        .disabled(model.busy)
-        .onAppear { focused = true }
     }
 }
 

@@ -14,12 +14,16 @@ public struct ChatOpen: Codable, Equatable, Sendable {
     /// True: the app draws a line another agent sent as a "message" entry. Nil: the desk sends
     /// it as the "user" entry it was before.
     public var messages: Bool?
+    /// True: the app draws a review it sent as a "review" entry. Nil: the desk sends it as the
+    /// "user" entry it was before.
+    public var reviews: Bool?
 
-    public init(id: String, host: String? = nil, n: Int, messages: Bool? = nil) {
+    public init(id: String, host: String? = nil, n: Int, messages: Bool? = nil, reviews: Bool? = nil) {
         self.id = id
         self.host = host
         self.n = n
         self.messages = messages
+        self.reviews = reviews
     }
 }
 
@@ -31,13 +35,15 @@ public struct ChatResume: Codable, Equatable, Sendable {
     public var after: String
     /// ChatOpen's.
     public var messages: Bool?
+    public var reviews: Bool?
 
-    public init(id: String, host: String? = nil, n: Int, after: String, messages: Bool? = nil) {
+    public init(id: String, host: String? = nil, n: Int, after: String, messages: Bool? = nil, reviews: Bool? = nil) {
         self.id = id
         self.host = host
         self.n = n
         self.after = after
         self.messages = messages
+        self.reviews = reviews
     }
 }
 

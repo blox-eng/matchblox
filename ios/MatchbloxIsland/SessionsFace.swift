@@ -8,14 +8,21 @@ struct SessionsLock: View {
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
+        FitsUnder(limit: IslandLook.lockHeight) {
+            face(lean: false)
+            face(lean: true)
+        }
+    }
+
+    private func face(lean: Bool) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            SessionDots(state: m.state, small: false)
+            SessionDots(state: m.state, small: false, rows: lean ? 1 : 2)
             SessionSummary(state: m.state, small: false)
             if let line = IslandLook.lockLines(m.state, names: m.names).first,
                !m.state.needs.isEmpty || IslandLook.stopped(m.state) || m.state.wait > 0 {
                 LineView(line: line, stacked: false)
             }
-            AccountFooter(m: m, small: false)
+            AccountFooter(m: m, small: false, oneRow: lean)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -27,11 +34,24 @@ struct SessionsExpanded: View {
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
+        FitsUnder(limit: IslandLook.expandedHeight) {
+            face(lean: false)
+            face(lean: true)
+        }
+    }
+
+    private func face(lean: Bool) -> some View {
         let line = IslandLook.next(m.state, names: m.names)
-        VStack(alignment: .leading, spacing: 8) {
-            SessionDots(state: m.state, small: false)
-            AccountGrid(accounts: Array(m.state.accounts.prefix(2)),
-                        more: m.state.moreAccounts + max(0, m.state.accounts.count - 2), names: m.names, columns: 2)
+        let row = IslandLook.accountRow(m.state)
+        return VStack(alignment: .leading, spacing: 8) {
+            SessionDots(state: m.state, small: false, rows: lean ? 1 : 2)
+            if lean {
+                AccountGrid(accounts: row.accounts, more: row.more, names: m.names,
+                            columns: IslandLook.lockAccountColumns, showWindow: false)
+            } else {
+                AccountGrid(accounts: Array(m.state.accounts.prefix(2)),
+                            more: m.state.moreAccounts + max(0, m.state.accounts.count - 2), names: m.names, columns: 2)
+            }
             HStack(alignment: .center) {
                 LineView(line: line, stacked: true, size: 14)
                 Spacer(minLength: 10)
@@ -42,24 +62,40 @@ struct SessionsExpanded: View {
     }
 }
 
-/// The Watch Smart Stack and CarPlay: session dots and every account's percentage.
+/// The Watch Smart Stack and CarPlay: session dots and every account's percentage. What does
+/// not fit the screen goes in this order: the second rows, then the accounts.
 struct SessionsSmall: View {
     let m: IslandModel
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SessionDots(state: m.state, small: true)
-            SessionSummary(state: m.state, small: true)
-            AccountFooter(m: m, small: true)
+        FitsUnder(limit: IslandLook.smallHeight) {
+            VStack(alignment: .leading, spacing: 4) {
+                SessionDots(state: m.state, small: true)
+                SessionSummary(state: m.state, small: true)
+                AccountFooter(m: m, small: true)
+            }
+            .padding(8)
+            lean(accounts: true)
+            lean(accounts: false)
         }
-        .padding(8)
+    }
+
+    private func lean(accounts: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SessionDots(state: m.state, small: true, rows: 1)
+            SessionSummary(state: m.state, small: true, oneLine: true)
+            if accounts { AccountFooter(m: m, small: true, oneRow: true) }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
     }
 }
 
 struct SessionSummary: View {
     let state: IslandState
     let small: Bool
+    var oneLine = false
 
     var body: some View {
         let summary = IslandLook.sessionSummary(state)
@@ -67,7 +103,7 @@ struct SessionSummary: View {
             .foregroundStyle(Tokens.fg)
         let detail = Text(summary.detail).font(.system(size: small ? 11 : 13))
             .foregroundStyle(Tokens.muted)
-        if small {
+        if small && !oneLine {
             VStack(alignment: .leading, spacing: 1) {
                 headline
                 if !summary.detail.isEmpty { detail.lineLimit(1).minimumScaleFactor(0.8) }
@@ -85,9 +121,15 @@ struct SessionSummary: View {
 struct AccountFooter: View {
     let m: IslandModel
     let small: Bool
+    var oneRow = false
 
     var body: some View {
-        if !m.state.accounts.isEmpty || m.state.moreAccounts > 0 {
+        if oneRow {
+            let columns = small ? IslandLook.smallAccountColumns : IslandLook.lockAccountColumns
+            let row = IslandLook.accountRow(m.state, columns: columns)
+            AccountGrid(accounts: row.accounts, more: row.more, names: m.names,
+                        columns: columns, size: small ? 10 : 11, showWindow: false)
+        } else if !m.state.accounts.isEmpty || m.state.moreAccounts > 0 {
             Rectangle().fill(Tokens.hair).frame(height: 1)
             AccountGrid(accounts: m.state.accounts, more: m.state.moreAccounts, names: m.names,
                         columns: small ? (m.state.accounts.count > 4 ? 3 : 2) : IslandLook.lockAccountColumns,
@@ -175,6 +217,7 @@ struct CompactDots: View {
 struct SessionDots: View {
     let state: IslandState
     let small: Bool
+    var rows = 2
 
     private var size: CGFloat { CGFloat(IslandLook.dotMetrics(small: small).size) }
     private var gap: CGFloat { CGFloat(IslandLook.dotMetrics(small: small).gap) }
@@ -186,13 +229,13 @@ struct SessionDots: View {
                 row(shown.dots).fixedSize()
             }
             GeometryReader { geo in
-                let rows = IslandLook.dotRows(state, width: Double(geo.size.width), small: small)
+                let dots = IslandLook.dotRows(state, width: Double(geo.size.width), small: small, rows: rows)
                 VStack(alignment: .leading, spacing: gap) {
-                    row(rows.first)
-                    row(rows.second, more: rows.more)
+                    row(dots.first, more: rows == 1 ? dots.more : 0)
+                    if rows > 1 { row(dots.second, more: dots.more) }
                 }
             }
-            .frame(height: size + gap + 14)
+            .frame(height: rows > 1 ? size + gap + 15 : 15) // 15: a `+N`
         }
         .accessibilityHidden(true)
     }

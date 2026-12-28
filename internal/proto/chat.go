@@ -53,6 +53,22 @@ type ChatDestinations struct {
 	// only in a full answer.
 	Now   *ChatDestination `json:"now,omitempty"`
 	State string           `json:"state,omitempty"`
+	// Change is what the session changed, only in a full answer.
+	// ChangeError says why a full answer has no Change.
+	Change      *ChatChange `json:"change,omitempty"`
+	ChangeError string      `json:"change_error,omitempty"`
+}
+
+// ChatChange is a session's change: its branch at Head against Base, the
+// branch the review diffs against, and the review comments kept for Head.
+type ChatChange struct {
+	Branch   string `json:"branch"`
+	Base     string `json:"base"`
+	Head     string `json:"head"`
+	Files    int    `json:"files"`
+	Added    int    `json:"added"`
+	Removed  int    `json:"removed"`
+	Comments int    `json:"comments"`
 }
 
 // ChatHandoff is chat-handoff's Act.Text. Note is one line for the new
@@ -132,6 +148,9 @@ type ChatOpen struct {
 	// Messages: the client draws a "message" entry, with its sender. Without
 	// it such a line comes as the "user" entry it was before.
 	Messages bool `json:"messages,omitempty"`
+	// Reviews: the client draws a "review" entry, a review the app sent.
+	// Without it the review comes as the "user" entry it was before.
+	Reviews bool `json:"reviews,omitempty"`
 }
 
 // ChatResume opens a chat again after a reconnect. After is the last
@@ -141,8 +160,9 @@ type ChatResume struct {
 	Host  string `json:"host,omitempty"`
 	N     int    `json:"n"`
 	After string `json:"after"`
-	// Messages is ChatOpen's.
+	// Messages and Reviews are ChatOpen's.
 	Messages bool `json:"messages,omitempty"`
+	Reviews  bool `json:"reviews,omitempty"`
 }
 
 // ChatOlder asks for N entries before the At in Before.

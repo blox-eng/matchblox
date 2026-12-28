@@ -6,6 +6,24 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Review from the session's sidebar.** In a session's chat on Pocket, the
+  sidebar has three sections: Agent, Change and Ship. Its one gold button
+  is the next act: `Review 3 files`, then `Send 2 comments to hearth-api`.
+  A comment can cover a range of lines, and a review you send shows in the
+  chat as one card. The Mac shows the sections.
+
+### Fixed
+
+- **Watch and island faces fit.** With many sessions or
+  accounts, the Watch, the lock screen and the expanded island were taller
+  than their space, and the system cut them. They now drop the second row
+  of dots and accounts, and count the rest as `+N`.
+- **Unsent reviews keep their comments.** When the agent stopped taking text
+  during a send from Pocket, the app said sent and took the comments away.
+  They now stay, and the app says why.
+
 ## [0.95.1] - 2026-12-28
 
 ### Fixed

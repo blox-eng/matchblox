@@ -199,7 +199,11 @@ func (m *frameModel) reviewSentResult(res proto.Result) tea.Cmd {
 		r.note = "not sent: " + reviewClip(reviewVisible(why), 200)
 		return nil
 	}
-	sent := m.reviewSendAct(proto.ReviewSentPrefix, proto.ReviewAct{}) // the kept comments are sent now
+	var pasted []review.Comment
+	for _, c := range r.sorted() {
+		pasted = append(pasted, *c.kept())
+	}
+	sent := m.reviewSendAct(proto.ReviewSentPrefix, proto.ReviewAct{Sent: pasted}) // these comments are sent now
 	_, hand := m.reviewHand(reviewAct{Act: "sent", Host: r.spec.host, Pane: r.spec.pane, N: r.n})
 	return func() tea.Msg { // the mark goes out before the list ends the pane
 		var lost tea.Msg
@@ -298,7 +302,7 @@ func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 		for _, c := range kept.Unsent {
 			key := storedKey(c)
 			if _, here := r.comments[key]; !here && c.Head == r.diff.head {
-				r.comments[key] = reviewComment{path: c.File, old: c.Old, line: c.Line, removed: c.Side == "old", src: c.Code, text: c.Text}
+				r.comments[key] = reviewComment{path: c.File, old: c.Old, line: c.Line, end: c.End, removed: c.Side == "old", src: c.Code, text: c.Text}
 			}
 		}
 		r.sent, r.to, r.older = kept.Sent, kept.For, nil
@@ -355,16 +359,20 @@ func (m *frameModel) reviewAnswer(prefix string, res proto.Result) tea.Cmd {
 }
 
 // anchor finds the line of c, kept unsent at an older head, in this
-// head's diff: the line of its file and side with its text, the nearest
-// to its old number.
+// head's diff: the line of its file and side with its text, or the lines
+// of its range, the nearest to its old number.
 func (r *reviewPane) anchor(c review.Comment) (string, reviewComment, bool) {
 	for _, f := range r.diff.files {
 		if f.path != c.File || !f.loaded {
 			continue
 		}
 		best, gap := -1, 0
+		code := []string{c.Code}
+		if c.End > c.Line {
+			code = strings.Split(c.Code, "\n")
+		}
 		for i, l := range f.lines {
-			if !l.commentable() || (l.kind == '-') != (c.Side == "old") || l.text != c.Code {
+			if !l.commentable() || (l.kind == '-') != (c.Side == "old") || !runsAt(f.lines[i:], code) {
 				continue
 			}
 			if d := abs(l.number() - c.Line); best < 0 || d < gap {
@@ -375,9 +383,32 @@ func (r *reviewPane) anchor(c review.Comment) (string, reviewComment, bool) {
 			break
 		}
 		l := f.lines[best]
-		return commentKey(f.path, l), reviewComment{path: f.path, old: f.old, line: l.number(), removed: l.kind == '-', src: l.text, text: c.Text}, true
+		rc := reviewComment{path: f.path, old: f.old, line: l.number(), removed: l.kind == '-', src: c.Code, text: c.Text}
+		if len(code) > 1 {
+			rc.end = rc.line + len(code) - 1
+		}
+		return commentKey(f.path, l), rc, true
 	}
 	return "", reviewComment{}, false
+}
+
+// runsAt: code is the text of lines from the first on, on its side, with
+// no line number left out.
+func runsAt(lines []reviewLine, code []string) bool {
+	first := lines[0]
+	n := 0
+	for _, l := range lines {
+		if !l.commentable() || (l.kind == '-') != (first.kind == '-') {
+			continue
+		}
+		if l.text != code[n] || l.number() != first.number()+n {
+			return false
+		}
+		if n++; n == len(code) {
+			return true
+		}
+	}
+	return false
 }
 
 // storedKey is the commentKey of a kept comment.
@@ -394,7 +425,7 @@ func (c reviewComment) kept() *review.Comment {
 	if c.removed {
 		side = "old"
 	}
-	return &review.Comment{File: c.path, Old: c.old, Line: c.line, Side: side, Code: c.src, Text: c.text}
+	return &review.Comment{File: c.path, Old: c.old, Line: c.line, End: c.end, Side: side, Code: c.src, Text: c.text}
 }
 
 func reviewShort(sha string) string { return sha[:min(7, len(sha))] }
@@ -724,6 +755,9 @@ func (m frameModel) fieldKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			l := f.lines[r.cur]
 			key := commentKey(f.path, l)
 			c := reviewComment{path: f.path, old: f.old, line: l.number(), removed: l.kind == '-', src: l.text, text: text}
+			if was, ok := r.comments[key]; ok && was.end != 0 { // a range from the phone keeps its lines
+				c.end, c.src = was.end, was.src
+			}
 			if text == "" {
 				delete(r.comments, key) // an empty comment takes the line's comment away
 				delete(r.unsaved, key)
@@ -880,7 +914,7 @@ const reviewSentMax = 6
 func (m frameModel) reviewSentRows(w int) []string {
 	var rows []string
 	comment := func(c review.Comment) string {
-		where := reviewComment{path: c.File, old: c.Old, line: c.Line, removed: c.Side == "old"}.where()
+		where := reviewComment{path: c.File, old: c.Old, line: c.Line, end: c.End, removed: c.Side == "old"}.where()
 		return m.st.faint.Render(fit("   "+reviewVisible(where)+" · "+reviewClip(reviewVisible(c.Text), 200), w))
 	}
 	for i, c := range m.rev.older {

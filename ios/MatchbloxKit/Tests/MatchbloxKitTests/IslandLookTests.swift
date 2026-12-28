@@ -4,6 +4,38 @@ import XCTest
 import struct MatchbloxKit.Host
 
 final class IslandLookTests: XCTestCase {
+    /// One row of dots: all of them when they fit, else the ones beside their `+N`, in the width.
+    func testOneRowOfDots() {
+        let s = state(String(repeating: "b", count: 40), more: 3)
+        for (width, small) in [(136.0, true), (339.0, false), (468.0, false)] {
+            let rows = IslandLook.dotRows(s, width: width, small: small, rows: 1)
+            let (size, gap) = IslandLook.dotMetrics(small: small)
+            XCTAssertTrue(rows.second.isEmpty)
+            XCTAssertGreaterThan(rows.first.count, 5)
+            XCTAssertEqual(rows.first.count + rows.more, 43)
+            let suffix = Double(String(rows.more).count + 1) * 7.5
+            XCTAssertLessThanOrEqual(Double(rows.first.count) * (size + gap) + suffix, width)
+        }
+        let few = IslandLook.dotRows(state("wbi"), width: 136, small: true, rows: 1)
+        XCTAssertEqual(few.first, [.waits, .works, .idle])
+        XCTAssertEqual(few.more, 0)
+    }
+
+    /// One row of accounts: four cells, the last `+N` when there are more.
+    func testOneRowOfAccounts() {
+        var s = state("wbi")
+        let account = { (n: Int) in AccountUse(n: n, windows: [WindowUse(name: "5h", pct: 20)], lasts: true) }
+        s.accounts = (1...4).map(account)
+        XCTAssertEqual(IslandLook.accountRow(s).accounts.count, 4)
+        XCTAssertEqual(IslandLook.accountRow(s).more, 0)
+        let small = IslandLook.accountRow(s, columns: IslandLook.smallAccountColumns)
+        XCTAssertEqual(small.accounts.map(\.n), [1, 2])
+        XCTAssertEqual(small.more, 2)
+        s.moreAccounts = 2
+        XCTAssertEqual(IslandLook.accountRow(s).accounts.count, 3)
+        XCTAssertEqual(IslandLook.accountRow(s).more, 3)
+    }
+
     let utc = TimeZone(identifier: "UTC")!
     let names = IslandNames(sessions: [3: "api"], accounts: [1: "Max"], machines: ["0badc0de": "build-box"])
 

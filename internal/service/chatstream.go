@@ -15,6 +15,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/chat"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/segments"
 )
@@ -80,10 +81,16 @@ type chatStream struct {
 	n    int
 	// messages: the client draws message entries (proto.ChatOpen).
 	messages bool
-	cancel   context.CancelFunc
-	done     chan struct{} // closed when the follow ends
-	mu       sync.Mutex
-	hist     *chat.History // under mu: a replaced file replaces it
+	// reviews: the client draws review entries; reviewStore is the store
+	// of x's repository, named at the first review line, and reviewTried
+	// when git was last asked for it.
+	reviews     bool
+	reviewStore *review.Store
+	reviewTried time.Time
+	cancel      context.CancelFunc
+	done        chan struct{} // closed when the follow ends
+	mu          sync.Mutex
+	hist        *chat.History // under mu: a replaced file replaces it
 }
 
 // chatFollow is where a stream follows its newest transcript. Entries at
@@ -190,7 +197,7 @@ func (s *Service) chatOpen(connCtx context.Context, cl *client, device string, r
 	b := make([]byte, 16)
 	_, _ = rand.Read(b) // crypto/rand never returns an error: it crashes the program instead
 	ctx, cancel := context.WithCancel(connCtx)
-	st := &chatStream{id: hex.EncodeToString(b), cl: cl, device: device, x: x, pid: x.PID, n: chatSize(req.N), messages: req.Messages, cancel: cancel, done: make(chan struct{})}
+	st := &chatStream{id: hex.EncodeToString(b), cl: cl, device: device, x: x, pid: x.PID, n: chatSize(req.N), messages: req.Messages, reviews: req.Reviews, cancel: cancel, done: make(chan struct{})}
 	w, fol := s.chatTail(st)
 	out := proto.ChatEntries{Stream: st.id, Entries: chat.Wire(w.Entries), More: w.More}
 	if at, id, ok := strings.Cut(req.After, "|"); ok {

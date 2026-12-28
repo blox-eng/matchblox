@@ -11,18 +11,21 @@ struct UsageLock: View {
     init(_ m: IslandModel) { self.m = m }
 
     var body: some View {
+        FitsUnder(limit: IslandLook.lockHeight) {
+            face(allWindows: true)
+            face(allWindows: false)
+        }
+    }
+
+    private func face(allWindows: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 HostLine(label: m.label)
                 Spacer(minLength: 10)
                 UsageCounts(state: m.state)
             }
-            ViewThatFits(in: .vertical) {
-                AccountGrid(accounts: m.state.accounts, more: m.state.moreAccounts, names: m.names,
-                            columns: IslandLook.lockAccountColumns, allWindows: true)
-                AccountGrid(accounts: m.state.accounts, more: m.state.moreAccounts, names: m.names,
-                            columns: IslandLook.lockAccountColumns)
-            }
+            AccountGrid(accounts: m.state.accounts, more: m.state.moreAccounts, names: m.names,
+                        columns: IslandLook.lockAccountColumns, allWindows: allWindows)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -33,12 +36,28 @@ struct UsageExpanded: View {
     let m: IslandModel
     init(_ m: IslandModel) { self.m = m }
 
+    /// The bars of the accounts, else those with no button (a tap opens the same), else each
+    /// account's percentages: two accounts' bars are taller than the island.
     var body: some View {
+        FitsUnder(limit: IslandLook.expandedHeight) {
+            face(bars: true, button: true)
+            face(bars: true, button: false)
+            face(bars: false, button: true)
+        }
+    }
+
+    private func face(bars: Bool, button: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(m.state.accounts.prefix(2).enumerated()), id: \.offset) { _, a in
-                AccountBlock(account: a, names: m.names, now: m.now)
+            if bars {
+                ForEach(Array(m.state.accounts.prefix(2).enumerated()), id: \.offset) { _, a in
+                    AccountBlock(account: a, names: m.names, now: m.now)
+                }
+            } else {
+                let row = IslandLook.accountRow(m.state)
+                AccountGrid(accounts: row.accounts, more: row.more, names: m.names,
+                            columns: IslandLook.lockAccountColumns, allWindows: true)
             }
-            if let link = m.link {
+            if button, let link = m.link {
                 HStack {
                     Spacer()
                     IslandButton(title: "Open", link: link)

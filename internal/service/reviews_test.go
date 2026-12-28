@@ -448,6 +448,7 @@ func reviewActWorld(t *testing.T) (*scanWorld, *muxtest.Fake) {
 	fake := &muxtest.Fake{}
 	w.s.Mux = fake
 	w.s.Actions.Run = func([]string) error { return nil }
+	w.s.Actions.Check = nil // the process of the fake session is not on this machine
 	hs, err := holds.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

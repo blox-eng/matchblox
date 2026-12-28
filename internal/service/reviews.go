@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/blox-eng/matchblox/internal/config"
 	"github.com/blox-eng/matchblox/internal/gitread"
@@ -1319,11 +1320,19 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	}
 	var in proto.ReviewAct // the read names no card: it reads CardOf's
 	parsed := json.Unmarshal([]byte(a.Text), &in) == nil
+	if in.Session != "" {
+		if y, ok := s.sessionOfPhoneID(in.Session); !ok || y.Pane != x.Pane || y.PID != x.PID {
+			return proto.Result{Err: "the session of this review ended · open the chat again"}
+		}
+	}
 	s.mu.Lock()
 	card, carded := review.CardAt(s.cur.Reviews, x.Pane, x.Name, in.Branch, in.Head)
 	s.mu.Unlock()
 	if carded && card.Dir != "" { // as checkoutOf, of the card the act names
 		x.Cwd = card.Dir
+	}
+	if x.Cwd == "" { // its real path is the service's own folder
+		return proto.Result{Err: "the folder of " + x.Name + " is not known"}
 	}
 	x.Cwd = realPath(x.Cwd)
 	ctx, cancel := context.WithTimeout(ctx, reviewMatchTimeout)
@@ -1369,13 +1378,7 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 	if in.Branch != "" && in.Branch != branch {
 		return changed
 	}
-	repo := card.Repo // the repository the card's remote is
-	if !carded || repo == "" {
-		repo = review.RepoKey(ctx, run, x.Cwd)
-		if to, err := s.reviewFor(ctx, git, x, card, branch); err == nil {
-			repo = repoOf(to.URL, repo) // the repository the push goes to, as the scan reads it
-		}
-	}
+	repo := s.reviewRepo(ctx, run, git, x, card, branch)
 	store, err := review.Open(s.reviewsRoot(), repo, branch)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
@@ -1395,6 +1398,12 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		c := in.Comment
 		if c == nil || c.File == "" || c.Line < 1 || c.Side != "old" && c.Side != "new" {
 			return proto.Result{Err: "the comment names no line"}
+		}
+		if c.End == c.Line {
+			c.End = 0
+		}
+		if c.End != 0 && (c.End < c.Line || c.End-c.Line >= review.MaxRange) {
+			return proto.Result{Err: fmt.Sprintf("the comment's lines do not read: %d to %d", c.Line, c.End)}
 		}
 		c.Head, c.At = head, s.now().UTC()
 		if in.Was != nil {
@@ -1428,6 +1437,17 @@ func (s *Service) reviewAct(ctx context.Context, a proto.Act, prefix, pane strin
 		}
 		return res
 	case proto.ReviewSentPrefix:
+		if len(in.Sent) > 0 { // what the console pasted, not what came since
+			cs := slices.DeleteFunc(store.Unsent(head), func(c review.Comment) bool { return !slices.ContainsFunc(in.Sent, c.SameText) })
+			if len(cs) == 0 {
+				return proto.Result{}
+			}
+			if err := store.SentPaste(review.Entry{Head: head, Comments: cs}); err != nil {
+				return proto.Result{Err: err.Error()}
+			}
+			s.learnAfterSend(repo)
+			return proto.Result{}
+		}
 		if err := store.Sent(head); errors.Is(err, review.ErrNothingToSend) {
 			return proto.Result{}
 		} else if err != nil {
@@ -1523,6 +1543,19 @@ const (
 	reviewReadMaxBody  = 4 << 20
 )
 
+// reviewRepo is the repository the review of x on branch is kept for: the
+// card's remote, else the repository the push goes to, as the scan reads it.
+func (s *Service) reviewRepo(ctx context.Context, run gitscan.Runner, git func(...string) (string, error), x sample.Session, card review.Summary, branch string) string {
+	if card.Repo != "" {
+		return card.Repo
+	}
+	repo := review.RepoKey(ctx, run, x.Cwd)
+	if to, err := s.reviewFor(ctx, git, x, card, branch); err == nil {
+		repo = repoOf(to.URL, repo)
+	}
+	return repo
+}
+
 // reviewTooLarge is the read's note when some file went without its hunks
 // or some file or commit is not listed.
 const reviewTooLarge = "the change is too large to send whole · open files one by one"
@@ -1563,7 +1596,7 @@ func (s *Service) reviewRead(ctx context.Context, run gitscan.Runner, git func(.
 		return proto.Result{Err: "No changes to review: git cannot read " + x.Name + "."}
 	}
 	r.Session, r.Branch, r.Note = x.Name, branch, note
-	raw, err := fitReviewRead(proto.ReviewRead{Dir: dir, Against: against, Review: r}, reviewReadMaxBody)
+	raw, err := fitReviewRead(proto.ReviewRead{Dir: dir, Against: against, Review: r, Ranges: true}, reviewReadMaxBody)
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
@@ -1653,8 +1686,12 @@ func fitReviewRead(read proto.ReviewRead, max int) ([]byte, error) {
 
 // reviewSend pastes the comments kept unsent at head to x's agent, as the
 // desk's review does, and moves them to the history once the paste went.
-// base is the card's, "" none.
+// base is the card's, "" none. A paste that did not go whole keeps them.
 func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, error), x sample.Session, store *review.Store, head, base string) proto.Result {
+	defer s.reviewSends.lock(x.Pane)() // a second send at the same time finds nothing to send
+	if ctx.Err() != nil {
+		return proto.Result{Err: "another send to " + x.Name + " took too long · try again"}
+	}
 	cs := store.Unsent(head)
 	if len(cs) == 0 {
 		return proto.Result{Err: "no comments to send"}
@@ -1669,11 +1706,17 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 	}
 	s.typingActs.add()
 	defer s.typingActs.done()
-	if res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text}); res.Err != "" {
+	send := review.Entry{Kind: "send", Head: head, Comments: cs, Paste: lineSum(text), Against: against, At: s.now().UTC()}
+	defer s.reviewSends.began(send)() // the chat can show the line before the history has it
+	res := refusedStep(s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text, PID: x.PID, Start: x.Start}))
+	if res.Err != "" {
+		if len(res.Ran) > 0 {
+			res.Err = "the review is in the prompt of " + x.Name + ", not entered: " + res.Err
+		}
 		return res
 	}
-	if err := store.Sent(head); err != nil && !errors.Is(err, review.ErrNothingToSend) {
-		return proto.Result{Note: plural(len(cs), "comment") + " went to " + x.Name + " · the history did not keep them: " + err.Error()}
+	if err := store.SentPaste(send); err != nil {
+		return proto.Result{Note: fmt.Sprintf("%d %s", len(cs), plural(len(cs), "comment")) + " went to " + x.Name + " · the history did not keep them: " + err.Error()}
 	}
 	return proto.Result{}
 }
@@ -1681,13 +1724,69 @@ func (s *Service) reviewSend(ctx context.Context, git func(...string) (string, e
 // reviewText is the paste of a review's comments, in the desk's words.
 func reviewText(name, against string, cs []review.Comment) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Review of %s against %s: %s.\n", name, against, plural(len(cs), "comment"))
+	fmt.Fprintf(&b, reviewLead+"%s against %s: %d %s.\n", name, against, len(cs), plural(len(cs), "comment"))
 	for i, c := range cs {
-		where := c.File + ":" + fmt.Sprint(c.Line)
+		where := printed(c.File) + ":" + fmt.Sprint(c.Line)
+		if c.End > c.Line {
+			where += "-" + fmt.Sprint(c.End)
+		}
 		if c.Side == "old" {
 			where += " (removed)"
 		}
-		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, where, clipRunes(c.Code, 300), clipRunes(c.Text, 500))
+		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, where, indented(review.ClipCode(c.Code, 300)), indented(clipRunes(strings.TrimSpace(c.Text), 500)))
+	}
+	return b.String()
+}
+
+// indented keeps each line of s under its comment, each break of any kind
+// a new line, so no line of the code or the text reads as the next comment.
+// A blank line stays blank.
+func indented(s string) string {
+	lines := strings.Split(lineBreaks.Replace(s), "\n")
+	for i, line := range lines {
+		if lines[i] = printed(line); i > 0 && line != "" {
+			lines[i] = "   " + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+var lineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
+// printed is s with every character the reader cannot see shown as
+// <U+XXXX>: what the agent reads is what the phone sent. It keeps a tab,
+// what prints, and spaces. A joiner stays only alone between two visible
+// characters, and an emoji's selector only once after one, as emoji are
+// made; a control, a line break, a tag, any other selector, a character
+// that turns text around or one that shows nothing shows as its code.
+func printed(s string) string {
+	rs := []rune(s)
+	shown := func(i int) bool { // a character the reader sees
+		if i < 0 || i >= len(rs) {
+			return false
+		}
+		r := rs[i]
+		return unicode.IsPrint(r) && r != '\u2800' &&
+			!unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+	}
+	var b strings.Builder
+	for i, r := range rs {
+		keep := r == '\t' || unicode.Is(unicode.Zs, r) || shown(i)
+		switch r {
+		case '\u200c', '\u200d':
+			before := i - 1
+			if before > 0 && (rs[before] == '\ufe0f' || rs[before] == '\ufe0e') && shown(before-1) {
+				before-- // an emoji's selector, as in 🏳️‍🌈
+			}
+			keep = shown(before) && shown(i+1)
+		case '\ufe0e', '\ufe0f':
+			keep = shown(i - 1)
+		}
+		if keep {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, "<U+%04X>", r)
+		}
 	}
 	return b.String()
 }
@@ -1784,7 +1883,7 @@ func (s *Service) reviewOK(ctx context.Context, x sample.Session, store *review.
 	case head == zeroSHA:
 		text = "review ok · delete " + to.Branch
 	}
-	res := s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text})
+	res := refusedStep(s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text, PID: x.PID, Start: x.Start}))
 	if res.Err != "" {
 		return proto.Result{Note: "ok to push " + short + " is kept · " + x.Name + " was not told: " + res.Err}
 	}

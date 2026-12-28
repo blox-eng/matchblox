@@ -36,6 +36,8 @@ public struct ChatDemo {
         case chose(String)
         /// The plan the agent put up, as the transcript keeps it.
         case plan(String)
+        /// A review the app sent, as the host's review entry carries it.
+        case review(extra: [String: String], text: String)
     }
 
     /// The demo agent's todo list, worked through one item at a time.
@@ -136,7 +138,27 @@ public struct ChatDemo {
     }
     public private(set) var entries: [Entry] = [
         .message(nil, "Fix the retry loop. Retry timeouts only, and keep the three-attempt limit."),
-        .message(.claude, "The client now retries timeouts only. It stops after three attempts. The timeout test passes.")
+        .message(.claude, "The client now retries timeouts only. It stops after three attempts. The timeout test passes."),
+        .review(
+            extra: [
+                "against": "main", "comments": "2",
+                "time": "2026-12-27T10:12:00Z",
+            ],
+            text: """
+            Review of api-fix against main: 2 comments.
+
+            1. internal/retry/retry.go:42-45
+               if attempt == 3 {
+                   return err
+               }
+               Name the limit, and say why three.
+
+            2. internal/retry/retry_test.go:18
+               t.Run("timeout", func(t *testing.T) {
+               Add the HTTP 401 case.
+            """
+        ),
+        .message(.claude, "Both comments are in. The limit is maxAttempts, with the reason above it, and the HTTP 401 case has a test."),
     ]
 
     public init() {}

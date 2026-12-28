@@ -548,6 +548,7 @@ final class HostLinkCoreTests: XCTestCase {
         XCTAssertEqual(body["n"] as? Int, 40)
         XCTAssertNil(body["host"])
         XCTAssertEqual(body["messages"] as? Bool, true, "the app draws messages between agents")
+        XCTAssertEqual(body["reviews"] as? Bool, true, "the app draws the reviews it sent")
         let request = try XCTUnwrap(open["id"] as? String)
         let window = ChatEntries(stream: "c1", entries: [ChatEntry(id: "u1#0", at: "7:0", kind: "user", text: "hi", segment: 7)], more: true)
         await link.say(try envelope("chat-entries", id: request, window))
@@ -568,6 +569,8 @@ final class HostLinkCoreTests: XCTestCase {
         let resume = try XCTUnwrap(resumes.first?["body"] as? [String: Any])
         XCTAssertEqual(resume["id"] as? String, id)
         XCTAssertEqual(resume["after"] as? String, "7:90|u2#0")
+        XCTAssertEqual(resume["messages"] as? Bool, true)
+        XCTAssertEqual(resume["reviews"] as? Bool, true)
         withExtendedLifetime(chat) {}
     }
 

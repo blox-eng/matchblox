@@ -385,6 +385,12 @@ type ReviewAct struct {
 	Dir     string          `json:"dir"`
 	Comment *review.Comment `json:"comment,omitempty"`
 	Typed   string          `json:"typed,omitempty"` // discard: what the owner typed to confirm
+	// Sent: the comments the console pasted, for review-sent; none from an
+	// old one, which marks every comment at the head.
+	Sent []review.Comment `json:"sent,omitempty"`
+	// Session: the phone id of the session the review was opened on, "" from
+	// a card or an old app. Another session in its pane is refused.
+	Session string `json:"session,omitempty"`
 	// Was: a comment kept unsent at an older head that Comment, its line
 	// found again at this head, takes the place of.
 	Was *review.Comment `json:"was,omitempty"`
@@ -414,6 +420,8 @@ type ReviewRead struct {
 	Dir     string        `json:"dir"`
 	Against string        `json:"against"`
 	Review  review.Review `json:"review"`
+	// Ranges: the host keeps a comment on a range of lines (Comment.End).
+	Ranges bool `json:"ranges,omitempty"`
 }
 
 // ReviewComments is the Body of a review-comments read: the comments at

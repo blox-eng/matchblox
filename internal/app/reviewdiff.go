@@ -523,20 +523,28 @@ type reviewComment struct {
 	path    string
 	old     string
 	line    int
+	end     int // the last line of a range kept from the phone, 0 none
 	removed bool
 	src     string
 	text    string
 }
 
 func (c reviewComment) where() string {
+	lines := strconv.Itoa(c.line)
+	if c.end > c.line {
+		lines += "-" + strconv.Itoa(c.end)
+	}
 	if c.removed {
 		path := c.path
 		if c.old != "" {
 			path = c.old
 		}
-		return path + ":" + strconv.Itoa(c.line) + " (a removed line)"
+		if c.end > c.line {
+			return path + ":" + lines + " (removed lines)"
+		}
+		return path + ":" + lines + " (a removed line)"
 	}
-	return c.path + ":" + strconv.Itoa(c.line)
+	return c.path + ":" + lines
 }
 
 // reviewText is the message the review sends: each comment with its
@@ -545,9 +553,23 @@ func reviewText(name, against string, comments []reviewComment) string {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "Review of %s against %s: %s.\n", reviewVisible(name), reviewVisible(against), plural(len(comments), "comment"))
 	for i, c := range comments {
-		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, reviewVisible(c.where()), reviewClip(reviewVisible(c.src), 300), reviewClip(reviewVisible(c.text), 500))
+		fmt.Fprintf(&b, "\n%d. %s\n   %s\n   %s\n", i+1, reviewVisible(c.where()), c.code(), reviewClip(reviewVisible(c.text), 500))
 	}
 	return b.String()
+}
+
+// code is the source under c, each line of a range visible and indented.
+func (c reviewComment) code() string {
+	if c.end <= c.line {
+		return reviewClip(reviewVisible(c.src), 300)
+	}
+	lines := strings.Split(review.ClipCode(c.src, 300), "\n")
+	for i, l := range lines {
+		if lines[i] = reviewVisible(l); i > 0 && l != "" {
+			lines[i] = "   " + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func reviewClip(s string, n int) string {

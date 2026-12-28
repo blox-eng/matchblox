@@ -544,6 +544,8 @@ func TestTwoCommentsSendOnePaste(t *testing.T) {
 	_ = f
 	if sent := d.actsOn(proto.ReviewSentPrefix); len(sent) != 1 || sent[0].RecID != proto.ReviewSentPrefix+"%7" {
 		t.Fatalf("the kept comments were not marked sent: %+v", sent)
+	} else if in := reviewOf(t, sent[0]); len(in.Sent) != 2 || in.Sent[0].Text != "name this" {
+		t.Fatalf("the act names %+v, want the two it pasted", in.Sent)
 	}
 	d.poll(t)
 	if got := d.m.flash; got != "sent a review of 2 comments to ux-pass · now in WORKING" {
@@ -1857,6 +1859,25 @@ func TestUnsentCommentsFollowTheChange(t *testing.T) {
 	}
 	if text := frameText(f); strings.Contains(text, "unsent at") || !strings.Contains(lastLine(text), "2 comments") {
 		t.Fatalf("the pane:\n%s", text)
+	}
+}
+
+// A range kept from the phone follows the change with all its lines, or
+// not at all, and the console sends each of them.
+func TestARangeFollowsTheChange(t *testing.T) {
+	lines := []reviewLine{{kind: ' ', text: "x", old: 1, new: 1}, {kind: '+', text: "a", new: 2}, {kind: '-', text: "gone", old: 2}, {kind: '+', text: "", new: 3}, {kind: '+', text: "c", new: 4}}
+	r := &reviewPane{diff: &reviewDiff{files: []reviewFile{{path: "a.go", loaded: true, lines: lines}}}}
+	c := review.Comment{File: "a.go", Line: 12, End: 14, Side: "new", Code: "a\n\nc", Text: "why"}
+	_, rc, ok := r.anchor(c)
+	if !ok || rc.line != 2 || rc.end != 4 || rc.kept().End != 4 || rc.kept().Code != c.Code {
+		t.Fatalf("anchor %+v, %v", rc, ok)
+	}
+	if text := reviewText("ux-pass", "main", []reviewComment{rc}); !strings.Contains(text, "1. a.go:2-4\n   a\n\n   c\n   why\n") {
+		t.Fatalf("text:\n%s", text)
+	}
+	c.Code = "a\n\nd"
+	if _, rc, ok := r.anchor(c); ok {
+		t.Fatalf("a range with another last line is at %+v", rc)
 	}
 }
 

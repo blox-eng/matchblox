@@ -142,19 +142,40 @@ public enum IslandLook {
         small ? (8, 4) : (11, 5)
     }
 
-    /// Small surfaces fill the first row. The phone balances two rows when all dots fit.
-    public static func dotRows(_ state: IslandState, width: Double, small: Bool)
+    /// The most points a face draws in: past it the system cuts the view. The lock screen's is
+    /// Apple's. The expanded island's 160 hold the camera's row and the margins too, so its lower
+    /// part gets what is left. The small face is a widget of the Watch, 69.5 on the smallest and
+    /// 81.5 on the largest: the system says which.
+    public static let lockHeight = 160.0
+    public static let expandedHeight = 104.0
+    public static let smallHeight = 81.5
+
+    /// The small face's accounts in a row: its narrowest screen has no width for four.
+    public static let smallAccountColumns = 3
+
+    /// The accounts of one row of `columns` cells, and how many it leaves to `+N`, which takes
+    /// a cell.
+    public static func accountRow(_ s: IslandState, columns: Int = lockAccountColumns) -> (accounts: [AccountUse], more: Int) {
+        let all = s.accounts.count + s.moreAccounts
+        let shown = all <= columns ? s.accounts : Array(s.accounts.prefix(columns - 1))
+        return (shown, all - shown.count)
+    }
+
+    /// Small surfaces fill the first row. The phone balances two rows when all dots fit. With
+    /// `rows` 1, the one row holds the dots that fit and the count of the rest.
+    public static func dotRows(_ state: IslandState, width: Double, small: Bool, rows: Int = 2)
         -> (first: [Dot], second: [Dot], more: Int) {
         let (size, gap) = dotMetrics(small: small)
         let pitch = size + gap
         let capacity = max(0, Int((width + gap) / pitch))
         let all = dots(state)
         let left = state.dots.isEmpty ? 0 : state.more
-        var slots = min(glanceDots, capacity * 2, all.count)
+        let full = capacity * (rows - 1) // the slots before the last row
+        var slots = min(glanceDots, capacity * rows, all.count)
         // Reserve the suffix only on the last row, including when its digit count changes.
-        while slots > capacity && slots < all.count + left {
+        while slots > full && slots < all.count + left {
             let suffix = Double(String(all.count + left - slots).count + 1) * 7.5
-            if Double(slots - capacity) * pitch + suffix <= width { break }
+            if Double(slots - full) * pitch + suffix <= width { break }
             slots -= 1
         }
         let shown = capped(all, max: slots)

@@ -100,24 +100,31 @@ public struct ChatDestinations: Decodable, Sendable {
     public let now: ChatDestination?
     /// `rests`, `works` or `asks`; empty from an older host.
     public let state: String
+    /// What the session changed; nil from an older host, or with `changeError` when the host
+    /// could not read it.
+    public let change: ChatChange?
+    public let changeError: String
 
     /// The host named every account, its login and its limits.
     public var isFull: Bool { now != nil }
 
     public init(
         pane: String, choices: [ChatDestination], pullRequests: [ChatPullRequest]? = nil, now: ChatDestination? = nil,
-        state: String = ""
+        state: String = "", change: ChatChange? = nil, changeError: String = ""
     ) {
         self.pane = pane
         self.choices = choices
         self.pullRequests = pullRequests
         self.now = now
         self.state = state
+        self.change = change
+        self.changeError = changeError
     }
 
     enum CodingKeys: String, CodingKey {
-        case pane, choices, now, state
+        case pane, choices, now, state, change
         case pullRequests = "pull_requests"
+        case changeError = "change_error"
     }
 
     public init(from decoder: Decoder) throws {
@@ -127,6 +134,30 @@ public struct ChatDestinations: Decodable, Sendable {
         pullRequests = try c.decodeIfPresent([ChatPullRequest].self, forKey: .pullRequests)
         now = try c.decodeIfPresent(ChatDestination.self, forKey: .now)
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
+        change = try c.decodeIfPresent(ChatChange.self, forKey: .change)
+        changeError = try c.decodeIfPresent(String.self, forKey: .changeError) ?? ""
+    }
+}
+
+/// A session's change (`proto.ChatChange`): its branch at `head` against `base`, and the
+/// review comments kept for `head`.
+public struct ChatChange: Decodable, Equatable, Sendable {
+    public let branch: String
+    public let base: String
+    public let head: String
+    public let files: Int
+    public let added: Int
+    public let removed: Int
+    public let comments: Int
+
+    public init(branch: String, base: String, head: String, files: Int, added: Int, removed: Int, comments: Int) {
+        self.branch = branch
+        self.base = base
+        self.head = head
+        self.files = files
+        self.added = added
+        self.removed = removed
+        self.comments = comments
     }
 }
 
@@ -180,6 +211,15 @@ public struct ChatPullRequest: Decodable, Hashable, Sendable {
     public let url: String
     public let status: String
     public let failed: String?
+
+    public init(repo: String, number: Int, title: String, url: String, status: String, failed: String? = nil) {
+        self.repo = repo
+        self.number = number
+        self.title = title
+        self.url = url
+        self.status = status
+        self.failed = failed
+    }
 
     public var webURL: URL? {
         guard let link = URL(string: url), link.scheme == "https", link.host == "github.com" else { return nil }

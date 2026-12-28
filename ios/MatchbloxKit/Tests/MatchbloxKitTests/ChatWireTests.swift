@@ -52,6 +52,29 @@ final class ChatWireTests: XCTestCase {
         XCTAssertEqual(try keys(ChatResume(id: "a1b2c3d4e5f6", host: "build-box", n: 40, after: "1:2|u1#0")), ["id", "host", "n", "after"])
     }
 
+    /// The app asks for the reviews it sent: `"reviews":true`, as proto.ChatOpen reads it.
+    func testChatAsksForReviews() throws {
+        XCTAssertEqual(try keys(ChatOpen(id: "a1", n: 40, messages: true, reviews: true)), ["id", "n", "messages", "reviews"])
+        XCTAssertEqual(
+            try keys(ChatResume(id: "a1", n: 40, after: "1:2|u1#0", messages: true, reviews: true)),
+            ["id", "n", "after", "messages", "reviews"]
+        )
+    }
+
+    /// A full chat-destinations names the session's change (`proto.ChatChange`), or why it has
+    /// none; an older host sends neither.
+    func testDestinationsReadTheChange() throws {
+        let full = try decode(ChatDestinations.self, #"{"pane":"%1","choices":[],"state":"rests","change":{"branch":"fix/retry","base":"main","head":"a1b2c3d4","files":2,"added":3,"removed":1,"comments":0}}"#)
+        XCTAssertEqual(full.change, ChatChange(branch: "fix/retry", base: "main", head: "a1b2c3d4", files: 2, added: 3, removed: 1, comments: 0))
+        XCTAssertEqual(full.changeError, "")
+        let unread = try decode(ChatDestinations.self, #"{"pane":"%1","choices":[],"change_error":"Git cannot read the change of api."}"#)
+        XCTAssertNil(unread.change)
+        XCTAssertEqual(unread.changeError, "Git cannot read the change of api.")
+        let old = try decode(ChatDestinations.self, #"{"pane":"%1","choices":[]}"#)
+        XCTAssertNil(old.change)
+        XCTAssertEqual(old.changeError, "")
+    }
+
     /// The app asks for messages between agents: `"messages":true`, as proto.ChatOpen reads it.
     func testChatAsksForMessages() throws {
         XCTAssertEqual(try keys(ChatOpen(id: "a1", n: 40, messages: true)), ["id", "n", "messages"])

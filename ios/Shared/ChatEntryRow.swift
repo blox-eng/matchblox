@@ -25,7 +25,7 @@ struct ChatRow: Identifiable {
             if entry.kind == "todo" { continue }
             if entry.kind == "result", let call = entry.extra["call"], calls.contains(call) { continue }
             let result = entry.isCall ? entry.extra["call"].flatMap { results[$0] } : nil
-            let startsTurn = entry.kind == "assistant" && (previous == nil || previous == "user" || previous == "message" || previous == "divider")
+            let startsTurn = entry.kind == "assistant" && (previous == nil || previous == "user" || previous == "message" || previous == "review" || previous == "divider")
             rows.append(ChatRow(entry: entry, result: result, startsTurn: startsTurn))
             previous = entry.kind
         }
@@ -52,7 +52,7 @@ struct ChatEntryRow: View {
         switch entry.kind {
         case "user":
             ChatUserBubble(text: entry.text)
-        case "message":
+        case "message", "review":
             ChatMessageCard(entry: entry)
         case "assistant":
             VStack(alignment: .leading, spacing: 6) {
@@ -159,17 +159,17 @@ struct ChatEntryRow: View {
     }
 }
 
-/// A message of the person's, on the right. One sent from here shows at once, faded with a
-/// clock until the transcript has it, red with Retry when it did not go, and with a quiet line
-/// when it went but the transcript does not have it yet.
-/// A line another agent sent with `matchblox send`: who to whom, when, and the whole text. A
-/// long one shows its first lines and opens in place.
+/// A line another agent sent with `matchblox send`, who to whom, or a review the app sent, set in
+/// from the left as the builder's lines are: when, and the whole text. A long one shows its first
+/// lines and opens in place.
 struct ChatMessageCard: View {
     let entry: ChatEntry
     @State private var open = false
 
     private static let shownLines = 6
-    private var long: Bool { entry.text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.shownLines }
+    private var review: Bool { entry.kind == "review" }
+    private var text: String { review ? ChatText.reviewBody(entry.text) : entry.text }
+    private var long: Bool { text.split(separator: "\n", omittingEmptySubsequences: false).count > Self.shownLines }
 
     private var time: String? {
         guard let raw = entry.extra["time"], let date = try? Date(raw, strategy: .iso8601) else { return nil }
@@ -179,13 +179,19 @@ struct ChatMessageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: "arrow.left.arrow.right").font(.caption2)
-                Text(ChatText.messageHeader(entry.extra)).font(.caption.weight(.semibold)).lineLimit(1)
+                Image(systemName: review ? "checklist" : "arrow.left.arrow.right").font(.caption2)
+                Text(review ? ChatText.reviewHeader(entry.extra) : ChatText.messageHeader(entry.extra))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .accessibilityIdentifier(review ? "chat-review-card" : "chat-message-card")
+                if review, let against = entry.extra["against"], !against.isEmpty {
+                    Text("against " + against).font(.caption2).lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 if let time { Text(time).font(.caption2).monospacedDigit() }
             }
             .foregroundStyle(Theme.muted)
-            Text(entry.text)
+            Text(text)
                 .font(.callout)
                 .lineSpacing(3)
                 .lineLimit(open || !long ? nil : Self.shownLines)
@@ -203,9 +209,13 @@ struct ChatMessageCard: View {
         .padding(12)
         .background(Theme.wash, in: RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.hair, lineWidth: 1))
+        .padding(.leading, review ? 40 : 0)
     }
 }
 
+/// A message of the person's, on the right. One sent from here shows at once, faded with a
+/// clock until the transcript has it, red with Retry when it did not go, and with a quiet line
+/// when it went but the transcript does not have it yet.
 struct ChatUserBubble: View {
     let text: String
     var phase: ChatFeed.Sending.Phase? = nil

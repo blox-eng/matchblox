@@ -322,6 +322,8 @@ type Service struct {
 	PeerLog  string
 	sentOnce sync.Once
 	sent     *SentLines // through sentLines
+
+	reviewSends reviewSends
 	// Git runs a read-only git command in dir: the HEADs of chained
 	// worktrees. Nil: git, with a short timeout.
 	Git func(dir string, args ...string) (string, error)

@@ -530,8 +530,9 @@ Nothing connects to a host from the background.
   desk's order, on every machine: it waits for you (red), works (yellow),
   rests, finished its turn, or a limit stopped it (blue). Red and yellow
   dots glow. The lock screen, the expanded island, the Smart Stack and
-  CarPlay show the dots as one line across the full width: as many as
-  fit, then `+N`. Past what fits, the waits get the places first, then
+  CarPlay show the dots across the full width, in up to two rows: as many
+  as fit, then `+N`. A screen too short for two rows of dots or accounts,
+  such as a small Watch, shows one row of each. Past what fits, the waits get the places first, then
   the sessions that work, then the finished ones, then the idle ones;
   the dots shown keep the desk's order. And one bar for each subscription's 5 h
   window, with its name, the share used and when it resets, such as
@@ -846,6 +847,37 @@ agent. Tap the agent you want, then
 tap is never consent). The new agent starts in the same pane with the same name, on the account you last
 started that agent on, and the console jumps to it.
 See [`A` in Keys](keys.md).
+
+### The session's sidebar
+
+In a session's chat, the details button at the top opens the sidebar. It
+has three sections: Agent, Change and Ship.
+
+- **Agent** names the agent and its account, the login and the limits,
+  for example `5h 25% · week 84%`. `Hand off` opens the hand off sheet.
+- **Change** names the branch, the branch the diff is against, the files
+  with `+n −n`, and the comments you keep for the head. A session with no
+  change says `No change on fix/retry`. When the host cannot read the
+  change, the section says why. With no answer from the host, `Try again`
+  asks once more. A host older than the app says
+  `Update matchblox on this host to see the change`.
+- **Ship** names each pull request of the session and its checks. A failed
+  check starts with `✗`. Pull requests of more than one repository say
+  which each is of.
+
+The one gold button is the next act. `Review 3 files` opens the review of
+the session's change, also with no card in Needs you. With comments kept,
+`Send 2 comments to hearth-api` opens the review on Finish, where Face ID
+sends them. When the agent does not take the review, for example because
+it asks you something, the app says so and the comments stay. When the
+session ended and another one runs in its pane, the review is refused. A session on another machine gets no gold button, and the
+section says where to review. On a detached HEAD it says
+`Check out a branch to review`. The Mac shows the sections
+with no review.
+
+A review you send shows in the chat as one card: `Review · 2 comments`,
+what it is against, and each comment with its lines. The agent's answer
+follows it. A review you type yourself stays your own line.
 
 ### Hand off in the app
 

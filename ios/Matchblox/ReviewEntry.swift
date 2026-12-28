@@ -14,9 +14,24 @@ struct ReviewEntry: View {
     var onBox: (() -> Void)?
     let onClose: () -> Void
 
+    @Environment(\.scenePhase) private var scenePhase
+
+    /// The app switcher keeps a snapshot of the screen: away from it, the review's diff is
+    /// covered, as the session screen covers its pane. A full screen cover sits above that one.
     var body: some View {
         ReviewStage(review: review, host: host, onChat: onChat, onBox: onBox, onClose: onClose)
             .ignoresSafeArea(.keyboard)
+            .overlay {
+                if scenePhase != .active {
+                    Theme.bg
+                        .ignoresSafeArea()
+                        .accessibilityElement()
+                        .accessibilityIdentifier("review-privacy-cover")
+                        #if DEBUG
+                        .onAppear { UITestLog.shared.add("review-cover") }
+                        #endif
+                }
+            }
     }
 }
 
@@ -163,9 +178,10 @@ final class ReviewModel {
         switch await ReviewSession.load(card, from: host) {
         case .ready(let shown, let comments):
             self.shown = shown
-            nav.loaded(shown.review, comments: comments.unsent)
+            nav.loaded(shown.review, comments: comments.unsent, ranges: shown.ranges)
             if let place = ReviewBox.places.take(for: card) { nav.restore(place) }
             phase = .ready
+            if nav.screen == .finish { await readFinish() } // the sidebar's send, or back from the box
         case .failed(let why), .unreached(let why):
             phase = .failed(why)
         }
@@ -197,7 +213,7 @@ final class ReviewModel {
     func tap(line: Int) {
         guard !busy else { return }
         let was = nav.editing
-        nav.tap(line: line)
+        nav.tap(line: line, draft: draft)
         if nav.editing != was { draft = nav.editing?.comment.text ?? "" }
     }
 

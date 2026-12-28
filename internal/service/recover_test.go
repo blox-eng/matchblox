@@ -1035,19 +1035,19 @@ func TestRecoverDoesNotRespawnALivePane(t *testing.T) {
 	}
 }
 
-// TestRecoverUsesTheRecordedID: web ran x1 as pid 4242, then /clear moved it
-// to x2 before the next sample. The agent's own registry for 4242 says x2,
+// TestRecoverUsesTheRecordedID: web ran x1 as pid deadPID, then /clear moved it
+// to x2 before the next sample. The agent's own registry for it says x2,
 // so recover resumes x2.
 func TestRecoverUsesTheRecordedID(t *testing.T) {
 	s, ran := recoverTest(t)
 	web := agentIn(t, s, "claude", "x1", "web", "%4")
 	agentIn(t, s, "claude", "x2", "web", "%4")
-	web.PID = 4242
+	web.PID = deadPID
 	publishOn(s, "100", web)
 	deadOn(s, "%4")
 	registry := filepath.Join(s.Home, ".claude", "sessions")
 	must(t, os.MkdirAll(registry, 0o700))
-	must(t, os.WriteFile(filepath.Join(registry, "4242.json"), []byte(`{"sessionId":"x2"}`), 0o600))
+	must(t, os.WriteFile(filepath.Join(registry, strconv.Itoa(deadPID)+".json"), []byte(`{"sessionId":"x2"}`), 0o600))
 	respawned := false
 	run := s.Actions.Run
 	s.Actions.Run = func(argv []string) error {

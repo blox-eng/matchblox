@@ -68,13 +68,13 @@ func (s *Service) sentLines() *SentLines {
 	return s.sent
 }
 
-// sentEntries are es of st's chat, with the messages in it when st's client
-// draws them. Callers hold st.mu.
+// sentEntries are es of st's chat, with the messages and the reviews in it
+// when st's client draws them. Callers hold st.mu.
 func (s *Service) sentEntries(st *chatStream, es []chat.Entry) []chat.Entry {
-	if !st.messages {
-		return es
+	if st.messages {
+		es = s.sentLines().Entries(st.hist, es)
 	}
-	return s.sentLines().Entries(st.hist, es)
+	return s.reviewEntries(st, es)
 }
 
 func (l *SentLines) add(r peerRecord) *sentLine {

@@ -120,6 +120,36 @@ struct LockFace: View {
 
 // MARK: shared pieces
 
+/// Draws the first of `content`'s faces, from the fullest to the leanest, that is no taller than
+/// `limit` points: the system cuts a taller activity. It takes the height of the face it draws.
+struct FitsUnder<Content: View>: View {
+    let limit: Double
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HeightLimit(limit: CGFloat(limit)) {
+            ViewThatFits(in: .vertical) { content() }
+        }
+    }
+}
+
+/// Offers its one view at most `limit` points of height, however many the system offers.
+private struct HeightLimit: Layout {
+    let limit: CGFloat
+
+    private func offer(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: proposal.width, height: min(proposal.height ?? limit, limit))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(offer(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: offer(proposal))
+    }
+}
+
 enum IslandFont {
     static let mono = Font.system(size: 13, weight: .medium, design: .monospaced)
     static let monoSmall = Font.system(size: 12, weight: .medium, design: .monospaced)
