@@ -40,23 +40,21 @@ type Entry struct {
 	Kind    Kind
 	Text    string
 	Extra   map[string]string
-	// Time is when the agent took a user entry, zero when the record does
-	// not say. The apps do not get it.
+	// Time is when the record was written, zero when it does not say. Wire
+	// sends it; the goldens leave it out.
 	Time time.Time `json:"-"`
 }
 
-// stamp gives a user entry the time its record names.
+// stamp gives an entry the time its record names.
 func (e *Entry) stamp(timestamp string) {
-	if e.Kind == KindUser {
-		e.Time, _ = time.Parse(time.RFC3339, timestamp)
-	}
+	e.Time, _ = time.Parse(time.RFC3339, timestamp)
 }
 
 // Wire is es as the apps read them.
 func Wire(es []Entry) []proto.ChatEntry {
 	out := make([]proto.ChatEntry, len(es))
 	for i, e := range es {
-		out[i] = proto.ChatEntry{ID: e.ID, At: e.At, Kind: string(e.Kind), Text: e.Text, Extra: e.Extra, Segment: e.Segment}
+		out[i] = proto.ChatEntry{ID: e.ID, At: e.At, Kind: string(e.Kind), Text: e.Text, Extra: e.Extra, Segment: e.Segment, Time: e.Time}
 	}
 	return out
 }

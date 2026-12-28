@@ -379,6 +379,12 @@ Load `builder:review` on the whole change with this plan, the spec and
 the test command. Then `builder:ship`: each push, the pull request and
 the merge wait for the owner's yes.
 
+## Changes during build
+
+- Task 1: `Entry.Time` keeps `json:"-"`. The conformance test marshals
+  entries and compares them with the goldens, so a new key would change
+  every golden. `Wire` sends the time, which is what the apps read.
+
 ## Lens findings
 
 - **Engineering: two row builders.** `ChatRow.rows` (Shared, no test) and
