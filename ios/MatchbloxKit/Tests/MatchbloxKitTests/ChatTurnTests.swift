@@ -83,6 +83,7 @@ final class ChatTurnTests: XCTestCase {
         let entries = [
             entry("u", "user", after: 0),
             ChatEntry(id: "t", at: "1:t", kind: "tool", text: "t", extra: ["call": "c"], segment: 1, time: far),
+            ChatEntry(id: "r", at: "1:r", kind: "result", text: "r", extra: ["call": "c"], segment: 1, time: far),
         ]
         let turn = ChatTurn.turns(entries, working: false)[0]
         XCTAssertNil(turn.seconds)
@@ -146,7 +147,9 @@ final class ChatTurnTests: XCTestCase {
         XCTAssertEqual(turn.changed, ["a.go", "b.go"])
         XCTAssertEqual(turn.changedLine, "Changed 2 files")
         XCTAssertEqual(turn.failed, 1)
-        let one = ChatTurn.turns([entry("u", "user"), entry("d", "diff", extra: ["path": "a.go"])], working: false)[0]
+        let one = ChatTurn.turns([
+            entry("u", "user"), entry("d", "diff", extra: ["call": "c", "path": "a.go"]), entry("r", "result", extra: ["call": "c"]),
+        ], working: false)[0]
         XCTAssertEqual(one.changedLine, "Changed 1 file")
         XCTAssertNil(ChatTurn.turns([entry("u", "user"), entry("a", "assistant")], working: false)[0].changedLine)
     }
