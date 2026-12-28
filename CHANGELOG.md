@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-12-28
+
 ### Added
 
 - **Review from the session's sidebar.** In a session's chat on Pocket, the
@@ -3066,7 +3068,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.95.1...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.96.0...HEAD
+[0.96.0]: https://github.com/blox-eng/matchblox/compare/v0.95.1...v0.96.0
 [0.95.1]: https://github.com/blox-eng/matchblox/compare/v0.95.0...v0.95.1
 [0.95.0]: https://github.com/blox-eng/matchblox/compare/v0.94.0...v0.95.0
 [0.94.0]: https://github.com/blox-eng/matchblox/compare/v0.93.0...v0.94.0
