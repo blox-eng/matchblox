@@ -216,6 +216,8 @@ struct SessionView: View {
     /// The session's view as its machine keeps it (`PhoneSession.view`); nil while the list
     /// lacks the session, as just after a handoff.
     var view: String?
+    /// How full the session's context is, in percent; nil when its machine does not say.
+    var context: Int?
     let onBack: () -> Void
     let onBox: () -> Void
     /// In `SessionDeck`, ☰ brings the list in place of `‹`, and the belt's `◂ matchblox` does too.
@@ -426,8 +428,16 @@ struct SessionView: View {
                     Text(stream.name).font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.fg)
                 }
-                Text(stream.computer).font(.caption)
-                    .foregroundStyle(Theme.muted)
+                HStack(spacing: 0) {
+                    Text(stream.computer)
+                    if let context {
+                        Text(" · context \(context)%")
+                            .monospacedDigit()
+                            .accessibilityIdentifier("chat-context-level")
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)
             if offersChat {

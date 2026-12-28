@@ -322,6 +322,8 @@ struct MatchbloxApp: App {
                 dot: needsYou.dot(of: path.place.target),
                 agent: needsYou.sessions(of: path.place.target.host).first { $0.id == path.place.target.id }?.agent,
                 view: needsYou.sessions(of: path.place.target.host).first { $0.id == session.sessionID }?.view,
+                context: needsYou.sessions(of: path.place.target.host).first { $0.id == session.sessionID }?.contextPct
+                    .map { Int($0.rounded()) },
                 onBack: { router.back() },
                 onBox: openHome
             )

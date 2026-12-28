@@ -117,6 +117,9 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     /// The pane's hand off while it lives. The row has the record's id then, and keeps it when
     /// the agent in the pane changes. Nil with no hand off, or from an older machine.
     public var handoff: HandoffRecord?
+    /// How full the agent's context is, 0 to 100. Nil when the machine does not know it, when
+    /// no turn ran since the start or a clear, and from a machine older than the chat by turn.
+    public var contextPct: Double?
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 
@@ -183,6 +186,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         case head, place, view, prompt, mode, next
         case modeFailed = "mode_failed"
         case handoff
+        case contextPct = "context_pct"
     }
 
     public init(from decoder: Decoder) throws {
@@ -218,6 +222,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         next = try c.decodeIfPresent(String.self, forKey: .next) ?? ""
         modeFailed = try c.decodeIfPresent(String.self, forKey: .modeFailed) ?? ""
         handoff = try c.decodeIfPresent(HandoffRecord.self, forKey: .handoff)
+        contextPct = try c.decodeIfPresent(Double.self, forKey: .contextPct)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -252,6 +257,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if !next.isEmpty { try c.encode(next, forKey: .next) }
         if !modeFailed.isEmpty { try c.encode(modeFailed, forKey: .modeFailed) }
         try c.encodeIfPresent(handoff, forKey: .handoff)
+        try c.encodeIfPresent(contextPct, forKey: .contextPct)
     }
 }
 
