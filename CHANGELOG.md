@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.95.1] - 2026-12-28
+
 ### Fixed
 
 - **Reviews scan branches faster.** When a review lists branches, it skips
@@ -3046,7 +3048,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.95.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.95.1...HEAD
+[0.95.1]: https://github.com/blox-eng/matchblox/compare/v0.95.0...v0.95.1
 [0.95.0]: https://github.com/blox-eng/matchblox/compare/v0.94.0...v0.95.0
 [0.94.0]: https://github.com/blox-eng/matchblox/compare/v0.93.0...v0.94.0
 [0.93.0]: https://github.com/blox-eng/matchblox/compare/v0.92.1...v0.93.0
