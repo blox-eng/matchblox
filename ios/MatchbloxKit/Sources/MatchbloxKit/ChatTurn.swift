@@ -83,7 +83,7 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
         guard !work.isEmpty else { return nil }
         var parts: [String] = []
         if running {
-            let since = began.map { Int(now.timeIntervalSince($0)) } ?? 0
+            let since = began.flatMap { ChatTurn.whole(now.timeIntervalSince($0)) } ?? 0
             parts.append(since >= 1 ? "Working " + ChatTurn.span(since) : "Working")
         } else if let seconds {
             parts.append("Worked " + ChatTurn.span(seconds))
@@ -99,6 +99,12 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
     public var changedLine: String? {
         guard !changed.isEmpty else { return nil }
         return changed.count == 1 ? "Changed 1 file" : "Changed \(changed.count) files"
+    }
+
+    /// Whole seconds of an interval. Nil for one no `Int` holds: a host may send any number as
+    /// a time, and `Int(_:)` traps on such a number.
+    static func whole(_ interval: TimeInterval) -> Int? {
+        Int(exactly: interval.rounded(.towardZero))
     }
 
     /// `41s`, `2m 14s`, `1h 03m`.
@@ -164,8 +170,8 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
             let began = opener.first?.time
             let ended = all.last(where: { $0.time != nil })?.time
             var seconds: Int?
-            if let began, let ended, ended.timeIntervalSince(began) >= 1 {
-                seconds = Int(ended.timeIntervalSince(began))
+            if let began, let ended, let whole = ChatTurn.whole(ended.timeIntervalSince(began)), whole >= 1 {
+                seconds = whole
             }
             return ChatTurn(
                 id: all.first?.id ?? unseen.first ?? "", opener: opener, work: work, open: open, answer: answer, tail: tail,
@@ -193,8 +199,8 @@ public struct ChatNewLine: Equatable, Sendable {
         var parts = ["New since you looked", new.count == 1 ? "1 turn" : "\(new.count) turns"]
         let from = first.began ?? first.ended
         let to = new.last?.running == true ? now : new.last(where: { $0.ended != nil })?.ended
-        if let from, let to {
-            let minutes = Int(to.timeIntervalSince(from)) / 60
+        if let from, let to, let whole = ChatTurn.whole(to.timeIntervalSince(from)) {
+            let minutes = whole / 60
             if minutes >= 60 {
                 parts.append(ChatTurn.span(minutes * 60))
             } else if minutes >= 1 {

@@ -697,7 +697,7 @@ struct ChatTranscriptView: View {
         feed?.session(busy: row?.busy ?? false)
         feed?.session(prompt: row?.prompt)
         feed?.session(mode: row?.mode ?? "", next: row?.next ?? "", failed: row?.modeFailed ?? "")
-        contextLevel = row?.contextPct.map { Int($0.rounded()) }
+        contextLevel = row?.contextPercent
         needsPermission = row?.permits == true && row?.prompt == nil
         trackHandoff(inPane)
     }

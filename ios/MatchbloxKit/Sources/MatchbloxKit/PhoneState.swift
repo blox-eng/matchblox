@@ -120,6 +120,13 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     /// How full the agent's context is, 0 to 100. Nil when the machine does not know it, when
     /// no turn ran since the start or a clear, and from a machine older than the chat by turn.
     public var contextPct: Double?
+
+    /// The context level in whole percent. Nil when the host names none, and for a number
+    /// outside 0 to 100: `Int(_:)` traps on a number it cannot hold.
+    public var contextPercent: Int? {
+        guard let contextPct, contextPct >= 0, contextPct <= 100 else { return nil }
+        return Int(contextPct.rounded())
+    }
     /// The linked computer's own session, as `PhoneLinks.claim` found it: not on the wire.
     public var own = false
 

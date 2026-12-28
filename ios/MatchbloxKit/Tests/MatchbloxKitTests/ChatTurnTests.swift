@@ -76,6 +76,23 @@ final class ChatTurnTests: XCTestCase {
         XCTAssertEqual(turn.line(now: start), "9 steps")
     }
 
+    /// A host may send any number as a time: one no clock holds gives no time, and never
+    /// stops the app.
+    func testAnOddTimeGivesNoTime() {
+        let far = Date(timeIntervalSince1970: 1e300)
+        let entries = [
+            entry("u", "user", after: 0),
+            ChatEntry(id: "t", at: "1:t", kind: "tool", text: "t", extra: ["call": "c"], segment: 1, time: far),
+        ]
+        let turn = ChatTurn.turns(entries, working: false)[0]
+        XCTAssertNil(turn.seconds)
+        XCTAssertEqual(turn.line(now: start), "1 step")
+        let running = ChatTurn.turns([entry("u", "user", after: 0), entry("t", "tool", after: 1)], working: true)[0]
+        XCTAssertEqual(running.line(now: far), "Working · 1 step")
+        let turns = ChatTurn.turns([entry("a", "user", after: 0), entry("x", "assistant", after: 0)] + entries, working: false)
+        XCTAssertEqual(ChatNewLine(seen: "a", turns: turns, now: start)?.text, "New since you looked · 1 turn")
+    }
+
     func testATimeBeforeTheMessageGivesNoTime() {
         let turn = ChatTurn.turns(worked(steps: 9, first: 600, last: 30), working: false)[0]
         XCTAssertNil(turn.seconds)
