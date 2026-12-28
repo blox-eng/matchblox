@@ -302,6 +302,12 @@ Where one of these differs from a task above, this one holds once the owner appr
 16. **File lists.** Tasks 4, 8 and 9 change `hands.go`. Task 7 changes `setReasons` in `service.go`, and `internal/stoker/brief.go`, which names the next pull request too.
 17. **The test env.** A folder of its own for `HOME`, the state and the config, with no real `gh` login and no tmux server of the person.
 
+## Changes during build
+
+- Task 1: `Ship.Changes` and `Ship.Checks` come here, with the other new facts, not in Tasks 3 and 10. They are read in the same place.
+- Task 2: the job's number comes from the check's link (`/actions/runs/<n>/job/<id>` of the same repository), not from `databaseId`. A check of another service has a `databaseId` too, and it names no job.
+- Tests: the full suite runs for each commit in a checkout of its own, beside the build. A test that fails there runs again alone, three times. The machine is loaded, and six tests with a time limit failed once before the first change; each passes alone.
+
 ## Against the spec
 
 | Spec line | Task |

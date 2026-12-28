@@ -68,10 +68,13 @@ type facts struct {
 	Trunk      string `json:"trunk,omitempty"` // the repository's default branch
 	// BasePRs are the pull requests of the base branch itself, the newest
 	// first.
-	BasePRs  []basePR  `json:"base_prs,omitempty"`
-	Head     string    `json:"head"`
-	Fork     bool      `json:"fork,omitempty"`     // its head is a branch of another repository
-	HeadOID  string    `json:"head_oid,omitempty"` // the head commit: a merge is pinned to it
+	BasePRs []basePR `json:"base_prs,omitempty"`
+	Head    string   `json:"head"`
+	Fork    bool     `json:"fork,omitempty"`     // its head is a branch of another repository
+	HeadOID string   `json:"head_oid,omitempty"` // the head commit: a merge is pinned to it
+	// Files are the changed files of the head FilesOID, at most 100.
+	Files    []string  `json:"files,omitempty"`
+	FilesOID string    `json:"files_oid,omitempty"`
 	Created  time.Time `json:"created"`
 	Merged   time.Time `json:"merged,omitzero"`
 	MergeOID string    `json:"merge_oid,omitempty"`
@@ -87,6 +90,8 @@ type checks struct {
 	Completed  int       `json:"completed"`
 	Failed     int       `json:"failed"`
 	FailedName string    `json:"failed_name,omitempty"`
+	FailedLink string    `json:"failed_link,omitempty"` // the page of FailedName, https only
+	FailedMore []string  `json:"failed_more,omitempty"` // the other failed checks
 	Started    time.Time `json:"started,omitzero"`
 	Done       time.Time `json:"done,omitzero"` // the last one finished
 }
@@ -122,8 +127,9 @@ func (f *facts) superseded() bool {
 
 // query is the one GraphQL query of a repository's poll: its pull requests
 // in flight, the default branch's recent runs when a merged one needs
-// them, and its open pull requests when a push waits for its PR.
-func query(owner, name string, numbers []int, history, open bool) string {
+// them, and its open pull requests when a push waits for its PR. files are
+// the ones of numbers whose changed files are read too.
+func query(owner, name string, numbers, files []int, history, open bool) string {
 	var b strings.Builder
 	b.WriteString("query{rateLimit{limit remaining resetAt}")
 	fmt.Fprintf(&b, "repository(owner:%q,name:%q){squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed trunk:defaultBranchRef{name}", owner, name)
@@ -134,7 +140,11 @@ func query(owner, name string, numbers []int, history, open bool) string {
 		b.WriteString(" open:pullRequests(states:OPEN,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number headRefName isCrossRepository}}")
 	}
 	for _, n := range numbers {
-		fmt.Fprintf(&b, " pr%d:pullRequest(number:%d){...pr}", n, n)
+		more := ""
+		if slices.Contains(files, n) {
+			more = " files(first:100){nodes{path}}"
+		}
+		fmt.Fprintf(&b, " pr%d:pullRequest(number:%d){...pr%s}", n, n, more)
 	}
 	b.WriteString("}}")
 	// GitHub refuses a query whose fragment nothing uses.
@@ -149,7 +159,7 @@ func query(owner, name string, numbers []int, history, open bool) string {
 		`mergeCommit{oid checkSuites(first:30){nodes{...suite}}} ` +
 		`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){` +
 		`checkRunCount checkRunCountsByState{state count} statusContextCount statusContextCountsByState{state count} ` +
-		`nodes{__typename ...on CheckRun{name status conclusion startedAt completedAt} ...on StatusContext{context state createdAt}}}}}}}}`)
+		`nodes{__typename ...on CheckRun{name status conclusion startedAt completedAt detailsUrl} ...on StatusContext{context state createdAt targetUrl}}}}}}}}`)
 	return b.String()
 }
 
@@ -200,9 +210,14 @@ type prJSON struct {
 			Nodes []basePR `json:"nodes"`
 		} `json:"associatedPullRequests"`
 	} `json:"baseRef"`
-	HeadRefName      string    `json:"headRefName"`
-	Fork             bool      `json:"isCrossRepository"`
-	HeadRefOid       string    `json:"headRefOid"`
+	HeadRefName string    `json:"headRefName"`
+	Fork        bool      `json:"isCrossRepository"`
+	HeadRefOid  string    `json:"headRefOid"`
+	Files       *struct { // nil: not asked for
+		Nodes []struct {
+			Path string `json:"path"`
+		} `json:"nodes"`
+	} `json:"files"`
 	CreatedAt        time.Time `json:"createdAt"`
 	MergedAt         time.Time `json:"mergedAt"`
 	AutoMergeRequest *struct{} `json:"autoMergeRequest"`
@@ -228,6 +243,8 @@ type prJSON struct {
 							CompletedAt time.Time `json:"completedAt"`
 							Context     string    `json:"context"`
 							State       string    `json:"state"`
+							DetailsURL  string    `json:"detailsUrl"`
+							TargetURL   string    `json:"targetUrl"`
 							CreatedAt   time.Time `json:"createdAt"`
 						} `json:"nodes"`
 					} `json:"contexts"`
@@ -404,6 +421,12 @@ func factsOf(p prJSON, history []suiteJSON, asked bool, now time.Time) facts {
 		AutoMerge: p.AutoMergeRequest != nil, Base: p.BaseRefName, Head: p.HeadRefName, Fork: p.Fork, HeadOID: p.HeadRefOid,
 		Created: p.CreatedAt, Merged: p.MergedAt, Fetched: now,
 	}
+	if p.Files != nil {
+		f.FilesOID = f.HeadOID
+		for _, n := range p.Files.Nodes {
+			f.Files = append(f.Files, n.Path)
+		}
+	}
 	if m := pullURL.FindStringSubmatch(p.URL); m != nil && p.BaseRef != nil {
 		for _, b := range p.BaseRef.From.Nodes {
 			if b.Into != nil && strings.EqualFold(b.Into.Name, m[1]+"/"+m[2]) {
@@ -423,15 +446,22 @@ func factsOf(p prJSON, history []suiteJSON, asked bool, now time.Time) facts {
 			}
 		}
 		for _, c := range ctx.Nodes {
-			name, state, started, done := c.Name, c.Conclusion, c.StartedAt, c.CompletedAt
+			name, state, link, started, done := c.Name, c.Conclusion, c.DetailsURL, c.StartedAt, c.CompletedAt
 			if c.Typename == "StatusContext" {
-				name, state, started, done = c.Context, c.State, c.CreatedAt, time.Time{}
+				name, state, link, started, done = c.Context, c.State, c.TargetURL, c.CreatedAt, time.Time{}
 				if !waiting[state] {
 					done = c.CreatedAt
 				}
 			}
-			if failed[state] && f.Checks.FailedName == "" {
-				f.Checks.FailedName = name
+			switch {
+			case !failed[state]:
+			case f.Checks.FailedName == "":
+				f.Checks.FailedName = clean(name)
+				if strings.HasPrefix(link, "https://") {
+					f.Checks.FailedLink = clean(link)
+				}
+			default:
+				f.Checks.FailedMore = append(f.Checks.FailedMore, clean(name))
 			}
 			if !started.IsZero() && (f.Checks.Started.IsZero() || started.Before(f.Checks.Started)) {
 				f.Checks.Started = started

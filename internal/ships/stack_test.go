@@ -53,7 +53,7 @@ func TestAStackWaitsForItsBase(t *testing.T) {
 
 // TestTheBaseIsRead: the poll asks what the base branch is, and reads it.
 func TestTheBaseIsRead(t *testing.T) {
-	if q := query("o", "app", []int{7}, true, false); !strings.Contains(q, "trunk:defaultBranchRef{name}") || !strings.Contains(q, "associatedPullRequests") {
+	if q := query("o", "app", []int{7}, nil, true, false); !strings.Contains(q, "trunk:defaultBranchRef{name}") || !strings.Contains(q, "associatedPullRequests") {
 		t.Fatal(q)
 	}
 	read := func(baseRef string) facts {

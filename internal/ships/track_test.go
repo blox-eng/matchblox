@@ -284,7 +284,7 @@ func TestQueryUsesWhatItDefines(t *testing.T) {
 		pr      bool
 		suite   bool
 	}{{nil, false, false, false}, {nil, true, false, true}, {[]int{7}, false, true, true}} {
-		q := query("o", "app", c.numbers, c.history, true)
+		q := query("o", "app", c.numbers, c.numbers, c.history, true)
 		if strings.Contains(q, "fragment pr ") != c.pr || strings.Contains(q, "fragment suite ") != c.suite {
 			t.Errorf("numbers %v, history %v: %s", c.numbers, c.history, q)
 		}

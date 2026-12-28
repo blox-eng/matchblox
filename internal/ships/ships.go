@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -64,6 +65,13 @@ type Ship struct {
 	ReadAt time.Time `json:"read_at,omitzero"`
 	// Failed is the name of the check that failed, when one did.
 	Failed string `json:"failed,omitempty"`
+	// FailedLink is the page of that check, FailedJob its job on GitHub
+	// Actions, 0 for none, and FailedMore the other failed checks.
+	FailedLink string   `json:"failed_link,omitempty"`
+	FailedJob  int64    `json:"failed_job,omitempty"`
+	FailedMore []string `json:"failed_more,omitempty"`
+	// Files are the changed files of Head, at most 100; nil: not read yet.
+	Files []string `json:"files,omitempty"`
 	// CanMerge: it can merge, as last read. Merge is empty on an old
 	// reading; CanMerge stays, and Old says when the reading was made.
 	CanMerge bool      `json:"can_merge,omitempty"`
@@ -89,6 +97,18 @@ type Ship struct {
 	// Host is the host the console read the ship from: set by the console,
 	// never sent.
 	Host string `json:"-"`
+}
+
+var jobURL = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/actions/runs/\d+/job/(\d+)$`)
+
+// jobOf is the GitHub Actions job of repo whose page link is, 0 for none.
+func jobOf(link, repo string) int64 {
+	m := jobURL.FindStringSubmatch(link)
+	if m == nil || !strings.EqualFold(m[1], repo) {
+		return 0
+	}
+	id, _ := strconv.ParseInt(m[2], 10, 64)
+	return id
 }
 
 // Checks counts the checks of a pull request's head commit.
@@ -779,7 +799,7 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 	if len(prs) > maxPerQuery {
 		prs = prs[:maxPerQuery]
 	}
-	var numbers []int
+	var numbers, files []int
 	history := false
 	for _, p := range prs {
 		if p.Asked.IsZero() {
@@ -792,8 +812,11 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 		numbers = append(numbers, p.Number)
 		t.tried[key(repo, p.Number)] = true
 		history = history || p.Facts != nil && p.Facts.superseded()
+		if p.Facts != nil && p.Facts.State == "OPEN" && p.Facts.FilesOID != p.Facts.HeadOID {
+			files = append(files, p.Number)
+		}
 	}
-	out, err := t.GH(ctx, "api", "graphql", "-f", "query="+query(owner, name, numbers, history, pushes))
+	out, err := t.GH(ctx, "api", "graphql", "-f", "query="+query(owner, name, numbers, files, history, pushes))
 	a, perr := parseAnswer(out, numbers, history, now)
 	var bad badPRs
 	if errors.As(perr, &bad) {
@@ -827,6 +850,9 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 		case f == nil || f.State == "CLOSED":
 			p.Done = true // no such pull request in this repository, or closed
 		default:
+			if p.Facts != nil && f.FilesOID == "" { // not asked for: the files of the last head read
+				f.Files, f.FilesOID = p.Facts.Files, p.Facts.FilesOID
+			}
 			p.Facts = f
 			if tr := track(*f, t.deploy(repo), now); tr.Kind == Done {
 				p.LiveAt = tr.LiveAt
@@ -945,6 +971,12 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
 		s.Word, s.Untested = tr.Word, tr.Untested
 		s.OnlyBehind, s.Changes, s.Head = tr.OnlyBehind, f.State == "OPEN" && f.Review == "CHANGES_REQUESTED", f.HeadOID
+		if f.FilesOID == f.HeadOID {
+			s.Files = f.Files
+		}
+		if s.Failed != "" {
+			s.FailedLink, s.FailedMore, s.FailedJob = f.Checks.FailedLink, f.Checks.FailedMore, jobOf(f.Checks.FailedLink, s.Repo)
+		}
 		s.Checks = Checks{Total: f.Checks.Total, Completed: f.Checks.Completed, Failed: f.Checks.Failed}
 		if at := tr.Stages[tr.Stage].At; !at.IsZero() {
 			s.Since = at
