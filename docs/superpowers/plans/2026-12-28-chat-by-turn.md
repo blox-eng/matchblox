@@ -386,6 +386,31 @@ the merge wait for the owner's yes.
   every golden. `Wire` sends the time, which is what the apps read.
 - Task 2: the builder of a `PhoneSession` is `proto.Phone`, so the test is
   in `internal/proto/phone_test.go`, not in `internal/service`.
+- After Task 1, the automated security check of the commit found that a
+  record's time with an offset of 24 hours parses and then fails to
+  marshal, which cost the chat its whole frame. Fixed test-first in its own
+  commit: `stamp` keeps a time in UTC, and a year JSON cannot write is no
+  time.
+- Tasks 3 and 4 are one commit: they share their two files.
+- Task 3: a turn with no opener has no time, because the window does not
+  hold its start. The answer run passes over a plan or a question, so the
+  words before a question are not folded; `tail` keeps `open` and `answer`
+  in the agent's order. The result of a todo call has no row, as in
+  `ChatRow.rows`. A step failed when its `error` is `true`, as
+  `ChatEntryRow` reads it.
+- Task 5: a turn's rows are rows of the chat's own lazy stack, not one
+  block, so a long turn stays lazy. The older page scrolls to the entry,
+  and to its turn's work line when a fold hides it. The last visit is in
+  `ChatSeen` (Kit, tested): one list of the newest 200 chats under one
+  key, so the store does not grow with every session. It is written while
+  the chat follows the latest entry, and not on close: an entry the person
+  scrolled away from is not seen. An open step shows its clock time when
+  the minute changes, not on every step.
+- Task 6 is committed before Task 5: the Mac head reads its field.
+- Task 7: the demo turn takes the place of the demo's first two messages.
+- Task 8: the landing has 479 of 480 words. The line is
+  `Chat by turn and switch agents on Pocket and Mac.`, in place of the
+  sentence before it.
 
 ## Lens findings
 
