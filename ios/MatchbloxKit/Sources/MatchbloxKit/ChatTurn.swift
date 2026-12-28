@@ -43,7 +43,13 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
     public static func turns(_ entries: [ChatEntry], working: Bool) -> [ChatTurn] {
         var groups: [Group] = []
         var group = Group()
+        // A todo entry has no row, and neither has its result.
+        let todoCalls = Set(entries.filter { $0.kind == "todo" }.compactMap { $0.extra["call"] })
         for entry in entries {
+            if entry.kind == "result", let call = entry.extra["call"], todoCalls.contains(call) {
+                group.unseen.append(entry.id)
+                continue
+            }
             switch entry.kind {
             case "user", "message", "review":
                 if !group.body.isEmpty {
@@ -141,13 +147,13 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
                     work.append(entry)
                 }
             }
-            let failedCalls = Set(work.filter { $0.kind == "result" && $0.extra["error"] != nil }.compactMap { $0.extra["call"] })
+            let failedCalls = Set(work.filter { $0.kind == "result" && $0.extra["error"] == "true" }.compactMap { $0.extra["call"] })
             var steps = 0
             var failed = 0
             var changed: [String] = []
             for entry in work where entry.kind == "tool" || entry.kind == "diff" {
                 steps += 1
-                let bad = entry.extra["error"] != nil || entry.extra["call"].map { failedCalls.contains($0) } == true
+                let bad = entry.extra["error"] == "true" || entry.extra["call"].map { failedCalls.contains($0) } == true
                 if bad {
                     failed += 1
                 } else if entry.kind == "diff", let path = entry.extra["path"], !path.isEmpty, !changed.contains(path) {
@@ -197,5 +203,38 @@ public struct ChatNewLine: Equatable, Sendable {
         }
         after = turns[at].id
         text = parts.joined(separator: " · ")
+    }
+}
+
+/// The last entry the person saw in each chat, by its id: the app stores no entry text. It
+/// keeps the newest `limit` chats, so the store does not grow with every session that ends.
+public struct ChatSeen: @unchecked Sendable {
+    public static let limit = 200
+    static let storeKey = "chat-seen"
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    /// The chat of a session: its link, the machine the desk relays it to, and its id.
+    public static func key(link: String, machine: String?, session: String) -> String {
+        [link, machine ?? "", session].joined(separator: "|")
+    }
+
+    public func entry(for key: String) -> String? {
+        pairs.last(where: { $0.first == key })?.last
+    }
+
+    public func set(_ entry: String, for key: String) {
+        var next = pairs.filter { $0.first != key }
+        next.append([key, entry])
+        defaults.set(Array(next.suffix(ChatSeen.limit)), forKey: ChatSeen.storeKey)
+    }
+
+    /// `[key, entry id]`, oldest first.
+    private var pairs: [[String]] {
+        (defaults.array(forKey: ChatSeen.storeKey) as? [[String]] ?? []).filter { $0.count == 2 }
     }
 }

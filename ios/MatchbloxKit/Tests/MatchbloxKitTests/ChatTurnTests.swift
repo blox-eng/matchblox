@@ -148,9 +148,12 @@ final class ChatTurnTests: XCTestCase {
     func testTheTurnThatHoldsAnEntry() {
         let turns = ChatTurn.turns([
             entry("u1", "user"), entry("t1", "tool", extra: ["call": "c1"]), entry("r1", "result", extra: ["call": "c1"]),
-            entry("todo", "todo"), entry("a1", "assistant"),
+            entry("todo", "todo", extra: ["call": "c9"]), entry("tr", "result", extra: ["call": "c9"]), entry("a1", "assistant"),
             entry("u2", "user"), entry("a2", "assistant"),
         ], working: false)
+        // The result of a todo call has no row either: it is no step of the fold.
+        XCTAssertEqual(turns[0].work.map(\.id), ["t1", "r1"])
+        XCTAssertEqual(ChatTurn.turn(holding: "tr", in: turns)?.id, "u1")
         XCTAssertEqual(ChatTurn.turn(holding: "t1", in: turns)?.id, "u1")
         XCTAssertEqual(ChatTurn.turn(holding: "r1", in: turns)?.id, "u1")
         // A todo entry has no row, and its turn still holds it.
@@ -209,6 +212,38 @@ final class ChatTurnTests: XCTestCase {
         let line = ChatNewLine(seen: "a2", turns: visits(minutes: nil), now: start)
         XCTAssertEqual(line?.text, "New since you looked · 1 turn")
         XCTAssertEqual(line?.after, "u2")
+    }
+
+    // MARK: the store of the last visit
+
+    private func store() throws -> (ChatSeen, UserDefaults) {
+        let suite = "chat-seen-tests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        return (ChatSeen(defaults: defaults), defaults)
+    }
+
+    func testTheLastVisitIsKeptByChat() throws {
+        let (seen, _) = try store()
+        let api = ChatSeen.key(link: "desk", machine: nil, session: "a1b2c3d4e5f6")
+        let web = ChatSeen.key(link: "desk", machine: "build-box", session: "a1b2c3d4e5f6")
+        XCTAssertNil(seen.entry(for: api))
+        seen.set("u7#0", for: api)
+        seen.set("u9#2", for: web)
+        seen.set("u8#0", for: api)
+        XCTAssertEqual(seen.entry(for: api), "u8#0")
+        XCTAssertEqual(seen.entry(for: web), "u9#2")
+    }
+
+    func testTheStoreKeepsTheNewestChats() throws {
+        let (seen, defaults) = try store()
+        for n in 0..<(ChatSeen.limit + 5) { seen.set("e\(n)", for: "chat \(n)") }
+        seen.set("again", for: "chat 5")
+        XCTAssertNil(seen.entry(for: "chat 4"))
+        XCTAssertEqual(seen.entry(for: "chat 5"), "again")
+        XCTAssertNil(seen.entry(for: "chat 6"))
+        XCTAssertEqual(seen.entry(for: "chat \(ChatSeen.limit + 4)"), "e\(ChatSeen.limit + 4)")
+        XCTAssertEqual((defaults.array(forKey: "chat-seen") ?? []).count, ChatSeen.limit)
     }
 
     func testADividerIsNoNewTurn() {
