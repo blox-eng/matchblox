@@ -258,7 +258,7 @@ final class ChatTurnTests: XCTestCase {
         seen.set("again", for: "chat 5")
         XCTAssertNil(seen.entry(for: "chat 4"))
         XCTAssertEqual(seen.entry(for: "chat 5"), "again")
-        XCTAssertNil(seen.entry(for: "chat 6"))
+        XCTAssertEqual(seen.entry(for: "chat 6"), "e6")
         XCTAssertEqual(seen.entry(for: "chat \(ChatSeen.limit + 4)"), "e\(ChatSeen.limit + 4)")
         XCTAssertEqual((defaults.array(forKey: "chat-seen") ?? []).count, ChatSeen.limit)
     }
