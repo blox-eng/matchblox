@@ -73,7 +73,7 @@ func (sh *Ship) stackOn(f facts, targets []string) {
 	if f.Trunk != "" && f.Base == f.Trunk || slices.Contains(targets, f.Base) {
 		return
 	}
-	sh.Merge = nil
+	sh.Merge, sh.CanMerge, sh.OnlyBehind = nil, false, false
 	open, past := 0, basePR{}
 	for _, b := range f.BasePRs {
 		switch {

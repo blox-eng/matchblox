@@ -63,7 +63,18 @@ type Ship struct {
 	// it says how old.
 	ReadAt time.Time `json:"read_at,omitzero"`
 	// Failed is the name of the check that failed, when one did.
-	Failed string   `json:"failed,omitempty"`
+	Failed string `json:"failed,omitempty"`
+	// CanMerge: it can merge, as last read. Merge is empty on an old
+	// reading; CanMerge stays, and Old says when the reading was made.
+	CanMerge bool      `json:"can_merge,omitempty"`
+	Old      time.Time `json:"old,omitzero"`
+	// OnlyBehind: an update of its branch is all it needs to merge.
+	OnlyBehind bool `json:"only_behind,omitempty"`
+	// Changes: a review asks for changes, whatever Word says.
+	Changes bool `json:"changes,omitempty"`
+	// Head is its head commit, as last read; Checks counts the checks of it.
+	Head   string   `json:"head,omitempty"`
+	Checks Checks   `json:"checks,omitzero"`
 	Stages [5]Stage `json:"stages"`
 	// Since is when the current stage began; Age is how long ago that was.
 	Since time.Time     `json:"since"`
@@ -78,6 +89,13 @@ type Ship struct {
 	// Host is the host the console read the ship from: set by the console,
 	// never sent.
 	Host string `json:"-"`
+}
+
+// Checks counts the checks of a pull request's head commit.
+type Checks struct {
+	Total     int `json:"total"`
+	Completed int `json:"completed"`
+	Failed    int `json:"failed,omitempty"`
 }
 
 // SessionRef names the session that drives a ship. On a ship it is the
@@ -926,6 +944,8 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		}
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
 		s.Word, s.Untested = tr.Word, tr.Untested
+		s.OnlyBehind, s.Changes, s.Head = tr.OnlyBehind, f.State == "OPEN" && f.Review == "CHANGES_REQUESTED", f.HeadOID
+		s.Checks = Checks{Total: f.Checks.Total, Completed: f.Checks.Completed, Failed: f.Checks.Failed}
 		if at := tr.Stages[tr.Stage].At; !at.IsZero() {
 			s.Since = at
 		} else if !f.Created.IsZero() {
@@ -933,6 +953,7 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		}
 		if (tr.Note == NoteWaitsForMerge || tr.Note == NoteNoChecks) && f.HeadOID != "" {
 			// Pinned to the head that was read: a push since fails it.
+			s.CanMerge = true
 			s.Merge = []string{"gh", "pr", "merge", strconv.Itoa(p.Number), "--" + f.Method, "--match-head-commit", f.HeadOID, "-R", s.Repo}
 		}
 	}
@@ -956,6 +977,9 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		s.Kind, s.Note = Unknown, "state unknown · "+t.failed[p.Repo]
 	case s.Kind == WaitsForYou && stale:
 		s.Kind, s.Note = Unknown, "state unknown · last read "+p.Facts.Fetched.In(now.Location()).Format("15:04")
+	}
+	if p.Facts != nil && p.inFlight() && (paused || t.reason != "" || t.failed[p.Repo] != "" || stale) {
+		s.Old = p.Facts.Fetched
 	}
 	if paused || t.failed[p.Repo] != "" || stale {
 		s.Merge = nil
