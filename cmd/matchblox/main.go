@@ -60,6 +60,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/hosts"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/login"
+	"github.com/blox-eng/matchblox/internal/mergeq"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panes"
@@ -1656,6 +1657,13 @@ func openStores(s *service.Service, dir string, stderr io.Writer) {
 		err = restartAfter(err)
 		_, _ = fmt.Fprintln(stderr, "matchblox: the order by hand is off:", err)
 		s.StoreOff("place", err)
+	}
+	if q, err := mergeq.Open(dir); err == nil {
+		s.MergeQ = q
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the merge queue is off:", err)
+		s.StoreOff("mergeq", err)
 	}
 	if g, err := segments.Open(dir); err == nil {
 		s.Segments = g

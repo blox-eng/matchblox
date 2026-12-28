@@ -50,6 +50,28 @@ type View struct {
 	Ready    bool `json:"ready,omitempty"`
 }
 
+// GoSince is when a step that waits for the person's go on pane began.
+// The last entry of a go is its state.
+func (v *View) GoSince(pane string) (time.Time, bool) {
+	if v == nil || pane == "" {
+		return time.Time{}, false
+	}
+	last := map[string]Entry{}
+	for _, e := range v.Run {
+		if e.Rule == "go" && e.Pane == pane && e.Needs != "" {
+			last[e.Needs] = e
+		}
+	}
+	var since time.Time
+	waits := false
+	for _, e := range last {
+		if e.State == "waits" && (!waits || e.At.Before(since)) {
+			since, waits = e.At, true
+		}
+	}
+	return since, waits
+}
+
 // Dir holds stoker.json and stoker.jsonl.
 func (s *Store) Dir() string { return s.dir }
 

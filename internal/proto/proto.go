@@ -440,6 +440,15 @@ type ReviewComments struct {
 // first.
 const PlacePrefix = "place:"
 
+// QueuePrefix starts an act that puts the session in the pane after it in
+// the merge queue (Text on) or takes it out (off). QueuePlacePrefix gives
+// it a place there, the person's own order: Text is a number above 0,
+// higher first.
+const (
+	QueuePrefix      = "queue:"
+	QueuePlacePrefix = "queue-place:"
+)
+
 // SwitchNowPrefix starts an act that switches the pane after it at once,
 // with no record refresh first.
 const SwitchNowPrefix = "switchnow:"

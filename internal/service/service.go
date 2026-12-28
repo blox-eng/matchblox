@@ -39,6 +39,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/memkill"
+	"github.com/blox-eng/matchblox/internal/mergeq"
 	"github.com/blox-eng/matchblox/internal/messages"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
@@ -138,6 +139,8 @@ type Service struct {
 	// Place keeps the person's own order of sessions; nil: the order by
 	// hand is off.
 	Place *place.Store
+	// MergeQ keeps which sessions wait to merge; nil: no queue is kept.
+	MergeQ *mergeq.Store
 	// Segments keeps each session's matchblox name and its run of agents;
 	// nil: names follow the agents.
 	Segments *segments.Store
@@ -1151,6 +1154,7 @@ func (s *Service) mergeQueue() {
 	s.setReasons()
 	s.setWorks()
 	s.pruneStartBranch()
+	s.spotsLocked()
 }
 
 // setReasons says why each session at rest is idle. The ship of a session is
@@ -1260,10 +1264,7 @@ func (s *Service) shipsLoop(ctx context.Context) {
 		s.mu.Unlock()
 		r := s.Ships(ctx, sessions, git)
 		s.StoreOff("ships", r.Off)
-		s.mu.Lock()
-		s.cur.Ships = &r
-		s.setReasons()
-		s.mu.Unlock()
+		s.setShips(r)
 		s.syncDriven() // a merge:@<session> go covers the PRs the poll found
 		s.broadcast()
 		select {

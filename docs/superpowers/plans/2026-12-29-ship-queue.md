@@ -306,6 +306,8 @@ Where one of these differs from a task above, this one holds once the owner appr
 
 - Task 1: `Ship.Changes` and `Ship.Checks` come here, with the other new facts, not in Tasks 3 and 10. They are read in the same place.
 - Task 2: the job's number comes from the check's link (`/actions/runs/<n>/job/<id>` of the same repository), not from `databaseId`. A check of another service has a `databaseId` too, and it names no job.
+- Task 4: `spotsLocked` runs at the end of `mergeQueue`, not after `placesLocked`. A hook event builds the sessions again there, and the spot was gone until the next sample (`TestAHookKeepsTheSpot`).
+- Task 4: the rule of a go that waits is now `stoker.View.GoSince`. The console and the service both call it, so there is one copy, which the second read did not expect to be possible.
 - Tests: the full suite runs for each commit in a checkout of its own, beside the build. A test that fails there runs again alone, three times. The machine is loaded, and six tests with a time limit failed once before the first change; each passes alone.
 
 ## Against the spec

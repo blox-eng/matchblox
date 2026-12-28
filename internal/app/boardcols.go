@@ -10,7 +10,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
-	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // asksNow: the match asks a question or a permission. Claude Code's idle
@@ -50,13 +49,8 @@ func (m Model) goSince(s sample.Session) (time.Time, bool) {
 		views = append(views, &st.Stokers[i].View)
 	}
 	for _, v := range views {
-		if v == nil {
-			continue
-		}
-		for _, r := range m.onUnit(state.ChainStoker{View: *v}).stokerRows() {
-			if r.kind == rowGo && r.state() == "waits" && r.e.Needs != "" && r.e.Pane == s.Pane {
-				return r.e.At, true
-			}
+		if at, ok := v.GoSince(s.Pane); ok {
+			return at, true
 		}
 	}
 	return time.Time{}, false
