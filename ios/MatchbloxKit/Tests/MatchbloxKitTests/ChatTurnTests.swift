@@ -162,6 +162,37 @@ final class ChatTurnTests: XCTestCase {
         XCTAssertEqual(ChatTurn.turns(worked(steps: 2, first: nil, last: nil), working: true)[0].line(now: start), "Working · 2 steps")
     }
 
+    /// A message sent while a step runs comes before the step's result.
+    func testAResultAfterAQueuedMessageStaysWithItsStep() {
+        let turns = ChatTurn.turns([
+            entry("u1", "user"), entry("t1", "tool", extra: ["call": "c1"]),
+            entry("u2", "user"), entry("r1", "result", extra: ["call": "c1", "error": "true"]), entry("a1", "assistant"),
+        ], working: false)
+        XCTAssertEqual(turns.map(\.id), ["u1", "u2"])
+        XCTAssertEqual(turns[0].work.map(\.id), ["t1", "r1"])
+        XCTAssertEqual([turns[0].steps, turns[0].failed], [1, 1])
+        XCTAssertTrue(turns[1].work.isEmpty)
+        XCTAssertEqual(turns[1].answer.map(\.id), ["a1"])
+        XCTAssertEqual(ChatTurn.turn(holding: "r1", in: turns)?.id, "u1")
+    }
+
+    /// The agent waits on a permission for its next step, or was cut on it.
+    func testATurnThatStoppedOnAStepShowsIt() {
+        let entries = [
+            entry("u1", "user"), entry("t1", "tool", extra: ["call": "c1"]), entry("r1", "result", extra: ["call": "c1"]),
+            entry("a1", "assistant"), entry("t2", "tool", extra: ["call": "c2"]),
+        ]
+        let waits = ChatTurn.turns(entries, working: false)[0]
+        XCTAssertEqual(waits.work.map(\.id), ["t1", "r1"])
+        XCTAssertEqual(waits.tail.map(\.id), ["a1", "t2"])
+        XCTAssertEqual(waits.steps, 1)
+        // While the agent works, the step is one of the fold, which is open.
+        XCTAssertEqual(ChatTurn.turns(entries, working: true)[0].work.map(\.id), ["t1", "r1", "a1", "t2"])
+        // A turn before the last one is done: it stays folded.
+        let before = ChatTurn.turns(entries + [entry("u2", "user"), entry("a2", "assistant")], working: false)[0]
+        XCTAssertEqual(before.work.map(\.id), ["t1", "r1", "a1", "t2"])
+    }
+
     func testTheTurnThatHoldsAnEntry() {
         let turns = ChatTurn.turns([
             entry("u1", "user"), entry("t1", "tool", extra: ["call": "c1"]), entry("r1", "result", extra: ["call": "c1"]),
@@ -185,6 +216,11 @@ final class ChatTurnTests: XCTestCase {
         let fraction = try JSONDecoder().decode(ChatEntry.self, from: Data(#"{"id":"a","kind":"tool","time":"2026-12-28T10:00:05.250Z"}"#.utf8))
         let whole = try XCTUnwrap(timed.time)
         XCTAssertEqual(try XCTUnwrap(fraction.time).timeIntervalSince(whole), 0.25, accuracy: 0.001)
+        // Go writes a fraction without its last zeros.
+        for (text, part) in [("05.25Z", 0.25), ("05.1Z", 0.1)] {
+            let short = try JSONDecoder().decode(ChatEntry.self, from: Data(#"{"id":"a","kind":"tool","time":"2026-12-28T10:00:\#(text)"}"#.utf8))
+            XCTAssertEqual(try XCTUnwrap(short.time).timeIntervalSince(whole), part, accuracy: 0.001)
+        }
         let untimed = try JSONDecoder().decode(ChatEntry.self, from: Data(#"{"id":"a","kind":"tool"}"#.utf8))
         XCTAssertNil(untimed.time)
         // A time the app cannot read costs the entry its time, not the chat its entry.

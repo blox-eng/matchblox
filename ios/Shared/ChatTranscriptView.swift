@@ -82,6 +82,7 @@ struct ChatTranscriptView: View {
     @State private var feedSession: String?
     /// How full the session's context is, in percent; nil when its machine does not say.
     @State private var contextLevel: Int?
+    @Environment(\.scenePhase) private var scenePhase
 
     /// The id the chat follows: the record's while a hand off lives, else the session's.
     private var activeID: String { handoffSourceID ?? handoffRow?.id ?? currentID ?? session }
@@ -463,7 +464,7 @@ struct ChatTranscriptView: View {
                             .onDisappear { askedOlder = false }
                     }
                     let rows = ChatRow.rows(feed.entries)
-                    let turns = ChatTurn.turns(feed.entries, working: feed.working)
+                    let turns = ChatTurn.turns(feed.entries, working: feed.turnRuns)
                     // The line follows the turn the person saw last, also after an older page
                     // joined that turn to its start.
                     let newAfter = newLine.flatMap { ChatTurn.turn(holding: $0.after, in: turns)?.id }
@@ -582,7 +583,7 @@ struct ChatTranscriptView: View {
                 // An older page went in above: the entry that was first stays where it was. When
                 // a fold hides it, its turn's work line stays there.
                 if !followsLatest, let anchor = feed.anchor {
-                    let turns = ChatTurn.turns(feed.entries, working: feed.working)
+                    let turns = ChatTurn.turns(feed.entries, working: feed.turnRuns)
                     if let turn = ChatTurn.turn(holding: anchor, in: turns) {
                         reader.scrollTo(ChatTurnAnchor.workLine(turn.id), anchor: .top)
                     }
@@ -597,6 +598,11 @@ struct ChatTranscriptView: View {
                 // A chat that is kept while another shows reads its last visit again when it
                 // comes back.
                 if shown { readSeen(feed) } else { seenFor = nil }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // A locked phone or an app behind another shows the chat to nobody: what comes
+                // then is new when the person is back.
+                if phase == .active { readSeen(feed) } else { seenFor = nil }
             }
             .onChange(of: feed.sending.count) { _, _ in
                 reader.scrollTo("live-chat-end", anchor: .bottom)
@@ -655,11 +661,11 @@ struct ChatTranscriptView: View {
     /// The session is the one the feed was opened for: while the chat changes its session,
     /// the entries of the one before are never kept under the next one's name.
     private func readSeen(_ feed: ChatFeed) {
-        guard visible, let session = feedSession, feed === self.feed, seenFor != session,
+        guard visible, scenePhase == .active, let session = feedSession, feed === self.feed, seenFor != session,
               feed.state != .loading, !feed.entries.isEmpty else { return }
         seenFor = session
         newLine = ChatNewLine(
-            seen: ChatSeen().entry(for: seenKey(session)), turns: ChatTurn.turns(feed.entries, working: feed.working),
+            seen: ChatSeen().entry(for: seenKey(session)), turns: ChatTurn.turns(feed.entries, working: feed.turnRuns),
             now: .now
         )
         markSeen(feed)

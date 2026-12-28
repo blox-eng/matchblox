@@ -168,6 +168,9 @@ public final class ChatFeed {
     public private(set) var modeRefusal: String?
     /// The snapshot says the agent works, or a message sent from here waits for its turn to end.
     public var working: Bool { busy || waiting }
+    /// The last turn of the entries is the one the agent works on. False while a message sent
+    /// to an idle agent is on its way: the last turn is then the one before it, and it is done.
+    public var turnRuns: Bool { working && !(sentIdle && sending.contains { $0.phase == .sending }) }
     /// The agent's todo list as the window leaves it, pinned above the input.
     public private(set) var todo: ChatTodo?
     /// The window's newest Progress line, pinned at the top.
@@ -175,6 +178,8 @@ public final class ChatFeed {
 
     private var busy: Bool = false
     private var waiting: Bool = false
+    /// The agent was idle when the last message was sent from here.
+    private var sentIdle: Bool = false
     /// The snapshot said busy since the last send: a not-busy one now means the turn ended.
     private var sawBusy: Bool = false
     /// A window came: later frames add to it.
@@ -379,6 +384,7 @@ public final class ChatFeed {
     public func send(_ text: String) -> Task<Void, Never> {
         let bubble = Sending(id: UUID(), text: text, at: now(), phase: .sending)
         sending.append(bubble)
+        sentIdle = !busy
         waiting = true
         sawBusy = false
         return deliver(bubble.id)
@@ -392,6 +398,7 @@ public final class ChatFeed {
         }
         sending[i].phase = .sending
         sending[i].at = now()
+        sentIdle = !busy
         waiting = true
         sawBusy = false
         return deliver(id)
@@ -430,6 +437,7 @@ public final class ChatFeed {
         sending = []
         anchor = nil
         waiting = false
+        sentIdle = false
         prompt = nil
         chosen = []
         followUp = nil

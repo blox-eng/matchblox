@@ -260,19 +260,31 @@ final class ChatFeedTests: XCTestCase {
         XCTAssertFalse(chat.working)
         let sent = chat.send("fix the test")
         XCTAssertTrue(chat.working, "the dots show at once")
+        XCTAssertFalse(chat.turnRuns, "the last turn is the one before the message, and it is done")
         await sent.value
         chat.session(busy: false)
         XCTAssertTrue(chat.working, "the agent has not taken the message yet")
         chat.session(busy: true)
         XCTAssertTrue(chat.working)
+        XCTAssertFalse(chat.turnRuns, "the transcript does not hold the message yet")
 
         chat.receive(ChatEntries(stream: "c1", entries: [entry("u2#0", "user", "fix the test")]))
         XCTAssertTrue(chat.working, "the agent still works on it")
+        XCTAssertTrue(chat.turnRuns)
         chat.session(busy: false)
         XCTAssertFalse(chat.working)
 
         chat.session(busy: true)
         XCTAssertTrue(chat.working, "a turn the terminal started shows too")
+    }
+
+    func testAMessageSentWhileTheAgentWorksLeavesItsTurnRunning() async {
+        let chat = feed()
+        chat.receive(ChatEntries(stream: "c1", entries: [entry("u1#0", "user")]))
+        chat.session(busy: true)
+        XCTAssertTrue(chat.turnRuns)
+        await chat.send("and run lint").value
+        XCTAssertTrue(chat.turnRuns)
     }
 
     func testOpenTimesOut() {

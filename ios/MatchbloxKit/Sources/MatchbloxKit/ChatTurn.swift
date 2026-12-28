@@ -45,22 +45,32 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
         var group = Group()
         // A todo entry has no row, and neither has its result.
         let todoCalls = Set(entries.filter { $0.kind == "todo" }.compactMap { $0.extra["call"] })
+        // The turn of each step that a later turn may still answer: a message sent while a
+        // step runs comes before the step's result, and the result stays with its step.
+        var owner: [String: Int] = [:]
+        func close() {
+            for call in group.body.compactMap({ $0.kind == "result" ? nil : $0.extra["call"] }) { owner[call] = groups.count }
+            groups.append(group)
+            group = Group()
+        }
         for entry in entries {
-            if entry.kind == "result", let call = entry.extra["call"], todoCalls.contains(call) {
-                group.unseen.append(entry.id)
-                continue
+            if entry.kind == "result", let call = entry.extra["call"] {
+                if todoCalls.contains(call) {
+                    group.unseen.append(entry.id)
+                    continue
+                }
+                if let at = owner[call] {
+                    groups[at].body.append(entry)
+                    continue
+                }
             }
             switch entry.kind {
             case "user", "message", "review":
-                if !group.body.isEmpty {
-                    groups.append(group)
-                    group = Group()
-                }
+                if !group.body.isEmpty { close() }
                 group.opener.append(entry)
             case "divider":
-                if !group.isEmpty { groups.append(group) }
+                if !group.isEmpty { close() }
                 groups.append(Group(body: [entry]))
-                group = Group()
             case "todo":
                 group.unseen.append(entry.id)
             default:
@@ -69,7 +79,7 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
         }
         if !group.isEmpty { groups.append(group) }
         let last = groups.lastIndex(where: { !$0.isDivider })
-        return groups.enumerated().map { index, group in group.turn(running: working && index == last) }
+        return groups.enumerated().map { index, group in group.turn(running: working && index == last, last: index == last) }
     }
 
     /// The turn that holds the entry `id`: a row scrolls to its turn, since a fold may hide it.
@@ -124,7 +134,7 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
         var isEmpty: Bool { opener.isEmpty && body.isEmpty && unseen.isEmpty }
         var isDivider: Bool { opener.isEmpty && body.count == 1 && body[0].kind == "divider" }
 
-        func turn(running: Bool) -> ChatTurn {
+        func turn(running: Bool, last: Bool) -> ChatTurn {
             let shown: Set<String> = ["plan", "question", "unknown", "cut", "divider"]
             let shownCalls = Set(body.filter { shown.contains($0.kind) }.compactMap { $0.extra["call"] })
             func isOpen(_ entry: ChatEntry) -> Bool {
@@ -137,6 +147,12 @@ public struct ChatTurn: Identifiable, Equatable, Sendable {
             for (index, entry) in body.enumerated().reversed() {
                 guard entry.kind == "assistant" || isOpen(entry) else { break }
                 from = index
+            }
+            // The last turn stopped on a step with no result: the agent waits on the person
+            // for it, or was cut. What it said before that step, and the step, stay in sight.
+            if last, !running, from == body.count, let step = body.last, step.kind == "tool" || step.kind == "diff" {
+                from = body.count - 1
+                while from > 0, body[from - 1].kind == "assistant" { from -= 1 }
             }
             var work: [ChatEntry] = []
             var open: [ChatEntry] = []
