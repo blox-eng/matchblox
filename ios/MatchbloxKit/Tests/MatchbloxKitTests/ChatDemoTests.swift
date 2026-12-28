@@ -29,6 +29,17 @@ final class ChatDemoTests: XCTestCase {
         }
     }
 
+    /// The demo opens on a turn a machine would send: its line and its files are the ones the
+    /// UI tests read.
+    func testTheDemoOpensOnATurn() {
+        guard case let .turn(turn) = ChatDemo().entries.first else { return XCTFail("the demo does not open on a turn") }
+        XCTAssertEqual(turn.opener.map(\.text), ["Fix the retry loop. Retry timeouts only, and keep the three-attempt limit."])
+        XCTAssertEqual(turn.line(now: Date()), "Worked 2m 14s · 9 steps")
+        XCTAssertEqual(turn.changedLine, "Changed 3 files")
+        XCTAssertEqual(turn.answer.count, 1)
+        XCTAssertEqual(turn.failed, 0)
+    }
+
     /// The demo shows a review the app sent, as the host draws one: a review entry with its
     /// comments, then the agent's answer.
     func testTheDemoHasASentReview() {

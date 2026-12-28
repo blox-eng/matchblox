@@ -174,6 +174,47 @@ final class SessionTests: XCTestCase {
         XCTAssertTrue(opened.waitForExistence(timeout: 10), "the next act does not open the review: \(app.debugDescription)")
     }
 
+    /// A turn is its message, one line for its work, and its answer: the steps stay under the
+    /// line until a tap opens them (#758).
+    @MainActor
+    func testATurnFoldsItsWork() {
+        let app = launched()
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+        XCTAssertTrue(chatOpening(app).waitForExistence(timeout: 5), app.debugDescription)
+        let line = app.buttons["chat-work-line"]
+        XCTAssertTrue(line.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(line.label, "Worked 2m 14s · 9 steps")
+        let step = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "backoff.go")).firstMatch
+        XCTAssertFalse(step.exists, "a step shows before its fold opens: \(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "The client now retries")).firstMatch.exists,
+                      "the answer is folded: \(app.debugDescription)")
+
+        line.tap()
+        XCTAssertTrue(step.waitForExistence(timeout: 5), "the line does not open its steps: \(app.debugDescription)")
+    }
+
+    /// A turn that changed files says how many, and a tap opens the review of the session's
+    /// change (#758).
+    @MainActor
+    func testChangedFilesOpenTheReview() {
+        let app = launched()
+        _ = openSession(app, "api-fix")
+        let mode = app.buttons["chat-mode"]
+        XCTAssertTrue(mode.waitForExistence(timeout: 10))
+        mode.tap()
+        let changed = app.buttons["chat-changed-files"]
+        XCTAssertTrue(changed.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(changed.label, "Changed 3 files")
+
+        changed.tap()
+        let opened = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier IN %@", ["review-note", "review-range", "review-line"])).firstMatch
+        XCTAssertTrue(opened.waitForExistence(timeout: 10), "the changed files do not open the review: \(app.debugDescription)")
+    }
+
     /// A review the app sent shows in the chat as one card of the builder's, with its count.
     @MainActor
     func testASentReviewIsACard() {
