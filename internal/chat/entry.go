@@ -45,9 +45,15 @@ type Entry struct {
 	Time time.Time `json:"-"`
 }
 
-// stamp gives an entry the time its record names.
+// stamp gives an entry the time its record names, in UTC. A time that JSON
+// cannot write (Parse takes an offset of 24 hours, Marshal does not) is no
+// time: one bad record must not cost the chat its frame.
 func (e *Entry) stamp(timestamp string) {
-	e.Time, _ = time.Parse(time.RFC3339, timestamp)
+	t, err := time.Parse(time.RFC3339, timestamp)
+	if t = t.UTC(); err != nil || t.Year() < 1 || t.Year() > 9999 {
+		t = time.Time{}
+	}
+	e.Time = t
 }
 
 // Wire is es as the apps read them.
