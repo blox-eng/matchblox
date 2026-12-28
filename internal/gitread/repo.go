@@ -35,6 +35,8 @@ type repo struct {
 	blobs   map[plumbing.Hash][]byte // blobs read, kept for the command
 	chunked map[*file]chunked        // files cut for similarity
 	read    int64                    // bytes of blobs and files read so far
+	names   map[string]bool          // every ref under refs/, listed once for short
+	noNames bool                     // the listing failed: ask for each name
 }
 
 // take counts n more bytes read, past maxRead an error, and is the
@@ -99,7 +101,7 @@ func open(ctx context.Context, dir string) (*repo, error) {
 		return nil, errors.New("gitread: refused: the repository borrows objects from another")
 	}
 	r.all = append(userConfig(), r.local...)
-	fs := dotgit.NewRepositoryFilesystem(regularFS{osfs.New(r.gitDir)}, regularFS{osfs.New(r.common)})
+	fs := dotgit.NewRepositoryFilesystem(regularFS{osfs.New(r.gitDir), ctx}, regularFS{osfs.New(r.common), ctx})
 	st := filesystem.NewStorageWithOptions(fs, cache.NewObjectLRUDefault(), filesystem.Options{LargeObjectThreshold: maxBlob})
 	r.st = &verified{Storage: st, ok: map[plumbing.Hash]bool{}}
 	shallow, err := r.st.Shallow()
@@ -536,7 +538,7 @@ func (r *repo) short(ref string, strict bool) string {
 			if j == i || !strict && j > i {
 				continue
 			}
-			if _, err := r.st.Reference(plumbing.ReferenceName(fmt.Sprintf(ruleFormats[j], s))); err == nil {
+			if r.exists(fmt.Sprintf(ruleFormats[j], s)) {
 				ambiguous = true
 				break
 			}
@@ -546,6 +548,38 @@ func (r *repo) short(ref string, strict bool) string {
 		}
 	}
 	return ref
+}
+
+// exists says whether a ref has this full name. go-git reads all of
+// packed-refs for each name it finds no loose file for, so one listing
+// answers for every name under refs/, and a name outside refs/, which git
+// never packs, is asked for only when its file is there.
+func (r *repo) exists(name string) bool {
+	if strings.HasPrefix(name, "refs/") {
+		if r.names == nil && !r.noNames {
+			r.names, r.noNames = r.refNames()
+		}
+		if !r.noNames {
+			return r.names[name]
+		}
+	} else if _, err := r.st.Filesystem().Stat(name); err != nil {
+		return false
+	}
+	_, err := r.st.Reference(plumbing.ReferenceName(name))
+	return err == nil
+}
+
+func (r *repo) refNames() (names map[string]bool, failed bool) {
+	iter, err := r.st.IterReferences()
+	if err != nil {
+		return nil, true
+	}
+	names = map[string]bool{}
+	err = iter.ForEach(func(ref *plumbing.Reference) error {
+		names[ref.Name().String()] = true
+		return r.ctx.Err()
+	})
+	return names, err != nil
 }
 
 // commit is the commit h, read once.

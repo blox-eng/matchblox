@@ -210,6 +210,31 @@ func TestSameBytesAsGit(t *testing.T) {
 	}
 }
 
+func TestForEachRefWithLooseAndPackedNames(t *testing.T) {
+	f := newFixture(t)
+	dir := f.repo(map[string]string{"f": "first"})
+	f.git(dir, "tag", "main")
+	f.git(dir, "update-ref", "refs/remotes/origin/packed", "HEAD")
+	f.git(dir, "branch", "origin/packed", "HEAD")
+	f.git(dir, "pack-refs", "--all")
+	f.git(dir, "update-ref", "refs/remotes/up/main", "HEAD")
+	f.git(dir, "symbolic-ref", "refs/remotes/up/HEAD", "refs/remotes/up/main")
+	f.git(dir, "branch", "up", "HEAD")
+	write(t, filepath.Join(dir, ".git", "stray"), "not a ref")
+	f.git(dir, "branch", "stray", "HEAD")
+	write(t, filepath.Join(dir, "f"), "second")
+	f.commit(dir, "new loose branch tip")
+	f.git(dir, "branch", "feature-%(symref)", "HEAD")
+	for _, format := range []string{"%(objectname) %(refname) %(symref)", "%(refname) %(refname:short) %(objectname)"} {
+		args := []string{"for-each-ref", "--format=" + format}
+		want := f.git(dir, args...)
+		got, err := gitread.Run(t.Context(), dir, args...)
+		if err != nil || string(got) != want {
+			t.Errorf("format %q returned %q, %v; git returned %q", format, got, err, want)
+		}
+	}
+}
+
 // TestSameAnswerAsGit: a command whose answer is its exit status answers
 // as git does.
 func TestSameAnswerAsGit(t *testing.T) {

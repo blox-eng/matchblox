@@ -16,13 +16,22 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
-- **The Watch and island fit their screens.** With many sessions or
+- **Watch and island faces fit.** With many sessions or
   accounts, the Watch, the lock screen and the expanded island were taller
   than their space, and the system cut them. They now drop the second row
   of dots and accounts, and count the rest as `+N`.
-- **A review that did not go says so.** When the agent stopped taking text
+- **Unsent reviews keep their comments.** When the agent stopped taking text
   during a send from Pocket, the app said sent and took the comments away.
   They now stay, and the app says why.
+
+## [0.95.1] - 2026-12-28
+
+### Fixed
+
+- **Reviews scan branches faster.** When a review lists branches, it skips
+  the short name lookup for each branch. A list of short names reads the
+  packed branches twice, not again for each branch. The scan stops when
+  canceled.
 
 ## [0.95.0] - 2026-12-26
 
@@ -3057,7 +3066,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.95.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.95.1...HEAD
+[0.95.1]: https://github.com/blox-eng/matchblox/compare/v0.95.0...v0.95.1
 [0.95.0]: https://github.com/blox-eng/matchblox/compare/v0.94.0...v0.95.0
 [0.94.0]: https://github.com/blox-eng/matchblox/compare/v0.93.0...v0.94.0
 [0.93.0]: https://github.com/blox-eng/matchblox/compare/v0.92.1...v0.93.0
