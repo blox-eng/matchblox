@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -67,11 +68,10 @@ func wordGuards(line string, depth int, data *[][2]int) (gs []Guard, ok bool) {
 			gs = append(gs, g)
 			continue
 		}
-		// A read the reading knows to its end passes: at the top of the line
-		// only, never beside a $(…) or a `…`, which may hold any flag, never
-		// with words the shell may change, and never when what it prints
-		// reaches a command that runs it.
-		if depth > 0 || len(l.subs) > 0 || l.loose[ci] || l.runsInput(ci) || !apiReads(words) {
+		// A read the reading knows to its end passes: at the top of a plain
+		// line only (plainLine), never with words the shell may change, and
+		// never when what it prints goes anywhere but a text filter.
+		if depth > 0 || len(l.subs) > 0 || l.loose[ci] || !plainLine(line) || !l.filtered(ci) || !apiReads(words) {
 			gs = append(gs, wordRule(words)...)
 		}
 		if len(rest) > 0 && isGH(rest[0]) {
@@ -129,16 +129,16 @@ func wordRule(words []string) []Guard {
 // lexer splits a shell line into commands of words. subs are the scripts
 // of $(…) and `…`, read on their own.
 type lexer struct {
-	s        string
-	i        int
-	cmds     [][]string
-	piped    []bool // cmds[i] pipes its output to cmds[i+1]
+	s     string
+	i     int
+	cmds  [][]string
+	piped []bool // cmds[i] pipes its output to cmds[i+1]
 	// loose: the words of cmds[i] are not all the words the shell gives the
 	// command. It has a character outside quotes that the shell expands
 	// ({a,b}, *, ?, [, ~, !, ^), or it stands inside ( ) or <( ).
-	loose []bool
-	bare  bool // the command being read has such a character
-	nest  int  // how many ( the scan is inside
+	loose    []bool
+	bare     bool // the command being read has such a character
+	nest     int  // how many ( the scan is inside
 	subs     []string
 	words    []string
 	word     strings.Builder
@@ -194,6 +194,72 @@ func runsCode(words []string) bool {
 	}
 	b := filepath.Base(rest[0])
 	return shells[b] || inputRunners[b] || strings.HasPrefix(b, "python")
+}
+
+// filters read text and print text: none runs a command or a script.
+var filters = map[string]bool{"head": true, "tail": true, "jq": true, "grep": true, "wc": true, "cat": true,
+	"uniq": true, "cut": true, "tr": true, "tee": true, "column": true}
+
+// filtered tells that what cmds[i] prints goes to the terminal, a file or
+// filters only, each named by its bare name.
+func (l *lexer) filtered(i int) bool {
+	for ; i < len(l.piped) && l.piped[i]; i++ {
+		if i+1 >= len(l.cmds) || !filters[l.cmds[i+1][0]] {
+			return false
+		}
+	}
+	return true
+}
+
+// plainLine tells that a line is one the guard reads exactly as the shell
+// does, because it uses only the plainest of the shell: words, '…' and "…"
+// with nothing the shell expands in them, |, ||, &&, ; and > or >> to a
+// named file. Any other character the shell gives a meaning makes the line
+// not plain: $, a backquote, a backslash, <, ( ), { }, a glob, ~, !, ^, #,
+// a lone &, >& and >|, a newline and every control character. It errs to
+// not plain: such a line keeps the word rule.
+func plainLine(line string) bool {
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case c < ' ' || c == 0x7f:
+			return false
+		case c == '\'':
+			j := strings.IndexByte(line[i+1:], '\'')
+			if j < 0 || strings.ContainsFunc(line[i+1:i+1+j], unicode.IsControl) {
+				return false
+			}
+			i += j + 1
+		case c == '"':
+			j := strings.IndexByte(line[i+1:], '"')
+			if j < 0 || strings.ContainsFunc(line[i+1:i+1+j], func(r rune) bool {
+				return unicode.IsControl(r) || strings.ContainsRune("$`\\'!", r)
+			}) {
+				return false
+			}
+			i += j + 1
+		case strings.IndexByte("$`\\<(){}*?[]~!^#", c) >= 0:
+			return false
+		case c == '&':
+			if i+1 >= len(line) || line[i+1] != '&' || i+2 < len(line) && strings.IndexByte("&<>", line[i+2]) >= 0 {
+				return false
+			}
+			i++
+		case c == '>':
+			if i > 0 && line[i-1] != ' ' {
+				return false // 2>, &> and a word glued to it
+			}
+			if i+1 < len(line) && line[i+1] == '>' {
+				i++
+			}
+			rest := strings.TrimLeft(line[i+1:], " ")
+			if rest == "" || !(rest[0] == '.' || rest[0] == '/' || rest[0] == '_' || rest[0] >= '0' && rest[0] <= '9' ||
+				rest[0] >= 'A' && rest[0] <= 'Z' || rest[0] >= 'a' && rest[0] <= 'z') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (l *lexer) add(s string) { l.word.WriteString(s); l.inWord = true }

@@ -270,11 +270,15 @@ the stoker's own tmux session:
   call that only reads needs none: it has no method, field, body or
   header, no flag but those that shape its output (`--jq`, `--template`,
   `--paginate`, `--slurp`, `--include`, `--silent`, `--verbose`), and it
-  is not GraphQL. It stands at the top of the line, outside `( )`, and
-  what it prints goes to no shell (`| bash`). The shell fills in and
-  expands none of its words: no `$VAR`, `$(…)` or `xargs`, and `{`, `*`,
-  `?`, `[` and `~` only inside quotes, so write `--jq '.[0].name'`. A
-  pull request's
+  is not GraphQL. `gh` leads the command by its bare name, with no
+  variable set before it. The line it stands on is a plain one: words,
+  quotes, `|`, `&&`, `||`, `;` and `>` or `>>` to a named file. Anything
+  else the shell gives a meaning keeps the go: `$`, a backquote, a
+  backslash, `<`, `( )`, `{ }`, `*`, `?`, `[`, `~`, `2>`, `>&` or a lone
+  `&` outside single quotes. So write `--jq '.[0].name'`, in single
+  quotes. What the call prints goes to the terminal, a file or one of
+  `head`, `tail`, `jq`, `grep`, `wc`, `cat`, `uniq`, `cut`, `tr`, `tee`
+  and `column`. A pull request's
   title or body that says "merge" does not, and neither does the body of
   a here-document or a here-string fed to a command that runs no code
   (`cat > notes.md <<'EOF'`, `tee`, `gh pr create --body-file -`). One

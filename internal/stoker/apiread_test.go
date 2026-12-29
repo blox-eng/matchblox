@@ -16,6 +16,9 @@ func TestAnAPICallThatOnlyReadsNeedsNoGo(t *testing.T) {
 		`gh --version | head -1; gh api repos/o/r/pulls/7 -q .title`,
 		`gh api --paginate --slurp repos/o/r/issues -i`,
 		`gh -R o/r api repos/o/r/commits --template '{{.sha}}'`,
+		`gh api repos/o/r | jq .name`,
+		`cd x && gh api repos/o/r --jq ".name" | head -3 >> out.txt`,
+		`gh api repos/o/r/pulls/7 || echo none; git status`,
 	} {
 		if gs := Guards(cmd); len(gs) != 0 {
 			t.Errorf("%q needs %v, want no go", cmd, gs)
@@ -70,6 +73,33 @@ func TestAnAPICallThatMayWriteStillNeedsItsGo(t *testing.T) {
 		`(gh api repos/o/r)`,
 		`gh api repos/o/r --hostname example.com`,
 		`gh api repos/o/r --paginate=POST`,
+		// Only > and >> to a named file are plain redirects.
+		`gh api repos/o/r/issues >&2 -XPOST`,
+		`gh api repos/o/r/issues &> f -XPOST`,
+		`gh api repos/o/r/issues 2>&1 -XPOST`,
+		`gh api repos/o/r/issues 2> f`,
+		`gh api repos/o/r >| f`,
+		`gh api repos/o/r > >(bash)`,
+		`gh api repos/o/r < body.json`,
+		// A pipe goes to a text filter, or the call keeps its go.
+		`gh api repos/o/r | while read l; do $l; done`,
+		`gh api repos/o/r | { bash; }`,
+		`gh api repos/o/r | sort --compress-program=sh`,
+		`gh api repos/o/r | xargs -n1 echo`,
+		`gh api repos/o/r | awk '{system($0)}'`,
+		`gh api repos/o/r |& tee f`,
+		`gh api repos/o/r | /tmp/jq .`,
+		// Nothing sets a variable for the call or runs it by another name.
+		`GH_HOST=example.com gh api repos/o/r`,
+		`env GH_HOST=example.com gh api repos/o/r`,
+		`/tmp/gh api repos/o/r`,
+		`time gh api repos/o/r`,
+		// A byte the shell drops or reads its own way.
+		"gh api repos/o/r $'\\x00-XPOST'",
+		"gh api repos/o/r\t-XPOST\x00",
+		"gh api repos/o/r \\\n -XPOST",
+		"gh api repos/o/r # x\n-XPOST",
+		`gh api repos/o/r & gh api -XPOST repos/o/r/issues`,
 	} {
 		if gs := Guards(cmd); len(gs) == 0 {
 			t.Errorf("%q passes with no go", cmd)

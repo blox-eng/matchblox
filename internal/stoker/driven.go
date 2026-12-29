@@ -444,8 +444,10 @@ var apiReadFlags = map[string]bool{
 // xargs, find's {}): such a word may hold any flag. A go was asked for each
 // `gh api` call before, and in a run of 22 hours every such ask was a read.
 func apiReads(all []string) bool {
-	words := command(all)
-	if len(words) == 0 || !isGH(words[0]) {
+	// gh leads the command by its bare name: nothing sets a variable for it
+	// (GH_HOST, PATH), and nothing else runs it.
+	words := all
+	if len(words) == 0 || words[0] != "gh" {
 		return false
 	}
 	for _, w := range all {
