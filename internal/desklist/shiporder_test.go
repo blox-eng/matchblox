@@ -279,3 +279,28 @@ func TestSettleHoldsTheNumbers(t *testing.T) {
 		t.Errorf("a row that enters SHIP waits: %v", order(drawn))
 	}
 }
+
+// TestAHeadInShipStandsAlone: a chain stoker's agent can drive a pull
+// request too. It took its whole chain to SHIP, rows with no spot among
+// them, and the list stopped the service.
+func TestAHeadInShipStandsAlone(t *testing.T) {
+	in := twoHosts(t)
+	i := slices.IndexFunc(in.Hosts[0].State.Sessions, func(s sample.Session) bool { return s.Name == "stoker-s1" })
+	if i < 0 {
+		t.Fatal("no stoker agent on desk")
+	}
+	x := &in.Hosts[0].State.Sessions[i]
+	x.Permits, x.Asks, x.Busy, x.Status = false, false, false, "idle"
+	x.Ship = &sample.ShipSpot{State: mergeq.In, Number: 214, Can: true}
+	in.Hosts[0].State.Queue = nil
+	before, _ := Build(twoHosts(t))
+	rows, _ := Build(in)
+	if len(rows) != len(before) {
+		t.Errorf("%d rows, want %d", len(rows), len(before))
+	}
+	for _, r := range rows {
+		if (r.Group == Ship) != (r.Session.Ship != nil) {
+			t.Errorf("%s is in %s", r.Session.Name, GroupNames[r.Group])
+		}
+	}
+}

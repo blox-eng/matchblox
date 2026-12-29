@@ -643,7 +643,7 @@ func (l *list) addHeads(ss []sample.Session, need map[Key]int, since map[Key]tim
 		if it, ok := WaitOf(l.queue, s); ok {
 			since[r] = it.Since
 		}
-		if _, block := ix.Need[k]; block && g != Held { // a head with no block is a row of its own
+		if _, block := ix.Need[k]; block && g != Held && g != Ship { // a head with no block is a row of its own
 			ix.Of[r] = k
 			ix.Need[k] = min(ix.Need[k], g)
 		}
