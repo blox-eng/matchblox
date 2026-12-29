@@ -109,6 +109,19 @@ actor DemoPhoneStream: PhoneFeed {
         }
         #endif
         #if DEBUG
+        // The UI test's desk with three sessions that wait to merge, right under NEEDS YOU.
+        if ProcessInfo.processInfo.arguments.contains("-demoShip") {
+            let waits = [("kindle-web", 214, "merge?", 1), ("ember-billing", 219, "behind", 1), ("flint-auth", 205, "ci 14/30", 5)]
+            let rows = waits.enumerated().map { i, w in
+                var s = PhoneSession(id: "5419000000\(i)0", pane: "%2\(i)", name: w.0, agent: "claude", host: state.host, repo: "web",
+                                     word: "idle", statusAt: Date(), turnEnd: Date(), group: DeskList.ship, dot: "d")
+                s.ship = PhoneShip(n: i + 1, number: w.1, word: w.2, open: w.3, can: i == 0, first: i == 0)
+                return s
+            }
+            if state.host == "desk" {
+                state.sessions.insert(contentsOf: rows, at: state.sessions.firstIndex { $0.group != DeskList.needsYou } ?? 0)
+            }
+        }
         // The UI test's desk that cannot reach build-box: its rows go, and its chip says why.
         if ProcessInfo.processInfo.arguments.contains("-demoBuildBoxDown"),
            let i = state.hosts.firstIndex(where: { $0.name == "build-box" }) {

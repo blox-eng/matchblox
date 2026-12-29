@@ -47,6 +47,11 @@ struct ChatTranscriptView: View {
     /// Why the sidebar has no destinations, and how often the builder asked again.
     @State private var destinationsIssue: String?
     @State private var destinationsRetry = 0
+    /// The merge that the sheet asks for, and what came of the last act on SHIP.
+    @State private var merge: ShipMerge?
+    @State private var shipNote: String?
+    /// The session's row in SHIP, as the list last had it: a change reads the sidebar again.
+    @State private var shipRow: PhoneShip?
     /// The hand off's sheet: its model stays while the sheet closes.
     @State private var sheet: HandoffSheetModel?
     @State private var sheetShown = false
@@ -119,6 +124,7 @@ struct ChatTranscriptView: View {
         // where it opened only while a working agent's motion redrew the view.
         let _ = sheetShown
         let _ = sheet == nil
+        let _ = merge == nil
         VStack(spacing: 0) {
             if contextVisibility == nil {
                 HStack {
@@ -157,6 +163,11 @@ struct ChatTranscriptView: View {
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
         .sheet(isPresented: $sheetShown) { handoffSheet }
+        .sheet(isPresented: Binding(get: { merge != nil }, set: { if !$0 { merge = nil } })) {
+            if let merge {
+                ShipMergeSheet(merge: merge, host: core, check: FaceIDCheck()) { self.merge = nil }
+            }
+        }
         .task(id: opened ? "\(activeID)#\(revision)" : nil) {
             guard opened else { return }
             await follow(activeID)
@@ -374,8 +385,38 @@ struct ChatTranscriptView: View {
     private var sidebar: SessionSidebarModel {
         SessionSidebarModel(
             name: name ?? "this session", agent: currentAgent ?? agent, destinations: destinations, failed: destinationsIssue,
-            reviewer: openReview != nil ? .here : .elsewhere(noReview)
+            reviewer: openReview != nil ? .here : .elsewhere(noReview), far: machine.flatMap { $0.isEmpty ? nil : $0 }
         )
+    }
+
+    /// The sidebar's button of `next`: a review opens, a merge asks first, a failure goes to its
+    /// agent at once.
+    private func take(_ next: SessionSidebarModel.NextAct) {
+        guard let pane = pane ?? destinations?.pane else { return }
+        switch next {
+        case .review, .send:
+            openSessionReview(next)
+        case .merge:
+            merge = destinations?.ship.flatMap { ShipMerge(session: name ?? "this session", id: activeID, pane: pane, ship: $0) }
+        case .sendFailure:
+            onShip(.sendFailure(pane: pane, id: activeID), says: "Sending the failure…", done: "The failure went to " + (name ?? "the session"))
+        }
+    }
+
+    /// Sends one act on SHIP, and says what came of it in the sidebar.
+    private func onShip(_ act: PhoneAct, says: String, done: String) {
+        shipNote = says
+        let id = activeID
+        Task {
+            let reply: ReviewReply = await core.ask(act)
+            guard id == activeID else { return }
+            switch reply {
+            case .answered: shipNote = done
+            case let .refused(why): shipNote = why
+            case .unreached: shipNote = "No answer from " + core.name
+            }
+            destinationsRetry += 1
+        }
     }
 
     /// Where to review a change the app does not review here.
@@ -392,7 +433,13 @@ struct ChatTranscriptView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SessionSidebarSections(
                     model: sidebar, agentMark: destinations?.now?.agent ?? currentAgent ?? agent,
-                    onNext: openReview == nil ? nil : { openSessionReview($0) },
+                    onNext: { take($0) },
+                    onQueue: { on in
+                        guard let pane = pane ?? destinations?.pane else { return }
+                        onShip(.queue(pane: pane, id: activeID, on: on), says: on ? "Adding to SHIP…" : "Taking out of SHIP…",
+                               done: on ? "Added to SHIP" : "Taken out of SHIP")
+                    },
+                    note: shipNote,
                     onRetry: destinations == nil && destinationsIssue != nil ? { destinationsRetry += 1 } : nil
                 ) {
                     Button {
@@ -621,6 +668,10 @@ struct ChatTranscriptView: View {
         if let row {
             name = row.name
             if !row.pane.isEmpty { pane = row.pane }
+            if row.ship != shipRow {
+                shipRow = row.ship
+                if contextOpen.wrappedValue { destinationsRetry += 1 }
+            }
         }
         feed?.session(busy: row?.busy ?? false)
         feed?.session(prompt: row?.prompt)
@@ -673,6 +724,7 @@ struct ChatTranscriptView: View {
         if !row.agent.isEmpty { currentAgent = row.agent }
         pendingSelectedSession = nil
         destinations = nil
+        shipNote = nil
         onHandoff(row.id, row.agent)
     }
 
@@ -894,6 +946,7 @@ struct ChatTranscriptView: View {
         guard handoffRow?.id != next else { return }
         currentAgent = nil
         destinations = nil
+        shipNote = nil
         sheetShown = false
         handoffRow = nil
         startedRecord = nil
@@ -913,6 +966,7 @@ struct ChatTranscriptView: View {
         currentAgent = waitingFor.agent
         self.waitingFor = nil
         destinations = nil
+        shipNote = nil
         onHandoff(successor, waitingFor.agent)
         await readSession()
     }

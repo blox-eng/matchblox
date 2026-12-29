@@ -1,4 +1,3 @@
-import LocalAuthentication
 import MatchbloxKit
 import SwiftUI
 import UIKit
@@ -125,16 +124,6 @@ final class ReviewController: UIViewController {
         belt.showReview()
 
         Task { await model.load() }
-    }
-}
-
-/// The Face ID check before a send or an ok: the passcode stands in for a face, as it does for
-/// every key of the app.
-struct FaceIDCheck: OwnerCheck {
-    func check(_ reason: String) async -> Bool {
-        let context = LAContext()
-        defer { context.invalidate() }
-        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
     }
 }
 

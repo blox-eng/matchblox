@@ -21,9 +21,18 @@ enum RowText {
         return s.said.last ?? s.word
     }
 
-    /// The question it asks, else the last line it said.
+    /// The row's place in SHIP, while it is drawn there.
+    static func turn(_ s: PhoneSession) -> PhoneShip? { s.group == DeskList.ship ? s.ship : nil }
+
+    /// What VoiceOver says of the row after its name.
+    static func spoken(_ s: PhoneSession) -> String {
+        turn(s).map { $0.spoken(at: $0.n) } ?? line(s)
+    }
+
+    /// Its pull request in SHIP, the question it asks, else the last line it said.
     static func line(_ s: PhoneSession) -> String {
         if s.headless { return "Runs without a pane" }
+        if let ship = turn(s) { return ship.line }
         if s.asks { return askLine(s) }
         if let q = s.ask?.questions.first?.question, !q.isEmpty { return q }
         if let until = s.heldUntil { return "Held until \(until.formatted(date: .omitted, time: .shortened))" }

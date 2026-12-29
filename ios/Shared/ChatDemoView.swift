@@ -25,6 +25,17 @@ struct ChatDemoSheet: View {
     }
 }
 
+/// The demo merges nothing: it has no link to a computer, and no face to ask in the UI tests.
+/// Only the demo's own view makes these two.
+private struct DemoShipHost: ReviewHost {
+    let name = "desk"
+    func ask(_ act: PhoneAct) async -> ReviewReply { .answered(nil) }
+}
+
+private struct DemoOwnerCheck: OwnerCheck {
+    func check(_ reason: String) async -> Bool { true }
+}
+
 struct ChatDemoView: View {
     @Binding var chat: ChatDemo
     var contextVisibility: Binding<Bool>? = nil
@@ -34,6 +45,10 @@ struct ChatDemoView: View {
     /// The hand off's sheet: its model stays while the sheet closes.
     @State private var sheet: HandoffSheetModel?
     @State private var sheetShown = false
+    /// The merge that the sheet asks for, and the demo session's place in SHIP.
+    @State private var merge: ShipMerge?
+    @State private var ship = ChatDemoView.demoShip
+    @State private var shipNote: String?
     /// The demo's hand off while it lives, as a host's list would carry it.
     @State private var record: HandoffRecord?
     @State private var handoffPlay: Task<Void, Never>?
@@ -59,6 +74,7 @@ struct ChatDemoView: View {
         // where it opened only while a working agent's motion redrew the view.
         let _ = sheetShown
         let _ = sheet == nil
+        let _ = merge == nil
         VStack(spacing: 0) {
             if contextVisibility == nil {
                 HStack {
@@ -78,6 +94,11 @@ struct ChatDemoView: View {
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
         .sheet(isPresented: $sheetShown) { handoffSheet }
+        .sheet(isPresented: Binding(get: { merge != nil }, set: { if !$0 { merge = nil } })) {
+            if let merge {
+                ShipMergeSheet(merge: merge, host: DemoShipHost(), check: DemoOwnerCheck()) { self.merge = nil }
+            }
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls):
@@ -623,9 +644,36 @@ struct ChatDemoView: View {
         )
         return SessionSidebarModel(
             name: Self.session, agent: chat.harness.rawValue,
-            destinations: ChatDestinations(pane: "%1", choices: [], pullRequests: [pull], now: running, state: "rests", change: Self.change),
+            destinations: ChatDestinations(pane: "%1", choices: [], pullRequests: [pull], now: running, state: "rests", change: Self.change, ship: ship),
             reviewer: openReview != nil ? .here : .elsewhere("Review on the iPhone · or the console")
         )
+    }
+
+    /// The demo session's place in SHIP, for the UI tests: `-demoShip` is the first of its
+    /// repository, `-demoShipSecond` waits for another. Nil without them.
+    private static var demoShip: ChatShip? {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        let second = arguments.contains("-demoShipSecond")
+        guard second || arguments.contains("-demoShip") else { return nil }
+        var s = ChatShip()
+        (s.isIn, s.place, s.why, s.can, s.first) = (true, second ? 2 : 1, "it can merge now", true, !second)
+        (s.repo, s.number, s.title, s.base, s.head) = ("acme/hearth", 24, "Retry timeouts only", "main", "3f9a2c1d7788")
+        s.word = "merge?"
+        s.checks = "30 checks passed"
+        s.after = second ? "docs" : ""
+        return s
+        #else
+        return nil
+        #endif
+    }
+
+    private func take(_ next: SessionSidebarModel.NextAct) {
+        switch next {
+        case .review, .send: openDemoReview(next)
+        case .merge: merge = ship.flatMap { ShipMerge(session: Self.session, id: "a3c65041dd67", pane: "%1", ship: $0) }
+        case .sendFailure: shipNote = "The failure went to " + Self.session
+        }
     }
 
     /// Opens the review of api-fix, the demo session (its phone id in the demo's list).
@@ -644,7 +692,15 @@ struct ChatDemoView: View {
             VStack(alignment: .leading, spacing: 14) {
                 SessionSidebarSections(
                     model: sidebar, agentMark: chat.harness.rawValue,
-                    onNext: openReview == nil ? nil : { openDemoReview($0) }
+                    onNext: { take($0) },
+                    onQueue: { on in
+                        ship?.isIn = on
+                        ship?.canAdd = !on
+                        ship?.can = on
+                        ship?.place = on ? 1 : 0
+                        shipNote = on ? "Added to SHIP" : "Taken out of SHIP"
+                    },
+                    note: shipNote
                 ) {
                     Button {
                         openHandoff()
