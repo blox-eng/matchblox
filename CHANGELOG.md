@@ -6,6 +6,22 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **The stoker hears every wake.** A wake whose Enter was lost stayed in
+  the stoker's input and blocked each later wake: the stoker worked for
+  minutes and its card said it ran for a day. matchblox now sends such a
+  wake again, at most once a minute.
+- **A long order stays whole.** The launch sheet cut an order at 500
+  characters with no word. It now takes 4,000, says how much room is
+  left near the limit, and says when the order is full.
+- **A read needs no go.** In a guarded session a `gh api` call that only
+  reads no longer waits for your `y`. A call that may write still does.
+- **The stoker answers only for itself.** Its brief now says that a
+  session's question about a push or another write outside its repository
+  is yours, unless your order says the stoker may answer. Each of its
+  messages starts with `Stoker:`.
+
 ## [0.97.0] - 2026-12-29
 
 ### Added

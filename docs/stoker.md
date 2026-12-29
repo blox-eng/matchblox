@@ -265,8 +265,14 @@ the stoker's own tmux session:
 - `gh workflow run`, and a `gh api` call to `dispatches`;
 - any other command in which `gh` comes before `merge`, `release`,
   `workflow`, `api`, `graphql` or `mergePullRequest`. So `gh release view`,
-  `gh workflow list`, every `gh api` call and a line that only names
-  `gh pr merge` (`echo "gh pr merge 5"`) need a go too. A pull request's
+  `gh workflow list`, a `gh api` call that may write and a line that only
+  names `gh pr merge` (`echo "gh pr merge 5"`) need a go too. A `gh api`
+  call that only reads needs none: it has no method, field, body or
+  header, no flag but those that shape its output (`--jq`, `--template`,
+  `--paginate`, `--slurp`, `--include`, `--silent`, `--verbose`, `--cache`,
+  `--hostname`), it is not GraphQL, it stands at the top of the line, and
+  the shell fills in none of its words (`$VAR`, `$(…)`, `xargs`). A pull
+  request's
   title or body that says "merge" does not, and neither does the body of
   a here-document or a here-string fed to a command that runs no code
   (`cat > notes.md <<'EOF'`, `tee`, `gh pr create --body-file -`). One
