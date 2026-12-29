@@ -181,10 +181,10 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		return proto.Result{Err: phoneOnlyPicks}, true
 	}
 	// The pairing is asked for again, as the act comes.
-	if (queuesOne(prefix) || prefix == proto.MergePrefix) && !s.pairedPhone(device) {
+	if ofTheQueue(prefix) && !s.pairedPhone(device) {
 		return refuseText(notPaired), true
 	}
-	if (prefix == proto.QueuePrefix || prefix == proto.MergePrefix) && host != "" {
+	if ofTheQueue(prefix) && prefix != proto.QueuePlacePrefix && host != "" {
 		return refuseText(phoneOnThisMachine), true
 	}
 	id := a.ID
@@ -200,8 +200,13 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		// another machine lags it.
 		a.PID, a.Start = x.PID, x.Start
 	}
-	if prefix == proto.MergePrefix { // no other caller reaches a merge from the app
+	switch prefix { // no other caller reaches these two
+	case proto.MergePrefix:
 		return s.mergeFirst(ctx, device, x, a), true
+	case proto.SendFailurePrefix:
+		res := s.sendFailure(ctx, x, a)
+		s.usedBy(a, res, false)
+		return res, true
 	}
 	switch {
 	case prefix == "park:" && a.Text != "on" && a.Text != "off":
@@ -248,7 +253,13 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 
 // rowAct: a phone's act of prefix names its row's session by its id.
 func rowAct(prefix string) bool {
-	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix || queuesOne(prefix) || prefix == proto.MergePrefix
+	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix || ofTheQueue(prefix)
+}
+
+// ofTheQueue: a phone's act of prefix is one of the merge queue: a move, a
+// merge, or a failure that goes to its agent.
+func ofTheQueue(prefix string) bool {
+	return queuesOne(prefix) || prefix == proto.MergePrefix || prefix == proto.SendFailurePrefix
 }
 
 // phonePaneActOf is phonePaneAct for a, as the phone names its host.
@@ -262,7 +273,7 @@ func phonePaneActOf(a proto.Act) (prefix, pane string, ok bool) {
 // and an answer on another machine (this machine's answers keep their own
 // checks).
 func phonePaneAct(recID string, relayed bool) (prefix, pane string) {
-	prefixes := []string{"park:", "snooze:", "kill:", proto.PlacePrefix, proto.QueuePrefix, proto.QueuePlacePrefix, proto.MergePrefix}
+	prefixes := []string{"park:", "snooze:", "kill:", proto.PlacePrefix, proto.QueuePrefix, proto.QueuePlacePrefix, proto.MergePrefix, proto.SendFailurePrefix}
 	if relayed {
 		prefixes = append(prefixes, proto.PickPrefix, proto.ChoosePrefix)
 	}

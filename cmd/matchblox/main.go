@@ -1074,6 +1074,9 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.LearnRun = service.RunHeadless
 	openStores(s, filepath.Dir(s.StatePath), os.Stderr)
 	s.Ships, s.ShipsSoon = shipsSource(cfg, filepath.Dir(s.StatePath))
+	s.GHLog = func(ctx context.Context, repo string, job int64) ([]byte, error) {
+		return ships.GH(ctx, "api", fmt.Sprintf("repos/%s/actions/jobs/%d/logs", repo, job))
+	}
 	if home, err := os.UserHomeDir(); err == nil {
 		opts := scanOpts(cfg, home)
 		s.Find = func(ctx context.Context, roots []string, skip, named map[string]bool) gitscan.Result {

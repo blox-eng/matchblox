@@ -142,6 +142,9 @@ type Service struct {
 	// ShipsSoon has the next reading of the ships ask GitHub again; nil: it
 	// asks when its own time comes.
 	ShipsSoon func()
+	// GHLog reads the log of a GitHub Actions job of repo; nil: none is
+	// read.
+	GHLog func(ctx context.Context, repo string, job int64) ([]byte, error)
 	// MergeQ keeps which sessions wait to merge; nil: no queue is kept.
 	MergeQ *mergeq.Store
 	// Segments keeps each session's matchblox name and its run of agents;

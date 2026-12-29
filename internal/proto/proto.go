@@ -453,6 +453,11 @@ const PlacePrefix = "place:"
 // is a ShipMerge, Confirm "y". No other client sends it.
 const MergePrefix = "merge:"
 
+// SendFailurePrefix starts a phone's act that sends the failed check of the
+// session in the pane after it to that session, with the end of its log;
+// Confirm "y". No other client sends it.
+const SendFailurePrefix = "send-failure:"
+
 // ShipMerge is what the person confirmed: the pull request, and the head
 // commit they saw. Nothing merges at another one.
 type ShipMerge struct {

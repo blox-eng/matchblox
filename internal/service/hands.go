@@ -97,6 +97,9 @@ func (s *Service) orderable(u *stokerUnit, a proto.Act) error {
 	if queuesOne(a.RecID) {
 		return errors.New(noQueueMove)
 	}
+	if strings.HasPrefix(a.RecID, proto.SendFailurePrefix) {
+		return errors.New("the stoker sends no failure this way: matchblox message is its own")
+	}
 	if strings.HasPrefix(a.RecID, proto.MergePrefix) {
 		return errors.New(noStokerMerge)
 	}
