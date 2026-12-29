@@ -104,13 +104,15 @@ public struct ChatDestinations: Decodable, Sendable {
     /// could not read it.
     public let change: ChatChange?
     public let changeError: String
+    /// The session's place in SHIP; nil from a host with no merge queue.
+    public let ship: ChatShip?
 
     /// The host named every account, its login and its limits.
     public var isFull: Bool { now != nil }
 
     public init(
         pane: String, choices: [ChatDestination], pullRequests: [ChatPullRequest]? = nil, now: ChatDestination? = nil,
-        state: String = "", change: ChatChange? = nil, changeError: String = ""
+        state: String = "", change: ChatChange? = nil, changeError: String = "", ship: ChatShip? = nil
     ) {
         self.pane = pane
         self.choices = choices
@@ -119,10 +121,11 @@ public struct ChatDestinations: Decodable, Sendable {
         self.state = state
         self.change = change
         self.changeError = changeError
+        self.ship = ship
     }
 
     enum CodingKeys: String, CodingKey {
-        case pane, choices, now, state, change
+        case pane, choices, now, state, change, ship
         case pullRequests = "pull_requests"
         case changeError = "change_error"
     }
@@ -136,6 +139,63 @@ public struct ChatDestinations: Decodable, Sendable {
         state = try c.decodeIfPresent(String.self, forKey: .state) ?? ""
         change = try c.decodeIfPresent(ChatChange.self, forKey: .change)
         changeError = try c.decodeIfPresent(String.self, forKey: .changeError) ?? ""
+        ship = try c.decodeIfPresent(ChatShip.self, forKey: .ship)
+    }
+}
+
+/// Where a session stands in SHIP, and the pull request that merges next (`proto.ChatShip`).
+public struct ChatShip: Decodable, Equatable, Sendable {
+    /// It is in the queue; `canAdd`: it is not, and has a pull request that could be.
+    public var isIn = false
+    public var canAdd = false
+    /// Its number from the top, 0 while the list draws it in another group; `why` is the rule.
+    public var place = 0
+    public var why = ""
+    public var repo = ""
+    public var number = 0
+    public var title = ""
+    public var base = ""
+    public var head = ""
+    public var word = ""
+    /// What tested `head`, in words.
+    public var checks = ""
+    /// It can merge now. `first`: no other of its repository goes before, else `after` names it.
+    public var can = false
+    public var first = false
+    public var after = ""
+    /// The name of a check that failed on any pull request of the session.
+    public var failed = ""
+    /// When GitHub was read, set when that is too long ago to merge on.
+    public var old: Date?
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey {
+        case isIn = "in"
+        case canAdd = "can_add"
+        case place, why, repo, number, title, base, head, word, checks, can, first, after, failed, old
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try c.decodeIfPresent(String.self, forKey: key) ?? "" }
+        func flag(_ key: CodingKeys) throws -> Bool { try c.decodeIfPresent(Bool.self, forKey: key) ?? false }
+        isIn = try flag(.isIn)
+        canAdd = try flag(.canAdd)
+        place = try c.decodeIfPresent(Int.self, forKey: .place) ?? 0
+        why = try text(.why)
+        repo = try text(.repo)
+        number = try c.decodeIfPresent(Int.self, forKey: .number) ?? 0
+        title = try text(.title)
+        base = try text(.base)
+        head = try text(.head)
+        word = try text(.word)
+        checks = try text(.checks)
+        can = try flag(.can)
+        first = try flag(.first)
+        after = try text(.after)
+        failed = try text(.failed)
+        old = try RFC3339.decode(c, .old)
     }
 }
 

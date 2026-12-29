@@ -56,7 +56,7 @@ final class PhoneStreamTests: XCTestCase {
         let body = try XCTUnwrap(hello["body"] as? [String: Any])
         XCTAssertEqual(body["version"] as? Int, PhoneStream.version)
         XCTAssertEqual(body["client"] as? String, "phone")
-        XCTAssertEqual(body["reads"] as? [String], ["review", "chat"], "the phone draws review cards and follows chats")
+        XCTAssertEqual(body["reads"] as? [String], ["review", "chat", "ship"], "the phone draws review cards, follows chats and draws SHIP")
         XCTAssertEqual(body.count, 3)
 
         let hosts = try XCTUnwrap(JSONSerialization.jsonObject(with: testdata("phone/demo.json")) as? [Any])

@@ -59,10 +59,30 @@ public struct DeskList: Equatable, Sendable {
 extension DeskList {
     /// The group of what needs the person: the desk's first group, and the reviews' place.
     public static let needsYou = "NEEDS YOU"
+    /// The group of the work that waits to merge, in the order it merges.
+    public static let ship = "SHIP"
     /// The group of the held sessions: they show here and nowhere else.
     public static let held = "HELD"
     /// The desk's groups in their order.
-    public static let order = [needsYou, "WORKING", "QUIET", held]
+    public static let order = [needsYou, ship, "WORKING", "QUIET", held]
+
+    /// The numbers of SHIP as the list draws it: 1, 2, 3 from the top over the machines of each
+    /// link. The desk numbered its own order, and a list that the person touches keeps an older
+    /// one: with the desk's numbers a row would change its number under the finger.
+    public struct Turns {
+        private var last: [Int: Int] = [:]
+
+        public init() {}
+
+        /// `row` with its number, the next one of `link`.
+        public mutating func next(_ row: PhoneSession, link: Int) -> PhoneSession {
+            guard row.group == DeskList.ship, row.ship != nil else { return row }
+            var row = row
+            last[link, default: 0] += 1
+            row.ship?.n = last[link, default: 0]
+            return row
+        }
+    }
 
     /// Where a new section `name` goes among sections already in order: before the first that
     /// ranks after it. A name this app does not know ranks just before HELD.

@@ -45,15 +45,27 @@ public struct SessionSidebarModel: Equatable, Sendable {
         public let lines: [Line]
     }
 
-    public enum NextAct: Equatable, Sendable {
+    public enum NextAct: Hashable, Sendable {
         case review(files: Int)
         case send(comments: Int, to: String)
+        case sendFailure(to: String)
+        case merge(number: Int)
 
-        /// `Review 3 files`; `Send 2 comments to hearth-api`.
+        /// The act is about the pull request: its button stands in the Ship section.
+        public var ships: Bool {
+            switch self {
+            case .review, .send: false
+            case .sendFailure, .merge: true
+            }
+        }
+
+        /// `Review 3 files`; `Send 2 comments to hearth-api`; `Merge #214`.
         public var title: String {
             switch self {
             case let .review(files): "Review \(files) " + (files == 1 ? "file" : "files")
             case let .send(comments, to): "Send \(comments) " + (comments == 1 ? "comment" : "comments") + " to " + to
+            case let .sendFailure(to): "Send the failure to " + to
+            case let .merge(number): "Merge #\(number)"
             }
         }
 
@@ -68,11 +80,16 @@ public struct SessionSidebarModel: Equatable, Sendable {
     public let agent: Section
     public let change: Section
     public let ship: Section
+    /// The one gold button, and the acts that stand beside it as plain ones.
     public let next: NextAct?
+    public let others: [NextAct]
+    /// Whether a button puts the session in SHIP (true) or takes it out (false); nil: neither.
+    public let queues: Bool?
 
-    /// `failed`: why the host's answer did not come, while there is none.
+    /// `failed`: why the host's answer did not come, while there is none. `far` is the machine
+    /// the session runs on, when it is not the linked one: a merge is done there.
     public init(
-        name: String, agent: String?, destinations: ChatDestinations?, failed: String? = nil, reviewer: Reviewer,
+        name: String, agent: String?, destinations: ChatDestinations?, failed: String? = nil, reviewer: Reviewer, far: String? = nil,
         now: Date = Date(), zone: TimeZone = .current
     ) {
         var agentLines: [Line] = []
@@ -86,7 +103,7 @@ public struct SessionSidebarModel: Equatable, Sendable {
         self.agent = Section(title: "Agent", lines: agentLines)
 
         var changeLines: [Line] = []
-        var next: NextAct?
+        var acts: [NextAct] = []
         if let destinations {
             if let c = destinations.change {
                 if c.files == 0 && c.comments == 0 {
@@ -103,9 +120,9 @@ public struct SessionSidebarModel: Equatable, Sendable {
                         // A review keeps its comments by branch: on a detached HEAD there is no act.
                         changeLines.append(Line(text: "Check out a branch to review", tone: .muted))
                     } else if c.comments > 0 {
-                        next = .send(comments: c.comments, to: name)
+                        acts.append(.send(comments: c.comments, to: name))
                     } else if c.files > 0 {
-                        next = .review(files: c.files)
+                        acts.append(.review(files: c.files))
                     }
                 }
             } else if !destinations.changeError.isEmpty {
@@ -121,10 +138,23 @@ public struct SessionSidebarModel: Equatable, Sendable {
             changeLines.append(Line(text: "Reading the change…", tone: .muted))
         }
         self.change = Section(title: "Change", lines: changeLines)
-        self.next = next
 
         var shipLines: [Line] = []
-        let pulls = destinations?.pullRequests ?? []
+        if let ship = destinations?.ship {
+            shipLines = Self.queueLines(ship, far: far, zone: zone)
+            if far == nil {
+                if !ship.failed.isEmpty { acts.append(.sendFailure(to: name)) }
+                if ship.can && ship.first { acts.append(.merge(number: ship.number)) }
+            }
+        }
+        let ranked = acts.sorted { Self.rank($0) < Self.rank($1) }
+        next = ranked.first
+        others = Array(ranked.dropFirst())
+        queues = far != nil ? nil : destinations?.ship.flatMap { $0.isIn ? false : $0.canAdd ? true : nil }
+
+        // One that failed goes first: it needs the builder before any other.
+        let all = destinations?.pullRequests ?? []
+        let pulls = all.filter { $0.failed != nil } + all.filter { $0.failed == nil }
         let manyRepos = Set(pulls.map(\.repo)).count > 1
         for pr in pulls {
             shipLines.append(Line(text: "#\(pr.number) \(pr.title)", link: pr.webURL, isTitle: true))
@@ -140,5 +170,53 @@ public struct SessionSidebarModel: Equatable, Sendable {
             shipLines.append(Line(text: empty, tone: .muted))
         }
         self.ship = Section(title: "Ship", lines: shipLines)
+    }
+
+    /// Which act is the gold one: what the builder already wrote, then what is broken, then the
+    /// merge, then a new review.
+    private static func rank(_ act: NextAct) -> Int {
+        switch act {
+        case .send: 0
+        case .sendFailure: 1
+        case .merge: 2
+        case .review: 3
+        }
+    }
+
+    /// The session's place in SHIP and why, what goes before it, and where to act on it when
+    /// that is not here.
+    private static func queueLines(_ ship: ChatShip, far: String?, zone: TimeZone) -> [Line] {
+        var lines: [Line] = []
+        if ship.isIn {
+            if ship.place > 0 {
+                lines.append(Line(text: "\(ship.place) in SHIP" + (ship.why.isEmpty ? "" : " · " + ship.why), isTitle: true))
+            } else if ship.failed.isEmpty {
+                lines.append(Line(text: "Back in SHIP when it rests", tone: .muted))
+            }
+            if !ship.after.isEmpty, ship.can {
+                lines.append(Line(text: "Merges after " + ship.after, tone: .muted))
+            }
+        }
+        if let old = ship.old {
+            lines.append(Line(text: "GitHub was last read at " + clock(old, zone) + " · no merge until it is read again", tone: .warns))
+        }
+        if let far {
+            if !ship.failed.isEmpty {
+                lines.append(Line(text: "See it on " + far, tone: .muted))
+            } else if ship.can && ship.first {
+                lines.append(Line(text: "Merge it on " + far, tone: .muted))
+            } else if ship.canAdd {
+                lines.append(Line(text: "Add it on " + far, tone: .muted))
+            }
+        }
+        return lines
+    }
+
+    private static func clock(_ at: Date, _ zone: TimeZone) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "HH:mm"
+        return f.string(from: at)
     }
 }

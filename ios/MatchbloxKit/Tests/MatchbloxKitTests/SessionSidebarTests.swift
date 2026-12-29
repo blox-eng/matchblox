@@ -10,7 +10,7 @@ final class SessionSidebarTests: XCTestCase {
     }
 
     private func destinations(
-        change: ChatChange? = nil, changeError: String = "", pulls: [ChatPullRequest]? = nil, full: Bool = true
+        change: ChatChange? = nil, changeError: String = "", pulls: [ChatPullRequest]? = nil, full: Bool = true, ship: ChatShip? = nil
     ) -> ChatDestinations {
         let running = ChatDestination(
             agent: "claude", account: "work", login: "alice@work.example · Max",
@@ -18,8 +18,17 @@ final class SessionSidebarTests: XCTestCase {
         )
         return ChatDestinations(
             pane: "%1", choices: [], pullRequests: pulls, now: full ? running : nil, state: full ? "rests" : "",
-            change: change, changeError: changeError
+            change: change, changeError: changeError, ship: ship
         )
+    }
+
+    private func ship(_ edit: (inout ChatShip) -> Void = { _ in }) -> ChatShip {
+        var s = ChatShip()
+        (s.isIn, s.place, s.why, s.can, s.first) = (true, 1, "it can merge now", true, true)
+        (s.repo, s.number, s.title, s.base, s.head) = ("acme/web", 214, "Export", "main", "4f1c2ab99")
+        s.checks = "30 checks passed"
+        edit(&s)
+        return s
     }
 
     private func model(_ d: ChatDestinations?, reviewer: SessionSidebarModel.Reviewer = .here) -> SessionSidebarModel {
@@ -171,5 +180,82 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(m.ship.lines[0].link, URL(string: "https://github.com/acme/hearth/pull/412"))
         XCTAssertEqual(m.ship.lines[3].tone, .fails)
         XCTAssertEqual(texts(model(destinations(change: change())).ship), ["No pull request"])
+    }
+
+    /// One gold button: what the builder wrote, then what is broken, then the merge, then a new
+    /// review. The others stay as plain buttons, so a merge hides no review.
+    func testTheGoldButtonsOrder() {
+        let red = ship { $0.failed = "test" }
+        let all = model(destinations(change: change(comments: 2), ship: red))
+        XCTAssertEqual(all.next?.title, "Send 2 comments to hearth-api")
+        XCTAssertEqual(all.others.map(\.title), ["Send the failure to hearth-api", "Merge #214"])
+        let failed = model(destinations(change: change(), ship: red))
+        XCTAssertEqual(failed.next, .sendFailure(to: "hearth-api"))
+        XCTAssertEqual(failed.others, [.merge(number: 214), .review(files: 3)])
+        let ready = model(destinations(change: change(), ship: ship()))
+        XCTAssertEqual(ready.next, .merge(number: 214))
+        XCTAssertEqual(ready.others, [.review(files: 3)])
+        XCTAssertTrue(ready.next?.ships == true)
+        XCTAssertNil(ready.next?.place(head: "a"), "a merge opens no review")
+    }
+
+    func testTheShipSectionSaysThePlaceAndWhy() {
+        let first = model(destinations(ship: ship()))
+        XCTAssertEqual(texts(first.ship), ["1 in SHIP · it can merge now"])
+        XCTAssertEqual(first.queues, false, "it can be taken out")
+        let second = model(destinations(change: change(), ship: ship { ($0.place, $0.first, $0.after) = (2, false, "kindle-web") }))
+        XCTAssertEqual(texts(second.ship), ["2 in SHIP · it can merge now", "Merges after kindle-web"])
+        XCTAssertEqual(second.next, .review(files: 3), "the second has no merge")
+        XCTAssertEqual(second.others, [])
+        let works = model(destinations(ship: ship { ($0.place, $0.can, $0.first) = (0, false, false) }))
+        XCTAssertEqual(texts(works.ship), ["Back in SHIP when it rests"])
+        let out = model(destinations(ship: ship { ($0.isIn, $0.canAdd, $0.can, $0.place) = (false, true, false, 0) }))
+        XCTAssertEqual(out.queues, true)
+        XCTAssertNil(model(destinations(ship: ChatShip())).queues, "no pull request: nothing to add")
+        let old = model(destinations(ship: ship { ($0.can, $0.old) = (false, Date(timeIntervalSince1970: 1_800_000_000)) }))
+        XCTAssertEqual(texts(old.ship).last, "GitHub was last read at 08:00 · no merge until it is read again")
+        XCTAssertNil(old.next)
+    }
+
+    /// A pull request that failed stands before the others.
+    func testAFailedPullRequestIsFirst() {
+        let green = ChatPullRequest(repo: "acme/web", number: 214, title: "Export", url: "", status: "green")
+        let red = ChatPullRequest(repo: "acme/web", number: 219, title: "Limits", url: "", status: "CI failed", failed: "test")
+        XCTAssertEqual(texts(model(destinations(pulls: [green, red])).ship).first, "#219 Limits")
+    }
+
+    /// A session of another machine is acted on there: the section says where, with no button.
+    func testAnotherMachineSaysWhere() {
+        func far(_ s: ChatShip) -> SessionSidebarModel {
+            SessionSidebarModel(
+                name: "hearth-api", agent: "claude", destinations: destinations(change: change(), ship: s),
+                reviewer: .elsewhere("Review on the console of build-box"), far: "build-box", now: now, zone: utc
+            )
+        }
+        XCTAssertEqual(texts(far(ship()).ship).last, "Merge it on build-box")
+        XCTAssertEqual(texts(far(ship { $0.failed = "test" }).ship).last, "See it on build-box")
+        XCTAssertEqual(texts(far(ship { ($0.isIn, $0.canAdd, $0.can) = (false, true, false) }).ship).last, "Add it on build-box")
+        XCTAssertNil(far(ship()).next)
+        XCTAssertNil(far(ship()).queues)
+    }
+
+    /// A host with no queue shows the section as it was.
+    func testAnOlderHostHasNoQueue() {
+        let pull = ChatPullRequest(repo: "acme/web", number: 214, title: "Export", url: "", status: "green")
+        let m = model(destinations(change: change(), pulls: [pull]))
+        XCTAssertEqual(texts(m.ship), ["#214 Export", "green"])
+        XCTAssertEqual(m.next, .review(files: 3))
+        XCTAssertNil(m.queues)
+        XCTAssertEqual(m.others, [])
+    }
+
+    func testTheShipOfAnAnswerIsRead() throws {
+        let body = #"{"pane":"%1","ship":{"in":true,"place":2,"why":"it is only behind","number":219,"repo":"acme/web","title":"Limits","base":"main","head":"4f1c2ab","word":"behind","after":"kindle-web","old":"2026-12-29T14:33:00Z"}}"#
+        let s = try XCTUnwrap(JSONDecoder().decode(ChatDestinations.self, from: Data(body.utf8)).ship)
+        XCTAssertTrue(s.isIn)
+        XCTAssertEqual([s.place, s.number], [2, 219])
+        XCTAssertEqual([s.why, s.base, s.head, s.after], ["it is only behind", "main", "4f1c2ab", "kindle-web"])
+        XCTAssertNotNil(s.old)
+        XCTAssertFalse(s.can)
     }
 }

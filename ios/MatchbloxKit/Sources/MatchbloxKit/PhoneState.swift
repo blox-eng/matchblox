@@ -60,6 +60,71 @@ public struct PhoneState: Codable, Equatable, Sendable {
     }
 }
 
+/// A row's place in SHIP (`proto.PhoneShip`), and the pull request that merges next. `n` is the
+/// desk's number from the top; the list draws its own, of the rows it shows.
+public struct PhoneShip: Codable, Equatable, Sendable {
+    public var n: Int
+    public var number: Int
+    public var word: String
+    /// The session's open pull requests.
+    public var open: Int
+    /// It can merge.
+    public var can: Bool
+    /// The first of its repository that can.
+    public var first: Bool
+    /// The person's own place in SHIP, higher first; 0: none.
+    public var place: Double
+    /// When GitHub was read, set when that is too long ago to merge on.
+    public var old: Date?
+
+    public init(n: Int = 0, number: Int, word: String, open: Int = 1, can: Bool = false, first: Bool = false, place: Double = 0, old: Date? = nil) {
+        self.n = n
+        self.number = number
+        self.word = word
+        self.open = open
+        self.can = can
+        self.first = first
+        self.place = place
+        self.old = old
+    }
+
+    enum CodingKeys: String, CodingKey { case n, number, word, open, can, first, place, old }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        n = try c.decodeIfPresent(Int.self, forKey: .n) ?? 0
+        number = try c.decodeIfPresent(Int.self, forKey: .number) ?? 0
+        word = try c.decodeIfPresent(String.self, forKey: .word) ?? ""
+        open = try c.decodeIfPresent(Int.self, forKey: .open) ?? 0
+        can = try c.decodeIfPresent(Bool.self, forKey: .can) ?? false
+        first = try c.decodeIfPresent(Bool.self, forKey: .first) ?? false
+        place = try c.decodeIfPresent(Double.self, forKey: .place) ?? 0
+        old = try RFC3339.decode(c, .old)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(n, forKey: .n)
+        try c.encode(number, forKey: .number)
+        try c.encode(word, forKey: .word)
+        try c.encode(open, forKey: .open)
+        if can { try c.encode(can, forKey: .can) }
+        if first { try c.encode(first, forKey: .first) }
+        if place != 0 { try c.encode(place, forKey: .place) }
+        if let old { try RFC3339.encode(old, &c, .old) }
+    }
+
+    /// `#214 merge?`; `#205 ci 14/30 · 1 of 5` when more are open.
+    public var line: String {
+        "#\(number) \(word)" + (open > 1 ? " · 1 of \(open)" : "")
+    }
+
+    /// What VoiceOver says of the row at place `n`: `1 in SHIP, #214, can merge`.
+    public func spoken(at n: Int) -> String {
+        "\(n) in SHIP, #\(number), " + (can ? "can merge" : word) + (open > 1 ? ", \(open) open" : "")
+    }
+}
+
 /// One session: a card, or a line of Other sessions. `word` is the console's state word
 /// (`busy`, `idle`, `held`, `out`, `failed`, `retry`); `turnEnd` is set when it is not busy.
 public struct PhoneSession: Codable, Equatable, Sendable {
@@ -99,6 +164,8 @@ public struct PhoneSession: Codable, Equatable, Sendable {
     public var head: Bool
     /// The person's own place for the session, higher first; 0: not placed.
     public var place: Double = 0
+    /// The row's place in SHIP; nil in another group, or from an older desk.
+    public var ship: PhoneShip?
     /// The session's view, as its machine keeps it: `chat` or `terminal`; empty for an agent
     /// with no chat, or from a machine older than the chat.
     public var view = ""
@@ -180,7 +247,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         case heldUntil = "held_until"
         case chainID = "chain_id"
         case inBlock = "in_block"
-        case head, place, view, prompt, mode, next
+        case head, place, ship, view, prompt, mode, next
         case modeFailed = "mode_failed"
         case handoff
     }
@@ -212,6 +279,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         inBlock = try c.decodeIfPresent(Bool.self, forKey: .inBlock) ?? false
         head = try c.decodeIfPresent(Bool.self, forKey: .head) ?? false
         place = try c.decodeIfPresent(Double.self, forKey: .place) ?? 0
+        ship = try c.decodeIfPresent(PhoneShip.self, forKey: .ship)
         view = try c.decodeIfPresent(String.self, forKey: .view) ?? ""
         prompt = try c.decodeIfPresent(PhonePrompt.self, forKey: .prompt)
         mode = try c.decodeIfPresent(String.self, forKey: .mode) ?? ""
@@ -246,6 +314,7 @@ public struct PhoneSession: Codable, Equatable, Sendable {
         if inBlock { try c.encode(inBlock, forKey: .inBlock) }
         if head { try c.encode(head, forKey: .head) }
         if place != 0 { try c.encode(place, forKey: .place) }
+        try c.encodeIfPresent(ship, forKey: .ship)
         if !view.isEmpty { try c.encode(view, forKey: .view) }
         try c.encodeIfPresent(prompt, forKey: .prompt)
         if !mode.isEmpty { try c.encode(mode, forKey: .mode) }
