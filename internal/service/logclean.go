@@ -24,6 +24,9 @@ const (
 	logValue = `(?:\\+"(?:\\{3,}"|\\[^"\n]|[^\\\n])*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|[^\s"'\\]\S*)`
 )
 
+// setValue is a logValue that starts with no "=": "a == b" compares.
+const setValue = `(?:\\+"(?:\\{3,}"|\\[^"\n]|[^\\\n])*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|[^=\s"'\\]\S*)`
+
 type logRule struct {
 	is   *regexp.Regexp
 	with string
@@ -56,7 +59,7 @@ var (
 		`\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?`, removed,
 		`\bxox[a-z]-[\w-]{10,}|\bxapp-[\w-]+|\bnpm_\w{20,}|\bpypi-[\w-]{16,}|\bsk-[\w-]{16,}`, removed,
 		`\b[srp]k_(?:live|test)_\w+|\bwhsec_\w+|\bhf_\w{20,}|\bdop_v1_\w+|\bhvs\.[\w-]{16,}|\blin_api_\w+`, removed,
-		`(?i)([\w.-]*(?:token|secret|passw(?:or)?d|passphrase|credential)[\w-]*\.[\w.-]*=|[\w.-]*[\w][_-]key=)([^=\s]\S*)`, "${1}"+removed, // NAME=value, whatever the name goes on with
+		`(?i)([\w.-]*(?:token|secret|passw(?:or)?d|passphrase|credential)[\w-]*\.[\w.-]*=|[\w.-]*[\w][_-]key=)`+setValue, "${1}"+removed, // NAME=value, whatever the name goes on with
 		`(\bcurl\b[^\n]*?[ \t](?:-u|--user)[ \t=]?)`+logValue, "${1}"+removed,
 		`(\bdocker[ \t]+login\b[^\n]*?[ \t]-p[ \t]?|\bsshpass[ \t]+-p[ \t]?|\bmysql\w*\b[^\n]*?[ \t]-p|\bredis-cli\b[^\n]*?[ \t]-a[ \t]+)`+logValue, "${1}"+removed,
 		`([ \t]-(?:storepass|keypass|passin|passout)[ \t]+)`+logValue, "${1}"+removed,
@@ -70,7 +73,7 @@ var (
 	logFlag   = regexp.MustCompile(`(\B--?[\w-]*(?i:token|secret|passw(?:or)?d|passphrase|key|credential)[\w-]*[ \t]+)(` + logValue + `)`)
 	logScheme = regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)([A-Za-z0-9+/_.=~-]{8,})`)
 	logUser   = regexp.MustCompile(`([ \t](?:-u|--user)[ \t=]+)([^\s:]+:\S+)`)
-	logUID    = regexp.MustCompile(`:\d+$`) // 1000:1000, or a line of a file
+	logUID    = regexp.MustCompile(`^(?:\d+:\d+|[\w./-]*[/.][\w./-]*:\d+)$`) // 1000:1000, or a line of a file
 	logCookie = regexp.MustCompile(`(?i)(cookie["']?[ \t]*:[ \t]*)([^\n]+)`)
 	logPhrase = regexp.MustCompile(`(?i)((?:passw(?:or)?d|passphrase): )([^\s"'\\][^\n]*)`) // it can have spaces
 	logBlock  = regexp.MustCompile(`^([ \t]*).*` + secretName + `["']?[ \t]*[:=][ \t]*(?:[|>][+-]?|<<[-~]?["']?\w+["']?)[ \t]*$`)
@@ -84,8 +87,8 @@ var (
 	keyHead  = regexp.MustCompile(`^\W*(?:Proc-Type|DEK-Info|Version|Comment|Hash)?(?::.*)?$`)
 	keyTail  = regexp.MustCompile(`^\W*[A-Za-z0-9+/]+={1,2}\W*$|^\W*=[A-Za-z0-9+/]{4}\W*$`)
 
-	passName  = regexp.MustCompile(`(?i)passw(?:or)?d|passphrase`)
-	allDigits = regexp.MustCompile(`^\d+$`)
+	passName  = regexp.MustCompile(`(?i)passw(?:or)?d|passphrase|[_-](?:pass|pwd)\b`)
+	allDigits = regexp.MustCompile(`^\d+[,.;)\]}]*$`)
 
 	// A value that starts so is a sentence about the name, not its value.
 	proseWord = regexp.MustCompile(`^(?i:a|an|the|is|are|was|be|must|should|shall|can|cannot|can't|could|do|does|did|has|have|had|not|no|none|nil|null|undefined|true|false|empty|` +
@@ -94,9 +97,13 @@ var (
 	proseCode = regexp.MustCompile(`^(?:\d{1,5}(?:[:,.;)]\d*)*[,.;:)]*|[A-Z]+(?:_[A-Z]+)+[,.;:)]*|["'][^\w"']{0,2}["'][,.;:)]*|[:=)\]}].*)$`)
 )
 
-// prose tells a value that says something about a secret and is none: a
-// sentence, a small number or a line of a file, the name of a variable.
-func prose(value string) bool {
+// prose tells what follows name that says something about a secret and is
+// none: a sentence, a small number or a line of a file, the name of a
+// variable. A password can be a number.
+func prose(name, value string) bool {
+	if passName.MatchString(name) && allDigits.MatchString(value) {
+		return false
+	}
 	word, _, _ := strings.Cut(value, " ")
 	return proseWord.MatchString(word) || proseCode.MatchString(value)
 }
@@ -121,10 +128,11 @@ func cleanLog(raw string) string {
 	text = noNamed(text)
 	text = unlessProse(logFlag, text)
 	text = logUser.ReplaceAllStringFunc(text, func(m string) string {
-		if logUID.MatchString(m) {
+		p := logUser.FindStringSubmatch(m)
+		if logUID.MatchString(p[2]) {
 			return m
 		}
-		return logUser.FindStringSubmatch(m)[1] + removed
+		return p[1] + removed
 	})
 	text = logScheme.ReplaceAllStringFunc(text, func(m string) string {
 		p := logScheme.FindStringSubmatch(m)
@@ -142,7 +150,7 @@ func cleanLog(raw string) string {
 func unlessProse(re *regexp.Regexp, text string) string {
 	return re.ReplaceAllStringFunc(text, func(m string) string {
 		p := re.FindStringSubmatch(m)
-		if prose(p[2]) {
+		if prose(p[1], p[2]) {
 			return m
 		}
 		return p[1] + removed
@@ -156,7 +164,7 @@ func noNamed(text string) string {
 		p := logNamed.FindStringSubmatch(m)
 		name, sep, value := p[1], p[2], p[3]
 		tight := sep == "=" && !strings.HasPrefix(value, "=") // NAME=value is an assignment, whatever the value
-		if value != removed && (tight || !prose(value) || passName.MatchString(name) && allDigits.MatchString(value)) {
+		if value != removed && (tight || !prose(name, value)) {
 			value = removed
 		}
 		if p[4] != "" { // the new value is one, whatever the old one was
