@@ -82,7 +82,7 @@ func mergeAct(doc state.Doc, words []string, from string) (proto.Act, error) {
 	if sh.Kind != ships.WaitsForYou || len(sh.Merge) == 0 {
 		return proto.Act{}, fmt.Errorf("no ship of %s waits for a merge", sess.Name)
 	}
-	return proto.Act{RecID: "ship:" + sh.Repo + "#" + strconv.Itoa(sh.Number), Which: "secondary", Confirm: "y", From: from}, nil
+	return proto.Act{RecID: "ship:" + sh.Repo + "#" + strconv.Itoa(sh.Number), Which: "secondary", Confirm: "y", Text: sh.Pinned(), From: from}, nil
 }
 
 // switchOpts are matchblox switch's flags: agent is "" and handoff nil

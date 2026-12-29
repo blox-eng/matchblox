@@ -23,7 +23,7 @@ func queued(name string, n int, word string, mod func(*sample.ShipSpot)) (sample
 	switch word {
 	case "merge?":
 		sh.Kind, sh.Stage, sh.CanMerge, p.Can = shipWaits, ships.StageGreen, true, true
-		sh.Merge = []string{"gh", "pr", "merge", "--squash", "-R", sh.Repo}
+		sh.Merge = []string{"gh", "pr", "merge", "--squash", "--match-head-commit", "4f1c2ab", "-R", sh.Repo}
 	case "behind":
 		sh.Kind, sh.OnlyBehind, p.Behind = shipStuck, true, true
 	}
@@ -244,7 +244,7 @@ func TestPMergesTheNextPullRequest(t *testing.T) {
 		st := boardState(s)
 		st.Ships.Ships = []proto.Ship{other, sh}
 		m := pressOn(boardShot(t, st, 80, 31, chooseCard("kindle-web")), "p", "y")
-		if acts := boardFake(m).acts(); len(acts) != 1 || acts[0].RecID != "ship:hearth/web#214" {
+		if acts := boardFake(m).acts(); len(acts) != 1 || acts[0].RecID != "ship:hearth/web#214" || acts[0].Text != "4f1c2ab" {
 			t.Errorf("%s: p sent %+v", name, acts)
 		}
 	}

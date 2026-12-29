@@ -23,7 +23,7 @@ import (
 func readyShip(id string, n int) ships.Ship {
 	return ships.Ship{
 		Repo: "o/kindle-web", Number: n, Title: "Export", Session: ships.SessionRef{ID: id}, Stage: ships.StageGreen,
-		Kind: ships.WaitsForYou, Word: "merge?", Note: ships.NoteWaitsForMerge, CanMerge: true, Head: "abc",
+		Kind: ships.WaitsForYou, Word: "merge?", Note: ships.NoteWaitsForMerge, CanMerge: true, Head: "abc", Base: "main",
 		Merge: []string{"gh", "pr", "merge", strconv.Itoa(n), "--squash", "--match-head-commit", "abc", "-R", "o/kindle-web"},
 	}
 }

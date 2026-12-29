@@ -86,7 +86,7 @@ func (s *Service) beginMerge(x sample.Session, ask proto.ShipMerge) (ships.Ship,
 	switch {
 	case !ok || ask.Number != p.Number:
 		return ships.Ship{}, fmt.Sprintf("%s merges #%d next. Open it again.", x.Name, p.Number)
-	case ask.Head == "" || ask.Head != sh.Head:
+	case ask.Head == "" || ask.Head != sh.Head || ask.Base != sh.Base || !strings.EqualFold(ask.Repo, sh.Repo):
 		return ships.Ship{}, fmt.Sprintf("#%d changed since you looked. Open it again, then merge.", p.Number)
 	case !p.Old.IsZero():
 		return ships.Ship{}, "GitHub was not read since " + p.Old.Local().Format("15:04") + ". Try again in a minute."

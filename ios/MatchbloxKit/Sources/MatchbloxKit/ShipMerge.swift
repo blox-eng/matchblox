@@ -1,8 +1,8 @@
 import Foundation
 
 /// The merge of a session's next pull request, from its sidebar: what the sheet shows, and the
-/// owner's check before the act leaves the phone. The act names the pull request and the commit
-/// on the sheet: the desk merges nothing at another one.
+/// owner's check before the act leaves the phone. The act names the pull request, the branch it
+/// goes into and the commit on the sheet: the desk merges nothing at another one.
 public struct ShipMerge: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         /// The sheet asks.
@@ -100,7 +100,7 @@ public struct ShipMerge: Equatable, Sendable {
         guard await check.check("Merge #\(number) of \(repo) into \(base).") else {
             return .refused(Self.checkName + " did not pass · nothing merged")
         }
-        switch await host.ask(.merge(pane: pane, id: id, number: number, head: head)) {
+        switch await host.ask(.merge(pane: pane, id: id, number: number, repo: repo, base: base, head: head)) {
         case .answered: return .merged
         case let .refused(why): return .refused(why)
         case .unreached: return .unknown("No answer from \(host.name). Check #\(number) before you try again.")

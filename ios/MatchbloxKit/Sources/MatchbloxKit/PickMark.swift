@@ -94,16 +94,18 @@ public struct PhoneAct: Codable, Equatable, Sendable {
         PhoneAct(recID: "queue:" + pane, text: on ? "on" : "off", confirm: "", id: id)
     }
 
-    /// Merges the session's pull request at the commit the owner saw (`proto.ShipMerge`), sent
-    /// only after the owner's check.
-    public static func merge(pane: String, id: String, number: Int, head: String) -> PhoneAct {
+    /// Merges the session's pull request at the commit and into the branch that the owner saw
+    /// (`proto.ShipMerge`), sent only after the owner's check.
+    public static func merge(pane: String, id: String, number: Int, repo: String, base: String, head: String) -> PhoneAct {
         struct Body: Encodable {
             let number: Int
+            let repo: String
+            let base: String
             let head: String
         }
         let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let text = (try? encoder.encode(Body(number: number, head: head))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let text = (try? encoder.encode(Body(number: number, repo: repo, base: base, head: head))).map { String(decoding: $0, as: UTF8.self) } ?? ""
         return PhoneAct(recID: "merge:" + pane, text: text, confirm: "y", id: id)
     }
 

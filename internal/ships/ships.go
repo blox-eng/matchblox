@@ -104,6 +104,14 @@ type Ship struct {
 	Fetched time.Time `json:"-"`
 }
 
+// Pinned is the commit that Merge merges, "" when it names none.
+func (s Ship) Pinned() string {
+	if i := slices.Index(s.Merge, "--match-head-commit"); i >= 0 && i+1 < len(s.Merge) {
+		return s.Merge[i+1]
+	}
+	return ""
+}
+
 var jobURL = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/actions/runs/\d+/job/(\d+)$`)
 
 // jobOf is the GitHub Actions job of repo whose page link is, 0 for none.

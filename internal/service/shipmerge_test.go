@@ -38,8 +38,25 @@ func drawForPhone(s *Service) {
 }
 
 func mergeOfPR(pane string, number int, head string) proto.Act {
-	b, _ := json.Marshal(proto.ShipMerge{Number: number, Head: head})
+	b, _ := json.Marshal(proto.ShipMerge{Number: number, Head: head, Repo: "o/kindle-web", Base: "main"})
 	return proto.Act{RecID: proto.MergePrefix + pane, Text: string(b), Confirm: "y"}
+}
+
+// TestTheBoxMergesOnlyItsCommit, hostile: a push came between the console's
+// box and the typed y. The commit in the box is the one that merges, or none.
+func TestTheBoxMergesOnlyItsCommit(t *testing.T) {
+	s, r := mergeTest(t)
+	box := proto.Act{RecID: "ship:o/kindle-web#214", Which: "secondary", Confirm: "y", Text: "abc", Console: true}
+	sh := readyShip("s1", 214)
+	sh.Head, sh.Merge = "def", []string{"gh", "pr", "merge", "214", "--squash", "--match-head-commit", "def", "-R", "o/kindle-web"}
+	reportShips(s, sh)
+	if res := s.act(t.Context(), box); res.Err != "#214 changed since you looked. Look again, then merge." || len(r.argv) != 0 {
+		t.Errorf("a push since the box: %q, ran %v", res.Err, r.argv)
+	}
+	box.Text = "def"
+	if res := s.act(t.Context(), box); res.Err != "" || len(r.argv) != 1 {
+		t.Errorf("the commit in the box: %q, ran %v", res.Err, r.argv)
+	}
 }
 
 // TestMergeRefuses, hostile: each of these runs nothing.
@@ -67,6 +84,16 @@ func TestMergeRefuses(t *testing.T) {
 			sh := readyShip("s1", 214)
 			sh.Head = "def"
 			reportShips(s, sh, readyShip("s2", 219))
+		}, want: "#214 changed since you looked. Open it again, then merge."},
+		"another base since": {before: func(_ *testing.T, s *Service) {
+			sh := readyShip("s1", 214)
+			sh.Base = "production"
+			reportShips(s, sh, readyShip("s2", 219))
+		}, want: "#214 changed since you looked. Open it again, then merge."},
+		"another repository": {act: func(*Service) proto.Act {
+			a := good()
+			a.Text = strings.Replace(a.Text, "kindle-web", "other", 1)
+			return a
 		}, want: "#214 changed since you looked. Open it again, then merge."},
 		"only behind": {before: func(_ *testing.T, s *Service) {
 			sh := readyShip("s1", 214)

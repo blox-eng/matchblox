@@ -458,10 +458,12 @@ const MergePrefix = "merge:"
 // Confirm "y". No other client sends it.
 const SendFailurePrefix = "send-failure:"
 
-// ShipMerge is what the person confirmed: the pull request, and the head
-// commit they saw. Nothing merges at another one.
+// ShipMerge is what the person confirmed: the pull request, the branch it
+// goes into and the head commit they saw. Nothing merges at another one.
 type ShipMerge struct {
 	Number int    `json:"number"`
+	Repo   string `json:"repo"`
+	Base   string `json:"base"`
 	Head   string `json:"head"`
 }
 

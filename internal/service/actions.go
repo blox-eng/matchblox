@@ -517,6 +517,9 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 	if action.Nav {
 		return proto.Result{Err: "runs in the console"}
 	}
+	if pr, isMerge := strings.CutPrefix(a.RecID, "ship:"); isMerge && a.Text != "" && !slices.Contains(action.Steps[0], a.Text) { // Text: the commit in the box
+		return refuseText(pr[strings.LastIndex(pr, "#"):] + " changed since you looked. Look again, then merge.")
+	}
 	res := s.Actions.Do(ctx, action, a.Confirm)
 	ran = len(res.Ran) > 0
 	if ran && strings.HasPrefix(a.RecID, "ship:") {

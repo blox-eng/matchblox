@@ -41,7 +41,7 @@ final class ShipMergeTests: XCTestCase {
         lines = await log.lines
         XCTAssertEqual(lines, ["check", "act merge:"])
         let acts = await log.acts
-        XCTAssertEqual(acts, [PhoneAct(recID: "merge:%1", text: #"{"head":"4f1c2ab99d","number":214}"#, confirm: "y", id: "a1")])
+        XCTAssertEqual(acts, [PhoneAct(recID: "merge:%1", text: #"{"base":"main","head":"4f1c2ab99d","number":214,"repo":"acme/web"}"#, confirm: "y", id: "a1")])
         let reasons = await log.reasons
         XCTAssertEqual(reasons, ["Merge #214 of acme/web into main."])
     }
