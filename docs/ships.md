@@ -139,6 +139,9 @@ SHIP · 3
 A row is one session, and names its **next pull request**: one that can
 merge now, else one that is only behind, else one whose checks run. Of two
 alike, the lower number goes first. `1 of 5` says that five are open.
+In the console, the session's own number stays at the left of its turn:
+`⌥1` … `⌥9` go to that one. A narrow list leaves out `1 of 5`, and the
+opened row says it.
 
 - **In by itself:** the next pull request can merge now, or is only behind.
 - **It stays** while the pull request is open, also overnight, during new

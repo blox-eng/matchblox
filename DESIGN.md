@@ -309,7 +309,7 @@ the head's speckles stand still; its heat colour still shows.
   still running. A state that nothing reads is `?`, and an old reading says
   its age: the list never guesses. This replaces the list's rows and groups
   below where they differ.
-- **The desk** (2026-11-27): the header is one row, with the repo spaces and `● N need you`. The list draws `NEEDS YOU`, `DONE`, `WORKING`, `IDLE`, `HELD`. `DONE` is a turn that ended after the owner last gave the keys. The agent's pane is that agent's own tmux pane. `g` tiles the chain's agents in that seat. `G` opens the chain's room in the list. The header and the bar stay. The bar names the mode (`LIST`, `AGENT`, `SHELL`, `REVIEW`), the hosts, the plan and the stoker, then the parts of the list's foot (2026-12-22: setup, tips, exited, a newer release), and `? keys` at the right. The list's foot keeps `+ new`. `?` opens the keys over the list. `,` opens Machine over the list. `t` opens a shell under the agent. `D` reviews the change in the agent seat. `⇥` does nothing on the desk. On the sidebar it still opens Machine.
+- **The desk** (2026-11-27): the header is one row, with the repo spaces and `● N need you`. The list draws `NEEDS YOU`, `SHIP`, `WORKING`, `IN BACKGROUND`, `QUIET`, `HELD`; a turn that ended after the owner last gave the keys is in `QUIET`, with `✓`. The agent's pane is that agent's own tmux pane. `g` tiles the chain's agents in that seat. `G` opens the chain's room in the list. The header and the bar stay. The bar names the mode (`LIST`, `AGENT`, `SHELL`, `REVIEW`), the hosts, the plan and the stoker, then the parts of the list's foot (2026-12-22: setup, tips, exited, a newer release), and `? keys` at the right. The list's foot keeps `+ new`. `?` opens the keys over the list. `,` opens Machine over the list. `t` opens a shell under the agent. `D` reviews the change in the agent seat. `⇥` does nothing on the desk. On the sidebar it still opens Machine.
 
 > **2026-11-10, the chain room (#326):** a chain opens into a room, as
 > [docs/superpowers/specs/2026-11-07-chain-room-design.md](docs/superpowers/specs/2026-11-07-chain-room-design.md)
@@ -354,9 +354,14 @@ the head's speckles stand still; its heat colour still shows.
   console opens on the board.
 - **SHIP** (2026-12-29, replaces "no group for ships" of 2026-11-14): the
   work that waits to merge has its own group under `NEEDS YOU`, so
-  `NEEDS YOU` and its count mean questions and failures only. Each row has
-  its number in the accent before the agent's mark, and names one pull
-  request. The number never changes under the finger: a held list numbers
+  `NEEDS YOU` and its count mean a question, a stoker's go, a review or a
+  failure, never a merge that waits. Each row has
+  its turn in bold `fg` before the agent's mark, never in the accent: every
+  row has one. The session's own number stays at its left, in `faint`, as in
+  every group, because `⌥1` … `⌥9` go to that one. A row names one pull
+  request: the one that merges next, then `1 of 5` when more are open, in
+  place of the `+n` of the other groups; the count goes before the pull
+  request does when the row has no room. The turn never changes under the finger: a held list numbers
   its rows as drawn. The dot is the one of a finished turn. An empty `SHIP`
   does not show.
 - **Columns:** `NEEDS YOU`, `SHIP`, `WORKING`, `QUIET`, left to right:
@@ -529,7 +534,7 @@ the head's speckles stand still; its heat colour still shows.
   stages `●` and `━` in `muted`; the current one `◉` in `warn` while it
   runs, in the accent when it waits for the merge, `✕` in `neg` when stuck,
   and `●` in the accent once live; the rest `○` and `┄` in `faint`. `p` on
-  a card whose leading ship waits for the merge asks `gh pr merge <n>
+  a card whose next ship (`SHIP`, above) waits for the merge asks `gh pr merge <n>
   --<method> -R <repo>` in the consent box and runs it after a typed `y`;
   on any other card it says `no ship of <name> waits for a merge`. `x`
   never merges. Why the ships may be behind (`paused · GitHub's rate limit
@@ -881,6 +886,12 @@ The iOS app's home and the way back from a live console (design
 - **BOX teach:** after the first pair (or demo) from empty, the drawer opens
   once to show `BOX`, then closes. Reduce Motion skips the open; the flag
   still sets.
+- **The merge sheet** (2026-12-29): `Merge #214` is its one gold button. The
+  end is a sign and words in headline type: `✓ Merged #214` in `fg` with the
+  success haptic, `✗` in `neg` or, with no answer, `!` in `warn`, each with
+  the error haptic. The button goes when there is nothing left to merge
+  here. A pull request that is only behind says `Update its branch, then
+  merge` in the sidebar.
 - **Text size:** on home as a convenience; pinch on the terminal stays
   primary. The size is not on the Live Activity screen.
 

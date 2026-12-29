@@ -625,8 +625,8 @@ struct SessionRow: View, Equatable {
             }
             if let turn = RowText.turn(s) {
                 Text("\(turn.n)")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(Theme.accent)
+                    .font(.footnote.monospacedDigit().bold())
+                    .foregroundStyle(Theme.fg)
                     .accessibilityHidden(true)
             }
             RowText.mark(s.agent)

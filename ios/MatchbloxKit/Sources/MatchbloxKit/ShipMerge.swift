@@ -67,6 +67,16 @@ public struct ShipMerge: Equatable, Sendable {
         }
     }
 
+    /// The sign before `says` once the merge ended: `✓` merged, `✗` refused, `!` not known.
+    public var sign: String? {
+        switch phase {
+        case .asks, .merging: nil
+        case .merged: "✓"
+        case .refused: "✗"
+        case .unknown: "!"
+        }
+    }
+
     /// The button merges now. Once the answer is not known, the builder looks at the pull
     /// request first: the sheet offers no second merge.
     public var canMerge: Bool {

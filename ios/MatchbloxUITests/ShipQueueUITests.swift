@@ -61,10 +61,10 @@ final class ShipQueueUITests: XCTestCase {
             XCTAssertTrue(app.staticTexts[line].exists, "the sheet does not say \(line): \(app.debugDescription)")
         }
         merge.tap()
-        let says = app.staticTexts["ship-merge-says"]
+        let says = app.descendants(matching: .any)["ship-merge-says"].firstMatch
         let merged = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Merged #24"), object: says)
         XCTAssertEqual(XCTWaiter().wait(for: [merged], timeout: 10), .completed, says.label)
-        XCTAssertFalse(merge.isEnabled, "a second merge is offered")
+        XCTAssertFalse(merge.exists, "a second merge is offered")
     }
 
     @MainActor

@@ -206,11 +206,12 @@ func (m Model) sideRight(s sample.Session, tight, most int) string {
 		word = ansi.Truncate(word, max(most-lipgloss.Width(age), 0), "…")
 	}
 	out := m.shipInk(sh).Render(word + age)
-	if tight == 0 {
+	ship := m.shipAt[desklist.KeyOf(s)].N > 0
+	if tight == 0 || ship && tight < 3 { // a row in SHIP is about its pull request: the count goes first
 		out = m.st.muted.Render("#"+strconv.Itoa(sh.Number)) + " " + out
 	}
-	if m.shipAt[desklist.KeyOf(s)].N > 0 {
-		if s.Ship.Open > 1 && tight < 3 {
+	if ship {
+		if s.Ship.Open > 1 && tight == 0 {
 			out += m.st.muted.Render(" 1 of " + strconv.Itoa(s.Ship.Open))
 		}
 		return out
@@ -260,8 +261,8 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if s.Number > 0 {
 		num = m.st.faint.Render(strconv.Itoa(s.Number)) + " "
 	}
-	if at := m.shipAt[desklist.KeyOf(s)]; h == sideShip && at.N > 0 { // its turn, in place of its own number
-		num = m.st.accent.Render(fmt.Sprintf("%-2d", at.N))
+	if at := m.shipAt[desklist.KeyOf(s)]; h == sideShip && at.N > 0 { // its turn, after the number that ⌥ jumps to
+		num = strings.TrimLeft(num, " ") + m.st.text.Bold(true).Render(strconv.Itoa(at.N)) + " "
 	}
 	left := mark + num + lead + m.sideMatch(s, h) + " " + rest.Render(harnessMark(s)) + " "
 	if m.chainPlace(s) >= 0 {
@@ -307,8 +308,8 @@ func (m Model) rowDetail(s sample.Session, w int) []string {
 	out = append(out, faint.Render(withRecord(questionFits(says, w), s.Record, w)))
 	if at := m.shipAt[desklist.KeyOf(s)]; at.N > 0 && m.sideStateOf(s) == sideShip {
 		line := fmt.Sprintf("%d in SHIP · %s", at.N, at.Why)
-		if s.Number > 0 {
-			line += " · match " + strconv.Itoa(s.Number)
+		if s.Ship.Open > 1 {
+			line += " · 1 of " + strconv.Itoa(s.Ship.Open)
 		}
 		out = append(out, muted.Render(line))
 	}

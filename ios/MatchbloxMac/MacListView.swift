@@ -288,8 +288,8 @@ private struct MacRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let turn = RowText.turn(s) {
                 Text("\(turn.n)")
-                    .font(MacType.small.monospacedDigit())
-                    .foregroundStyle(Tokens.accent)
+                    .font(MacType.small.monospacedDigit().bold())
+                    .foregroundStyle(Tokens.fg)
                     .accessibilityLabel("\(turn.n) in SHIP")
             }
             // The harness's mark: accent when the session asks, faint otherwise, as on Pocket.

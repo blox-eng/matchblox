@@ -80,6 +80,33 @@ func TestConsoleShipGroup(t *testing.T) {
 	}
 }
 
+// TestARowInShipKeepsItsOwnNumber: ⌥1 chooses the session whose row shows 1
+// at its left, in SHIP as in every group. The turn stands after it.
+func TestARowInShipKeepsItsOwnNumber(t *testing.T) {
+	st := shipState(t)
+	want := map[string]string{"flint-auth": "1 3 ", "ember-billing": "3 2 ", "kindle-web": "4 1 "}
+	for i := range st.Sessions {
+		st.Sessions[i].Number = i + 1
+	}
+	m := boardModel(t, st)
+	list := listOf(m)
+	for name, nums := range want {
+		if l := strings.TrimPrefix(rowOfList(list, name), "▌"); !strings.HasPrefix(l, nums) {
+			t.Errorf("%s: %q, want its number and its turn %q first", name, l, nums)
+		}
+	}
+	if l := rowOfList(list, "flint-auth"); !strings.Contains(l, "#205") {
+		t.Errorf("a row with no room left names no pull request: %q", l)
+	}
+	if got := ansi.Strip(strings.Join(m.rowDetail(st.Sessions[0], 60), "\n")); !strings.Contains(got, "3 in SHIP · it cannot merge yet · 1 of 5") {
+		t.Errorf("the open row does not say how many are open:\n%s", got)
+	}
+	m.jumpTo(1, st.Sessions[0].Host)
+	if s, _ := m.sideChosen(); s.Name != "flint-auth" {
+		t.Errorf("⌥1 chooses %s", s.Name)
+	}
+}
+
 // TestTheOpenRowSaysWhy: the open row says its place and the rule behind it.
 func TestTheOpenRowSaysWhy(t *testing.T) {
 	m := boardShot(t, shipState(t), 80, 31, chooseCard("kindle-web"))

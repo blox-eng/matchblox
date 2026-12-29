@@ -898,6 +898,8 @@ confirms it, and the computer merges exactly that commit:
 - With no answer, it says `No answer from desk. Check #214 before you try
   again.` and offers no second merge.
 - A session that can merge and is not first says `Merges after kindle-web`.
+- One that is only behind says `Update its branch, then merge`: its link opens
+  the pull request on GitHub.
   One on another machine says `Merge it on build-box`.
 
 `Send the failure to hearth-api` sends the agent the name of the failed

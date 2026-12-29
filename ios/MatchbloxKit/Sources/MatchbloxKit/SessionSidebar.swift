@@ -193,6 +193,9 @@ public struct SessionSidebarModel: Equatable, Sendable {
             } else if ship.failed.isEmpty {
                 lines.append(Line(text: "Back in SHIP when it rests", tone: .muted))
             }
+            if ship.place > 0, ship.word == "behind" {
+                lines.append(Line(text: "Update its branch, then merge", tone: .muted))
+            }
             if !ship.after.isEmpty, ship.can {
                 lines.append(Line(text: "Merges after " + ship.after, tone: .muted))
             }

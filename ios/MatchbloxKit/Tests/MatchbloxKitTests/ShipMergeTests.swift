@@ -46,6 +46,18 @@ final class ShipMergeTests: XCTestCase {
         XCTAssertEqual(reasons, ["Merge #214 of acme/web into main."])
     }
 
+    /// Each end has its own sign, and none shows before the end.
+    func testEachEndHasItsSign() throws {
+        var m = try XCTUnwrap(merge())
+        XCTAssertNil(m.sign)
+        XCTAssertTrue(m.begin())
+        XCTAssertNil(m.sign)
+        for (end, sign) in [(ShipMerge.Phase.merged, "✓"), (.refused("no"), "✗"), (.unknown("no answer"), "!")] {
+            m.end(end)
+            XCTAssertEqual(m.sign, sign)
+        }
+    }
+
     func testARefusalIsTheDesksWords() async throws {
         let m = try XCTUnwrap(merge())
         let log = ReviewLog()
