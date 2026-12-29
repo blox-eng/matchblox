@@ -164,6 +164,21 @@ func (m Model) sheetRecipes() []string {
 	return m.sheetView().Recipes
 }
 
+// orderRows is how many rows of a long order the sheet shows: its end,
+// where the cursor is. More would push the gos and the send line off the
+// screen.
+const orderRows = 6
+
+// orderTail is the rows of the order the sheet shows, and how many rows
+// are above them.
+func orderTail(rows []string) (above int, shown []string) {
+	if len(rows) == 0 {
+		return 0, []string{""}
+	}
+	above = max(len(rows)-orderRows, 0)
+	return above, rows[above:]
+}
+
 // typeText adds text to the order, as much of it as the order has room for.
 func (s *sheet) typeText(text string) {
 	rs := []rune(text)
@@ -321,9 +336,9 @@ func (m Model) sheetBox(bw int) (box, press []string, spans []span, goesAt int, 
 		prompt = "How should I run tonight?"
 	}
 	add(st.muted.Render(prompt), "")
-	words := wrapPlain(s.text, iw-2)
-	if len(words) == 0 {
-		words = []string{""}
+	above, words := orderTail(wrapPlain(s.text, iw-2))
+	if above > 0 {
+		add(st.muted.Render(fmt.Sprintf("  … %d lines above", above)))
 	}
 	for i, l := range words {
 		lead := "  "

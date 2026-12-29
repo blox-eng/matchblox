@@ -118,6 +118,12 @@ func TestAnAPICallThatMayWriteStillNeedsItsGo(t *testing.T) {
 		`gh --version | head -1; gh api repos/o/r`,
 		`gh api repos/o/r || echo none`,
 		`cat body | gh api repos/o/r`,
+		// Found by the review: watch gives its words to a shell again, and
+		// a quote inside a word hid the path of a merge.
+		`watch gh api "'-X'PUT" "repos/o/r/pulls/1/m'e'rge"`,
+		`watch gh api "y; g'h' pr merge 5"`,
+		`gh api 2>&1 -XPUT repos/o/r/pulls/1/mer"g"e`,
+		`gh api repos/o/r | uniq - out.txt`,
 	} {
 		if gs := Guards(cmd); len(gs) == 0 {
 			t.Errorf("%q passes with no go", cmd)

@@ -276,8 +276,8 @@ the stoker's own tmux session:
   outside quotes (a dollar sign, a backquote, a backslash, parentheses,
   braces, a glob character, a tilde). So write `--jq '.[0].name'`, in
   single quotes. What the call prints goes to the terminal, or through a
-  pipe to `head`, `tail`, `jq`, `grep`, `wc`, `cat`, `uniq`, `cut`, `tr`
-  and `column`. Run it on a line of its own: `cd repo && gh api …` still
+  pipe to `head`, `tail`, `jq`, `grep`, `wc`, `cat`, `cut`, `tr` and
+  `column`. Run it on a line of its own: `cd repo && gh api …` still
   asks. A pull request's
   title or body that says "merge" does not, and neither does the body of
   a here-document or a here-string fed to a command that runs no code

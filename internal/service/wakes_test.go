@@ -301,15 +301,74 @@ func TestAWakeLeftUnsentIsSentAgain(t *testing.T) {
 	}
 }
 
-// TestAWakeOfAnEarlierServiceIsSentAgain: a service that restarts does not
-// know what it typed. A wake names matchblox first, and that is enough.
-func TestAWakeOfAnEarlierServiceIsSentAgain(t *testing.T) {
+// TestWordsAddedToAnUnsentWakeAreNeverSent: the builder types after a wake
+// that is stuck in the field. Their half-typed words are not sent for them.
+func TestWordsAddedToAnUnsentWakeAreNeverSent(t *testing.T) {
 	w := newWakeWorld(t, "alpha")
+	w.advance(10*time.Second, "alpha")
+	said := w.said()
+	if len(said) != 1 {
+		t.Fatalf("the first wake: %q", said)
+	}
 	before := enters(*w.ran, "%9@mbtest")
-	w.drafted("matchblox: alpha's turn ended: idle")
-	w.advance(70*time.Second, "alpha")
-	if got := enters(*w.ran, "%9@mbtest"); got != before+1 {
-		t.Fatalf("the wake of an earlier service got %d Enter keys, want %d", got, before+1)
+	w.drafted(said[0] + " and do not mer")
+	w.advance(70 * time.Second)
+	w.advance(70 * time.Second)
+	if got := enters(*w.ran, "%9@mbtest"); got != before {
+		t.Fatalf("Enter pressed on words the builder added: %d, was %d", got, before)
+	}
+}
+
+// TestAWakeInTheChatIsNoField: a wake that went through stands in the chat
+// as a prompt line. On a screen with a list and no input field, Enter would
+// pick from the list.
+func TestAWakeInTheChatIsNoField(t *testing.T) {
+	w := newWakeWorld(t, "alpha")
+	w.advance(10*time.Second, "alpha")
+	said := w.said()
+	if len(said) != 1 {
+		t.Fatalf("the first wake: %q", said)
+	}
+	before := enters(*w.ran, "%9@mbtest")
+	screen := "> " + said[0] + "\n\n  Resume session\n  fix the login page\n  add the export\n"
+	w.Capture = func(panes []string) map[string]string {
+		out := map[string]string{}
+		for _, p := range panes {
+			out[p] = screen
+		}
+		return out
+	}
+	w.advance(70 * time.Second)
+	w.advance(70 * time.Second)
+	if got := enters(*w.ran, "%9@mbtest"); got != before {
+		t.Fatalf("Enter pressed on a screen with no field: %d, was %d", got, before)
+	}
+}
+
+// TestAnUnsentWakeIsTriedThreeTimes: a field that never takes the Enter is
+// not pressed without end.
+func TestAnUnsentWakeIsTriedThreeTimes(t *testing.T) {
+	w := newWakeWorld(t, "alpha")
+	w.advance(10*time.Second, "alpha")
+	said := w.said()
+	if len(said) != 1 {
+		t.Fatalf("the first wake: %q", said)
+	}
+	before := enters(*w.ran, "%9@mbtest")
+	w.drafted(said[0])
+	for range 8 {
+		w.advance(70 * time.Second)
+	}
+	if got := enters(*w.ran, "%9@mbtest"); got != before+maxNudges {
+		t.Fatalf("%d Enter keys on a wake that never goes, want %d", got-before, maxNudges)
+	}
+}
+
+// TestAWrappedWakeIsKnown: a wake longer than the pane is wide wraps in the
+// field. It is still the wake.
+func TestAWrappedWakeIsKnown(t *testing.T) {
+	if got, ok := inField("⏺ Done.\n\n──────────\n> matchblox: alpha's turn en\n  ded: idle\n──────────\n  ? for shortcuts\n"); !ok || squash(got) != squash("matchblox: alpha's turn ended: idle") {
+		t.Fatalf("the wrapped field reads %q %v", got, ok)
 	}
 }
 

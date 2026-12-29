@@ -199,7 +199,7 @@ func runsCode(words []string) bool {
 
 // filters read text and print text: none runs a command or a script.
 var filters = map[string]bool{"head": true, "tail": true, "jq": true, "grep": true, "wc": true, "cat": true,
-	"uniq": true, "cut": true, "tr": true, "column": true}
+	"cut": true, "tr": true, "column": true}
 
 // filtered tells that what cmds[i] prints goes to the terminal or to
 // filters only, each named by its bare name.
