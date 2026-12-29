@@ -95,7 +95,7 @@ final class SessionSidebarTests: XCTestCase {
         let api = ChatPullRequest(repo: "acme/api", number: 7, title: "Retry", url: "", status: "CI passed")
         let web = ChatPullRequest(repo: "acme/web", number: 9, title: "Show it", url: "", status: "CI failed", failed: "lint failed")
         let ship = model(destinations(change: change(), pulls: [api, web])).ship
-        XCTAssertEqual(texts(ship), ["#7 Retry", "acme/api · CI passed", "#9 Show it", "✗ acme/web · lint failed"])
+        XCTAssertEqual(texts(ship), ["#9 Show it", "✗ acme/web · lint failed", "#7 Retry", "acme/api · CI passed"])
         XCTAssertEqual(ship.lines.map(\.isTitle), [true, false, true, false])
     }
 
@@ -171,14 +171,15 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(texts(model(nil).agent), ["Claude Code"])
     }
 
+    /// The pull request that failed goes first: it needs the builder before any other.
     func testTheShipSection() {
         let pass = ChatPullRequest(repo: "acme/hearth", number: 412, title: "Retry timeouts only", url: "https://github.com/acme/hearth/pull/412", status: "CI passed", failed: nil)
         let fail = ChatPullRequest(repo: "acme/hearth", number: 413, title: "Cut the cache", url: "", status: "CI failed", failed: "test (ubuntu) failed")
         let m = model(destinations(change: change(), pulls: [pass, fail]))
         XCTAssertEqual(m.ship.title, "Ship")
-        XCTAssertEqual(texts(m.ship), ["#412 Retry timeouts only", "CI passed", "#413 Cut the cache", "✗ test (ubuntu) failed"])
-        XCTAssertEqual(m.ship.lines[0].link, URL(string: "https://github.com/acme/hearth/pull/412"))
-        XCTAssertEqual(m.ship.lines[3].tone, .fails)
+        XCTAssertEqual(texts(m.ship), ["#413 Cut the cache", "✗ test (ubuntu) failed", "#412 Retry timeouts only", "CI passed"])
+        XCTAssertEqual(m.ship.lines[2].link, URL(string: "https://github.com/acme/hearth/pull/412"))
+        XCTAssertEqual(m.ship.lines[1].tone, .fails)
         XCTAssertEqual(texts(model(destinations(change: change())).ship), ["No pull request"])
     }
 

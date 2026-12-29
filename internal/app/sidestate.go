@@ -65,10 +65,10 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 		return sideHeld // the stoker's hold, as the list has it, however old
 	}
 	if g, ok := desklist.SpotGroup(s, m.asksNow(s) || m.goWaitsOn(s)); ok {
-		switch {
-		case g == desklist.Ship:
+		switch g {
+		case desklist.Ship:
 			return sideShip
-		case g == desklist.Working:
+		case desklist.Working:
 			return sideBack // it failed, and a shell of it runs
 		}
 		return sideNeed

@@ -1854,7 +1854,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			if a.Console && !placed && (ownersAct(a.RecID) || strings.HasPrefix(a.RecID, proto.AccountPrefix)) {
 				a.Console = false // a review, a rule or an account: only a caller with a pane or a terminal of no agent's
 			}
-			if a.Console && !placed && queuesOne(a.RecID) && !(cl.relay && a.Person) {
+			if a.Console && !placed && queuesOne(a.RecID) && (!cl.relay || !a.Person) {
 				a.Console = false // likewise the merge queue, but for the person at a desk that links here
 			}
 			a.Phone = s.phoneOf(h, pid, a)
