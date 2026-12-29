@@ -160,17 +160,21 @@ func (s *Service) sendUnsent(ctx context.Context, w *wakeState, pane string) boo
 	if w.sent == "" || w.nudges >= maxNudges {
 		return false
 	}
-	field, ok := inField(s.Capture([]string{pane})[pane])
-	if !ok || squash(field) != squash(w.sent) {
-		return false
-	}
 	x, ok := s.sessionAt(pane)
 	if !ok {
 		return false
 	}
+	// Nothing else types into the pane from here, and one reading of the
+	// screen gives both the field and what the step's guard looks for.
 	release := s.holdPane(pane)
 	defer release()
-	g := advice.Guard{PID: x.PID, StartTicks: x.Start, StokePane: pane, Typed: said.Draft(s.Capture([]string{pane})[pane])}
+	screen := s.Capture([]string{pane})[pane]
+	field, ok := inField(screen)
+	draft := said.Draft(screen)
+	if !ok || draft == "" || squash(field) != squash(w.sent) {
+		return false
+	}
+	g := advice.Guard{PID: x.PID, StartTicks: x.Start, StokePane: pane, Typed: draft}
 	res := s.Actions.Do(ctx, advice.Action{Label: "send the unsent wake", Steps: [][]string{panes.Keys(pane, "Enter")}, Destructive: true, Guards: []advice.Guard{g}}, "y")
 	if len(res.Ran) == 0 {
 		return false
