@@ -112,14 +112,12 @@ func prose(name, value string) bool {
 // lines, no value of a secret. The secrets go from all that was read before
 // the end is cut out of it, so a key that starts above the cut is found.
 func cleanLog(raw string) string {
+	raw = lastPart(raw)
 	text := ansi.Strip(logTitle.ReplaceAllString(strings.ToValidUTF8(raw, ""), ""))
 	text = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(text)
 	text = plainText(text)
 	text = logTime.ReplaceAllString(text, "")
 	text = strings.Join(toError(noKeys(strings.Split(text, "\n"))), "\n")
-	if n := len(text) - cleanMost; n > 0 { // far more than goes: a value cut here is not in the end
-		text = strings.ToValidUTF8(text[n:], "")
-	}
 	for _, r := range logForms {
 		text = r.is.ReplaceAllString(text, r.with)
 	}
@@ -263,14 +261,46 @@ func isWord(s string) bool {
 	return len(s) >= 4 && strings.Trim(s, "abcdefghijklmnopqrstuvwxyz-_") == ""
 }
 
-// cleanMost is how much of the end of a log is cleaned line by line.
-const cleanMost = 16 * failLogBytes
+// cleanMost is how much of a log is cleaned: far more than goes, and more
+// than a private key is long.
+const cleanMost = 8 * failLogBytes
+
+// lastPart is the cleanMost bytes up to the runner's last error. What the
+// cut leaves of a line goes too: it can be the end of a secret.
+func lastPart(raw string) string {
+	for end := len(raw); end > 0; {
+		i := strings.LastIndex(raw[:end], runnerError)
+		if i < 0 {
+			break
+		}
+		if i == 0 || raw[i-1] == '\n' || strings.HasSuffix(raw[:i], "Z ") { // it starts the line, or its time does
+			if n := strings.IndexByte(raw[i:], '\n'); n >= 0 {
+				raw = raw[:i+n]
+			}
+			break
+		}
+		end = i
+	}
+	if n := len(raw) - cleanMost; n > 0 {
+		raw = raw[n:]
+		for _, end := range []string{"\n\r", " "} { // one endless line has only words
+			if i := strings.IndexAny(raw, end); i >= 0 {
+				raw = raw[i:]
+				break
+			}
+		}
+	}
+	return raw
+}
+
+// runnerError starts a line of GitHub's runner that says what failed.
+const runnerError = "##[error]"
 
 // toError is lines up to the runner's last error: what it says after that is
 // only its cleanup.
 func toError(lines []string) []string {
 	for i := len(lines) - 1; i >= 0; i-- {
-		if strings.HasPrefix(lines[i], "##[error]") {
+		if strings.HasPrefix(lines[i], runnerError) {
 			return lines[:i+1]
 		}
 	}

@@ -74,6 +74,10 @@ func TestALogIsCleanedInTime(t *testing.T) {
 	if got := cleanLog("BUILD_ID=aB3dE5fG7hJ9kL2mN4pQ6rS8"); strings.Contains(got, "aB3d") {
 		t.Errorf("a random value of 24 stays: %q", got)
 	}
+	noise := strings.Repeat("line of a cleanup\n", 20_000)
+	if got := cleanLog(noise + "2026-12-29T10:00:01.1234567Z a.go:1: bad\n2026-12-29T10:00:01.1234567Z ##[error]exit 1\n" + noise); !strings.HasSuffix(got, "a.go:1: bad\n##[error]exit 1") {
+		t.Errorf("a long cleanup hides the failure: %q", got[max(len(got)-60, 0):])
+	}
 	for _, part := range []string{"-----BEGIN ", "-----BEGIN PRIVATE KEY-----\n", "password", "password: |\n", "aB3dE5/", "curl -u ", "://a:", "\x1b]0;"} {
 		start := time.Now()
 		cleanLog(strings.Repeat(part, 2<<20/len(part)))
