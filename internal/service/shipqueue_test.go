@@ -14,6 +14,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/ships"
+	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
 
@@ -251,7 +252,7 @@ func TestAnUnplacedCallerDoesNotMoveTheQueue(t *testing.T) {
 // listedAct is a listed act of device on the session in pane.
 func listedAct(t *testing.T, s *Service, device string, a proto.Act) string {
 	t.Helper()
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{ship: true}, nil, "")
 	s.noteListed(st)
 	if _, pane, ok := phonePaneActOf(a); ok && a.ID == "" && a.Host == "" {
 		x, _ := s.sessionAt(pane)
@@ -284,3 +285,110 @@ func TestAPhoneQueuesHereOnly(t *testing.T) {
 		t.Error("a place in the queue is not passed on to build-box")
 	}
 }
+
+// appRows is a phone's snapshot in one line for each session.
+func appRows(t *testing.T, s *Service, reads []string) map[string]proto.PhoneSession {
+	t.Helper()
+	pairPocket(t, s.Home)
+	var rows []proto.PhoneSession
+	if err := json.Unmarshal(firstSnapshot(t, s, proto.Hello{Version: proto.Version, Client: proto.ClientPhone, Device: pocketDevice, Reads: reads})["sessions"], &rows); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]proto.PhoneSession{}
+	for _, r := range rows {
+		out[r.Name] = r
+	}
+	return out
+}
+
+func TestAnAppThatReadsShipGetsTheGroup(t *testing.T) {
+	s := queueTest(t, "")
+	knows := []string{proto.ReadReview, proto.ReadChat, proto.ReadShip}
+	web := appRows(t, s, knows)["kindle-web"]
+	if web.Group != "SHIP" || web.Dot != "d" || web.Ship == nil || *web.Ship != (proto.PhoneShip{N: 1, Number: 214, Word: "merge?", Open: 1, Can: true, First: true}) {
+		t.Errorf("kindle-web: %s, dot %q, %+v", web.Group, web.Dot, web.Ship)
+	}
+	if api := appRows(t, s, knows)["hearth-api"]; api.Ship != nil {
+		t.Errorf("hearth-api, out of the queue: %+v", api.Ship)
+	}
+	s.mu.Lock()
+	s.cur.Reviews = []review.Summary{{Session: "kindle-web", Pane: "%1", State: "waits"}}
+	s.spotsLocked()
+	s.mu.Unlock()
+	if web := appRows(t, s, knows)["kindle-web"]; web.Group != "NEEDS YOU" {
+		t.Errorf("with a review card: %s", web.Group)
+	}
+}
+
+// TestAnOlderAppGetsTodaysGroups: an app whose hello does not name ship gets
+// the very list of a service with no queue.
+func TestAnOlderAppGetsTodaysGroups(t *testing.T) {
+	list := func(queue bool, idle time.Duration) string {
+		s := queueTest(t, "")
+		if !queue {
+			s.MergeQ = nil
+		}
+		web := numbered("1", deadPID)
+		web.Name, web.Idle = "kindle-web", idle
+		s.publish(sample.Snapshot{At: t0Queue, Sessions: []sample.Session{web}}, func(state.Doc) {})
+		s.Hook(hooks.Event{Name: "Stop", SessionID: "s1", Pane: "%1", At: t0Queue})
+		reportShips(s, readyShip("s1", 214))
+		st, ok := s.phoneStateFor(phoneReads{reviews: true}, nil, "")
+		if !ok {
+			t.Fatal("no state")
+		}
+		b, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	for name, idle := range map[string]time.Duration{"today": time.Minute, "a day later": 26 * time.Hour} {
+		with, without := list(true, idle), list(false, idle)
+		if with != without || strings.Contains(with, "SHIP") {
+			t.Errorf("%s:\n%s\nwant\n%s", name, with, without)
+		}
+		if want := map[string]string{"today": "NEEDS YOU", "a day later": "QUIET"}[name]; !strings.Contains(with, `"group":"`+want+`"`) {
+			t.Errorf("%s: not in %s: %s", name, want, with)
+		}
+	}
+}
+
+// TestTwoAppsSettleApart: a new order waits until it is still, for each kind
+// of app. With one drawn order for both, each snapshot of one kind put rows
+// in and out of SHIP, and the other kind's rows jumped.
+func TestTwoAppsSettleApart(t *testing.T) {
+	s := queueTest(t, "")
+	list := func(flint, wick float64) {
+		web, a, b := numbered("1", deadPID), numbered("2", deadPID+1), numbered("3", deadPID+2)
+		web.Name, a.Name, b.Name, a.Use, b.Use = "kindle-web", "flint-auth", "wick-mobile", flint, wick
+		publishSessions(s, nil, web, a, b)
+	}
+	order := func(r phoneReads) string {
+		st, _ := s.phoneStateFor(r, nil, "")
+		var out []string
+		for _, x := range st.Sessions {
+			if x.Name != "kindle-web" {
+				out = append(out, x.Name)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	list(9, 1)
+	knows, older := phoneReads{ship: true}, phoneReads{}
+	for _, r := range []phoneReads{knows, older} {
+		if got := order(r); got != "flint-auth wick-mobile" {
+			t.Fatalf("%+v: %s", r, got)
+		}
+	}
+	list(1, 9)
+	for range 2 {
+		for _, r := range []phoneReads{knows, older} {
+			if got := order(r); got != "flint-auth wick-mobile" {
+				t.Errorf("%+v: the new order shows at once: %s", r, got)
+			}
+		}
+	}
+}
+
+var t0Queue = time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)

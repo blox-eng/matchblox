@@ -156,6 +156,13 @@ const ReadChat = "chat"
 // ReadsChat: the client that said h opens chat streams.
 func (h Hello) ReadsChat() bool { return slices.Contains(h.Reads, ReadChat) }
 
+// ReadShip, in a hello's Reads: the client draws the group SHIP. One that
+// does not name it gets the groups that were before the merge queue.
+const ReadShip = "ship"
+
+// ReadsShip: the client that said h draws the group SHIP.
+func (h Hello) ReadsShip() bool { return slices.Contains(h.Reads, ReadShip) }
+
 // QuestionChanged refuses an answer to a menu that is not the one the
 // owner saw: the console, Pocket and a notification all say it.
 const QuestionChanged = "The question changed. Open the match to see it."

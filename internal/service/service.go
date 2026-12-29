@@ -410,8 +410,12 @@ type Service struct {
 
 	mu sync.Mutex
 	// listSettle keeps the phones' order still while sessions work;
-	// settleArmed: a wake to send it again is on its way. Both under mu.
+	// settleArmed: a wake to send it again is on its way. All under mu.
+	// shipSettle and shipRows are the order of the apps that draw SHIP,
+	// and its rows as they drew it last.
 	listSettle  desklist.Settle
+	shipSettle  desklist.Settle
+	shipRows    []desklist.Row
 	settleArmed bool
 	cur         state.Doc
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
@@ -1348,6 +1352,8 @@ type client struct {
 	phone bool
 	// reviews: the hello reads reviews. Else its snapshots hold none.
 	reviews bool
+	// ship: the hello reads SHIP.
+	ship bool
 	// chat: the hello reads chat. Else it opens no chat stream.
 	chat bool
 	// device: a phone's paired id, from its gate's key line.
@@ -1488,29 +1494,47 @@ func (cl *client) changed(v any) bool {
 // ticket its notification carried, the review acts and the proposal acts.
 const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
+// phoneReads is what a phone's hello says it can show beyond the list.
+type phoneReads struct {
+	reviews bool
+	ship    bool // the group SHIP
+}
+
 // phoneStateFor is the next snapshot for a phone: the desk's own list of
 // every machine, and the review cards when it reads them. keys and host8
 // name this machine, as its hello does.
-func (s *Service) phoneStateFor(reviews bool, keys []string, host8 string) (proto.PhoneState, bool) {
+func (s *Service) phoneStateFor(reads phoneReads, keys []string, host8 string) (proto.PhoneState, bool) {
 	links := s.hostsState().Hosts
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
 		return proto.PhoneState{}, false
 	}
-	p := phoneListSettled(proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, s.cur, links, s.settleList)
-	if reviews {
+	self, settle, home := proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, &s.listSettle, s.cur
+	if reads.ship {
+		settle = &s.shipSettle
+	} else {
+		home, links = noShip(home), noShips(links)
+	}
+	p := phoneListSettled(self, home, links, func(rows []desklist.Row) []desklist.Row {
+		rows = s.settleList(settle, rows)
+		if reads.ship {
+			s.shipRows = rows
+		}
+		return rows
+	})
+	if reads.reviews {
 		p.Reviews = proto.PhoneReviews(s.cur)
 		p.Proposals = proto.PhoneProposals(s.cur)
 	}
 	return p, true
 }
 
-// settleList is rows in the order the phones draw now (desklist.Settle),
+// settleList is rows in the order the phones of st draw now (desklist.Settle),
 // with one wake to send the order again when its wait ends. It runs under
 // s.mu.
-func (s *Service) settleList(rows []desklist.Row) []desklist.Row {
-	out, wait := s.listSettle.Apply(rows, s.now())
+func (s *Service) settleList(st *desklist.Settle, rows []desklist.Row) []desklist.Row {
+	out, wait := st.Apply(rows, s.now())
 	if wait > 0 && !s.settleArmed {
 		s.settleArmed = true
 		time.AfterFunc(wait, func() {
@@ -1654,7 +1678,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	actCtx := context.WithValue(ctx, connKey{}, connCtx)
 	console := h.Client == proto.ClientConsole
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: console, phone: phone, reviews: h.ReadsReview(), chat: h.ReadsChat(), device: h.Device, from: from,
+		console: console, phone: phone, reviews: h.ReadsReview(), chat: h.ReadsChat(), ship: h.ReadsShip(), device: h.Device, from: from,
 		streams: map[string]*paneStream{}, relays: map[string]*relayStream{}, list: console && h.List, relay: console && h.Relay && !s.inAgentsPane(pid, from)}
 	if console {
 		cl.viewer, cl.out = "v"+strconv.FormatUint(s.viewers.Add(1), 10), newOutbox(connCtx, c)
@@ -1680,7 +1704,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			}
 			if phone {
 				paired := s.pairedPhone(cl.device)
-				st, ok := s.phoneStateFor(cl.reviews && paired, keys, host8)
+				st, ok := s.phoneStateFor(phoneReads{reviews: cl.reviews && paired, ship: cl.ship}, keys, host8)
 				if !ok {
 					continue
 				}

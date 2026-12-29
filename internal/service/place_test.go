@@ -70,7 +70,7 @@ func TestAPlaceActIsThePersonsOwn(t *testing.T) {
 func TestAPhonePlacesASession(t *testing.T) {
 	s := placeTest(t)
 	x, _ := s.sessionAt("%1")
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{}, nil, "")
 	s.noteListed(st) // the phone was sent the list, as its stream does
 	res, ok := s.phoneListedAct(context.Background(), "phone-1", proto.Act{RecID: proto.PlacePrefix + "%1", Text: "2500", ID: sample.PhoneID(x)})
 	if !ok || res.Err != "" {
