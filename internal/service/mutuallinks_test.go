@@ -76,7 +76,7 @@ func TestTwoMachinesThatListEachOtherRestWhenIdle(t *testing.T) {
 		}
 	}
 	for _, s := range []*Service{desk, laptop} {
-		st, ok := s.phoneStateFor(false, nil, "")
+		st, ok := s.phoneStateFor(phoneReads{}, nil, "")
 		var rows []string
 		for _, r := range st.Sessions {
 			rows = append(rows, r.Host+" "+r.Pane)

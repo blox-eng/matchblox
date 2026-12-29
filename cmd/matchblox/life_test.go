@@ -816,3 +816,18 @@ func TestCLISwitchPrintsTheFolder(t *testing.T) {
 		t.Errorf("ExpectedFolder %q (%v); want none", sw.ExpectedFolder, err)
 	}
 }
+
+// TestMergeCommandNamesTheNext: matchblox merge acts on the pull request that
+// the session's row names, not on the one that needs the person most.
+func TestMergeCommandNamesTheNext(t *testing.T) {
+	ref := ships.SessionRef{ID: "s1", Pane: "%1"}
+	doc := state.Doc{Ships: &ships.Report{Ships: []ships.Ship{
+		{Repo: "o/web", Number: 219, Session: ref, Kind: ships.Stuck, Word: "behind", OnlyBehind: true},
+		{Repo: "o/web", Number: 214, Session: ref, Kind: ships.WaitsForYou, CanMerge: true, Merge: []string{"gh", "pr", "merge", "214"}},
+	}}}
+	doc.Sessions = []sample.Session{{Name: "kindle-web", Pane: "%1", SessionID: "s1", Ship: &sample.ShipSpot{State: "in", Repo: "o/web", Number: 214, Can: true}}}
+	a, err := mergeAct(doc, []string{"kindle-web"}, "%9")
+	if err != nil || a.RecID != "ship:o/web#214" {
+		t.Errorf("%+v, %v", a, err)
+	}
+}

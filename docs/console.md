@@ -11,8 +11,8 @@ The header is one row. It shows the mark, the host, one chip for each
 repo, and `● N need you`. A chip shows that repo's matches. The count
 is every wait, on every host and in every chain.
 
-The list draws `NEEDS YOU`, then `WORKING`, `IN BACKGROUND`, `QUIET` and
-`HELD`. A turn that ended after you
+The list draws `NEEDS YOU`, then `SHIP`, `WORKING`, `IN BACKGROUND`,
+`QUIET` and `HELD`. A turn that ended after you
 last gave the keys is `QUIET` with a `✓`. The row's time is `now` for
 the first minute, then its age. `⏎` on that row gives the keys, and the
 `✓` goes. `↑` and `↓` do not. An agent that the list first sees at rest,
@@ -73,14 +73,15 @@ search. See [Keys](keys.md).
 
 The console opens on Sessions: the list of every match at the left, and
 the chat of the chosen match at the right. The list puts each match in
-one of five groups, by its own state. The phone has no `IN BACKGROUND`: a
+one of six groups, by its own state. The phone has no `IN BACKGROUND`: a
 match of that group is in its `WORKING`:
 
 | Group | A match is here when |
 |---|---|
-| `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. A pull request it drives waits for your merge, and it does not work. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`) and it does not work. Or its turn ended today and it waits for input (`waits`, `paused`). Or its change has a review card: see [Review before the push](review.md). |
+| `NEEDS YOU` | It asks a question or a permission, or a stoker step for it waits for your go. Its pull request is stuck (`CI failed`, `conflicts`, `changes requested`, or a deploy that failed) and it does not work, also when another of its pull requests is ready. Or its turn ended today and it waits for input (`waits`, `paused`). Or its change has a review card: see [Review before the push](review.md). |
+| `SHIP` | Its work waits to merge, and no turn runs. The rows have numbers, in the order they merge: see [The merge queue](ships.md#the-merge-queue). The header does not count them. |
 | `WORKING` | A turn runs (`busy`), or its subagents do (`agents`, `tests`). |
-| `IN BACKGROUND` | Its turn ended, and a shell it started still runs, for days if it must. A stuck pull request leaves it here, as the shell may be at work on it, and the row says it. One that waits for your merge puts it in `NEEDS YOU`. |
+| `IN BACKGROUND` | Its turn ended, and a shell it started still runs, for days if it must. A stuck pull request leaves it here, as the shell may be at work on it, and the row says it. One that is ready to merge puts it in `SHIP`. |
 | `QUIET` | Everything else: a turn that ended (`✓`), `idle`, `cold`, `stale` and `out`, and `?`, a match that nothing reads. A finished turn's time is `now` for the first minute, then its age; `⏎` gives the keys and its `✓` goes. |
 | `HELD` | You parked it (`z`), or the stoker holds it and it asks nothing. |
 
@@ -95,7 +96,7 @@ and cold is `QUIET`.
 Otherwise a match is in the first group whose rule holds. So a match the
 stoker holds is in `NEEDS YOU` while it asks, and the header counts it.
 
-Inside a group, your own order comes first: in the Mac app, drag a
+`SHIP` has an order of its own. Inside each other group, your own order comes first: in the Mac app, drag a
 session, or a chain by its head, to its place in its group. Each
 machine keeps the places of its own sessions. A session that starts
 asking still goes up to `NEEDS YOU`, and goes back to its place when it
@@ -735,7 +736,7 @@ took it and the answer never came.
 | `matchblox new "fix the flaky test"` | Starts Claude Code here, in a tmux session of its own named after the directory, with the words as its first message. `--where <path>` starts it elsewhere (`--where <url>` clones a git URL, `https://…`, `git@host:o/r` or `gh:o/r`, into `[git] clone_root`, or uses the clone you have, then starts; it waits up to 30 minutes. A bare `o/r` is a folder here, as any path), `--agent codex` (or `opencode`, `cursor-agent`) starts another agent, `--branch <b>` first adds a worktree for a new branch beside the repository (`<repo>-<b>`, from origin's default branch, tracking nothing), `--name <name>` names it. `--account <name>` starts it on an account of that agent. `--new-account` makes that account first. `--setup like-default`, `copy` or `empty` picks its setup, and the default is `like-default`. A new account starts without a first message, and the command prints `sign in in <session>`. It waits as long as a copy of the default can take, and says "refused" when matchblox refused the start, "failed" when it ran and failed, and "stopped after" the step that ran when a guard stopped the rest. A start on an account that another start or switch is busy with is refused at once. The tmux session, its window and Claude Code's own name are that one name. A first message that starts with a dash is refused: the agent would read it as a flag. |
 | `matchblox rename api ships-flake` | Names the session, its tmux window, its tmux session when it is that session's one window, and Claude Code (`/rename`), all alike. A Claude Code session that works takes its name when it rests (`api renames when it rests`). A name is one word of letters, digits, dashes and underscores, and no other tmux session may have it. |
 | `matchblox kill api` | Ends the session: `tmux kill-pane`, then a `TERM` to its agent if it still runs. It is refused while the session works or needs you: `--anyway` kills it all the same. Its worktree and its transcript stay. |
-| `matchblox merge api` | Merges the pull request of the session's leading ship, the same as `p` and a typed `y` on the board. It runs only while that ship waits for your merge and the last read gave its merge words (`gh pr merge <n> --squash --match-head-commit <sha>`); the service checks both again when it runs. Otherwise it is refused: `no ship of api waits for a merge`. The stoker cannot run it: `the stoker does not merge: p is yours`. |
+| `matchblox merge api` | Merges the session's next pull request, the one its row in `SHIP` names, the same as `p` and a typed `y` in the list. It runs only while that one waits for your merge and the last read gave its merge words (`gh pr merge <n> --squash --match-head-commit <sha>`); the service checks both again when it runs. Otherwise it is refused: `no ship of api waits for a merge`. The stoker cannot run it: `the stoker does not merge: p is yours`. |
 | `matchblox accounts` | Prints a line for each Claude Code and Codex account: the login it holds, its last usage and its sessions. Two accounts with one login say so. `--json` prints the same as JSON. |
 | `matchblox accounts copy-mcp default work` | Shows how many MCP servers and sign-ins `work` lacks, and copies them from `default` on a typed `y`. With no second name, it copies to every other Claude Code account. It never replaces one that is there. |
 | `matchblox switch api --account work` | Moves a Claude Code session to the account `work`: the same conversation goes on in the same pane. It sends no prompt. With `--agent`, the other agent starts on that account. |

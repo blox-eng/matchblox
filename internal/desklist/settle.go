@@ -20,8 +20,8 @@ type Settle struct {
 // Apply is the order to draw for fresh at now, and how long until the
 // order may change with no new fresh: 0 when it shows fresh.
 //
-// A new or a gone session, a row that moves into NEEDS YOU, a change of
-// chain and the person's own place show at once. Any other change of
+// A new or a gone session, a row that moves into NEEDS YOU or into or out
+// of SHIP, a change of chain and the person's own place show at once. Any other change of
 // place waits until the order has been still for SettleFor; each new
 // change starts the wait again.
 // Meanwhile each row keeps its drawn place and group, with fresh data.
@@ -59,13 +59,21 @@ func (st *Settle) atOnce(fresh []Row) bool {
 	}
 	for _, r := range fresh {
 		w, ok := was[r.Key]
-		if !ok || r.Group == Waits && w.Group != Waits ||
+		if !ok || r.Group == Waits && w.Group != Waits || inShip(r) != inShip(w) || shipPlace(r) != shipPlace(w) ||
 			r.Chain != w.Chain || r.Tag != w.Tag || r.Head != w.Head ||
 			r.Session.Place != w.Session.Place {
 			return true
 		}
 	}
 	return false
+}
+
+// shipPlace is the person's own place of r in the merge queue.
+func shipPlace(r Row) float64 {
+	if r.Session.Ship == nil {
+		return 0
+	}
+	return r.Session.Ship.Place
 }
 
 // heldBack is shown's order and groups with fresh's data.

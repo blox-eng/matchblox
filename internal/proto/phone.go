@@ -171,14 +171,16 @@ type PhoneSession struct {
 	Head    bool   `json:"head,omitempty"`
 	// Place is the person's own place for the session, higher first; 0:
 	// not placed. A drag sets a place between its new neighbours'.
-	Place    float64   `json:"place,omitempty"`
-	Word     string    `json:"word"`
-	Busy     bool      `json:"busy"`
-	Permits  bool      `json:"permits,omitempty"`
-	Ask      *said.Ask `json:"ask,omitempty"`
-	Said     []string  `json:"said,omitempty"`
-	StatusAt time.Time `json:"status_at,omitzero"`
-	TurnEnd  time.Time `json:"turn_end,omitzero"`
+	Place float64 `json:"place,omitempty"`
+	// Ship is the row's place in SHIP; nil in another group.
+	Ship     *PhoneShip `json:"ship,omitempty"`
+	Word     string     `json:"word"`
+	Busy     bool       `json:"busy"`
+	Permits  bool       `json:"permits,omitempty"`
+	Ask      *said.Ask  `json:"ask,omitempty"`
+	Said     []string   `json:"said,omitempty"`
+	StatusAt time.Time  `json:"status_at,omitzero"`
+	TurnEnd  time.Time  `json:"turn_end,omitzero"`
 	// Group is the desk's group of the row. The desk sends rows in group
 	// order; the phone starts a group where it changes.
 	Group string `json:"group,omitempty"`
@@ -204,6 +206,23 @@ type PhoneSession struct {
 	// Handoff is the pane's hand off while it lives. The row has its ID
 	// then, and keeps it when the agent in the pane changes.
 	Handoff *HandoffRecord `json:"handoff,omitempty"`
+}
+
+// PhoneShip is a row of the group SHIP: its number from the top, and the
+// pull request that merges next.
+type PhoneShip struct {
+	N      int    `json:"n"`
+	Number int    `json:"number"`
+	Word   string `json:"word"`
+	Open   int    `json:"open,omitempty"` // the session's open pull requests
+	Can    bool   `json:"can,omitempty"`  // it can merge
+	// First: the first of its repository that can merge.
+	First bool `json:"first,omitempty"`
+	// Place is the person's own place in SHIP, higher first; 0: none.
+	Place float64 `json:"place,omitempty"`
+	// Old is when GitHub was read, set only when that is too long ago to
+	// merge on.
+	Old time.Time `json:"old,omitzero"`
 }
 
 type PhoneChain struct {

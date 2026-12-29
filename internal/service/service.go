@@ -39,6 +39,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/memkill"
+	"github.com/blox-eng/matchblox/internal/mergeq"
 	"github.com/blox-eng/matchblox/internal/messages"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
@@ -138,6 +139,14 @@ type Service struct {
 	// Place keeps the person's own order of sessions; nil: the order by
 	// hand is off.
 	Place *place.Store
+	// ShipsSoon has the next reading of the ships ask GitHub again; nil: it
+	// asks when its own time comes.
+	ShipsSoon func()
+	// GHLog reads the log of a GitHub Actions job of repo; nil: none is
+	// read.
+	GHLog func(ctx context.Context, repo string, job int64) ([]byte, error)
+	// MergeQ keeps which sessions wait to merge; nil: no queue is kept.
+	MergeQ *mergeq.Store
 	// Segments keeps each session's matchblox name and its run of agents;
 	// nil: names follow the agents.
 	Segments *segments.Store
@@ -407,8 +416,18 @@ type Service struct {
 
 	mu sync.Mutex
 	// listSettle keeps the phones' order still while sessions work;
-	// settleArmed: a wake to send it again is on its way. Both under mu.
+	// settleArmed: a wake to send it again is on its way. All under mu.
+	// merging are the merges from a phone, by mergeKey, with when each
+	// ended: zero while it runs. shipsNow wakes the ships loop.
+	merging  map[string]time.Time
+	shipsNow chan struct{}
+	// failSent is the last failure each session got, by its pull request.
+	failSent map[string]string
+	// shipSettle and shipRows are the order of the apps that draw SHIP,
+	// and its rows as they drew it last.
 	listSettle  desklist.Settle
+	shipSettle  desklist.Settle
+	shipRows    []desklist.Row
 	settleArmed bool
 	cur         state.Doc
 	// sampled are the sessions as the sampler read them; cur.Sessions adds
@@ -652,6 +671,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 
 		sampleKick:   make(chan struct{}, 1),
 		queue:        queue.New(),
+		shipsNow:     make(chan struct{}, 1),
 		works:        workCache{asks: make(chan workKey, 64)},
 		sizer:        sizer,
 		resizeWindow: sizer.Resize,
@@ -1148,13 +1168,14 @@ func (s *Service) mergeQueue() {
 	s.cur.Queue = s.queue.Items()
 	s.cur.StokerServer = s.StokerServer
 	s.markUnread(now)
-	s.setReasons()
+	s.spotsLocked()
+	s.setReasons() // by the spots
 	s.setWorks()
 	s.pruneStartBranch()
 }
 
 // setReasons says why each session at rest is idle. The ship of a session is
-// the one its row leads with (ships.Of). Hold s.mu.
+// the one its row leads with (ships.Leading). Hold s.mu.
 func (s *Service) setReasons() {
 	now := s.cur.At
 	if now.IsZero() {
@@ -1184,13 +1205,13 @@ func (s *Service) setReasons() {
 }
 
 // shipOf is the ship a session drives that its row leads with, as the
-// console finds it (ships.Of). Hold s.mu.
+// console finds it (ships.Leading). Hold s.mu.
 func (s *Service) shipOf(sess sample.Session) *ships.Ship {
 	if s.cur.Ships == nil {
 		return nil
 	}
-	if ss := ships.Of(s.cur.Ships.Ships, sess.Pane, sess.SessionID); len(ss) > 0 {
-		return &ss[0]
+	if sh, ok := ships.Leading(s.cur.Ships.Ships, sess); ok {
+		return &sh
 	}
 	return nil
 }
@@ -1260,15 +1281,13 @@ func (s *Service) shipsLoop(ctx context.Context) {
 		s.mu.Unlock()
 		r := s.Ships(ctx, sessions, git)
 		s.StoreOff("ships", r.Off)
-		s.mu.Lock()
-		s.cur.Ships = &r
-		s.setReasons()
-		s.mu.Unlock()
+		s.setShips(r)
 		s.syncDriven() // a merge:@<session> go covers the PRs the poll found
 		s.broadcast()
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.shipsNow:
 		case <-t.C:
 		}
 	}
@@ -1347,6 +1366,8 @@ type client struct {
 	phone bool
 	// reviews: the hello reads reviews. Else its snapshots hold none.
 	reviews bool
+	// ship: the hello reads SHIP.
+	ship bool
 	// chat: the hello reads chat. Else it opens no chat stream.
 	chat bool
 	// device: a phone's paired id, from its gate's key line.
@@ -1487,29 +1508,47 @@ func (cl *client) changed(v any) bool {
 // ticket its notification carried, the review acts and the proposal acts.
 const phoneOnlyPicks = "a phone answers questions, and a menu by the ticket its notification carried; open the session for the rest"
 
+// phoneReads is what a phone's hello says it can show beyond the list.
+type phoneReads struct {
+	reviews bool
+	ship    bool // the group SHIP
+}
+
 // phoneStateFor is the next snapshot for a phone: the desk's own list of
 // every machine, and the review cards when it reads them. keys and host8
 // name this machine, as its hello does.
-func (s *Service) phoneStateFor(reviews bool, keys []string, host8 string) (proto.PhoneState, bool) {
+func (s *Service) phoneStateFor(reads phoneReads, keys []string, host8 string) (proto.PhoneState, bool) {
 	links := s.hostsState().Hosts
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.have {
 		return proto.PhoneState{}, false
 	}
-	p := phoneListSettled(proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, s.cur, links, s.settleList)
-	if reviews {
+	self, settle, home := proto.PhoneHost{Name: s.hostName(), HostKeys: keys, Host8: host8}, &s.listSettle, s.cur
+	if reads.ship {
+		settle = &s.shipSettle
+	} else {
+		home, links = noShip(home), noShips(links)
+	}
+	p := phoneListSettled(self, home, links, func(rows []desklist.Row) []desklist.Row {
+		rows = s.settleList(settle, rows)
+		if reads.ship {
+			s.shipRows = rows
+		}
+		return rows
+	})
+	if reads.reviews {
 		p.Reviews = proto.PhoneReviews(s.cur)
 		p.Proposals = proto.PhoneProposals(s.cur)
 	}
 	return p, true
 }
 
-// settleList is rows in the order the phones draw now (desklist.Settle),
+// settleList is rows in the order the phones of st draw now (desklist.Settle),
 // with one wake to send the order again when its wait ends. It runs under
 // s.mu.
-func (s *Service) settleList(rows []desklist.Row) []desklist.Row {
-	out, wait := s.listSettle.Apply(rows, s.now())
+func (s *Service) settleList(st *desklist.Settle, rows []desklist.Row) []desklist.Row {
+	out, wait := st.Apply(rows, s.now())
 	if wait > 0 && !s.settleArmed {
 		s.settleArmed = true
 		time.AfterFunc(wait, func() {
@@ -1653,7 +1692,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 	actCtx := context.WithValue(ctx, connKey{}, connCtx)
 	console := h.Client == proto.ClientConsole
 	cl := &client{c: c, kick: make(chan struct{}, 1), screenKick: make(chan struct{}, 1),
-		console: console, phone: phone, reviews: h.ReadsReview(), chat: h.ReadsChat(), device: h.Device, from: from,
+		console: console, phone: phone, reviews: h.ReadsReview(), chat: h.ReadsChat(), ship: h.ReadsShip(), device: h.Device, from: from,
 		streams: map[string]*paneStream{}, relays: map[string]*relayStream{}, list: console && h.List, relay: console && h.Relay && !s.inAgentsPane(pid, from)}
 	if console {
 		cl.viewer, cl.out = "v"+strconv.FormatUint(s.viewers.Add(1), 10), newOutbox(connCtx, c)
@@ -1679,7 +1718,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			}
 			if phone {
 				paired := s.pairedPhone(cl.device)
-				st, ok := s.phoneStateFor(cl.reviews && paired, keys, host8)
+				st, ok := s.phoneStateFor(phoneReads{reviews: cl.reviews && paired, ship: cl.ship}, keys, host8)
 				if !ok {
 					continue
 				}
@@ -1816,6 +1855,9 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 			a.Console = h.Client == proto.ClientConsole && (pid <= 0 || !s.agentsPane(a))
 			if a.Console && !placed && (ownersAct(a.RecID) || strings.HasPrefix(a.RecID, proto.AccountPrefix)) {
 				a.Console = false // a review, a rule or an account: only a caller with a pane or a terminal of no agent's
+			}
+			if a.Console && !placed && queuesOne(a.RecID) && (!cl.relay || !a.Person) {
+				a.Console = false // likewise the merge queue, but for the person at a desk that links here
 			}
 			a.Phone = s.phoneOf(h, pid, a)
 			a.Unplaced = !placed

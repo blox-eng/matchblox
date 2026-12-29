@@ -17,17 +17,25 @@ screen.
  NEEDS YOU 2
    ✻ api-fix   desk · 4 min        Run the migrations?
    ✻ docs      build-box · 1 min   Allow the edit?
+ SHIP 2
+   1 ✻ kindle-web      desk · 1 h       #214 merge?
+   2 ✻ ember-billing   desk · 3 h       #219 behind
  WORKING 3
  QUIET 4
  HELD 1
 ```
 
-- The groups are the console's: `NEEDS YOU`, `WORKING`, `QUIET` and
+- The groups are the console's: `NEEDS YOU`, `SHIP`, `WORKING`, `QUIET` and
   `HELD`, with the same order inside each group and the same chain heads:
   your own order first, then the sessions you use most (see
   [The list](console.md#the-list)). Rows wait until the list has been
   still for 3 seconds before they move, so working sessions do not
   shuffle it; a session that starts asking moves up at once.
+- **`SHIP`** is the work that waits to merge, with a number for its turn. Its
+  rows are in no count of what needs you, on the island too. See
+  [The merge queue](ships.md#the-merge-queue). An app or a host older than
+  `SHIP` shows the groups it knows: a ready merge is then in `NEEDS YOU`, and
+  in `QUIET` after a day.
 - **Your own order** comes from the Mac app: drag a session there, and
   Pocket shows it in the same place. In Pocket, a hold on a row still
   opens its session.
@@ -863,9 +871,13 @@ has three sections: Agent, Change and Ship.
   `Update matchblox on this host to see the change`.
 - **Ship** names each pull request of the session and its checks. A failed
   check starts with `✗`. Pull requests of more than one repository say
-  which each is of.
+  which each is of. It also says the session's place in
+  [`SHIP`](ships.md#the-merge-queue) and why. `Add to SHIP` puts the session
+  in, and `Take out of SHIP` takes it out.
 
-The one gold button is the next act. `Review 3 files` opens the review of
+The one gold button is the next act, and other acts are plain buttons. It is
+the first of these that there is: send your comments, send the failure, merge,
+review. `Review 3 files` opens the review of
 the session's change, also with no card in Needs you. With comments kept,
 `Send 2 comments to hearth-api` opens the review on Finish, where Face ID
 sends them. When the agent does not take the review, for example because
@@ -874,6 +886,33 @@ session ended and another one runs in its pane, the review is refused. A session
 section says where to review. On a detached HEAD it says
 `Check out a branch to review`. The Mac shows the sections
 with no review.
+
+`Merge #214` shows when the session is the first of its repository that can
+merge now. It opens a sheet with the repository, the title, the branch it
+merges into, the commit and what tested it. Face ID, or Touch ID on the Mac,
+confirms it, and the computer merges exactly that commit:
+
+- After a push, it merges nothing: `#214 changed since you looked. Open it
+  again, then merge.`
+- When GitHub refuses, the sheet shows GitHub's own words.
+- With no answer, from the computer or from GitHub, it says `No answer from
+  desk. Check #214 before you try again.` and offers no second merge.
+- Where GitHub has a merge queue of its own, it goes in there, and the sheet
+  says `In GitHub's queue: #214 merges there.`
+- After a retarget to another branch, it merges nothing either.
+- A session that can merge and is not first says `Merges after kindle-web`.
+  One on another machine says `Merge it on build-box`.
+- One that is only behind says `Update its branch, then merge`: its link opens
+  the pull request on GitHub.
+- A session of the queue that stands in another group says what brings it
+  back, such as `Back in SHIP when it rests`.
+
+`Send the failure to hearth-api` sends the agent the name of the failed
+check, its link and the end of its log, marked as data. matchblox takes out
+the secrets it knows by their form. A form that it does not know can
+stay. The same failure goes once, until the next push or the next run of the
+check. The end of a log does not always hold the line that failed: the
+agent has the link for the rest.
 
 A review you send shows in the chat as one card: `Review · 2 comments`,
 what it is against, and each comment with its lines. The agent's answer

@@ -14,6 +14,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/keycmd"
 	"github.com/blox-eng/matchblox/internal/menu"
+	"github.com/blox-eng/matchblox/internal/mergeq"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -387,6 +388,26 @@ func (m *Model) boardMerge(s sample.Session) tea.Cmd {
 		m.refuse()
 	}
 	return note
+}
+
+// boardShip is S: the chosen match goes into the merge queue, or out of it.
+func (m *Model) boardShip(s sample.Session) tea.Cmd {
+	if s.Pane == "" {
+		return m.notice(s.Name + " is outside tmux: it has no place in SHIP")
+	}
+	if why := m.refusal(s.Host); why != "" {
+		return m.notice(why)
+	}
+	if s.Ship == nil {
+		return m.notice("no merge queue on this host · update matchblox there")
+	}
+	text := "on"
+	if s.Ship.State != "" && (s.Ship.State == mergeq.In || s.Ship.Was) {
+		text = "off"
+	} else if s.Ship.Open == 0 && s.Ship.Number == 0 {
+		return m.notice(s.Name + " has no open pull request")
+	}
+	return m.sendTo(cmp.Or(s.Host, m.opt.Host), proto.Act{RecID: proto.QueuePrefix + s.Pane, Text: text, PID: s.PID, Start: s.Start})
 }
 
 // quitStokerWhere says where a stoker's agent quits: its screen opens from

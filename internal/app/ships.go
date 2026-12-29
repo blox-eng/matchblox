@@ -162,5 +162,5 @@ func (m Model) mergeAction(sh proto.Ship) *action {
 		return nil
 	}
 	return &action{label: "merge", steps: [][]string{sh.Merge}, destructive: true,
-		rec: "ship:" + sh.Repo + "#" + strconv.Itoa(sh.Number), which: "secondary", host: sh.Host}
+		rec: "ship:" + sh.Repo + "#" + strconv.Itoa(sh.Number), which: "secondary", host: sh.Host, text: sh.Pinned()}
 }

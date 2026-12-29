@@ -185,7 +185,7 @@ func (m *Model) refresh() {
 	if m.tab == tabSessions && m.inList() && m.now().Sub(m.listKeyAt) < listHold {
 		rows = desklist.Hold(m.drawn, rows) // no row moves for use under a key
 	}
-	m.drawn = rows
+	m.drawn, m.shipAt = rows, desklist.ShipPlaces(rows)
 	m.chainIx = ix
 	m.snap.Sessions = make([]sample.Session, len(rows))
 	for i, r := range rows {

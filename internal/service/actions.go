@@ -255,6 +255,11 @@ func (s *Service) act(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: noDoor}
 		}
 	}
+	if queuesOne(a.RecID) { // likewise for the merge queue
+		if _, ok := s.sessionAt(a.From); ok && !agent {
+			return refuseText(onlyYouMoveTheQueue)
+		}
+	}
 	if !agent && picksOne(a) { // likewise for an account
 		// Not for a caller with no place: the console of another machine is
 		// one, through ssh, and picks an account as at home.
@@ -289,7 +294,7 @@ func yours(recID string) bool {
 		// matchblox stoker quit, new and order are the builder's in a shell too.
 		return verb != "plan" && verb != "step" && verb != "when" && verb != "quit" && verb != "new" && verb != "order-chain"
 	}
-	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, memRecoverPrefix) || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, proto.PlacePrefix) || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
+	return strings.HasPrefix(recID, "park:") || strings.HasPrefix(recID, memRecoverPrefix) || strings.HasPrefix(recID, "snooze:") || strings.HasPrefix(recID, proto.PlacePrefix) || queuesOne(recID) || strings.HasPrefix(recID, redialPrefix) || personsOwn(recID)
 }
 
 // personsOwn are the acts that change the person's own files or binary: a
@@ -365,6 +370,18 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 			return proto.Result{Err: sessionEnded}
 		}
 		return s.placeAt(pane, a.Text)
+	}
+	if pane, ok := strings.CutPrefix(a.RecID, proto.QueuePrefix); ok {
+		if s.agentEnded(pane, a) {
+			return refuseText(sessionEnded)
+		}
+		return s.queueAct(pane, a.Text)
+	}
+	if pane, ok := strings.CutPrefix(a.RecID, proto.QueuePlacePrefix); ok {
+		if s.agentEnded(pane, a) {
+			return refuseText(sessionEnded)
+		}
+		return s.queuePlaceAt(pane, a.Text)
 	}
 	if pane, ok := strings.CutPrefix(a.RecID, memRecoverPrefix); ok {
 		if s.agentEnded(pane, a) {
@@ -500,8 +517,20 @@ func (s *Service) dispatch(ctx context.Context, a proto.Act) proto.Result {
 	if action.Nav {
 		return proto.Result{Err: "runs in the console"}
 	}
+	if pr, isMerge := strings.CutPrefix(a.RecID, "ship:"); isMerge { // Text: the commit in the box
+		switch pinned := (ships.Ship{Merge: action.Steps[0]}).Pinned(); {
+		case pinned == "" || a.Text == pinned:
+		case a.Text == "":
+			return refuseText("this console does not say which commit it merges: start it again, then merge")
+		default:
+			return refuseText(pr[strings.LastIndex(pr, "#"):] + " changed since you looked. Look again, then merge.")
+		}
+	}
 	res := s.Actions.Do(ctx, action, a.Confirm)
 	ran = len(res.Ran) > 0
+	if ran && strings.HasPrefix(a.RecID, "ship:") {
+		s.pollShips()
+	}
 	if ran && len(action.Steps) > 0 && action.Steps[0][0] == "git" {
 		s.rescanGit() // a removed worktree leaves the list now, not at the next scan
 	}

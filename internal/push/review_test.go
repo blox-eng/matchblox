@@ -1,6 +1,7 @@
 package push
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -46,14 +47,16 @@ func TestReviewBuzzHasNoCode(t *testing.T) {
 	if len(ev) != 1 {
 		t.Fatalf("buzz events %+v, want one", ev)
 	}
-	for _, secret := range []string{"AWS_SECRET", "abc", ".github", "config/", "3f9a2c1e", "acme", "ux-pass", "feat"} {
-		if strings.Contains(string(ev[0].Payload), secret) {
-			t.Errorf("the clear part names %q: %s", secret, ev[0].Payload)
-		}
-	}
 	var body buzzBody
 	if err := json.Unmarshal(ev[0].Payload, &body); err != nil {
 		t.Fatal(err)
+	}
+	// The sealed part is random letters: one run in many it spells "abc".
+	open := strings.Replace(string(ev[0].Payload), base64.StdEncoding.EncodeToString(body.Buzz.Sealed), "", 1)
+	for _, secret := range []string{"AWS_SECRET", "abc", ".github", "config/", "3f9a2c1e", "acme", "ux-pass", "feat"} {
+		if strings.Contains(open, secret) {
+			t.Errorf("the clear part names %q: %s", secret, open)
+		}
 	}
 	plain, err := openWith(t, key, body.Buzz.Sealed)
 	if err != nil {

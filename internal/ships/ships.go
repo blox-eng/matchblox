@@ -11,10 +11,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -63,7 +65,35 @@ type Ship struct {
 	// it says how old.
 	ReadAt time.Time `json:"read_at,omitzero"`
 	// Failed is the name of the check that failed, when one did.
-	Failed string   `json:"failed,omitempty"`
+	Failed string `json:"failed,omitempty"`
+	// FailedLink is the page of that check, FailedJob its job on GitHub
+	// Actions, 0 for none, and FailedMore the other failed checks.
+	FailedLink string   `json:"failed_link,omitempty"`
+	FailedJob  int64    `json:"failed_job,omitempty"`
+	FailedMore []string `json:"failed_more,omitempty"`
+	// Files are the changed files of Head, at most 100; nil: not read yet.
+	// For the queue of the host, whose spots carry them: never sent.
+	Files []string `json:"-"`
+	// Slice: its base is neither the default branch nor a target.
+	Slice bool `json:"slice,omitempty"`
+	// Beside is what else holds one that is behind: "draft", "review" or its
+	// checks. For the queue of the host: never sent.
+	Beside string `json:"-"`
+	// Queues: GitHub merges it by a queue of its own. A merge then only puts
+	// it there.
+	Queues bool `json:"queues,omitempty"`
+	// CanMerge: it can merge, as last read. Merge is empty on an old
+	// reading; CanMerge stays, and Old says when the reading was made.
+	CanMerge bool      `json:"can_merge,omitempty"`
+	Old      time.Time `json:"old,omitzero"`
+	// OnlyBehind: an update of its branch is all it needs to merge.
+	OnlyBehind bool `json:"only_behind,omitempty"`
+	// Changes: a review asks for changes, whatever Word says.
+	Changes bool `json:"changes,omitempty"`
+	// Head is its head commit, as last read; Checks counts the checks of it.
+	Head   string   `json:"head,omitempty"`
+	Base   string   `json:"base,omitempty"` // the branch it merges into
+	Checks Checks   `json:"checks,omitzero"`
 	Stages [5]Stage `json:"stages"`
 	// Since is when the current stage began; Age is how long ago that was.
 	Since time.Time     `json:"since"`
@@ -78,6 +108,36 @@ type Ship struct {
 	// Host is the host the console read the ship from: set by the console,
 	// never sent.
 	Host string `json:"-"`
+	// Fetched is when GitHub was last read for it: for the service, never
+	// sent.
+	Fetched time.Time `json:"-"`
+}
+
+// Pinned is the commit that Merge merges, "" when it names none.
+func (s Ship) Pinned() string {
+	if i := slices.Index(s.Merge, "--match-head-commit"); i >= 0 && i+1 < len(s.Merge) {
+		return s.Merge[i+1]
+	}
+	return ""
+}
+
+var jobURL = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/actions/runs/\d+/job/(\d+)$`)
+
+// jobOf is the GitHub Actions job of repo whose page link is, 0 for none.
+func jobOf(link, repo string) int64 {
+	m := jobURL.FindStringSubmatch(link)
+	if m == nil || !strings.EqualFold(m[1], repo) {
+		return 0
+	}
+	id, _ := strconv.ParseInt(m[2], 10, 64)
+	return id
+}
+
+// Checks counts the checks of a pull request's head commit.
+type Checks struct {
+	Total     int `json:"total"`
+	Completed int `json:"completed"`
+	Failed    int `json:"failed,omitempty"`
 }
 
 // SessionRef names the session that drives a ship. On a ship it is the
@@ -152,7 +212,8 @@ type Tracker struct {
 	backoff    map[string]backoff // repository -> when a failing one is asked again
 	tried      map[string]bool    // PRs asked for at least once since start
 	dirty      bool
-	off        error // why ships.json did not read: read again before each scan
+	soon       atomic.Bool // read at the next scan, whatever the time
+	off        error       // why ships.json did not read: read again before each scan
 }
 
 // remote is a directory's repository: "" when it is not on GitHub. A read
@@ -308,6 +369,10 @@ func (t *Tracker) now() time.Time {
 	}
 	return time.Now()
 }
+
+// Soon has the next Scan read GitHub again, however short ago it did: a
+// pull request just merged.
+func (t *Tracker) Soon() { t.soon.Store(true) }
 
 // Scan reads the new bytes of every live session's transcripts, reads
 // GitHub when a poll is due, and reports.
@@ -669,7 +734,7 @@ func (t *Tracker) poll(ctx context.Context, now time.Time) {
 			fresh = fresh || p.Facts == nil && !t.tried[k]
 		}
 	}
-	due := fresh || now.Sub(t.polled) >= PollEvery
+	due := t.soon.Swap(false) || fresh || now.Sub(t.polled) >= PollEvery
 	repos := map[string]bool{}
 	if due {
 		for r := range byRepo {
@@ -761,7 +826,7 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 	if len(prs) > maxPerQuery {
 		prs = prs[:maxPerQuery]
 	}
-	var numbers []int
+	var numbers, files []int
 	history := false
 	for _, p := range prs {
 		if p.Asked.IsZero() {
@@ -774,8 +839,11 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 		numbers = append(numbers, p.Number)
 		t.tried[key(repo, p.Number)] = true
 		history = history || p.Facts != nil && p.Facts.superseded()
+		if p.Facts != nil && p.Facts.State == "OPEN" && p.Facts.FilesOID != p.Facts.HeadOID {
+			files = append(files, p.Number)
+		}
 	}
-	out, err := t.GH(ctx, "api", "graphql", "-f", "query="+query(owner, name, numbers, history, pushes))
+	out, err := t.GH(ctx, "api", "graphql", "-f", "query="+query(owner, name, numbers, files, history, pushes))
 	a, perr := parseAnswer(out, numbers, history, now)
 	var bad badPRs
 	if errors.As(perr, &bad) {
@@ -809,6 +877,9 @@ func (t *Tracker) pollRepo(ctx context.Context, repo string, prs []*pr, pushes b
 		case f == nil || f.State == "CLOSED":
 			p.Done = true // no such pull request in this repository, or closed
 		default:
+			if p.Facts != nil && f.FilesOID == "" { // not asked for: the files of the last head read
+				f.Files, f.FilesOID = p.Facts.Files, p.Facts.FilesOID
+			}
 			p.Facts = f
 			if tr := track(*f, t.deploy(repo), now); tr.Kind == Done {
 				p.LiveAt = tr.LiveAt
@@ -920,12 +991,24 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 	}
 	if f := p.Facts; f != nil {
 		tr := track(*f, t.deploy(p.Repo), now)
-		s.Title, s.URL = f.Title, f.URL
+		s.Title, s.URL, s.Fetched = f.Title, f.URL, f.Fetched
 		if m := pullURL.FindStringSubmatch(f.URL); m != nil {
 			s.Repo = m[1] + "/" + m[2] // the case GitHub names it in
 		}
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
 		s.Word, s.Untested = tr.Word, tr.Untested
+		if tr.Word == "behind" && !tr.OnlyBehind {
+			s.Beside = beside(*f)
+		}
+		s.OnlyBehind, s.Changes, s.Head = tr.OnlyBehind, f.State == "OPEN" && f.Review == "CHANGES_REQUESTED", f.HeadOID
+		s.Base, s.Queues = f.Base, f.MergeQueue
+		if f.FilesOID == f.HeadOID {
+			s.Files = f.Files
+		}
+		if s.Failed != "" {
+			s.FailedLink, s.FailedMore, s.FailedJob = f.Checks.FailedLink, f.Checks.FailedMore, jobOf(f.Checks.FailedLink, s.Repo)
+		}
+		s.Checks = Checks{Total: f.Checks.Total, Completed: f.Checks.Completed, Failed: f.Checks.Failed}
 		if at := tr.Stages[tr.Stage].At; !at.IsZero() {
 			s.Since = at
 		} else if !f.Created.IsZero() {
@@ -933,6 +1016,7 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		}
 		if (tr.Note == NoteWaitsForMerge || tr.Note == NoteNoChecks) && f.HeadOID != "" {
 			// Pinned to the head that was read: a push since fails it.
+			s.CanMerge = true
 			s.Merge = []string{"gh", "pr", "merge", strconv.Itoa(p.Number), "--" + f.Method, "--match-head-commit", f.HeadOID, "-R", s.Repo}
 		}
 	}
@@ -956,6 +1040,9 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		s.Kind, s.Note = Unknown, "state unknown · "+t.failed[p.Repo]
 	case s.Kind == WaitsForYou && stale:
 		s.Kind, s.Note = Unknown, "state unknown · last read "+p.Facts.Fetched.In(now.Location()).Format("15:04")
+	}
+	if p.Facts != nil && p.inFlight() && (paused || t.reason != "" || t.failed[p.Repo] != "" || stale) {
+		s.Old = p.Facts.Fetched
 	}
 	if paused || t.failed[p.Repo] != "" || stale {
 		s.Merge = nil

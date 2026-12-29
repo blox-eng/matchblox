@@ -9,6 +9,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/ships"
 )
 
 // chatAct takes a listed phone id. The owning host resolves the current
@@ -111,6 +112,9 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			}
 			return res
 		}
+		if st := s.stateOn(host); a.RecID == proto.ChatDestinationsAct && a.Text == proto.ChatFull && st != nil {
+			return s.withShip(links.Act(ctx, host, a, "", nil), host, x, st)
+		}
 		return links.Act(ctx, host, a, "", nil)
 	}
 	if x.Pane == "" || x.PID <= 0 {
@@ -135,12 +139,19 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 			for _, pr := range report.Ships {
 				if pr.Session.Pane == x.Pane && pr.Session.ID == x.SessionID {
 					destinations.PullRequests = append(destinations.PullRequests, proto.ChatPullRequest{
-						Repo: pr.Repo, Number: pr.Number, Title: pr.Title, URL: pr.URL, Status: pr.Note, Failed: pr.Failed,
+						Repo: pr.Repo, Number: pr.Number, Title: pr.Title, URL: pr.URL, Status: pr.Note, Failed: pr.Failed, FailedLink: pr.FailedLink,
 					})
 				}
 			}
 		}
+		var all []ships.Ship
+		if s.cur.Ships != nil {
+			all = s.cur.Ships.Ships
+		}
 		s.mu.Unlock()
+		if full {
+			destinations.Ship = s.chatShip(s.hostName(), x, all)
+		}
 		body, err := json.Marshal(destinations)
 		if err != nil {
 			return refuse(err)

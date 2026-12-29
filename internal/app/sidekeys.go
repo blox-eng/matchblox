@@ -439,7 +439,7 @@ func letterOf(k tea.KeyPressMsg) tea.KeyPressMsg {
 // did on the board's chosen card.
 func (m Model) rowActKeys() []bkey.Binding {
 	mk := m.keys.main
-	return []bkey.Binding{mk.Second, mk.Rename, mk.Switch, m.keys.board.Merge, mk.Grant, mk.Stoke, mk.StokeChain, mk.Order, mk.Night}
+	return []bkey.Binding{mk.Second, mk.Rename, mk.Switch, m.keys.board.Merge, m.keys.board.Ship, mk.Grant, mk.Stoke, mk.StokeChain, mk.Order, mk.Night}
 }
 
 // rowAct is k, one of rowActKeys, on the chosen row s: the kill and the
@@ -450,6 +450,8 @@ func (m Model) rowAct(k tea.KeyPressMsg, s sample.Session) (tea.Model, tea.Cmd) 
 	switch {
 	case bkey.Matches(k, m.keys.board.Merge):
 		return m, m.boardMerge(s)
+	case bkey.Matches(k, m.keys.board.Ship):
+		return m, m.boardShip(s)
 	case bkey.Matches(k, mk.Second):
 		return m, m.boardKill(s)
 	case bkey.Matches(k, mk.Grant) && (m.onPocket() || m.tapping) && m.goWaitsHere(s): // the belt's y is a tap: arm, then give

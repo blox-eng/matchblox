@@ -76,9 +76,42 @@ public struct PhoneAct: Codable, Equatable, Sendable {
 
     /// Puts the row's session at the person's own place `at`, a number above 0, higher first.
     public static func place(_ s: PhoneSession, at: Double) -> PhoneAct {
-        let text = at == at.rounded() && abs(at) < 1e15 ? String(Int64(at)) : String(format: "%.6f", at)
+        PhoneAct(recID: "place:" + s.pane, text: number(at), confirm: "", id: s.id)
+    }
+
+    /// `place` in SHIP: the person's own order of the merges.
+    public static func queuePlace(_ s: PhoneSession, at: Double) -> PhoneAct {
+        PhoneAct(recID: "queue-place:" + s.pane, text: number(at), confirm: "", id: s.id)
+    }
+
+    private static func number(_ at: Double) -> String {
+        at == at.rounded() && abs(at) < 1e15 ? String(Int64(at)) : String(format: "%.6f", at)
             .replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
-        return PhoneAct(recID: "place:" + s.pane, text: text, confirm: "", id: s.id)
+    }
+
+    /// Puts the session in SHIP, or takes it out; never a toggle, so an act sent twice stays one.
+    public static func queue(pane: String, id: String, on: Bool) -> PhoneAct {
+        PhoneAct(recID: "queue:" + pane, text: on ? "on" : "off", confirm: "", id: id)
+    }
+
+    /// Merges the session's pull request at the commit and into the branch that the owner saw
+    /// (`proto.ShipMerge`), sent only after the owner's check.
+    public static func merge(pane: String, id: String, number: Int, repo: String, base: String, head: String) -> PhoneAct {
+        struct Body: Encodable {
+            let number: Int
+            let repo: String
+            let base: String
+            let head: String
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let text = (try? encoder.encode(Body(number: number, repo: repo, base: base, head: head))).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        return PhoneAct(recID: "merge:" + pane, text: text, confirm: "y", id: id)
+    }
+
+    /// Sends the session's failed check to it, with the end of the log.
+    public static func sendFailure(pane: String, id: String) -> PhoneAct {
+        PhoneAct(recID: "send-failure:" + pane, text: "", confirm: "y", id: id)
     }
 
     /// Holds the row's session until the snooze ends.

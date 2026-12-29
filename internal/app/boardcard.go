@@ -143,11 +143,11 @@ func (m Model) optionLine(n, j int, text string, w, armed int) string {
 	return pad(lead+num.Render(strconv.Itoa(n)+".")+" "+label.Render(text), w)
 }
 
-// mergeable is the ship of s that p merges: its leading ship, when it waits
-// for the merge and the service gave its merge.
+// mergeable is the ship of s that p merges: the one that merges next, when
+// it waits for the merge and the service gave its merge.
 func (m Model) mergeable(s sample.Session) (proto.Ship, bool) {
-	if ss := m.shipsOf(s); len(ss) > 0 && ss[0].Kind == shipWaits && len(ss[0].Merge) > 0 {
-		return ss[0], true
+	if sh, ok := proto.MergingShip(m.shipsOf(s), s); ok && sh.Kind == shipWaits && len(sh.Merge) > 0 {
+		return sh, true
 	}
 	return proto.Ship{}, false
 }

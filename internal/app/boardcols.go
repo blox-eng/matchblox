@@ -10,7 +10,6 @@ import (
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/review"
 	"github.com/blox-eng/matchblox/internal/sample"
-	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // asksNow: the match asks a question or a permission. Claude Code's idle
@@ -50,16 +49,22 @@ func (m Model) goSince(s sample.Session) (time.Time, bool) {
 		views = append(views, &st.Stokers[i].View)
 	}
 	for _, v := range views {
-		if v == nil {
-			continue
-		}
-		for _, r := range m.onUnit(state.ChainStoker{View: *v}).stokerRows() {
-			if r.kind == rowGo && r.state() == "waits" && r.e.Needs != "" && r.e.Pane == s.Pane {
-				return r.e.At, true
-			}
+		if at, ok := v.GoSince(s.Pane); ok {
+			return at, true
 		}
 	}
 	return time.Time{}, false
+}
+
+// shipNeeds is shipOf, without a ship that only waits its turn to merge
+// where a merge queue says whose turn it is.
+func (m Model) shipNeeds(s sample.Session, kinds ...string) (proto.Ship, bool) {
+	for _, sh := range m.shipsOf(s) {
+		if slices.Contains(kinds, sh.Kind) && (s.Ship == nil || !sh.CanMerge && !sh.OnlyBehind) {
+			return sh, true
+		}
+	}
+	return proto.Ship{}, false
 }
 
 // shipOf is the first ship of s, in the order shipsOf gives, of one of
@@ -109,7 +114,7 @@ func (m Model) needSince(s sample.Session) time.Time {
 	if t, ok := m.goSince(s); ok {
 		at = append(at, t)
 	}
-	if sh, ok := m.shipOf(s, shipWaits, shipStuck); ok {
+	if sh, ok := m.shipNeeds(s, shipWaits, shipStuck); ok {
 		at = append(at, sh.Since)
 	}
 	if len(at) == 0 {

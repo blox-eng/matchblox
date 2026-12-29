@@ -323,13 +323,13 @@ func TestTwoDesksListingEachOtherShowEachSessionOnce(t *testing.T) {
 	want := []string{"desk/desk-agent", "laptop/laptop-agent"}
 	for _, name := range []string{"desk", "laptop"} {
 		eventually(t, name+"'s phone list of both machines", func() bool {
-			st, ok := svc[name].phoneStateFor(false, nil, "")
+			st, ok := svc[name].phoneStateFor(phoneReads{}, nil, "")
 			return ok && len(st.Sessions) >= 2
 		})
 	}
 	time.Sleep(200 * time.Millisecond) // a second hop, were there one, would land now
 	for _, name := range []string{"desk", "laptop"} {
-		st, _ := svc[name].phoneStateFor(false, nil, "")
+		st, _ := svc[name].phoneStateFor(phoneReads{}, nil, "")
 		var got []string
 		for _, p := range st.Sessions {
 			got = append(got, p.Host+"/"+p.Name)

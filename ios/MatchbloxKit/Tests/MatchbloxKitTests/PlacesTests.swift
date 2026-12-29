@@ -68,4 +68,11 @@ final class PlacesTests: XCTestCase {
         let s = try JSONDecoder().decode(PhoneSession.self, from: Data(json.utf8))
         XCTAssertEqual(s.place, 0)
     }
+
+    /// A drag in SHIP has its own act: it orders the merges, and no other group.
+    func testADragInShipSetsShipPlaces() {
+        let row = PhoneSession(id: "a1", pane: "%1", name: "kindle-web", host: "desk", word: "idle")
+        XCTAssertEqual(PhoneAct.queuePlace(row, at: 2500), PhoneAct(recID: "queue-place:%1", text: "2500", confirm: "", id: "a1"))
+        XCTAssertEqual(PhoneAct.place(row, at: 2500), PhoneAct(recID: "place:%1", text: "2500", confirm: "", id: "a1"))
+    }
 }

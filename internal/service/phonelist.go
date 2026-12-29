@@ -68,6 +68,7 @@ func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLi
 	if settle != nil {
 		rows = settle(rows)
 	}
+	places := desklist.ShipPlaces(rows)
 	reviewed := push.Reviewed(home)
 	sent := map[desklist.ChainKey]bool{}
 	for _, r := range rows {
@@ -81,6 +82,10 @@ func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLi
 		ps.Dot = push.Dot(r, doc, ix, host == self.Name && r.Session.Name != "" && reviewed[r.Session.Name])
 		if h, held := desklist.HoldOf(doc.Holds, r.Session); held {
 			ps.HeldUntil = h.Until
+		}
+		at, ok := places[r.Key]
+		if q := r.Session.Ship; ok && q != nil && r.Group == desklist.Ship { // a pid can repeat on a machine that says so
+			ps.Ship = &proto.PhoneShip{N: at.N, Number: q.Number, Word: q.Word, Open: q.Open, Can: q.Can && !q.Merging, First: at.First, Place: q.Place, Old: q.Old}
 		}
 		ps.ChainID, ps.InBlock, ps.Head = cmp.Or(r.Chain, r.Tag), r.Chain != "", r.Head
 		if k := (desklist.ChainKey{Host: host, ID: r.Chain}); r.Chain != "" && !sent[k] {
@@ -117,6 +122,29 @@ func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLi
 		}
 	}
 	return p
+}
+
+// noShip is doc with no merge queue, for an app that does not draw SHIP:
+// its sessions keep the groups they had before the queue.
+func noShip(doc state.Doc) state.Doc {
+	doc.Sessions = slices.Clone(doc.Sessions)
+	for i := range doc.Sessions {
+		doc.Sessions[i].Ship = nil
+	}
+	return doc
+}
+
+// noShips is links with no merge queue on any machine.
+func noShips(links []proto.HostLink) []proto.HostLink {
+	links = slices.Clone(links)
+	for i, l := range links {
+		if l.State != nil {
+			st := *l.State
+			st.Doc = noShip(st.Doc)
+			links[i].State = &st
+		}
+	}
+	return links
 }
 
 // phoneChain is block b of chain k, named by its host's doc.

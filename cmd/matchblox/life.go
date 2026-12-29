@@ -61,8 +61,8 @@ func lifeAct(doc state.Doc, cmd string, words []string, anyway bool, from string
 }
 
 // mergeAct is the act of matchblox merge <who>: the twin of p on the
-// board. It names the leading ship of the session, only when that ship
-// waits for you and holds the merge argv Ships read. It never makes up an
+// board. It names the ship of the session that merges next, only when that
+// one waits for you and holds the merge argv Ships read. It never makes up an
 // argv; the service re-checks both at act time.
 func mergeAct(doc state.Doc, words []string, from string) (proto.Act, error) {
 	switch {
@@ -75,11 +75,14 @@ func mergeAct(doc state.Doc, words []string, from string) (proto.Act, error) {
 	if err != nil {
 		return proto.Act{}, err
 	}
-	sh := shipOf(doc, sess)
-	if sh == nil || sh.Kind != ships.WaitsForYou || len(sh.Merge) == 0 {
+	var sh ships.Ship
+	if doc.Ships != nil {
+		sh, _ = ships.Merging(doc.Ships.Ships, sess)
+	}
+	if sh.Kind != ships.WaitsForYou || len(sh.Merge) == 0 {
 		return proto.Act{}, fmt.Errorf("no ship of %s waits for a merge", sess.Name)
 	}
-	return proto.Act{RecID: "ship:" + sh.Repo + "#" + strconv.Itoa(sh.Number), Which: "secondary", Confirm: "y", From: from}, nil
+	return proto.Act{RecID: "ship:" + sh.Repo + "#" + strconv.Itoa(sh.Number), Which: "secondary", Confirm: "y", Text: sh.Pinned(), From: from}, nil
 }
 
 // switchOpts are matchblox switch's flags: agent is "" and handoff nil

@@ -1,6 +1,8 @@
 package app
 
 import (
+	"cmp"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -76,6 +78,12 @@ func (m Model) sideBefore(g int, a, b sample.Session) int {
 	return at.Compare(bt)
 }
 
+// shipTurn is the turn of s in SHIP. One the desk's list does not have there
+// yet comes last.
+func (m Model) shipTurn(s sample.Session) int {
+	return cmp.Or(m.shipAt[desklist.KeyOf(s)].N, math.MaxInt)
+}
+
 // sideSessions are the sessions the list draws: every match on every host
 // the console is linked to. The stoker's own agent is one only while it
 // asks.
@@ -139,6 +147,9 @@ func (m Model) buildSideGroups() []sideGroup {
 	for _, g := range by {
 		slices.SortStableFunc(g.units, func(a, b sideUnit) int { return m.sideBefore(g.group, a.members[0], b.members[0]) })
 	}
+	slices.SortStableFunc(by[desklist.Ship].units, func(a, b sideUnit) int {
+		return cmp.Compare(m.shipTurn(a.members[0]), m.shipTurn(b.members[0]))
+	})
 	quiet := by[desklist.Quiet]
 	for _, host := range m.hosts() { // the members that wait for recover, last in QUIET
 		cv := m.chainsOf(host)

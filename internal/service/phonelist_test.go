@@ -92,7 +92,7 @@ func liveBuildBox(t *testing.T) proto.HostLink {
 // its order, each named by its machine and its group.
 func TestPhoneListIsTheConsoleOrder(t *testing.T) {
 	s := deskOfTwoHosts(t, liveBuildBox(t))
-	st, ok := s.phoneStateFor(false, nil, "")
+	st, ok := s.phoneStateFor(phoneReads{}, nil, "")
 	if !ok {
 		t.Fatal("no phone state")
 	}
@@ -139,7 +139,7 @@ func TestPhoneListCarriesTheSnoozeEnd(t *testing.T) {
 	s.cur.Holds = slices.Clone(s.cur.Holds)
 	s.cur.Holds[0].Until = until
 	s.mu.Unlock()
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{}, nil, "")
 	i := slices.IndexFunc(st.Sessions, func(p proto.PhoneSession) bool { return p.Name == "parked" })
 	if i < 0 || !st.Sessions[i].HeldUntil.Equal(until) || st.Sessions[i].Group != "HELD" {
 		t.Fatalf("parked: %+v", st.Sessions)
@@ -154,7 +154,7 @@ func TestPhoneHostsNameReachability(t *testing.T) {
 	lost.Status, lost.Why, lost.Lost, lost.Redialing = linkReaching, "connection refused", true, true
 	blocked := proto.HostLink{Name: "lab", Status: linkBlocked, Why: "host key changed: check it on desk", Lost: true}
 	s := deskOfTwoHosts(t, lost, blocked)
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{}, nil, "")
 	var got []string
 	for _, h := range st.Hosts {
 		got = append(got, h.Name+"|"+map[bool]string{true: "reachable", false: "not"}[h.Reachable]+"|"+h.Why)
@@ -225,7 +225,7 @@ func TestPhoneHostsCarryTheRemoteHostKeys(t *testing.T) {
 // -phone-vector testdata/phone/demo.json when the change is meant.
 func TestPhoneGoldenMatchesTheVector(t *testing.T) {
 	s := deskOfTwoHosts(t, liveBuildBox(t))
-	st, ok := s.phoneStateFor(false, []string{"SHA256:ZGVzayBlZDI1NTE5IGhvc3Qga2V5IGZha2UgZm9yIGRlbW8"}, "d0e1f2a3")
+	st, ok := s.phoneStateFor(phoneReads{}, []string{"SHA256:ZGVzayBlZDI1NTE5IGhvc3Qga2V5IGZha2UgZm9yIGRlbW8"}, "d0e1f2a3")
 	if !ok {
 		t.Fatal("no phone state")
 	}
@@ -256,7 +256,7 @@ func TestPhoneGoldenMatchesTheVector(t *testing.T) {
 // The letters are TestIslandDotsFollowTheList's, for the same fixture.
 func TestPhoneRowsCarryTheIslandsDots(t *testing.T) {
 	s := deskOfTwoHosts(t, liveBuildBox(t))
-	st, ok := s.phoneStateFor(false, nil, "")
+	st, ok := s.phoneStateFor(phoneReads{}, nil, "")
 	if !ok {
 		t.Fatal("no phone state")
 	}
@@ -276,7 +276,7 @@ func TestPhoneListSinksAHeldChainMember(t *testing.T) {
 	s.mu.Lock()
 	s.cur.Holds = append(slices.Clone(s.cur.Holds), proto.Hold{SessionID: "sid-b", Pane: "%8", Name: "chain-b"})
 	s.mu.Unlock()
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{}, nil, "")
 	i := slices.IndexFunc(st.Sessions, func(p proto.PhoneSession) bool { return p.Name == "chain-b" })
 	if i < 0 || st.Sessions[i].Group != "HELD" {
 		t.Fatalf("chain-b: %+v", st.Sessions)
@@ -309,7 +309,7 @@ func chainOn(st proto.PhoneState, host, id string) (proto.PhoneChain, bool) {
 // block; both rows name it and the chain carries its step.
 func TestPhoneListSendsTheBlockAndItsStep(t *testing.T) {
 	s := deskOfTwoHosts(t, liveBuildBox(t))
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{}, nil, "")
 	for _, name := range []string{"chain-a", "chain-b"} {
 		if p := phoneRow(t, st, name); p.ChainID != "c1" || !p.InBlock {
 			t.Errorf("%s: chain_id %q in_block %v, want c1 in a block", name, p.ChainID, p.InBlock)
@@ -331,7 +331,7 @@ func TestPhoneListTagsTheHeldAndTheLoneMember(t *testing.T) {
 	s.mu.Lock()
 	s.cur.Holds = append(slices.Clone(s.cur.Holds), proto.Hold{SessionID: "sid-b", Pane: "%8", Name: "chain-b"})
 	s.mu.Unlock()
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{}, nil, "")
 	if c, ok := chainOn(st, "desk", "c1"); ok {
 		t.Errorf("c1 sent as a block: %+v", c)
 	}
@@ -349,7 +349,7 @@ func TestPhoneListTagsTheHeldAndTheLoneMember(t *testing.T) {
 // the chain's name on its members.
 func TestPhoneListKeepsTheOldChainName(t *testing.T) {
 	s := deskOfTwoHosts(t, liveBuildBox(t))
-	st, _ := s.phoneStateFor(false, nil, "")
+	st, _ := s.phoneStateFor(phoneReads{}, nil, "")
 	if p := phoneRow(t, st, "chain-a"); p.Chain != "chain-a" {
 		t.Errorf("chain-a's chain name is %q, want chain-a", p.Chain)
 	}
