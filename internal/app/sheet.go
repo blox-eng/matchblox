@@ -49,7 +49,21 @@ var goChips = []struct{ go_, word string }{
 	{"kill", "kills"},
 }
 
-const maxOrder = 500
+// maxOrder bounds the order. It was 500, and an order past it lost its end
+// with no word: a longer order goes to the stoker as a file.
+const maxOrder = 4000
+
+// orderRoom is what the sheet says about the order's room: nothing while
+// there is plenty.
+func orderRoom(text string) string {
+	switch left := maxOrder - len([]rune(text)); {
+	case left > 100:
+		return ""
+	case left > 0:
+		return fmt.Sprintf("%d characters left", left)
+	}
+	return fmt.Sprintf("The order is full: %d characters. Backspace makes room.", maxOrder)
+}
 
 // openSheet opens the launch sheet for a night, a day run, or by day a new
 // order to the run that is on: its chips then start as the run's goes.
@@ -150,11 +164,10 @@ func (m Model) sheetRecipes() []string {
 	return m.sheetView().Recipes
 }
 
-// typeText adds text to the order, as long as the order may grow.
+// typeText adds text to the order, as much of it as the order has room for.
 func (s *sheet) typeText(text string) {
-	if text != "" && len([]rune(s.text+text)) <= maxOrder {
-		s.text += text
-	}
+	rs := []rune(text)
+	s.text += string(rs[:min(len(rs), max(maxOrder-len([]rune(s.text)), 0))])
 }
 
 // pick is space on the chip the cursor is on: a go chip turns on or off,
@@ -322,6 +335,9 @@ func (m Model) sheetBox(bw int) (box, press []string, spans []span, goesAt int, 
 			l += st.accent.Render("▏")
 		}
 		add(lead + l)
+	}
+	if room := orderRoom(s.text); room != "" {
+		add(st.muted.Render("  " + room))
 	}
 	line, chipSpans := m.goLine(iw)
 	add("")
