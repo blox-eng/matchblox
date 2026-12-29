@@ -50,6 +50,7 @@ func TestALogLosesItsSecrets(t *testing.T) {
 		`{"pwd":"hunter2"}`, `{"pass":"hunter2"}`, "PASS=hunter2", "dbPass: 'hunter2'", "Server=db;Pwd=x;Password=hunter2;", `{"auths":{"ghcr.io":{"auth":"hunter2"}}}`,
 		`~ password = "hunter2" -> "hunter2b"`, "map[Authorization:[Bearer hunter2]]", `{\"Authorization\":\"token hunter2\"}`,
 		"password: |\n  hunter2\n  hunter2b\nnext: 1", "- name: DB_PASSWORD\n  value: hunter2", `{"name":"DB_PASSWORD","value":"hunter2"}`,
+		"POST https://hooks.slack.com/services/T000/B000/hunter2 failed", "https://discord.com/api/webhooks/123/hunter2",
 		"docker login -u bot -p hunter2 ghcr.io", "mysql -uroot -phunter2 app", "sshpass -p hunter2 ssh x", "redis-cli -h x -a hunter2 ping", "curl -s -ualice:hunter2 x",
 		"keytool -storepass hunter2", "https://x.blob.example/a?sv=1&sig=hunter2", "AccountName=a;AccountKey=hunter2", "sa:hunter2@tcp(db:3306)/x", "app:hunter2@db.example:5432",
 		"password: my hunter2", `{\"password\":\"a\\/hunter2\"}`, "password:=hunter2", "MY_KEY=hunter2",

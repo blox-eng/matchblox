@@ -52,7 +52,7 @@ var (
 		`://[^/\s]+@`, "://"+removed+"@",
 		`://[^/\s:@]*:[^\s]*[^/\s]@`, "://"+removed+"@", // a password with a slash in it
 		`\b[\w.-]+:[^\s:@/]+@((?:tcp|unix)\(|[\w.-]+:\d)`, removed+"@${1}",
-		`(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)\S+`, "${1}"+removed,
+		`(/services/T\w+/B\w+/|/api/webhooks/\d+/)\S+`, "${1}"+removed,
 		`([?&](?i:sig|signature|key|code|token|x-amz-signature)=)[^&\s"']+`, "${1}"+removed,
 		`\bgh[a-z]_[\w.-]{10,}|\bgithub_pat_\w{10,}|\bglpat-[\w-]{10,}`, removed,
 		`\b(?:AKIA|ASIA)[A-Z0-9]{12,}|\bAIza[\w-]{20,}|\bya29\.[\w.-]+`, removed,
