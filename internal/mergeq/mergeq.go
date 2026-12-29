@@ -4,9 +4,11 @@
 package mergeq
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,10 +30,10 @@ const Forget = 24 * time.Hour
 
 // record is what the queue keeps of one session.
 type record struct {
-	// For is the pull request the session is in the queue for, Out the one
+	// For is the pull request the session is in the queue for, Out the ones
 	// the person took out of it.
-	For string `json:"for,omitempty"`
-	Out string `json:"out,omitempty"`
+	For string   `json:"for,omitempty"`
+	Out []string `json:"out,omitempty"`
 	// Spot is the last one, read at At: a restart shows it until GitHub is
 	// read again.
 	Spot sample.ShipSpot `json:"spot,omitzero"`
@@ -42,10 +44,11 @@ type record struct {
 // Store keeps mergeq.v1.json in a directory. An empty dir keeps the record
 // in memory.
 type Store struct {
-	dir   string
-	mu    sync.Mutex
-	got   map[string]record
-	dirty bool
+	dir    string
+	mu     sync.Mutex
+	got    map[string]record
+	dirty  bool
+	opened bool // no sample came since the file was read
 }
 
 type file struct {
@@ -69,7 +72,7 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	if f.Sessions != nil {
-		s.got = f.Sessions
+		s.got, s.opened = f.Sessions, true
 	}
 	return s, nil
 }
@@ -86,11 +89,24 @@ func (s *Store) Put(key string, sh ships.Ship, now time.Time) {
 	s.set(key, r)
 }
 
-// Take takes the session key out of the queue. It stays out for sh, also
-// after a push; another pull request that gets ready brings it in again.
-func (s *Store) Take(key string, sh ships.Ship, now time.Time) {
-	s.set(key, record{Out: idOf(sh), At: now, Seen: now})
+// Take takes the session key out of the queue. It stays out for sh and for
+// each other one of its ships own that could take its turn now, also after a
+// push; a pull request that gets ready later brings it in again.
+func (s *Store) Take(key string, sh ships.Ship, own []ships.Ship, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := slices.Clone(s.got[key].Out)
+	for _, o := range append([]ships.Ship{sh}, own...) {
+		id := idOf(o)
+		if (id == idOf(sh) || takesTurn(o)) && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	s.got[key], s.dirty = record{Out: out, At: now, Seen: now}, true
 }
+
+// takesTurn: sh brings its session into the queue by itself.
+func takesTurn(sh ships.Ship) bool { return ships.Ready(sh) || sh.OnlyBehind }
 
 func (s *Store) set(key string, r record) {
 	s.mu.Lock()
@@ -157,7 +173,7 @@ func step(r record, own, all []ships.Ship, now time.Time) record {
 		if broken == nil && needsPerson(sh) {
 			broken = &own[i]
 		}
-		if idOf(sh) == r.Out {
+		if slices.Contains(r.Out, idOf(sh)) {
 			continue
 		}
 		rest = append(rest, sh)
@@ -167,8 +183,11 @@ func step(r record, own, all []ships.Ship, now time.Time) record {
 	}
 	next, any := ships.Next(rest)
 	switch {
-	case any && (ships.Ready(next) || next.OnlyBehind):
+	case any && takesTurn(next):
 		r.For = idOf(next)
+	case mine == nil && r.For != "" && nobodys(all, r.For): // its agent starts again
+		r.At, r.Seen = now, now
+		return r
 	case mine == nil:
 		r.For = ""
 	case mine.Stage >= ships.StageMerged:
@@ -201,9 +220,17 @@ func step(r record, own, all []ships.Ship, now time.Time) record {
 	return r
 }
 
+// nobodys: the pull request id is still in flight, and no session drives it
+// now.
+func nobodys(all []ships.Ship, id string) bool {
+	return slices.ContainsFunc(all, func(sh ships.Ship) bool {
+		return idOf(sh) == id && sh.Kind != ships.Done && sh.Session.ID == "" && sh.Session.Pane == ""
+	})
+}
+
 func spotOf(sh ships.Ship) sample.ShipSpot {
 	return sample.ShipSpot{
-		State: In, Repo: sh.Repo, Number: sh.Number, Word: sh.Word, Head: sh.Head, Old: sh.Old, Files: sh.Files,
+		State: In, Repo: sh.Repo, Number: sh.Number, Word: cmp.Or(sh.Beside, sh.Word), Head: sh.Head, Old: sh.Old, Files: sh.Files,
 		Can: ships.Ready(sh), Behind: sh.OnlyBehind, Going: sh.Stage >= ships.StageMerged && sh.Word == "deploying",
 	}
 }
@@ -219,10 +246,17 @@ func needsPerson(sh ships.Ship) bool {
 }
 
 // Prune marks the present keys seen at now and forgets a session gone for
-// Forget.
+// Forget, not counting the time that the service did not run.
 func (s *Store) Prune(present []string, now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.opened {
+		s.opened = false
+		for k, r := range s.got {
+			r.Seen = now
+			s.got[k] = r
+		}
+	}
 	for _, k := range present {
 		if r, ok := s.got[k]; ok && now.After(r.Seen) {
 			r.Seen = now

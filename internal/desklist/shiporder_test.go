@@ -87,6 +87,9 @@ func shipRows(ws []waiting, at []int) []Row {
 		if w.spot.Repo == "" {
 			w.spot.Repo = "o/web"
 		}
+		if w.spot.Number == 0 {
+			w.spot.Number = 1000 + i
+		}
 		x.Ship = &w.spot
 		if w.mod != nil {
 			w.mod(&x)
@@ -302,5 +305,59 @@ func TestAHeadInShipStandsAlone(t *testing.T) {
 		if (r.Group == Ship) != (r.Session.Ship != nil) {
 			t.Errorf("%s is in %s", r.Session.Name, GroupNames[r.Group])
 		}
+	}
+}
+
+// TestAnOldReadingDoesNotBlock: a row that cannot merge now, as GitHub was
+// not read there, is not the first of its repository.
+func TestAnOldReadingDoesNotBlock(t *testing.T) {
+	rows := shipRows([]waiting{
+		{name: "stale", host: "build-box", spot: can(func(p *sample.ShipSpot) { p.Number, p.Old, p.Place = 214, t0, 10 })},
+		{name: "fresh", host: "desk", spot: can(func(p *sample.ShipSpot) { p.Number = 219 })},
+	}, []int{0, 1})
+	at := ShipPlaces(rows)
+	if got := names(rows); got != "stale fresh" {
+		t.Fatal(got)
+	}
+	if at[rows[0].Key].First || !at[rows[1].Key].First || at[rows[1].Key].After != "" {
+		t.Errorf("stale %+v, fresh %+v", at[rows[0].Key], at[rows[1].Key])
+	}
+}
+
+// TestOnePullRequestSharesNothingWithItself: two machines can list the same
+// one.
+func TestOnePullRequestSharesNothingWithItself(t *testing.T) {
+	files := func(n int, at time.Duration, fs ...string) sample.ShipSpot {
+		return can(func(p *sample.ShipSpot) { p.Number, p.Files, p.Ready = n, fs, t0.Add(at) })
+	}
+	rows := shipRows([]waiting{
+		{name: "here", host: "desk", spot: files(214, 0, "a.go", "b.go")},
+		{name: "there", host: "build-box", spot: files(214, 0, "a.go", "b.go")},
+		{name: "x", host: "desk", spot: files(219, time.Minute, "c.go")},
+		{name: "y", host: "desk", spot: files(220, 2*time.Minute, "c.go")},
+	}, []int{0, 1, 2, 3})
+	if got := names(rows); got != "here there x y" {
+		t.Error(got)
+	}
+}
+
+// TestTheReasonIsTheRule: a row that another repository's row follows still
+// says that its files put it there.
+func TestTheReasonIsTheRule(t *testing.T) {
+	files := func(repo string, n int, at time.Duration, fs ...string) sample.ShipSpot {
+		return can(func(p *sample.ShipSpot) { p.Repo, p.Number, p.Files, p.Ready = repo, n, fs, t0.Add(at) })
+	}
+	rows := shipRows([]waiting{
+		{name: "two", host: "desk", spot: files("o/web", 1, 0, "a.go", "b.go")},
+		{name: "api", host: "desk", spot: files("o/api", 2, time.Minute, "z.go")},
+		{name: "one", host: "desk", spot: files("o/web", 3, 2*time.Minute, "a.go")},
+		{name: "last", host: "desk", spot: files("o/web", 4, 3*time.Minute, "b.go", "a.go", "c.go")},
+	}, []int{0, 1, 2, 3})
+	if got := names(rows); got != "one api two last" {
+		t.Fatal(got)
+	}
+	at := ShipPlaces(rows)
+	if why := at[rows[0].Key].Why; why != "it shares the fewest files" {
+		t.Errorf("the first: %s", why)
 	}
 }

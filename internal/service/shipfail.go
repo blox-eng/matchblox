@@ -51,17 +51,30 @@ func (s *Service) sendFailure(ctx context.Context, x sample.Session, a proto.Act
 		return refuseText(err.Error())
 	}
 	red := own[i]
-	key := proto.SendFailurePrefix + useKey(x) + "\x00" + mergeKey(red.Repo, red.Number) + "\x00" + red.Head + "\x00" + red.Failed
-	if !s.acts.begin(key, messageDoneFor) {
-		return refuseText(x.Name + " has this failure already")
-	}
+	// One failure is a check of a commit, in one run: it goes once.
+	key := proto.SendFailurePrefix + useKey(x) + "\x00" + mergeKey(red.Repo, red.Number)
+	failure := fmt.Sprintf("%s\x00%s\x00%d", red.Head, red.Failed, red.FailedJob)
+	s.acts.begin(key, 0)
 	ran := false
 	defer func() { s.acts.end(key, ran) }()
+	s.mu.Lock()
+	has := s.failSent[key] == failure
+	s.mu.Unlock()
+	if has {
+		return refuseText(x.Name + " has this failure already")
+	}
 	text := failText(red, s.failLog(ctx, red))
 	s.typingActs.add()
 	defer s.typingActs.done()
 	res := refusedStep(s.paste(ctx, x.Pane, proto.Act{RecID: proto.PastePrefix + x.Pane, Confirm: "y", Text: text, PID: x.PID, Start: x.Start}))
-	ran = len(res.Ran) > 0
+	if ran = len(res.Ran) > 0; ran {
+		s.mu.Lock()
+		if s.failSent == nil {
+			s.failSent = map[string]string{}
+		}
+		s.failSent[key] = failure
+		s.mu.Unlock()
+	}
 	return res
 }
 
@@ -158,12 +171,12 @@ var (
 		{regexp.MustCompile(`(?i)(\s(?:-u|--user)[\s=]+)\S+:\S+`), "${1}" + removed},
 		{regexp.MustCompile(`(?i)(\B--?[\w-]*(?:token|secret|passw(?:or)?d|passphrase|key|credential)[\w-]*\s+)` + namedValue), "${1}" + removed},
 	}
-	longRun = regexp.MustCompile(`[\w+/=-]{32,}`)
+	longRun = regexp.MustCompile(`[\w+/-]{32,}`)
 )
 
 // namedValue is what follows a secret's name: quoted, also inside a quoted
 // text, or one word.
-const namedValue = `(?:\\"[^\\\n]*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\S+)`
+const namedValue = `(?:\\"(?:\\[^"\n]|[^\\\n])*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\S+)`
 
 // unnamed takes out a long run that looks random, for the values that no
 // name tells: small and large letters and many digits. A commit has no large

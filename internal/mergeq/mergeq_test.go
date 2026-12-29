@@ -86,7 +86,7 @@ func TestSpot(t *testing.T) {
 	}
 	one := func(sh ...ships.Ship) []ships.Ship { return sh }
 	put := func(sh ships.Ship) func(*Store) { return func(s *Store) { s.Put("a", sh, t0) } }
-	take := func(sh ships.Ship) func(*Store) { return func(s *Store) { s.Take("a", sh, t0) } }
+	take := func(sh ships.Ship) func(*Store) { return func(s *Store) { s.Take("a", sh, nil, t0) } }
 	in := "in #214 merge? can"
 	draft := ship(9, "draft")
 	lateDraft := ship(9, "behind")
@@ -199,7 +199,7 @@ func TestQueueSurvivesARestart(t *testing.T) {
 	s := open(t, dir)
 	draft, ready := ship(9, "draft"), ship(214, "merge?")
 	s.Put("hand", draft, t0)
-	s.Take("out", ready, t0)
+	s.Take("out", ready, nil, t0)
 	s.Spot("placed", []ships.Ship{ready}, nil, true, t0)
 	if !s.SetPlace("placed", 2500) {
 		t.Fatal("no place in the queue")
@@ -269,5 +269,62 @@ func TestABrokenFileIsKept(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != "{broken" {
 		t.Errorf("the file is now %q", b)
+	}
+}
+
+// TestARestartedAgentKeepsItsPlace: while an agent restarts, its pull
+// requests have no session for a reading or two. The queue waits for it.
+func TestARestartedAgentKeepsItsPlace(t *testing.T) {
+	s := open(t, "")
+	mine, nobodys := ship(214, "merge?"), ship(214, "merge?")
+	mine.Session = ships.SessionRef{ID: "s1", Pane: "%1"}
+	s.Spot("a", []ships.Ship{mine}, []ships.Ship{mine}, true, t0)
+	s.SetPlace("a", 2500)
+	if p := s.Spot("a", nil, []ships.Ship{nobodys}, true, t0.Add(time.Minute)); says(p) != "in #214 merge? can" || p.Place != 2500 {
+		t.Errorf("in the gap: %s at %v", says(p), p.Place)
+	}
+	if p := s.Spot("a", []ships.Ship{mine}, []ships.Ship{mine}, true, t0.Add(2*time.Minute)); p.Place != 2500 || !p.Ready.Equal(t0) {
+		t.Errorf("back: place %v, ready since %v", p.Place, p.Ready)
+	}
+	another := mine
+	another.Session = ships.SessionRef{ID: "s2", Pane: "%2"}
+	if p := s.Spot("a", nil, []ships.Ship{another}, true, t0.Add(3*time.Minute)); p.State != "" {
+		t.Errorf("another session drives it: %s", says(p))
+	}
+}
+
+// TestTakeOutWithTwoReady: taken out is out, not on to the next ready one.
+func TestTakeOutWithTwoReady(t *testing.T) {
+	s := open(t, "")
+	two := []ships.Ship{ship(214, "merge?"), ship(219, "merge?")}
+	s.Spot("a", two, two, true, t0)
+	s.Take("a", two[0], two, t0)
+	if p := s.Spot("a", two, two, true, t0); p.State != "" {
+		t.Errorf("after one take: %s", says(p))
+	}
+	three := append(two, ship(220, "merge?"))
+	if p := s.Spot("a", three, three, true, t0); says(p) != "in #220 merge? can" {
+		t.Errorf("a later one: %s", says(p))
+	}
+	s.Take("a", three[2], three[2:], t0)
+	if p := s.Spot("a", three, three, true, t0); p.State != "" {
+		t.Errorf("the first two came back: %s", says(p))
+	}
+}
+
+// TestARebootAfterADaysOffKeepsTheRecord: the time that the service did not
+// run is no time that a session was gone.
+func TestARebootAfterADaysOffKeepsTheRecord(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir)
+	ready := ship(214, "merge?")
+	s.Take("a", ready, []ships.Ship{ready}, t0)
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, dir)
+	s.Prune(nil, t0.Add(60*time.Hour)) // its agent is not up yet
+	if p := s.Spot("a", []ships.Ship{ready}, []ships.Ship{ready}, true, t0.Add(60*time.Hour)); p.State != "" {
+		t.Errorf("taken out before the reboot: %s", says(p))
 	}
 }

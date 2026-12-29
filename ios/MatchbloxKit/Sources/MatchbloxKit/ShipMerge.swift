@@ -50,6 +50,10 @@ public struct ShipMerge: Equatable, Sendable {
         #endif
     }
 
+    /// How a line starts that knows no end of the merge: from here, or from the desk when GitHub
+    /// did not answer it (`lostAnswer`).
+    static let noAnswer = "No answer from "
+
     public var label: String { "Merge #\(number)" }
 
     /// What the sheet lists under the title: where it goes, at which commit, and what tested it.
@@ -102,8 +106,8 @@ public struct ShipMerge: Equatable, Sendable {
         }
         switch await host.ask(.merge(pane: pane, id: id, number: number, repo: repo, base: base, head: head)) {
         case .answered: return .merged
-        case let .refused(why): return .refused(why)
-        case .unreached: return .unknown("No answer from \(host.name). Check #\(number) before you try again.")
+        case let .refused(why): return why.hasPrefix(Self.noAnswer) ? .unknown(why) : .refused(why)
+        case .unreached: return .unknown(Self.noAnswer + "\(host.name). Check #\(number) before you try again.")
         }
     }
 }

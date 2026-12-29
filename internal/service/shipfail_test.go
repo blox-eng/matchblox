@@ -228,6 +228,14 @@ func TestASecondTapSendsNoSecondFailure(t *testing.T) {
 	if n := len(m.Loads()); n != 1 {
 		t.Errorf("%d texts went", n)
 	}
+	s.acts.mu.Lock()
+	for k := range s.acts.done { // an hour later
+		s.acts.done[k] = time.Now().Add(-time.Hour)
+	}
+	s.acts.mu.Unlock()
+	if err := sendFailure(t, s); err != "hearth-api has this failure already" || len(m.Loads()) != 1 {
+		t.Errorf("an hour later: %q, %d texts", err, len(m.Loads()))
+	}
 	red := redShip("s2", 219, 71)
 	red.Head = "def" // a push, and it failed again
 	reportShips(s, readyShip("s1", 214), red)

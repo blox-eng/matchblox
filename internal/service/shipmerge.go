@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -52,16 +53,26 @@ func (s *Service) mergeFirst(ctx context.Context, device string, x sample.Sessio
 	ran := res.Err == "" && len(res.Ran) > 0
 	s.acts.end(act, ran)
 	s.endMerge(key, ran)
-	how := "merged"
-	if !ran {
+	how, lost := "merged", !ran && lostAnswer.MatchString(res.Err)
+	switch {
+	case lost:
+		how = "no answer from GitHub"
+	case !ran:
 		how = "not merged"
 	}
 	_, _ = fmt.Fprintf(s.reviewLogger(), "matchblox: merge: %s#%d at %s: %s, from a phone (%s)\n", sh.Repo, sh.Number, sh.Head, how, device)
+	if lost { // the app knows the words: it says neither merged nor refused
+		return refuseText(fmt.Sprintf("No answer from GitHub. Check #%d before you try again.", sh.Number))
+	}
 	if !ran {
 		return refuseText(strings.TrimPrefix(res.Err, strings.Join(sh.Merge, " ")+": "))
 	}
 	return res
 }
+
+// lostAnswer tells an error of gh after which the merge may have run: it was
+// cut off, or the network was.
+var lostAnswer = regexp.MustCompile(`(?i)signal: |timeout|timed out|deadline exceeded|connection re(?:set|fused)|broken pipe|unexpected EOF|error connecting|no such host|HTTP 5\d\d`)
 
 func mergesAlready(number int) string { return fmt.Sprintf("#%d merges already", number) }
 
@@ -125,7 +136,8 @@ func (s *Service) standsInShip(x sample.Session) bool {
 }
 
 // endMerge takes the mark of a merge that was refused away. One that ran
-// keeps it until GitHub is read again, which it asks for.
+// keeps it until GitHub is read again. Both ask for that: a refusal says that
+// the last reading is not true any more.
 func (s *Service) endMerge(key string, ran bool) {
 	s.mu.Lock()
 	if ran {
@@ -135,9 +147,7 @@ func (s *Service) endMerge(key string, ran bool) {
 	}
 	s.spotsLocked()
 	s.mu.Unlock()
-	if ran {
-		s.pollShips()
-	}
+	s.pollShips()
 	s.broadcast()
 }
 

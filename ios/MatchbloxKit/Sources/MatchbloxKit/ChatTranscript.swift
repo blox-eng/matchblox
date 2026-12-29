@@ -163,6 +163,10 @@ public struct ChatShip: Decodable, Equatable, Sendable {
     public var can = false
     public var first = false
     public var after = ""
+    /// An update of its branch is all it needs.
+    public var behind = false
+    /// When a session of the queue that stands in another group comes back to SHIP.
+    public var back = ""
     /// The name of a check that failed on any pull request of the session.
     public var failed = ""
     /// When GitHub was read, set when that is too long ago to merge on.
@@ -173,7 +177,7 @@ public struct ChatShip: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case isIn = "in"
         case canAdd = "can_add"
-        case place, why, repo, number, title, base, head, word, checks, can, first, after, failed, old
+        case place, why, repo, number, title, base, head, word, checks, can, first, after, behind, back, failed, old
     }
 
     public init(from decoder: Decoder) throws {
@@ -194,6 +198,8 @@ public struct ChatShip: Decodable, Equatable, Sendable {
         can = try flag(.can)
         first = try flag(.first)
         after = try text(.after)
+        behind = try flag(.behind)
+        back = try text(.back)
         failed = try text(.failed)
         old = try RFC3339.decode(c, .old)
     }

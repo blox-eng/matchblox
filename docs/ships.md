@@ -151,8 +151,9 @@ opened row says it.
   row stays last, with `deploying`.
 - **By hand:** `S` in the list, or `Add to SHIP` and `Take out of SHIP` in the
   app. A row that you put in and that is not ready says why: `draft`,
-  `review`, `after #214`. One that you take out stays out for that pull
-  request, also after a push. A session with no open pull request cannot go in.
+  `review`, `after #214`. One that you take out stays out for each pull
+  request that was ready then, also after a push: one that gets ready later
+  brings it in again. A session with no open pull request cannot go in.
 - **A stack** comes in from the bottom. The next slice comes in when the one
   under it merges.
 

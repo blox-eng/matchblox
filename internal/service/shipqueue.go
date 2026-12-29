@@ -34,8 +34,8 @@ func (s *Service) setShips(r ships.Report) {
 	defer s.mu.Unlock()
 	s.cur.Ships = &r
 	s.seenMergesLocked(r)
-	s.setReasons()
 	s.spotsLocked()
+	s.setReasons() // by the spots
 }
 
 // spotsLocked sets each session's place in the merge queue, and forgets the
@@ -106,7 +106,7 @@ func (s *Service) queueAct(pane, text string) proto.Result {
 		if at < 0 {
 			return x.Name + " is not in SHIP"
 		}
-		s.MergeQ.Take(useKey(x), own[at], s.now())
+		s.MergeQ.Take(useKey(x), own[at], own, s.now())
 		return ""
 	})
 }

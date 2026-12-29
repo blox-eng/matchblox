@@ -140,6 +140,21 @@ func openTrack(t *trackOut, f facts, green bool, now time.Time) {
 	}
 }
 
+// beside is what holds a pull request that is behind, beside that.
+func beside(f facts) string {
+	switch {
+	case f.Draft:
+		return "draft"
+	case f.Review == "CHANGES_REQUESTED":
+		return "changes"
+	case f.Review == "REVIEW_REQUIRED":
+		return "review"
+	case f.Checks.Completed < f.Checks.Total:
+		return fmt.Sprintf("ci %d/%d", f.Checks.Completed, f.Checks.Total)
+	}
+	return ""
+}
+
 // mergedTrack is done when every run on the merge commit finished and none
 // failed: live when one of them deploys, else merged, as nothing says where
 // the change runs. A failed or cancelled run, or a skipped run of a named deploy

@@ -208,10 +208,10 @@ final class SessionSidebarTests: XCTestCase {
         XCTAssertEqual(texts(second.ship), ["2 in SHIP · it can merge now", "Merges after kindle-web"])
         XCTAssertEqual(second.next, .review(files: 3), "the second has no merge")
         XCTAssertEqual(second.others, [])
-        let behind = model(destinations(ship: ship { ($0.word, $0.why, $0.can, $0.first) = ("behind", "it is only behind", false, false) }))
+        let behind = model(destinations(ship: ship { ($0.behind, $0.why, $0.can, $0.first) = (true, "it is only behind", false, false) }))
         XCTAssertEqual(texts(behind.ship), ["1 in SHIP · it is only behind", "Update its branch, then merge"])
         XCTAssertNil(behind.next)
-        let works = model(destinations(ship: ship { ($0.place, $0.can, $0.first) = (0, false, false) }))
+        let works = model(destinations(ship: ship { ($0.place, $0.can, $0.first, $0.back) = (0, false, false, "Back in SHIP when it rests") }))
         XCTAssertEqual(texts(works.ship), ["Back in SHIP when it rests"])
         let out = model(destinations(ship: ship { ($0.isIn, $0.canAdd, $0.can, $0.place) = (false, true, false, 0) }))
         XCTAssertEqual(out.queues, true)
@@ -254,12 +254,14 @@ final class SessionSidebarTests: XCTestCase {
     }
 
     func testTheShipOfAnAnswerIsRead() throws {
-        let body = #"{"pane":"%1","ship":{"in":true,"place":2,"why":"it is only behind","number":219,"repo":"acme/web","title":"Limits","base":"main","head":"4f1c2ab","word":"behind","after":"kindle-web","old":"2026-12-29T14:33:00Z"}}"#
+        let body = #"{"pane":"%1","ship":{"in":true,"place":2,"why":"it is only behind","number":219,"repo":"acme/web","title":"Limits","base":"main","head":"4f1c2ab","word":"behind","behind":true,"back":"Back in SHIP when it rests","after":"kindle-web","old":"2026-12-29T14:33:00Z"}}"#
         let s = try XCTUnwrap(JSONDecoder().decode(ChatDestinations.self, from: Data(body.utf8)).ship)
         XCTAssertTrue(s.isIn)
         XCTAssertEqual([s.place, s.number], [2, 219])
         XCTAssertEqual([s.why, s.base, s.head, s.after], ["it is only behind", "main", "4f1c2ab", "kindle-web"])
         XCTAssertNotNil(s.old)
+        XCTAssertTrue(s.behind)
+        XCTAssertEqual(s.back, "Back in SHIP when it rests")
         XCTAssertFalse(s.can)
     }
 }

@@ -72,7 +72,13 @@ type Ship struct {
 	FailedJob  int64    `json:"failed_job,omitempty"`
 	FailedMore []string `json:"failed_more,omitempty"`
 	// Files are the changed files of Head, at most 100; nil: not read yet.
-	Files []string `json:"files,omitempty"`
+	// For the queue of the host, whose spots carry them: never sent.
+	Files []string `json:"-"`
+	// Slice: its base is neither the default branch nor a target.
+	Slice bool `json:"slice,omitempty"`
+	// Beside is what else holds one that is behind: "draft", "review" or its
+	// checks. For the queue of the host: never sent.
+	Beside string `json:"-"`
 	// CanMerge: it can merge, as last read. Merge is empty on an old
 	// reading; CanMerge stays, and Old says when the reading was made.
 	CanMerge bool      `json:"can_merge,omitempty"`
@@ -988,6 +994,9 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		}
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
 		s.Word, s.Untested = tr.Word, tr.Untested
+		if tr.Word == "behind" && !tr.OnlyBehind {
+			s.Beside = beside(*f)
+		}
 		s.OnlyBehind, s.Changes, s.Head = tr.OnlyBehind, f.State == "OPEN" && f.Review == "CHANGES_REQUESTED", f.HeadOID
 		s.Base = f.Base
 		if f.FilesOID == f.HeadOID {

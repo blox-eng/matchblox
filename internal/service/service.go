@@ -421,6 +421,8 @@ type Service struct {
 	// ended: zero while it runs. shipsNow wakes the ships loop.
 	merging  map[string]time.Time
 	shipsNow chan struct{}
+	// failSent is the last failure each session got, by its pull request.
+	failSent map[string]string
 	// shipSettle and shipRows are the order of the apps that draw SHIP,
 	// and its rows as they drew it last.
 	listSettle  desklist.Settle
@@ -1166,10 +1168,10 @@ func (s *Service) mergeQueue() {
 	s.cur.Queue = s.queue.Items()
 	s.cur.StokerServer = s.StokerServer
 	s.markUnread(now)
-	s.setReasons()
+	s.spotsLocked()
+	s.setReasons() // by the spots
 	s.setWorks()
 	s.pruneStartBranch()
-	s.spotsLocked()
 }
 
 // setReasons says why each session at rest is idle. The ship of a session is

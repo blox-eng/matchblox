@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -410,3 +411,27 @@ func TestTwoSessionsWithOnePid(t *testing.T) {
 }
 
 var t0Queue = time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+
+// TestTheReasonFollowsTheSpot: why a session rests names the pull request of
+// its place, after a sample as after a reading.
+func TestTheReasonFollowsTheSpot(t *testing.T) {
+	s := queueTest(t, "")
+	late := readyShip("s1", 219)
+	late.CanMerge, late.Merge, late.OnlyBehind, late.Kind, late.Word = false, nil, true, ships.Stuck, "behind"
+	reason := func() string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return fmt.Sprint(s.cur.Reasons)
+	}
+	reportShips(s, late, readyShip("s1", 214))
+	want := reason()
+	if !strings.Contains(want, "214") {
+		t.Fatalf("after a reading: %s", want)
+	}
+	for range 2 {
+		sampleQueue(s)
+		if got := reason(); got != want {
+			t.Errorf("after a sample: %s, want %s", got, want)
+		}
+	}
+}

@@ -13,7 +13,8 @@ import (
 // ShipPlace is where a row stands in SHIP, as it is drawn.
 type ShipPlace struct {
 	N int // from the top, 1-based
-	// First: the first of its repository that can merge. After names the
+	// First: the first of its repository that can merge, by a reading that
+	// is not old. After names the
 	// first one, on each other row of that repository; "" for none.
 	First bool
 	After string
@@ -29,7 +30,7 @@ func ShipPlaces(rows []Row) map[Key]ShipPlace {
 	name := map[string]string{}
 	for _, r := range rows {
 		repo := strings.ToLower(r.Session.Ship.Repo)
-		if _, ok := first[repo]; !ok && r.Session.Ship.Can && !r.Session.Ship.Merging {
+		if _, ok := first[repo]; !ok && r.Session.Ship.Can && !r.Session.Ship.Merging && r.Session.Ship.Old.IsZero() {
 			first[repo], name[repo] = r.Key, r.Session.Name
 		}
 	}
@@ -136,18 +137,23 @@ func alike(a, b Row) bool {
 	return rule >= byReady
 }
 
-// sharedFiles counts, for each row, its changed files that another row of
-// its repository changes too. While the files of one are not read, the
+// sharedFiles counts, for each row, its changed files that another pull
+// request of its repository changes too. While the files of one are not read, the
 // rows of that repository count none.
 func sharedFiles(rows []Row) map[Key]int {
-	changed := map[[2]string]int{}
+	first, more := map[[2]string]int{}, map[[2]string]bool{} // who changes a file: a number, and whether another does
 	unread := map[string]bool{}
 	for _, r := range rows {
 		p := r.Session.Ship
 		repo := strings.ToLower(p.Repo)
 		unread[repo] = unread[repo] || p.Files == nil
 		for _, f := range p.Files {
-			changed[[2]string{repo, f}]++
+			at := [2]string{repo, f}
+			if n, ok := first[at]; ok && n != p.Number {
+				more[at] = true
+			} else {
+				first[at] = p.Number
+			}
 		}
 	}
 	out := make(map[Key]int, len(rows))
@@ -157,7 +163,7 @@ func sharedFiles(rows []Row) map[Key]int {
 			continue
 		}
 		for _, f := range r.Session.Ship.Files {
-			if changed[[2]string{repo, f}] > 1 {
+			if more[[2]string{repo, f}] {
 				out[r.Key]++
 			}
 		}
@@ -182,8 +188,17 @@ func whyHere(rows []Row, i int, shared map[Key]int) string {
 		return "it is only behind"
 	case i+1 == len(rows) || !alike(rows[i], rows[i+1]):
 		return "it can merge now"
-	case strings.EqualFold(p.Repo, rows[i+1].Session.Ship.Repo) && shared[rows[i].Key] < shared[rows[i+1].Key]:
-		return "it shares the fewest files"
+	}
+	for _, r := range rows[i+1:] { // the next one of its repository, whatever stands between
+		if !alike(rows[i], r) {
+			break
+		}
+		if strings.EqualFold(p.Repo, r.Session.Ship.Repo) {
+			if shared[rows[i].Key] < shared[r.Key] {
+				return "it shares the fewest files"
+			}
+			break
+		}
 	}
 	return "it was ready first"
 }

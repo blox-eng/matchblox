@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/blox-eng/matchblox/internal/desklist"
 	"github.com/blox-eng/matchblox/internal/mergeq"
@@ -45,13 +46,35 @@ func (s *Service) chatShip(host string, x sample.Session, all []ships.Ship) *pro
 		c.Word = p.Word
 	}
 	s.mu.Lock()
-	at := desklist.ShipPlaces(s.shipRows)[desklist.Key{Host: host, PID: x.PID}]
+	key := desklist.Key{Host: host, PID: x.PID}
+	at, group := desklist.ShipPlaces(s.shipRows)[key], -1
+	if i := slices.IndexFunc(s.shipRows, func(r desklist.Row) bool { return r.Key == key }); i >= 0 {
+		group = s.shipRows[i].Group
+	}
 	s.mu.Unlock()
 	if p.State == mergeq.In {
 		c.Place, c.Why, c.First, c.After = at.N, at.Why, at.First, at.After
 		c.Can = p.Can && !p.Merging && p.Old.IsZero()
+		c.Behind = p.Behind
+	}
+	if c.In && c.Place == 0 && c.Failed == "" {
+		c.Back = backInShip(p, group, ships.Of(all, x.Pane, x.SessionID)[0])
 	}
 	return c
+}
+
+// backInShip says when a session of the queue, drawn in group, comes back to
+// SHIP. worst is its pull request that most needs the person.
+func backInShip(p *sample.ShipSpot, group int, worst ships.Ship) string {
+	switch {
+	case group == desklist.Held:
+		return "Back in SHIP when you let it go"
+	case p.State == mergeq.Failed:
+		return fmt.Sprintf("Back in SHIP when #%d is repaired: %s", worst.Number, worst.Word)
+	case group == desklist.Waits:
+		return "Back in SHIP when nothing of it waits for you"
+	}
+	return "Back in SHIP when it rests"
 }
 
 // withShip is res, the answer of host for x's sidebar, with the queue as the

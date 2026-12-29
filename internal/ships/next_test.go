@@ -122,3 +122,13 @@ func TestBuiltOn(t *testing.T) {
 		t.Errorf("built on #230: #%d", n)
 	}
 }
+
+// TestNextIsNoSlice: checks that run on a slice of a stack do not put it
+// before the one that merges into the default branch.
+func TestNextIsNoSlice(t *testing.T) {
+	low := reported(open(func(f *facts) { f.HeadOID, f.Review = "abc", "REVIEW_REQUIRED" }), 214, nil)
+	slice := reported(open(func(f *facts) { inChecks(f); f.Base = "feat/low" }), 215, nil)
+	if got, _ := Next([]Ship{slice, low}); got.Number != 214 {
+		t.Errorf("next is #%d %s", got.Number, got.Word)
+	}
+}

@@ -103,3 +103,30 @@ func TestTheDeskSaysThePlaceOfAnotherMachine(t *testing.T) {
 		t.Errorf("%+v, ship %+v", d, d.Ship)
 	}
 }
+
+// TestTheSidebarSaysWhenItIsBack: a session of the queue that stands in
+// another group says what brings it back.
+func TestTheSidebarSaysWhenItIsBack(t *testing.T) {
+	clash := readyShip("s1", 219)
+	clash.CanMerge, clash.Merge, clash.Kind, clash.Word = false, nil, ships.Stuck, "conflicts"
+	for want, before := range map[string]func(*Service){
+		"Back in SHIP when it rests": func(s *Service) {
+			web := numbered("1", deadPID)
+			web.Name, web.Busy, web.Status = "kindle-web", true, "busy"
+			publishSessions(s, nil, web)
+		},
+		"Back in SHIP when nothing of it waits for you": func(s *Service) {
+			web := numbered("1", deadPID)
+			web.Name, web.Permits, web.Reported = "kindle-web", true, true
+			publishSessions(s, nil, web)
+		},
+		"Back in SHIP when #219 is repaired: conflicts": func(s *Service) { reportShips(s, readyShip("s1", 214), clash) },
+	} {
+		s, _ := mergeTest(t)
+		before(s)
+		drawForPhone(s)
+		if got := chatShipOf(t, s, "%1", proto.ChatFull); got == nil || !got.In || got.Place != 0 || got.Back != want {
+			t.Errorf("%+v, want %q", got, want)
+		}
+	}
+}

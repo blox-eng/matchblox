@@ -300,3 +300,22 @@ func TestAMergeEndsWithoutItsPhone(t *testing.T) {
 		t.Errorf("the log: %q", got)
 	}
 }
+
+// TestALostGitHubAnswerIsNotARefusal: gh was cut off, and the merge may have
+// run. The phone is not told that nothing merged, and GitHub is read again.
+func TestALostGitHubAnswerIsNotARefusal(t *testing.T) {
+	for lost, want := range map[string]string{
+		"signal: killed": "No answer from GitHub. Check #214 before you try again.",
+		"exit status 1: Post https://api.github.com/graphql: read tcp: connection reset by peer": "No answer from GitHub. Check #214 before you try again.",
+		"exit status 1: GraphQL: Base branch was modified. Review and try the merge again.":      "exit status 1: GraphQL: Base branch was modified. Review and try the merge again.",
+	} {
+		s, _ := mergeTest(t)
+		s.Actions.Run = func([]string) error { return errors.New(lost) }
+		if err := listedAct(t, s, pocketDevice, mergeOfPR("%1", 214, "abc")); err != want {
+			t.Errorf("%s: %q", lost, err)
+		}
+		if len(s.shipsNow) != 1 {
+			t.Errorf("%s: GitHub is not read again", lost)
+		}
+	}
+}

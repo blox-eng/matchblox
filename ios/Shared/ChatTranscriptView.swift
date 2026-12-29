@@ -163,7 +163,9 @@ struct ChatTranscriptView: View {
         .background(Theme.bg)
         .foregroundStyle(Theme.fg)
         .sheet(isPresented: $sheetShown) { handoffSheet }
-        .sheet(isPresented: Binding(get: { merge != nil }, set: { if !$0 { merge = nil } })) {
+        // The merge, or a push it was refused for, changed what the sidebar holds: the next sheet
+        // must not have the old commit.
+        .sheet(isPresented: Binding(get: { merge != nil }, set: { if !$0 { merge = nil } }), onDismiss: { destinationsRetry += 1 }) {
             if let merge {
                 ShipMergeSheet(merge: merge, host: core, check: FaceIDCheck()) { self.merge = nil }
             }

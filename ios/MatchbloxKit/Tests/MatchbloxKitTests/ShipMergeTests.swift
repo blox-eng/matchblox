@@ -67,6 +67,16 @@ final class ShipMergeTests: XCTestCase {
         XCTAssertEqual(end, .refused("#214 changed since you looked. Open it again, then merge."))
     }
 
+    /// The desk's gh was cut off: that is no refusal, and no second merge is offered.
+    func testGitHubsLostAnswerIsNotARefusal() async throws {
+        let m = try XCTUnwrap(merge())
+        let log = ReviewLog()
+        let host = StubReviewHost(log: log)
+        await host.answer("merge:", with: .refused("No answer from GitHub. Check #214 before you try again."))
+        let end = await m.run(via: host, check: StubOwnerCheck(passes: true, log: log))
+        XCTAssertEqual(end, .unknown("No answer from GitHub. Check #214 before you try again."))
+    }
+
     /// Hostile: the link drops after the check. The merge may have run, so the sheet neither
     /// says merged nor offers it again.
     func testALostAnswerIsNotMerged() async throws {

@@ -83,6 +83,11 @@ type ChatShip struct {
 	Can   bool   `json:"can,omitempty"`
 	First bool   `json:"first,omitempty"`
 	After string `json:"after,omitempty"`
+	// Behind: an update of its branch is all it needs.
+	Behind bool `json:"behind,omitempty"`
+	// Back says when a session of the queue that the list draws in another
+	// group comes back, in words.
+	Back string `json:"back,omitempty"`
 	// Failed is the name of a check that failed on any pull request of the
 	// session.
 	Failed string `json:"failed,omitempty"`

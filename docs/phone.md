@@ -895,17 +895,21 @@ confirms it, and the computer merges exactly that commit:
 - After a push, it merges nothing: `#214 changed since you looked. Open it
   again, then merge.`
 - When GitHub refuses, the sheet shows GitHub's own words.
-- With no answer, it says `No answer from desk. Check #214 before you try
+- With no answer, from the computer or from GitHub, it says `No answer from desk. Check #214 before you try
   again.` and offers no second merge.
+- After a retarget to another branch, it merges nothing either.
 - A session that can merge and is not first says `Merges after kindle-web`.
+  One on another machine says `Merge it on build-box`.
 - One that is only behind says `Update its branch, then merge`: its link opens
   the pull request on GitHub.
-  One on another machine says `Merge it on build-box`.
+- A session of the queue that stands in another group says what brings it
+  back, such as `Back in SHIP when it rests`.
 
 `Send the failure to hearth-api` sends the agent the name of the failed
 check, its link and the end of its log, marked as data. matchblox takes out
-the secrets it knows by their form. The same failure goes once, until the
-next push. The end of a log does not always hold the line that failed: the
+the secrets it knows by their form. A form that it does not know can
+stay. The same failure goes once, until the next push or the next run of the
+check. The end of a log does not always hold the line that failed: the
 agent has the link for the rest.
 
 A review you send shows in the chat as one card: `Review · 2 comments`,

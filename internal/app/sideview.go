@@ -196,7 +196,11 @@ func (m Model) sideRight(s sample.Session, tight, most int) string {
 		return m.st.muted.Render(m.sideAge(s))
 	}
 	sh, _ := proto.LeadingShip(shs, s)
+	ship := m.shipAt[desklist.KeyOf(s)].N > 0
 	word, age := shipWord(sh), ""
+	if ship && s.Ship.Word != "" { // the queue's word tells why one that is behind cannot merge
+		word = reviewVisible(s.Ship.Word)
+	}
 	if at := sh.ReadAt; !at.IsZero() {
 		if age = " " + brief(m.now().Sub(at)); tight < 2 {
 			age = " ·" + age + " old"
@@ -206,7 +210,6 @@ func (m Model) sideRight(s sample.Session, tight, most int) string {
 		word = ansi.Truncate(word, max(most-lipgloss.Width(age), 0), "…")
 	}
 	out := m.shipInk(sh).Render(word + age)
-	ship := m.shipAt[desklist.KeyOf(s)].N > 0
 	if tight == 0 || ship && tight < 3 { // a row in SHIP is about its pull request: the count goes first
 		out = m.st.muted.Render("#"+strconv.Itoa(sh.Number)) + " " + out
 	}
