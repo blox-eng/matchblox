@@ -6,6 +6,8 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+## [0.97.0] - 2026-12-29
+
 ### Added
 
 - **Merge finished work in order.** The work that waits to merge has its own
@@ -3084,7 +3086,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.96.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.97.0...HEAD
+[0.97.0]: https://github.com/blox-eng/matchblox/compare/v0.96.0...v0.97.0
 [0.96.0]: https://github.com/blox-eng/matchblox/compare/v0.95.1...v0.96.0
 [0.95.1]: https://github.com/blox-eng/matchblox/compare/v0.95.0...v0.95.1
 [0.95.0]: https://github.com/blox-eng/matchblox/compare/v0.94.0...v0.95.0
