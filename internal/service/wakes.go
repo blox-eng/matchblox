@@ -4,12 +4,15 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/panes"
+	"github.com/blox-eng/matchblox/internal/said"
 	"github.com/blox-eng/matchblox/internal/stoker"
 )
 
@@ -101,7 +104,13 @@ func (s *Service) wake(ctx context.Context, u *stokerUnit, now time.Time) {
 		return
 	}
 	pane, err := s.stokerAgent(u)
-	if err != nil || s.stokable(pane, "") != nil {
+	if err != nil {
+		return
+	}
+	if s.stokable(pane, "") != nil {
+		if (w.last.IsZero() || now.Sub(w.last) >= wakeEvery) && s.sendUnsent(ctx, pane) {
+			w.last = now // one Enter a minute, as one wake a minute
+		}
 		return
 	}
 	if resting {
@@ -135,6 +144,27 @@ func (s *Service) wake(ctx context.Context, u *stokerUnit, now time.Time) {
 			w.lines, w.back = nil, false
 		}
 	}
+}
+
+// wakePrefixes start every wake that matchblox types, so a wake left in
+// the stoker's field is known for one after the service restarts.
+var wakePrefixes = []string{"matchblox: ", "back on: ", "you rest: ", "the night ends at "}
+
+// sendUnsent presses Enter on a wake that is still in the stoker's field:
+// its Enter was lost, and no later wake can be typed on top of it. Text
+// that is no wake is the builder's, and stays. It tells if it found one.
+func (s *Service) sendUnsent(ctx context.Context, pane string) bool {
+	draft := said.Draft(s.Capture([]string{pane})[pane])
+	if !slices.ContainsFunc(wakePrefixes, func(p string) bool { return strings.HasPrefix(draft, p) }) {
+		return false
+	}
+	x, ok := s.sessionAt(pane)
+	if !ok {
+		return false
+	}
+	g := advice.Guard{PID: x.PID, StartTicks: x.Start, StokePane: pane, Typed: draft}
+	s.Actions.Do(ctx, advice.Action{Label: "send the unsent wake", Steps: [][]string{panes.Keys(pane, "Enter")}, Destructive: true, Guards: []advice.Guard{g}}, "y")
+	return true
 }
 
 // add keeps a line for the next wake: the answer to a builder's act, as a
