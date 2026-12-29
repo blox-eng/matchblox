@@ -897,6 +897,8 @@ confirms it, and the computer merges exactly that commit:
 - When GitHub refuses, the sheet shows GitHub's own words.
 - With no answer, from the computer or from GitHub, it says `No answer from
   desk. Check #214 before you try again.` and offers no second merge.
+- Where GitHub has a merge queue of its own, it goes in there, and the sheet
+  says `In GitHub's queue: #214 merges there.`
 - After a retarget to another branch, it merges nothing either.
 - A session that can merge and is not first says `Merges after kindle-web`.
   One on another machine says `Merge it on build-box`.

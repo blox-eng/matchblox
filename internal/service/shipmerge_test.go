@@ -319,3 +319,14 @@ func TestALostGitHubAnswerIsNotARefusal(t *testing.T) {
 		}
 	}
 }
+
+// TestAQueuedMergeIsNotMerged: gh ends well when GitHub only queued it.
+func TestAQueuedMergeIsNotMerged(t *testing.T) {
+	s, r := mergeTest(t)
+	sh := readyShip("s1", 214)
+	sh.Queues = true
+	reportShips(s, sh, readyShip("s2", 219))
+	if err := listedAct(t, s, pocketDevice, mergeOfPR("%1", 214, "abc")); err != "In GitHub's queue: #214 merges there." || len(r.all()) != 1 {
+		t.Errorf("%q, ran %v", err, r.all())
+	}
+}

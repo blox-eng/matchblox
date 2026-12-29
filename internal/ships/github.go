@@ -64,6 +64,7 @@ type facts struct {
 	MergeState string `json:"merge_state,omitempty"` // CLEAN | BEHIND | BLOCKED | DIRTY | ...
 	Review     string `json:"review,omitempty"`      // APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED
 	AutoMerge  bool   `json:"auto_merge,omitempty"`
+	MergeQueue bool   `json:"merge_queue,omitempty"` // its base merges by GitHub's own queue
 	Base       string `json:"base"`
 	Trunk      string `json:"trunk,omitempty"` // the repository's default branch
 	// BasePRs are the pull requests of the base branch itself, the newest
@@ -155,7 +156,7 @@ func query(owner, name string, numbers, files []int, history, open bool) string 
 		return b.String()
 	}
 	b.WriteString(`fragment pr on PullRequest{number title url state isDraft mergeable mergeStateStatus reviewDecision ` +
-		`baseRefName baseRef{associatedPullRequests(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state baseRepository{nameWithOwner}}}} headRefName isCrossRepository headRefOid createdAt mergedAt autoMergeRequest{enabledAt} ` +
+		`baseRefName baseRef{associatedPullRequests(first:20,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number state baseRepository{nameWithOwner}}}} headRefName isCrossRepository headRefOid createdAt mergedAt autoMergeRequest{enabledAt} isMergeQueueEnabled ` +
 		`mergeCommit{oid checkSuites(first:30){nodes{...suite}}} ` +
 		`commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){` +
 		`checkRunCount checkRunCountsByState{state count} statusContextCount statusContextCountsByState{state count} ` +
@@ -221,6 +222,7 @@ type prJSON struct {
 	CreatedAt        time.Time `json:"createdAt"`
 	MergedAt         time.Time `json:"mergedAt"`
 	AutoMergeRequest *struct{} `json:"autoMergeRequest"`
+	MergeQueue       bool      `json:"isMergeQueueEnabled"`
 	MergeCommit      *struct {
 		OID         string `json:"oid"`
 		CheckSuites suites `json:"checkSuites"`
@@ -418,7 +420,7 @@ func factsOf(p prJSON, history []suiteJSON, asked bool, now time.Time) facts {
 	f := facts{
 		Title: clean(p.Title), URL: p.URL, State: p.State, Draft: p.IsDraft,
 		Mergeable: p.Mergeable, MergeState: p.MergeStateStatus, Review: p.ReviewDecision,
-		AutoMerge: p.AutoMergeRequest != nil, Base: p.BaseRefName, Head: p.HeadRefName, Fork: p.Fork, HeadOID: p.HeadRefOid,
+		AutoMerge: p.AutoMergeRequest != nil, MergeQueue: p.MergeQueue, Base: p.BaseRefName, Head: p.HeadRefName, Fork: p.Fork, HeadOID: p.HeadRefOid,
 		Created: p.CreatedAt, Merged: p.MergedAt, Fetched: now,
 	}
 	if p.Files != nil {

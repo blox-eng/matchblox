@@ -79,6 +79,9 @@ type Ship struct {
 	// Beside is what else holds one that is behind: "draft", "review" or its
 	// checks. For the queue of the host: never sent.
 	Beside string `json:"-"`
+	// Queues: GitHub merges it by a queue of its own. A merge then only puts
+	// it there.
+	Queues bool `json:"queues,omitempty"`
 	// CanMerge: it can merge, as last read. Merge is empty on an old
 	// reading; CanMerge stays, and Old says when the reading was made.
 	CanMerge bool      `json:"can_merge,omitempty"`
@@ -998,7 +1001,7 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 			s.Beside = beside(*f)
 		}
 		s.OnlyBehind, s.Changes, s.Head = tr.OnlyBehind, f.State == "OPEN" && f.Review == "CHANGES_REQUESTED", f.HeadOID
-		s.Base = f.Base
+		s.Base, s.Queues = f.Base, f.MergeQueue
 		if f.FilesOID == f.HeadOID {
 			s.Files = f.Files
 		}

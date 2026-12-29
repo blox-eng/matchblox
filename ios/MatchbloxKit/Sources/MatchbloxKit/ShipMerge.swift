@@ -12,7 +12,7 @@ public struct ShipMerge: Equatable, Sendable {
         case merged
         /// Nothing merged, and the line says why. The builder can try again.
         case refused(String)
-        /// The answer did not come: the merge may have run.
+        /// The answer did not come, or GitHub queued it: it may merge, or have merged.
         case unknown(String)
     }
 
@@ -53,6 +53,8 @@ public struct ShipMerge: Equatable, Sendable {
     /// How a line starts that knows no end of the merge: from here, or from the desk when GitHub
     /// did not answer it (`lostAnswer`).
     static let noAnswer = "No answer from "
+    /// How the desk's line starts when GitHub took the merge into a queue of its own.
+    static let queued = "In GitHub's queue"
 
     public var label: String { "Merge #\(number)" }
 
@@ -106,7 +108,7 @@ public struct ShipMerge: Equatable, Sendable {
         }
         switch await host.ask(.merge(pane: pane, id: id, number: number, repo: repo, base: base, head: head)) {
         case .answered: return .merged
-        case let .refused(why): return why.hasPrefix(Self.noAnswer) ? .unknown(why) : .refused(why)
+        case let .refused(why): return why.hasPrefix(Self.noAnswer) || why.hasPrefix(Self.queued) ? .unknown(why) : .refused(why)
         case .unreached: return .unknown(Self.noAnswer + "\(host.name). Check #\(number) before you try again.")
         }
     }

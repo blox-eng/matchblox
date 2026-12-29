@@ -55,12 +55,17 @@ func (s *Service) mergeFirst(ctx context.Context, device string, x sample.Sessio
 	s.endMerge(key, ran)
 	how, lost := "merged", !ran && lostAnswer.MatchString(res.Err)
 	switch {
+	case ran && sh.Queues:
+		how = "given to GitHub's merge queue"
 	case lost:
 		how = "no answer from GitHub"
 	case !ran:
 		how = "not merged"
 	}
 	_, _ = fmt.Fprintf(s.reviewLogger(), "matchblox: merge: %s#%d at %s: %s, from a phone (%s)\n", sh.Repo, sh.Number, sh.Head, how, device)
+	if ran && sh.Queues { // the app knows these words too
+		return refuseText(fmt.Sprintf("In GitHub's queue: #%d merges there.", sh.Number))
+	}
 	if lost { // the app knows the words: it says neither merged nor refused
 		return refuseText(fmt.Sprintf("No answer from GitHub. Check #%d before you try again.", sh.Number))
 	}

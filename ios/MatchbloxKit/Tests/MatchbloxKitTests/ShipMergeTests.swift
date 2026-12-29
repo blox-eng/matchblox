@@ -75,6 +75,9 @@ final class ShipMergeTests: XCTestCase {
         await host.answer("merge:", with: .refused("No answer from GitHub. Check #214 before you try again."))
         let end = await m.run(via: host, check: StubOwnerCheck(passes: true, log: log))
         XCTAssertEqual(end, .unknown("No answer from GitHub. Check #214 before you try again."))
+        await host.answer("merge:", with: .refused("In GitHub's queue: #214 merges there."))
+        let queued = await m.run(via: host, check: StubOwnerCheck(passes: true, log: log))
+        XCTAssertEqual(queued, .unknown("In GitHub's queue: #214 merges there."))
     }
 
     /// Hostile: the link drops after the check. The merge may have run, so the sheet neither
