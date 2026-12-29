@@ -83,6 +83,7 @@ type Ship struct {
 	Changes bool `json:"changes,omitempty"`
 	// Head is its head commit, as last read; Checks counts the checks of it.
 	Head   string   `json:"head,omitempty"`
+	Base   string   `json:"base,omitempty"` // the branch it merges into
 	Checks Checks   `json:"checks,omitzero"`
 	Stages [5]Stage `json:"stages"`
 	// Since is when the current stage began; Age is how long ago that was.
@@ -980,6 +981,7 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 		s.Stage, s.Kind, s.Note, s.Failed, s.Stages = tr.Stage, tr.Kind, tr.Note, tr.Failed, tr.Stages
 		s.Word, s.Untested = tr.Word, tr.Untested
 		s.OnlyBehind, s.Changes, s.Head = tr.OnlyBehind, f.State == "OPEN" && f.Review == "CHANGES_REQUESTED", f.HeadOID
+		s.Base = f.Base
 		if f.FilesOID == f.HeadOID {
 			s.Files = f.Files
 		}

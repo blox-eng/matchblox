@@ -57,6 +57,37 @@ type ChatDestinations struct {
 	// ChangeError says why a full answer has no Change.
 	Change      *ChatChange `json:"change,omitempty"`
 	ChangeError string      `json:"change_error,omitempty"`
+	// Ship is the session's place in the merge queue, only in a full
+	// answer; nil: its host keeps none.
+	Ship *ChatShip `json:"ship,omitempty"`
+}
+
+// ChatShip is where a session stands in SHIP and the pull request that
+// merges next. In: it is in the queue; CanAdd: it is not, and could be.
+type ChatShip struct {
+	In     bool `json:"in,omitempty"`
+	CanAdd bool `json:"can_add,omitempty"`
+	// Place is its number from the top, 0 while it is drawn in another
+	// group, and Why the rule that put it there.
+	Place  int    `json:"place,omitempty"`
+	Why    string `json:"why,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+	Number int    `json:"number,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Base   string `json:"base,omitempty"`
+	Head   string `json:"head,omitempty"`
+	Word   string `json:"word,omitempty"`
+	Checks string `json:"checks,omitempty"` // of Head, in words
+	// Can: it can merge now. First: no other of its repository goes
+	// before; else After names the one that does.
+	Can   bool   `json:"can,omitempty"`
+	First bool   `json:"first,omitempty"`
+	After string `json:"after,omitempty"`
+	// Failed is the name of a check that failed on any pull request of the
+	// session.
+	Failed string `json:"failed,omitempty"`
+	// Old is when GitHub was read, set when that is too long ago to merge.
+	Old time.Time `json:"old,omitzero"`
 }
 
 // ChatChange is a session's change: its branch at Head against Base, the
@@ -107,6 +138,8 @@ type ChatPullRequest struct {
 	URL    string `json:"url"`
 	Status string `json:"status"`
 	Failed string `json:"failed,omitempty"`
+	// FailedLink is the page of that check.
+	FailedLink string `json:"failed_link,omitempty"`
 }
 
 // ChatViewAct keeps the chat or terminal view, in Act.Text, for the listed

@@ -310,6 +310,10 @@ Where one of these differs from a task above, this one holds once the owner appr
 - Task 4: the rule of a go that waits is now `stoker.View.GoSince`. The console and the service both call it, so there is one copy, which the second read did not expect to be possible.
 - Task 5: files compare inside one repository only. Compared as one more key between two rows, they could give no order at all (a before b before c before a, with two repositories). The rows of a repository change places with each other instead.
 - Task 7: `ships.Leading` (what a row names) and `ships.Merging` (what a merge merges) replace four copies of "the first of `ships.Of`". `Ship` in `docs/keys.md` comes with the key, as a test asks for it.
+- Task 8: the merge runs the argv that the check read, not through the act `ship:<repo>#<n>`. A new reading between the two could give that act another head. The lock of that act is shared, so `p` and a phone never merge one pull request twice.
+- Task 8: `actions.Exec` gives the program's own words. It said only `exit status 1`, for `p` too, and the spec promises GitHub's words.
+- Task 10: `ChatShip` has its own file, `internal/service/shipchat.go`.
+- Not changed, for the owner: the excerpt is the end of the log, as the spec says. In a real failed log the line that names the failed test stood above the last 40 lines.
 - Security notes on the commits, each with a test: an agent's pane, and a caller in no pane, move no queue whatever they say; a chain's stoker in `SHIP` takes no other row there; two sessions with one pid stop no list. Left as it is: a program that says it is a desk's link. The code's own rule is that these checks stop a mistake, not a hostile program of the same user.
 - Tests: the full suite runs for each commit in a checkout of its own, beside the build. A test that fails there runs again alone, three times. The machine is loaded, and six tests with a time limit failed once before the first change; each passes alone.
 
