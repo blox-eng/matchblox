@@ -314,6 +314,8 @@ Where one of these differs from a task above, this one holds once the owner appr
 - Task 8: `actions.Exec` gives the program's own words. It said only `exit status 1`, for `p` too, and the spec promises GitHub's words.
 - Task 10: `ChatShip` has its own file, `internal/service/shipchat.go`.
 - Not changed, for the owner: the excerpt is the end of the log, as the spec says. In a real failed log the line that names the failed test stood above the last 40 lines.
+- Task 9: the names of the checks stand in the quote too, and only the link of a GitHub job goes to the agent. The link of another service can say anything; the sidebar shows it to the person. The same failure goes once, until the next push.
+- Task 9: `ships.JobLog` holds only the last 2 MB of a log while it reads.
 - Security notes on the commits, each with a test: an agent's pane, and a caller in no pane, move no queue whatever they say; a chain's stoker in `SHIP` takes no other row there; two sessions with one pid stop no list. Left as it is: a program that says it is a desk's link. The code's own rule is that these checks stop a mistake, not a hostile program of the same user.
 - Tests: the full suite runs for each commit in a checkout of its own, beside the build. A test that fails there runs again alone, three times. The machine is loaded, and six tests with a time limit failed once before the first change; each passes alone.
 
