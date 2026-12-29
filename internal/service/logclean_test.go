@@ -52,7 +52,9 @@ func TestALogLosesItsSecrets(t *testing.T) {
 		"password: |\n  hunter2\n  hunter2b\nnext: 1", "- name: DB_PASSWORD\n  value: hunter2", `{"name":"DB_PASSWORD","value":"hunter2"}`,
 		"docker login -u bot -p hunter2 ghcr.io", "mysql -uroot -phunter2 app", "sshpass -p hunter2 ssh x", "redis-cli -h x -a hunter2 ping", "curl -s -ualice:hunter2 x",
 		"keytool -storepass hunter2", "https://x.blob.example/a?sv=1&sig=hunter2", "AccountName=a;AccountKey=hunter2", "sa:hunter2@tcp(db:3306)/x", "app:hunter2@db.example:5432",
-		"password: my hunter2", `{\"password\":\"a\\/hunter2\"}`, "password:=hunter2", "MY_KEY=hunter2", `{\"password\":\"a\\\"hunter2\"}`,
+		"password: my hunter2", `{\"password\":\"a\\/hunter2\"}`, "password:=hunter2", "MY_KEY=hunter2",
+		"db_pass: hunter2", "smtp_pwd: hunter2", "deploy --db-pass=hunter2", "encryption_key: hunter2", "my-key=hunter2", "app.secret.main=hunter2",
+		`~ password = null -> "hunter2"`, `token = "" -> "hunter2"`, "http --user alice:hunter2 GET /", "wget -u alice:hunter2 x", `{\"password\":\"a\\\"hunter2\"}`,
 	} {
 		if got := cleanLog(l); strings.Contains(got, "hunter2") {
 			t.Errorf("%q\n stays in %q", l, got)
@@ -62,6 +64,9 @@ func TestALogLosesItsSecrets(t *testing.T) {
 
 // TestALogIsCleanedInTime: 2 MB of a hostile log hold nothing up.
 func TestALogIsCleanedInTime(t *testing.T) {
+	if got := cleanLog("password: 48213"); strings.Contains(got, "48213") {
+		t.Errorf("a password of digits stays: %q", got)
+	}
 	if got := cleanLog("BUILD_ID=aB3dE5fG7hJ9kL2mN4pQ6rS8"); strings.Contains(got, "aB3d") {
 		t.Errorf("a random value of 24 stays: %q", got)
 	}

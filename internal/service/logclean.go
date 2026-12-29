@@ -18,8 +18,8 @@ const removed = "[removed]"
 const (
 	// secretName is a name whose value is a secret. No dot follows it: that
 	// is the name of a file.
-	secretName = `(?:[\w.-]*(?i:token|secret|passw(?:or)?d|passphrase|api[_-]?key|credentials?|private[_-]?key|access[_-]?key|account[_-]?key)[\w-]*` +
-		`|\b[A-Z0-9_]*(?:_KEY|_PASS|_PWD|_AUTH)|\b(?:PASS|PWD)|\b\w*[a-z]Pass|\B_auth)`
+	secretName = `(?:[\w.-]*(?i:token|secret|passw(?:or)?d|passphrase|api[_-]?key|credentials?|private[_-]?key|(?:access|account|encryption|signing|master|shared|session)[_-]?key)[\w-]*` +
+		`|\b[A-Z0-9_]*(?:_KEY|_PASS|_PWD|_AUTH)|\b(?:PASS|PWD)|\b\w*[a-z]Pass|[\w.-]*[_-](?i:pass|pwd|auth)\b)`
 	// logValue is one value: quoted, also inside a quoted text, or one word.
 	logValue = `(?:\\+"(?:\\{3,}"|\\[^"\n]|[^\\\n])*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|[^\s"'\\]\S*)`
 )
@@ -56,6 +56,7 @@ var (
 		`\beyJ[\w-]{8,}\.[\w-]{8,}(?:\.[\w-]*)?`, removed,
 		`\bxox[a-z]-[\w-]{10,}|\bxapp-[\w-]+|\bnpm_\w{20,}|\bpypi-[\w-]{16,}|\bsk-[\w-]{16,}`, removed,
 		`\b[srp]k_(?:live|test)_\w+|\bwhsec_\w+|\bhf_\w{20,}|\bdop_v1_\w+|\bhvs\.[\w-]{16,}|\blin_api_\w+`, removed,
+		`(?i)([\w.-]*(?:token|secret|passw(?:or)?d|passphrase|credential)[\w-]*\.[\w.-]*=|[\w.-]*[\w][_-]key=)([^=\s]\S*)`, "${1}"+removed, // NAME=value, whatever the name goes on with
 		`(\bcurl\b[^\n]*?[ \t](?:-u|--user)[ \t=]?)`+logValue, "${1}"+removed,
 		`(\bdocker[ \t]+login\b[^\n]*?[ \t]-p[ \t]?|\bsshpass[ \t]+-p[ \t]?|\bmysql\w*\b[^\n]*?[ \t]-p|\bredis-cli\b[^\n]*?[ \t]-a[ \t]+)`+logValue, "${1}"+removed,
 		`([ \t]-(?:storepass|keypass|passin|passout)[ \t]+)`+logValue, "${1}"+removed,
@@ -68,6 +69,8 @@ var (
 	logNamed  = regexp.MustCompile(`(` + secretName + `["'\\]*)([ \t]*(?:=>|:=|=|:)[ \t]*)(` + logValue + `)([ \t]*->[ \t]*` + logValue + `)?`)
 	logFlag   = regexp.MustCompile(`(\B--?[\w-]*(?i:token|secret|passw(?:or)?d|passphrase|key|credential)[\w-]*[ \t]+)(` + logValue + `)`)
 	logScheme = regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)([A-Za-z0-9+/_.=~-]{8,})`)
+	logUser   = regexp.MustCompile(`([ \t](?:-u|--user)[ \t=]+)([^\s:]+:\S+)`)
+	logUID    = regexp.MustCompile(`:\d+$`) // 1000:1000, or a line of a file
 	logCookie = regexp.MustCompile(`(?i)(cookie["']?[ \t]*:[ \t]*)([^\n]+)`)
 	logPhrase = regexp.MustCompile(`(?i)((?:passw(?:or)?d|passphrase): )([^\s"'\\][^\n]*)`) // it can have spaces
 	logBlock  = regexp.MustCompile(`^([ \t]*).*` + secretName + `["']?[ \t]*[:=][ \t]*(?:[|>][+-]?|<<[-~]?["']?\w+["']?)[ \t]*$`)
@@ -80,6 +83,9 @@ var (
 	keyRun   = regexp.MustCompile(`[A-Za-z0-9+/=]{16,}`)
 	keyHead  = regexp.MustCompile(`^\W*(?:Proc-Type|DEK-Info|Version|Comment|Hash)?(?::.*)?$`)
 	keyTail  = regexp.MustCompile(`^\W*[A-Za-z0-9+/]+={1,2}\W*$|^\W*=[A-Za-z0-9+/]{4}\W*$`)
+
+	passName  = regexp.MustCompile(`(?i)passw(?:or)?d|passphrase`)
+	allDigits = regexp.MustCompile(`^\d+$`)
 
 	// A value that starts so is a sentence about the name, not its value.
 	proseWord = regexp.MustCompile(`^(?i:a|an|the|is|are|was|be|must|should|shall|can|cannot|can't|could|do|does|did|has|have|had|not|no|none|nil|null|undefined|true|false|empty|` +
@@ -114,6 +120,12 @@ func cleanLog(raw string) string {
 	text = unlessProse(logCookie, text)
 	text = noNamed(text)
 	text = unlessProse(logFlag, text)
+	text = logUser.ReplaceAllStringFunc(text, func(m string) string {
+		if logUID.MatchString(m) {
+			return m
+		}
+		return logUser.FindStringSubmatch(m)[1] + removed
+	})
 	text = logScheme.ReplaceAllStringFunc(text, func(m string) string {
 		p := logScheme.FindStringSubmatch(m)
 		if len(p[2]) < 20 && !strings.ContainsAny(p[2], "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ=+/") {
@@ -144,14 +156,13 @@ func noNamed(text string) string {
 		p := logNamed.FindStringSubmatch(m)
 		name, sep, value := p[1], p[2], p[3]
 		tight := sep == "=" && !strings.HasPrefix(value, "=") // NAME=value is an assignment, whatever the value
-		if value == removed || !tight && prose(value) {
-			return m
+		if value != removed && (tight || !prose(value) || passName.MatchString(name) && allDigits.MatchString(value)) {
+			value = removed
 		}
-		out := name + sep + removed
-		if p[4] != "" {
-			out += " -> " + removed
+		if p[4] != "" { // the new value is one, whatever the old one was
+			return name + sep + value + " -> " + removed
 		}
-		return out
+		return name + sep + value
 	})
 }
 
