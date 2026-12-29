@@ -109,7 +109,7 @@ func TestSidebarGroupsAreTheDeskListGroups(t *testing.T) {
 	if len(gs) != 1 || gs[0].group != desklist.Quiet || gs[0].count != 2 {
 		t.Fatalf("groups %+v, want one QUIET group of two", gs)
 	}
-	if !slices.Equal(desklist.GroupNames[:], []string{"NEEDS YOU", "WORKING", "QUIET", "HELD"}) {
+	if !slices.Equal(desklist.GroupNames[:], []string{"NEEDS YOU", "SHIP", "WORKING", "QUIET", "HELD"}) {
 		t.Fatalf("desk list groups %v", desklist.GroupNames)
 	}
 	list := listOf(m)

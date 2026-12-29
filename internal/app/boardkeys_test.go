@@ -94,7 +94,7 @@ func TestPMergesThroughTheConsentBox(t *testing.T) {
 		t.Fatalf("⏎ ran the merge: %+v", boardFake(m).acts())
 	}
 	m = pressOn(m, "p", "y")
-	want := proto.Act{RecID: "ship:" + sh.Repo + "#4556", Which: "secondary", Confirm: "y"}
+	want := proto.Act{RecID: "ship:" + sh.Repo + "#4556", Which: "secondary", Confirm: "y", Text: sh.Pinned()}
 	if acts := boardFake(m).acts(); len(acts) != 1 || acts[0] != want {
 		t.Fatalf("y sent %+v, want %+v", acts, want)
 	}
@@ -142,7 +142,7 @@ func TestTheBoxKeepsWhatItShowed(t *testing.T) {
 		t.Fatalf("the box changed with the state:\n%q\n%q", shown, got)
 	}
 	m = pressOn(m, "y")
-	want := proto.Act{RecID: "ship:" + sh.Repo + "#4556", Which: "secondary", Confirm: "y"}
+	want := proto.Act{RecID: "ship:" + sh.Repo + "#4556", Which: "secondary", Confirm: "y", Text: sh.Pinned()}
 	if acts := boardFake(m).acts(); len(acts) != 1 || acts[0] != want {
 		t.Fatalf("y sent %+v, want %+v", acts, want)
 	}

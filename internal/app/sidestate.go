@@ -16,6 +16,7 @@ type sideState int
 
 const (
 	sideNeed sideState = iota
+	sideShip           // it waits to merge (#743)
 	sideDone
 	sideWork
 	sideBack  // its turn ended, and a shell it left still runs
@@ -27,7 +28,7 @@ const (
 // group is the desk list's group a session in state h sits in: a finished
 // turn, an idle agent and one nothing reads are QUIET.
 func (h sideState) group() int {
-	return [...]int{desklist.Waits, desklist.Quiet, desklist.Working, groupBack, desklist.Quiet, desklist.Quiet, desklist.Held}[h]
+	return [...]int{desklist.Waits, desklist.Ship, desklist.Quiet, desklist.Working, groupBack, desklist.Quiet, desklist.Quiet, desklist.Held}[h]
 }
 
 // head is the name of h's group.
@@ -36,7 +37,7 @@ func (h sideState) head() string { return groupName(h.group()) }
 // String is the state's own word, for a test's words: two states share
 // QUIET.
 func (h sideState) String() string {
-	return [...]string{"needs you", "done", "working", "in background", "no reading", "idle", "held"}[h]
+	return [...]string{"needs you", "in ship", "done", "working", "in background", "no reading", "idle", "held"}[h]
 }
 
 // sideStateOf is the state of a session: the first rule that holds. A park
@@ -63,9 +64,18 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if held && !m.asksNow(s) && !m.goWaitsOn(s) {
 		return sideHeld // the stoker's hold, as the list has it, however old
 	}
+	if g, ok := desklist.SpotGroup(s, m.asksNow(s) || m.goWaitsOn(s)); ok {
+		switch g {
+		case desklist.Ship:
+			return sideShip
+		case desklist.Working:
+			return sideBack // it failed, and a shell of it runs
+		}
+		return sideNeed
+	}
 	back := !s.Busy && (s.Status == sample.StatusShell || s.Status != sample.StatusAgents && len(s.Shells) > 0)
 	if age := s.Age(); age == "cold" || age == "stale" || s.Stopped() {
-		if _, waits := m.shipOf(s, shipWaits); back && waits {
+		if _, waits := m.shipNeeds(s, shipWaits); back && waits {
 			return sideNeed
 		}
 		if back && !s.Stopped() { // a wait of another day is cold; the shell runs on
@@ -85,13 +95,13 @@ func (m Model) sideStateOf(s sample.Session) sideState {
 	if _, waits := m.waitOf(s); waits && !back { // a turn that ended with a shell left asks nothing: asksNow is above
 		return sideNeed
 	}
-	if _, ok := m.shipOf(s, shipWaits); ok {
+	if _, ok := m.shipNeeds(s, shipWaits); ok {
 		return sideNeed
 	}
 	if back { // a stuck pull request may be what the shell works on; the row says it
 		return sideBack
 	}
-	if _, ok := m.shipOf(s, shipStuck); ok {
+	if _, ok := m.shipNeeds(s, shipStuck); ok {
 		return sideNeed
 	}
 	if s.Status == "" {

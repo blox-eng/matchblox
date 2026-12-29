@@ -60,6 +60,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/hosts"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/login"
+	"github.com/blox-eng/matchblox/internal/mergeq"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/numbers"
 	"github.com/blox-eng/matchblox/internal/panes"
@@ -1072,7 +1073,8 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.PeerLog = filepath.Join(filepath.Dir(s.StatePath), "peers.jsonl")
 	s.LearnRun = service.RunHeadless
 	openStores(s, filepath.Dir(s.StatePath), os.Stderr)
-	s.Ships = shipsSource(cfg, filepath.Dir(s.StatePath))
+	s.Ships, s.ShipsSoon = shipsSource(cfg, filepath.Dir(s.StatePath))
+	s.GHLog = ships.JobLog
 	if home, err := os.UserHomeDir(); err == nil {
 		opts := scanOpts(cfg, home)
 		s.Find = func(ctx context.Context, roots []string, skip, named map[string]bool) gitscan.Result {
@@ -1427,13 +1429,13 @@ func gitSource(cfg config.Config) service.GitSource {
 		return scanner.Scan(ctx, in)
 	}
 }
-func shipsSource(cfg config.Config, dir string) service.ShipsSource {
+func shipsSource(cfg config.Config, dir string) (read service.ShipsSource, soon func()) {
 	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitread.Run, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy, Targets: cfg.Ships.Targets}
 	return func(ctx context.Context, sessions []sample.Session, git *gitscan.Report) ships.Report {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
 		return t.Scan(ctx, ships.Input{Sessions: sessions, Git: git})
-	}
+	}, t.Soon
 }
 
 func newSampler(cfg config.Config, root string) *sample.Sampler {
@@ -1656,6 +1658,13 @@ func openStores(s *service.Service, dir string, stderr io.Writer) {
 		err = restartAfter(err)
 		_, _ = fmt.Fprintln(stderr, "matchblox: the order by hand is off:", err)
 		s.StoreOff("place", err)
+	}
+	if q, err := mergeq.Open(dir); err == nil {
+		s.MergeQ = q
+	} else {
+		err = restartAfter(err)
+		_, _ = fmt.Fprintln(stderr, "matchblox: the merge queue is off:", err)
+		s.StoreOff("mergeq", err)
 	}
 	if g, err := segments.Open(dir); err == nil {
 		s.Segments = g

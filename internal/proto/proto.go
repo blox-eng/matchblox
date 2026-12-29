@@ -20,6 +20,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/panes"
 	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/stoker"
@@ -155,6 +156,13 @@ const ReadChat = "chat"
 
 // ReadsChat: the client that said h opens chat streams.
 func (h Hello) ReadsChat() bool { return slices.Contains(h.Reads, ReadChat) }
+
+// ReadShip, in a hello's Reads: the client draws the group SHIP. One that
+// does not name it gets the groups that were before the merge queue.
+const ReadShip = "ship"
+
+// ReadsShip: the client that said h draws the group SHIP.
+func (h Hello) ReadsShip() bool { return slices.Contains(h.Reads, ReadShip) }
 
 // QuestionChanged refuses an answer to a menu that is not the one the
 // owner saw: the console, Pocket and a notification all say it.
@@ -439,6 +447,34 @@ type ReviewComments struct {
 // own place in the list: Text is the place, a number above 0, higher
 // first.
 const PlacePrefix = "place:"
+
+// MergePrefix starts a phone's act that merges the pull request of the
+// session in the pane after it, the first of its repository in SHIP: Text
+// is a ShipMerge, Confirm "y". No other client sends it.
+const MergePrefix = "merge:"
+
+// SendFailurePrefix starts a phone's act that sends the failed check of the
+// session in the pane after it to that session, with the end of its log;
+// Confirm "y". No other client sends it.
+const SendFailurePrefix = "send-failure:"
+
+// ShipMerge is what the person confirmed: the pull request, the branch it
+// goes into and the head commit they saw. Nothing merges at another one.
+type ShipMerge struct {
+	Number int    `json:"number"`
+	Repo   string `json:"repo"`
+	Base   string `json:"base"`
+	Head   string `json:"head"`
+}
+
+// QueuePrefix starts an act that puts the session in the pane after it in
+// the merge queue (Text on) or takes it out (off). QueuePlacePrefix gives
+// it a place there, the person's own order: Text is a number above 0,
+// higher first.
+const (
+	QueuePrefix      = "queue:"
+	QueuePlacePrefix = "queue-place:"
+)
 
 // SwitchNowPrefix starts an act that switches the pane after it at once,
 // with no record refresh first.
@@ -788,6 +824,11 @@ func RepoOf(r *GitReport, cwd string) (repoPath, worktreePath string, ok bool) {
 // ShipsOf is ships.Of: the console finds a session's ships as the
 // service, the CLI and the stoker do.
 func ShipsOf(all []Ship, pane, id string) []Ship { return ships.Of(all, pane, id) }
+
+// LeadingShip is ships.Leading, and MergingShip ships.Merging: a row, the
+// CLI, the service and the stoker name one pull request.
+func LeadingShip(all []Ship, x sample.Session) (Ship, bool) { return ships.Leading(all, x) }
+func MergingShip(all []Ship, x sample.Session) (Ship, bool) { return ships.Merging(all, x) }
 
 // ShipDrives is ships.Drives.
 func ShipDrives(sh Ship, pane, id string) bool { return ships.Drives(sh, pane, id) }

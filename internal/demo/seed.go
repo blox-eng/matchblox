@@ -65,9 +65,15 @@ func demoShips(_ context.Context, sessions []sample.Session, _ *gitscan.Report) 
 	}
 	waits := ship(214, "ember-billing", "Invoice export as CSV and PDF", ships.WaitsForYou, "merge?", "green · waits for your merge", ships.StageGreen, 6*time.Minute)
 	waits.Merge = []string{"gh", "pr", "merge", "214", "--squash", "-R", waits.Repo}
-	return ships.Report{At: fixtureNow, InFlight: 3, Ships: []ships.Ship{
+	waits.CanMerge, waits.Head = true, "4f1c2ab"
+	ready := ship(223, "wick-mobile", "Pull to refresh", ships.WaitsForYou, "merge?", "green · waits for your merge", ships.StageGreen, 2*time.Minute)
+	ready.Merge = []string{"gh", "pr", "merge", "223", "--squash", "-R", ready.Repo}
+	ready.CanMerge, ready.Head = true, "9b07d1e"
+	late := ship(221, "cinder-ci", "Cache the toolchain", ships.Stuck, "behind", "behind main", ships.StageGreen, 9*time.Minute)
+	late.OnlyBehind = true
+	return ships.Report{At: fixtureNow, InFlight: 5, Ships: []ships.Ship{
 		ship(219, "hearth-api", "Rate limits on the public API", ships.Running, "ci 6/9", "CI · 6 of 9 jobs", ships.StageCI, 4*time.Minute),
-		waits,
+		waits, ready, late,
 		ship(205, "flint-auth", "Refresh tokens that rotate", ships.Stuck, "conflicts", "conflicts with main", ships.StageCI, 40*time.Minute),
 		ship(198, "spark-docs", "The 1.0 docs", ships.Done, "live", "live", ships.StageLive, 2*time.Hour),
 	}}

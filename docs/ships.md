@@ -121,16 +121,64 @@ it in the [config](config.md):
 "owner/name" = ["develop"]
 ```
 
-A ship that waits for your merge, or is stuck while its session does not
-work and left no shell running, puts the session in `NEEDS YOU`. See [The list](console.md#the-list).
+A ship that is stuck while its session does not work and left no shell
+running puts the session in `NEEDS YOU`. One that is ready to merge puts it
+in `SHIP`. See [The list](console.md#the-list).
+
+## The merge queue
+
+`SHIP` is the group of the work that waits to merge, in the order it merges:
+
+```
+SHIP · 3
+1 ✻ kindle-web     #214 merge?
+2 ✻ ember-billing  #219 behind
+3 ✻ flint-auth     #205 ci 14/30   1 of 5
+```
+
+A row is one session, and names its **next pull request**: one that can
+merge now, else one that is only behind, else one whose checks run. Of two
+alike, the lower number goes first. `1 of 5` says that five are open.
+In the console, the session's own number stays at the left of its turn:
+`⌥1` … `⌥9` go to that one. A narrow list leaves out `1 of 5`, and the
+opened row says it.
+
+- **In by itself:** the next pull request can merge now, or is only behind.
+- **It stays** while the pull request is open, also overnight, during new
+  checks and when the plan's limit stops the agent. A merge needs no agent.
+- **Out by itself:** the pull request is live, merged with no deploy that
+  matchblox knows, or closed, and no other is ready. While a deploy runs, the
+  row stays last, with `deploying`.
+- **By hand:** `S` in the list, or `Add to SHIP` and `Take out of SHIP` in the
+  app. A row that you put in and that is not ready says why: `draft`,
+  `review`, `after #214`. One that you take out stays out for each pull
+  request that was ready then, also after a push: one that gets ready later
+  brings it in again. A session with no open pull request cannot go in.
+- **A stack** comes in from the bottom. The next slice comes in when the one
+  under it merges.
+
+The first rule that tells two rows apart decides their order:
+
+1. your own order: a drag inside `SHIP` in the Mac app;
+2. one that can merge, or is only behind, before one that cannot merge yet;
+3. one that other open pull requests are built on;
+4. one that can merge now, before one that is behind;
+5. the one that shares the fewest changed files with the others of its
+   repository in `SHIP`;
+6. the one that was ready first.
+
+The sidebar of the session in the app says its place and the rule that
+decided it, such as `2 in SHIP · your order`. A merge from the app is in
+[The session's sidebar](phone.md#the-sessions-sidebar).
 
 | Key | What it does |
 |---|---|
-| `p` | In the list, merges the chosen session's leading ship when it waits for your merge: a box shows `gh pr merge <n> --squash --match-head-commit <sha>` (the repository's merge method, pinned to the commit that was read), and a typed `y` runs it. It is offered only on a read from the last two minutes. On any other session it says `no ship of <name> waits for a merge`. |
+| `p` | In the list, merges the chosen session's next pull request when it waits for your merge, whatever its place in `SHIP`: a box shows `gh pr merge <n> --squash --match-head-commit <sha>` (the repository's merge method, pinned to the commit that was read), and a typed `y` runs it. It is offered only on a read from the last two minutes. On any other session it says `no ship of <name> waits for a merge`. |
+| `S` | In the list, puts the chosen session in `SHIP`, or takes it out. |
 | `Ctrl+O` | Goes into the pane of the session that drives the ship, to tell it what to do. |
 
-`matchblox merge <who>` is the CLI twin of `p`: it merges the same leading
-ship of the session, with the same merge words, and it refuses with the same
+`matchblox merge <who>` is the CLI twin of `p`: it merges the same pull
+request of the session, with the same merge words, and it refuses with the same
 words (`no ship of <name> waits for a merge`).
 
 `x` kills the match. It never merges. The session's menu (`m`) copies the

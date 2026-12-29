@@ -303,7 +303,7 @@ struct NeedsYouView: View {
 
     private func rowView(_ row: NeedsYouModel.Row, branch: String = "", chain: PhoneChain? = nil) -> some View {
         let s = row.session
-        let line = RowText.line(s)
+        let line = RowText.spoken(s)
         return SessionRow(row: row, place: RowText.place(s, now: model.now), away: model.away(row), branch: branch,
                           chain: chain)
             .equatable()
@@ -621,6 +621,12 @@ struct SessionRow: View, Equatable {
                 Text(branch)
                     .font(.footnote)
                     .foregroundStyle(Theme.faint)
+                    .accessibilityHidden(true)
+            }
+            if let turn = RowText.turn(s) {
+                Text("\(turn.n)")
+                    .font(.footnote.monospacedDigit().bold())
+                    .foregroundStyle(Theme.fg)
                     .accessibilityHidden(true)
             }
             RowText.mark(s.agent)

@@ -300,6 +300,7 @@ final class NeedsYouModel {
         var out: [Shown] = []
         var run: [PhoneSession] = []
         var runLink = -1
+        var turns = DeskList.Turns()
         func flush() {
             guard !run.isEmpty else { return }
             let chains = links.first { $0.id == runLink }?.state?.chains ?? []
@@ -315,7 +316,7 @@ final class NeedsYouModel {
                     flush()
                     runLink = row.link
                 }
-                run.append(row.session)
+                run.append(turns.next(row.session, link: row.link))
             case .review(let review):
                 flush()
                 out.append(.review(review))
@@ -358,10 +359,12 @@ final class NeedsYouModel {
         }
         guard let u = units.firstIndex(where: { $0.at == start }) else { return nil }
         let dest = units.filter { $0.at < to }.count
-        let places = units.map { $0.sessions.map(\.place).max() ?? 0 }
+        // In SHIP a drag orders the merges, and no other group.
+        let ships = section.name == DeskList.ship
+        let places = units.map { $0.sessions.map { ships ? $0.ship?.place ?? 0 : $0.place }.max() ?? 0 }
         for (index, place) in Places.moves(places, from: u, to: dest) {
             for s in units[index].sessions {
-                let outcome = await send(.place(s, at: place), for: Row(link: link, session: s), what: "move")
+                let outcome = await send(ships ? .queuePlace(s, at: place) : .place(s, at: place), for: Row(link: link, session: s), what: "move")
                 switch outcome {
                 case .sent: continue
                 case .gone: return "That session ended"

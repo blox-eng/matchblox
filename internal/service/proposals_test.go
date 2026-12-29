@@ -212,10 +212,10 @@ func TestProposalReachesPocket(t *testing.T) {
 	w.s.mu.Lock()
 	w.s.have = true
 	w.s.mu.Unlock()
-	if st, _ := w.s.phoneStateFor(false, nil, ""); len(st.Proposals) != 0 {
+	if st, _ := w.s.phoneStateFor(phoneReads{}, nil, ""); len(st.Proposals) != 0 {
 		t.Fatalf("a phone that does not read reviews gets %+v", st.Proposals)
 	}
-	st, ok := w.s.phoneStateFor(true, nil, "")
+	st, ok := w.s.phoneStateFor(phoneReads{reviews: true}, nil, "")
 	if !ok || len(st.Proposals) != 1 {
 		t.Fatalf("the phone gets %+v", st.Proposals)
 	}

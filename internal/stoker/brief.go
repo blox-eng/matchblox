@@ -264,13 +264,13 @@ func (bd Board) write(b *strings.Builder) {
 }
 
 // shipOfPane is the ship a session drives that the console's row leads
-// with (ships.Of).
+// with (ships.Leading).
 func shipOfPane(rep *ships.Report, x sample.Session) *ships.Ship {
 	if rep == nil {
 		return nil
 	}
-	if ss := ships.Of(rep.Ships, x.Pane, x.SessionID); len(ss) > 0 {
-		return &ss[0]
+	if sh, ok := ships.Leading(rep.Ships, x); ok {
+		return &sh
 	}
 	return nil
 }

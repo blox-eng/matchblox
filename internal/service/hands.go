@@ -15,7 +15,7 @@ import (
 )
 
 // paneActs are the acts that name a pane after the colon.
-var paneActs = []string{"message:", proto.PastePrefix, proto.PickPrefix, proto.ChoosePrefix, "answer:", "compact:", "hold:", "release:", "park:", proto.PlacePrefix, memRecoverPrefix, "kill:", "rename:", "switch:", proto.SwitchNowPrefix, proto.KeysPrefix}
+var paneActs = []string{"message:", proto.PastePrefix, proto.PickPrefix, proto.ChoosePrefix, "answer:", "compact:", "hold:", "release:", "park:", proto.PlacePrefix, proto.QueuePrefix, proto.QueuePlacePrefix, memRecoverPrefix, "kill:", "rename:", "switch:", proto.SwitchNowPrefix, proto.KeysPrefix}
 
 // typedPane is the pane a message, a paste, an answer, a pick or a
 // choice types into.
@@ -94,6 +94,15 @@ func (s *Service) orderable(u *stokerUnit, a proto.Act) error {
 	if a.RecID == proto.HostUpdateAct {
 		return errors.New("the stoker does not update matchblox: u on Hosts is yours")
 	}
+	if queuesOne(a.RecID) {
+		return errors.New(noQueueMove)
+	}
+	if strings.HasPrefix(a.RecID, proto.SendFailurePrefix) {
+		return errors.New("the stoker sends no failure this way: matchblox message is its own")
+	}
+	if strings.HasPrefix(a.RecID, proto.MergePrefix) {
+		return errors.New(noStokerMerge)
+	}
 	if strings.HasPrefix(a.RecID, "door:") {
 		return errors.New("the stoker opens no door: the doors are yours")
 	}
@@ -111,7 +120,7 @@ func (s *Service) orderable(u *stokerUnit, a proto.Act) error {
 	}
 	if strings.HasPrefix(a.RecID, "ship:") {
 		// The merge runs gh in the service, past the guard of the stoker's panes.
-		return errors.New("the stoker does not merge: p is yours")
+		return errors.New(noStokerMerge)
 	}
 	m := u.store.Mode()
 	if counts && !m.On {

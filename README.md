@@ -85,7 +85,7 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
 ## What it shows
 
 - **Every agent, one chat**: the list at the left puts each match in a
-  group, `NEEDS YOU`, `WORKING`, `IN BACKGROUND`, `QUIET` or `HELD`, with what needs you on
+  group, `NEEDS YOU`, `SHIP`, `WORKING`, `IN BACKGROUND`, `QUIET` or `HELD`, with what needs you on
   top. A `✓` is a turn that ended. The header counts what needs you: `● 3 need you`. A match for each:
   `╿` struck when it needs you, `✦` burning while it works, `╵` burnt out
   at rest. Its row says what it asks, its pull request and its chain.

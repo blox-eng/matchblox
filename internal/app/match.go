@@ -248,7 +248,7 @@ func (m Model) sideMatch(s sample.Session, h sideState) string {
 func (m Model) stateMark(h sideState) (string, lipgloss.Style) {
 	mk, ch, c := m.marks(), "╿", m.marks().Head
 	switch h {
-	case sideDone:
+	case sideDone, sideShip:
 		ch, c = "✓", mk.Ember
 	case sideWork:
 		ch, c = "✦", mk.Flame

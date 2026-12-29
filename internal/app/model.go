@@ -436,13 +436,14 @@ type Model struct {
 	homeRules    []review.Proposal     // this host's rules the owner's like comments ask for
 	rulePlace    map[string]int        // the place picked on each rule card, by its id; copied on write
 	chains       *state.ChainsView
-	chainIx      desklist.Index  // worked out in refresh
-	drawn        []desklist.Row  // the list as refresh last drew it
-	listKeyAt    time.Time       // the last key in the sessions list
-	listSettle   desklist.Settle // the list's order waits until it is still
-	settleWait   time.Duration   // how long until the settled order may change
-	settleArmed  bool            // a settleMsg is on its way
-	room         *room           // the chain room on screen; nil when none
+	chainIx      desklist.Index                      // worked out in refresh
+	drawn        []desklist.Row                      // the list as refresh last drew it
+	shipAt       map[desklist.Key]desklist.ShipPlace // the turns in SHIP, of drawn
+	listKeyAt    time.Time                           // the last key in the sessions list
+	listSettle   desklist.Settle                     // the list's order waits until it is still
+	settleWait   time.Duration                       // how long until the settled order may change
+	settleArmed  bool                                // a settleMsg is on its way
+	room         *room                               // the chain room on screen; nil when none
 	reasons      map[string]proto.IdleReason
 	agents       []string                          // the agents a new session can start on the host
 	renames      map[string]string                 // the names sessions take at their next rest, by pane

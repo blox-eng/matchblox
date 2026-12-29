@@ -180,6 +180,13 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 	if device == "" {
 		return proto.Result{Err: phoneOnlyPicks}, true
 	}
+	// The pairing is asked for again, as the act comes.
+	if ofTheQueue(prefix) && !s.pairedPhone(device) {
+		return refuseText(notPaired), true
+	}
+	if ofTheQueue(prefix) && prefix != proto.QueuePlacePrefix && host != "" {
+		return refuseText(phoneOnThisMachine), true
+	}
 	id := a.ID
 	if id == "" && rowAct(prefix) {
 		return proto.Result{Err: notOnList}, true
@@ -192,6 +199,14 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		// The host checks the agent again as it acts: a desk's view of
 		// another machine lags it.
 		a.PID, a.Start = x.PID, x.Start
+	}
+	switch prefix { // no other caller reaches these two
+	case proto.MergePrefix:
+		return s.mergeFirst(ctx, device, x, a), true
+	case proto.SendFailurePrefix:
+		res := s.sendFailure(ctx, x, a)
+		s.usedBy(a, res, false)
+		return res, true
 	}
 	switch {
 	case prefix == "park:" && a.Text != "on" && a.Text != "off":
@@ -238,7 +253,13 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 
 // rowAct: a phone's act of prefix names its row's session by its id.
 func rowAct(prefix string) bool {
-	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix
+	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix || ofTheQueue(prefix)
+}
+
+// ofTheQueue: a phone's act of prefix is one of the merge queue: a move, a
+// merge, or a failure that goes to its agent.
+func ofTheQueue(prefix string) bool {
+	return queuesOne(prefix) || prefix == proto.MergePrefix || prefix == proto.SendFailurePrefix
 }
 
 // phonePaneActOf is phonePaneAct for a, as the phone names its host.
@@ -252,7 +273,7 @@ func phonePaneActOf(a proto.Act) (prefix, pane string, ok bool) {
 // and an answer on another machine (this machine's answers keep their own
 // checks).
 func phonePaneAct(recID string, relayed bool) (prefix, pane string) {
-	prefixes := []string{"park:", "snooze:", "kill:", proto.PlacePrefix}
+	prefixes := []string{"park:", "snooze:", "kill:", proto.PlacePrefix, proto.QueuePrefix, proto.QueuePlacePrefix, proto.MergePrefix, proto.SendFailurePrefix}
 	if relayed {
 		prefixes = append(prefixes, proto.PickPrefix, proto.ChoosePrefix)
 	}

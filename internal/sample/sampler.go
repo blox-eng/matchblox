@@ -43,14 +43,16 @@ type Session struct {
 	// Place is the person's own place for the session, as its host keeps
 	// it (internal/place): higher first, ahead of use inside a group. 0:
 	// not placed.
-	Place  float64 `json:"place,omitempty"`
-	PID    int     `json:"pid"`
-	Start  uint64  `json:"start_ticks"` // /proc/<pid>/stat field 22: tells a reused pid apart
-	Pane   string  `json:"pane"`
-	Target string  `json:"target"`
-	Tab    string  `json:"tab"` // tmux window name
-	Name   string  `json:"name"`
-	Agent  string  `json:"agent"` // the command it was found by: claude, codex, opencode, ...
+	Place float64 `json:"place,omitempty"`
+	// Ship is the session's place in the merge queue; nil: none is kept.
+	Ship   *ShipSpot `json:"ship_spot,omitempty"`
+	PID    int       `json:"pid"`
+	Start  uint64    `json:"start_ticks"` // /proc/<pid>/stat field 22: tells a reused pid apart
+	Pane   string    `json:"pane"`
+	Target string    `json:"target"`
+	Tab    string    `json:"tab"` // tmux window name
+	Name   string    `json:"name"`
+	Agent  string    `json:"agent"` // the command it was found by: claude, codex, opencode, ...
 	// Version is the agent's version, read from its install path or its
 	// session file; VersionWhy says why it is empty.
 	Version    string `json:"version,omitempty"`

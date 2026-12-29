@@ -212,7 +212,7 @@ public actor PhoneStream {
                 out.yield(.outdated(version < Self.version ? .host : .pocket))
                 return false
             }
-            guard let data = Self.line(OutEnvelope(kind: "hello", id: nil, body: PhoneHello(version: Self.version, client: "phone", reads: ["review", "chat"]))) else {
+            guard let data = Self.line(OutEnvelope(kind: "hello", id: nil, body: PhoneHello(version: Self.version, client: "phone", reads: ["review", "chat", "ship"]))) else {
                 return false
             }
             await write(data)

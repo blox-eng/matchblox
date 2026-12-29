@@ -15,6 +15,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/queue"
 	"github.com/blox-eng/matchblox/internal/sample"
+	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // twoHosts is the desk list's fixture: desk, the machine that builds the
@@ -282,5 +283,27 @@ func TestIslandLeavesAHeldSessionOut(t *testing.T) {
 	got := Island(d, nil, named, fp, n, t0)
 	if got.Need != 0 || got.Wait != 0 || len(got.Needs) != 0 || got.Top != nil || got.Dots != "" {
 		t.Fatalf("need %d wait %d needs %+v top %+v dots %q, want none", got.Need, got.Wait, got.Needs, got.Top, got.Dots)
+	}
+}
+
+// TestShipRowsWaitForNobody: work that is ready to merge asks nothing. It
+// has the dot of a finished turn, counts in no wait, and leads the island
+// only when no session works; one that failed needs the person.
+func TestShipRowsWaitForNobody(t *testing.T) {
+	in := func(spot string, more ...sample.Session) ContentState {
+		x := sample.Session{Name: "kindle-web", SessionID: "s1", PID: 5_000_001, Status: "idle", Idle: time.Minute, Ship: &sample.ShipSpot{State: spot, Number: 214, Can: true}}
+		doc := state.Doc{}
+		doc.Sessions = append([]sample.Session{x}, more...)
+		return Island(doc, nil, named, fp, openNumbers(t, t.TempDir()), t0)
+	}
+	if cs := in("in"); cs.Wait != 0 || cs.Need != 0 || cs.Dots != "d" || cs.Top == nil || cs.Top.State != "done" {
+		t.Errorf("ready: wait %d, need %d, dots %q, top %+v", cs.Wait, cs.Need, cs.Dots, cs.Top)
+	}
+	if cs := in("failed"); cs.Need != 1 {
+		t.Errorf("failed: need %d", cs.Need)
+	}
+	works := sample.Session{Name: "hearth-api", SessionID: "s2", PID: 5_000_002, Status: "busy", Busy: true}
+	if cs := in("in", works); cs.Top == nil || cs.Top.State != "burns" || cs.Burn != 1 {
+		t.Errorf("beside one that works: top %+v, burn %d", cs.Top, cs.Burn)
 	}
 }

@@ -40,8 +40,10 @@ type trackOut struct {
 	Word     string // the state in a word or two, for a row of the list
 	Untested bool   // nothing is there to check it
 	Failed   string // the failed check's name
-	Stages   [5]Stage
-	LiveAt   time.Time // when it was done
+	// OnlyBehind: an update of its branch is all it needs to merge.
+	OnlyBehind bool
+	Stages     [5]Stage
+	LiveAt     time.Time // when it was done
 }
 
 // NoteWaitsForMerge is the note of a ship that is green and only waits for
@@ -111,6 +113,7 @@ func openTrack(t *trackOut, f facts, green bool, now time.Time) {
 		}
 	case f.MergeState == "BEHIND":
 		t.Kind, t.Word, t.Note = Stuck, "behind", "behind "+base
+		t.OnlyBehind = (green || f.Checks.Total == 0) && !f.Draft && f.Review != "REVIEW_REQUIRED" && f.Review != "CHANGES_REQUESTED"
 	case f.Draft:
 		t.Kind, t.Word, t.Note = Running, "draft", "draft"
 	case t.Stage == StageCI:
@@ -135,6 +138,21 @@ func openTrack(t *trackOut, f facts, green bool, now time.Time) {
 	default:
 		t.Kind, t.Word, t.Note = WaitsForYou, "merge?", NoteWaitsForMerge
 	}
+}
+
+// beside is what holds a pull request that is behind, beside that.
+func beside(f facts) string {
+	switch {
+	case f.Draft:
+		return "draft"
+	case f.Review == "CHANGES_REQUESTED":
+		return "changes"
+	case f.Review == "REVIEW_REQUIRED":
+		return "review"
+	case f.Checks.Completed < f.Checks.Total:
+		return fmt.Sprintf("ci %d/%d", f.Checks.Completed, f.Checks.Total)
+	}
+	return ""
 }
 
 // mergedTrack is done when every run on the merge commit finished and none

@@ -15,6 +15,24 @@ All notable changes to matchblox are in this file. The format follows
   Pocket. A line marks what is new since you looked, and the head shows
   `context 72%`.
 
+## [0.97.0] - 2026-12-29
+
+### Added
+
+- **Merge finished work in order.** The work that waits to merge has its own
+  group, `SHIP`, under `NEEDS YOU`, on the console, Pocket and the Mac. Each
+  row has its number and names the pull request that merges next. `S` puts a
+  session in or takes it out, and a drag in the Mac app sets your own order.
+- **Merge from Pocket and the Mac.** The first of each repository has
+  `Merge #214` in its sidebar. Face ID or Touch ID confirms it, and exactly
+  the commit on the sheet merges. For a failed check, `Send the failure`
+  gives the agent its name, its link and the end of its log.
+
+### Changed
+
+- **`NEEDS YOU` counts no ready merges.** The count, on the phone's island
+  too, now means questions, failures and reviews.
+
 ## [0.96.0] - 2026-12-28
 
 ### Added
@@ -3077,7 +3095,8 @@ the host, over SSH and from a phone.
   version, and `matchblox version` names it.
 - **Docs** at [docs.matchblox.com](https://docs.matchblox.com).
 
-[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.96.0...HEAD
+[Unreleased]: https://github.com/blox-eng/matchblox/compare/v0.97.0...HEAD
+[0.97.0]: https://github.com/blox-eng/matchblox/compare/v0.96.0...v0.97.0
 [0.96.0]: https://github.com/blox-eng/matchblox/compare/v0.95.1...v0.96.0
 [0.95.1]: https://github.com/blox-eng/matchblox/compare/v0.95.0...v0.95.1
 [0.95.0]: https://github.com/blox-eng/matchblox/compare/v0.94.0...v0.95.0

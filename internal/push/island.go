@@ -21,7 +21,8 @@ import (
 // lead and never count.
 //
 // The top is the first row that waits for the person, on any machine; with
-// none, the first that works; then the first quiet or held one. A row
+// none, the first that works; then the first that waits to merge, quiet or
+// held. A row
 // counts by its own need, not its chain's, and leads only with a session
 // id, which its number needs.
 //
@@ -91,8 +92,12 @@ func Island(doc state.Doc, machines []desklist.HostState, tag func(name string) 
 		if st == "out" && (cs.Back.IsZero() || s.Out.Before(cs.Back)) {
 			cs.Back = s.Out.UTC()
 		}
-		if s.SessionID != "" && own < leadRank {
-			lead, leadState, leadRank = &rows[i], st, own
+		rank := own
+		if own == desklist.Ship {
+			rank = desklist.Quiet // it asks nothing and does not work
+		}
+		if s.SessionID != "" && rank < leadRank {
+			lead, leadState, leadRank = &rows[i], st, rank
 		}
 	}
 	cs.Dots, cs.More = capDots(dots)
@@ -188,13 +193,15 @@ func rowState(r desklist.Row, d state.Doc, ix desklist.Index) (st string, own in
 	it, queued = waitOf(d.Queue, s)
 	_, held := desklist.HoldOf(d.Holds, s)
 	_, head := ix.HeadRow(s)
-	own = desklist.GroupOf(s, held, head, queued)
+	own = desklist.GroupOf(s, held, head, it, queued)
 	switch own {
 	case desklist.Waits:
 		st = "done"
 		if r.Asks || queued && waits(it) {
 			st = "waits"
 		}
+	case desklist.Ship:
+		st = "done"
 	case desklist.Working:
 		st = "burns"
 	case desklist.Quiet:

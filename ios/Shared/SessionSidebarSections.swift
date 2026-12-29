@@ -2,13 +2,16 @@ import MatchbloxKit
 import SwiftUI
 
 /// The sidebar's Agent, Change and Ship sections, as `SessionSidebarModel` words them.
-/// `handoff` sits under Agent. The next act is the one gold button, under Change; with no
-/// `onNext` there is none. `onRetry` is set while the host's answer did not come.
+/// `handoff` sits under Agent. The next act is the one gold button, and the other acts are plain
+/// ones, each under the section it is about. `onQueue` puts the session in SHIP or takes it out,
+/// and `note` is what came of the last act. `onRetry` is set while the host's answer did not come.
 struct SessionSidebarSections<Handoff: View>: View {
     let model: SessionSidebarModel
     /// The running agent's mark, before the Agent section's first line.
     var agentMark: String?
-    var onNext: ((SessionSidebarModel.NextAct) -> Void)?
+    let onNext: (SessionSidebarModel.NextAct) -> Void
+    var onQueue: ((Bool) -> Void)?
+    var note: String?
     var onRetry: (() -> Void)?
     @ViewBuilder var handoff: () -> Handoff
 
@@ -27,11 +30,29 @@ struct SessionSidebarSections<Handoff: View>: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("chat-context-retry")
             }
-            if let next = model.next, let onNext {
-                HandoffGoldButton(title: next.title, id: "chat-context-next") { onNext(next) }
-            }
+            acts(ships: false)
             Divider()
             section(model.ship, mark: nil)
+            acts(ships: true)
+            if let on = model.queues, let onQueue {
+                HandoffPlainButton(title: on ? "Add to SHIP" : "Take out of SHIP", id: "chat-context-queue") { onQueue(on) }
+            }
+            if let note {
+                Text(note)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+                    .accessibilityIdentifier("chat-context-note")
+            }
+        }
+    }
+
+    /// The buttons of one section: gold for the next act, plain for the others.
+    @ViewBuilder private func acts(ships: Bool) -> some View {
+        if let next = model.next, next.ships == ships {
+            HandoffGoldButton(title: next.title, id: "chat-context-next") { onNext(next) }
+        }
+        ForEach(model.others.filter { $0.ships == ships }, id: \.self) { act in
+            HandoffPlainButton(title: act.title, id: "chat-context-other") { onNext(act) }
         }
     }
 

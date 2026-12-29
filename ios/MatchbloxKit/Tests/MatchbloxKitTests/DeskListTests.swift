@@ -164,4 +164,45 @@ final class DeskListTests: XCTestCase {
         let rows: [DeskList.Entry<String>] = [.session(row("api", "desk", "WORKING")), .review("x")]
         XCTAssertEqual(DeskList.under(rows, ready: [], session: { $0 }), rows)
     }
+
+    /// SHIP stands under NEEDS YOU. A desk older than it sends no such group, and the others
+    /// keep their places.
+    func testShipStandsUnderNeedsYou() {
+        XCTAssertEqual(DeskList.place("SHIP", among: ["NEEDS YOU", "WORKING", "QUIET", "HELD"]), 1)
+        XCTAssertEqual(DeskList.place("SHIP", among: ["WORKING", "QUIET"]), 0)
+        XCTAssertEqual(DeskList.place("WORKING", among: ["NEEDS YOU", "SHIP", "QUIET"]), 2)
+        XCTAssertEqual(DeskList.place("QUIET", among: ["NEEDS YOU", "WORKING", "HELD"]), 2)
+        XCTAssertNotNil(IslandLook.dot(ofGroup: "SHIP"))
+    }
+
+    /// A row of SHIP carries its place and its pull request, there and back.
+    func testARowOfShipIsRead() throws {
+        let line = #"{"id":"a1","pane":"%1","name":"kindle-web","host":"desk","word":"idle","group":"SHIP","ship":{"n":3,"number":205,"word":"ci 14/30","open":5,"place":2500,"old":"2026-12-29T14:33:00Z"}}"#
+        let row = try JSONDecoder().decode(PhoneSession.self, from: Data(line.utf8))
+        let ship = try XCTUnwrap(row.ship)
+        XCTAssertEqual(ship.line, "#205 ci 14/30 · 1 of 5")
+        XCTAssertEqual(ship.spoken(at: 3), "3 in SHIP, #205, ci 14/30, 5 open")
+        XCTAssertEqual(ship.place, 2500)
+        XCTAssertNotNil(ship.old)
+        XCTAssertEqual(try JSONDecoder().decode(PhoneSession.self, from: JSONEncoder().encode(row)), row)
+        XCTAssertEqual(PhoneShip(number: 214, word: "merge?", can: true).spoken(at: 1), "1 in SHIP, #214, can merge")
+    }
+
+    /// A list held under the finger keeps its rows, and its numbers run from the top.
+    func testTheNumbersAreOfTheRowsAsDrawn() {
+        func waits(_ name: String, _ n: Int) -> PhoneSession {
+            var s = row(name, "desk", "SHIP")
+            s.ship = PhoneShip(n: n, number: 200 + n, word: "merge?", can: true)
+            return s
+        }
+        let held = ListHold.order(
+            shown: [ListHold.Group(name: "SHIP", ids: ["a", "b", "c"])], fresh: [ListHold.Group(name: "SHIP", ids: ["c", "a", "b"])]
+        )
+        XCTAssertEqual(held[0].ids, ["a", "b", "c"])
+        let fresh = ["c": waits("c", 1), "a": waits("a", 2), "b": waits("b", 3)]
+        var turns = DeskList.Turns()
+        XCTAssertEqual(held[0].ids.compactMap { fresh[$0].map { turns.next($0, link: 0).ship?.n ?? 0 } }, [1, 2, 3])
+        XCTAssertEqual(turns.next(waits("z", 9), link: 1).ship?.n, 1, "another paired desk has its own order")
+        XCTAssertNil(turns.next(row("q", "desk", "QUIET"), link: 0).ship)
+    }
 }

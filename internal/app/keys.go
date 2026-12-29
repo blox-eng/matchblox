@@ -175,6 +175,7 @@ func defaultKeys() keymaps {
 			Host:      bind(ks("s"), "s", "hosts"),
 			Menu:      bind(ks("m"), "m", "menu"),
 			Merge:     bind(ks("p"), "p", "merge"),
+			Ship:      bind(ks("S", "shift+s"), "S", "SHIP"),
 			SpacePrev: bind(ks("["), "[", "prev space"),
 			SpaceNext: bind(ks("]"), "]", "next space"),
 			Approve:   bind(ks("a"), "a", "approve"),
@@ -343,11 +344,11 @@ func (k askKeys) bindings() []bkey.Binding { return []bkey.Binding{k.Send, k.Can
 // boardKeys are the list's own keys, over mainKeys while the Sessions tab
 // shows: ↑ ↓ ⏎ x y esc and the rest keep their mainKeys bindings.
 type boardKeys struct {
-	Copy, Chain, Room, Host, Menu, Merge, SpacePrev, SpaceNext, Approve, Reject bkey.Binding
+	Copy, Chain, Room, Host, Menu, Merge, Ship, SpacePrev, SpaceNext, Approve, Reject bkey.Binding
 }
 
 func (k boardKeys) bindings() []bkey.Binding {
-	return []bkey.Binding{k.Copy, k.Chain, k.Room, k.Host, k.Menu, k.Merge, k.SpacePrev, k.SpaceNext, k.Approve, k.Reject}
+	return []bkey.Binding{k.Copy, k.Chain, k.Room, k.Host, k.Menu, k.Merge, k.Ship, k.SpacePrev, k.SpaceNext, k.Approve, k.Reject}
 }
 
 // sideKeys are the chat's line and the list beside it. In the line every
