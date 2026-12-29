@@ -25,7 +25,7 @@ const (
 )
 
 // setValue is a logValue that starts with no "=": "a == b" compares.
-const setValue = `(?:\\+"(?:\\{3,}"|\\[^"\n]|[^\\\n])*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|[^=\s"'\\]\S*)`
+const setValue = `(?:\\+"(?:\\{3,}"|\\[^"\n]|[^\\\n])*|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|[^=\s"'])\S*`
 
 type logRule struct {
 	is   *regexp.Regexp
@@ -73,7 +73,7 @@ var (
 	logFlag   = regexp.MustCompile(`(\B--?[\w-]*(?i:token|secret|passw(?:or)?d|passphrase|key|credential)[\w-]*[ \t]+)(` + logValue + `)`)
 	logScheme = regexp.MustCompile(`(?i)(\b(?:bearer|basic)[ \t]+)([A-Za-z0-9+/_.=~-]{8,})`)
 	logUser   = regexp.MustCompile(`([ \t](?:-u|--user)[ \t=]+)([^\s:]+:\S+)`)
-	logUID    = regexp.MustCompile(`^(?:\d+:\d+|[\w./-]*[/.][\w./-]*:\d+)$`) // 1000:1000, or a line of a file
+	logUID    = regexp.MustCompile(`^(?:\d+:\d+|[\w./-]*/[\w-]+\.[a-z]+:\d{1,5})$`) // 1000:1000, or a line of a file
 	logCookie = regexp.MustCompile(`(?i)(cookie["']?[ \t]*:[ \t]*)([^\n]+)`)
 	logPhrase = regexp.MustCompile(`(?i)((?:passw(?:or)?d|passphrase): )([^\s"'\\][^\n]*)`) // it can have spaces
 	logBlock  = regexp.MustCompile(`^([ \t]*).*` + secretName + `["']?[ \t]*[:=][ \t]*(?:[|>][+-]?|<<[-~]?["']?\w+["']?)[ \t]*$`)
@@ -87,7 +87,7 @@ var (
 	keyHead  = regexp.MustCompile(`^\W*(?:Proc-Type|DEK-Info|Version|Comment|Hash)?(?::.*)?$`)
 	keyTail  = regexp.MustCompile(`^\W*[A-Za-z0-9+/]+={1,2}\W*$|^\W*=[A-Za-z0-9+/]{4}\W*$`)
 
-	passName  = regexp.MustCompile(`(?i)passw(?:or)?d|passphrase|[_-](?:pass|pwd)\b`)
+	passName  = regexp.MustCompile(`(?i)passw(?:or)?d|passphrase|[_-](?:pass|pwd)\b|(?-i:[a-z]Pass|\bPWD)\b`)
 	allDigits = regexp.MustCompile(`^\d+[,.;)\]}]*$`)
 
 	// A value that starts so is a sentence about the name, not its value.

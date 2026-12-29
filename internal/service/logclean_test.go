@@ -54,7 +54,7 @@ func TestALogLosesItsSecrets(t *testing.T) {
 		"keytool -storepass hunter2", "https://x.blob.example/a?sv=1&sig=hunter2", "AccountName=a;AccountKey=hunter2", "sa:hunter2@tcp(db:3306)/x", "app:hunter2@db.example:5432",
 		"password: my hunter2", `{\"password\":\"a\\/hunter2\"}`, "password:=hunter2", "MY_KEY=hunter2",
 		"db_pass: hunter2", "smtp_pwd: hunter2", "deploy --db-pass=hunter2", "encryption_key: hunter2", "my-key=hunter2", "app.secret.main=hunter2",
-		`API_KEY="my hunter2"`, "app.secret.main='my hunter2'", `my-key="my hunter2"`, "curl2 -u alice:hunter2:2024", "x --user alice:hunter2:1",
+		`API_KEY="my hunter2"`, `my-key=\hunter2`, `my-key="a"hunter2`, "app.secret.main='my hunter2'", `my-key="my hunter2"`, "curl2 -u alice:hunter2:2024", "x --user alice:hunter2:1",
 		`~ password = null -> "hunter2"`, `token = "" -> "hunter2"`, "http --user alice:hunter2 GET /", "wget -u alice:hunter2 x", `{\"password\":\"a\\\"hunter2\"}`,
 	} {
 		if got := cleanLog(l); strings.Contains(got, "hunter2") {
@@ -65,7 +65,7 @@ func TestALogLosesItsSecrets(t *testing.T) {
 
 // TestALogIsCleanedInTime: 2 MB of a hostile log hold nothing up.
 func TestALogIsCleanedInTime(t *testing.T) {
-	for _, l := range []string{"password: 48213", `"password": 48213,`, "db_pass: 48213", "x --user alice:48213"} {
+	for _, l := range []string{"password: 48213", `"password": 48213,`, "db_pass: 48213", "x --user alice:48213", "x --user alice.b:48213", "dbPass: 48213"} {
 		if got := cleanLog(l); strings.Contains(got, "48213") {
 			t.Errorf("a password of digits stays: %q", got)
 		}
