@@ -188,7 +188,7 @@ func rowState(r desklist.Row, d state.Doc, ix desklist.Index) (st string, own in
 	it, queued = waitOf(d.Queue, s)
 	_, held := desklist.HoldOf(d.Holds, s)
 	_, head := ix.HeadRow(s)
-	own = desklist.GroupOf(s, held, head, queued)
+	own = desklist.GroupOf(s, held, head, it, queued)
 	switch own {
 	case desklist.Waits:
 		st = "done"

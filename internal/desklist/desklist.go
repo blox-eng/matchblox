@@ -25,12 +25,13 @@ import (
 // the phone draw these and no other (owner, 2026-12-05).
 const (
 	Waits = iota
+	Ship  // work that waits to merge, in the order it merges (#743)
 	Working
 	Quiet
 	Held
 )
 
-var GroupNames = [...]string{"NEEDS YOU", "WORKING", "QUIET", "HELD"}
+var GroupNames = [...]string{"NEEDS YOU", "SHIP", "WORKING", "QUIET", "HELD"}
 
 // HostState is the last state one host sent.
 type HostState struct {
@@ -73,7 +74,8 @@ type Row struct {
 }
 
 // Block is a chain drawn as one block: two or more listed members that are
-// not held, waiting members counted. Members and Held are in team order;
+// not held and not in SHIP, waiting members counted. Members and Held (the
+// ones that stand alone in either group) are in team order;
 // Step is the place of the first listed member, 1-based, in all Steps.
 type Block struct {
 	Members []Key
@@ -108,10 +110,11 @@ func (ix Index) HeadRow(s sample.Session) (state.ChainStoker, bool) {
 }
 
 // NeedGroup is the group a session is listed in: own, its group, or the
-// neediest of its chain's matches in the list. A hold beats the chain: a
-// held session is in HELD and nowhere else (#683).
+// neediest of its chain's matches in the list. A hold beats the chain, and
+// so does the merge queue: a held session is in HELD and nowhere else
+// (#683), and one in SHIP moves no other there.
 func (ix Index) NeedGroup(s sample.Session, own int) int {
-	if own == Held {
+	if own == Held || own == Ship {
 		return own
 	}
 	if k, ok := ix.Of[KeyOf(s)]; ok {
@@ -147,15 +150,20 @@ func HoldOf(hs []proto.Hold, s sample.Session) (proto.Hold, bool) {
 	return proto.Hold{}, false
 }
 
-// GroupOf is the group of a session: held, head (a head row) and waits (a
-// queue row) are what its host says of it. One that waits since yesterday
-// is cold, not waiting; one the plan's limit stops can do nothing now.
-func GroupOf(s sample.Session, held, head, waits bool) int {
+// GroupOf is the group of a session: held, head (a head row) and it, its
+// queue row when waits, are what its host says of it. One that waits since
+// yesterday is cold, not waiting; one the plan's limit stops can do nothing
+// now. A spot in the merge queue goes before both.
+func GroupOf(s sample.Session, held, head bool, it queue.Item, waits bool) int {
 	if held {
 		return Held
 	}
 	if s.AtMenu() || head && (s.Asks || s.Permits) { // a drawn menu, or a chain stoker's agent at one
 		return Waits
+	}
+	asks := s.ReportsWait() || s.Asks || s.Permits || waits && (it.State == queue.StatePermission || it.State == queue.StateQuestion && !it.Reminder)
+	if g, ok := spotOf(s, asks); ok {
+		return g
 	}
 	switch {
 	case s.Works():
@@ -319,6 +327,9 @@ func (l *list) held(s sample.Session) bool {
 	return held
 }
 
+// alone: s is drawn outside its chain's block, held or in SHIP.
+func (l *list) alone(s sample.Session) bool { return l.held(s) || l.groupOf(s) == Ship }
+
 // waitsOf are the members of c on host that wait for recover.
 func (l *list) waitsOf(host string, c chains.Chain) []chains.Member {
 	cv := l.host(host).Chains
@@ -343,8 +354,8 @@ func (l *list) teamsOf(s sample.Session) []chains.Chain { return TeamsOf(l.host(
 func (l *list) groupOf(s sample.Session) int {
 	_, held := HoldOf(l.host(s.Host).Holds, s)
 	_, head := l.ix.HeadRow(s)
-	_, waits := WaitOf(l.queue, s)
-	return GroupOf(s, held, head, waits)
+	it, waits := WaitOf(l.queue, s)
+	return GroupOf(s, held, head, it, waits)
 }
 
 func (l *list) needGroup(s sample.Session) int { return l.ix.NeedGroup(s, l.groupOf(s)) }
@@ -409,8 +420,17 @@ func Build(in Input) ([]Row, Index) {
 		rows = append(rows, r)
 	}
 	l.ix.Blocks = l.blocks(rows)
+	if i := slices.IndexFunc(rows, inShip); i >= 0 {
+		n := i
+		for n < len(rows) && inShip(rows[n]) {
+			n++
+		}
+		shipOrder(rows[i:n], func(h string) int { return l.at[h] })
+	}
 	return rows, l.ix
 }
+
+func inShip(r Row) bool { return r.Group == Ship }
 
 // tagOf is the chain of a row drawn outside a block: a head's, else the
 // first of its teams with another match here, held or not.
@@ -465,7 +485,7 @@ func (l *list) blocks(rows []Row) map[ChainKey]Block {
 					if r.Key == first[k] {
 						step = len(b.Members) + before
 					}
-				case r.Tag == k.ID && r.Group == Held: // a held member is a step too
+				case r.Tag == k.ID && (r.Group == Held || r.Group == Ship): // a member that stands alone is a step too
 					b.Held = append(b.Held, r.Key)
 					before++
 				default:
@@ -506,14 +526,15 @@ func (l *list) chainOf(k ChainKey) (chains.Chain, bool) {
 
 // indexChains works out which sessions are chained, and how needy their
 // chains are, from the listed sessions. A chain is a block when two or more
-// of its matches are listed and not held, waiting members counted: a held
-// match is a row of HELD and nowhere else (#683).
+// of its matches are listed and stand in no group alone, waiting members
+// counted: a held match is a row of HELD and nowhere else (#683), and one
+// that waits to merge a row of SHIP.
 func (l *list) indexChains(listed []sample.Session) {
 	ix := Index{Of: map[Key]ChainKey{}}
 	present := map[ChainKey]int{}
 	l.free = map[ChainKey]int{}
 	for _, s := range listed {
-		held := l.held(s)
+		held := l.alone(s)
 		for _, c := range l.teamsOf(s) { // a match in two teams is present in both
 			k := ChainKey{s.Host, c.ID}
 			present[k]++
@@ -527,7 +548,7 @@ func (l *list) indexChains(listed []sample.Session) {
 	}
 	// A match draws in the first of its teams that is a block here.
 	for _, s := range listed {
-		if l.held(s) {
+		if l.alone(s) {
 			continue
 		}
 		for _, c := range l.teamsOf(s) {

@@ -39,8 +39,8 @@ func (m Model) waitOf(s sample.Session) (queue.Item, bool) { return desklist.Wai
 func (m Model) groupOf(s sample.Session) int {
 	_, held := m.holdOf(s)
 	_, head := m.headRow(s)
-	_, waits := m.waitOf(s)
-	return desklist.GroupOf(s, held, head, waits)
+	it, waits := m.waitOf(s)
+	return desklist.GroupOf(s, held, head, it, waits)
 }
 
 func (m Model) holdOf(s sample.Session) (proto.Hold, bool) {
