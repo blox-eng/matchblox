@@ -33,6 +33,7 @@ func (s *Service) setShips(r ships.Report) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.cur.Ships = &r
+	s.seenMergesLocked(r)
 	s.setReasons()
 	s.spotsLocked()
 }
@@ -57,6 +58,9 @@ func (s *Service) spotsLocked() {
 		p := s.MergeQ.Spot(keys[i], ships.Of(all, x.Pane, x.SessionID), all, read, now)
 		if p != nil {
 			p.Asks = s.asksBesideLocked(x)
+			if _, p.Merging = s.merging[mergeKey(p.Repo, p.Number)]; p.Merging {
+				p.Word = "merging"
+			}
 		}
 		s.cur.Sessions[i].Ship = p
 	}

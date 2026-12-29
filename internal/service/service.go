@@ -139,6 +139,9 @@ type Service struct {
 	// Place keeps the person's own order of sessions; nil: the order by
 	// hand is off.
 	Place *place.Store
+	// ShipsSoon has the next reading of the ships ask GitHub again; nil: it
+	// asks when its own time comes.
+	ShipsSoon func()
 	// MergeQ keeps which sessions wait to merge; nil: no queue is kept.
 	MergeQ *mergeq.Store
 	// Segments keeps each session's matchblox name and its run of agents;
@@ -411,6 +414,10 @@ type Service struct {
 	mu sync.Mutex
 	// listSettle keeps the phones' order still while sessions work;
 	// settleArmed: a wake to send it again is on its way. All under mu.
+	// merging are the merges from a phone, by mergeKey, with when each
+	// ended: zero while it runs. shipsNow wakes the ships loop.
+	merging  map[string]time.Time
+	shipsNow chan struct{}
 	// shipSettle and shipRows are the order of the apps that draw SHIP,
 	// and its rows as they drew it last.
 	listSettle  desklist.Settle
@@ -659,6 +666,7 @@ func New(cfg config.Config, smp *sample.Sampler, git GitSource) *Service {
 
 		sampleKick:   make(chan struct{}, 1),
 		queue:        queue.New(),
+		shipsNow:     make(chan struct{}, 1),
 		works:        workCache{asks: make(chan workKey, 64)},
 		sizer:        sizer,
 		resizeWindow: sizer.Resize,
@@ -1274,6 +1282,7 @@ func (s *Service) shipsLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.shipsNow:
 		case <-t.C:
 		}
 	}

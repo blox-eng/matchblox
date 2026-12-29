@@ -23,6 +23,9 @@ type ShipSpot struct {
 	Behind bool   `json:"behind,omitempty"` // it is only behind
 	Going  bool   `json:"going,omitempty"`  // it merged, and its deploy runs
 	Head   string `json:"head,omitempty"`   // the head commit that was read
+	// Merging: a phone's merge of it runs, or ran and GitHub was not read
+	// since.
+	Merging bool `json:"merging,omitempty"`
 	// Ready is since when it can merge or is only behind.
 	Ready time.Time `json:"ready,omitzero"`
 	// Old is when an old reading was made: nothing merges on it.

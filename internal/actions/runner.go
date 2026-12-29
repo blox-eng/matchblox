@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/proto"
 )
@@ -136,5 +138,35 @@ func Exec(ctx context.Context, argv []string) error {
 	defer cancel()
 	c := exec.CommandContext(ctx, argv[0], argv[1:]...) //nolint:gosec // argv built by advice, never a shell string
 	c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
-	return c.Run()
+	var said tail
+	c.Stderr = &said
+	err := c.Run()
+	if words := said.line(); err != nil && words != "" {
+		return fmt.Errorf("%w: %s", err, words)
+	}
+	return err
+}
+
+// tail keeps the end of what a program says.
+type tail []byte
+
+const tailMax = 500
+
+func (t *tail) Write(p []byte) (int, error) {
+	*t = append(*t, p...)
+	if n := len(*t) - tailMax; n > 0 {
+		*t = append((*t)[:0], (*t)[n:]...)
+	}
+	return len(p), nil
+}
+
+// line is the end as one line, without what a terminal reads.
+func (t tail) line() string {
+	plain := strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f || r >= 0x80 && r < 0xa0 {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(ansi.Strip(string(t)), ""))
+	return strings.Join(strings.Fields(plain), " ")
 }

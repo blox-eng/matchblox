@@ -448,6 +448,18 @@ type ReviewComments struct {
 // first.
 const PlacePrefix = "place:"
 
+// MergePrefix starts a phone's act that merges the pull request of the
+// session in the pane after it, the first of its repository in SHIP: Text
+// is a ShipMerge, Confirm "y". No other client sends it.
+const MergePrefix = "merge:"
+
+// ShipMerge is what the person confirmed: the pull request, and the head
+// commit they saw. Nothing merges at another one.
+type ShipMerge struct {
+	Number int    `json:"number"`
+	Head   string `json:"head"`
+}
+
 // QueuePrefix starts an act that puts the session in the pane after it in
 // the merge queue (Text on) or takes it out (off). QueuePlacePrefix gives
 // it a place there, the person's own order: Text is a number above 0,

@@ -618,3 +618,20 @@ func TestARemoteReadAgainAfterAFailure(t *testing.T) {
 		t.Fatalf("the evidence was lost: %+v", rep.Ships)
 	}
 }
+
+// TestSoonReadsGitHubAtOnce: after a merge the next scan asks GitHub, though
+// the last poll was seconds ago, and only that one does.
+func TestSoonReadsGitHubAtOnce(t *testing.T) {
+	w := newWorld(t)
+	tr := w.tracker()
+	s := w.session("a", "%1", toolUse("v", "/w", "", "gh pr view 4557"))
+	w.scan(tr, s)
+	tr.Soon()
+	for range 2 {
+		w.clock = w.clock.Add(15 * time.Second)
+		w.scan(tr, s)
+	}
+	if len(w.calls) != 2 {
+		t.Errorf("calls %d, want one more", len(w.calls))
+	}
+}

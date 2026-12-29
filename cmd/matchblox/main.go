@@ -1073,7 +1073,7 @@ func newService(cfg config.Config, root string) *service.Service {
 	s.PeerLog = filepath.Join(filepath.Dir(s.StatePath), "peers.jsonl")
 	s.LearnRun = service.RunHeadless
 	openStores(s, filepath.Dir(s.StatePath), os.Stderr)
-	s.Ships = shipsSource(cfg, filepath.Dir(s.StatePath))
+	s.Ships, s.ShipsSoon = shipsSource(cfg, filepath.Dir(s.StatePath))
 	if home, err := os.UserHomeDir(); err == nil {
 		opts := scanOpts(cfg, home)
 		s.Find = func(ctx context.Context, roots []string, skip, named map[string]bool) gitscan.Result {
@@ -1428,13 +1428,13 @@ func gitSource(cfg config.Config) service.GitSource {
 		return scanner.Scan(ctx, in)
 	}
 }
-func shipsSource(cfg config.Config, dir string) service.ShipsSource {
+func shipsSource(cfg config.Config, dir string) (read service.ShipsSource, soon func()) {
 	t := &ships.Tracker{Dir: dir, GH: ships.GH, Git: gitread.Run, Remote: cfg.Git.Remote, Deploy: cfg.Ships.Deploy, Targets: cfg.Ships.Targets}
 	return func(ctx context.Context, sessions []sample.Session, git *gitscan.Report) ships.Report {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()
 		return t.Scan(ctx, ships.Input{Sessions: sessions, Git: git})
-	}
+	}, t.Soon
 }
 
 func newSampler(cfg config.Config, root string) *sample.Sampler {

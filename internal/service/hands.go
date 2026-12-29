@@ -97,6 +97,9 @@ func (s *Service) orderable(u *stokerUnit, a proto.Act) error {
 	if queuesOne(a.RecID) {
 		return errors.New(noQueueMove)
 	}
+	if strings.HasPrefix(a.RecID, proto.MergePrefix) {
+		return errors.New(noStokerMerge)
+	}
 	if strings.HasPrefix(a.RecID, "door:") {
 		return errors.New("the stoker opens no door: the doors are yours")
 	}
@@ -114,7 +117,7 @@ func (s *Service) orderable(u *stokerUnit, a proto.Act) error {
 	}
 	if strings.HasPrefix(a.RecID, "ship:") {
 		// The merge runs gh in the service, past the guard of the stoker's panes.
-		return errors.New("the stoker does not merge: p is yours")
+		return errors.New(noStokerMerge)
 	}
 	m := u.store.Mode()
 	if counts && !m.On {

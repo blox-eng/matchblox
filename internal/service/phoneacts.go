@@ -181,10 +181,10 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		return proto.Result{Err: phoneOnlyPicks}, true
 	}
 	// The pairing is asked for again, as the act comes.
-	if queuesOne(prefix) && !s.pairedPhone(device) {
+	if (queuesOne(prefix) || prefix == proto.MergePrefix) && !s.pairedPhone(device) {
 		return refuseText(notPaired), true
 	}
-	if prefix == proto.QueuePrefix && host != "" {
+	if (prefix == proto.QueuePrefix || prefix == proto.MergePrefix) && host != "" {
 		return refuseText(phoneOnThisMachine), true
 	}
 	id := a.ID
@@ -199,6 +199,9 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 		// The host checks the agent again as it acts: a desk's view of
 		// another machine lags it.
 		a.PID, a.Start = x.PID, x.Start
+	}
+	if prefix == proto.MergePrefix { // no other caller reaches a merge from the app
+		return s.mergeFirst(ctx, device, x, a), true
 	}
 	switch {
 	case prefix == "park:" && a.Text != "on" && a.Text != "off":
@@ -245,7 +248,7 @@ func (s *Service) phoneListedAct(ctx context.Context, device string, a proto.Act
 
 // rowAct: a phone's act of prefix names its row's session by its id.
 func rowAct(prefix string) bool {
-	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix || queuesOne(prefix)
+	return prefix == "park:" || prefix == "snooze:" || prefix == "kill:" || prefix == proto.PlacePrefix || queuesOne(prefix) || prefix == proto.MergePrefix
 }
 
 // phonePaneActOf is phonePaneAct for a, as the phone names its host.
@@ -259,7 +262,7 @@ func phonePaneActOf(a proto.Act) (prefix, pane string, ok bool) {
 // and an answer on another machine (this machine's answers keep their own
 // checks).
 func phonePaneAct(recID string, relayed bool) (prefix, pane string) {
-	prefixes := []string{"park:", "snooze:", "kill:", proto.PlacePrefix, proto.QueuePrefix, proto.QueuePlacePrefix}
+	prefixes := []string{"park:", "snooze:", "kill:", proto.PlacePrefix, proto.QueuePrefix, proto.QueuePlacePrefix, proto.MergePrefix}
 	if relayed {
 		prefixes = append(prefixes, proto.PickPrefix, proto.ChoosePrefix)
 	}

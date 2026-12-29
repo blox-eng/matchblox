@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/gitscan"
@@ -97,6 +98,9 @@ type Ship struct {
 	// Host is the host the console read the ship from: set by the console,
 	// never sent.
 	Host string `json:"-"`
+	// Fetched is when GitHub was last read for it: for the service, never
+	// sent.
+	Fetched time.Time `json:"-"`
 }
 
 var jobURL = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/actions/runs/\d+/job/(\d+)$`)
@@ -190,7 +194,8 @@ type Tracker struct {
 	backoff    map[string]backoff // repository -> when a failing one is asked again
 	tried      map[string]bool    // PRs asked for at least once since start
 	dirty      bool
-	off        error // why ships.json did not read: read again before each scan
+	soon       atomic.Bool // read at the next scan, whatever the time
+	off        error       // why ships.json did not read: read again before each scan
 }
 
 // remote is a directory's repository: "" when it is not on GitHub. A read
@@ -346,6 +351,10 @@ func (t *Tracker) now() time.Time {
 	}
 	return time.Now()
 }
+
+// Soon has the next Scan read GitHub again, however short ago it did: a
+// pull request just merged.
+func (t *Tracker) Soon() { t.soon.Store(true) }
 
 // Scan reads the new bytes of every live session's transcripts, reads
 // GitHub when a poll is due, and reports.
@@ -707,7 +716,7 @@ func (t *Tracker) poll(ctx context.Context, now time.Time) {
 			fresh = fresh || p.Facts == nil && !t.tried[k]
 		}
 	}
-	due := fresh || now.Sub(t.polled) >= PollEvery
+	due := t.soon.Swap(false) || fresh || now.Sub(t.polled) >= PollEvery
 	repos := map[string]bool{}
 	if due {
 		for r := range byRepo {
@@ -964,7 +973,7 @@ func (t *Tracker) ship(p *pr, paused bool, now time.Time) Ship {
 	}
 	if f := p.Facts; f != nil {
 		tr := track(*f, t.deploy(p.Repo), now)
-		s.Title, s.URL = f.Title, f.URL
+		s.Title, s.URL, s.Fetched = f.Title, f.URL, f.Fetched
 		if m := pullURL.FindStringSubmatch(f.URL); m != nil {
 			s.Repo = m[1] + "/" + m[2] // the case GitHub names it in
 		}

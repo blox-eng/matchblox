@@ -29,7 +29,7 @@ func ShipPlaces(rows []Row) map[Key]ShipPlace {
 	name := map[string]string{}
 	for _, r := range rows {
 		repo := strings.ToLower(r.Session.Ship.Repo)
-		if _, ok := first[repo]; !ok && r.Session.Ship.Can {
+		if _, ok := first[repo]; !ok && r.Session.Ship.Can && !r.Session.Ship.Merging {
 			first[repo], name[repo] = r.Key, r.Session.Name
 		}
 	}
