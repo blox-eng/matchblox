@@ -12,13 +12,13 @@ func TestAnAPICallThatOnlyReadsNeedsNoGo(t *testing.T) {
 	for _, cmd := range []string{
 		`gh api repos/o/r`,
 		`gh api repos/o/r --jq '{squash:.allow_squash_merge}'`,
-		`gh api repos/o/r/actions/jobs/7/logs > job.log`,
-		`gh --version | head -1; gh api repos/o/r/pulls/7 -q .title`,
+		`gh api repos/o/r/actions/jobs/7/logs`,
+		`gh api repos/o/r/pulls/7 -q .title`,
 		`gh api --paginate --slurp repos/o/r/issues -i`,
 		`gh -R o/r api repos/o/r/commits --template '{{.sha}}'`,
 		`gh api repos/o/r | jq .name`,
-		`cd x && gh api repos/o/r --jq ".name" | head -3 >> out.txt`,
-		`gh api repos/o/r/pulls/7 || echo none; git status`,
+		`gh api repos/o/r --jq ".name" | head -3`,
+		`gh api repos/o/r/actions/jobs/7/logs | grep -n 'error' | tail -20`,
 	} {
 		if gs := Guards(cmd); len(gs) != 0 {
 			t.Errorf("%q needs %v, want no go", cmd, gs)
@@ -100,6 +100,24 @@ func TestAnAPICallThatMayWriteStillNeedsItsGo(t *testing.T) {
 		"gh api repos/o/r \\\n -XPOST",
 		"gh api repos/o/r # x\n-XPOST",
 		`gh api repos/o/r & gh api -XPOST repos/o/r/issues`,
+		// One command on the line, and no redirect: a redirect's target was
+		// read as the subcommand or as a filter, and an earlier command set
+		// what the call runs with.
+		`gh > api workflow run x.yml`,
+		`gh > api release create v1`,
+		`gh > api pr merge 7`,
+		`gh api repos/o/r | > cat bash`,
+		`gh api repos/o/r | >> tee sh`,
+		`gh api repos/o/r > job.log`,
+		`gh api repos/o/r | tee job.log`,
+		`if true; then true; gh api repos/o/r; fi | bash`,
+		`for x in 1; do gh api repos/o/r; done | bash`,
+		`export GH_HOST=example.com; gh api repos/o/r`,
+		`export PATH=/tmp/x && gh api repos/o/r`,
+		`cd x && gh api repos/o/r`,
+		`gh --version | head -1; gh api repos/o/r`,
+		`gh api repos/o/r || echo none`,
+		`cat body | gh api repos/o/r`,
 	} {
 		if gs := Guards(cmd); len(gs) == 0 {
 			t.Errorf("%q passes with no go", cmd)
