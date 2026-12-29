@@ -222,6 +222,7 @@ func TestAnAgentDoesNotMoveTheQueue(t *testing.T) {
 // says that the person took the act there.
 func TestAnUnplacedCallerDoesNotMoveTheQueue(t *testing.T) {
 	s := queueTest(t, "")
+	s.PeerPane, s.TTYPane = func(int) string { return "" }, nil
 	send := func(h proto.Hello, a proto.Act) string {
 		t.Helper()
 		c := helloConn(t, s, deadPID, h)
