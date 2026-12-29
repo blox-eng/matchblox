@@ -305,7 +305,7 @@ func (s *Service) relay(ctx context.Context, cl *client, a proto.Act) proto.Resu
 	if strings.HasPrefix(a.RecID, proto.AccountPrefix) {
 		return refuseText(ownAccounts)
 	}
-	if _, agent := s.sessionAt(a.From); agent && queuesOne(a.RecID) {
+	if queuesOne(a.RecID) && s.hidesAgent(a) {
 		return refuseText(onlyYouMoveTheQueue)
 	}
 	if _, agent := s.sessionAt(a.From); agent && picksOne(a) {

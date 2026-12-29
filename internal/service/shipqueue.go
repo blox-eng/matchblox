@@ -15,7 +15,7 @@ import (
 // noQueueMove refuses the stoker a move in the merge queue.
 const noQueueMove = "the stoker does not move the merge queue: S is yours"
 
-// onlyYouMoveTheQueue refuses a move from an agent's pane, whatever its
+// onlyYouMoveTheQueue refuses a move that could be an agent's, whatever its
 // hello says: the order of the merges is the person's.
 const onlyYouMoveTheQueue = "only you move the merge queue: S in the list, or the app"
 

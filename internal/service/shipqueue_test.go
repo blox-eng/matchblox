@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -213,6 +214,36 @@ func TestAnAgentDoesNotMoveTheQueue(t *testing.T) {
 	}
 	if p := spotIn(s, "%1"); p.State != mergeq.In || p.Place != 0 {
 		t.Errorf("the queue moved: %+v", p)
+	}
+}
+
+// TestAnUnplacedCallerDoesNotMoveTheQueue: a process in no pane that says it
+// is a console could be an agent's. A desk's link is in no pane either, and
+// says that the person took the act there.
+func TestAnUnplacedCallerDoesNotMoveTheQueue(t *testing.T) {
+	s := queueTest(t, "")
+	send := func(h proto.Hello, a proto.Act) string {
+		t.Helper()
+		c := helloConn(t, s, deadPID, h)
+		go func() { _ = c.Send(proto.KindAct, "q", a) }()
+		var res proto.Result
+		if err := json.Unmarshal(next(t, c, proto.KindResult).Body, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Err
+	}
+	console := proto.Hello{Version: proto.Version, Client: proto.ClientConsole}
+	desk := console
+	desk.Host, desk.Relay = "desk", true
+	off := proto.Act{RecID: proto.QueuePrefix + "%1", Text: "off", Person: true}
+	if err := send(console, off); err == "" || spotIn(s, "%1").State != mergeq.In {
+		t.Errorf("a process in no pane: %q", err)
+	}
+	if res := s.relay(context.Background(), &client{}, proto.Act{RecID: off.RecID, Text: "off", Host: "build-box", Console: true, FromKnown: true}); res.Err != onlyYouMoveTheQueue {
+		t.Errorf("the same, for build-box: %q", res.Err)
+	}
+	if err := send(desk, off); err != "" || spotIn(s, "%1").State != "" {
+		t.Errorf("the person, at a desk that links here: %q", err)
 	}
 }
 
