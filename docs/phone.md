@@ -895,8 +895,8 @@ confirms it, and the computer merges exactly that commit:
 - After a push, it merges nothing: `#214 changed since you looked. Open it
   again, then merge.`
 - When GitHub refuses, the sheet shows GitHub's own words.
-- With no answer, from the computer or from GitHub, it says `No answer from desk. Check #214 before you try
-  again.` and offers no second merge.
+- With no answer, from the computer or from GitHub, it says `No answer from
+  desk. Check #214 before you try again.` and offers no second merge.
 - After a retarget to another branch, it merges nothing either.
 - A session that can merge and is not first says `Merges after kindle-web`.
   One on another machine says `Merge it on build-box`.
