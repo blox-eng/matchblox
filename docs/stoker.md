@@ -72,7 +72,7 @@ warns while a config still has it.
 opens it again to give a new order.
 
 1. The sheet asks `How should I run tonight?` (a night) or `How should I
-   run?`. Type the order in your own words, up to 500 characters. The
+   run?`. Type the order in your own words, up to 4,000 characters. The
    recipes of your ways file are chips after the gos: `Space` on one puts
    its name in. A blank order is fine: the stoker then runs your standing
    rules only.
