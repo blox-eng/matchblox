@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,7 +59,7 @@ func (m Model) opens(s sample.Session) bool {
 // stateTally is how many of ss are in each state, by its mark: "╿1 ✦3 ◦2".
 func (m Model) stateTally(ss []sample.Session) string {
 	var parts []string
-	for _, h := range [...]sideState{sideNeed, sideWork, sideBack, sideDone, sideIdle, sideBlind, sideHeld} {
+	for _, h := range [...]sideState{sideNeed, sideShip, sideWork, sideBack, sideDone, sideIdle, sideBlind, sideHeld} {
 		n := 0
 		for _, s := range ss {
 			if m.sideStateOf(s) == h {
@@ -171,7 +172,8 @@ func (m Model) actWord(s sample.Session) (string, lipgloss.Style) {
 
 // sideRight is the right end of a row: an act on its way or a review, else
 // the pull request that needs the person most and how many more there are,
-// else the time in state. Each step of tight leaves something out: 1 the
+// else the time in state. In SHIP it is the pull request that merges next,
+// and how many are open. Each step of tight leaves something out: 1 the
 // number, which the open row has, 2 the words of an old reading's age, 3 how
 // many more there are. most cuts the state's word to fit, 0 for no limit: an
 // old reading always keeps its whole age.
@@ -193,8 +195,9 @@ func (m Model) sideRight(s sample.Session, tight, most int) string {
 		}
 		return m.st.muted.Render(m.sideAge(s))
 	}
-	word, age := shipWord(shs[0]), ""
-	if at := shs[0].ReadAt; !at.IsZero() {
+	sh, _ := proto.LeadingShip(shs, s)
+	word, age := shipWord(sh), ""
+	if at := sh.ReadAt; !at.IsZero() {
 		if age = " " + brief(m.now().Sub(at)); tight < 2 {
 			age = " ·" + age + " old"
 		}
@@ -202,9 +205,15 @@ func (m Model) sideRight(s sample.Session, tight, most int) string {
 	if most > 0 {
 		word = ansi.Truncate(word, max(most-lipgloss.Width(age), 0), "…")
 	}
-	out := m.shipInk(shs[0]).Render(word + age)
+	out := m.shipInk(sh).Render(word + age)
 	if tight == 0 {
-		out = m.st.muted.Render("#"+strconv.Itoa(shs[0].Number)) + " " + out
+		out = m.st.muted.Render("#"+strconv.Itoa(sh.Number)) + " " + out
+	}
+	if m.shipAt[desklist.KeyOf(s)].N > 0 {
+		if s.Ship.Open > 1 && tight < 3 {
+			out += m.st.muted.Render(" 1 of " + strconv.Itoa(s.Ship.Open))
+		}
+		return out
 	}
 	if n := len(shs) - 1; n > 0 && tight < 3 {
 		out += m.st.muted.Render(" +" + strconv.Itoa(n))
@@ -251,6 +260,9 @@ func (m Model) sideRow(s sample.Session, w int, chosen bool, link sideLink) []st
 	if s.Number > 0 {
 		num = m.st.faint.Render(strconv.Itoa(s.Number)) + " "
 	}
+	if at := m.shipAt[desklist.KeyOf(s)]; h == sideShip && at.N > 0 { // its turn, in place of its own number
+		num = m.st.accent.Render(fmt.Sprintf("%-2d", at.N))
+	}
 	left := mark + num + lead + m.sideMatch(s, h) + " " + rest.Render(harnessMark(s)) + " "
 	if m.chainPlace(s) >= 0 {
 		left += m.st.accent.Render("▸") + " "
@@ -293,6 +305,13 @@ func (m Model) rowDetail(s sample.Session, w int) []string {
 		says += " · " + age
 	}
 	out = append(out, faint.Render(withRecord(questionFits(says, w), s.Record, w)))
+	if at := m.shipAt[desklist.KeyOf(s)]; at.N > 0 && m.sideStateOf(s) == sideShip {
+		line := fmt.Sprintf("%d in SHIP · %s", at.N, at.Why)
+		if s.Number > 0 {
+			line += " · match " + strconv.Itoa(s.Number)
+		}
+		out = append(out, muted.Render(line))
+	}
 	if why != "" {
 		out = append(out, faint.Render(why))
 	}
@@ -337,7 +356,7 @@ func (m Model) rowSays(s sample.Session, w int) (says, why string) {
 	switch h {
 	case sideHeld:
 		says = m.heldWhy(s)
-	case sideDone:
+	case sideDone, sideShip:
 		says = "said " + m.lastWords(s)
 	case sideBlind:
 		says = "no reading of this session"
@@ -406,7 +425,7 @@ const (
 )
 
 // sideHeads are the groups of the list by state, in their order.
-var sideHeads = [...]int{desklist.Waits, desklist.Working, groupBack, desklist.Quiet, desklist.Held}
+var sideHeads = [...]int{desklist.Waits, desklist.Ship, desklist.Working, groupBack, desklist.Quiet, desklist.Held}
 
 func groupName(g int) string {
 	switch g {

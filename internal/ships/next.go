@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+
+	"github.com/blox-eng/matchblox/internal/sample"
 )
 
 // Next is the pull request a session merges next, among all of its ships:
@@ -46,4 +48,41 @@ func BuiltOn(all []Ship, sh Ship) int {
 		}
 	}
 	return on
+}
+
+// Leading is the ship that the row of session x names, among all the ships
+// of its host: in the merge queue the one that merges next, else the one
+// that most needs the person (Of). False: x drives none.
+func Leading(all []Ship, x sample.Session) (Ship, bool) {
+	own := Of(all, x.Pane, x.SessionID)
+	if len(own) == 0 {
+		return Ship{}, false
+	}
+	if x.Ship != nil && x.Ship.State == "in" {
+		if sh, ok := ofSpot(own, x.Ship); ok {
+			return sh, true
+		}
+	}
+	return own[0], true
+}
+
+// Merging is the ship that a merge of session x merges: the one its spot in
+// the queue names, else its next one. With no queue, the leading one.
+func Merging(all []Ship, x sample.Session) (Ship, bool) {
+	if x.Ship == nil {
+		return Leading(all, x)
+	}
+	own := Of(all, x.Pane, x.SessionID)
+	if sh, ok := ofSpot(own, x.Ship); ok {
+		return sh, true
+	}
+	return Next(own)
+}
+
+func ofSpot(own []Ship, p *sample.ShipSpot) (Ship, bool) {
+	i := slices.IndexFunc(own, func(sh Ship) bool { return sh.Number == p.Number && strings.EqualFold(sh.Repo, p.Repo) })
+	if i < 0 {
+		return Ship{}, false
+	}
+	return own[i], true
 }

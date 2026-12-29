@@ -1162,7 +1162,7 @@ func (s *Service) mergeQueue() {
 }
 
 // setReasons says why each session at rest is idle. The ship of a session is
-// the one its row leads with (ships.Of). Hold s.mu.
+// the one its row leads with (ships.Leading). Hold s.mu.
 func (s *Service) setReasons() {
 	now := s.cur.At
 	if now.IsZero() {
@@ -1192,13 +1192,13 @@ func (s *Service) setReasons() {
 }
 
 // shipOf is the ship a session drives that its row leads with, as the
-// console finds it (ships.Of). Hold s.mu.
+// console finds it (ships.Leading). Hold s.mu.
 func (s *Service) shipOf(sess sample.Session) *ships.Ship {
 	if s.cur.Ships == nil {
 		return nil
 	}
-	if ss := ships.Of(s.cur.Ships.Ships, sess.Pane, sess.SessionID); len(ss) > 0 {
-		return &ss[0]
+	if sh, ok := ships.Leading(s.cur.Ships.Ships, sess); ok {
+		return &sh
 	}
 	return nil
 }

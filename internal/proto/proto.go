@@ -20,6 +20,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/idle"
 	"github.com/blox-eng/matchblox/internal/panes"
 	"github.com/blox-eng/matchblox/internal/review"
+	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/ships"
 	"github.com/blox-eng/matchblox/internal/state"
 	"github.com/blox-eng/matchblox/internal/stoker"
@@ -804,6 +805,11 @@ func RepoOf(r *GitReport, cwd string) (repoPath, worktreePath string, ok bool) {
 // ShipsOf is ships.Of: the console finds a session's ships as the
 // service, the CLI and the stoker do.
 func ShipsOf(all []Ship, pane, id string) []Ship { return ships.Of(all, pane, id) }
+
+// LeadingShip is ships.Leading, and MergingShip ships.Merging: a row, the
+// CLI, the service and the stoker name one pull request.
+func LeadingShip(all []Ship, x sample.Session) (Ship, bool) { return ships.Leading(all, x) }
+func MergingShip(all []Ship, x sample.Session) (Ship, bool) { return ships.Merging(all, x) }
 
 // ShipDrives is ships.Drives.
 func ShipDrives(sh Ship, pane, id string) bool { return ships.Drives(sh, pane, id) }

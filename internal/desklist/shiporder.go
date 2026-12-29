@@ -188,9 +188,10 @@ func whyHere(rows []Row, i int, shared map[Key]int) string {
 	return "it was ready first"
 }
 
-// spotOf is the group a session's spot in the merge queue gives it, and
-// false when the rules of a session with no spot decide.
-func spotOf(s sample.Session, asks bool) (int, bool) {
+// SpotGroup is the group a session's spot in the merge queue gives it, and
+// false when the rules of a session with no spot decide. asks: the session
+// asks the person something.
+func SpotGroup(s sample.Session, asks bool) (int, bool) {
 	p := s.Ship
 	if p == nil || p.State == "" || s.Busy || s.Status == sample.StatusAgents {
 		return 0, false

@@ -162,7 +162,7 @@ func GroupOf(s sample.Session, held, head bool, it queue.Item, waits bool) int {
 		return Waits
 	}
 	asks := s.ReportsWait() || s.Asks || s.Permits || waits && (it.State == queue.StatePermission || it.State == queue.StateQuestion && !it.Reminder)
-	if g, ok := spotOf(s, asks); ok {
+	if g, ok := SpotGroup(s, asks); ok {
 		return g
 	}
 	switch {

@@ -56,6 +56,17 @@ func (m Model) goSince(s sample.Session) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// shipNeeds is shipOf, without a ship that only waits its turn to merge
+// where a merge queue says whose turn it is.
+func (m Model) shipNeeds(s sample.Session, kinds ...string) (proto.Ship, bool) {
+	for _, sh := range m.shipsOf(s) {
+		if slices.Contains(kinds, sh.Kind) && (s.Ship == nil || !sh.CanMerge && !sh.OnlyBehind) {
+			return sh, true
+		}
+	}
+	return proto.Ship{}, false
+}
+
 // shipOf is the first ship of s, in the order shipsOf gives, of one of
 // the kinds.
 func (m Model) shipOf(s sample.Session, kinds ...string) (proto.Ship, bool) {
@@ -103,7 +114,7 @@ func (m Model) needSince(s sample.Session) time.Time {
 	if t, ok := m.goSince(s); ok {
 		at = append(at, t)
 	}
-	if sh, ok := m.shipOf(s, shipWaits, shipStuck); ok {
+	if sh, ok := m.shipNeeds(s, shipWaits, shipStuck); ok {
 		at = append(at, sh.Since)
 	}
 	if len(at) == 0 {

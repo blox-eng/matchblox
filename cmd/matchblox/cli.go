@@ -171,13 +171,13 @@ func stageName(n int) string {
 }
 
 // shipOf is the ship a session drives that the console's row leads with
-// (ships.Of).
+// (ships.Leading).
 func shipOf(doc state.Doc, s sample.Session) *ships.Ship {
 	if doc.Ships == nil {
 		return nil
 	}
-	if ss := ships.Of(doc.Ships.Ships, s.Pane, s.SessionID); len(ss) > 0 {
-		return &ss[0]
+	if sh, ok := ships.Leading(doc.Ships.Ships, s); ok {
+		return &sh
 	}
 	return nil
 }
