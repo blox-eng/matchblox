@@ -83,8 +83,8 @@ func phoneListSettled(self proto.PhoneHost, home state.Doc, links []proto.HostLi
 		if h, held := desklist.HoldOf(doc.Holds, r.Session); held {
 			ps.HeldUntil = h.Until
 		}
-		if at, ok := places[r.Key]; ok {
-			q := r.Session.Ship
+		at, ok := places[r.Key]
+		if q := r.Session.Ship; ok && q != nil && r.Group == desklist.Ship { // a pid can repeat on a machine that says so
 			ps.Ship = &proto.PhoneShip{N: at.N, Number: q.Number, Word: q.Word, Open: q.Open, Can: q.Can, First: at.First, Place: q.Place, Old: q.Old}
 		}
 		ps.ChainID, ps.InBlock, ps.Head = cmp.Or(r.Chain, r.Tag), r.Chain != "", r.Head

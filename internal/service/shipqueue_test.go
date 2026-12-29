@@ -391,4 +391,22 @@ func TestTwoAppsSettleApart(t *testing.T) {
 	}
 }
 
+// TestTwoSessionsWithOnePid: a machine that says two sessions with one pid
+// stops no list: the spot of the one is not read for the other.
+func TestTwoSessionsWithOnePid(t *testing.T) {
+	web, api := numbered("1", deadPID), numbered("2", deadPID)
+	web.Ship = &sample.ShipSpot{State: mergeq.In, Repo: "o/web", Number: 214, Can: true}
+	box := proto.State{}
+	box.Sessions = []sample.Session{web, api}
+	st := phoneList(proto.PhoneHost{Name: "desk"}, state.Doc{}, []proto.HostLink{{Name: "build-box", Status: linkLive, State: &box}})
+	for _, x := range st.Sessions {
+		if (x.Ship != nil) != (x.Group == "SHIP") {
+			t.Errorf("%s in %s: %+v", x.Name, x.Group, x.Ship)
+		}
+	}
+	if len(st.Sessions) != 2 {
+		t.Errorf("%d rows", len(st.Sessions))
+	}
+}
+
 var t0Queue = time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
