@@ -352,11 +352,18 @@ the head's speckles stand still; its heat colour still shows.
   questions, never tabs. At the right of the row: the chain crumb
   (`chain login · 3   esc all`) and the hidden columns (`+ work 3`). The
   console opens on the board.
-- **Columns:** `NEEDS YOU`, `WORKING`, `SHIPPING`, `QUIET`, left to right,
-  by the spec's "Columns" table: a match is in the leftmost whose rule
+- **SHIP** (2026-12-29, replaces "no group for ships" of 2026-11-14): the
+  work that waits to merge has its own group under `NEEDS YOU`, so
+  `NEEDS YOU` and its count mean questions and failures only. Each row has
+  its number in the accent before the agent's mark, and names one pull
+  request. The number never changes under the finger: a held list numbers
+  its rows as drawn. The dot is the one of a finished turn. An empty `SHIP`
+  does not show.
+- **Columns:** `NEEDS YOU`, `SHIP`, `WORKING`, `QUIET`, left to right:
+  a match is in the leftmost whose rule
   holds, and in exactly one. A parked match is in `QUIET` (`⏸ parked ·
-  asks`). Order: `NEEDS YOU` the oldest wait first, `WORKING` by the
-  session's start, `SHIPPING` by when the ship reached its stage, `QUIET`
+  asks`). Order: `NEEDS YOU` the oldest wait first, `SHIP` by its merge
+  order, `WORKING` by the session's start, `QUIET`
   the newest first; members of one chain in one column sit together. Each
   head is the name in `muted`, `· N` and `−` (a tap hides the column); the
   open column's name is `fg` bold. An empty `NEEDS YOU` says `nothing needs
@@ -462,9 +469,9 @@ the head's speckles stand still; its heat colour still shows.
   copy reaches you" checks a screen, each copy says `copied: <what> · not
   checked here`.
 - **Shapes on the board:** Narrow (portrait under 90 columns, or under 60):
-  one column a page; the page marks `NEEDS YOU 4 −  work 3  ship 3  quiet
+  one column a page; the page marks `NEEDS YOU 4 −  ship 3  work 3  quiet
   5`, the open one in capitals. Medium (60 to 99, and portrait from 90):
-  `NEEDS YOU`, `WORKING` and `SHIPPING` at 38, 20 and 20 of 80 columns,
+  `NEEDS YOU`, `SHIP` and `WORKING` at 38, 20 and 20 of 80 columns,
   scaled; `QUIET` a one-line drawer under them that opens to six rows when
   the choice moves into it. Wide (100 and over): four columns at 36, 25,
   25 and 18 of 104, scaled up to 151 columns; from 152 the columns keep
@@ -474,7 +481,7 @@ the head's speckles stand still; its heat colour still shows.
   row, then the recommendations.
 - **Where the match plays on the board** (§5 Land): `NEEDS YOU`, the head
   of each match that asks breathes; `WORKING`, the flame flickers;
-  `SHIPPING`, still, and a bright cell runs along a ship's track once when
+  `SHIP`, still, and a bright cell runs along a ship's track once when
   it passes a stage; `QUIET`, nothing, the head cooling with age
   (`match-head` idle, `match-ember` cold, `faint` stale, parked or held).
   A card that changes column lands where it lands; it never travels.
