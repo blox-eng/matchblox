@@ -21,6 +21,7 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/app"
 	"github.com/blox-eng/matchblox/internal/config"
+	"github.com/blox-eng/matchblox/internal/mergeq"
 	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/service"
@@ -331,6 +332,9 @@ func newService(root string, started time.Time) (*script, *service.Service, erro
 	s.HostKeyFiles = func() []string { return nil } // the demo is no machine: its hello names none of this one's keys
 	w.Wire(s)
 	s.Ships = demoShips
+	if s.MergeQ, err = mergeq.Open(stateDir(root)); err != nil {
+		return nil, nil, fmt.Errorf("demo: the merge queue: %w", err)
+	}
 	seed := filepath.Join(stateDir(root), "history.csv")
 	if err := os.MkdirAll(stateDir(root), 0o750); err != nil {
 		return nil, nil, fmt.Errorf("demo: %w", err)
