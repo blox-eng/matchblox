@@ -1,8 +1,10 @@
 package actions
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestExecSaysWhatTheProgramSaid: gh says why GitHub refuses a merge on
@@ -20,5 +22,20 @@ func TestExecSaysWhatTheProgramSaid(t *testing.T) {
 	}
 	if err = Exec(t.Context(), []string{"true"}); err != nil {
 		t.Errorf("one that ran: %v", err)
+	}
+}
+
+// TestExecDoesNotWaitForAHelperThatStays: a program can leave one behind
+// that holds its stderr. The step ends with the program, as it did.
+func TestExecDoesNotWaitForAHelperThatStays(t *testing.T) {
+	for script, want := range map[string]string{"sleep 30 & exit 0": "", "sleep 30 & echo no >&2; exit 1": "exit status 1: no"} {
+		began := time.Now()
+		err := Exec(t.Context(), []string{"sh", "-c", script})
+		if took := time.Since(began); took > 20*time.Second {
+			t.Errorf("%s: it took %v", script, took)
+		}
+		if got := fmt.Sprint(err); err == nil && want != "" || err != nil && got != want {
+			t.Errorf("%s: %v, want %q", script, err, want)
+		}
 	}
 }

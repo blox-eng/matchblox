@@ -5,6 +5,7 @@ package actions
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -140,7 +141,11 @@ func Exec(ctx context.Context, argv []string) error {
 	c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
 	var said tail
 	c.Stderr = &said
+	c.WaitDelay = time.Second // a helper that keeps stderr open does not hold the step
 	err := c.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		err = nil // the program itself ended well
+	}
 	if words := said.line(); err != nil && words != "" {
 		return fmt.Errorf("%w: %s", err, words)
 	}
