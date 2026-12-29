@@ -82,7 +82,8 @@ func TestGuardedCommands(t *testing.T) {
 		// Ruled 2026-12-29: an api call that only reads needs no go.
 		"gh api repos/o/r/releases/latest":                  {"", 0, false},
 		"gh api -X GET repos/o/r/releases -f per_page=5":    {"merge", 0, true},
-		"gh api repos/o/r/releases --jq .[0].tag_name":      {"", 0, false},
+		"gh api repos/o/r/releases --jq .[0].tag_name":      {"merge", 0, true}, // [ outside quotes: the shell may expand it
+		"gh api repos/o/r/releases --jq '.[0].tag_name'":    {"", 0, false},
 		"gh api repos/o/r/actions/runs -X GET -f status=ok": {"merge", 0, true},
 		"gh api repos/o/r/pulls/17":                         {"", 0, false},
 		`gh api graphql -f query='query { repository(owner: "o", name: "r") { pullRequest(number: 1) { title } } }'`: {"merge", 0, true},

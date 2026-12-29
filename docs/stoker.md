@@ -269,10 +269,12 @@ the stoker's own tmux session:
   names `gh pr merge` (`echo "gh pr merge 5"`) need a go too. A `gh api`
   call that only reads needs none: it has no method, field, body or
   header, no flag but those that shape its output (`--jq`, `--template`,
-  `--paginate`, `--slurp`, `--include`, `--silent`, `--verbose`, `--cache`,
-  `--hostname`), it is not GraphQL, it stands at the top of the line, and
-  the shell fills in none of its words (`$VAR`, `$(…)`, `xargs`). A pull
-  request's
+  `--paginate`, `--slurp`, `--include`, `--silent`, `--verbose`), and it
+  is not GraphQL. It stands at the top of the line, outside `( )`, and
+  what it prints goes to no shell (`| bash`). The shell fills in and
+  expands none of its words: no `$VAR`, `$(…)` or `xargs`, and `{`, `*`,
+  `?`, `[` and `~` only inside quotes, so write `--jq '.[0].name'`. A
+  pull request's
   title or body that says "merge" does not, and neither does the body of
   a here-document or a here-string fed to a command that runs no code
   (`cat > notes.md <<'EOF'`, `tee`, `gh pr create --body-file -`). One

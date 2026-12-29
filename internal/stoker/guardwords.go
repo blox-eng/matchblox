@@ -68,8 +68,10 @@ func wordGuards(line string, depth int, data *[][2]int) (gs []Guard, ok bool) {
 			continue
 		}
 		// A read the reading knows to its end passes: at the top of the line
-		// only, and never beside a $(…) or a `…`, which may hold any flag.
-		if depth > 0 || len(l.subs) > 0 || !apiReads(words) {
+		// only, never beside a $(…) or a `…`, which may hold any flag, never
+		// with words the shell may change, and never when what it prints
+		// reaches a command that runs it.
+		if depth > 0 || len(l.subs) > 0 || l.loose[ci] || l.runsInput(ci) || !apiReads(words) {
 			gs = append(gs, wordRule(words)...)
 		}
 		if len(rest) > 0 && isGH(rest[0]) {
@@ -131,6 +133,12 @@ type lexer struct {
 	i        int
 	cmds     [][]string
 	piped    []bool // cmds[i] pipes its output to cmds[i+1]
+	// loose: the words of cmds[i] are not all the words the shell gives the
+	// command. It has a character outside quotes that the shell expands
+	// ({a,b}, *, ?, [, ~, !, ^), or it stands inside ( ) or <( ).
+	loose []bool
+	bare  bool // the command being read has such a character
+	nest  int  // how many ( the scan is inside
 	subs     []string
 	words    []string
 	word     strings.Builder
@@ -210,8 +218,9 @@ func (l *lexer) endCommand() {
 	if len(l.words) > 0 {
 		l.cmds = append(l.cmds, l.words)
 		l.piped = append(l.piped, false)
+		l.loose = append(l.loose, l.bare || l.nest > 0)
 	}
-	l.words = nil
+	l.words, l.bare = nil, false
 }
 
 func (l *lexer) at(off int) byte {
@@ -294,9 +303,11 @@ func (l *lexer) scan(closing bool) bool {
 			l.i++
 			if c == '(' {
 				parens++
+				l.nest++
 			}
 		case c == ')':
 			l.endCommand()
+			l.nest = max(l.nest-1, 0)
 			l.i++
 			if closing {
 				if parens == 0 {
@@ -305,6 +316,9 @@ func (l *lexer) scan(closing bool) bool {
 				parens--
 			}
 		default:
+			if strings.IndexByte("{}*?[]~!^", c) >= 0 {
+				l.bare = true
+			}
 			l.add(string(c))
 			l.i++
 		}

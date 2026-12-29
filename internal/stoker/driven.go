@@ -433,7 +433,7 @@ func apiGuard(args []string) (Guard, bool) {
 // apiReadFlags are the flags of `gh api` that change what it prints, not
 // what it asks GitHub for: true takes the next word.
 var apiReadFlags = map[string]bool{
-	"-q": true, "--jq": true, "-t": true, "--template": true, "--cache": true, "--hostname": true,
+	"-q": true, "--jq": true, "-t": true, "--template": true,
 	"-i": false, "--include": false, "--paginate": false, "--slurp": false, "--silent": false, "--verbose": false,
 }
 
@@ -453,8 +453,19 @@ func apiReads(all []string) bool {
 			return false
 		}
 	}
-	args := ghArgs(words[1:])
-	if len(args) == 0 || args[0] != "api" {
+	// Before api, only the repository: any other flag there is not read.
+	args := words[1:]
+	for len(args) > 0 && args[0] != "api" {
+		switch a := args[0]; {
+		case (a == "-R" || a == "--repo") && len(args) > 1 && !strings.HasPrefix(args[1], "-"):
+			args = args[2:]
+		case strings.HasPrefix(a, "--repo="):
+			args = args[1:]
+		default:
+			return false
+		}
+	}
+	if len(args) == 0 {
 		return false
 	}
 	args = args[1:]
@@ -465,9 +476,14 @@ func apiReads(all []string) bool {
 		case a == "graphql" || strings.Contains(a, "mergePullRequest"):
 			return false
 		case !strings.HasPrefix(a, "-"):
-		case !known:
+		case !known || joined && !valued:
 			return false
 		case valued && !joined:
+			// The next word is the flag's value. One that starts with a dash
+			// may be a flag the shell gives the command after a redirect.
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return false
+			}
 			i++
 		}
 	}
