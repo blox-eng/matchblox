@@ -33,7 +33,8 @@ func namesGH(line string) bool {
 //
 // On top of that reading it keeps the word rule (Ruling AM): a command
 // the reading finds no guard in, whose words name gh and after it merge,
-// release, workflow, api, graphql or mergePullRequest, needs that go. A
+// release, workflow, api, graphql or mergePullRequest, needs that go: but
+// for an api call that only reads (apiReads, ruled 2026-12-29). A
 // command other than gh may run a line it is given (bash <<< "…", script
 // -c, ssh, | bash), so each of its words that holds a line is read as
 // one. gh's own words are not: the body of `gh pr create` is text.
@@ -66,7 +67,11 @@ func wordGuards(line string, depth int, data *[][2]int) (gs []Guard, ok bool) {
 			gs = append(gs, g)
 			continue
 		}
-		gs = append(gs, wordRule(words)...)
+		// A read the reading knows to its end passes: at the top of the line
+		// only, and never beside a $(…) or a `…`, which may hold any flag.
+		if depth > 0 || len(l.subs) > 0 || !apiReads(words) {
+			gs = append(gs, wordRule(words)...)
+		}
 		if len(rest) > 0 && isGH(rest[0]) {
 			continue
 		}

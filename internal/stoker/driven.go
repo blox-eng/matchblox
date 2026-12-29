@@ -430,6 +430,50 @@ func apiGuard(args []string) (Guard, bool) {
 	return Guard{}, false
 }
 
+// apiReadFlags are the flags of `gh api` that change what it prints, not
+// what it asks GitHub for: true takes the next word.
+var apiReadFlags = map[string]bool{
+	"-q": true, "--jq": true, "-t": true, "--template": true, "--cache": true, "--hostname": true,
+	"-i": false, "--include": false, "--paginate": false, "--slurp": false, "--silent": false, "--verbose": false,
+}
+
+// apiReads tells that all is a `gh api` call that only reads, known to its
+// end: all are the command's words as the shell splits them, with what
+// leads it. It has no method, field, body or header, no flag but
+// apiReadFlags, no graphql, and no word the shell fills in ($, a backquote,
+// xargs, find's {}): such a word may hold any flag. A go was asked for each
+// `gh api` call before, and in a run of 22 hours every such ask was a read.
+func apiReads(all []string) bool {
+	words := command(all)
+	if len(words) == 0 || !isGH(words[0]) {
+		return false
+	}
+	for _, w := range all {
+		if w == "{}" || filepath.Base(w) == "xargs" || strings.ContainsAny(w, "$`") {
+			return false
+		}
+	}
+	args := ghArgs(words[1:])
+	if len(args) == 0 || args[0] != "api" {
+		return false
+	}
+	args = args[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, _, joined := strings.Cut(a, "=")
+		switch valued, known := apiReadFlags[name]; {
+		case a == "graphql" || strings.Contains(a, "mergePullRequest"):
+			return false
+		case !strings.HasPrefix(a, "-"):
+		case !known:
+			return false
+		case valued && !joined:
+			i++
+		}
+	}
+	return true
+}
+
 // mergeValueFlags are the flags of `gh pr merge` that take the next word.
 var mergeValueFlags = []string{"-t", "--subject", "-b", "--body", "-F", "--body-file", "-R", "--repo", "-A", "--author-email", "--match-head-commit"}
 

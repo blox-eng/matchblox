@@ -75,15 +75,16 @@ func TestGuardedCommands(t *testing.T) {
 		// Ruling AM, the word rule: in a guarded pane gh with a guarded
 		// word needs a go even where the reading finds a read, and a line
 		// given to another command is read as one.
-		"gh release view v1":                                {"release", 0, true},
-		"gh workflow list":                                  {"deploy", 0, true},
-		`git commit -m "gh pr merge later"`:                 {"merge", 0, true},
-		"rg -n 'gh pr merge' .":                             {"merge", 0, true},
-		"gh api repos/o/r/releases/latest":                  {"merge", 0, true},
+		"gh release view v1":                {"release", 0, true},
+		"gh workflow list":                  {"deploy", 0, true},
+		`git commit -m "gh pr merge later"`: {"merge", 0, true},
+		"rg -n 'gh pr merge' .":             {"merge", 0, true},
+		// Ruled 2026-12-29: an api call that only reads needs no go.
+		"gh api repos/o/r/releases/latest":                  {"", 0, false},
 		"gh api -X GET repos/o/r/releases -f per_page=5":    {"merge", 0, true},
-		"gh api repos/o/r/releases --jq .[0].tag_name":      {"merge", 0, true},
+		"gh api repos/o/r/releases --jq .[0].tag_name":      {"", 0, false},
 		"gh api repos/o/r/actions/runs -X GET -f status=ok": {"merge", 0, true},
-		"gh api repos/o/r/pulls/17":                         {"merge", 0, true},
+		"gh api repos/o/r/pulls/17":                         {"", 0, false},
 		`gh api graphql -f query='query { repository(owner: "o", name: "r") { pullRequest(number: 1) { title } } }'`: {"merge", 0, true},
 	} {
 		what, n, ok := Guarded(cmd)
@@ -394,7 +395,8 @@ func TestTheWordRuleDeniesWhatAnHonestAgentWrites(t *testing.T) {
 		// The words alone: gh with a guarded word, whatever the verb.
 		"gh release view v1":        release,
 		"gh workflow list":          deploy,
-		"gh api repos/o/r/pulls/17": merge0,
+		"gh api repos/o/r/pulls/17": nil, // ruled 2026-12-29: a read
+		"gh api -X PUT repos/o/r/x": merge0,
 		// Positive controls: reads and a body stay allowed.
 		"gh pr view 5": nil,
 		"gh pr list":   nil,
