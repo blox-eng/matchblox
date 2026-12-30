@@ -487,6 +487,7 @@ func TestAPruneSeesAClear(t *testing.T) {
 // message is there. Its sessions are still known, so a clear renames them.
 func TestAMessageStoredDuringAReadOfTheMembers(t *testing.T) {
 	h, _, _ := readHost(t)
+	h.s.pruneRun.wait()                                     // it would wait at the pipe for good
 	pipe := filepath.Join(h.s.Messages.Dir, "maaaaaa.json") // the read of it waits for a writer
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
