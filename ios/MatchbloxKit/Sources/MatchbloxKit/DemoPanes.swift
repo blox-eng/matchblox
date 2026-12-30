@@ -34,6 +34,7 @@ public struct DemoPanes: Sendable {
         /// The machine the open named; "" for this computer's own.
         let machine: String
         var seq: UInt64
+        var cols: Int
         var rows: Int
         /// The keys echoed on the prompt's line: a new size draws them again.
         var typed = Data()
@@ -84,6 +85,7 @@ public struct DemoPanes: Sendable {
             guard let body = try? decoder.decode(Body<PaneSize>.self, from: line).body,
                   var o = open[body.stream], let pane = pane(of: o) else { return [] }
             o.seq += 1
+            o.cols = body.cols
             o.rows = body.rows
             open[body.stream] = o
             return [Self.line("output", id: nil, PaneOutput(stream: body.stream, seq: o.seq, reset: Self.snapshot(pane, o)))]
@@ -99,11 +101,17 @@ public struct DemoPanes: Sendable {
         return []
     }
 
-    /// `tick <n>` on every open stream of a pane that ticks.
+    /// `tick <n>` on every open stream of a pane that ticks, above the prompt: as an agent does,
+    /// the pane clears the line the builder types, prints, and draws that line again.
     public mutating func tick(_ n: Int) -> [Data] {
         var lines: [Data] = []
-        for (stream, o) in open.sorted(by: { $0.key < $1.key }) where pane(of: o)?.tick == true {
-            if let line = output(stream, Data("\r\ntick \(n)".utf8)) { lines.append(line) }
+        for (stream, o) in open.sorted(by: { $0.key < $1.key }) {
+            guard let pane = pane(of: o), pane.tick == true else { continue }
+            let prompt = pane.text.split(separator: "\n", omittingEmptySubsequences: false).last ?? ""
+            let above = (pane.cursor.x + o.typed.count - 1) / max(1, o.cols)
+            let toItsStart = above > 0 ? "\u{1B}[\(above)A\r" : "\r"
+            let redrawn = Data("\(toItsStart)\u{1B}[Jtick \(n)\r\n\(prompt)".utf8) + o.typed
+            if let line = output(stream, redrawn) { lines.append(line) }
         }
         return lines
     }
@@ -126,7 +134,7 @@ public struct DemoPanes: Sendable {
         }
         opens += 1
         let stream = "demo-\(opens)"
-        let o = Open(id: request.id, machine: machine, seq: 0, rows: request.rows)
+        let o = Open(id: request.id, machine: machine, seq: 0, cols: request.cols, rows: request.rows)
         open[stream] = o
         return PaneOpened(stream: stream, snapshot: Self.snapshot(pane, o))
     }
