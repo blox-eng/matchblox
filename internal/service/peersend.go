@@ -587,6 +587,9 @@ func (s *Service) peerWait(pane string, x sample.Session) (why string, err error
 		return "it shows a permission prompt", nil
 	case kind == said.Asks:
 		return "it asks a question now", nil
+	case said.Working(screen):
+		// The sample is from before this turn began.
+		return "it is busy", nil
 	case said.Draft(screen) != "":
 		return "it has a draft in its prompt", nil
 	}

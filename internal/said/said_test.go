@@ -349,3 +349,19 @@ func TestBothEnds(t *testing.T) {
 		}
 	}
 }
+
+// A turn that runs draws its status line; words that only quote it do not
+// say that the agent works.
+func TestWorkingReadsTheStatusLine(t *testing.T) {
+	for screen, want := range map[string]bool{
+		"⏺ Done.\n✻ Thinking… (12s · ↑ 1.2k tokens · esc to interrupt)\n> \n": true,
+		"• Working (12s • esc to interrupt)\n\n› Ask Codex to do anything\n":  true,
+		"⏺ Done.\n────────\n> \n────────\n":                                   false,
+		" Tip: press esc to interrupt a long command\n> \n":                   false,
+		"": false,
+	} {
+		if got := Working(screen); got != want {
+			t.Errorf("Working(%q) = %v, want %v", screen, got, want)
+		}
+	}
+}

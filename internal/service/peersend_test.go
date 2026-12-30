@@ -161,6 +161,8 @@ func TestPeerSendToAMateNotReadyQueues(t *testing.T) {
 		"permission": {"Bash command\n  rm -rf build\nDo you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do differently\n", "it shows a permission prompt"},
 		"question":   {"⏺ Should I drop the old table?\n\n> \n", "it asks a question now"},
 		"draft":      {"⏺ Done.\n────────\n> half a prompt the builder left\n────────\n", "it has a draft in its prompt"},
+		// The sample still says that it rests: its turn began seconds ago.
+		"works": {"⏺ Done.\n✻ Thinking… (2s · esc to interrupt)\n────────\n> \n────────\n", "it is busy"},
 	} {
 		s, ran, _ := peerTest(t)
 		s.Capture = func([]string) map[string]string { return map[string]string{"%1": c.screen} }
