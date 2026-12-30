@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -33,7 +34,8 @@ func namesGH(line string) bool {
 //
 // On top of that reading it keeps the word rule (Ruling AM): a command
 // the reading finds no guard in, whose words name gh and after it merge,
-// release, workflow, api, graphql or mergePullRequest, needs that go. A
+// release, workflow, api, graphql or mergePullRequest, needs that go: but
+// for an api call that only reads (apiReads, ruled 2026-12-29). A
 // command other than gh may run a line it is given (bash <<< "…", script
 // -c, ssh, | bash), so each of its words that holds a line is read as
 // one. gh's own words are not: the body of `gh pr create` is text.
@@ -66,7 +68,13 @@ func wordGuards(line string, depth int, data *[][2]int) (gs []Guard, ok bool) {
 			gs = append(gs, g)
 			continue
 		}
-		gs = append(gs, wordRule(words)...)
+		// A read the reading knows to its end passes: as the first command
+		// of a plain line only (plainLine), never with words the shell may
+		// change, and never when what it prints goes anywhere but the
+		// terminal or a text filter.
+		if depth > 0 || ci > 0 || len(l.subs) > 0 || l.loose[ci] || !plainLine(line) || !l.filtered(ci) || !apiReads(words) {
+			gs = append(gs, wordRule(words)...)
+		}
 		if len(rest) > 0 && isGH(rest[0]) {
 			continue
 		}
@@ -122,10 +130,16 @@ func wordRule(words []string) []Guard {
 // lexer splits a shell line into commands of words. subs are the scripts
 // of $(…) and `…`, read on their own.
 type lexer struct {
-	s        string
-	i        int
-	cmds     [][]string
-	piped    []bool // cmds[i] pipes its output to cmds[i+1]
+	s     string
+	i     int
+	cmds  [][]string
+	piped []bool // cmds[i] pipes its output to cmds[i+1]
+	// loose: the words of cmds[i] are not all the words the shell gives the
+	// command. It has a character outside quotes that the shell expands
+	// ({a,b}, *, ?, [, ~, !, ^), or it stands inside ( ) or <( ).
+	loose    []bool
+	bare     bool // the command being read has such a character
+	nest     int  // how many ( the scan is inside
 	subs     []string
 	words    []string
 	word     strings.Builder
@@ -183,6 +197,60 @@ func runsCode(words []string) bool {
 	return shells[b] || inputRunners[b] || strings.HasPrefix(b, "python")
 }
 
+// filters read text and print text: none runs a command or a script.
+var filters = map[string]bool{"head": true, "tail": true, "jq": true, "grep": true, "wc": true, "cat": true,
+	"cut": true, "tr": true, "column": true}
+
+// filtered tells that what cmds[i] prints goes to the terminal or to
+// filters only, each named by its bare name.
+func (l *lexer) filtered(i int) bool {
+	for ; i < len(l.piped) && l.piped[i]; i++ {
+		if i+1 >= len(l.cmds) || !filters[l.cmds[i+1][0]] {
+			return false
+		}
+	}
+	return true
+}
+
+// plainLine tells that a line is one the guard reads exactly as the shell
+// does, because it is one command, or one pipe of commands, made of words,
+// '…' and "…" with nothing the shell expands in them. Any other character
+// the shell gives a meaning makes the line not plain: a second command
+// (;, &&, ||, &, a newline), a redirect (>, <), $, a backquote, a
+// backslash, ( ), { }, a glob, ~, !, ^, # and every control character. It
+// errs to not plain: such a line keeps the word rule. Each exception made
+// here before was a way to pass a write as a read.
+func plainLine(line string) bool {
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case c < ' ' || c == 0x7f:
+			return false
+		case c == '\'':
+			j := strings.IndexByte(line[i+1:], '\'')
+			if j < 0 || strings.ContainsFunc(line[i+1:i+1+j], unicode.IsControl) {
+				return false
+			}
+			i += j + 1
+		case c == '"':
+			j := strings.IndexByte(line[i+1:], '"')
+			if j < 0 || strings.ContainsFunc(line[i+1:i+1+j], func(r rune) bool {
+				return unicode.IsControl(r) || strings.ContainsRune("$`\\'!", r)
+			}) {
+				return false
+			}
+			i += j + 1
+		case strings.IndexByte("$`\\<(){}*?[]~!^#", c) >= 0:
+			return false
+		case strings.IndexByte(";&>", c) >= 0:
+			return false
+		case c == '|' && i+1 < len(line) && (line[i+1] == '|' || line[i+1] == '&'):
+			return false
+		}
+	}
+	return true
+}
+
 func (l *lexer) add(s string) { l.word.WriteString(s); l.inWord = true }
 
 func (l *lexer) endWord() {
@@ -205,8 +273,9 @@ func (l *lexer) endCommand() {
 	if len(l.words) > 0 {
 		l.cmds = append(l.cmds, l.words)
 		l.piped = append(l.piped, false)
+		l.loose = append(l.loose, l.bare || l.nest > 0)
 	}
-	l.words = nil
+	l.words, l.bare = nil, false
 }
 
 func (l *lexer) at(off int) byte {
@@ -289,9 +358,11 @@ func (l *lexer) scan(closing bool) bool {
 			l.i++
 			if c == '(' {
 				parens++
+				l.nest++
 			}
 		case c == ')':
 			l.endCommand()
+			l.nest = max(l.nest-1, 0)
 			l.i++
 			if closing {
 				if parens == 0 {
@@ -300,6 +371,9 @@ func (l *lexer) scan(closing bool) bool {
 				parens--
 			}
 		default:
+			if strings.IndexByte("{}*?[]~!^", c) >= 0 {
+				l.bare = true
+			}
 			l.add(string(c))
 			l.i++
 		}

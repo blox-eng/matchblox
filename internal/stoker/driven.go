@@ -430,6 +430,68 @@ func apiGuard(args []string) (Guard, bool) {
 	return Guard{}, false
 }
 
+// apiReadFlags are the flags of `gh api` that change what it prints, not
+// what it asks GitHub for: true takes the next word.
+var apiReadFlags = map[string]bool{
+	"-q": true, "--jq": true, "-t": true, "--template": true,
+	"-i": false, "--include": false, "--paginate": false, "--slurp": false, "--silent": false, "--verbose": false,
+}
+
+// apiReads tells that all is a `gh api` call that only reads, known to its
+// end: all are the command's words as the shell splits them, with what
+// leads it. It has no method, field, body or header, no flag but
+// apiReadFlags, no graphql, and no word the shell fills in ($, a backquote,
+// xargs, find's {}): such a word may hold any flag. A go was asked for each
+// `gh api` call before, and in a run of 22 hours every such ask was a read.
+func apiReads(all []string) bool {
+	// gh leads the command by its bare name: nothing sets a variable for it
+	// (GH_HOST, PATH), and nothing else runs it.
+	words := all
+	if len(words) == 0 || words[0] != "gh" {
+		return false
+	}
+	for _, w := range all {
+		if w == "{}" || filepath.Base(w) == "xargs" || strings.ContainsAny(w, "$`") {
+			return false
+		}
+	}
+	// Before api, only the repository: any other flag there is not read.
+	args := words[1:]
+	for len(args) > 0 && args[0] != "api" {
+		switch a := args[0]; {
+		case (a == "-R" || a == "--repo") && len(args) > 1 && !strings.HasPrefix(args[1], "-"):
+			args = args[2:]
+		case strings.HasPrefix(a, "--repo="):
+			args = args[1:]
+		default:
+			return false
+		}
+	}
+	if len(args) == 0 {
+		return false
+	}
+	args = args[1:]
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		name, _, joined := strings.Cut(a, "=")
+		switch valued, known := apiReadFlags[name]; {
+		case a == "graphql" || strings.Contains(a, "mergePullRequest"):
+			return false
+		case !strings.HasPrefix(a, "-"):
+		case !known || joined && !valued:
+			return false
+		case valued && !joined:
+			// The next word is the flag's value. One that starts with a dash
+			// may be a flag the shell gives the command after a redirect.
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				return false
+			}
+			i++
+		}
+	}
+	return true
+}
+
 // mergeValueFlags are the flags of `gh pr merge` that take the next word.
 var mergeValueFlags = []string{"-t", "--subject", "-b", "--body", "-F", "--body-file", "-R", "--repo", "-A", "--author-email", "--match-head-commit"}
 

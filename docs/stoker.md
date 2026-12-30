@@ -72,7 +72,7 @@ warns while a config still has it.
 opens it again to give a new order.
 
 1. The sheet asks `How should I run tonight?` (a night) or `How should I
-   run?`. Type the order in your own words, up to 500 characters. The
+   run?`. Type the order in your own words, up to 4,000 characters. The
    recipes of your ways file are chips after the gos: `Space` on one puts
    its name in. A blank order is fine: the stoker then runs your standing
    rules only.
@@ -265,8 +265,20 @@ the stoker's own tmux session:
 - `gh workflow run`, and a `gh api` call to `dispatches`;
 - any other command in which `gh` comes before `merge`, `release`,
   `workflow`, `api`, `graphql` or `mergePullRequest`. So `gh release view`,
-  `gh workflow list`, every `gh api` call and a line that only names
-  `gh pr merge` (`echo "gh pr merge 5"`) need a go too. A pull request's
+  `gh workflow list`, a `gh api` call that may write and a line that only
+  names `gh pr merge` (`echo "gh pr merge 5"`) need a go too. A `gh api`
+  call that only reads needs none: it has no method, field, body or
+  header, no flag but those that shape its output (`--jq`, `--template`,
+  `--paginate`, `--slurp`, `--include`, `--silent`, `--verbose`), and it
+  is not GraphQL. It is the only command on its line and starts with the
+  bare word `gh`: no second command after a semicolon, `&&` or `||`, no
+  redirect to or from a file, and nothing else the shell gives a meaning
+  outside quotes (a dollar sign, a backquote, a backslash, parentheses,
+  braces, a glob character, a tilde). So write `--jq '.[0].name'`, in
+  single quotes. What the call prints goes to the terminal, or through a
+  pipe to `head`, `tail`, `jq`, `grep`, `wc`, `cat`, `cut`, `tr` and
+  `column`. Run it on a line of its own: `cd repo && gh api …` still
+  asks. A pull request's
   title or body that says "merge" does not, and neither does the body of
   a here-document or a here-string fed to a command that runs no code
   (`cat > notes.md <<'EOF'`, `tee`, `gh pr create --body-file -`). One
