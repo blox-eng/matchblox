@@ -856,6 +856,31 @@ tap is never consent). The new agent starts in the same pane with the same name,
 started that agent on, and the console jumps to it.
 See [`A` in Keys](keys.md).
 
+### A chat by turn
+
+A session's chat reads by turn: your message, one line for the work, then
+the agent's answer.
+
+- **The work line** says how long the turn took and how many steps it ran,
+  for example `Worked 2m 14s · 9 steps`. A failed step shows on the line:
+  `· 1 failed`. Tap the line to see each step, under the minute it ran in.
+  While the agent works, the line says `Working` and the steps stay open.
+- **Never folded:** a plan, a question, and what the agent said just
+  before them. When the agent waits on you for its next step, that step
+  and what it said before it stay in sight too.
+- **Changed files:** a turn that changed files ends with `Changed 3 files`.
+  On Pocket, a tap opens the review of the session's change. The count is
+  the turn's own. The review shows the whole change of the session. On the
+  Mac, and for a session on another machine, the line is text.
+- **Since you looked:** when you come back to a chat and whole turns came
+  since, a line marks where you were, for example `New since you looked · 2 turns · 41 min`. The app
+  keeps the id of the last entry you saw, never its text.
+- **Context:** the head shows how full the agent's context is, for example
+  `context 72%`, when its machine knows it.
+
+A host older than v0.98.0 sends no times and no context level. The work
+line then says `9 steps`, and the head shows no context.
+
 ### The session's sidebar
 
 In a session's chat, the details button at the top opens the sidebar. It

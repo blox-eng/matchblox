@@ -40,7 +40,7 @@ func chatFrames(es []chat.Entry) [][]chat.Entry {
 	for i := len(es); i > 0; {
 		start, n := i, 0
 		for ; start > 0 && es[start-1].At == es[i-1].At; start-- {
-			b, _ := json.Marshal(chat.Wire(es[start-1 : start])) // strings and a number: it never fails
+			b, _ := json.Marshal(chat.Wire(es[start-1 : start])) // strings, a number and a stamped time: it never fails
 			n += len(b)
 		}
 		if size += n; size > chatFrame && i < end {

@@ -6,6 +6,15 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Read a chat by turn.** A session's chat on Pocket and the Mac shows
+  each turn as your message, one line for the work, and the answer:
+  `Worked 2m 14s · 9 steps`. Tap the line to see the steps. A turn that
+  changed files ends with `Changed 3 files`, which opens the review on
+  Pocket. A line marks what is new since you looked, and the head shows
+  `context 72%`.
+
 ## [0.97.0] - 2026-12-29
 
 ### Added

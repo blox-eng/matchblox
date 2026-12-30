@@ -37,6 +37,7 @@ targets:
       - path: Shared/ChatDemoView.swift
       - path: Shared/ChatTranscriptView.swift
       - path: Shared/ChatEntryRow.swift
+      - path: Shared/ChatTurnView.swift
       - path: Shared/ChatPromptCard.swift
       - path: Shared/ChatModeChip.swift
       - path: Shared/HandoffSheet.swift
@@ -155,6 +156,7 @@ targets:
       - path: Shared/ChatDemoView.swift
       - path: Shared/ChatTranscriptView.swift
       - path: Shared/ChatEntryRow.swift
+      - path: Shared/ChatTurnView.swift
       - path: Shared/ChatPromptCard.swift
       - path: Shared/ChatModeChip.swift
       - path: Shared/HandoffSheet.swift

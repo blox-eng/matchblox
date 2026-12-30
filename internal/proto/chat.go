@@ -236,4 +236,6 @@ type ChatEntry struct {
 	Text    string            `json:"text"`
 	Extra   map[string]string `json:"extra,omitempty"`
 	Segment int               `json:"segment"`
+	// Time is when the agent wrote the entry. Zero: the record does not say.
+	Time time.Time `json:"time,omitzero"`
 }

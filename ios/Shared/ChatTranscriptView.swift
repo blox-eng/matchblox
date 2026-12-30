@@ -80,6 +80,17 @@ struct ChatTranscriptView: View {
     @State private var animatesEntries = false
     /// The agent waits on a permission whose menu its machine could not read.
     @State private var needsPermission = false
+    /// What is new since the last visit, read once for the session `seenFor` when its chat shows.
+    @State private var newLine: ChatNewLine?
+    @State private var seenFor: String?
+    /// The id that read found, and when: entries of the time away may come after the read.
+    @State private var seenStored: String?
+    @State private var seenReadAt = Date.distantPast
+    /// The session whose entries `feed` holds: the id it was opened with.
+    @State private var feedSession: String?
+    /// How full the session's context is, in percent; nil when its machine does not say.
+    @State private var contextLevel: Int?
+    @Environment(\.scenePhase) private var scenePhase
 
     /// The id the chat follows: the record's while a hand off lives, else the session's.
     private var activeID: String { handoffSourceID ?? handoffRow?.id ?? currentID ?? session }
@@ -128,6 +139,14 @@ struct ChatTranscriptView: View {
         VStack(spacing: 0) {
             if contextVisibility == nil {
                 HStack {
+                    if let contextLevel {
+                        Text("context \(contextLevel)%")
+                            .font(.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.muted)
+                            .padding(.leading, 16)
+                            .accessibilityIdentifier("chat-context-level")
+                    }
                     Spacer()
                     if canReload {
                         Button { revision += 1 } label: {
@@ -219,6 +238,7 @@ struct ChatTranscriptView: View {
     private func follow(_ id: String) async {
         let next = ChatFeed(n: n, link: core.chatLink(id: id, machine: machine))
         feed = next
+        feedSession = id
         animatesEntries = false
         let row = await core.chatSession(id: id)
         next.session(busy: row?.busy ?? false)
@@ -496,23 +516,30 @@ struct ChatTranscriptView: View {
                             .onDisappear { askedOlder = false }
                     }
                     let rows = ChatRow.rows(feed.entries)
+                    let turns = ChatTurn.turns(feed.entries, working: feed.turnRuns)
+                    // The line follows the turn the person saw last, also after an older page
+                    // joined that turn to its start.
+                    let newAfter = newLine.flatMap { ChatTurn.turn(holding: $0.after, in: turns)?.id }
                     if let arrival, arrival.atTop {
                         HandoffArrivalLine(text: arrival.line)
                     }
-                    ForEach(rows) { row in
-                        ChatEntryRow(
-                            row: row, agent: currentAgent ?? agent, editLabel: feed.mode?.editLabel ?? "Changed",
-                            planWaits: feed.prompt?.prompt.kind == "plan"
-                        )
-                        .id(row.id)
-                        .transition(entryTransition)
-                        ForEach(feed.chosen.filter { Self.holds(row, $0.after) }) { chosen in
-                            ChatChoiceRow(text: chosen.text, settled: true)
-                                .id(chosen.id)
-                                .transition(.opacity)
+                    ForEach(turns) { turn in
+                        ChatTurnView(
+                            turn: turn, agent: currentAgent ?? agent, editLabel: feed.mode?.editLabel ?? "Changed",
+                            planWaits: feed.prompt?.prompt.kind == "plan", onChanged: changedOpener
+                        ) { row in
+                            ForEach(feed.chosen.filter { Self.holds(row, $0.after) }) { chosen in
+                                ChatChoiceRow(text: chosen.text, settled: true)
+                                    .id(chosen.id)
+                                    .transition(.opacity)
+                            }
+                            if let arrival, !arrival.atTop, Self.holds(row, arrival.after) {
+                                HandoffArrivalLine(text: arrival.line)
+                            }
                         }
-                        if let arrival, !arrival.atTop, Self.holds(row, arrival.after) {
-                            HandoffArrivalLine(text: arrival.line)
+                        .transition(entryTransition)
+                        if let newLine, newAfter == turn.id {
+                            ChatNewLineRow(text: newLine.text)
                         }
                     }
                     ForEach(feed.chosen.filter { chosen in !rows.contains { Self.holds($0, chosen.after) } }) { chosen in
@@ -596,20 +623,43 @@ struct ChatTranscriptView: View {
                     line.after = last
                     arrival = line
                 }
+                readSeen(feed)
+                readLate(feed)
                 if followsLatest {
                     reader.scrollTo("live-chat-end", anchor: .bottom)
+                    markSeen(feed)
                 } else {
                     hasNewMessages = true
                 }
             }
             .onChange(of: feed.entries.first?.id) {
-                // An older page went in above: the entry that was first stays where it was.
-                if !followsLatest, let anchor = feed.anchor { reader.scrollTo(anchor, anchor: .top) }
+                // An older page went in above: the entry that was first stays where it was. When
+                // a fold hides it, its turn's work line stays there.
+                if !followsLatest, let anchor = feed.anchor {
+                    let turns = ChatTurn.turns(feed.entries, working: feed.turnRuns)
+                    if let turn = ChatTurn.turn(holding: anchor, in: turns) {
+                        reader.scrollTo(ChatTurnAnchor.workLine(turn.id), anchor: .top)
+                    }
+                    reader.scrollTo(anchor, anchor: .top)
+                }
             }
             .onChange(of: feed.state, initial: true) { _, state in
                 if state != .loading { animatesEntries = true }
+                readSeen(feed)
+            }
+            .onChange(of: visible) { _, shown in
+                // A chat that is kept while another shows reads its last visit again when it
+                // comes back.
+                if shown { readSeen(feed) } else { seenFor = nil }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // A locked phone or an app behind another shows the chat to nobody: what comes
+                // then is new when the person is back.
+                if phase == .active { readSeen(feed) } else { seenFor = nil }
             }
             .onChange(of: feed.sending.count) { _, _ in
+                // The person writes: what comes now is no news of a time away.
+                seenStored = nil
                 reader.scrollTo("live-chat-end", anchor: .bottom)
             }
             .onChange(of: feed.working) { _, working in
@@ -619,6 +669,7 @@ struct ChatTranscriptView: View {
                 reader.scrollTo("live-chat-end", anchor: .bottom)
                 followsLatest = true
                 hasNewMessages = false
+                markSeen(feed)
             }
             .overlay(alignment: .bottomTrailing) {
                 if hasNewMessages {
@@ -647,6 +698,47 @@ struct ChatTranscriptView: View {
         #elseif os(macOS)
         _ = NSWorkspace.shared.open(url)
         #endif
+    }
+
+    /// Opens the review of the session's change from a turn's `Changed 3 files`. Nil where the
+    /// app does not review the change, and while the change is not read or holds no file.
+    private var changedOpener: (() -> Void)? {
+        guard openReview != nil, let files = destinations?.change?.files, files > 0 else { return nil }
+        return { openSessionReview(.review(files: files)) }
+    }
+
+    private func seenKey(_ session: String) -> String {
+        ChatSeen.key(link: core.name, machine: machine, session: session)
+    }
+
+    /// Reads the last visit once for a session, when its chat shows its entries, and says
+    /// what is new since. The person sees the latest entry then, so it is the visit of now.
+    /// The session is the one the feed was opened for: while the chat changes its session,
+    /// the entries of the one before are never kept under the next one's name.
+    private func readSeen(_ feed: ChatFeed) {
+        guard visible, scenePhase == .active, let session = feedSession, feed === self.feed, seenFor != session,
+              feed.state != .loading, !feed.entries.isEmpty else { return }
+        seenFor = session
+        seenStored = ChatSeen().entry(for: seenKey(session))
+        seenReadAt = .now
+        newLine = ChatNewLine(seen: seenStored, turns: ChatTurn.turns(feed.entries, working: feed.turnRuns), now: .now)
+        markSeen(feed)
+    }
+
+    /// A phone that was locked for long was suspended: the entries of that time come a moment
+    /// after the chat shows again, when the read is done. For that moment, new entries still
+    /// build the line from the id the read found.
+    private func readLate(_ feed: ChatFeed) {
+        guard newLine == nil, let seenStored, feed === self.feed, seenFor == feedSession,
+              Date.now.timeIntervalSince(seenReadAt) < 10 else { return }
+        newLine = ChatNewLine(seen: seenStored, turns: ChatTurn.turns(feed.entries, working: feed.turnRuns), now: .now)
+    }
+
+    /// Keeps the latest entry as the last one the person saw: its id, never its text.
+    private func markSeen(_ feed: ChatFeed) {
+        guard visible, let session = feedSession, feed === self.feed, seenFor == session,
+              let last = feed.entries.last?.id else { return }
+        ChatSeen().set(last, for: seenKey(session))
     }
 
     private func loadOlder(_ feed: ChatFeed) {
@@ -678,6 +770,7 @@ struct ChatTranscriptView: View {
         feed?.session(busy: row?.busy ?? false)
         feed?.session(prompt: row?.prompt)
         feed?.session(mode: row?.mode ?? "", next: row?.next ?? "", failed: row?.modeFailed ?? "")
+        contextLevel = row?.contextPercent
         needsPermission = row?.permits == true && row?.prompt == nil
         trackHandoff(inPane)
     }
@@ -955,6 +1048,7 @@ struct ChatTranscriptView: View {
         arrival = nil
         name = nil
         pane = nil
+        contextLevel = nil
     }
 
     private func followHandoff() async {

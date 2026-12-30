@@ -404,3 +404,25 @@ func TestTheListKeepsOneRowAndOneIdThroughAHandOff(t *testing.T) {
 		t.Fatalf("a row with no hand off names one: %s, %v", b, err)
 	}
 }
+
+func TestAPhoneSessionCarriesItsContext(t *testing.T) {
+	var doc state.Doc
+	doc.Sessions = []sample.Session{
+		{Number: 1, Pane: "%1", Name: "api", Agent: "claude", Context: "known", ContextPct: 72.4},
+		{Number: 2, Pane: "%2", Name: "web", Agent: "claude", Context: "fresh", ContextPct: 3},
+		{Number: 3, Pane: "%3", Name: "docs", Agent: "codex", Context: "unknown", ContextPct: 9},
+	}
+	p := Phone(doc, "desk")
+	if got := p.Sessions[0].ContextPct; got != 72.4 {
+		t.Errorf("a known context is %v, want 72.4", got)
+	}
+	for _, s := range p.Sessions[1:] {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.ContextPct != 0 || strings.Contains(string(b), "context_pct") {
+			t.Errorf("%s has no known context, and its row is %s", s.Name, b)
+		}
+	}
+}

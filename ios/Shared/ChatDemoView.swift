@@ -221,6 +221,12 @@ struct ChatDemoView: View {
             ChatPlanCard(text: text, waits: chat.prompt?.kind == "plan")
         case let .review(extra, text):
             ChatMessageCard(entry: ChatEntry(id: "demo-review", at: "", kind: "review", text: text, extra: extra, segment: 0))
+        case let .turn(turn):
+            // The demo's first turn runs on Claude, whatever agent the chat was handed to since.
+            ChatTurnView(
+                turn: turn, agent: ChatDemo.Harness.claude.rawValue,
+                onChanged: openReview == nil ? nil : { openDemoReview(.review(files: Self.change.files)) }
+            )
         case let .question(harness, prompt, choices):
             VStack(alignment: .leading, spacing: 8) {
                 ChatMessageView(author: harness.name, agent: harness.rawValue, isUser: false, text: prompt)

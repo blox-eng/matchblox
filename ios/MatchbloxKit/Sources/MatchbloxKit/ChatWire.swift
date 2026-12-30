@@ -78,14 +78,24 @@ public struct ChatEntry: Codable, Equatable, Sendable, Identifiable {
     public var text: String
     public var extra: [String: String]
     public var segment: Int
+    /// When the agent wrote the entry; nil when its record does not say, or from a machine
+    /// older than the chat by turn.
+    public var time: Date?
 
-    public init(id: String, at: String, kind: String, text: String, extra: [String: String] = [:], segment: Int) {
+    public init(
+        id: String, at: String, kind: String, text: String, extra: [String: String] = [:], segment: Int, time: Date? = nil
+    ) {
         self.id = id
         self.at = at
         self.kind = kind
         self.text = text
         self.extra = extra
         self.segment = segment
+        self.time = time
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, at, kind, text, extra, segment, time
     }
 
     public init(from decoder: Decoder) throws {
@@ -96,6 +106,19 @@ public struct ChatEntry: Codable, Equatable, Sendable, Identifiable {
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         extra = try c.decodeIfPresent([String: String].self, forKey: .extra) ?? [:]
         segment = try c.decodeIfPresent(Int.self, forKey: .segment) ?? 0
+        // A time the app cannot read is no time: it never costs the chat an entry.
+        time = try? RFC3339.decode(c, .time)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(at, forKey: .at)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(text, forKey: .text)
+        try c.encode(extra, forKey: .extra)
+        try c.encode(segment, forKey: .segment)
+        try RFC3339.encode(time, &c, .time)
     }
 }
 

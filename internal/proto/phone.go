@@ -206,6 +206,9 @@ type PhoneSession struct {
 	// Handoff is the pane's hand off while it lives. The row has its ID
 	// then, and keeps it when the agent in the pane changes.
 	Handoff *HandoffRecord `json:"handoff,omitempty"`
+	// ContextPct is how full the agent's context is, 0 to 100. 0: not
+	// known, or no turn since the start or a clear.
+	ContextPct float64 `json:"context_pct,omitempty"`
 }
 
 // PhoneShip is a row of the group SHIP: its number from the top, and the
@@ -295,6 +298,9 @@ func Phone(doc state.Doc, host string) PhoneState {
 		}
 		if !s.Busy {
 			ps.TurnEnd = s.StatusAt
+		}
+		if s.Context == "known" {
+			ps.ContextPct = s.ContextPct
 		}
 		if h, ok := handoffOf(doc, s.Pane); ok {
 			ps.Handoff = &h

@@ -38,7 +38,54 @@ public struct ChatDemo {
         case plan(String)
         /// A review the app sent, as the host's review entry carries it.
         case review(extra: [String: String], text: String)
+        /// A turn as a machine's chat gives it: the message, the work and the answer.
+        case turn(ChatTurn)
     }
+
+    /// The demo's first turn: the message, nine steps over 2m 14s that change three files, and
+    /// the answer.
+    public static let firstTurn: ChatTurn = {
+        // 2026-12-27T10:00:00Z.
+        let start = Date(timeIntervalSince1970: 1_798_365_600)
+        var entries: [ChatEntry] = []
+        func add(_ kind: String, _ text: String, after: TimeInterval, extra: [String: String] = [:]) {
+            entries.append(ChatEntry(
+                id: "demo-turn-\(entries.count)", at: "", kind: kind, text: text, extra: extra, segment: 0,
+                time: start.addingTimeInterval(after)
+            ))
+        }
+        func read(_ path: String, after: TimeInterval) {
+            let call = "demo-call-\(entries.count)"
+            add("tool", "", after: after, extra: ["name": "Read", "call": call, "path": path])
+            add("result", "package retry", after: after, extra: ["call": call])
+        }
+        func run(_ command: String, says output: String, after: TimeInterval) {
+            let call = "demo-call-\(entries.count)"
+            add("tool", command, after: after, extra: ["name": "Bash", "call": call, "command": command])
+            add("result", output, after: after + 4, extra: ["call": call])
+        }
+        func edit(_ path: String, _ patch: String, after: TimeInterval) {
+            let call = "demo-call-\(entries.count)"
+            add("diff", patch, after: after, extra: ["name": "Edit", "call": call, "path": path])
+            add("result", "Updated " + path, after: after, extra: ["call": call])
+        }
+        add("user", "Fix the retry loop. Retry timeouts only, and keep the three-attempt limit.", after: 0)
+        add("thinking", "The loop retries every error. Only a timeout is worth a second try.", after: 3)
+        read("internal/retry/backoff.go", after: 6)
+        read("internal/retry/retry.go", after: 11)
+        run("go test ./internal/retry/...", says: "--- FAIL: TestRetry/timeout", after: 20)
+        edit("internal/retry/retry.go", "-if err != nil {\n+if errors.Is(err, context.DeadlineExceeded) {", after: 41)
+        edit("internal/retry/retry_test.go", "+t.Run(\"timeout\", func(t *testing.T) {", after: 63)
+        run("go test ./internal/retry/...", says: "ok  \thearth/internal/retry\t0.412s", after: 78)
+        edit("internal/retry/client.go", "-for {\n+for attempt := 1; attempt <= 3; attempt++ {", after: 96)
+        run("go vet ./...", says: "", after: 112)
+        run("go test ./...", says: "ok  \thearth/...", after: 124)
+        add(
+            "assistant", "The client now retries timeouts only. It stops after three attempts. The timeout test passes.",
+            after: 134
+        )
+        return ChatTurn.turns(entries, working: false)[0]
+    }()
 
     /// The demo agent's todo list, worked through one item at a time.
     public static let todoSteps = [
@@ -137,8 +184,7 @@ public struct ChatDemo {
         Harness.allCases.filter { $0 != harness }
     }
     public private(set) var entries: [Entry] = [
-        .message(nil, "Fix the retry loop. Retry timeouts only, and keep the three-attempt limit."),
-        .message(.claude, "The client now retries timeouts only. It stops after three attempts. The timeout test passes."),
+        .turn(ChatDemo.firstTurn),
         .review(
             extra: [
                 "against": "main", "comments": "2",

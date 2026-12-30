@@ -154,6 +154,25 @@ final class PhoneStateTests: XCTestCase {
         XCTAssertNil(plain?["mode"])
     }
 
+    /// A machine says how full a session's context is when it knows; the key stays off the wire
+    /// when it does not.
+    func testASessionDecodesItsContext() throws {
+        let json = #"{"host":"desk","sessions":[{"id":"a","pane":"%1","name":"api-fix","agent":"claude","host":"desk","word":"busy","context_pct":72.4},{"id":"b","pane":"%2","name":"docs","agent":"codex","host":"desk","word":"idle"}]}"#
+        let state = try PhoneState.decode(Data(json.utf8))
+        XCTAssertEqual(state.sessions.map(\.contextPct), [72.4, nil])
+        let again = try PhoneState.decode(JSONEncoder().encode(state))
+        XCTAssertEqual(again.sessions, state.sessions)
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state.sessions[1])) as? [String: Any]
+        XCTAssertNil(plain?["context_pct"])
+    }
+
+    /// A host may send any number: one outside 0 to 100 shows no level, and never stops the app.
+    func testAnOddContextLevelShowsNone() throws {
+        let json = #"{"host":"desk","sessions":[{"id":"a","pane":"%1","name":"a","agent":"claude","host":"desk","word":"busy","context_pct":72.6},{"id":"b","pane":"%2","name":"b","agent":"claude","host":"desk","word":"busy","context_pct":1e300},{"id":"c","pane":"%3","name":"c","agent":"claude","host":"desk","word":"busy","context_pct":-4}]}"#
+        let state = try PhoneState.decode(Data(json.utf8))
+        XCTAssertEqual(state.sessions.map(\.contextPercent), [73, nil, nil])
+    }
+
     /// The desk names the mode a pick made mid-turn waits to switch to, and why the last such
     /// switch failed; both stay off the wire when empty.
     func testASessionCarriesItsNextMode() throws {
