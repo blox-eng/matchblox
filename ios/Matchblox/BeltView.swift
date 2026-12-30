@@ -281,6 +281,9 @@ final class BeltView: UIInputView, UIGestureRecognizerDelegate, UILargeContentVi
         keyboardButton.accessibilityLabel = "Show keyboard"
         keyboardButton.translatesAutoresizingMaskIntoConstraints = false
         keyboardButton.addAction(UIAction { [weak self] _ in self?.onKeyboard() }, for: .touchUpInside)
+        #if DEBUG
+        keyboardButton.addAction(UIAction { _ in UITestLog.shared.add("keyboard-touched") }, for: .touchDown)
+        #endif
         handle.addSubview(keyboardButton)
 
         handleTap.addTarget(self, action: #selector(handleTapped))

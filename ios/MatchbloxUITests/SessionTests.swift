@@ -781,7 +781,7 @@ final class SessionTests: XCTestCase {
     /// goes home.
     @MainActor
     func testRemoteSessionOpensAndGoesBack() {
-        let app = launched()
+        let app = launched(extra: ["-uiTestCoverLog"])
         row(app, "api-fix", on: "build-box").tap()
         app.toTheTerminal()
         let terminal = app.descendants(matching: .any)["session-terminal"]
@@ -794,7 +794,11 @@ final class SessionTests: XCTestCase {
         app.typeText("over-desk")
         expect(terminal, holds: "over-desk")
         app.buttons["Hide keyboard"].firstMatch.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
+        // On 2026-12-30 one tap here did nothing: the log says if the key had it (`keyboard-touched`)
+        // and what it did (`keyboard-down`).
+        let log = app.descendants(matching: .any)["ui-test-log"]
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10),
+                      "the keyboard stayed, log: \(log.value ?? "nil"). \(app.debugDescription)")
 
         var shown = settled(terminal).compactMap(lineNumber)
         for _ in 0..<15 where (shown.min() ?? Int.max) > 280 {

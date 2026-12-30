@@ -384,9 +384,10 @@ final class DemoActs {
 #if DEBUG
 /// The UI tests' `ui-test-log`, with `-uiTestCoverLog`, `-uiTestScanContainer` or
 /// `-uiTestFrameLog`: `cover` each time the session's privacy cover shows, `sent` for each key a
-/// session sends, `selected` when its text is selected, `clean` or `found` for each scan of the
-/// data container, and with `-uiTestFrameLog` `frame` or `empty` (the terminal's text is blank)
-/// after each feed of a session's terminal.
+/// session sends, `selected` when its text is selected, `keyboard-touched` for each touch on the
+/// belt's keyboard key and `keyboard-up` or `keyboard-down` for what it did to a session, `clean`
+/// or `found` for each scan of the data container, and with `-uiTestFrameLog` `frame` or `empty`
+/// (the terminal's text is blank) after each feed of a session's terminal.
 @MainActor
 @Observable
 final class UITestLog {
