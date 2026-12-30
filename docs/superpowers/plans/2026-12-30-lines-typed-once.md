@@ -275,7 +275,26 @@ each Critical and Important finding test-first. At most two rounds.
 
 ## Changes during build
 
-None yet.
+- Task 2 and Task 3 are one commit: a line that is left needs its end in
+  the same change, or it would block its pane for ever.
+- `typeLine` keeps its four results. "Left" is its `stuck` result: for a
+  peer's line it no longer means "the clear failed", because no clear
+  runs. The refresh request still clears, as before.
+- `tookLine` reads the transcript file from the size it had when the
+  line was typed, and looks for the line's text. No chat reader is
+  needed.
+- A rest counts only `restLatch` after the last one, so three rests are
+  at least 15 seconds.
+- `TestARestartTypesNothing` is not written: a left line is in memory
+  and out of the inbox, so a new service has nothing to type. The docs
+  say that the note does not come after a restart.
+- Tests that described clear-and-retry are replaced:
+  `TestALineThatDoesNotShowIsCleared`,
+  `TestAQueuedLineThatDoesNotShowIsTriedAgain`,
+  `TestAQueuedLineIsDroppedAfterThreeTries`,
+  `TestAQueuedLineThatMayRemainIsDropped`.
+- The test host waits for the background prune at its end: a second
+  sample in a test started one that outlived the test.
 
 ## Lens findings
 

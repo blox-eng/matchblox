@@ -1,0 +1,202 @@
+package service
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/blox-eng/matchblox/internal/chains"
+	"github.com/blox-eng/matchblox/internal/sample"
+)
+
+const leftText = "[from peer-send %1] hi"
+
+// leftHost is a sendHost whose mate's prompt did not show the line "hi":
+// the line is left there.
+func leftHost(t *testing.T) *sendHost {
+	t.Helper()
+	h := newSendHost(t, idleMate)
+	h.hidden["%2"] = true
+	if res := h.send(t, "%2", "hi"); res.Err != "" || res.Note != "waits for mate: its prompt did not take the line yet. You hear when it goes." {
+		t.Fatalf("%+v", res)
+	}
+	return h
+}
+
+// rests runs n rests of the host, each restLatch after the one before.
+func (h *sendHost) rests(n int) {
+	for i := 1; i <= n; i++ {
+		h.s.deliverAtRest(night0.Add(time.Duration(i) * restLatch))
+	}
+}
+
+func (h *sendHost) show(pane, prompt string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.screens[pane] = strings.Replace(idleScreen, "> \n", "> "+prompt+"\n", 1)
+}
+
+func (h *sendHost) senderHears(t *testing.T) []string {
+	t.Helper()
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	return h.s.Chains.Take(chains.Member{SessionID: "s1"}).Texts()
+}
+
+// The pile of 2026-12-28: a line that did not show was cleared with a key
+// that did nothing, and typed again at each rest. Now it is typed one time,
+// is in no inbox, and no key clears it.
+func TestALineThatNeverShowsIsTypedOnce(t *testing.T) {
+	h := leftHost(t)
+	h.rests(leftRests + 2)
+	k := h.keys()
+	if got := typedLine(k); !slices.Equal(got, []string{leftText}) {
+		t.Fatalf("typed %q", got)
+	}
+	if keyCount(k, "C-u") != 0 || keyCount(k, "Enter") != 0 {
+		t.Fatalf("ran %q", k)
+	}
+	if h.lineWaits("s2") {
+		t.Fatal("the line is in the inbox too")
+	}
+	want := "mate may not have your line: its prompt did not take it. Read its answer, or send the line again."
+	if got := h.senderHears(t); !slices.Equal(got, []string{want}) {
+		t.Fatalf("the sender hears %q", got)
+	}
+}
+
+// Enter never goes on words that a person added to the line.
+func TestEnterNeverGoesOnAddedWords(t *testing.T) {
+	for _, prompt := range []string{leftText + " please wait", "first " + leftText, "something else"} {
+		h := leftHost(t)
+		h.show("%2", prompt)
+		h.rests(leftRests + 1)
+		if k := h.keys(); keyCount(k, "Enter") != 0 || len(typedLine(k)) != 1 {
+			t.Fatalf("%q: ran %q", prompt, k)
+		}
+	}
+}
+
+func TestALeftLineInThePromptIsSent(t *testing.T) {
+	h := leftHost(t)
+	h.rests(1) // the prompt is empty: nothing to press
+	h.show("%2", leftText)
+	h.rests(2)
+	k := h.keys()
+	if keyCount(k, "Enter") != 1 || len(typedLine(k)) != 1 {
+		t.Fatalf("ran %q", k)
+	}
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "mate got your line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+	if h.s.hasLeft("%2") {
+		t.Fatal("the line is still kept as left")
+	}
+}
+
+// A long line wraps in the field: it is still the line.
+func TestAWrappedLeftLineIsKnown(t *testing.T) {
+	h := leftHost(t)
+	h.mu.Lock()
+	h.screens["%2"] = "⏺ Done.\n\n────────────────────\n> [from peer-send\n  %1] hi\n────────────────────\n  ? for shortcuts\n"
+	h.mu.Unlock()
+	h.rests(1)
+	if k := h.keys(); keyCount(k, "Enter") != 1 {
+		t.Fatalf("ran %q", k)
+	}
+}
+
+func TestALineTheSessionTookIsDone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s2.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"content":"earlier"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := transcriptOf
+	transcriptOf = func(*Service, sample.Session) string { return path }
+	t.Cleanup(func() { transcriptOf = old })
+	h := leftHost(t)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"type":"user","message":{"content":"` + leftText + `"}}` + "\n")
+	f.Close()
+	h.rests(1)
+	if k := h.keys(); keyCount(k, "Enter") != 0 || len(typedLine(k)) != 1 {
+		t.Fatalf("ran %q", k)
+	}
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "mate got your line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+}
+
+// A transcript that held the same words before the line was typed proves
+// nothing.
+func TestAnOlderMessageIsNotTheLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s2.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"content":"`+leftText+`"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := transcriptOf
+	transcriptOf = func(*Service, sample.Session) string { return path }
+	t.Cleanup(func() { transcriptOf = old })
+	h := leftHost(t)
+	h.rests(1)
+	if !h.s.hasLeft("%2") {
+		t.Fatal("an older message ended the left line")
+	}
+}
+
+func TestNothingElseIsTypedBesideALeftLine(t *testing.T) {
+	h := leftHost(t)
+	h.hidden["%2"] = false
+	res := h.send(t, "%2", "second")
+	if want := "queued for mate: " + leftWait + ". It gets the line at its next rest."; res.Note != want {
+		t.Fatalf("%+v", res)
+	}
+	h.rests(1)
+	if got := typedLine(h.keys()); len(got) != 1 {
+		t.Fatalf("typed %q", got)
+	}
+}
+
+// The agent in the pane changed: the line was the old agent's.
+func TestALeftLineGoesWithItsAgent(t *testing.T) {
+	h := leftHost(t)
+	h.pids = map[string]int{"%2": 4242}
+	h.publish(idleMate)
+	h.show("%2", leftText)
+	h.rests(1)
+	if k := h.keys(); keyCount(k, "Enter") != 0 {
+		t.Fatalf("ran %q", k)
+	}
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "its agent ended before it took the line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+	if h.s.hasLeft("%2") {
+		t.Fatal("the pane still holds a left line")
+	}
+}
+
+// A line that waited in the inbox and did not show at its rest is left too,
+// and never typed again.
+func TestAQueuedLineThatDoesNotShowIsLeft(t *testing.T) {
+	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
+	h := newSendHost(t, codex)
+	h.send(t, "%2", "hi")
+	codex.Status, codex.Busy = "idle", false
+	h.publish(codex)
+	h.hidden["%2"] = true
+	h.s.deliverAtRest(night0)
+	h.rests(leftRests + 1)
+	k := h.keys()
+	if len(typedLine(k)) != 1 || keyCount(k, "C-u") != 0 || keyCount(k, "Enter") != 0 || h.lineWaits("s2") {
+		t.Fatalf("ran %q", k)
+	}
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "may not have your line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+}
