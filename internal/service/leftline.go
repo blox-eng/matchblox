@@ -104,26 +104,27 @@ func (s *Service) transcriptSize(x sample.Session) int64 {
 // quotes the line among other words does not count, and neither does a
 // transcript that cannot be read. next is where the next read starts:
 // after the last whole record of this one.
-func (s *Service) tookLine(x sample.Session, l leftLine) (took bool, next int64) {
+// read tells if there was a transcript to ask.
+func (s *Service) tookLine(x sample.Session, l leftLine) (took bool, next int64, read bool) {
 	next = l.size
 	f, err := os.Open(transcriptOf(s, x))
 	if err != nil {
-		return false, next
+		return false, next, false
 	}
 	defer f.Close()
 	if _, err := f.Seek(l.size, io.SeekStart); err != nil {
-		return false, next
+		return false, next, false
 	}
 	want := strings.TrimSpace(l.item.Text)
 	for r := bufio.NewReader(f); ; {
 		record, err := r.ReadBytes('\n')
 		if err != nil { // a record the agent still writes is read next time
-			return false, next
+			return false, next, true
 		}
 		next += int64(len(record))
 		var v any
 		if json.Unmarshal(record, &v) == nil && holdsText(v, want) {
-			return true, next
+			return true, next, true
 		}
 	}
 }
@@ -232,7 +233,7 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 		s.endLeft(pane, l, "not sent", "its agent ended before it took the line", now)
 		return
 	}
-	took, next := s.tookLine(x, l)
+	took, next, read := s.tookLine(x, l)
 	if took {
 		s.arrived(l.rec.ID, now)
 		s.endLeft(pane, l, "sent", "", now)
@@ -263,9 +264,10 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 	if _, kind := said.Screen(screen); !ok || kind == said.Permits || kind == said.Asks || said.Working(screen) {
 		return
 	}
-	if l.showed && l.worked && fieldEmpty(screen) {
+	if !read && l.showed && l.worked && fieldEmpty(screen) {
 		// The line was in the prompt, a turn ran, and the prompt is empty:
-		// the session took it, also when it keeps no transcript to say so.
+		// with no transcript to ask, the session took it. A transcript
+		// that can be read and lacks the line says that it did not.
 		s.arrived(l.rec.ID, now)
 		s.endLeft(pane, l, "sent", "", now)
 		return
@@ -278,6 +280,7 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 			s.endLeft(pane, l, "not sent", no.late, now)
 			return
 		case no.unread:
+			keep()
 			return
 		}
 		// The chat knows the line as its sender's from now, not from when

@@ -309,6 +309,11 @@ each Critical and Important finding test-first. At most two rounds.
 - `matchblox sends` is not built: the log rows are. It is owed.
 - The test host waits for the background prune at its end: a second
   sample in a test started one that outlived the test.
+- Review round 3, asked for by the owner (2026-12-31), on the fixes of
+  round 2: one Important finding, `sent` for a line that a person
+  cleared while the transcript could say otherwise, and one unsaved
+  `showed`. Both fixed test-first. A closed pane whose line never showed
+  stays closed until a turn runs: kept, as the docs say.
 
 ## Lens findings
 
