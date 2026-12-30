@@ -44,6 +44,15 @@ var orphanSnap = sample.Snapshot{
 var gitReport = gitscan.Report{Repos: []gitscan.Repo{{Path: "/w/app", Main: "main",
 	Worktrees: []gitscan.Worktree{{Path: "/w/wt/a", Safe: true, Remove: []string{"git", "worktree", "remove", "/w/wt/a"}}}}}}
 
+// offLoopRuns are the runs a sample starts off the loop. Serve waits for
+// each before it returns, and a test before its folders go.
+var offLoopRuns = map[string]func(s *Service) *lone{
+	"typing": func(s *Service) *lone { return &s.restRun },
+	"git":    func(s *Service) *lone { return &s.headRun },
+	"rename": func(s *Service) *lone { return &s.moveRun },
+	"prune":  func(s *Service) *lone { return &s.pruneRun },
+}
+
 func newTest(t *testing.T, interval time.Duration) *Service {
 	t.Helper()
 	cfg := config.Default()
@@ -52,6 +61,11 @@ func newTest(t *testing.T, interval time.Duration) *Service {
 	s.sample = func() sample.Snapshot { snap := orphanSnap; snap.At = time.Now(); return snap }
 	s.StatePath = filepath.Join(t.TempDir(), "state.json")
 	s.Messages.Dir = filepath.Join(t.TempDir(), "messages")
+	t.Cleanup(func() { // after TempDir's own cleanup is set, so before it runs
+		for _, run := range offLoopRuns {
+			run(s).wait()
+		}
+	})
 	s.Actions.Run = func([]string) error { return nil }
 	s.Actions.Check = nil // the guards of the fake snapshot do not hold on this machine
 	// Every caller has a person's terminal outside tmux: no terminal of
@@ -70,6 +84,24 @@ func newTest(t *testing.T, interval time.Duration) *Service {
 		return []byte(`{"_TRANSPORT":"kernel","MESSAGE":"Linux version 6","__REALTIME_TIMESTAMP":"1"}` + "\n"), nil
 	}}
 	return s
+}
+
+// TestATestEndsAfterItsRuns: a sample starts runs off the loop, and some
+// write files. One that still wrote while the test's folders were removed
+// failed the test now and then in CI: "directory not empty".
+func TestATestEndsAfterItsRuns(t *testing.T) {
+	for name, run := range offLoopRuns {
+		var ended atomic.Bool
+		t.Run(name, func(t *testing.T) {
+			run(newTest(t, time.Hour)).start(func() {
+				time.Sleep(50 * time.Millisecond)
+				ended.Store(true)
+			})
+		})
+		if !ended.Load() {
+			t.Errorf("the test ended before its %s run", name)
+		}
+	}
 }
 
 func run(t *testing.T, s *Service) context.Context {
@@ -1702,11 +1734,7 @@ func TestHistoryIsLoadedAgainstTheServiceClock(t *testing.T) {
 // read, is finished before Serve returns: an exit between a line's keys
 // and its Enter would leave it as the mate's draft.
 func TestServeWaitsForTheRunsOffTheLoop(t *testing.T) {
-	for name, run := range map[string]func(s *Service) *lone{
-		"typing": func(s *Service) *lone { return &s.restRun },
-		"git":    func(s *Service) *lone { return &s.headRun },
-		"rename": func(s *Service) *lone { return &s.moveRun },
-	} {
+	for name, run := range offLoopRuns {
 		t.Run(name, func(t *testing.T) {
 			s := newTest(t, time.Hour)
 			release := make(chan struct{})
