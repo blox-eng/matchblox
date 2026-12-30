@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -58,6 +59,7 @@ func newScanWorld(t *testing.T, defaultBranch string) *scanWorld {
 	w.s = New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
 	w.s.remoteFileOK = true // its origin is a folder
 	w.s.remoteEvery = time.Nanosecond
+	w.s.forgeRun = func(context.Context, ...string) ([]byte, error) { return nil, errors.New("gh auth login") } // no test asks GitHub
 	w.s.StatePath = filepath.Join(root, "state", "state.json")
 	w.s.mu.Lock()
 	w.s.cur.Sessions = []sample.Session{{Name: "m0", Pane: "%0", Cwd: w.repo}}
@@ -781,7 +783,7 @@ func (w *scanWorld) restart() {
 	w.t.Helper()
 	s := New(config.Default(), nil, func([]string) gitscan.Report { return gitReport })
 	s.StatePath = w.s.StatePath
-	s.remoteFileOK, s.remoteEvery = w.s.remoteFileOK, w.s.remoteEvery
+	s.remoteFileOK, s.remoteEvery, s.forgeRun = w.s.remoteFileOK, w.s.remoteEvery, w.s.forgeRun
 	s.cur.Sessions = slices.Clone(w.s.cur.Sessions)
 	onTestServer(s)
 	w.s = s

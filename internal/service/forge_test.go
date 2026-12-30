@@ -38,6 +38,30 @@ func githubWorld(t *testing.T, answer func(args []string) ([]byte, error)) (*sca
 	return w, &asks
 }
 
+// A scan world's origin can name GitHub. The scan then asks gh in the
+// background, and a real gh wrote its device-id into the test's home while
+// the test's cleanup removed it: "directory not empty", now and then in CI.
+func TestAScanWorldRunsNoRealGh(t *testing.T) {
+	w := mainWorld(t)
+	bin := t.TempDir()
+	ran := filepath.Join(bin, "ran")
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\n: > '"+ran+"'\necho '[]'\n"), 0o700); err != nil { //nolint:gosec // a test's own program
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, when := range []string{"new", "restarted"} {
+		head := w.git(w.repo, "rev-parse", "HEAD")
+		if _, why := w.s.mergedPR(mustRecords(t, w.s), "https://github.com/alice/desk.git", "main", head); why != forgeChecking {
+			t.Fatalf("%s: control: the forge is not asked: %q", when, why)
+		}
+		w.settle()
+		if _, err := os.Stat(ran); err == nil {
+			t.Fatalf("%s: the scan world ran the gh on PATH", when)
+		}
+		w.restart()
+	}
+}
+
 // pulls is gh's answer for commits/<sha>/pulls: one pull request into
 // base, merged or not, with that merge commit and head.
 func pulls(base, merged, mergeSHA, headSHA string) []byte {
