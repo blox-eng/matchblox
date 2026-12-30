@@ -102,16 +102,14 @@ on 2026-12-30. Orca's parts are named in Rulings.
 4. When `Now` cuts a turn, the new agent gets one line: `This session
    moved to another account. Check if your last action finished, then
    carry on.`
-5. The session keeps its matchblox name, its place and its chat. Claude
-   Code may copy a conversation that goes on under another login: a new
-   id, and a title made of a prompt and `(Branch)`. So matchblox reads
-   the conversation's title before the stop and gives it to the new
-   agent, follows the new id, and shows one conversation, not two.
-   (Proposed 2026-12-31 after the finding under Calls to check; the
-   approved text said that matchblox passes no name. Not confirmed.)
-   An account whose folder holds another login than the one it was
-   signed in to says so in Accounts: `personal now holds the login of
-   work. Sign it in again.`
+5. The session keeps its matchblox name, its place and its chat. The
+   agent keeps its own title for the conversation: matchblox passes no
+   name on a resume. Claude Code asks before a conversation goes on
+   under another account; matchblox answers "continue" for the switch
+   that the builder asked for, so the conversation keeps its id.
+   An account whose folder holds the login of another account says so
+   in Accounts: `personal now holds the login of work. Sign it in
+   again.`
 6. A switch that cannot work says why before anything stops:
    - `Same login as work. The limits are the same.` with the fix `Sign
      personal in to another login: Machine › Accounts.`
@@ -243,19 +241,15 @@ on 2026-12-30. Orca's parts are named in Rulings.
 
 ## Calls to check
 
-- Found, 2026-12-31: the odd name is Claude Code's own, and `--name` is
-  not its cause. Read on this machine: two sessions hit their weekly
-  limit, the owner ran `/login` inside each, and Claude Code then made a
-  copy of the conversation under a new id, with the title of a prompt and
-  `(Branch)`. The first conversation was written under one login, the
-  copy under the other. No conversation here ever went on under two
-  logins. The same `/login` also wrote the new login into the account's
-  folder, so both account folders now hold one login, and matchblox
-  refuses every switch between them.
-- Open: does `claude --resume <id>` in the folder of another login also
-  make that copy? Recommendation: assume yes and build for it (item 5),
-  then test with one throwaway session once an account is signed in to
-  a second login. Cost if wrong: a name is passed that was not needed.
+- Found and proven, 2026-12-31: the odd name is Claude Code's own copy
+  of a conversation, made after a `/login` inside a session; `--name`
+  is not its cause. Claude Code asks before a conversation goes on
+  under another account, and continues the same conversation when it is
+  told to. The plan of the switch holds each proof.
+- Open: does the service take a conversation whose history another
+  account really produced? Recommendation: one real switch with two
+  logins before the pull request merges. Cost if wrong: the switch
+  needs Claude Code's copy, with the title passed by name.
 - Is a link for `projects` safe while two accounts run sessions in one
   folder of the builder's work? Orca does it. Recommendation: yes, and
   test two sessions on two accounts in one folder. Cost if wrong: the

@@ -9,288 +9,352 @@ Next: builder:build
 The second of the spec's three pull requests: "A switch to another
 account". A `fix`. Branch `fix/account-switch`, cut from the lines fix.
 
-## What was found first (2026-12-31)
+Second version, 2026-12-31. The owner approved the plan on one condition:
+each assumption is proven first, online and on this machine. The first
+version did not pass its cold read (16 findings). This version holds the
+proofs and answers each finding.
 
-- The odd name is Claude Code's. After a `/login` inside a session it
-  copied the conversation: a new id, a title of a prompt and `(Branch)`.
-  The first conversation was written under one login, the copy under the
-  other. `--name` is not the cause; it is the cure.
-- That `/login` wrote the new login into the account's folder. Both
-  account folders of the owner's machine now hold one login, so every
-  switch between them is refused as "same login".
-- `internal/accounts` already links a folder to the agent's home
-  (`Prepare`, mode `LikeDefault`). It links the setup only. The
-  conversations (`projects`), `history.jsonl`, `plans`, `todos`, `tasks`
-  are real folders in each account. That is why a switch copies.
+## Proven before the plan
+
+Run on 2026-12-31 with Claude Code 2.1.358, one throwaway conversation in
+a scratch folder, on the owner's two account folders.
+
+| Fact | Proof |
+|---|---|
+| A conversation moved into `~/.claude/projects` and left as a link resumes on another account folder: same id, same title, the link stays a link, the file in the home grows. | Run: `claude -p --resume <id>` on the second folder. File 741 KB to 837 KB; `custom-title` unchanged. |
+| Claude Code guards a conversation started with another account. `claude -p --resume` refuses it. | Run: `Failed to resume session: This session was started with … To continue on the current sign-in, add --allow-account-switch (same session) or --fork-session (a copy).` |
+| Interactive, it asks: `Exit Claude Code`, `Change login`, `Copy to <account> and continue`, `Continue, and don't ask again`. | Run in a private tmux server; screen read. Changelog 2.1.339 says the same. |
+| `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` on an interactive resume continues the same conversation with no question: same id, same title, no copy. | Run; then the file: 8 `custom-title` records of the first title, no `forkedFrom`. Changelog 2.1.339 and 2.1.341 name the variable. |
+| A copy (`--fork-session`, or `Copy to … and continue`) has a new id and lands in the folder of the account that runs. `--name` on it wins over the `(Branch)` title. | Run: new id, title as given. |
+| The odd name the owner saw is that copy: `/login` inside a session that hit its limit. `--name` is not its cause. | The two conversation files: `/login`, then `via: branch`, first under one login and the copy under the other. |
+| That `/login` wrote the new login into the account's folder: all three folders hold one login now. | `oauthAccount` of the three `.claude.json` files. |
+| One config folder for each account is the documented way to hold several accounts. | Claude Code docs, `CLAUDE_CONFIG_DIR`: "Useful for running multiple accounts side by side". |
+| A login must never be shared by a copy or a link: a refresh in one folder ends the other's login, and a write replaces a link. | Claude Code issues 76561 and 91009; docs: "A refresh token works once". |
+| Codex resumes with `sessions` as a link to another folder. A link for one rollout file fails. | Codex issues 56162 and 39504 (user reports, 0.147 to 0.172). |
+
+## Not proven, and what proves it
+
+- **A conversation whose history another account really produced.** The
+  test changed the owner record of a conversation that one account wrote.
+  Whether the service takes the history of another account is not
+  tested. Proof: one switch after the owner signs an account in to the
+  second login. Task 12 is that run; the pull request does not merge
+  before it.
+- **A Codex conversation on another ChatGPT account.** Nothing official
+  found; one forum report of a refusal between a login and an API key.
+  Proof: the same run with two Codex logins. Without it, Task 10 leaves
+  this pull request.
+- **A first message on an interactive resume** (`claude --resume <id>
+  "<line>"`). Task 7 tests it live before its code.
 
 ## File map
 
-- `internal/accounts/prepare.go` (change) — the lists of what an account
-  shares with the agent's home.
-- `internal/accounts/unify.go` (create) — moves one account's own history
-  into the agent's home and leaves links; moves one conversation.
-- `internal/accounts/unify_test.go` (create) — its tests.
-- `internal/accounts/config.go` (create) — brings the MCP servers and the
-  trusted folders of the home into an account's `.claude.json` at a start.
-- `internal/accounts/mcp.go` (change) — loses the copy on request; keeps
-  the merge that `config.go` calls.
-- `internal/accounts/conversation.go` (delete) — the copy of a
-  conversation.
-- `internal/accounts/moverun.go` (change) — a failed start stays failed
-  and says why; no silent way back.
-- `internal/chat/claude.go` (change) — reads a conversation's title; shows
-  a conversation that Claude Code copied as one.
-- `internal/service/move.go` (change) — the switch: stop, prove the end,
-  share the conversation, resume in the same pane with its title.
-- `internal/service/handoff.go` (change) — the refusals with their fixes,
-  the failed row with its two actions, the log lines.
-- `internal/service/destinations.go` (change) — the words of each refusal.
+- `internal/accounts/prepare.go` (change) — the history an account shares
+  with the agent's home, in every setup mode.
+- `internal/accounts/unify.go` (create) — moves one conversation, or one
+  account's whole history, into the home and leaves links.
+- `internal/accounts/unify_test.go` (create).
+- `internal/accounts/config.go`, `config_test.go` (create) — brings MCP
+  servers and trusted folders of the home into an account at a start.
+- `internal/accounts/mcp.go` (change) — keeps the merge; loses the entry
+  points `PlanMCP` and `CopyMCP` when nothing calls them.
+- `internal/accounts/conversation.go`, `conversation_test.go` (delete).
+- `internal/accounts/moverun.go`, `moverun_test.go` (change) — shares the
+  conversation after the old agent ended; a failed start stays failed.
+- `internal/service/move.go`, `move_test.go` (change) — the switch.
+- `internal/service/lifecycle.go` (change) — the switch's steps; the
+  config sync before each start.
+- `internal/service/recover.go`, `handoff.go` (change) — the config sync;
+  the failed row and its two actions; the log lines.
+- `internal/service/destinations.go` (change) — the refusals' words.
 - `internal/service/accountacts.go`, `internal/proto/accounts.go`,
-  `internal/app/accountsheet.go` (change) — `Copy configs` leaves; the
-  same-login note names its fix.
-- `internal/app/lifeform.go` (change) — Switch agent opens on the
-  session's own agent.
-- `internal/service/lifecycle.go` (change) — each start of an agent on an
-  account syncs the account's config first.
-- `docs/accounts.md`, `CHANGELOG.md` (change).
+  `internal/app/accountsheet.go`, `internal/app/keys.go`,
+  `cmd/matchblox/accounts.go`, `cmd/matchblox/main.go` (change) — the
+  copy of MCP servers on request leaves; the notes of an account.
+- `internal/proto/chat.go`, `internal/service/chatread.go`,
+  `internal/app/lifeform.go` (change) — `Try again`; Switch agent opens
+  on the session's own agent.
+- `docs/accounts.md`, `docs/console.md`, `docs/safety.md`, `CHANGELOG.md`
+  (change).
 
 ## Tasks
 
-### Task 1: an account shares its history with the agent's home
+### Task 1: every account shares its history with the agent's home
 
 - **Files:** `prepare.go`, `prepare_test.go`, `own_test.go`.
-- **Test first:** `TestLikeDefaultLinksTheHistory`: after `Prepare(home,
-  "claude", folder, LikeDefault)` the entries `projects`, `history.jsonl`,
-  `plans`, `todos`, `tasks`, `transcripts` are links into `~/.claude`;
-  `.credentials.json`, `.claude.json`, `sessions` are not. The same for
-  Codex: `sessions`, `archived_sessions`, `history.jsonl` are links;
-  `auth.json`, `log`, `installation_id` are not.
-- **Run:** `go test ./internal/accounts -run 'LinksTheHistory|Own'`.
-  Before: fails, `projects` is not a link. After: passes.
-- **Do:** add the names to `shared`. An entry the home lacks is made
-  there first (an empty folder or file, mode 0700/0600), then linked.
-- **Done when:** the test passes and `TestOwnListsMatchTheAgentsSeen`
-  still passes.
-- **Commit:** `fix(accounts): an account shares its history with the agent's home`
+- **Test first:** `TestEveryModeLinksTheHistory`: after `Prepare` in each
+  of `LikeDefault`, `Copy` and `Empty`, the entries `projects`,
+  `history.jsonl`, `plans`, `todos`, `tasks` (Claude Code) and `sessions`,
+  `archived_sessions`, `history.jsonl` (Codex) are links into the home.
+  `.credentials.json`, `.claude.json`, `sessions` (Claude Code) and
+  `auth.json` (Codex) are never links. `TestHistoryTheHomeLacksIsMade`.
+  `TestAnAccountsOwnHistoryIsNotReplaced`: a real `projects` folder in
+  the account stays (Task 3 moves it).
+- **Tests that change:** the own lists of `own_test.go` (lines 16 to 29)
+  and the two assertions of `prepare_test.go` (lines 55 and 229) that
+  name `projects`, `history.jsonl` and `sessions` as own.
+- **Run:** `go test ./internal/accounts -run 'History|Own|LikeDefault|Codex'`.
+  Before: fails, `projects` is no link. After: passes.
+- **Do:** a list `history` for each agent, beside `shared`. `Prepare`
+  calls a new `linkHistory(def, folder, agent)` after `share`, in every
+  mode: it makes an entry the home lacks (0700, 0600), then links it. A
+  copy never copies history: two copies would differ.
+- **Commit:** `fix(accounts): every account shares its history with the agent's home`
 
 ### Task 2: one conversation moves into the home, and nothing is lost
 
 - **Surface: files outside the repository; credentials.**
 - **Files:** `unify.go`, `unify_test.go`.
-- **Test first (hostile input, written first):**
-  `TestShareConversationRefusesAPathOutOfTheFolder`: ids `../x`, `a/b`,
-  an empty id, and an id whose file is a link to `.credentials.json` are
-  refused; nothing is moved. `TestShareConversationNeverFollowsALinkOut`:
-  a project folder that is a link out of the account is refused.
-  Then: `TestShareConversationMovesItOnce` (the file and its side folder
-  `<id>/` are in `~/.claude/projects/<project>/`, a link stays at the old
-  place, the bytes are the same); `...IsDoneWhenItIsAlreadyALink` (a
-  second call changes nothing); `...KeepsBothOnAClash` (the home has a
-  different file of that name: the account's file gets the account's
-  name added, both stay, the call returns an error that names both).
-- **Run:** `go test ./internal/accounts -run ShareConversation`. Before:
-  does not compile. After: passes.
-- **Do:** `ShareConversation(home, agent, folder, project, id string)
-  error`. Rename inside one file system; across file systems copy,
-  check the size and the hash, then rename the source to
-  `<name>.moved-<time>`. It deletes nothing. `folder == ""` (the home
-  itself) is done at once.
-- **Done when:** the tests pass.
+- **Test first (hostile, written first):**
+  `TestShareConversationRefusesAPathOutOfTheFolder`: the ids `../x`,
+  `a/b`, the empty id, a project `..`, and an id whose file is a link to
+  `.credentials.json` are refused; nothing moves.
+  `TestShareConversationNeverFollowsALinkOut`.
+  Then `TestShareConversationMovesItOnce` (the file and its side folder
+  `<id>/` are in `~/.claude/projects/<project>/`; a link stays at the old
+  place; the bytes are the same), `…IsDoneWhenItIsALink`,
+  `…KeepsTheLongerOfTwoThatAgree` (the home holds the file that an older
+  switch copied: one is the start of the other; the longer one stays in
+  the home, the shorter goes to `<folder>/replaced-<time>/`),
+  `…KeepsBothThatDiffer` (the account's file gets the account's name
+  added; the error names both), `TestLinkConversationIntoAnAccount` (a
+  target whose `projects` is a real folder gets a link to the one file).
+- **Run:** `go test ./internal/accounts -run 'ShareConversation|LinkConversation'`.
+  Before: does not compile. After: passes.
+- **Do:** `ShareConversation(home, folder, project, id string) error` and
+  `LinkConversation(home, folder, project, id string) error`, for Claude
+  Code. A rename inside one file system; else a copy, a check of the
+  size and the hash, and the source renamed aside. Nothing is deleted.
 - **Commit:** `fix(accounts): a conversation moves into the agent's home, not a copy`
 
 ### Task 3: an account with no running agent joins the home
 
 - **Surface: files outside the repository.**
-- **Files:** `unify.go`, `unify_test.go`, `internal/service/accountacts.go`.
+- **Files:** `unify.go`, `unify_test.go`, `accountacts.go`,
+  `internal/service/service.go` (the start), `internal/service/sample.go`
+  or where a session's end is seen, `proto/accounts.go`,
+  `accountsheet.go`.
 - **Test first (hostile first):** `TestUnifyLeavesAFolderWithALinkOut`.
-  Then `TestUnifyMovesTheHistoryAndLinks`: an account with two projects
-  and a `history.jsonl`; after `Unify`, every conversation is in the home,
-  each newly shared entry is a link, `history.jsonl` of the home ends with
-  the account's lines, and the old folders are kept as
-  `projects.before-links-<time>` only if something could not move.
-  `TestUnifyKeepsBothOnAClash`. `TestUnifyRunsAgainSafely`.
-  Service: `TestAnAccountWithARunningAgentIsNotUnified`.
+  `TestUnifyMovesTheHistoryAndLinks` (two projects and a `history.jsonl`;
+  after it each conversation is in the home, each history entry is a
+  link, the home's `history.jsonl` ends with the account's lines).
+  `TestUnifyUsesTheRulesOfOneConversation` (the agree and differ cases of
+  Task 2). `TestUnifyRunsAgainSafely`. `TestUnifyOfACodexAccount`.
+  Service: `TestAnAccountWithARunningAgentIsNotUnified`,
+  `TestAnAccountJoinsWhenItsLastSessionEnds`,
+  `TestAWaitingAccountSaysSo`: `personal joins the shared history when
+  its sessions end.`
 - **Run:** `go test ./internal/accounts -run Unify`, `go test
-  ./internal/service -run Unified`.
-- **Do:** `Unify(home, agent, folder, name string) (Report, error)`. The
-  service calls it at its start and after a session ends, for each
-  account that no live agent runs on. An account that waits says so in
-  Accounts: `personal joins the shared history when its sessions end.`
-- **Done when:** the tests pass.
+  ./internal/service -run 'Unified|Joins|WaitingAccount'`.
+- **Do:** `Unify(home, agent, folder, name string) (Report, error)`, for
+  every setup mode. The service runs it at its start and when a session
+  ends, for each account that no live agent runs on.
 - **Commit:** `fix(accounts): an account joins the shared history when no agent runs on it`
 
 ### Task 4: MCP servers and trust come with every start
 
 - **Surface: credentials.**
-- **Files:** `config.go`, `config_test.go`, `mcp.go`, `lifecycle.go`,
-  `move.go`.
+- **Files:** `config.go`, `config_test.go`, `mcp.go`, `lifecycle.go`
+  (the starts near lines 537 and 1018), `recover.go` (near 501),
+  `handoff.go` (`restartArgv`, near 612), `accountacts.go`,
+  `proto/accounts.go`, `accountsheet.go`, `keys.go`,
+  `cmd/matchblox/accounts.go`, `cmd/matchblox/main.go`, `docs/console.md`,
+  `docs/safety.md`.
 - **Test first (hostile first):** `TestSyncConfigNeverCarriesTheLogin`:
   the home's `.claude.json` holds `oauthAccount` and a token key; after
-  `SyncConfig` the account's file has its own login unchanged. Then
+  `SyncConfig` the account's login is unchanged. Then
   `TestSyncConfigAddsServersAndTrust`,
-  `TestSyncConfigOfABrokenFileChangesNothing`.
-- **Run:** `go test ./internal/accounts -run SyncConfig`.
+  `TestSyncConfigOfABrokenFileChangesNothing`,
+  `TestAStartSyncsTheAccount` (each of the four call sites),
+  `TestABrokenHomeConfigStopsNoStart`.
+- **Run:** `go test ./internal/accounts -run SyncConfig`, `go test
+  ./internal/service -run 'StartSyncs|BrokenHomeConfig'`.
 - **Do:** `SyncConfig(home, folder string) error` reuses `addServers`,
-  `addMissing` and `ShareTrust`. Each start and each resume of Claude Code
-  on an account calls it first; a failure is logged and does not stop the
-  start. `Copy configs` leaves the proto, the service act and the
-  Accounts sheet, with their tests.
-- **Done when:** the tests pass; `rg -n 'Copy configs' internal docs`
-  finds nothing.
-- **Commit:** `fix(accounts): MCP servers and trust come with every start, and Copy configs leaves`
+  `addMissing`, `addSignIns` and `ShareTrust`: what the copy on request
+  does today, at each start. The act `AccountCopyMCP`, the key `copy MCP
+  servers`, the command `accounts copy-mcp` and their tests leave. The
+  command prints `MCP servers come with every start now.` and exits 0,
+  so a script that calls it does not break.
+- **Done when:** `rg -n 'copy-mcp|AccountCopyMCP|copy MCP servers'
+  internal cmd docs/console.md docs/safety.md docs/accounts.md` finds only
+  the command's one line.
+- **Commit:** `fix(accounts): MCP servers and trust come with every start`
 
-### Task 5: a switch stops, shares and resumes, with the title
+### Task 5: a switch stops, shares and resumes the same conversation
 
-- **Files:** `move.go`, `move_test.go`, `chat/claude.go`,
-  `chat/claude_test.go`, `conversation.go` (delete).
-- **Test first:** `TestTitleOfAConversation` (the last `custom-title`
-  record; none gives ""). `TestASwitchCopiesNothing`: after `moveLaunch`
-  the target account has no second file; the home has the one file.
-  `TestASwitchResumesWithTheTitle`: the argv holds `--resume <id> --name
-  <title>`; with no title, the session's matchblox name.
-  `TestASwitchTakesTheInheritedTokenOut`: the argv starts with `env -u
-  CLAUDE_CODE_OAUTH_TOKEN`.
-- **Run:** `go test ./internal/service -run ASwitch`, `go test
-  ./internal/chat -run TitleOf`.
-- **Do:** `chat.Title(path string) string`. `moveLaunch` calls
-  `ShareConversation` for the source account, then builds the resume.
-  The old process is proven gone first, as `moverun.go` does today.
-- **Done when:** the tests pass.
-- **Commit:** `fix(service): a switch shares the conversation and resumes it with its title`
+- **Files:** `move.go`, `move_test.go`, `moverun.go`, `moverun_test.go`,
+  `lifecycle.go`, `conversation.go` and `conversation_test.go` (delete).
+- **Test first:** `TestAMoveSharesAfterTheOldAgentEnded`: `Move.run`
+  calls the share only after `waitEnd`; with the old agent alive nothing
+  moves. `TestAMoveLinksIntoTheTarget`. `TestTheNewAgentContinuesTheSame
+  Conversation`: `Move.New` holds `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`,
+  `--resume <id>`, and no `--name` and no `--fork-session`.
+  `TestAMoveToTheDefaultTakesTheTokenOut`: for the default folder
+  `Move.New` starts with `env -u CLAUDE_CONFIG_DIR -u
+  CLAUDE_CODE_OAUTH_TOKEN`. `TestAMoveCopiesNothing`: no second file of
+  the conversation exists after the run.
+- **Tests that change:** `move_test.go` near lines 165 and 253 and
+  `moverun_test.go` near 160 and 195 (the copy and its mark); each gets
+  its replacement above.
+- **Do:** `Move` gains `Home` and `Project`. `moveLaunch` copies nothing;
+  its `copied` return, `Move.Copied` and `Segments.Switch(From: copied)`
+  leave: the chat reads on in the same file. The variable is set only on
+  this resume: the owner asked for this switch.
+- **Run:** `go test ./internal/accounts -run 'AMove|Move'`, `go test
+  ./internal/service -run 'Move|Switch'`.
+- **Commit:** `fix(service): a switch shares the conversation and continues it`
 
-### Task 6: a conversation that Claude Code copied is shown once
+### Task 6: an account's notes name the fix
 
-- **Files:** `chat/claude.go`, `chat/claude_test.go`,
-  `internal/service/handoff.go`.
-- **Test first:** `TestACopiedConversationIsReadOnce`: a transcript whose
-  first records carry `forkedFrom` and then its own; the reader gives each
-  turn once, in order, when it reads the first conversation and then the
-  copy. `TestTheSessionFollowsTheNewID`: after a switch, the sample shows
-  a new id in the pane; the hand off ends as done, and the chat's source
-  is the new file from its first own record.
-- **Run:** `go test ./internal/chat -run Copied`, `go test
-  ./internal/service -run FollowsTheNewID`.
-- **Do:** a record with `forkedFrom` is history of the first
-  conversation; the reader starts a copy at its first record without it.
-- **Done when:** the tests pass.
-- **Commit:** `fix(chat): a conversation the agent copied is one chat`
+- **Files:** `accountsheet.go`, `destinations.go`, `move.go`,
+  `handoff.go`, `lifeform.go`, tests beside each.
+- **Test first:** `TestRefusalsNameTheirFix`, a table. Each case asserts
+  that no tmux step ran.
+  - same login: `Same login as work. The limits are the same.` + `Sign
+    personal in to another login: Machine › Accounts.`
+  - no conversation: `hearth-api has no conversation to move yet. Send it
+    one message first.`
+  - two panes (two live sessions with one conversation id): `hearth-api
+    is open in two panes. Close one first.`
+  `TestAnAccountThatHoldsAnothersLoginSaysSo`: `personal now holds the
+  login of work. Sign it in again.` `TestSwitchOpensOnTheSessionsAgent`.
+- **Tests that change:** `TestMoveRefusals` (`move_test.go`, near 124)
+  and the wordings at `move.go:63`, `handoff.go:252`, `lifeform.go:335`.
+- **Run:** `go test ./internal/service -run 'Refusals|MoveRefusals'`,
+  `go test ./internal/app -run 'AnothersLogin|SwitchOpens'`.
+- **Commit:** `fix: a switch that cannot work names the fix before anything stops`
 
 ### Task 7: a cut turn gets its line
 
-- **Files:** `handoff.go`, `handoff_test.go`.
+- **Live check first:** in a private tmux server, `claude --resume <id>
+  "<line>"` on a throwaway conversation starts a turn with that line.
+  If it does not, the task stops and the plan changes.
+- **Files:** `move.go`, `move_test.go`, `lifecycle.go`.
 - **Test first:** `TestACutTurnGetsOneLine`: a switch with `Now` on a
-  working session; when the new agent rests, it gets `This session moved
-  to another account. Check if your last action finished, then carry on.`
-  once. `TestASwitchAtRestSendsNothing`.
-- **Run:** `go test ./internal/service -run 'CutTurn|SwitchAtRest'`.
-- **Do:** the line goes through `sendToPane` as matchblox's own line, so
-  it is typed once and logged like any other.
+  working session; `Move.New` ends with `This session moved to another
+  account. Check if your last action finished, then carry on.`
+  `TestASwitchAtRestSendsNothing`. `TestTheLineIsOneArgument` (hostile:
+  the line is a constant; a session name with `--` or a quote is never
+  part of an argument).
+- **Run:** `go test ./internal/service -run 'CutTurn|SwitchAtRest|OneArgument'`.
 - **Commit:** `fix(service): a session cut by a switch is told to check its last action`
 
-### Task 8: a switch that cannot work says why and how
-
-- **Files:** `destinations.go`, `handoff.go`, `accountsheet.go`,
-  `lifeform.go`, tests beside each.
-- **Test first:** `TestRefusalsNameTheirFix`, a table: same login →
-  `Same login as work. The limits are the same.` + `Sign personal in to
-  another login: Machine › Accounts.`; no conversation → `hearth-api has
-  no conversation to move yet. Send it one message first.`; two panes →
-  `hearth-api is open in two panes. Close one first.`
-  `TestTheSameLoginNoteNamesItsCause`: Accounts shows `Same login as
-  work. A /login inside a session changes the account's login. Sign
-  personal in again.` `TestSwitchOpensOnTheSessionsAgent`.
-  Each refusal is refused before any step runs: the test asserts no tmux
-  step.
-- **Run:** `go test ./internal/service -run Refusals`, `go test
-  ./internal/app -run 'SameLoginNote|SwitchOpens'`.
-- **Commit:** `fix: a switch that cannot work names the fix before anything stops`
-
-### Task 9: a failed start stays visible
+### Task 8: a failed start stays visible
 
 - **Files:** `moverun.go`, `moverun_test.go`, `handoff.go`,
-  `handoff_test.go`.
+  `handoff_test.go`, `proto/chat.go`, `chatread.go`, `lifeform.go`, the
+  app's row of a failed hand off.
 - **Test first:** `TestAFailedStartDoesNotGoBack`: the new agent ends at
   once; no old agent starts; the record says `hearth-api did not start on
-  personal: <reason>.` with the actions `Start it again on work` and `Try
-  personal again`. Each action has its own test.
-  `TestAHandOffWritesItsSteps`: start, each step and the end or the
-  failure are lines on the service's standard error, one line each, with
-  no control characters from a session's name (`logWord`).
+  personal: <reason>.` `TestStartItAgainOnTheOldAccount` (the act that
+  exists, `restartHandoff`). `TestTryTheNewAccountAgain` (a new act).
+  `TestAHandOffWritesItsSteps`: start, each step, and the end or the
+  failure are one line each on the service's standard error; a session
+  name with a newline or an escape stays one line (`logWord`).
+- **Tests that change:** the fall-back tests of `moverun_test.go`
+  (`…GoesBackWhen…`, `…FallsBackWhen…`); each gets its replacement.
 - **Run:** `go test ./internal/accounts -run FailedStart`, `go test
-  ./internal/service -run 'FailedStart|WritesItsSteps'`.
-- **Do:** today's four fall-back tests of `moverun_test.go` change to the
-  new behaviour; none is deleted without its replacement.
+  ./internal/service -run 'FailedStart|StartItAgain|TryTheNew|WritesItsSteps'`.
 - **Commit:** `fix(service): a switch that fails says so and offers both ways on`
 
-### Task 10: Codex switches the same way
+### Task 9: the docs and the changelog say it
 
-- **Files:** `move.go`, `move_test.go`, `handoff.go`.
-- **Test first:** `TestACodexSwitchResumes`: the argv is the account's
-  environment, then `codex resume <id>`; the rollout is in the home's
-  `sessions`. `TestACodexSwitchOfTheSameLoginIsRefused`.
-- **Run:** `go test ./internal/service -run CodexSwitch`.
-- **Commit:** `fix(service): a Codex session switches account with its own resume`
-
-### Task 11: the docs and the changelog say it
-
-- **Files:** `docs/accounts.md`, `CHANGELOG.md`.
-- **Check:** `go test ./internal/app -run Docs` and `go test
+- **Files:** `docs/accounts.md`, `docs/console.md`, `docs/safety.md`,
+  `CHANGELOG.md`.
+- **Check:** `go test ./internal/app -run Docs`, `go test
   ./internal/docscheck`.
 - **Commit:** `docs: accounts share one history, and a switch moves nothing`
 
-### Task 12: the review
+### Task 10: Codex switches the same way (only after its live proof)
+
+- **Files:** `move.go` (`checkMove` refuses every agent but Claude Code
+  today), `destinations.go` (near 49), `moverun.go` (the check
+  `sessions/<pid>.json` and the word "claude" are Claude Code's own),
+  tests beside each.
+- **Test first:** `TestACodexSwitchResumes`: the account's environment,
+  then `codex resume <id>`. `TestACodexSwitchWaitsForTheSharedHistory`:
+  an account whose `sessions` is still its own folder is refused with
+  `personal joins the shared history when its sessions end.`
+  `TestACodexSwitchOfTheSameLoginIsRefused`.
+- **Commit:** `fix(service): a Codex session switches account with its own resume`
+
+### Task 11: the review
 
 `builder:review` on the whole change, with this plan, the spec and `go
 test ./...`.
 
+### Task 12: one real switch, before the merge
+
+With two logins: one session, one switch each way, at rest and with
+`Now`. Seen: the same conversation id, the same title, the chat goes on,
+the limits of the new account show. The result goes into the pull
+request. A failure sends the work back to the task it concerns.
+
 ## Lens findings
 
 - Engineering: a move of files under a running agent can split a
-  conversation. Changed: Task 3 moves an account only when no agent runs
-  on it, and Task 2 moves one conversation after its agent is proven
-  gone. A switch therefore never waits for Task 3.
-- Engineering: "record the login at sign-in to see a changed login" is a
-  new store for one note. No change to the plan beyond Task 8's note:
-  the same-login check that exists already sees it.
-- Design: an account that waits to join the history is a state with no
-  action. Changed: its line says when it ends by itself (Task 3).
-- Architecture: the home's `.claude.json` is read at each start. A broken
-  file must not stop a start (Task 4 logs and goes on).
-- Security: a conversation id and a project name come from disk and from
-  the wire. Tasks 2 and 3 carry the hostile tests first.
+  conversation. The share runs in `Move.run` after the old agent is
+  proven gone (Task 5); an account joins only with no agent on it
+  (Task 3).
+- Engineering: Claude Code already keeps one conversation across
+  accounts when it is told to. So the first version's task "a copied
+  conversation is shown once" is gone, and no name is passed.
+- Engineering: a login file is never linked or copied (Task 1, Task 4):
+  a refresh in one folder would end the other's login.
+- Design: an account that waits to join is a state with no action; its
+  line says when it ends by itself (Task 3).
+- Architecture: the home's `.claude.json` is read at each start; a
+  broken file stops no start (Task 4).
+- Security: ids and project names come from disk and from the wire;
+  Tasks 2, 3 and 7 carry their hostile tests first.
 
 ## Calls
 
-- OpenCode accounts are not in this plan. matchblox has no OpenCode
-  account today, so that is a new ability (`feat`), and this pull request
-  is a `fix`. Proposed: its own pull request after the start from the
-  phone. Proposed, not confirmed.
-- Item 5 of the spec changed after the finding (the title is passed).
+- Spec item 5 goes back to the approved text: matchblox passes no name.
+  The change proposed on 2026-12-31 is withdrawn.
+- Spec item 1 says that Codex's `config.toml` is merged at each start.
+  It is a link today and stays one: no merge is needed. Proposed, not
+  confirmed.
+- The command `accounts copy-mcp` stays as one line that says what
+  replaced it. Proposed, not confirmed.
+- OpenCode accounts are a new ability and get their own pull request.
   Proposed, not confirmed.
-- A live test of one switch needs two logins. The owner signs one account
-  in to the second login; until then Tasks 5, 6 and 10 are proven by
-  tests only.
+- A `/login` inside a session of an account still changes that account's
+  login, and Claude Code still asks its question there. matchblox only
+  says so in Accounts (Task 6).
 
 ## Spec lines and their tasks
 
 | Spec line | Task |
 |---|---|
 | 1. The folder holds only what is private; the rest is links | Task 1, Task 3 |
-| 2. No copy of MCP servers or a conversation; `Copy configs` leaves | Task 2, Task 4, Task 5 |
+| 2. No copy of MCP servers or of a conversation on request | Task 2, Task 4, Task 5 |
 | 3. A switch stops and resumes in the same pane; nothing is copied | Task 5, Task 10 |
 | 4. A cut turn gets one line | Task 7 |
-| 5. The session keeps its name, place and chat; one conversation | Task 5, Task 6 |
-| 6. A switch that cannot work says why before anything stops | Task 8 |
-| 7. A failure after the stop offers both ways on | Task 9 |
-| 8. Switch agent opens on the session's own agent | Task 8 |
-| 9. Each hand off writes its steps to the journal | Task 9 |
+| 5. The session keeps its name, place and chat; the agent keeps its title | Task 5, Task 12 |
+| 6. A switch that cannot work says why before anything stops | Task 6 |
+| 7. A failure after the stop offers both ways on | Task 8 |
+| 8. Switch agent opens on the session's own agent | Task 6 |
+| 9. Each hand off writes its steps to the journal | Task 8 |
 | 10. Today's folders are moved once; nothing is deleted | Task 2, Task 3 |
-| Anti-goal: a login reaches another account | Task 1, Task 2, Task 4 (hostile tests) |
-| Anti-goal: a conversation is lost or split | Task 2, Task 3 |
+| Anti-goal: two copies of one conversation that differ | Task 1, Task 2, Task 5 |
+| Anti-goal: the move loses a conversation, a setting or a login | Task 2, Task 3 |
+| Anti-goal: a login becomes a link that another account reads | Task 1, Task 4 |
+| Anti-goal: a refusal with no next step | Task 6, Task 8 |
+| Call: two accounts on one linked `projects` | Proven above (one file, two folders); Task 12 |
 
 ## Cold read
 
-Not cold-read: the plan was written at the end of a long session. It is
-read cold before the build starts.
+2026-12-31, a fresh reader with the plan, the spec and the code: "cannot
+build as written", 16 findings. Each is answered in this version: the
+tests that change are named (1, 6, 13), every mode is decided (2), the
+new step of `Prepare` is named (3), the share runs after the old agent
+ended and reaches the target (4, 5), the argv under test is `Move.New`
+(7), the real names of the copy on request are used (8), the call sites
+are listed (9), Codex has its own task and limits (10), Task 3 lists its
+files and the rule for old copies (11), the cut-turn line is a first
+message, not a peer line (12), `Try again` is a new act (14), the copied
+conversation's task is gone (15), and each spec line has a task or a
+call (16). This version is not cold-read again.
 
 ## Changes during build
