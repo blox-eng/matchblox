@@ -737,15 +737,32 @@ func sum(text string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// logWord is text for one line of the service's log: without a character
+// that ends the line or presses a key, and at most 200 characters.
+func logWord(text string) string {
+	out := strings.Map(func(r rune) rune {
+		if notInALine(r) {
+			return -1
+		}
+		return r
+	}, text)
+	if r := []rune(out); len(r) > 200 {
+		out = string(r[:200]) + "…"
+	}
+	return out
+}
+
 // logPeer writes a peer send to PeerLog, and to stderr, which is serve.log
 // when a console started the service.
 func (s *Service) logPeer(r peerRecord) {
 	why := ""
 	if r.Why != "" {
-		why = ": " + r.Why
+		why = ": " + logWord(r.Why)
 	}
+	// A name, a pane and a reason come from a session: none may end the
+	// line or draw on the terminal that shows the log.
 	fmt.Fprintf(os.Stderr, "matchblox: peer send %s via %s: %s (%s) to %s (%s), %d bytes, sha256 %s%s\n",
-		r.Result, r.Via, r.From, r.FromPane, r.To, r.ToPane, r.Len, r.SHA256, why)
+		r.Result, r.Via, logWord(r.From), logWord(r.FromPane), logWord(r.To), logWord(r.ToPane), r.Len, r.SHA256, why)
 	if s.PeerLog == "" {
 		return
 	}

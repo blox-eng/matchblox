@@ -8,6 +8,16 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **Lines between sessions arrive once.** A line that did not show in a
+  session's prompt was typed again at each rest, and the session later
+  took one message with several copies. matchblox now types a line one
+  time, types none into a turn that runs, and sends a line that stayed in
+  the prompt only when the prompt holds that line and nothing more. A
+  line that does not go ends with a note to its sender.
+- **A refused send is logged.** The peer log has a row for each send that
+  is refused, with the reason.
+- **A stoker's command gets its Enter.** The Enter waited for nothing and
+  was not pressed when the agent drew the command a moment late.
 - **The stoker hears every wake.** A wake whose Enter was lost stayed in
   the stoker's input and blocked each later wake: the stoker worked for
   minutes and its card said it ran for a day. matchblox now sends such a

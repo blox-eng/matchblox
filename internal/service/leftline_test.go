@@ -292,3 +292,35 @@ func TestALeftLineOfASenderOutOfReachIsNotSent(t *testing.T) {
 		t.Fatalf("the sender hears %q", got)
 	}
 }
+
+// The stoker's command is drawn a moment after its keys: the guard of its
+// Enter waits for it. On 2026-12-29 one that looked a single time left
+// "/compact" in the field.
+func TestTheEnterWaitsForItsText(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	reads := 0
+	h.s.Capture = func([]string) map[string]string {
+		reads++
+		if reads < 3 {
+			return map[string]string{"%2": idleScreen}
+		}
+		return map[string]string{"%2": strings.Replace(idleScreen, "> \n", "> /compact keep the plan\n", 1)}
+	}
+	if err := h.s.stokable("%2", "/compact"); err != nil {
+		t.Fatalf("after %d reads: %v", reads, err)
+	}
+	h.s.Capture = func([]string) map[string]string { return map[string]string{"%2": idleScreen} }
+	if err := h.s.stokable("%2", "/compact"); err == nil || !strings.Contains(err.Error(), "does not show /compact") {
+		t.Fatalf("a field that never shows it: %v", err)
+	}
+}
+
+// A pane or a name that a caller made up cannot add a line to the log.
+func TestALogLineIsOneLine(t *testing.T) {
+	if got := logWord("%9\nmatchblox: peer send sent\x1b[2J"); strings.ContainsAny(got, "\n\x1b") {
+		t.Fatalf("%q", got)
+	}
+	if got := logWord(strings.Repeat("a", 500)); len([]rune(got)) != 201 {
+		t.Fatalf("%d characters", len([]rune(got)))
+	}
+}
