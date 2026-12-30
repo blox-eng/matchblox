@@ -10,7 +10,6 @@ import (
 
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/chains"
-	"github.com/blox-eng/matchblox/internal/panes"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/recovery"
 	"github.com/blox-eng/matchblox/internal/said"
@@ -22,8 +21,9 @@ import (
 // in the prompt, so matchblox types it no second time and types nothing
 // else there. settleLeft ends it.
 type leftLine struct {
-	line  string
-	from  chains.Member // the sender, who hears what came of it
+	// item is the line as its sender sent it: its text, its sender, who
+	// hears what came of it, and what the send was allowed by.
+	item  chains.Item
 	rec   peerRecord
 	pid   int
 	start uint64
@@ -93,7 +93,7 @@ func (s *Service) tookLine(x sample.Session, l leftLine) bool {
 	if err != nil {
 		return false
 	}
-	quoted, err := json.Marshal(l.line)
+	quoted, err := json.Marshal(l.item.Text)
 	if err != nil {
 		return false
 	}
@@ -136,19 +136,44 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 	if !s.resting(pane) || now.Sub(l.last) < restLatch {
 		return
 	}
+	// The Enter is a send: every reason that holds a typed line holds it,
+	// but the draft, which is the line itself.
+	if _, held := s.heldIn(pane, x); held || x.Ask != nil || x.Permits {
+		return
+	}
+	if mode, err := s.mux().InMode(pane); err != nil || mode {
+		return
+	}
+	if at := s.mux().TypedAt(pane); !at.IsZero() && now.Sub(at) < personTypes {
+		return
+	}
 	screen, ok := s.mux().Screens([]string{pane})[pane]
 	if _, kind := said.Screen(screen); !ok || kind == said.Permits || kind == said.Asks || said.Working(screen) {
 		return
 	}
-	if field, ok := inField(screen); ok && squash(field) != "" && squash(field) == squash(l.line) {
-		g := advice.Guard{PID: x.PID, StartTicks: x.Start, StokePane: pane, Typed: said.Draft(screen)}
-		res := s.Actions.Do(ctx, advice.Action{Label: "send the line left in the prompt", Steps: [][]string{panes.Keys(pane, "Enter")}, Destructive: true, Guards: []advice.Guard{g}}, "y")
+	if field, ok := inField(screen); ok && squash(field) != "" && squash(field) == squash(l.item.Text) {
+		// The sender may have lost its reach since it sent the line.
+		switch no := s.mayStillReach(l.item, x); {
+		case no.late != "":
+			s.endLeft(pane, l, "not sent", no.late, now)
+			return
+		case no.unread:
+			return
+		}
+		// The chat knows the line as its sender's from now, not from when
+		// it was typed.
+		rec := l.rec
+		rec.At = now
+		sent := s.sentLines().add(rec)
+		g := advice.Guard{PID: x.PID, StartTicks: x.Start, RestPane: pane, StokePane: pane, MessagePane: pane, MessagePID: x.PID, PeerLine: true, Typed: said.Draft(screen)}
+		res := s.Actions.Do(ctx, peerStep(s.mux().Keys(pane, "Enter"), g), "y")
 		if len(res.Ran) > 0 {
 			s.latchRest(pane)
 			s.arrived(l.rec.ID, now)
 			s.endLeft(pane, l, "sent", "", now)
 			return
 		}
+		s.sentLines().drop(sent)
 	}
 	l.rests, l.last = l.rests+1, now
 	if l.rests >= leftRests {
@@ -172,7 +197,7 @@ func (s *Service) endLeft(pane string, l leftLine, result, why string, now time.
 	l.rec.At, l.rec.Via, l.rec.Result, l.rec.Why = now, "left in the prompt", result, why
 	s.mu.Lock()
 	delete(s.left, pane)
-	s.chainsLocked().Post(l.from, note, now)
+	s.chainsLocked().Post(l.item.From, note, now)
 	s.saveTakenLocked()
 	s.mu.Unlock()
 	s.logPeer(l.rec)

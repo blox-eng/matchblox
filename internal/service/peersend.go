@@ -89,27 +89,35 @@ func wereLeft(n int) string {
 
 // sendToPane is peerSend to a session that runs in pane.
 func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane string, a proto.Act) proto.Result {
+	to := pane
+	// A send that is refused leaves a row too: its sender may be an agent
+	// that only says that the line did not go.
+	refuse := func(why string) proto.Result {
+		s.logPeer(peerRecord{At: s.now(), From: sender.Name, FromPane: a.From, To: to, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text), Via: "none", Result: "refused", Why: why})
+		return proto.Result{Err: why}
+	}
 	_, own := s.unitOf(proto.Act{From: pane})
 	switch {
 	case own:
-		return proto.Result{Err: stokersOwn}
+		return refuse(stokersOwn)
 	case pane == a.From:
-		return proto.Result{Err: "a session does not send to itself"}
+		return refuse("a session does not send to itself")
 	}
 	x, ok := s.sessionAt(pane)
 	if !ok {
-		return proto.Result{Err: "no agent session in " + pane + " any more"}
+		return refuse("no agent session in " + pane + " any more")
 	}
+	to = x.Name
 	chainID, owner, no := s.mayReach(sender, x)
 	if no.send != "" {
-		return proto.Result{Err: no.send}
+		return refuse(no.send)
 	}
 	if why := hearsNothing(x.Name, x.Agent); why != "" {
-		return proto.Result{Err: why}
+		return refuse(why)
 	}
 	// Not into the inbox either: the agent would read it in its refresh turn.
 	if err := s.switchingErr(pane, nil); err != nil {
-		return proto.Result{Err: err.Error()}
+		return refuse(err.Error())
 	}
 	now := s.now()
 	m, err := s.storeMessage(sender, x, a.Text, now)
@@ -165,7 +173,7 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 		// The line may still be in the prompt: it is typed no second time.
 		rec.Result = "left in the prompt"
 		s.logPeer(rec)
-		s.keepLeft(x, leftLine{line: line, from: memberOf(sender), rec: rec})
+		s.keepLeft(x, leftLine{item: chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner, FromDir: sender.Cwd, ToDir: x.Cwd, ID: m.ID}, rec: rec})
 		return leftNote(x)
 	}
 	if res.Err != "" {
@@ -194,7 +202,7 @@ func (s *Service) typeSent(ctx context.Context, x sample.Session, line, tag stri
 	rec.LineSHA256, rec.ToSession, rec.ToPID = lineSum(line), x.SessionID, x.PID
 	sent := s.sentLines().add(*rec)
 	res, typed, cleared, stuck = s.typeLine(ctx, x, line, tag, peerLead, nil)
-	if rec.Result = typedResult(res); rec.Result != "sent" && !stuck {
+	if rec.Result = typedResult(res); rec.Result != "sent" {
 		s.sentLines().drop(sent)
 	}
 	return res, typed, cleared, stuck
@@ -308,7 +316,7 @@ func (s *Service) typeWaiting(x sample.Session, now time.Time) {
 		case stuck:
 			rec.Result = "left in the prompt"
 			s.logPeer(rec)
-			s.keepLeft(x, leftLine{line: it.Text, from: it.From, rec: rec})
+			s.keepLeft(x, leftLine{item: it, rec: rec})
 			return
 		case res.Err != "":
 			note = didNotGet(x.Name, "its prompt would not take it")
@@ -732,8 +740,12 @@ func sum(text string) string {
 // logPeer writes a peer send to PeerLog, and to stderr, which is serve.log
 // when a console started the service.
 func (s *Service) logPeer(r peerRecord) {
-	fmt.Fprintf(os.Stderr, "matchblox: peer send %s via %s: %s (%s) to %s (%s), %d bytes, sha256 %s\n",
-		r.Result, r.Via, r.From, r.FromPane, r.To, r.ToPane, r.Len, r.SHA256)
+	why := ""
+	if r.Why != "" {
+		why = ": " + r.Why
+	}
+	fmt.Fprintf(os.Stderr, "matchblox: peer send %s via %s: %s (%s) to %s (%s), %d bytes, sha256 %s%s\n",
+		r.Result, r.Via, r.From, r.FromPane, r.To, r.ToPane, r.Len, r.SHA256, why)
 	if s.PeerLog == "" {
 		return
 	}

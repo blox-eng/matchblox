@@ -1,6 +1,9 @@
 package service
 
 import (
+	"bufio"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -194,6 +197,95 @@ func TestAQueuedLineThatDoesNotShowIsLeft(t *testing.T) {
 	h.rests(leftRests + 1)
 	k := h.keys()
 	if len(typedLine(k)) != 1 || keyCount(k, "C-u") != 0 || keyCount(k, "Enter") != 0 || h.lineWaits("s2") {
+		t.Fatalf("ran %q", k)
+	}
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "may not have your line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+}
+
+// peerRows are the rows of the host's peer log.
+func (h *sendHost) peerRows(t *testing.T) []peerRecord {
+	t.Helper()
+	f, err := os.Open(h.s.PeerLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var rows []peerRecord
+	for sc := bufio.NewScanner(f); sc.Scan(); {
+		var r peerRecord
+		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
+			t.Fatalf("%s: %v", sc.Text(), err)
+		}
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// A send that is refused wrote no row: nobody could see why a session's
+// line did not go.
+func TestARefusedSendIsLogged(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	h.s.PeerLog = filepath.Join(t.TempDir(), "peers.jsonl")
+	res := h.send(t, "%3", "hi") // stranger is in no chain
+	if res.Err == "" {
+		t.Fatalf("%+v", res)
+	}
+	rows := h.peerRows(t)
+	if len(rows) != 1 || rows[0].Result != "refused" || rows[0].Why != res.Err || rows[0].To != "stranger" || rows[0].From != "peer-send" {
+		t.Fatalf("%+v", rows)
+	}
+}
+
+// The log says what happened to a line that is left, and how it ended.
+func TestALogRowSaysWhatHappened(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	h.s.PeerLog = filepath.Join(t.TempDir(), "peers.jsonl")
+	h.hidden["%2"] = true
+	h.send(t, "%2", "hi")
+	h.rests(leftRests + 1)
+	rows := h.peerRows(t)
+	if len(rows) != 2 || rows[0].Via != "typed" || rows[0].Result != "left in the prompt" ||
+		rows[1].Result != "not sent" || rows[1].Why != "its prompt did not take it" {
+		t.Fatalf("%+v", rows)
+	}
+}
+
+// The Enter of a left line is a send: a session that is parked, a pane in
+// copy mode and a person who types hold it, as they hold a typed line.
+func TestALeftLineWaitsLikeATypedLine(t *testing.T) {
+	for name, hold := range map[string]func(h *sendHost){
+		"copy mode": func(h *sendHost) { h.mu.Lock(); h.inMode["%2"] = "1"; h.mu.Unlock() },
+		"a person types": func(h *sendHost) {
+			h.mu.Lock()
+			h.clients = fmt.Sprintf("%d %%2\n", night0.Add(restLatch).Unix())
+			h.mu.Unlock()
+		},
+	} {
+		h := leftHost(t)
+		h.show("%2", leftText)
+		hold(h)
+		h.rests(1)
+		if k := h.keys(); keyCount(k, "Enter") != 0 {
+			t.Fatalf("%s: ran %q", name, k)
+		}
+		if !h.s.hasLeft("%2") {
+			t.Fatalf("%s: the line is no longer kept", name)
+		}
+	}
+}
+
+// A sender that left the chain since it sent the line has no reach any
+// more: the line in the prompt gets no Enter.
+func TestALeftLineOfASenderOutOfReachIsNotSent(t *testing.T) {
+	h := leftHost(t)
+	h.show("%2", leftText)
+	h.s.mu.Lock()
+	h.s.ChainsSend = "off"
+	h.s.mu.Unlock()
+	h.rests(1)
+	if k := h.keys(); keyCount(k, "Enter") != 0 {
 		t.Fatalf("ran %q", k)
 	}
 	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "may not have your line") {

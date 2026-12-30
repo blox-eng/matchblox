@@ -592,7 +592,7 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 	t.Cleanup(func() { peerShowWait = old })
 	s := newTest(t, time.Hour)
 	s.Now = func() time.Time { return night0 }
-	s.ChainsSend = "chain" // ownerHost sets the default
+	s.ChainsSend = "chain"     // ownerHost sets the default
 	t.Cleanup(s.pruneRun.wait) // a sample starts a prune that still reads the store
 	h := &sendHost{s: s, screens: map[string]string{}, hidden: map[string]bool{}, inMode: map[string]string{}, stuck: map[string]chan struct{}{}, blocked: make(chan string, 1)}
 	h.publish(mate)
