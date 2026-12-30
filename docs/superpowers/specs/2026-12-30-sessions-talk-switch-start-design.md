@@ -73,20 +73,57 @@ inside the session's pane.`
 
 ### A switch to another account
 
-1. Hand off, on the iPhone, the Mac and in the TUI, lists each account.
-2. An account with the same login as the running one shows:
-   `Same login as work. The limits are the same.` as today, and new, as
-   the row's fix: `Sign personal in to another login: Machine ›
-   Accounts.` The apps show the words. The TUI's form shows them too.
-3. In the TUI, Switch agent on a session opens on the session's own agent
-   when another account of that agent exists, so the account choice shows
-   first.
-4. Each hand off writes its start, each step and its end or failure on
+The design follows the account code of Orca (MIT), read from its source
+on 2026-12-30. Orca's parts are named in Rulings.
+
+1. An account is one private folder for each login, as today. New: the
+   folder holds only what is private to the login. Everything else is a
+   link into the agent's own home, so every account sees the same
+   conversations, skills, commands, plugins and MCP servers.
+   - Claude Code: the login, `.claude.json` and the `sessions` folder
+     stay private. The conversations and the work folders are links into
+     `~/.claude`. `settings.json` is merged without its login keys, and
+     the MCP servers and the trusted folders of `.claude.json` are copied
+     in.
+   - Codex: the login, the logs, the sockets and the secrets stay
+     private. `sessions` and the other history folders, the skills and
+     the prompts are links into `~/.codex`. `config.toml` is merged at
+     each start.
+   - OpenCode: an account is a private data folder, given to the process
+     by its data and state variables.
+   - An agent with one login only (Cursor, Gemini and others) shows no
+     account choice.
+2. The builder never copies MCP servers or a conversation between
+   accounts again. `Copy configs` leaves the Accounts screen.
+3. A switch of a session stops its agent and starts it again in the same
+   pane, in the other account's folder, with the agent's own resume of
+   the same conversation. Nothing is copied. A session that works is
+   asked first: `After this turn` or `Now`, as today.
+4. When `Now` cuts a turn, the new agent gets one line: `This session
+   moved to another account. Check if your last action finished, then
+   carry on.`
+5. The session keeps its matchblox name, its place and its chat. The
+   agent keeps its own title for the conversation: matchblox passes no
+   name on a resume.
+6. A switch that cannot work says why before anything stops:
+   - `Same login as work. The limits are the same.` with the fix `Sign
+     personal in to another login: Machine › Accounts.`
+   - `hearth-api has no conversation to move yet. Send it one message
+     first.`
+   - `hearth-api is open in two panes. Close one first.`
+7. A switch that fails after the stop does not go back in silence: the
+   row says `hearth-api did not start on personal: <reason>.` with
+   `Start it again on work` and `Try personal again`.
+8. In the TUI, Switch agent on a session opens on the session's own agent
+   when another account of that agent exists.
+9. Each hand off writes its start, each step and its end or failure on
    the service's standard error, which the user unit keeps in its
    journal.
-5. When the accounts hold different logins, the switch works as designed
-   today: the old agent stops, the new one starts in the same pane with
-   the conversation, and the row keeps its place.
+10. A machine that has account folders of today is moved once, at the
+    first start after the update: each folder's own conversations go
+    into the agent's home, then the links are made. Nothing is deleted;
+    a file that exists in both places keeps both, the folder's copy with
+    the account's name added.
 
 ### A new session from the phone
 
@@ -111,6 +148,11 @@ inside the session's pane.`
 
 - A new way to carry a line. The inbox, the hook and the typing stay.
 - A switch between two accounts with one login. It changes no limit.
+- A switch by itself when a limit is reached. Orca has it; it is a later
+  part with its own design.
+- A token that matchblox stores or refreshes. The agent keeps its own
+  login in its folder, and matchblox never reads it into its state.
+- Accounts for an agent that keeps one login only.
 - From the phone: a typed path, a clone of a git address, a new account,
   a branch or a worktree name. The console does these.
 
@@ -123,6 +165,11 @@ inside the session's pane.`
   with a first message that runs as an option of the agent.
 - A phone that is no longer paired starts a session.
 - A refusal with no next step: a grey row, a dead button, a silent act.
+- A conversation that one account can read and another cannot, or two
+  copies of one conversation that differ.
+- The move of today's folders loses a conversation, a setting or a login.
+- A login, or a file that holds one, becomes a link that another account
+  reads.
 
 ## Surfaces
 
@@ -131,8 +178,11 @@ inside the session's pane.`
 - Remote start of a process (a phone starts an agent on the host) — code
   runs in a folder or with words that the host did not check. Its
   anti-goals are above.
-- Credentials (account folders and logins) — the advice names an account
-  by its name only; no token and no login id leaves the host.
+- Credentials (account folders and logins) — a login is shared between
+  accounts by a link, or leaves the host; the advice names an account by
+  its name only.
+- The builder's files (the move of today's account folders) — a
+  conversation or a setting is lost or overwritten.
 
 ## Rulings
 
@@ -151,6 +201,22 @@ inside the session's pane.`
   the switch (a fix), the start (a feature, which changes the landing page). Because each can be reviewed
   and released alone, and the lines are the most urgent. — proposed, not
   confirmed.
+- 2026-12-30 — Three ways to switch an account: (a) today's, a folder
+  for each account and a copy of the conversation; (b) one shared folder
+  and a long-lived token for each account in the session's environment;
+  (c) Orca's own, a private folder for each login with links to one
+  shared home, and a restart with the agent's resume. Pick: (c), for
+  every agent that Orca does it for, because the code exists and works,
+  the agent refreshes its own login, and the limits can be read; a token
+  of (b) cannot read them. — Decided by: the owner ("follow the Orca
+  pattern for the other harnesses as well").
+- 2026-12-30 — From Orca's source: the list of Claude Code folders to
+  link and files to keep private; Codex's own; the resume commands with
+  no name; the inherited login token taken out of a session's
+  environment; no stop of an agent that renews its login; the check that
+  the old process is gone before the new one starts; the line for a cut
+  turn. matchblox writes its own code for each; no text is copied. —
+  the builder of the spec.
 - 2026-12-30 — The owner asks for these fixes as a slice, to be specified
   and then continued. Decided by: the owner.
 
@@ -168,6 +234,17 @@ inside the session's pane.`
 - Where `New session` sits in the list, inside `DESIGN.md`.
 
 ## Calls to check
+
+- Does `claude --resume <id>` in a linked folder keep the conversation's
+  title, and is `--name` the cause of the odd name the owner saw?
+  Recommendation: the builder tests both on this machine before the
+  code, with one throwaway session. Cost if wrong: the odd name stays;
+  the plan then finds its real cause first.
+- Is a link for `projects` safe while two accounts run sessions in one
+  folder of the builder's work? Orca does it. Recommendation: yes, and
+  test two sessions on two accounts in one folder. Cost if wrong: the
+  history is per account again, and the switch needs Orca's Codex way
+  (link the one file before the resume).
 
 - Why does Claude Code show no line that matchblox can read, and ignore
   the clear, in the seconds after a turn starts? Recommendation: do not
@@ -200,7 +277,14 @@ what the tests of each pull request show.
 - [ ] Hand off on the iPhone shows the same-login row with its advice,
       and the TUI's Switch agent opens on the account choice.
 - [ ] With two accounts on different logins, a hand off from the iPhone
-      moves the session, and the service log shows its steps.
+      and one from the TUI move a Claude session: the same conversation
+      goes on, the matchblox name and the agent's title are as before,
+      and the journal shows the steps.
+- [ ] The same for a Codex session.
+- [ ] An MCP server added on one account is there on the other at its
+      next start, with no copy by hand.
+- [ ] After the update, each conversation of each old account folder
+      opens with its agent's resume from any account.
 - [ ] On the iPhone, `New session` starts Claude in a listed folder and
       the chat opens. A phone that was unpaired gets the refusal.
 
@@ -220,3 +304,5 @@ row's reason and fix, the landing page, and a done-when line for the
 tests. Kept: the done-when lines that need the owner's machine, because
 the bugs show only there. Open: the three rulings marked "proposed, not
 confirmed" wait for the owner.
+Changed after the read: A switch to another account, Non-goals,
+Anti-goals, Surfaces, Rulings, Calls to check, Done when.
