@@ -29,8 +29,8 @@ state file, and the code at v0.97.0. Read on 2026-12-30.
   writes no log line.
 - **A switch that changes nothing looks broken.** Measured: all three
   Claude accounts of this machine hold one login. matchblox refuses each
-  switch between them, on purpose. The app shows a grey row with no
-  advice; the hand off writes no log line.
+  switch between them, on purpose. The app's row gives the reason
+  but no next step, and it is no button; the hand off writes no log line.
 - **No session starts from the phone.** Measured from the code: the app
   has no control for it, and the host refuses the act from a phone. The
   only way is a key inside the raw console, which is off by default.
@@ -43,18 +43,24 @@ state file, and the code at v0.97.0. Read on 2026-12-30.
    empty prompt gets it typed and sent, as today.
 2. A session that works gets the line at its next step or its next rest,
    as today.
-3. New: matchblox types a line at most once. When the line does not show
-   in the prompt, or Enter does not go, matchblox does not type it again.
-   It reads the prompt at the next rests: if the line is still there, it
-   presses Enter for it; if the session took it, it is done.
-4. New: a line that never goes ends with a note to its sender:
-   `hearth-api did not get your line: its prompt did not take it. Send it
-   again.` The line that stays in the prompt is one line, never a pile.
-5. New: the sender hears the truth at once. `sent` means the session took
-   it. A line that waits says `waits for hearth-api: <why>`.
-6. New: the peer log has a row for each send, also for a refusal, with
-   the reason. `matchblox doctor` (or the log's own command) shows the
-   last failures.
+3. New: matchblox types a line at most once. A line that it typed
+   leaves the inbox: no hook and no later rest carries it a second time.
+4. New: when the line does not show in the prompt, or Enter does not go,
+   matchblox keeps it as "typed, not sent" for that pane and types
+   nothing else there. At each of the next three rests it reads the
+   prompt and the session's transcript:
+   - the transcript holds the line as a message: it is done;
+   - the prompt holds exactly the line: matchblox presses Enter;
+   - the prompt holds other words too: it presses nothing.
+5. New: after the third rest, or when the session ends, the sender gets
+   one note: `hearth-api may not have your line: its prompt did not take
+   it. Read its answer, or send the line again.` What stays in the prompt
+   is one line, never a pile.
+6. New: the sender hears the truth when the send returns. `sent` means
+   that the line showed in the prompt and Enter went. Any other line says
+   `waits for hearth-api: <why>`.
+7. New: the peer log has a row for each send, also for a refusal, with
+   the reason. One command shows the last sends that did not go.
 
 ### Codex and Claude
 
@@ -69,14 +75,15 @@ inside the session's pane.`
 
 1. Hand off, on the iPhone, the Mac and in the TUI, lists each account.
 2. An account with the same login as the running one shows:
-   `Same login as work: the limits are the same. Sign personal in to
-   another login: Machine › Accounts.` The row opens Accounts where the
-   surface has it.
+   `Same login as work. The limits are the same.` as today, and new, as
+   the row's fix: `Sign personal in to another login: Machine ›
+   Accounts.` The apps show the words. The TUI's form shows them too.
 3. In the TUI, Switch agent on a session opens on the session's own agent
    when another account of that agent exists, so the account choice shows
    first.
-4. Each hand off writes its start, each step and its end or failure in
-   the service log.
+4. Each hand off writes its start, each step and its end or failure on
+   the service's standard error, which the user unit keeps in its
+   journal.
 5. When the accounts hold different logins, the switch works as designed
    today: the old agent stops, the new one starts in the same pane with
    the conversation, and the row keeps its place.
@@ -91,8 +98,8 @@ inside the session's pane.`
    button of the sheet.
 4. The session appears in the list and the app opens its chat.
 5. When it goes wrong, the sheet says why and what to do:
-   - `build-box found no folder yet. Start one session there in the
-     console, or allow the scan: Machine › Folders.`
+   - `build-box knows no folder yet. Start one session there in the
+     console first.`
    - `Claude is not installed on build-box.`
    - `work is not signed in. Sign it in: Machine › Accounts.`
    - `This phone is no longer paired with build-box.`
@@ -141,15 +148,22 @@ inside the session's pane.`
   host made is what it can check, and a phone is a remote device. —
   proposed, not confirmed.
 - 2026-12-30 — The work ships as three pull requests: the lines (a fix),
-  the switch (a fix), the start (a feature). Because each can be reviewed
+  the switch (a fix), the start (a feature, which changes the landing page). Because each can be reviewed
   and released alone, and the lines are the most urgent. — proposed, not
   confirmed.
 - 2026-12-30 — The owner asks for these fixes as a slice, to be specified
   and then continued. Decided by: the owner.
 
+- 2026-12-30 — The two service processes of this machine are no cause.
+  Measured: one holds the socket and runs v0.97.0 (it starts the newer
+  binary in its own place, and the state file says so); the user unit's
+  one only waits to take over and types nothing. — the builder of the
+  spec.
+
 ## Left to the builder
 
-- The wire names, the log's fields and the Swift view names.
+- The wire names, the log's fields, the name of the command that shows
+  the last failed sends, and the Swift view names.
 - How the service knows that a sample is newer than its last Enter.
 - Where `New session` sits in the list, inside `DESIGN.md`.
 
@@ -166,22 +180,15 @@ inside the session's pane.`
   test with one live Codex session before the pull request merges. Cost
   if wrong: a cause that only a live run shows stays open; the issue
   stays open with the log to read.
-- Two service processes run on this machine. Measured 2026-12-30: the
-  one that the user unit started on 2026-12-29 only waits ("the service
-  already runs … waiting to take over") and types nothing. The one that
-  holds the socket started before the last update, outside the unit, and
-  never stopped for the newer binary. So this machine may run an older
-  service than the one installed. Recommendation: the builder of the
-  lines finds why a service outside the unit does not stop for a newer
-  binary, and fixes it in the same pull request; the owner restarts the
-  service by hand before the done-when checks. Cost if wrong: fixes that
-  are released do not run here.
 - Does a session started from a phone trust its folder as one started in
   the console does? Recommendation: yes, only for a folder from the
   host's list. Cost if wrong: the agent asks its trust question in a pane
   that the phone user must open.
 
 ## Done when
+
+The first six lines need the owner's machine and phone. The last one is
+what the tests of each pull request show.
 
 - [ ] On this machine, a stoker or a session sends 20 lines to sessions
       that work and rest in turn. The peer log shows each line typed at
@@ -197,6 +204,19 @@ inside the session's pane.`
 - [ ] On the iPhone, `New session` starts Claude in a listed folder and
       the chat opens. A phone that was unpaired gets the refusal.
 
+- [ ] In the tests: a prompt that never shows the line is typed into one
+      time over three rests; a refused send writes a log row; a sender
+      that matchblox cannot place gets its message; the same-login row
+      has a fix; a paired phone starts a session only in a listed folder,
+      and an older host offers no `New session`.
+
 ## Cold read
 
-Not cold-read yet: the reader runs before the approval is asked.
+Cold read 2026-12-30, one fresh reader: 1 blocker, 10 major, 2 nits.
+Fixed: the line that leaves the inbox (blocker), the limit of three
+rests and how "taken" is read, what `sent` means, the log command left
+to the builder, the folder advice, where a hand off is logged, the
+row's reason and fix, the landing page, and a done-when line for the
+tests. Kept: the done-when lines that need the owner's machine, because
+the bugs show only there. Open: the three rulings marked "proposed, not
+confirmed" wait for the owner.
