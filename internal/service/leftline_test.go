@@ -324,3 +324,144 @@ func TestALogLineIsOneLine(t *testing.T) {
 		t.Fatalf("%d characters", len([]rune(got)))
 	}
 }
+
+// deafTo makes pane take a key without its effect on the screen.
+func (h *sendHost) deafTo(pane, key string) {
+	run := h.s.Actions.Run
+	h.s.Actions.Run = func(argv []string) error {
+		if argv[len(argv)-1] == key && argv[slices.Index(argv, "-t")+1] == pane {
+			h.mu.Lock()
+			h.ran = append(h.ran, argv)
+			h.mu.Unlock()
+			return nil
+		}
+		return run(argv)
+	}
+}
+
+// Review, 2026-12-30: when a left line ended with its note, the pane opened
+// again and each queued line was typed into the same prompt: a pile.
+func TestLinesBehindALeftLineStayInTheInbox(t *testing.T) {
+	h := leftHost(t)
+	h.send(t, "%2", "two")
+	h.send(t, "%2", "three")
+	h.rests(12)
+	if got := typedLine(h.keys()); !slices.Equal(got, []string{leftText}) {
+		t.Fatalf("typed %q", got)
+	}
+	if !h.lineWaits("s2") {
+		t.Fatal("the lines behind it left the inbox")
+	}
+	if got := h.senderHears(t); len(got) != 1 {
+		t.Fatalf("the sender hears %q", got)
+	}
+}
+
+// The pane takes lines again once a turn ran there: the prompt was sent.
+func TestAPaneOpensAgainAfterATurn(t *testing.T) {
+	h := leftHost(t)
+	h.send(t, "%2", "two")
+	h.rests(leftRests + 1)
+	h.publish(busyMate)
+	h.rests(1)
+	h.hidden["%2"] = false
+	h.publish(idleMate)
+	h.s.deliverAtRest(night0.Add(time.Hour))
+	if got := typedLine(h.keys()); len(got) != 2 || got[1] != "[from peer-send %1] two" {
+		t.Fatalf("typed %q", got)
+	}
+}
+
+// An agent that drops the Enter keeps the line in its input: the sender
+// must not read "sent".
+func TestADroppedEnterIsALeftLine(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	h.deafTo("%2", "Enter")
+	res := h.send(t, "%2", "hi")
+	if res.Note != "waits for mate: its prompt did not take the line yet. You hear when it goes." || !h.s.hasLeft("%2") {
+		t.Fatalf("%+v, left %v", res, h.s.hasLeft("%2"))
+	}
+	if got := typedLine(h.keys()); len(got) != 1 {
+		t.Fatalf("typed %q", got)
+	}
+}
+
+func transcriptAt(t *testing.T, first string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "s2.jsonl")
+	if err := os.WriteFile(path, []byte(first), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := transcriptOf
+	transcriptOf = func(*Service, sample.Session) string { return path }
+	t.Cleanup(func() { transcriptOf = old })
+	return path
+}
+
+func addRecord(t *testing.T, path, record string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(record + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A transcript writes an arrow as it is, and a JSON encoder of Go does not.
+func TestATakenLineWithAnArrowIsDone(t *testing.T) {
+	path := transcriptAt(t, "")
+	h := newSendHost(t, idleMate)
+	h.hidden["%2"] = true
+	h.send(t, "%2", "run a -> b & tell me")
+	addRecord(t, path, `{"type":"user","message":{"content":[{"type":"text","text":"[from peer-send %1] run a -> b & tell me"}]}}`)
+	h.rests(1)
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "mate got your line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+}
+
+// A record that only quotes the line, or a longer line that starts the
+// same, is not the line.
+func TestAQuoteOfTheLineIsNotATake(t *testing.T) {
+	path := transcriptAt(t, "")
+	h := leftHost(t)
+	addRecord(t, path, `{"type":"user","message":{"content":[{"type":"tool_result","content":"grep: `+leftText+` in notes.md"}]}}`)
+	addRecord(t, path, `{"type":"user","message":{"content":"`+leftText+` there"}}`)
+	addRecord(t, path, `not json`)
+	h.rests(1)
+	if !h.s.hasLeft("%2") {
+		t.Fatal("a quote ended the left line")
+	}
+}
+
+// A send that is refused before it reaches a pane leaves a row too.
+func TestARefusalToAWaitingMatchIsLogged(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	h.s.PeerLog = filepath.Join(t.TempDir(), "peers.jsonl")
+	res := h.send(t, "sid:nope", "hi")
+	if res.Err == "" {
+		t.Fatalf("%+v", res)
+	}
+	if rows := h.peerRows(t); len(rows) != 1 || rows[0].Result != "refused" || rows[0].Why != res.Err {
+		t.Fatalf("%+v", rows)
+	}
+}
+
+// A guard over a person's own words fails for good: it does not wait.
+func TestAGuardOverOtherWordsRefusesAtOnce(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	old := peerShowWait
+	peerShowWait = 5 * time.Second
+	t.Cleanup(func() { peerShowWait = old })
+	h.show("%2", "my own words")
+	start := time.Now()
+	if err := h.s.stokable("%2", "/compact"); err == nil {
+		t.Fatal("the guard passed")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("the refusal took %s", d)
+	}
+}

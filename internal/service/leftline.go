@@ -1,11 +1,12 @@
 package service
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/blox-eng/matchblox/internal/advice"
@@ -32,11 +33,17 @@ type leftLine struct {
 	size  int64
 	rests int
 	last  time.Time
+	// closed: the sender has its note, and the line may still be in the
+	// prompt. The pane takes no typed line until a turn ran there.
+	closed bool
 }
 
 // leftRests is how many rests a left line gets before its sender hears that
 // it may not have gone.
 const leftRests = 3
+
+// leftNotTaken is why a left line ends when nothing showed that it went.
+const leftNotTaken = "its prompt did not take it"
 
 // leftWait is why nothing else is typed beside a left line.
 const leftWait = "a line to it is in its prompt"
@@ -58,9 +65,6 @@ var transcriptOf = func(s *Service, x sample.Session) string {
 // keepLeft keeps l as the line left in x's pane.
 func (s *Service) keepLeft(x sample.Session, l leftLine) {
 	l.pid, l.start, l.last = x.PID, x.Start, s.now()
-	if fi, err := os.Stat(transcriptOf(s, x)); err == nil {
-		l.size = fi.Size()
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.left == nil {
@@ -77,9 +81,20 @@ func (s *Service) hasLeft(pane string) bool {
 	return ok
 }
 
-// tookLine tells if x's transcript holds l's line after the place where it
-// ended when the line was typed. A transcript that cannot be read holds
-// nothing.
+// transcriptSize is how long x's transcript is now, 0 when there is none.
+// Read it before a line is typed: what the agent takes stands after it.
+func (s *Service) transcriptSize(x sample.Session) int64 {
+	fi, err := os.Stat(transcriptOf(s, x))
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// tookLine tells if x's transcript holds l's line as a text of its own,
+// after the place where it ended when the line was typed. A record that
+// quotes the line among other words does not count, and neither does a
+// transcript that cannot be read.
 func (s *Service) tookLine(x sample.Session, l leftLine) bool {
 	f, err := os.Open(transcriptOf(s, x))
 	if err != nil {
@@ -89,15 +104,59 @@ func (s *Service) tookLine(x sample.Session, l leftLine) bool {
 	if _, err := f.Seek(l.size, io.SeekStart); err != nil {
 		return false
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 8<<20))
-	if err != nil {
-		return false
+	want := strings.TrimSpace(l.item.Text)
+	for r := bufio.NewReader(f); ; {
+		record, err := r.ReadBytes('\n')
+		var v any
+		if json.Unmarshal(record, &v) == nil && holdsText(v, want) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
 	}
-	quoted, err := json.Marshal(l.item.Text)
-	if err != nil {
-		return false
+}
+
+// holdsText tells if a string anywhere in v is text, and nothing more.
+func holdsText(v any, text string) bool {
+	switch v := v.(type) {
+	case string:
+		return strings.TrimSpace(v) == text
+	case []any:
+		for _, e := range v {
+			if holdsText(e, text) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, e := range v {
+			if holdsText(e, text) {
+				return true
+			}
+		}
 	}
-	return bytes.Contains(b, quoted[1:len(quoted)-1])
+	return false
+}
+
+// lineGone waits until pane's prompt no longer shows a peer's line, for as
+// long as a typed line gets to show, and tells if it went. An agent that
+// drops an Enter keeps the line.
+func (s *Service) lineGone(ctx context.Context, pane string) bool {
+	deadline := time.Now().Add(peerShowWait)
+	for {
+		screen, ok := s.mux().Screens([]string{pane})[pane]
+		if !ok || !strings.HasPrefix(said.Draft(screen), peerLead) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // settleLefts ends each left line that can end now: its agent is gone, its
@@ -124,7 +183,18 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 	release := s.holdPane(pane)
 	defer release()
 	x, ok := s.sessionAt(pane)
-	if !ok || x.PID != l.pid || x.Start != l.start {
+	gone := !ok || x.PID != l.pid || x.Start != l.start
+	if l.closed {
+		// A turn that ran, or a transcript that grew, sent what the prompt
+		// held; a new agent has a new prompt.
+		if gone || !s.resting(pane) || s.transcriptSize(x) > l.size {
+			s.mu.Lock()
+			delete(s.left, pane)
+			s.mu.Unlock()
+		}
+		return
+	}
+	if gone {
 		s.endLeft(pane, l, "not sent", "its agent ended before it took the line", now)
 		return
 	}
@@ -167,7 +237,7 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 		sent := s.sentLines().add(rec)
 		g := advice.Guard{PID: x.PID, StartTicks: x.Start, RestPane: pane, StokePane: pane, MessagePane: pane, MessagePID: x.PID, PeerLine: true, Typed: said.Draft(screen)}
 		res := s.Actions.Do(ctx, peerStep(s.mux().Keys(pane, "Enter"), g), "y")
-		if len(res.Ran) > 0 {
+		if len(res.Ran) > 0 && s.lineGone(ctx, pane) {
 			s.latchRest(pane)
 			s.arrived(l.rec.ID, now)
 			s.endLeft(pane, l, "sent", "", now)
@@ -177,7 +247,7 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 	}
 	l.rests, l.last = l.rests+1, now
 	if l.rests >= leftRests {
-		s.endLeft(pane, l, "not sent", "its prompt did not take it", now)
+		s.endLeft(pane, l, "not sent", leftNotTaken, now)
 		return
 	}
 	s.mu.Lock()
@@ -197,6 +267,10 @@ func (s *Service) endLeft(pane string, l leftLine, result, why string, now time.
 	l.rec.At, l.rec.Via, l.rec.Result, l.rec.Why = now, "left in the prompt", result, why
 	s.mu.Lock()
 	delete(s.left, pane)
+	if why == leftNotTaken {
+		l.closed = true
+		s.left[pane] = l
+	}
 	s.chainsLocked().Post(l.item.From, note, now)
 	s.saveTakenLocked()
 	s.mu.Unlock()

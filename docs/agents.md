@@ -290,13 +290,14 @@ the prompt, or whose Enter does not go, stays where it is: it is not typed
 again, and no other line is typed there. The sender hears `waits for
 <who>: its prompt did not take the line yet. You hear when it goes.`
 
-At each of the next three rests matchblox reads the session's transcript
-and its prompt. A line that the session took is done. A prompt that holds
-the line, and nothing more, gets its Enter. Words that a person added keep
-the Enter away. After the third rest the sender hears `<who> may not have
-your line: its prompt did not take it. Read its answer, or send the line
-again.` A restart of the service forgets such a line: it stays in the
-prompt, and no note comes.
+While the session rests, matchblox reads its transcript and its prompt
+three times, five seconds apart. A line that the session took is done. A
+prompt that holds the line, and nothing more, gets its Enter. Words that a
+person added keep the Enter away. After the third time the sender hears
+`<who> may not have your line: its prompt did not take it. Read its
+answer, or send the line again.` The line may still be in the prompt, so
+no line is typed there until a turn ran in that session. A restart of the
+service forgets such a line: it stays in the prompt, and no note comes.
 
 The peer log has a row for each send, also for one that is refused, with
 the reason.

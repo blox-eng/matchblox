@@ -346,7 +346,9 @@ func (s *Service) stokableFor(pane, typed string, own *refreshRun) error {
 			return fmt.Errorf("the pane %s cannot be read", pane)
 		}
 		err := stokableScreen(pane, screen, typed)
-		if err == nil || typed == "" || strings.HasPrefix(said.Draft(screen), typed) || !time.Now().Before(deadline) {
+		// Other words in the field are no command on its way: no wait.
+		draft := said.Draft(screen)
+		if err == nil || typed == "" || draft != "" && !strings.HasPrefix(typed, draft) || !time.Now().Before(deadline) {
 			return err
 		}
 		time.Sleep(50 * time.Millisecond)

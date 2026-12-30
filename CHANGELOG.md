@@ -13,7 +13,8 @@ All notable changes to matchblox are in this file. The format follows
   took one message with several copies. matchblox now types a line one
   time, types none into a turn that runs, and sends a line that stayed in
   the prompt only when the prompt holds that line and nothing more. A
-  line that does not go ends with a note to its sender.
+  line that does not go ends with a note to its sender, and `sent` is said
+  only for a line that left the prompt.
 - **A refused send is logged.** The peer log has a row for each send that
   is refused, with the reason.
 - **A stoker's command gets its Enter.** The Enter waited for nothing and

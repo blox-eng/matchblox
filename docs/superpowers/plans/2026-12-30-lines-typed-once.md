@@ -293,6 +293,14 @@ each Critical and Important finding test-first. At most two rounds.
   `TestAQueuedLineThatDoesNotShowIsTriedAgain`,
   `TestAQueuedLineIsDroppedAfterThreeTries`,
   `TestAQueuedLineThatMayRemainIsDropped`.
+- Review round 1 (2026-12-30), seven findings, all fixed test-first:
+  a pane stays closed after the note until a turn ran there; an Enter
+  that the agent drops makes a left line, and `sent` is said only when
+  the line left the prompt; the transcript is read record by record for
+  the line as a text of its own; some refusals had no log row; a guard
+  over other words refuses at once. The docs say "three times, five
+  seconds apart" where the spec says "three rests".
+- `matchblox sends` is not built: the log rows are. It is owed.
 - The test host waits for the background prune at its end: a second
   sample in a test started one that outlived the test.
 
