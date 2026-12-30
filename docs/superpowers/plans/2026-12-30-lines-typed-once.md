@@ -300,6 +300,12 @@ each Critical and Important finding test-first. At most two rounds.
   the line as a text of its own; some refusals had no log row; a guard
   over other words refuses at once. The docs say "three times, five
   seconds apart" where the spec says "three rests".
+- Review round 2 (2026-12-30), one Important and three Minor findings,
+  all fixed test-first and read by no reviewer after: a closed pane opens
+  when a prompt that showed the line reads empty, and on no transcript
+  record; a line that showed, then a turn, then an empty prompt is taken;
+  the transcript is read from where the last read ended; a queued line
+  that is left has one row.
 - `matchblox sends` is not built: the log rows are. It is owed.
 - The test host waits for the background prune at its end: a second
   sample in a test started one that outlived the test.

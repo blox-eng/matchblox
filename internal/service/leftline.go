@@ -36,6 +36,11 @@ type leftLine struct {
 	// closed: the sender has its note, and the line may still be in the
 	// prompt. The pane takes no typed line until a turn ran there.
 	closed bool
+	// showed: the prompt was seen to hold the line. Only then does an empty
+	// prompt say that the line is gone from it.
+	showed bool
+	// worked: a turn ran in the pane since the line was typed.
+	worked bool
 }
 
 // leftRests is how many rests a left line gets before its sender hears that
@@ -65,6 +70,9 @@ var transcriptOf = func(s *Service, x sample.Session) string {
 // keepLeft keeps l as the line left in x's pane.
 func (s *Service) keepLeft(x sample.Session, l leftLine) {
 	l.pid, l.start, l.last = x.PID, x.Start, s.now()
+	if screen, ok := s.mux().Screens([]string{x.Pane})[x.Pane]; ok {
+		l.showed = fieldHolds(screen, l.item.Text)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.left == nil {
@@ -94,27 +102,43 @@ func (s *Service) transcriptSize(x sample.Session) int64 {
 // tookLine tells if x's transcript holds l's line as a text of its own,
 // after the place where it ended when the line was typed. A record that
 // quotes the line among other words does not count, and neither does a
-// transcript that cannot be read.
-func (s *Service) tookLine(x sample.Session, l leftLine) bool {
+// transcript that cannot be read. next is where the next read starts:
+// after the last whole record of this one.
+func (s *Service) tookLine(x sample.Session, l leftLine) (took bool, next int64) {
+	next = l.size
 	f, err := os.Open(transcriptOf(s, x))
 	if err != nil {
-		return false
+		return false, next
 	}
 	defer f.Close()
 	if _, err := f.Seek(l.size, io.SeekStart); err != nil {
-		return false
+		return false, next
 	}
 	want := strings.TrimSpace(l.item.Text)
 	for r := bufio.NewReader(f); ; {
 		record, err := r.ReadBytes('\n')
+		if err != nil { // a record the agent still writes is read next time
+			return false, next
+		}
+		next += int64(len(record))
 		var v any
 		if json.Unmarshal(record, &v) == nil && holdsText(v, want) {
-			return true
-		}
-		if err != nil {
-			return false
+			return true, next
 		}
 	}
+}
+
+// fieldHolds tells if the input field on screen holds line and nothing
+// more.
+func fieldHolds(screen, line string) bool {
+	field, ok := inField(screen)
+	return ok && squash(field) != "" && squash(field) == squash(line)
+}
+
+// fieldEmpty tells if screen shows an input field with nothing in it.
+func fieldEmpty(screen string) bool {
+	field, ok := inField(screen)
+	return ok && squash(field) == ""
 }
 
 // holdsText tells if a string anywhere in v is text, and nothing more.
@@ -184,10 +208,20 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 	defer release()
 	x, ok := s.sessionAt(pane)
 	gone := !ok || x.PID != l.pid || x.Start != l.start
+	keep := func() {
+		s.mu.Lock()
+		if _, still := s.left[pane]; still {
+			s.left[pane] = l
+		}
+		s.mu.Unlock()
+	}
 	if l.closed {
-		// A turn that ran, or a transcript that grew, sent what the prompt
-		// held; a new agent has a new prompt.
-		if gone || !s.resting(pane) || s.transcriptSize(x) > l.size {
+		// A turn that ran sent what the prompt held, and a new agent has a
+		// new prompt. A line that was seen in the prompt is gone from it
+		// when the prompt reads empty. A record in the transcript proves
+		// nothing: an agent writes some with no turn.
+		screen, ok := s.mux().Screens([]string{pane})[pane]
+		if gone || !x.Resting() || l.showed && ok && fieldEmpty(screen) {
 			s.mu.Lock()
 			delete(s.left, pane)
 			s.mu.Unlock()
@@ -198,12 +232,20 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 		s.endLeft(pane, l, "not sent", "its agent ended before it took the line", now)
 		return
 	}
-	if s.tookLine(x, l) {
+	took, next := s.tookLine(x, l)
+	if took {
 		s.arrived(l.rec.ID, now)
 		s.endLeft(pane, l, "sent", "", now)
 		return
 	}
-	if !s.resting(pane) || now.Sub(l.last) < restLatch {
+	// The sample says that a turn runs; the latch after matchblox's own
+	// Enter only says that the sample is not fresh yet.
+	if l.size = next; !x.Resting() {
+		l.worked = true
+		keep()
+		return
+	}
+	if keep(); !s.resting(pane) || now.Sub(l.last) < restLatch {
 		return
 	}
 	// The Enter is a send: every reason that holds a typed line holds it,
@@ -221,7 +263,15 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 	if _, kind := said.Screen(screen); !ok || kind == said.Permits || kind == said.Asks || said.Working(screen) {
 		return
 	}
-	if field, ok := inField(screen); ok && squash(field) != "" && squash(field) == squash(l.item.Text) {
+	if l.showed && l.worked && fieldEmpty(screen) {
+		// The line was in the prompt, a turn ran, and the prompt is empty:
+		// the session took it, also when it keeps no transcript to say so.
+		s.arrived(l.rec.ID, now)
+		s.endLeft(pane, l, "sent", "", now)
+		return
+	}
+	if fieldHolds(screen, l.item.Text) {
+		l.showed = true
 		// The sender may have lost its reach since it sent the line.
 		switch no := s.mayStillReach(l.item, x); {
 		case no.late != "":
@@ -250,11 +300,7 @@ func (s *Service) settleLeft(ctx context.Context, pane string, l leftLine, now t
 		s.endLeft(pane, l, "not sent", leftNotTaken, now)
 		return
 	}
-	s.mu.Lock()
-	if _, still := s.left[pane]; still {
-		s.left[pane] = l
-	}
-	s.mu.Unlock()
+	keep()
 }
 
 // endLeft forgets the line left in pane, logs what came of it and tells its

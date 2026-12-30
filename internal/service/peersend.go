@@ -158,7 +158,8 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 	case s.lineWaits(x):
 		return wait("a line to it waits before yours")
 	case s.hasLeft(pane):
-		return wait(leftWait)
+		// Not "at its next rest": the pane opens once a turn ran there.
+		return inbox("queued for " + x.Name + ": " + leftWait + ". It gets the line after its next turn.")
 	}
 	// A pane takes one typed line at a time: a send while one types waits for
 	// its next rest.
@@ -309,7 +310,7 @@ func (s *Service) typeWaiting(x sample.Session, now time.Time) {
 		rec := s.waitedRecord(it, x)
 		size := s.transcriptSize(x)
 		res, typed, _, stuck := s.typeSent(context.Background(), x, it.Text, tag+"]", &rec)
-		if typed {
+		if typed && !stuck {
 			s.logPeer(rec)
 		}
 		switch {
@@ -340,12 +341,13 @@ func (s *Service) typeWaiting(x sample.Session, now time.Time) {
 
 // typeLine types line and Enter into x's pane, which rests: never over a
 // draft or into a pane in copy mode, each key guarded as a stoker step is,
-// and Enter only once the prompt shows a line that starts with lead. A
-// line that does not show in peerShowWait is cleared. typed tells if any
-// key reached the pane, cleared if the line typed did not go and is cleared
-// from the prompt, and stuck if it did not go and its clear failed: it may
-// still be there. own is the refresh that types line as its request: only
-// it passes the pane's switching mark. It is nil for any other line.
+// and Enter only once the prompt shows a line that starts with lead. typed
+// tells if any key reached the pane. stuck tells that the line may still
+// be in the prompt: it did not show, its Enter was refused, or the agent
+// dropped the Enter. A peer's line is left there for settleLefts. A
+// refresh request is cleared, and cleared tells if that clear ran. own is
+// the refresh that types line as its request: only it passes the pane's
+// switching mark. It is nil for any other line.
 func (s *Service) typeLine(ctx context.Context, x sample.Session, line, tag, lead string, own *refreshRun) (res proto.Result, typed, cleared, stuck bool) {
 	pane := x.Pane
 	defer s.holdPane(pane)()

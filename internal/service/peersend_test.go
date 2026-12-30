@@ -638,7 +638,10 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 }
 
 // publish samples the host with mate in %2 as given.
-func (h *sendHost) publish(mate sample.Session) {
+func (h *sendHost) publish(mate sample.Session) { h.publishAt(mate, night0) }
+
+// publishAt is publish with a sample taken at at.
+func (h *sendHost) publishAt(mate sample.Session, at time.Time) {
 	mate.Pane, mate.SessionID, mate.Name = "%2", "s2", "mate"
 	sessions := []sample.Session{
 		{Agent: "claude", Pane: "%1", SessionID: "s1", Name: "peer-send", Status: "busy", Busy: true},
@@ -652,7 +655,7 @@ func (h *sendHost) publish(mate sample.Session) {
 			sessions[i].PID, sessions[i].Start = pid, 1
 		}
 	}
-	h.s.publish(sample.Snapshot{At: night0, Sessions: sessions}, func(state.Doc) {})
+	h.s.publish(sample.Snapshot{At: at, Sessions: sessions}, func(state.Doc) {})
 }
 
 func (h *sendHost) send(t *testing.T, to, text string) proto.Result {

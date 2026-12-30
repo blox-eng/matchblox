@@ -157,7 +157,7 @@ func TestNothingElseIsTypedBesideALeftLine(t *testing.T) {
 	h := leftHost(t)
 	h.hidden["%2"] = false
 	res := h.send(t, "%2", "second")
-	if want := "queued for mate: " + leftWait + ". It gets the line at its next rest."; res.Note != want {
+	if want := "queued for mate: " + leftWait + ". It gets the line after its next turn."; res.Note != want {
 		t.Fatalf("%+v", res)
 	}
 	h.rests(1)
@@ -463,5 +463,113 @@ func TestAGuardOverOtherWordsRefusesAtOnce(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Fatalf("the refusal took %s", d)
+	}
+}
+
+// at runs one rest of the host at night0 + d.
+func (h *sendHost) at(d time.Duration) { h.s.deliverAtRest(night0.Add(d)) }
+
+// Review round 2: a pane that closed after a line the agent would not send
+// stayed closed for good on a session at rest, though its prompt was empty
+// again.
+func TestAClosedPaneOpensOnAnEmptyPrompt(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	h.deafTo("%2", "Enter")
+	h.send(t, "%2", "hi") // the line shows, and stays
+	h.send(t, "%2", "two")
+	h.publishAt(idleMate, night0.Add(restLatch+time.Second)) // a sample from after the Enter
+	h.rests(leftRests + 1)
+	if got := typedLine(h.keys()); len(got) != 1 {
+		t.Fatalf("typed %q beside the line", got)
+	}
+	if k := h.keys(); keyCount(k, "Enter") != 1+leftRests {
+		t.Fatalf("the Enter went %d times", keyCount(k, "Enter"))
+	}
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "may not have your line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+	h.mu.Lock()
+	h.screens["%2"] = idleScreen // the person sent or cleared it
+	h.mu.Unlock()
+	h.publishAt(idleMate, night0.Add(time.Hour))
+	h.at(time.Hour)
+	h.at(2 * time.Hour)
+	if got := typedLine(h.keys()); len(got) != 2 || got[1] != "[from peer-send %1] two" {
+		t.Fatalf("typed %q", got)
+	}
+}
+
+// A record that is no turn, such as a title, opens no pane.
+func TestATitleRecordDoesNotOpenAPane(t *testing.T) {
+	path := transcriptAt(t, "")
+	h := leftHost(t) // the line never showed: an empty field proves nothing
+	h.send(t, "%2", "two")
+	h.rests(leftRests + 1)
+	addRecord(t, path, `{"type":"custom-title","customTitle":"notes"}`)
+	h.publishAt(idleMate, night0.Add(time.Hour))
+	h.at(time.Hour)
+	h.at(2 * time.Hour)
+	if got := typedLine(h.keys()); len(got) != 1 {
+		t.Fatalf("typed %q", got)
+	}
+}
+
+// A session with no transcript that takes the line a moment late, and then
+// works, took it: its sender is not told to send it again.
+func TestALineTakenLateWithNoTranscriptIsNotSentAgain(t *testing.T) {
+	h := newSendHost(t, idleMate)
+	h.deafTo("%2", "Enter")
+	h.send(t, "%2", "hi")
+	h.mu.Lock()
+	h.screens["%2"] = idleScreen
+	h.mu.Unlock()
+	h.publish(busyMate)
+	h.rests(1)
+	h.publishAt(idleMate, night0.Add(time.Hour))
+	h.at(time.Hour)
+	if got := h.senderHears(t); len(got) != 1 || !strings.Contains(got[0], "mate got your line") {
+		t.Fatalf("the sender hears %q", got)
+	}
+	if h.s.hasLeft("%2") {
+		t.Fatal("the pane is still closed")
+	}
+}
+
+// A queued line that is left has one row for its typing, and none that
+// says "cleared".
+func TestAQueuedLeftLineHasOneTypedRow(t *testing.T) {
+	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
+	h := newSendHost(t, codex)
+	h.s.PeerLog = filepath.Join(t.TempDir(), "peers.jsonl")
+	h.send(t, "%2", "hi")
+	codex.Status, codex.Busy = "idle", false
+	h.publish(codex)
+	h.hidden["%2"] = true
+	h.s.deliverAtRest(night0)
+	var got []string
+	for _, r := range h.peerRows(t) {
+		got = append(got, r.Via+"/"+r.Result)
+	}
+	if !slices.Equal(got, []string{"inbox/queued", "typed at rest/left in the prompt"}) {
+		t.Fatalf("%q", got)
+	}
+}
+
+// The transcript is read from where the last read ended, not from the
+// start each time.
+func TestATailIsReadOnce(t *testing.T) {
+	path := transcriptAt(t, "")
+	h := leftHost(t)
+	addRecord(t, path, `{"type":"assistant","message":{"content":"working"}}`)
+	h.rests(1)
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.s.mu.Lock()
+	size := h.s.left["%2"].size
+	h.s.mu.Unlock()
+	if size != fi.Size() {
+		t.Fatalf("the next read starts at %d of %d", size, fi.Size())
 	}
 }
