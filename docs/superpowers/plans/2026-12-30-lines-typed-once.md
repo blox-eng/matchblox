@@ -1,7 +1,7 @@
 Spec: docs/superpowers/specs/2026-12-30-sessions-talk-switch-start-design.md
-Spec approved: no
+Spec approved: 2026-12-30
 Test command: go test ./...
-Plan approved: no
+Plan approved: 2026-12-30 by the owner (with the spec: "after you spec it continue")
 Next: builder:build
 
 # Plan: a line between sessions is typed once (pull request 1 of 3)

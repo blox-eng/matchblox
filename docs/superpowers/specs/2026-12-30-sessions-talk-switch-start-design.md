@@ -190,17 +190,17 @@ on 2026-12-30. Orca's parts are named in Rulings.
   and type it again, as today; (b) type once, then only read the prompt
   and press Enter or give up; (c) never type, the hook alone carries
   lines. Pick: (b), because the clear is the step that fails and the pile
-  is its cost, and (c) leaves Codex with no way to hear. — proposed, not
-  confirmed.
+  is its cost, and (c) leaves Codex with no way to hear. — Decided by: the
+  owner, 2026-12-30.
 - 2026-12-30 — Three ways to start from the phone: (a) turn the raw
   console on by default; (b) a native sheet that picks from the host's
   list; (c) a free form like the TUI's. Pick: (b), because a list the
   host made is what it can check, and a phone is a remote device. —
-  proposed, not confirmed.
+  Decided by: the owner, 2026-12-30.
 - 2026-12-30 — The work ships as three pull requests: the lines (a fix),
   the switch (a fix), the start (a feature, which changes the landing page). Because each can be reviewed
-  and released alone, and the lines are the most urgent. — proposed, not
-  confirmed.
+  and released alone, and the lines are the most urgent. — Decided by: the
+  owner, 2026-12-30.
 - 2026-12-30 — Three ways to switch an account: (a) today's, a folder
   for each account and a copy of the conversation; (b) one shared folder
   and a long-lived token for each account in the session's environment;
@@ -225,6 +225,7 @@ on 2026-12-30. Orca's parts are named in Rulings.
   binary in its own place, and the state file says so); the user unit's
   one only waits to take over and types nothing. — the builder of the
   spec.
+- 2026-12-30: spec approved. Decided by: the owner.
 
 ## Left to the builder
 
@@ -302,7 +303,5 @@ rests and how "taken" is read, what `sent` means, the log command left
 to the builder, the folder advice, where a hand off is logged, the
 row's reason and fix, the landing page, and a done-when line for the
 tests. Kept: the done-when lines that need the owner's machine, because
-the bugs show only there. Open: the three rulings marked "proposed, not
-confirmed" wait for the owner.
-Changed after the read: A switch to another account, Non-goals,
+the bugs show only there. Changed after the read: A switch to another account, Non-goals,
 Anti-goals, Surfaces, Rulings, Calls to check, Done when.
