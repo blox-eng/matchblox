@@ -144,6 +144,7 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount, cut
 		start = append(start, "-u", "CLAUDE_CODE_OAUTH_TOKEN")
 	}
 	m.New = slices.Concat(start, []string{quietSwitch}, env, resume)
+	m.Old = slices.Concat(on(x.AccountDir), env, resume)
 	if cut {
 		m.New = append(m.New, cutLine)
 	}

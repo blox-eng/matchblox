@@ -614,9 +614,13 @@ A switch that cannot work says what to do, before anything stops:
 A switch can still fail after the old agent ended: the new agent ends at
 once, or the conversation does not reach the other account. Then no agent
 starts by itself. matchblox says `hearth-api did not start on personal:
-<reason>.` From the console, the session's pane shows the reason and the
-`claude --resume` command that goes on with it, and stays until you press
-`Enter`. From the phone app, the pane stays with the reason on it and the
+<reason>.` From the console, the session's pane shows the reason and asks
+how to go on: type `o` and `Enter` to start the session again on the
+account it came from, `n` and `Enter` to try the new account again, or
+`Enter` alone to close the pane. The pane waits for your answer, and asks
+again when the agent you picked ends at once too. When the old agent has
+not ended, the pane offers no start: end that agent first. From the phone
+app, the pane stays with the reason on it and the
 session stays on the app's list, where you start it again on the old
 account. It stays for one hour while the service runs, or until an agent
 runs in the pane.

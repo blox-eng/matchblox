@@ -14,13 +14,14 @@ import (
 
 const conv = "fbfc4958-3f4c-4896-9ca7-c3afc9ab31d7"
 
-// moveOf is a move from one folder to another whose agent is a script.
+// moveOf is a move from one folder to another whose agent is a script. The
+// old account's agent says "on old" and ends well.
 func moveOf(t *testing.T, newAgent string) (Move, *bytes.Buffer) {
 	t.Helper()
 	dir := t.TempDir()
 	m := Move{Conversation: conv, Home: filepath.Join(dir, "home"), Project: "-src",
 		From: filepath.Join(dir, "from"), To: filepath.Join(dir, "to"), FromName: "personal", ToName: "work",
-		New: []string{"sh", "-c", newAgent}, Report: filepath.Join(dir, "report"), Up: filepath.Join(dir, "up")}
+		New: []string{"sh", "-c", newAgent}, Old: []string{"sh", "-c", "echo on old"}, Report: filepath.Join(dir, "report"), Up: filepath.Join(dir, "up")}
 	put(t, filepath.Join(m.From, "projects", "-src", conv+".jsonl"), "one\n")
 	if err := os.MkdirAll(filepath.Join(m.To, "projects"), 0o700); err != nil {
 		t.Fatal(err)
@@ -240,6 +241,129 @@ func TestAFailedStartOfAShareStartsNoAgent(t *testing.T) {
 	}
 }
 
+// typed is a terminal a person typed text into, and then left.
+func typed(t *testing.T, text string) *os.File {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	if _, err := w.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+const paneAsks = "matchblox: o then Enter starts it again on personal · n then Enter tries work again · Enter closes this pane.\n"
+
+// A switch from the console that failed: nobody keeps the pane, so it asks
+// there, and starts nothing before an answer.
+func TestAFailedSwitchAsksInItsPane(t *testing.T) {
+	m, out := moveOf(t, "echo on new; exit 4")
+	if code := m.run(typed(t, "\n"), out, out, moveTimes{settle: time.Minute, steady: time.Minute, end: time.Second}); code != 4 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	want := "on new\nmatchblox: the session did not start on work: claude ended at once (exit 4)\nmatchblox: go on with: claude --resume " + conv + "\n" + paneAsks
+	if out.String() != want {
+		t.Errorf("the pane says %q, want %q", out, want)
+	}
+}
+
+func TestOStartsTheOldAccount(t *testing.T) {
+	m, out := moveOf(t, "exit 4")
+	m.Old = []string{"sh", "-c", "echo on old; sleep 0.5; exit 3"}
+	if code := m.run(typed(t, "o\n"), out, out, moveTimes{settle: 300 * time.Millisecond, steady: 200 * time.Millisecond, end: time.Second}); code != 3 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := out.String(); !strings.HasSuffix(got, paneAsks+"on old\n") || strings.Count(got, paneAsks) != 1 {
+		t.Errorf("the pane says %q, want the old account's agent after one question", got)
+	}
+	// The service heard of the first failure only, and of no agent that is up.
+	if got := read(t, m.Report); got != "claude ended at once (exit 4)" {
+		t.Errorf("report %q", got)
+	}
+	if _, err := os.Stat(m.Up); !os.IsNotExist(err) {
+		t.Errorf("it said the agent is up on the new account: %v", err)
+	}
+
+	// It ends at once there too: the same question comes back.
+	m, out = moveOf(t, "exit 4")
+	m.Old = []string{"sh", "-c", "echo on old; exit 5"}
+	if code := m.run(typed(t, "o\n\n"), out, out, moveTimes{settle: time.Minute, steady: time.Minute, end: time.Second}); code != 5 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := out.String(); strings.Count(got, paneAsks) != 2 || strings.Count(got, "on old\n") != 1 || !strings.Contains(got, "did not start on personal: claude ended at once (exit 5)") {
+		t.Errorf("the pane says %q, want the question again after the old account's agent ended", got)
+	}
+}
+
+func TestNTriesTheNewAccountAgain(t *testing.T) {
+	m, out := moveOf(t, `test -e "$TO/second" && { echo on new; exit 0; }; touch "$TO/second"; exit 4`)
+	t.Setenv("TO", m.To)
+	if code := m.run(typed(t, "n\n"), out, out, moveTimes{settle: time.Minute, steady: time.Minute, end: time.Second}); code != 0 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := out.String(); !strings.HasSuffix(got, paneAsks+"on new\n") || strings.Count(got, paneAsks) != 1 || strings.Contains(got, "on old") {
+		t.Errorf("the pane says %q, want the new account's agent after one question", got)
+	}
+	if !isLinkTo(t, filepath.Join(m.To, "projects", "-src", conv+".jsonl"), inHome(m)) {
+		t.Error("the new account's conversation is no link into the home")
+	}
+	// The service stopped listening at the first failure.
+	if _, err := os.Stat(m.Up); !os.IsNotExist(err) {
+		t.Errorf("the second try wrote its word: %v", err)
+	}
+
+	// The second try fails too: the question comes back, and Enter closes.
+	m, out = moveOf(t, "exit 4")
+	if code := m.run(typed(t, "n\n\n"), out, out, moveTimes{settle: time.Minute, steady: time.Minute, end: time.Second}); code != 4 || strings.Count(out.String(), paneAsks) != 2 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+}
+
+func TestEnterOrAClosedInputClosesThePane(t *testing.T) {
+	for name, text := range map[string]string{"Enter": "\n", "Enter in a raw terminal": "\r", "a closed input": "", "o with no Enter, then closed": "o"} {
+		m, out := moveOf(t, "exit 4")
+		if code := m.run(typed(t, text), out, out, moveTimes{settle: time.Minute, steady: time.Minute, end: time.Second}); code != 4 {
+			t.Errorf("%s: code %d, said %q", name, code, out)
+		}
+		if got := out.String(); strings.Count(got, paneAsks) != 1 || strings.Contains(got, "on old") {
+			t.Errorf("%s: the pane says %q, want one question and no agent", name, got)
+		}
+	}
+}
+
+func TestAnotherKeyAsksAgain(t *testing.T) {
+	m, out := moveOf(t, "exit 4")
+	if code := m.run(typed(t, "x\noo\n y \n\n"), out, out, moveTimes{settle: time.Minute, steady: time.Minute, end: time.Second}); code != 4 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := out.String(); strings.Count(got, paneAsks) != 4 || strings.Contains(got, "on old") {
+		t.Errorf("the pane says %q, want the question four times and no agent", got)
+	}
+}
+
+// The old agent may still write: its pane offers no start.
+func TestAnOldAgentThatHasNotEndedGetsNoQuestion(t *testing.T) {
+	m, out := moveOf(t, "echo on new")
+	old := exec.Command("sh", "-c", "trap '' TERM; while :; do sleep 0.1; done")
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = old.Wait(); close(ended) }()
+	t.Cleanup(func() { _ = old.Process.Kill(); <-ended })
+	m.OldPID = old.Process.Pid
+	m.run(typed(t, "o\nn\n"), out, out, moveTimes{settle: 300 * time.Millisecond, end: 600 * time.Millisecond})
+	if got := out.String(); strings.Contains(got, "on old") || strings.Contains(got, "on new") || strings.Contains(got, "o then Enter") || !strings.HasSuffix(got, "Enter closes this pane.\n") {
+		t.Errorf("the pane says %q", got)
+	}
+}
+
 func TestMoveSpecRoundTrip(t *testing.T) {
 	m, _ := moveOf(t, "true")
 	path := filepath.Join(t.TempDir(), "move.json")
@@ -249,9 +373,7 @@ func TestMoveSpecRoundTrip(t *testing.T) {
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, %v", fi.Mode(), err)
 	}
-	if strings.Contains(read(t, path), `"old"`) {
-		t.Error("a move names a command for the old account")
-	}
+
 	if got, err := loadMove(path); err != nil || got.Conversation != conv || len(got.New) != 3 {
 		t.Errorf("read %+v, %v", got, err)
 	}

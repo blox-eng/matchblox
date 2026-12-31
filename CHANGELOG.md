@@ -32,9 +32,10 @@ All notable changes to matchblox are in this file. The format follows
   panes. Close one first.`
 - **A switch that fails says so.** When the agent does not start on the
   new account, no agent starts by itself any more. matchblox says
-  `hearth-api did not start on personal: <reason>.`, the pane keeps the
-  reason, and the session starts again on the old account when you say
-  so.
+  `hearth-api did not start on personal: <reason>.` and the pane keeps the
+  reason. After a switch from the console the pane asks how to go on: `o`
+  starts the session again on the old account, `n` tries the new account
+  again, and `Enter` closes the pane.
 - **A cut turn is told.** A session that worked, or waited at a prompt,
   when you switched it now starts on the new account with `This session
   moved to another account. Check if your last action finished, then

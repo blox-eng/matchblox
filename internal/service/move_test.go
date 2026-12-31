@@ -143,14 +143,18 @@ func TestTheNewAgentContinuesTheSameConversation(t *testing.T) {
 		t.Errorf("the new agent's environment = %q", m.New[:i])
 	}
 	for _, not := range []string{"--name", "--fork-session"} {
-		if slices.Contains(m.New, not) {
-			t.Errorf("the conversation is resumed with %s: %q", not, m.New)
+		if slices.Contains(m.New, not) || slices.Contains(m.Old, not) {
+			t.Errorf("the conversation is resumed with %s: %q, %q", not, m.New, m.Old)
 		}
 	}
 	// Only this resume takes the conversation of another login.
 	const quiet = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
-	if strings.Contains(strings.Join((*ran)[0], " "), quiet) || os.Getenv(quiet) != "" {
-		t.Errorf("%s is set past the new agent: %q", quiet, (*ran)[0])
+	if strings.Contains(strings.Join(m.Old, " "), quiet) || strings.Contains(strings.Join((*ran)[0], " "), quiet) || os.Getenv(quiet) != "" {
+		t.Errorf("%s is set past the new agent: %q, %q", quiet, m.Old, (*ran)[0])
+	}
+	// What the pane runs when the person asks for the old account there.
+	if want := []string{"env", "-u", "CLAUDE_CONFIG_DIR", "claude", "--resume", moveID}; !slices.Equal(m.Old, want) {
+		t.Errorf("on the old account the pane would run %q, want %q", m.Old, want)
 	}
 }
 
@@ -276,7 +280,7 @@ func TestTheLineIsOneArgument(t *testing.T) {
 		if n := len(step); step[n-2] != accounts.MoveRun || strings.Contains(strings.Join(step[n-3:], " "), "moved to another account") {
 			t.Errorf("%q: the pane runs %q", name, step)
 		}
-		for _, arg := range m.New {
+		for _, arg := range slices.Concat(m.New, m.Old) {
 			if strings.Contains(arg, name) {
 				t.Errorf("%q: the session's name is in the argument %q", name, arg)
 			}
@@ -365,6 +369,49 @@ func TestTheCutIsWhatTheLastReadSaw(t *testing.T) {
 		}
 		if m := movedOnce(t, *ran); m.New[len(m.New)-1] != c.want {
 			t.Errorf("%s: the new agent runs %q, want it to end with %q", name, m.New, c.want)
+		}
+	}
+}
+
+// The line is for the agent the switch cut, on the account it moves to.
+func TestTheOldAccountGetsNoLine(t *testing.T) {
+	if m, _ := cutMove(t, ""); slices.Contains(m.Old, lineOfACutTurn) {
+		t.Errorf("on the old account the pane would send the line: %q", m.Old)
+	}
+}
+
+// After a switch from the console that failed, the person picks in the pane
+// how to go on, and the service hears of it from its samples only. The seat
+// says the login of the agent that runs then, and the chat shows a change
+// of account only when there was one.
+func TestTheSeatFollowsTheAgentThatRunsAfterAFailedSwitch(t *testing.T) {
+	for name, c := range map[string]struct {
+		login string
+		want  []string
+	}{
+		"o, the old account again":     {"alice@home.example", []string{"user hello 0", "user hello 1", "user hello 2"}},
+		"n, the new account after all": {"alice@work.example", []string{"user hello 0", "user hello 1", "divider Claude · alice@home.example → alice@work.example", "user hello 2"}},
+	} {
+		s, _, home, _ := moveTest(t)
+		path := moveSeat(t, s, home, chatLines(0, 2))
+		paneWord = func(m accounts.Move) (string, string) { return m.Report, "claude ended at once (exit 1)" }
+		if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "did not start on work") {
+			t.Fatalf("%s: %+v", name, res)
+		}
+		appendChat(t, path, chatLine(2)+"\n")
+		snap := moveSnap()
+		snap.Sessions[0].PID, snap.Sessions[0].Account, snap.Sessions[0].Transcript = 301, c.login, path
+		s.publish(snap, func(state.Doc) {})
+		seat, ok := s.Segments.Seat("%1", 301)
+		if !ok {
+			t.Fatalf("%s: no seat", name)
+		}
+		if last := seat.Segments[len(seat.Segments)-1]; last.Login != c.login || last.PID != 301 || last.SessionID != moveID {
+			t.Errorf("%s: the seat's agent = %+v, want %s", name, last, c.login)
+		}
+		h := &chat.History{Segments: seat.Segments}
+		if got := rowsOf(chat.Wire(h.Tail(40).Entries)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: the chat reads %q, want %q", name, got, c.want)
 		}
 	}
 }

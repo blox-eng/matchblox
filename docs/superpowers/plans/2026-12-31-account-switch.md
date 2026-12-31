@@ -395,3 +395,29 @@ call (16). This version is not cold-read again.
   `conversation.go` left. One rule, `accounts.ConversationID`, now
   refuses an id with a leading dash, a separator, a space or a quote in
   `checkMove`, in `loadMove` and in the share (`TestASwitchRefusesAnIdThatIsNoId`).
+- Task 6: no new note field. `state.Login.Same` already names the account
+  whose login a folder holds, so the console and `matchblox accounts`
+  build the sentence from it, on a line of its own beside the join note.
+  A refusal with an id that is no id says `Start a new session for it.`
+  The phone's refusal is its row's reason with its fix. A session that
+  waits at a prompt is cut like one that works, and the read right before
+  the respawn decides it: `moveLaunch` runs after that read.
+- Task 8: `Move.Old` and the fall-back left: no agent starts by itself.
+  `Old` is back as data only, for the person's `o` in the pane, built as
+  in Task 5 (no `--name`, no dialog variable, no line of a cut turn). A
+  record of the phone keeps its pane, and the move ends there with no key
+  (`Move.Stays`); the new act is `chat-retry`. A switch from the console
+  has no record, as the console shows none: its pane asks `o`, `n` or
+  `Enter`, and writes no word to the service after the first failure. The
+  service learns which agent runs from its samples; the seat and the chat
+  follow (`TestTheSeatFollowsTheAgentThatRunsAfterAFailedSwitch`), but an
+  `n` later than `segments.PendingFor` (10 minutes) shows no change of
+  account in the chat. A failed record lasts one hour and does not
+  survive a restart of the service (`TestAServiceThatRestartsKeepsNoRecord`
+  stands); the dead pane keeps the reason. The phone app has no Try again
+  until Swift sends `chat-retry`. `state.Handoff.Back` stays on the wire
+  and is never set. The log lines begin with `matchblox: hand off`.
+- Task 9: `docs/accounts.md` does not exist. The words are in
+  `docs/agents.md` (Switch and move, One history), `docs/keys.md`,
+  `docs/console.md`, `docs/safety.md`, `docs/phone.md`, `README.md` and
+  `CHANGELOG.md`, which lists the whole branch.
