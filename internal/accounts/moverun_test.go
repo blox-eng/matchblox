@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -417,6 +418,121 @@ func TestAnotherKeyAsksAgain(t *testing.T) {
 	}
 	if got := out.String(); strings.Count(got, paneAsks) != 4 || strings.Contains(got, "on old") {
 		t.Errorf("the pane says %q, want the question four times and no agent", got)
+	}
+}
+
+// pane is what a move's pane shows, read while the move still runs.
+type pane struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (p *pane) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.buf.Write(b)
+}
+
+func (p *pane) String() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.buf.String()
+}
+
+// shows waits until the pane holds text.
+func (p *pane) shows(t *testing.T, text string) {
+	t.Helper()
+	for began := time.Now(); !strings.Contains(p.String(), text); time.Sleep(10 * time.Millisecond) {
+		if time.Since(began) > 5*time.Second {
+			t.Fatalf("the pane never says %q: %q", text, p.String())
+		}
+	}
+}
+
+// slowMove is a console's move whose old agent ignores its end, in a pane
+// with a terminal: typing writes to it, the move's end comes on done.
+func slowMove(t *testing.T) (m Move, out *pane, old *exec.Cmd, typing *os.File, done chan int) {
+	t.Helper()
+	m, _ = moveOf(t, "echo on new")
+	old = exec.Command("sh", "-c", "trap '' TERM; while :; do sleep 0.1; done")
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = old.Wait(); close(ended) }()
+	t.Cleanup(func() { _ = old.Process.Kill(); <-ended })
+	m.OldPID = old.Process.Pid
+	in, typing, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = typing.Close(); _ = in.Close() })
+	out, done = &pane{}, make(chan int, 1)
+	go func() {
+		done <- m.run(in, out, out, moveTimes{settle: 300 * time.Millisecond, steady: 200 * time.Millisecond, end: 300 * time.Millisecond})
+	}()
+	return m, out, old, typing, done
+}
+
+// The console keeps no record of a switch: its pane is the only place that
+// knows the conversation. It waits for the old agent, however long that
+// takes, and then asks how to go on.
+func TestAConsoleMoveAsksOnceTheOldAgentEnded(t *testing.T) {
+	m, out, old, typing, done := slowMove(t)
+	out.shows(t, "Enter closes this pane.")
+	if got := out.String(); !strings.Contains(got, "kill "+strconv.Itoa(m.OldPID)) || strings.Contains(got, "o then Enter") || strings.Contains(got, "claude --resume") {
+		t.Errorf("while the old agent runs the pane says %q", got)
+	}
+	time.Sleep(500 * time.Millisecond) // longer than the move waits before it gives up
+	if _, err := os.Lstat(inHome(m)); !os.IsNotExist(err) {
+		t.Fatalf("the conversation moved under a running agent: %v", err)
+	}
+	select {
+	case code := <-done:
+		t.Fatalf("the pane closed while the old agent runs: code %d, %q", code, out)
+	default:
+	}
+
+	_ = old.Process.Kill()
+	out.shows(t, paneAsks)
+	if got := out.String(); strings.Contains(got, "on new") || strings.Contains(got, "on old") || !strings.Contains(got, "matchblox: go on with: claude --resume "+conv+"\n") {
+		t.Errorf("once the old agent ended the pane says %q", got)
+	}
+	if read(t, inHome(m)) != "one\n" {
+		t.Error("the conversation is not shared")
+	}
+	if _, err := typing.WriteString("n\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 || !strings.Contains(out.String(), "on new") {
+			t.Errorf("after n: code %d, %q", code, out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("n started nothing: %q", out)
+	}
+}
+
+func TestEnterStillClosesWhileTheOldAgentRuns(t *testing.T) {
+	m, out, _, typing, done := slowMove(t)
+	out.shows(t, "Enter closes this pane.")
+	if _, err := typing.WriteString("o\n\n"); err != nil { // o starts nothing while it runs
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("code %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Enter did not close the pane: %q", out)
+	}
+	if got := out.String(); strings.Contains(got, "on old") || strings.Contains(got, "on new") || strings.Contains(got, "o then Enter") {
+		t.Errorf("the pane says %q", got)
+	}
+	if _, err := os.Lstat(inHome(m)); !os.IsNotExist(err) {
+		t.Errorf("the conversation moved under a running agent: %v", err)
 	}
 }
 

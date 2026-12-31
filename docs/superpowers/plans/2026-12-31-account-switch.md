@@ -501,3 +501,16 @@ call (16). This version is not cold-read again.
   files of the first `differs` folder only; a second folder shows once
   the first is gone. The path comes from disk and goes through `logWord`.
   The line is long: at 40 columns it takes about eight lines of the sheet.
+- Finding 4: a console's move (no `Stays`) whose old agent did not end
+  says `kill <pid> ends it. This pane asks how to go on once it has
+  ended. Enter closes this pane.` and waits for that pid with no limit
+  (`untilOldEnded`, the check of `waitEnd` as `runs`). `Enter` alone or a
+  closed input closes the pane at once; any other line starts nothing.
+  Once the pid has ended the pane says so, shares the conversation, says
+  `go on with: claude --resume <id>` (or where the conversation is) and
+  asks `o`, `n` or `Enter` (`ask`, which now takes how to read a line:
+  one read of the terminal is in flight from the wait). No agent starts
+  before an answer. The service has the first reason as the move's
+  report already, and gets no later word, as after any first failure.
+- `docs/safety.md` says what the look at `/proc/<pid>/environ` reads and
+  keeps.

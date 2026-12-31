@@ -46,8 +46,9 @@ All notable changes to matchblox are in this file. The format follows
   reason. After a switch from the console the pane asks how to go on: `o`
   starts the session again on the old account, `n` tries the new account
   again, and `Enter` closes the pane. While the old agent has not ended,
-  nothing starts and no resume is named: the phone's acts answer `End
-  claude (pid 4242) first.`
+  nothing starts and no resume is named: the console's pane waits for it
+  and then asks, and the phone's acts answer `End claude (pid 4242)
+  first.`
 - **A cut turn is told.** A session that worked, or waited at a prompt,
   when you switched it now starts on the new account with `This session
   moved to another account. Check if your last action finished, then

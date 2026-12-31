@@ -634,7 +634,11 @@ work` when it never left the old account.
 
 When the old agent has not ended, the pane offers no start and names no
 resume, which would be a second agent on the conversation: end that agent
-first. From the phone app, the pane stays with the reason on it and the
+first. From the console, the pane names its pid (`kill 4242 ends it`) and
+waits for it, as long as that takes. Once it has ended, the pane shares
+the conversation, says how to go on by hand, and asks the same `o`, `n`
+or `Enter`. `Enter` alone closes the pane while it waits too; other keys
+start nothing. From the phone app, the pane stays with the reason on it and the
 session stays on the app's list, where you start it again on the old
 account. While the old agent still runs, the app's acts answer `End claude
 (pid 4242) first.` The record stays for one hour while the service runs,

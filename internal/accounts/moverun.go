@@ -112,24 +112,11 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 		}
 	}
 
-	if !waitEnd(m.OldPID, m.OldStart, limit.end) {
-		// The old agent may still write: its pane offers no other start,
-		// and names no resume, which would be a second agent on it.
-		why := fmt.Sprintf("the agent on %s has not ended (pid %d): end it first", m.FromName, m.OldPID)
-		failed(m.ToName, why)
-		report(why)
-		if m.Stays {
-			return 1 // the record's acts find the pane free
-		}
-		tell(errOut, "Enter closes this pane.")
-		readLine(in)
-		return 1
-	}
+	// The service reads each word as one line.
+	oneLine := func(err error) string { return strings.ReplaceAll(err.Error(), "\n", "; ") }
 	// The service waits for the first word only: later tries write none.
 	mark := m.Up
 	onNew := func() (code int, why string) {
-		// The service reads each word as one line.
-		oneLine := func(err error) string { return strings.ReplaceAll(err.Error(), "\n", "; ") }
 		note := ""
 		if err := m.share(); errors.Is(err, ErrBothKept) {
 			note = oneLine(err)
@@ -143,9 +130,39 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 		return code, why
 	}
 	on := m.ToName
-	code, why := onNew()
-	for first := true; why != ""; first = false {
-		failed(on, why)
+	read := func() (string, bool) { return readLine(in) }
+	var code int
+	var why string
+	first := true
+	if waitEnd(m.OldPID, m.OldStart, limit.end) {
+		code, why = onNew()
+	} else {
+		// The old agent may still write: its pane offers no start, and names
+		// no resume, which would be a second agent on the conversation.
+		code, why = 1, fmt.Sprintf("the agent on %s has not ended (pid %d): end it first", m.FromName, m.OldPID)
+		failed(m.ToName, why)
+		report(why)
+		if m.Stays {
+			return 1 // the record's acts find the pane free
+		}
+		// Nobody but this pane knows the conversation of a console's
+		// switch: it waits for the old agent, with no limit, and then asks.
+		first, mark = false, ""
+		tell(errOut, fmt.Sprintf("kill %d ends it. This pane asks how to go on once it has ended. Enter closes this pane.", m.OldPID))
+		if read = m.untilOldEnded(in); read == nil {
+			return 1
+		}
+		tell(errOut, "the agent on "+m.FromName+" has ended.")
+		if err := m.share(); errors.Is(err, ErrBothKept) {
+			tell(errOut, oneLine(err))
+		} else if err != nil {
+			tell(errOut, fmt.Sprintf("the conversation is not shared with %s: %s", m.ToName, oneLine(err)))
+		}
+	}
+	for said := !first; why != ""; first, said = false, false {
+		if !said {
+			failed(on, why)
+		}
 		if m.inHome() {
 			tell(errOut, "go on with: claude --resume "+m.Conversation)
 		} else {
@@ -158,7 +175,7 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 		if m.Stays {
 			break // the record's acts find the pane free
 		}
-		switch m.ask(in, errOut) {
+		switch m.ask(read, errOut) {
 		case 'o':
 			on = m.FromName
 			code, why = endedAtOnce(m.agent(m.Old, m.From, "", "", in, out, errOut, limit))
@@ -170,6 +187,47 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 		}
 	}
 	return code
+}
+
+// untilOldEnded waits, with no limit, until the old agent has ended, and
+// gives how to read the pane's next line: one read of the terminal is in
+// flight by then, and the first answer comes from it. It gives nil when
+// the person closed the pane first, with Enter alone or by closing the
+// input. Other keys start nothing while the old agent runs.
+func (m Move) untilOldEnded(in io.Reader) (read func() (string, bool)) {
+	type typed struct {
+		line string
+		ok   bool
+	}
+	lines := make(chan typed, 1)
+	next := func() {
+		go func() {
+			line, ok := readLine(in)
+			lines <- typed{line, ok}
+		}()
+	}
+	next()
+	look := time.NewTicker(50 * time.Millisecond)
+	defer look.Stop()
+	for runs(m.OldPID, m.OldStart) {
+		select {
+		case l := <-lines:
+			if !l.ok || strings.TrimSpace(l.line) == "" {
+				return nil
+			}
+			next()
+		case <-look.C:
+		}
+	}
+	inFlight := true
+	return func() (string, bool) {
+		if inFlight {
+			inFlight = false
+			l := <-lines
+			return l.line, l.ok
+		}
+		return readLine(in)
+	}
 }
 
 // endedAtOnce is why an agent that ended with code was not up: "" when it
@@ -184,10 +242,10 @@ func endedAtOnce(code int, up bool) (int, string) {
 // ask asks in the pane how to go on, until the answer is one it knows: 'o'
 // for the old account, 'n' for the new one, and 0 to close the pane, for
 // Enter alone and for an input that is closed. Nothing starts without it.
-func (m Move) ask(in io.Reader, errOut io.Writer) byte {
+func (m Move) ask(read func() (string, bool), errOut io.Writer) byte {
 	for {
 		tell(errOut, fmt.Sprintf("o then Enter starts it again on %s · n then Enter tries %s again · Enter closes this pane.", m.FromName, m.ToName))
-		line, ok := readLine(in)
+		line, ok := read()
 		switch line = strings.TrimSpace(line); {
 		case !ok || line == "":
 			return 0
@@ -304,14 +362,8 @@ func waitEnd(pid int, start uint64, limit time.Duration) bool {
 	if pid <= 0 {
 		return true
 	}
-	runs := func() bool {
-		if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok && start != 0 && p.StartTime != start {
-			return false // another process has the pid now
-		}
-		return recovery.Running(pid)
-	}
 	began, asked := time.Now(), false
-	for runs() {
+	for runs(pid, start) {
 		switch waited := time.Since(began); {
 		case waited >= limit:
 			return false
@@ -324,4 +376,16 @@ func waitEnd(pid int, start uint64, limit time.Duration) bool {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return true
+}
+
+// runs tells whether process pid that began at start (0: not known) has
+// not ended.
+func runs(pid int, start uint64) bool {
+	if pid <= 0 {
+		return false
+	}
+	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok && start != 0 && p.StartTime != start {
+		return false // another process has the pid now
+	}
+	return recovery.Running(pid)
 }
