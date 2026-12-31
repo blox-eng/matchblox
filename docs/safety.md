@@ -79,9 +79,10 @@ command.
   other, the shorter goes to `replaced-<time>/` in the account's folder.
   Of two files that differ, the one a session ran on keeps its name in
   the home (with no session: the newer one), and the other goes to
-  `replaced-<time>/` too. A link inside an account's history is not
+  `replaced-<time>/differs/`. A link inside an account's history is not
   followed: it goes to `replaced-<time>/` too. matchblox never deletes a
-  `replaced-<time>` folder: the account's row names it until you do.
+  `replaced-<time>` folder: the account's row names its `differs` folder
+  until you do.
 - A switch to another account tells Claude Code to continue a conversation
   that another login started (`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`), for
   that one resume only, because you asked for the switch. A conversation id

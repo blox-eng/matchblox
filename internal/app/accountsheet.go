@@ -515,7 +515,7 @@ func (m Model) accountsBody(w int) body {
 		}
 		switch {
 		case l.Note == "":
-		case l.Note == proto.JoinsLater(l.Name), proto.IsOlderCopies(l.Name, l.Note): // nothing is wrong
+		case l.Note == proto.JoinsLater(l.Name), proto.IsCopyThatDiffers(l.Name, l.Note): // nothing is wrong
 			says(l.Note, false)
 		default:
 			says(tilde(l.Note), true)

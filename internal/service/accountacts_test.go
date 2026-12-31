@@ -536,26 +536,27 @@ func TestAStartDuringAJoinSaysSo(t *testing.T) {
 	}
 }
 
-// What gave way to the shared history is said as long as it is there: the
-// folder says it, so a service that starts later says it too.
+// A copy that differs from the one kept is said as long as it is there:
+// the folder says it, so a service that starts later says it too.
 func TestAnAccountWithOlderCopiesSaysSo(t *testing.T) {
 	s, _, home := accountTest(t)
 	folder := prepared(t, home, "claude", "work")
 	aside := filepath.Join(folder, "replaced-20261231-101500")
-	writeTest(t, filepath.Join(aside, "projects", "p", "c1.jsonl"), "one\n")
+	writeTest(t, filepath.Join(aside, "history.jsonl"), "typed\n")
+	writeTest(t, filepath.Join(aside, "differs", "projects", "p", "c1.jsonl"), "one\n")
 	sampleOn(s, true)
-	if got, want := noteOf(t, s, "work"), "work keeps older copies in replaced-20261231-101500. Look, then delete the folder."; got != want {
+	if got, want := noteOf(t, s, "work"), "work keeps a copy that differs in replaced-20261231-101500/differs. Look, then delete it."; got != want {
 		t.Errorf("note = %q, want %q", got, want)
 	}
 	if note := noteOf(t, s, "default"); note != "" {
 		t.Errorf("default says %q", note)
 	}
-	if err := os.RemoveAll(aside); err != nil {
+	if err := os.RemoveAll(filepath.Join(aside, "differs")); err != nil {
 		t.Fatal(err)
 	}
 	sampleOn(s, false)
 	if note := noteOf(t, s, "work"); note != "" {
-		t.Errorf("with the folder gone it still says %q", note)
+		t.Errorf("with the copy gone it still says %q", note)
 	}
 }
 
@@ -569,8 +570,31 @@ func TestAJoinThatReplacedAFileSaysSoAfterwards(t *testing.T) {
 	if !accounts.Joined(home, "claude", folder) {
 		t.Fatal("not joined")
 	}
-	if got := noteOf(t, s, "work"); !proto.IsOlderCopies("work", got) {
+	if got := noteOf(t, s, "work"); !proto.IsCopyThatDiffers("work", got) || !strings.HasSuffix(got, "/differs. Look, then delete it.") {
 		t.Errorf("note = %q", got)
+	}
+	if found, _ := filepath.Glob(filepath.Join(folder, "replaced-*", "differs", "projects", "p", "c1.jsonl")); len(found) != 1 {
+		t.Errorf("the copy that differs = %q", found)
+	}
+}
+
+// The typed lines went behind the home's, and the shorter duplicate is
+// the start of the one kept: nothing is lost, and nothing is to look at.
+func TestAJoinOfPlainHistorySaysNothing(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "work")
+	writeTest(t, filepath.Join(folder, "history.jsonl"), "typed here\n")
+	writeTest(t, filepath.Join(home, ".claude", "projects", "p", "c1.jsonl"), "one\ntwo\n")
+	sampleOn(s, true)
+	sampleOn(s, true)
+	if !accounts.Joined(home, "claude", folder) {
+		t.Fatal("not joined")
+	}
+	if found, _ := filepath.Glob(filepath.Join(folder, "replaced-*", "*")); len(found) == 0 {
+		t.Fatal("nothing went aside: the test joins no duplicate")
+	}
+	if note := noteOf(t, s, "work"); note != "" {
+		t.Errorf("a join of plain history says %q", note)
 	}
 }
 

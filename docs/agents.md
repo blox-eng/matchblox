@@ -677,13 +677,16 @@ Nothing is deleted:
   `replaced-<time>/` in the account's folder.
 - Of two files that differ, one keeps the conversation's id in the home:
   in a switch the one the session ran on, else the newer one. The other
-  goes to `replaced-<time>/` in the account's folder, never into a
-  `projects` folder, so no agent lists or resumes it.
+  goes to `replaced-<time>/differs/` in the account's folder, never into
+  a `projects` folder, so no agent lists or resumes it.
 
-While an account's folder holds a `replaced-<time>` folder, its row in
-Accounts and in `matchblox accounts` says `work keeps older copies in
-replaced-<time>. Look, then delete the folder.` matchblox never deletes
-it.
+What else `replaced-<time>/` holds is whole in the home: the shorter
+duplicates, and the account's own `history.jsonl`, whose lines went
+behind the home's. Only a copy that differs may hold something the home
+does not. While an account's folder holds a `replaced-<time>/differs`
+folder, its row in Accounts and in `matchblox accounts` says `work keeps
+a copy that differs in replaced-<time>/differs. Look, then delete it.`
+matchblox never deletes it.
 
 Where an account lives:
 

@@ -426,16 +426,18 @@ call (16). This version is not cold-read again.
 
 - Finding 1: of two files of one id that differ, the one a session ran on
   keeps the id. `ShareConversation` keeps the account's and moves the
-  home's to `<account>/replaced-<time>/projects/<project>/<id>.jsonl`;
+  home's to `<account>/replaced-<time>/differs/projects/<project>/<id>.jsonl`;
   `LinkConversation` keeps the home's; `Unify` keeps the newer one, and of
-  two of one time the longer. No `<id>.<account>.jsonl` is made any more,
-  and `Unify` takes no account name. `ErrBothKept` names both paths. A row
-  says `work keeps older copies in replaced-<time>. Look, then delete the
-  folder.` while its folder holds a `replaced-*` folder
-  (`accounts.OlderCopies`, `proto.KeepsOlderCopies`), muted, and only when
-  the join has nothing else to say. The typed lines of an account's own
-  `history.jsonl` go there at every join, so most accounts made before
-  this change show the line once.
+  two of one time the longer. Side folders follow the same rule. No
+  `<id>.<account>.jsonl` is made any more, and `Unify` takes no account
+  name. `ErrBothKept` names both paths. Only a file that differs goes
+  below `differs`: a shorter duplicate and the account's own
+  `history.jsonl` are whole in the home and go to `replaced-<time>/` as
+  before, with no word. A row says `work keeps a copy that differs in
+  replaced-<time>/differs. Look, then delete it.` while its folder holds
+  a `replaced-*/differs` folder (`accounts.CopiesThatDiffer`,
+  `proto.KeepsACopyThatDiffers`), muted, and only when the join has
+  nothing else to say.
 - Finding 2: the join runs only when no agent can write the history.
   `unifyWhenIdle` changes nothing after a sample that missed
   (`sampleMissedLocked`), and the run of the service's start stays owed

@@ -16,8 +16,8 @@ import (
 
 // ErrBothKept: the account and the home each held a file of one name, and
 // neither goes on from the other. The move is done: one keeps the name in
-// the home, the other is under <folder>/replaced-<time>/, and the error
-// names both.
+// the home, the other is under <folder>/replaced-<time>/differs/, and the
+// error names both.
 var ErrBothKept = errors.New("both are kept")
 
 // keeps says which of two files that differ keeps its name in the home.
@@ -225,17 +225,19 @@ func asideOf(folder string) string {
 	return filepath.Join(folder, asidePrefix+now().Format("20060102-150405"))
 }
 
-// OlderCopies are the replaced-<time> folders the account folder holds, by
-// name: what its files and the home's gave up for each other.
-func OlderCopies(folder string) []string {
-	es, _ := os.ReadDir(folder) // no folder holds none
-	var names []string
-	for _, e := range es {
-		if e.IsDir() && strings.HasPrefix(e.Name(), asidePrefix) {
-			names = append(names, e.Name())
-		}
+// differsDir is the level of a replaced-<time> folder for a file that
+// differs from the one that kept its name. The rest of that folder is
+// whole in what the home keeps; only this may need a person's look.
+const differsDir = "differs"
+
+// CopiesThatDiffer are the replaced-<time>/differs folders the account
+// folder holds, below it.
+func CopiesThatDiffer(folder string) []string {
+	found, _ := filepath.Glob(filepath.Join(folder, asidePrefix+"*", differsDir)) // the pattern is well formed
+	for i, f := range found {
+		found[i], _ = filepath.Rel(folder, f)
 	}
-	return names
+	return found
 }
 
 // tree moves the files of the account's folder src into the home's dst,
@@ -275,7 +277,7 @@ func (m mover) tree(src, dst, rel string) error {
 // file moves the account's file src to dst in the home. When the home
 // holds one already, one of the two goes aside: of two that agree (one is
 // the start of the other) the shorter, of two that differ the one the
-// mover does not keep, and then the error names both.
+// mover does not keep, below differs, and then the error names both.
 func (m mover) file(src, dst, rel string) error {
 	di, err := os.Lstat(dst)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -302,6 +304,7 @@ func (m mover) file(src, dst, rel string) error {
 	comesIn := long == src
 	if !agree {
 		comesIn = m.keepsAccounts(si, di)
+		rel = filepath.Join(differsDir, rel)
 	}
 	var aside string
 	if comesIn {

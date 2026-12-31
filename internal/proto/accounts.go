@@ -23,16 +23,18 @@ func JoinsNow(name string) string {
 	return name + " joins the shared history now. Start it again in a moment."
 }
 
-const keepsOlder = " keeps older copies in "
+const keepsACopy = " keeps a copy that differs in "
 
-// KeepsOlderCopies is the line of an account whose folder holds in, a
-// replaced-<time> folder: files that gave way to the shared history's.
-func KeepsOlderCopies(name, in string) string {
-	return name + keepsOlder + in + ". Look, then delete the folder."
+// KeepsACopyThatDiffers is the line of an account whose folder holds in, a
+// replaced-<time>/differs folder: a file that differs from the one that
+// kept its name in the shared history.
+func KeepsACopyThatDiffers(name, in string) string {
+	return name + keepsACopy + in + ". Look, then delete it."
 }
 
-// IsOlderCopies tells whether note is the account's KeepsOlderCopies.
-func IsOlderCopies(name, note string) bool { return strings.HasPrefix(note, name+keepsOlder) }
+// IsCopyThatDiffers tells whether note is the account's
+// KeepsACopyThatDiffers.
+func IsCopyThatDiffers(name, note string) bool { return strings.HasPrefix(note, name+keepsACopy) }
 
 // AccountAct names the account an act is about. Setup is how a new one
 // starts (accounts.Mode).

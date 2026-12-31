@@ -282,7 +282,7 @@ func TestShareConversationKeepsTheAccountsOfTwoThatDiffer(t *testing.T) {
 	write(t, filepath.Join(def, "projects", "p", "c1", "a.jsonl"), "the home's side\n")
 	write(t, filepath.Join(f, "projects", "p", "c1", "a.jsonl"), "the account's side\n")
 	err := ShareConversation(home, f, "p", "c1")
-	aside := replaced(t, f, filepath.Join("projects", "p", "c1.jsonl"))
+	aside := replaced(t, f, filepath.Join("differs", "projects", "p", "c1.jsonl"))
 	if !errors.Is(err, ErrBothKept) || !strings.Contains(err.Error(), to) || !strings.Contains(err.Error(), aside) {
 		t.Fatalf("err = %v, want both names", err)
 	}
@@ -295,7 +295,7 @@ func TestShareConversationKeepsTheAccountsOfTwoThatDiffer(t *testing.T) {
 	if got := read(t, filepath.Join(def, "projects", "p", "c1", "a.jsonl")); got != "the account's side\n" {
 		t.Errorf("the side file reads %q", got)
 	}
-	if got := read(t, replaced(t, f, filepath.Join("projects", "p", "c1", "a.jsonl"))); got != "the home's side\n" {
+	if got := read(t, replaced(t, f, filepath.Join("differs", "projects", "p", "c1", "a.jsonl"))); got != "the home's side\n" {
 		t.Errorf("the home's older side file = %q", got)
 	}
 	if got, err := os.Readlink(at); err != nil || got != to {
@@ -320,7 +320,7 @@ func TestASwitchResumesTheFileItsSessionRanOn(t *testing.T) {
 	if got := read(t, filepath.Join(m.To, "projects", m.Project, conv+".jsonl")); got != ran {
 		t.Errorf("the new account resumes %q, want the file of the old account %q", got, ran)
 	}
-	aside := replaced(t, m.From, filepath.Join("projects", m.Project, conv+".jsonl"))
+	aside := replaced(t, m.From, filepath.Join("differs", "projects", m.Project, conv+".jsonl"))
 	if got := read(t, aside); got != older {
 		t.Errorf("the home's older file = %q", got)
 	}
@@ -340,7 +340,7 @@ func TestLinkKeepsTheHomesFile(t *testing.T) {
 	write(t, to, "one\nthe home's\n")
 	write(t, at, "one\nthe account's own, and longer\n")
 	err := LinkConversation(home, f, "p", "c1")
-	aside := replaced(t, f, filepath.Join("projects", "p", "c1.jsonl"))
+	aside := replaced(t, f, filepath.Join("differs", "projects", "p", "c1.jsonl"))
 	if !errors.Is(err, ErrBothKept) || !strings.Contains(err.Error(), to) || !strings.Contains(err.Error(), aside) {
 		t.Fatalf("err = %v, want both names", err)
 	}
@@ -389,7 +389,7 @@ func TestUnifyKeepsTheNewerOfTwoThatDiffer(t *testing.T) {
 		"one-time":      {"one\nthe account's, and longer\n", "one\nthe home's\n"},
 	} {
 		at := filepath.Join(def, "projects", "p", name+".jsonl")
-		aside := replaced(t, f, filepath.Join("projects", "p", name+".jsonl"))
+		aside := replaced(t, f, filepath.Join("differs", "projects", "p", name+".jsonl"))
 		if got := read(t, at); got != want.id {
 			t.Errorf("%s reads %q, want %q", name, got, want.id)
 		}
@@ -436,11 +436,11 @@ func TestNoOddNameIsLeftInProjects(t *testing.T) {
 	}
 	for _, f := range []string{from, to, idle} {
 		// The share and the join can fall into two seconds, and so two folders.
-		if got := OlderCopies(f); len(got) == 0 || !strings.HasPrefix(got[0], "replaced-") {
-			t.Errorf("the older copies of %s = %q", f, got)
+		if got := CopiesThatDiffer(f); len(got) == 0 || !strings.HasPrefix(got[0], "replaced-") || filepath.Base(got[0]) != "differs" {
+			t.Errorf("the copies that differ of %s = %q", f, got)
 		}
 	}
-	if got := OlderCopies(def); len(got) != 0 {
+	if got := CopiesThatDiffer(def); len(got) != 0 {
 		t.Errorf("the home holds %q", got)
 	}
 }
@@ -698,7 +698,7 @@ func TestUnifyUsesTheRulesOfOneConversation(t *testing.T) {
 	}
 	err := Unify(home, "claude", f)
 	differs := filepath.Join(def, "projects", "p", "differs.jsonl")
-	aside := replaced(t, f, filepath.Join("projects", "p", "differs.jsonl"))
+	aside := replaced(t, f, filepath.Join("differs", "projects", "p", "differs.jsonl"))
 	if !errors.Is(err, ErrBothKept) || !strings.Contains(err.Error(), differs) || !strings.Contains(err.Error(), aside) {
 		t.Fatalf("err = %v, want both names", err)
 	}
@@ -717,6 +717,25 @@ func TestUnifyUsesTheRulesOfOneConversation(t *testing.T) {
 	}
 	if !Joined(home, "claude", f) {
 		t.Error("two files that differ held the account back")
+	}
+}
+
+// What the home holds whole needs no look: only a copy that differs does.
+func TestOnlyACopyThatDiffersIsSetApart(t *testing.T) {
+	home := t.TempDir()
+	def := fakeClaude(t, home)
+	f := Folder(home, "claude", "work")
+	write(t, filepath.Join(def, "history.jsonl"), "typed at home\n")
+	write(t, filepath.Join(f, "history.jsonl"), "typed here\n")
+	write(t, filepath.Join(def, "projects", "p", "c1.jsonl"), "one\ntwo\n")
+	write(t, filepath.Join(f, "projects", "p", "c1.jsonl"), "one\n")
+	if err := Unify(home, "claude", f); err != nil {
+		t.Fatal(err)
+	}
+	replaced(t, f, "history.jsonl")
+	replaced(t, f, filepath.Join("projects", "p", "c1.jsonl"))
+	if got := CopiesThatDiffer(f); len(got) != 0 {
+		t.Errorf("a join of plain history sets apart %q", got)
 	}
 }
 
