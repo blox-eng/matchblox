@@ -18,7 +18,7 @@ func accountsDoc() state.Doc {
 	doc.Logins = []state.Login{
 		{Agent: "claude", Name: "default", Login: "alice@home.example · Max", Live: 19, At: doc.At, Windows: []limits.Window{{UsedPct: 19, Minutes: 10080, ResetsAt: doc.At.Add(time.Hour)}}},
 		{Agent: "claude", Name: "studio", Login: "alice@home.example · Max", Same: "default"},
-		{Agent: "claude", Name: "bare"},
+		{Agent: "claude", Name: "bare", Note: "bare joins the shared history when its sessions end."},
 	}
 	return doc
 }
@@ -29,9 +29,11 @@ func TestCliAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	for i, want := range [][]string{{"claude", "default", "alice@home.example · Max", "wk 19%", "19 sessions"}, {"studio", "same login as default", "no reading yet"}, {"bare", "not signed in"}} {
+	// What an account has to say is a line of its own, under it.
+	for i, want := range [][]string{{"claude", "default", "alice@home.example · Max", "wk 19%", "19 sessions"}, {"studio", "no reading yet"},
+		{"  studio now holds the login of default. Sign it in again."}, {"bare", "not signed in"}, {"  bare joins the shared history when its sessions end."}} {
 		for _, w := range want {
-			if len(lines) != 3 || !strings.Contains(lines[i], w) {
+			if len(lines) != 5 || !strings.Contains(lines[i], w) {
 				t.Errorf("line %d lacks %q:\n%s", i, w, buf.String())
 			}
 		}

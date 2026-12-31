@@ -22,3 +22,10 @@ type AccountAct struct {
 	Name  string `json:"name"`
 	Setup string `json:"setup,omitempty"`
 }
+
+// HoldsLoginOf is the line of the account name whose folder holds the
+// login of the earlier account first: a sign-in inside one of its sessions
+// put it there.
+func HoldsLoginOf(name, first string) string {
+	return name + " now holds the login of " + first + ". Sign it in again."
+}

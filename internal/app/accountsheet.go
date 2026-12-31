@@ -501,14 +501,24 @@ func (m Model) accountsBody(w int) body {
 		if c.note != "" {
 			lines = append(lines, strings.Repeat(" ", accountNameW+1)+c.note)
 		}
-		if l.Note != "" {
-			note, ink := "! "+tilde(l.Note), st.warn
-			if l.Note == proto.JoinsLater(l.Name) { // it ends by itself: nothing to do
-				note, ink = l.Note, st.muted
+		says := func(note string, warns bool) {
+			ink := st.muted
+			if warns {
+				note, ink = "! "+note, st.warn
 			}
 			for _, n := range wrapPlain(note, w-accountNameW-2) {
 				lines = append(lines, strings.Repeat(" ", accountNameW+1)+ink.Render(n))
 			}
+		}
+		if l.Same != "" && l.SignIn == "" {
+			says(proto.HoldsLoginOf(l.Name, l.Same), true)
+		}
+		switch {
+		case l.Note == "":
+		case l.Note == proto.JoinsLater(l.Name): // it ends by itself: nothing to do
+			says(l.Note, false)
+		default:
+			says(tilde(l.Note), true)
 		}
 		b.addRow(i, on, w, st, lines...)
 	}
@@ -542,9 +552,6 @@ func (m Model) accountCells(l state.Login) accountCells {
 	c := accountCells{login: st.text.Render(l.Login), none: "–", use: map[string]string{}}
 	now := m.now()
 	var notes []string
-	if l.Same != "" {
-		notes = append(notes, st.warn.Render("! same login as "+l.Same))
-	}
 	for _, u := range (limits.Account{Windows: l.Windows}).Uses(now) {
 		if u.Name == "5h" || u.Name == "wk" {
 			c.use[u.Name] = fmt.Sprintf("%.0f%%", u.Pct)

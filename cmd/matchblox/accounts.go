@@ -6,11 +6,13 @@ import (
 	"io"
 
 	"github.com/blox-eng/matchblox/internal/limits"
+	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/state"
 )
 
 // writeAccounts prints a line for each account: the login it holds, its
-// last reading and its sessions.
+// last reading and its sessions. What an account has to say is a line of
+// its own under it.
 func writeAccounts(w io.Writer, doc state.Doc, asJSON bool) error {
 	if doc.Logins == nil {
 		return errors.New("the service is older than this command: run matchblox update, then start it again")
@@ -36,14 +38,17 @@ func writeAccounts(w io.Writer, doc state.Doc, asJSON bool) error {
 				line += "  no reading yet"
 			}
 		}
-		if l.Same != "" {
-			line += "  same login as " + l.Same
-		}
 		switch {
 		case l.Live == 1:
 			line += "  1 session"
 		case l.Live > 1:
 			line += fmt.Sprintf("  %d sessions", l.Live)
+		}
+		if l.Same != "" && l.SignIn == "" {
+			line += "\n  " + proto.HoldsLoginOf(l.Name, l.Same)
+		}
+		if l.Note != "" {
+			line += "\n  " + l.Note
 		}
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err

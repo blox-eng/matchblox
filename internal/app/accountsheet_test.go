@@ -110,7 +110,7 @@ func TestAccountsNeedAServiceThatListsThem(t *testing.T) {
 func TestAccountsRows(t *testing.T) {
 	m, _ := onAccounts(t, 120, loginsState())
 	s := screen(m)
-	for _, want := range []string{"alice@home.example · Max", "LOGIN", "5H", "WEEK", "SESSIONS", " 19% ", "alice@work.example · Max", "3h ago", "same login as default", "not signed in", "no reading yet", "+ add an account"} {
+	for _, want := range []string{"alice@home.example · Max", "LOGIN", "5H", "WEEK", "SESSIONS", " 19% ", "alice@work.example · Max", "3h ago", "not signed in", "no reading yet", "+ add an account"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("lacks %q:\n%s", want, s)
 		}
@@ -137,6 +137,25 @@ func TestAnAccountShowsItsNote(t *testing.T) {
 	for _, want := range []string{"work joins the shared history when its sessions end.", "projects is a link"} {
 		if !strings.Contains(narrow, want) {
 			t.Errorf("a narrow sheet cuts %q:\n%s", want, narrow)
+		}
+	}
+}
+
+// An account's folder that holds the login of another one says so, with
+// what to do, beside what its history says.
+func TestAnAccountThatHoldsAnothersLoginSaysSo(t *testing.T) {
+	st := loginsState()
+	st.Logins[2].Name, st.Logins[2].Same = "personal", "work"
+	st.Logins[2].Note = proto.JoinsLater("personal")
+	for _, w := range []int{40, 120} {
+		s := strings.Join(strings.Fields(screen(onAccountsOf(t, w, st))), " ")
+		for _, want := range []string{"! personal now holds the login of work. Sign it in again.", "personal joins the shared history when its sessions end."} {
+			if !strings.Contains(s, want) {
+				t.Errorf("at %d columns the sheet lacks %q:\n%s", w, want, s)
+			}
+		}
+		if strings.Contains(s, "same login as") {
+			t.Errorf("at %d columns the sheet says it twice:\n%s", w, s)
 		}
 	}
 }
@@ -293,7 +312,7 @@ func TestAccountsReadWell(t *testing.T) {
 	}
 	narrow, _ := onAccounts(t, 40, loginsState())
 	s := screen(narrow)
-	for _, want := range []string{"! same login as default", "wk 19% · 19 sessions", "x remove"} {
+	for _, want := range []string{"wk 19% · 19 sessions", "x remove"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("a narrow sheet cuts %q:\n%s", want, s)
 		}

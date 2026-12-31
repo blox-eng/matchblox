@@ -61,20 +61,36 @@ func (s *Service) checkMove(x sample.Session, name string, acct *onAccount) erro
 	case next.Email == "":
 		return fmt.Errorf("%s is not signed in: sign in under Machine › accounts", name)
 	case next.Same(now):
-		return fmt.Errorf("%s holds the same login as %s: sign it in to another first", name, from)
+		no, fix := sameLoginWords(from, name)
+		return errors.New(no + " " + fix)
 	}
-	none := fmt.Errorf("%s has no conversation to move: start a new one with N", x.Name)
+	none := errors.New(x.Name + " has no conversation to move yet. Send it one message first.")
 	switch {
 	case x.SessionID == "":
 		return none
 	case !accounts.ConversationID(x.SessionID):
 		// Before it names a file or reaches the agent's command.
-		return fmt.Errorf("%s has a conversation id that matchblox does not read: it stays on %s", x.Name, from)
+		return errors.New(x.Name + " has a conversation id that matchblox does not read. Start a new session for it.")
 	}
 	if path, _ := recovery.History("claude", s.claudeFolder(x.AccountDir), x.SessionID); path == "" {
 		return none
 	}
+	s.mu.Lock()
+	twice := slices.ContainsFunc(s.cur.Sessions, func(o sample.Session) bool {
+		return o.Agent == x.Agent && o.SessionID == x.SessionID && o.Pane != x.Pane
+	})
+	s.mu.Unlock()
+	if twice {
+		// Two agents would write one conversation from two accounts.
+		return errors.New(x.Name + " is open in two panes. Close one first.")
+	}
 	return nil
+}
+
+// sameLoginWords are why a session on the account from does not move to
+// the account name, which holds from's login, and what to do about it.
+func sameLoginWords(from, name string) (no, fix string) {
+	return "Same login as " + from + ". The limits are the same.", "Sign " + name + " in to another login: Machine › Accounts."
 }
 
 // quietSwitch tells Claude Code to go on with a conversation that another

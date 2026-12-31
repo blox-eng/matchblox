@@ -189,9 +189,7 @@ func TestMoveRefusals(t *testing.T) {
 		act  proto.Act
 		want string
 	}{
-		"same login":       {moveTo(t, "%1", "studio"), "studio holds the same login as default"},
 		"not signed in":    {moveTo(t, "%1", "bare"), "bare is not signed in: sign in under Machine › accounts"},
-		"no conversation":  {moveTo(t, "%2", "work"), "busy has no conversation to move"},
 		"where it is":      {moveTo(t, "%1", "default"), "work is on default already"},
 		"no such account":  {moveTo(t, "%1", "nope"), "no claude account nope"},
 		"codex":            {switchAct(t, "%3", proto.SwitchAgent{Agent: "codex", On: "default"}), "only Claude Code conversations move"},
@@ -201,6 +199,38 @@ func TestMoveRefusals(t *testing.T) {
 	} {
 		if res := s.act(t.Context(), c.act); !strings.Contains(res.Err, c.want) || !res.Refused || len(*ran) != 0 {
 			t.Errorf("%s: %+v ran %q, want %q", name, res, *ran, c.want)
+		}
+	}
+}
+
+// A switch that cannot work says what to do about it, and stops nothing.
+func TestRefusalsNameTheirFix(t *testing.T) {
+	for name, c := range map[string]struct {
+		set      func(home string, snap *sample.Snapshot)
+		to, want string
+	}{
+		"same login": {func(home string, _ *sample.Snapshot) {
+			signedIn(t, filepath.Join(prepared(t, home, "claude", "personal"), ".claude.json"), "alice@home.example", "a1")
+		}, "personal", "Same login as default. The limits are the same. Sign personal in to another login: Machine › Accounts."},
+		"no conversation": {func(_ string, snap *sample.Snapshot) {
+			snap.Sessions[0].SessionID = "0d5c7a46-5a52-4b0e-9d43-5f3f1c0a2b11"
+		},
+			"work", "hearth-api has no conversation to move yet. Send it one message first."},
+		"no id": {func(_ string, snap *sample.Snapshot) { snap.Sessions[0].SessionID = "" },
+			"work", "hearth-api has no conversation to move yet. Send it one message first."},
+		"two panes": {func(_ string, snap *sample.Snapshot) { snap.Sessions[1].SessionID = moveID },
+			"work", "hearth-api is open in two panes. Close one first."},
+		"bad id": {func(_ string, snap *sample.Snapshot) { snap.Sessions[0].SessionID = "--fork-session" },
+			"work", "hearth-api has a conversation id that matchblox does not read. Start a new session for it."},
+	} {
+		s, ran, home, _ := moveTest(t)
+		snap := moveSnap()
+		snap.Sessions[0].Name = "hearth-api"
+		c.set(home, &snap)
+		s.publish(snap, func(state.Doc) {})
+		res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "claude", On: c.to, Anyway: true}))
+		if res.Err != c.want || !res.Refused || len(*ran) != 0 {
+			t.Errorf("%s: %+v ran %q, want the refusal %q and no step", name, res, *ran, c.want)
 		}
 	}
 }
@@ -288,6 +318,60 @@ func TestACutTurnGetsOneLine(t *testing.T) {
 	}
 	if slices.Contains(m.Old, lineOfACutTurn) {
 		t.Errorf("the way back sends the line: %q", m.Old)
+	}
+}
+
+// A session that waits at a prompt is cut like one that works: what it
+// asked for did not run.
+func TestASwitchOfASessionThatAsksGetsTheLine(t *testing.T) {
+	s, ran, _, _ := moveTest(t)
+	snap := moveSnap()
+	snap.Sessions[0].Permits = true
+	s.publish(snap, func(state.Doc) {})
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "needs you") || len(*ran) != 0 {
+		t.Fatalf("%+v ran %q, want the second y asked for", res, *ran)
+	}
+	if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "claude", On: "work", Anyway: true})); res.Err != "" {
+		t.Fatalf("%+v", res)
+	}
+	if m := movedOnce(t, *ran); m.New[len(m.New)-1] != lineOfACutTurn {
+		t.Errorf("the new agent runs %q, want it to end with the line", m.New)
+	}
+}
+
+// The session is read twice, and the second read is the one the respawn
+// acts on: it says if a turn is cut.
+func TestTheCutIsWhatTheLastReadSaw(t *testing.T) {
+	for name, c := range map[string]struct {
+		first, last bool // it works at the read
+		want        string
+	}{
+		"a turn began meanwhile":   {false, true, lineOfACutTurn},
+		"the turn ended meanwhile": {true, false, moveID},
+	} {
+		s, ran, _, _ := moveTest(t)
+		at := func(works bool) sample.Snapshot {
+			snap := moveSnap()
+			if works {
+				snap.Sessions[0].Busy, snap.Sessions[0].Status = true, "busy"
+			}
+			return snap
+		}
+		s.publish(at(c.first), func(state.Doc) {})
+		isDir, read := s.IsDir, false
+		s.IsDir = func(path string) bool { // between the two reads
+			if !read {
+				read = true
+				s.publish(at(c.last), func(state.Doc) {})
+			}
+			return isDir(path)
+		}
+		if res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "claude", On: "work", Anyway: true})); res.Err != "" || !read {
+			t.Fatalf("%s: %+v, read again %v", name, res, read)
+		}
+		if m := movedOnce(t, *ran); m.New[len(m.New)-1] != c.want {
+			t.Errorf("%s: the new agent runs %q, want it to end with %q", name, m.New, c.want)
+		}
 	}
 }
 

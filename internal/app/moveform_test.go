@@ -35,18 +35,30 @@ func pendingSwitch(t *testing.T, m Model) proto.SwitchAgent {
 	return sw
 }
 
-func TestSwitchOpensAsBefore(t *testing.T) {
+// Switch agent opens on the session's own agent when it has another
+// account to go on on, and on the first other agent when it has none.
+func TestSwitchOpensOnTheSessionsAgent(t *testing.T) {
 	m, _ := switchForm(t, moveState())
+	if f := m.form; f == nil || f.agent != "claude" || f.accountShown() != "work" || f.at != fieldAgent {
+		t.Fatalf("form %+v, want the session's own agent on the first account with another login", m.form)
+	}
+	if sw := pendingSwitch(t, pressOn(m, "enter")); sw.Agent != "claude" || sw.On != "work" || sw.Handoff != "" {
+		t.Errorf("A and ⏎ send %+v, want the move to work", sw)
+	}
+
+	st := moveState()
+	st.Accounts["claude"], st.Logins = []string{"default"}, append(st.Logins[:1:1], st.Logins[4:]...)
+	m, _ = switchForm(t, st)
 	if f := m.form; f == nil || f.agent != "codex" || f.at != fieldAgent {
-		t.Fatalf("form %+v", m.form)
+		t.Fatalf("with no other account: form %+v, want the first other agent", m.form)
 	}
 	if sw := pendingSwitch(t, pressOn(m, "enter")); sw.Agent != "codex" || sw.On != "" || sw.Account != "default" || sw.Handoff != proto.DefaultHandoff {
-		t.Errorf("A and ⏎ send %+v", sw)
+		t.Errorf("with no other account, A and ⏎ send %+v", sw)
 	}
 }
 
 func TestSwitchPicksAnAccount(t *testing.T) {
-	m, _ := switchForm(t, moveState(), "down", "right")
+	m, _ := switchForm(t, moveState(), "right", "down", "right")
 	if s := screen(m); !strings.Contains(s, "‹ side ›") || !strings.Contains(s, "alice@work.example") {
 		t.Fatalf("the account line:\n%s", s)
 	}
@@ -60,7 +72,7 @@ func TestSwitchPicksAnAccount(t *testing.T) {
 }
 
 func TestSwitchSameAgentIsAMove(t *testing.T) {
-	m, f := switchForm(t, moveState(), "left")
+	m, f := switchForm(t, moveState())
 	if m.form.agent != "claude" || m.form.accountShown() != "work" {
 		t.Fatalf("opens the move on %s %s, want the first account with another login", m.form.agent, m.form.accountShown())
 	}
@@ -88,15 +100,15 @@ func TestSwitchSameAgentIsAMove(t *testing.T) {
 }
 
 func TestSwitchRefusesAMoveThatCannotGo(t *testing.T) {
-	for name, want := range map[string]string{"studio": "studio holds the same login as default", "bare": "bare is not signed in"} {
-		m, f := switchForm(t, moveState(), "left", "down")
+	for name, want := range map[string]string{"studio": "Same login as default. The limits are the same. Sign studio in to another login: Machine › Accounts.", "bare": "bare is not signed in"} {
+		m, f := switchForm(t, moveState(), "down")
 		for i := 0; m.form.accountShown() != name; i++ {
 			if i > 4 {
 				t.Fatalf("%s is not offered", name)
 			}
 			m = pressOn(m, "right")
 		}
-		if s := screen(m); !strings.Contains(s, want) {
+		if s := screen(m); !strings.Contains(strings.Join(strings.Fields(strings.ReplaceAll(s, "│", " ")), " "), want) {
 			t.Errorf("%s: the form does not say %q:\n%s", name, want, s)
 		}
 		if m = pressOn(m, "enter"); m.pending != nil || m.form == nil || len(f.acts()) != 0 {
@@ -106,7 +118,7 @@ func TestSwitchRefusesAMoveThatCannotGo(t *testing.T) {
 }
 
 func TestSwitchNeverOffersTheAccountItIsOn(t *testing.T) {
-	m, _ := switchForm(t, moveState(), "left", "down")
+	m, _ := switchForm(t, moveState(), "down")
 	for range 5 {
 		if m.form.accountShown() == "default" || m.form.newAccount {
 			t.Fatalf("offers %s", m.form.accountShown())

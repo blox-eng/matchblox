@@ -104,7 +104,7 @@ func TestFullDestinationsNameEveryAccount(t *testing.T) {
 	if c := choice(t, d, "claude", "work"); !c.Keeps || c.No != "" || c.Login != workLogin {
 		t.Errorf("work = %+v", c)
 	}
-	if c := choice(t, d, "claude", "spare"); c.No != "Same login as default. The limits are the same." || c.Login != homeLogin {
+	if c := choice(t, d, "claude", "spare"); c.No != "Same login as default. The limits are the same." || c.Fix != "Sign spare in to another login: Machine › Accounts." || c.Login != homeLogin {
 		t.Errorf("spare = %+v", c)
 	}
 	for _, account := range []string{"default", "work"} {

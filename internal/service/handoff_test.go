@@ -326,7 +326,7 @@ func TestANoteWithALineBreakIsRefused(t *testing.T) {
 func TestAPickOfTheSameLoginIsRefused(t *testing.T) {
 	r := handoffTest(t)
 	res := r.handOff(t, "%1", `{"agent":"claude","account":"spare","when":"now"}`)
-	if res.Err != "the same login: the limits are the same" || !res.Refused || res.Body != nil {
+	if res.Err != "Same login as default. The limits are the same. Sign spare in to another login: Machine › Accounts." || !res.Refused || res.Body != nil {
 		t.Fatalf("%+v", res)
 	}
 	r.untouched(t)
@@ -334,7 +334,7 @@ func TestAPickOfTheSameLoginIsRefused(t *testing.T) {
 	for text, want := range map[string]string{
 		`{"agent":"claude","account":"nope","when":"now"}`:      "Choose a destination agent and account.",
 		`{"agent":"claude","account":"default","when":"now"}`:   "Choose a destination agent and account.",
-		`{"agent":"codex","account":"work","when":"now"}`:       "Not signed in.",
+		`{"agent":"codex","account":"work","when":"now"}`:       "Not signed in. Sign in: Machine › Accounts.",
 		`{"agent":"codex","account":"default","when":"later"}`:  "Choose after this turn or now.",
 		`{"agent":"opencode","account":"default","when":"now"}`: "Choose a destination agent and account.",
 	} {

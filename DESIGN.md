@@ -518,8 +518,9 @@ the head's speckles stand still; its heat colour still shows.
   list, their rows 100 columns wide at most (owner 2026-12-22). A row is the
   account's name, its login, then `5H`, `WEEK` and `SESSIONS` in columns,
   each number under the end of its head; a sheet too narrow for them puts the
-  use on a second line. The one thing to know has its own line: `! same login
-  as <name>` in `warn`, the age of a use no session keeps fresh. No
+  use on a second line. The one thing to know has its own line: `! <name> now
+  holds the login of <first>. Sign it in again.` in `warn`, the age of a use
+  no session keeps fresh. No
   reading says `no reading yet`, never a zero. Its questions run on a typed
   `y`, and what an act came to stays over the keys. A move is `A` with the
   session's own agent: the form keeps the account line only.

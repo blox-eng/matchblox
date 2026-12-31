@@ -112,7 +112,7 @@ func (s *Service) noPick(x sample.Session, r state.Login, from string, move bool
 	// The email does not tell two logins apart: the account's id does.
 	was, _ := accounts.LoginOf(s.home(), x.Agent, x.AccountDir)
 	if next, err := accounts.LoginOf(s.home(), r.Agent, r.Dir); err == nil && next.Same(was) {
-		return "Same login as " + from + ". The limits are the same.", ""
+		return sameLoginWords(from, r.Name)
 	}
 	acct, err := s.account(proto.NewSession{Agent: r.Agent, Account: r.Name})
 	if err == nil {

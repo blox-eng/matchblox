@@ -248,10 +248,7 @@ func (s *Service) startHandoff(ctx context.Context, x sample.Session, h proto.Ch
 		return refuseText("Choose a destination agent and account.")
 	}
 	if to := choices[at]; to.No != "" {
-		if to.Keeps && s.sameLogin(x, to) {
-			return refuseText("the same login: the limits are the same")
-		}
-		return refuseText(to.No)
+		return refuseText(strings.TrimSpace(to.No + " " + to.Fix))
 	}
 	var id [6]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -644,18 +641,6 @@ func (s *Service) restartArgv(old sample.Session, bin string) []string {
 		}
 	}
 	return append(env, guardArgv(s.guardLink(), s.goos(), old.Agent, old.Name, agent)...)
-}
-
-// sameLogin reports whether the account of the choice to holds the login x
-// runs on.
-func (s *Service) sameLogin(x sample.Session, to proto.ChatDestination) bool {
-	acct, err := s.account(proto.NewSession{Agent: to.Agent, Account: to.Account})
-	if err != nil {
-		return false
-	}
-	was, _ := accounts.LoginOf(s.home(), x.Agent, x.AccountDir)
-	next, err := accounts.LoginOf(s.home(), to.Agent, acct.folderOrEmpty())
-	return err == nil && next.Same(was)
 }
 
 // switchOf is the switch that run's hand off runs. Hold s.mu, or be the

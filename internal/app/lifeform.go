@@ -251,7 +251,8 @@ func (m Model) openRename() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// openSwitch is A on a session: Switch agent, the first other agent picked,
+// openSwitch is A on a session: Switch agent, on the session's own agent
+// when it has another account to move to, else on the first other agent,
 // continuing from the handover with no extras.
 func (m Model) openSwitch() (tea.Model, tea.Cmd) {
 	s, ok := m.selectedSession()
@@ -273,14 +274,13 @@ func (m Model) openSwitch() (tea.Model, tea.Cmd) {
 	if i := slices.IndexFunc(st.Logins, func(l state.Login) bool { return l.Agent == s.Agent && l.Dir != "" && l.Dir == s.AccountDir }); i >= 0 {
 		f.on = st.Logins[i].Name
 	}
-	for _, a := range st.Agents {
-		if a != s.Agent {
-			f.setAgent(a)
-			break
-		}
-	}
-	if f.agent == "" && f.moves() {
+	if f.moves() {
 		f.setAgent(s.Agent)
+	}
+	for _, a := range st.Agents {
+		if f.agent == "" && a != s.Agent {
+			f.setAgent(a)
+		}
 	}
 	if f.agent == "" {
 		why := "no other agent to switch to here"
@@ -332,7 +332,7 @@ func (f *form) moveWhy() string {
 	case l.Login == "":
 		return l.Name + " is not signed in: sign in under Machine › accounts"
 	case f.sameLogin(l):
-		return l.Name + " holds the same login as " + f.on + ": sign it in to another first"
+		return "Same login as " + f.on + ". The limits are the same. Sign " + l.Name + " in to another login: Machine › Accounts."
 	}
 	return ""
 }

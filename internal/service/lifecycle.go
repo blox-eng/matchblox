@@ -541,28 +541,35 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 	}
 	var argv []string
 	var bundle string
-	var from int64
-	if move {
-		argv, bundle, from, err = s.moveLaunch(x, login, acct, word == "works")
-	} else {
-		argv, bundle, err = s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh)
-	}
-	if err != nil {
-		return refuse(err)
+	if !move {
+		if argv, bundle, err = s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh); err != nil {
+			return refuse(err)
+		}
 	}
 	// The capture takes time: a turn the latest state shows started during
 	// it still takes the second y, and a new session there is not the one
 	// the builder chose. A refresh the limit or a switch now cut short may
 	// still run its own turn.
-	if cur, ok := s.sessionAt(pane); !ok || cur.PID != x.PID || cur.Start != x.Start {
+	cur, ok := s.sessionAt(pane)
+	if !ok || cur.PID != x.PID || cur.Start != x.Start {
 		_ = os.RemoveAll(bundle) // no match starts from it
 		return refuseText("the session changed while this switch read it: switch again")
-	} else if end != refreshCut && word == "" && !n.Anyway && (s.waitsOn(pane, cur) || cur.Works()) {
+	}
+	inTurn := s.waitsOn(pane, cur) || cur.Works()
+	if end != refreshCut && word == "" && !n.Anyway && inTurn {
 		_ = os.RemoveAll(bundle)
 		if end == refreshTurnEnded {
 			return refuseText(x.Name + " took your prompt while it wrote its record: switch again")
 		}
 		return refuseText(x.Name + " started a turn while this switch read it: switch again")
+	}
+	var from int64
+	if move {
+		// This read is the one the respawn acts on. A prompt that waits is
+		// cut like a turn: what it asked for did not run.
+		if argv, bundle, from, err = s.moveLaunch(x, login, acct, inTurn); err != nil {
+			return refuse(err)
+		}
 	}
 	if acct != nil && !move {
 		argv = slices.Concat(accounts.EnvArgv(n.Agent, acct.folder, false), argv)
