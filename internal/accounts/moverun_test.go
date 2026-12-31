@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,13 +14,13 @@ import (
 
 const conv = "fbfc4958-3f4c-4896-9ca7-c3afc9ab31d7"
 
-// moveOf is a move from one folder to another whose agents are scripts.
-func moveOf(t *testing.T, newAgent, oldAgent string) (Move, *bytes.Buffer) {
+// moveOf is a move from one folder to another whose agent is a script.
+func moveOf(t *testing.T, newAgent string) (Move, *bytes.Buffer) {
 	t.Helper()
 	dir := t.TempDir()
 	m := Move{Conversation: conv, Home: filepath.Join(dir, "home"), Project: "-src",
 		From: filepath.Join(dir, "from"), To: filepath.Join(dir, "to"), FromName: "personal", ToName: "work",
-		New: []string{"sh", "-c", newAgent}, Old: []string{"sh", "-c", oldAgent}, Report: filepath.Join(dir, "report"), Up: filepath.Join(dir, "up")}
+		New: []string{"sh", "-c", newAgent}, Report: filepath.Join(dir, "report"), Up: filepath.Join(dir, "up")}
 	put(t, filepath.Join(m.From, "projects", "-src", conv+".jsonl"), "one\n")
 	if err := os.MkdirAll(filepath.Join(m.To, "projects"), 0o700); err != nil {
 		t.Fatal(err)
@@ -43,7 +44,7 @@ func run(m Move, out *bytes.Buffer) int {
 }
 
 func TestMoveRunsTheAgentOnTheNewAccount(t *testing.T) {
-	m, out := moveOf(t, "echo on new; sleep 0.5; exit 3", "echo on old")
+	m, out := moveOf(t, "echo on new; sleep 0.5; exit 3")
 	if code := run(m, out); code != 3 || out.String() != "on new\n" {
 		t.Errorf("code %d, said %q", code, out)
 	}
@@ -58,7 +59,7 @@ func TestMoveRunsTheAgentOnTheNewAccount(t *testing.T) {
 // The old agent writes the end of its turn after its pane is gone: the new
 // one starts with that too.
 func TestMoveWaitsForTheOldAgentsLastWords(t *testing.T) {
-	m, out := moveOf(t, "sleep 0.5", "echo on old")
+	m, out := moveOf(t, "sleep 0.5")
 	file := filepath.Join(m.From, "projects", "-src", conv+".jsonl")
 	old := exec.Command("sh", "-c", "sleep 0.5; echo last-turn >> "+file)
 	if err := old.Start(); err != nil {
@@ -75,7 +76,7 @@ func TestMoveWaitsForTheOldAgentsLastWords(t *testing.T) {
 }
 
 func TestMoveStartsNoSecondAgentWhileTheOldOneRuns(t *testing.T) {
-	m, out := moveOf(t, "echo on new", "echo on old")
+	m, out := moveOf(t, "echo on new")
 	old := exec.Command("sh", "-c", "trap '' TERM; while :; do sleep 0.1; done")
 	if err := old.Start(); err != nil {
 		t.Fatal(err)
@@ -85,7 +86,7 @@ func TestMoveStartsNoSecondAgentWhileTheOldOneRuns(t *testing.T) {
 	t.Cleanup(func() { _ = old.Process.Kill(); <-ended })
 	m.OldPID = old.Process.Pid
 	code := m.run(strings.NewReader(""), out, out, moveTimes{settle: 300 * time.Millisecond, end: 600 * time.Millisecond})
-	if code == 0 || strings.Contains(out.String(), "on new") || strings.Contains(out.String(), "on old") || !strings.Contains(out.String(), "claude --resume "+conv) {
+	if code == 0 || strings.Contains(out.String(), "on new") || !strings.Contains(out.String(), "claude --resume "+conv) {
 		t.Errorf("code %d, said %q", code, out)
 	}
 	if got := read(t, m.Report); !strings.Contains(got, "has not ended") {
@@ -95,25 +96,28 @@ func TestMoveStartsNoSecondAgentWhileTheOldOneRuns(t *testing.T) {
 
 // Claude Code writes sessions/<pid>.json before it has opened the
 // conversation: the file alone is not up.
-func TestMoveGoesBackWhenTheAgentEndsRightAfterItsFile(t *testing.T) {
-	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 0.3; exit 1`, "echo on old")
+func TestAFailedStartRightAfterItsFileIsNotUp(t *testing.T) {
+	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 0.3; exit 1`)
 	t.Setenv("TO", m.To)
-	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, steady: 2 * time.Second, end: time.Second}); code != 0 || !strings.Contains(out.String(), "on old") {
+	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, steady: 2 * time.Second, end: time.Second}); code != 1 {
 		t.Errorf("code %d, said %q", code, out)
 	}
 	if _, err := os.Stat(m.Up); !os.IsNotExist(err) {
 		t.Errorf("it said it is up: %v", err)
 	}
-	if got := read(t, m.Report); !strings.Contains(got, "ended at once on work") {
+	if got := read(t, m.Report); got != "claude ended at once (exit 1)" {
 		t.Errorf("report %q", got)
 	}
 }
 
 func TestMoveSaysItIsUpWhenTheAgentStays(t *testing.T) {
-	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 1.2; exit 1`, "echo on old")
+	m, out := moveOf(t, `mkdir -p "$TO/sessions"; echo {} > "$TO/sessions/$$.json"; sleep 1.2; exit 1`)
 	t.Setenv("TO", m.To)
-	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, steady: 300 * time.Millisecond, end: time.Second}); code != 1 || strings.Contains(out.String(), "on old") {
-		t.Errorf("an agent that was up went back: code %d, said %q", code, out)
+	if code := m.run(strings.NewReader(""), out, out, moveTimes{settle: time.Minute, steady: 300 * time.Millisecond, end: time.Second}); code != 1 || out.String() != "" {
+		t.Errorf("an agent that was up is said to have failed: code %d, said %q", code, out)
+	}
+	if _, err := os.Stat(m.Report); !os.IsNotExist(err) {
+		t.Error("an agent that was up reports a failure")
 	}
 	if _, err := os.Stat(m.Up); err != nil {
 		t.Errorf("it never said it is up: %v", err)
@@ -158,30 +162,77 @@ func TestMoveNeverEndsAnotherProcessOfThePid(t *testing.T) {
 }
 
 func TestMoveAnAgentThatQuitsCleanlyStaysEnded(t *testing.T) {
-	m, out := moveOf(t, "exit 0", "echo on old")
+	m, out := moveOf(t, "exit 0")
 	if code := run(m, out); code != 0 || out.String() != "" {
 		t.Errorf("code %d, said %q", code, out)
 	}
 }
 
-func TestMoveFallsBackWhenTheNewAgentEndsAtOnce(t *testing.T) {
-	m, out := moveOf(t, "exit 1", "echo on old; sleep 0.5")
-	if code := run(m, out); code != 0 || !strings.Contains(out.String(), "on old") {
+// keys counts how often a move waits for a key once it has said that it
+// failed: before that the agent reads the terminal.
+type keys struct {
+	report string
+	asked  int
+}
+
+func (k *keys) Read([]byte) (int, error) {
+	if _, err := os.Stat(k.report); err == nil {
+		k.asked++
+	}
+	return 0, io.EOF
+}
+
+// The new agent ends at once: nothing starts in its place. The pane says
+// why and how to go on, and stays until a key.
+func TestAFailedStartDoesNotGoBack(t *testing.T) {
+	m, out := moveOf(t, "exit 4")
+	in := &keys{report: m.Report}
+	if code := m.run(in, out, out, moveTimes{settle: 300 * time.Millisecond, steady: 200 * time.Millisecond, end: 3 * time.Second}); code != 4 {
 		t.Errorf("code %d, said %q", code, out)
 	}
-	if got := read(t, m.Report); !strings.Contains(got, "ended at once on work") || !strings.Contains(got, "personal") {
+	if got := read(t, m.Report); got != "claude ended at once (exit 4)" {
 		t.Errorf("report %q", got)
+	}
+	for _, want := range []string{"did not start on work: claude ended at once (exit 4)", "claude --resume " + conv, "Enter closes this pane."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the pane lacks %q: %q", want, out)
+		}
+	}
+	if in.asked != 1 {
+		t.Errorf("the pane waited for %d keys, want 1", in.asked)
+	}
+	if _, err := os.Stat(m.Up); !os.IsNotExist(err) {
+		t.Errorf("it said it is up: %v", err)
+	}
+	// Both accounts can go on with it: the old one's is a link to the home's.
+	if read(t, inHome(m)) != "one\n" || !isLinkTo(t, filepath.Join(m.From, "projects", "-src", conv+".jsonl"), inHome(m)) {
+		t.Error("the old account cannot go on with the conversation")
 	}
 }
 
-// The old agent has ended by then: the session must not be lost.
-func TestMoveFallsBackWhenTheShareFails(t *testing.T) {
-	m, out := moveOf(t, "echo on new", "echo on old; sleep 0.5")
+// The service keeps the pane of a hand off when its command ends: the
+// words stay on the screen, and the record's acts find the pane free.
+func TestAFailedStartOnAKeptPaneWaitsForNoKey(t *testing.T) {
+	m, out := moveOf(t, "exit 4")
+	m.Stays = true
+	in := &keys{report: m.Report}
+	if code := m.run(in, out, out, moveTimes{settle: 300 * time.Millisecond, steady: 200 * time.Millisecond, end: 3 * time.Second}); code != 4 || in.asked != 0 {
+		t.Errorf("code %d, waited for %d keys, said %q", code, in.asked, out)
+	}
+	if !strings.Contains(out.String(), "claude --resume "+conv) || strings.Contains(out.String(), "Enter closes") {
+		t.Errorf("the pane says %q", out)
+	}
+}
+
+// The conversation did not reach the new account: no agent starts, and the
+// old account still holds it.
+func TestAFailedStartOfAShareStartsNoAgent(t *testing.T) {
+	m, out := moveOf(t, "echo on new")
 	put(t, filepath.Join(m.To, "projects", "-src"), "a file where the folder goes")
-	if code := run(m, out); code != 0 || strings.Contains(out.String(), "on new") || !strings.Contains(out.String(), "on old") {
+	if code := run(m, out); code == 0 || strings.Contains(out.String(), "on new") {
 		t.Errorf("code %d, said %q", code, out)
 	}
-	if got := read(t, m.Report); !strings.Contains(got, "did not reach work") || !strings.Contains(got, "personal") {
+	if got := read(t, m.Report); !strings.HasPrefix(got, "the conversation is not shared with work: ") {
 		t.Errorf("report %q", got)
 	}
 	if read(t, filepath.Join(m.From, "projects", "-src", conv+".jsonl")) != "one\n" {
@@ -189,21 +240,17 @@ func TestMoveFallsBackWhenTheShareFails(t *testing.T) {
 	}
 }
 
-func TestMoveThatRunsNowhereSaysHowToGoOn(t *testing.T) {
-	m, out := moveOf(t, "exit 1", "exit 2")
-	if code := run(m, out); code != 2 || !strings.Contains(out.String(), "claude --resume "+conv) {
-		t.Errorf("code %d, said %q", code, out)
-	}
-}
-
 func TestMoveSpecRoundTrip(t *testing.T) {
-	m, _ := moveOf(t, "true", "true")
+	m, _ := moveOf(t, "true")
 	path := filepath.Join(t.TempDir(), "move.json")
 	if err := m.Save(path); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, %v", fi.Mode(), err)
+	}
+	if strings.Contains(read(t, path), `"old"`) {
+		t.Error("a move names a command for the old account")
 	}
 	if got, err := loadMove(path); err != nil || got.Conversation != conv || len(got.New) != 3 {
 		t.Errorf("read %+v, %v", got, err)
@@ -216,7 +263,7 @@ func TestMoveSpecRoundTrip(t *testing.T) {
 // Hostile: a move's file is read again from disk.
 func TestAMoveOfNoIdIsNotLoaded(t *testing.T) {
 	for _, id := range []string{"--fork-session", "-x", "../x", "a/b", "a b", `a"b`, "a\nb", "*", ""} {
-		m, _ := moveOf(t, "true", "true")
+		m, _ := moveOf(t, "true")
 		m.Conversation = id
 		path := filepath.Join(t.TempDir(), "move.json")
 		if err := m.Save(path); err != nil {
@@ -235,7 +282,7 @@ func TestAMoveOfNoIdIsNotLoaded(t *testing.T) {
 }
 
 func TestAMoveSharesAfterTheOldAgentEnded(t *testing.T) {
-	m, out := moveOf(t, "echo on new", "echo on old")
+	m, out := moveOf(t, "echo on new")
 	file := filepath.Join(m.From, "projects", "-src", conv+".jsonl")
 	old := exec.Command("sh", "-c", "trap '' TERM; while :; do sleep 0.1; done")
 	if err := old.Start(); err != nil {
@@ -269,7 +316,7 @@ func TestAMoveSharesAfterTheOldAgentEnded(t *testing.T) {
 
 // The new agent finds the link when it starts.
 func TestAMoveLinksIntoTheTarget(t *testing.T) {
-	m, out := moveOf(t, `test -L "$TO/projects/-src/`+conv+`.jsonl" && echo linked`, "echo on old")
+	m, out := moveOf(t, `test -L "$TO/projects/-src/`+conv+`.jsonl" && echo linked`)
 	t.Setenv("TO", m.To)
 	if code := run(m, out); code != 0 || out.String() != "linked\n" {
 		t.Fatalf("code %d, said %q", code, out)
@@ -280,7 +327,7 @@ func TestAMoveLinksIntoTheTarget(t *testing.T) {
 }
 
 func TestAMoveCopiesNothing(t *testing.T) {
-	m, out := moveOf(t, "echo on new", "echo on old")
+	m, out := moveOf(t, "echo on new")
 	if code := run(m, out); code != 0 {
 		t.Fatalf("code %d, said %q", code, out)
 	}
@@ -298,7 +345,7 @@ func TestAMoveCopiesNothing(t *testing.T) {
 
 // The default's folder is the home: its conversation is where it belongs.
 func TestAMoveFromAndToTheDefaultLeavesTheHomeAsItIs(t *testing.T) {
-	m, out := moveOf(t, "echo on new", "echo on old")
+	m, out := moveOf(t, "echo on new")
 	def := filepath.Join(m.Home, ".claude")
 	put(t, inHome(m), "one\n")
 	account := m.To
@@ -319,12 +366,16 @@ func TestAMoveFromAndToTheDefaultLeavesTheHomeAsItIs(t *testing.T) {
 
 // Two files that differ are both in the home: the move goes on and says so.
 func TestAMoveGoesOnWhenBothAreKept(t *testing.T) {
-	m, out := moveOf(t, "echo on new", "echo on old")
+	m, out := moveOf(t, "echo on new")
 	put(t, inHome(m), "another\n")
 	if code := run(m, out); code != 0 || !strings.Contains(out.String(), "on new") || !strings.Contains(out.String(), ErrBothKept.Error()) {
 		t.Errorf("code %d, said %q", code, out)
 	}
 	if _, err := os.Stat(m.Report); !os.IsNotExist(err) {
 		t.Error("a move that went through reports a failure")
+	}
+	// The service reads it there: the pane is not the only place that says it.
+	if got := read(t, m.Up); !strings.HasSuffix(got, ErrBothKept.Error()) || strings.Contains(got, "\n") {
+		t.Errorf("the move's word to the service = %q", got)
 	}
 }

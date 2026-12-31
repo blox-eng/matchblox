@@ -105,18 +105,19 @@ const cutLine = "This session moved to another account. Check if your last actio
 // moveLaunch gives the command x's pane runs in the old agent's place: it
 // shares the conversation and goes on with it on acct, with the match's own
 // brief and record. It sends no prompt but cutLine, when the switch cut a
-// turn. Nothing is copied. dir is the
-// move's own folder, where that command says what came of it. from is how
-// much of the conversation the old agent wrote: the chat reads the new
-// agent's lines from there, in the same file.
-func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount, cut bool) (argv []string, dir string, from int64, err error) {
+// turn. Nothing is copied. dir is the move's own folder, where that command
+// says what came of it. from is how much of the conversation the old agent
+// wrote: the chat reads the new agent's lines from there, in the same file.
+// stays: a record keeps the pane when the command ends, so a move that
+// fails waits for no key there.
+func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount, cut, stays bool) (argv []string, dir string, from int64, err error) {
 	exe := s.guardLink()
 	if exe == "" {
 		return nil, "", 0, errors.New("matchblox cannot find its own program to run the move")
 	}
 	to := acct.folderOrEmpty()
 	m := accounts.Move{Conversation: x.SessionID, Home: s.home(), FromName: s.accountName(x.AccountDir), ToName: name,
-		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(to), OldPID: x.PID, OldStart: x.Start}
+		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(to), OldPID: x.PID, OldStart: x.Start, Stays: stays}
 	path, _ := recovery.History("claude", m.From, x.SessionID)
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -143,7 +144,6 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount, cut
 		start = append(start, "-u", "CLAUDE_CODE_OAUTH_TOKEN")
 	}
 	m.New = slices.Concat(start, []string{quietSwitch}, env, resume)
-	m.Old = slices.Concat(on(x.AccountDir), env, resume)
 	if cut {
 		m.New = append(m.New, cutLine)
 	}
@@ -180,17 +180,18 @@ func (s *Service) matchKeeps(x sample.Session) (env []string, bundle string) {
 	return append(env, hold...), bundle
 }
 
-// moveSays are the files in a move's folder that its pane writes: why it
-// went back, or that the agent is up on the new account.
+// moveSays are the files in a move's folder that its pane writes: why the
+// agent did not start, or that it is up on the new account.
 func moveSays(dir string) (report, up string) {
 	return filepath.Join(dir, "report"), filepath.Join(dir, "up")
 }
 
 // moved waits for the word of the move in dir, and is why it did not go
-// through: "" when the agent is up on the new account. back: the move says it
-// failed; with no word in time, the agent may still come up there. up runs
-// once the move says the agent is up.
-func (s *Service) moved(ctx context.Context, dir, name, to string, up func()) (why string, back bool) {
+// through: "" when the agent is up on the new account, with what the move
+// has to add in note. failed: the move says that no agent started, and
+// none runs in the pane; with no word in time, the agent may still come up
+// there. up runs once the move says the agent is up.
+func (s *Service) moved(ctx context.Context, dir, name, to string, up func()) (why, note string, failed bool) {
 	limit := accounts.MoveLimit
 	if s.settle > 0 {
 		limit = s.settle
@@ -203,18 +204,18 @@ func (s *Service) moved(ctx context.Context, dir, name, to string, up func()) (w
 	for {
 		if b, err := os.ReadFile(report); err == nil && len(b) > 0 {
 			_ = os.RemoveAll(dir)
-			return strings.TrimSpace(string(b)), true
+			return name + " did not start on " + to + ": " + strings.TrimSuffix(strings.TrimSpace(string(b)), ".") + ".", "", true
 		}
-		if _, err := os.Stat(mark); err == nil {
+		if b, err := os.ReadFile(mark); err == nil {
 			up()
 			_ = os.RemoveAll(dir)
-			return "", false
+			return "", strings.TrimSpace(string(b)), false
 		}
 		select {
 		case <-ctx.Done():
-			return name + " has not said if it runs on " + to + ": look at its pane", false
+			return name + " has not said if it runs on " + to + ": look at its pane", "", false
 		case <-end.C:
-			return name + " has not said if it runs on " + to + ": look at its pane", false
+			return name + " has not said if it runs on " + to + ": look at its pane", "", false
 		case <-look.C:
 		}
 	}

@@ -20,6 +20,11 @@ const ChatHandoffCancelAct = "chat-handoff-cancel"
 // pane of the failed hand off whose record id is in Act.ID.
 const ChatRestartAct = "chat-restart"
 
+// ChatRetryAct tries the switch to another account again, in the pane of
+// the failed hand off whose record id is in Act.ID: the same conversation,
+// on the account the record names.
+const ChatRetryAct = "chat-retry"
+
 // ChatFull is the Act.Text of chat-destinations from an app that reads
 // every account, its login and its limits. Without it the answer names one
 // account an agent.

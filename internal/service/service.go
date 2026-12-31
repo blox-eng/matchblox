@@ -1793,7 +1793,7 @@ func (s *Service) HandlePeer(ctx context.Context, c transport.Conn, pid int) (er
 		}
 		switch {
 		case a.RecID == proto.ChatSendAct, a.RecID == proto.ChatDestinationsAct, a.RecID == proto.ChatHandoffAct,
-			a.RecID == proto.ChatHandoffCancelAct, a.RecID == proto.ChatRestartAct, a.RecID == proto.ChatViewAct,
+			a.RecID == proto.ChatHandoffCancelAct, a.RecID == proto.ChatRestartAct, a.RecID == proto.ChatRetryAct, a.RecID == proto.ChatViewAct,
 			a.RecID == proto.ModeRevokedAct,
 			strings.HasPrefix(a.RecID, proto.ModePrefix):
 			go func(id string) {

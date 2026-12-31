@@ -66,7 +66,8 @@ type Handoff struct {
 	Err  string `json:"err,omitempty"`
 	// Lines are the pane's last lines, at most 6.
 	Lines []string `json:"lines,omitempty"`
-	// Back: a move that went back, so the old agent runs.
+	// Back: a move that went back, so the old agent runs. Only an older
+	// host sets it: a move that fails starts no agent now.
 	Back bool      `json:"back,omitempty"`
 	At   time.Time `json:"at"`
 }

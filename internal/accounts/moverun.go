@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,8 +33,8 @@ const MoveLimit = 45 * time.Second
 
 // Move is a session's move to another account, as its pane carries it out
 // once the old agent has ended: the conversation goes into the agent's
-// home, and the agent goes on with it on the new account, or on the old one
-// when that fails.
+// home, and the agent goes on with it on the new account. When that fails
+// no agent starts: the move says why, and the person picks how to go on.
 type Move struct {
 	Conversation string   `json:"conversation"`
 	Home         string   `json:"home"`    // the user's home: the conversation is kept in its .claude
@@ -42,12 +43,12 @@ type Move struct {
 	To           string   `json:"to"`
 	FromName     string   `json:"from_name"`
 	ToName       string   `json:"to_name"`
-	New          []string `json:"new"` // the commands that resume it
-	Old          []string `json:"old"`
+	New          []string `json:"new"`     // the command that resumes it
 	OldPID       int      `json:"old_pid"` // the agent the move takes over from
 	OldStart     uint64   `json:"old_start"`
-	Report       string   `json:"report"` // the file a move that went back writes why to
-	Up           string   `json:"up"`     // the file it makes once the agent is up on To
+	Report       string   `json:"report"` // the file a move that did not start writes why to
+	Stays        bool     `json:"stays"`  // the service keeps the pane when this ends: a failure waits for no key
+	Up           string   `json:"up"`     // the file it makes once the agent is up on To, with what it has to add
 }
 
 // Save writes m for RunMove, readable by its owner only.
@@ -69,7 +70,7 @@ func loadMove(path string) (Move, error) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return Move{}, err
 	}
-	if len(m.New) == 0 || len(m.Old) == 0 {
+	if len(m.New) == 0 {
 		return Move{}, errors.New("the move names no command")
 	}
 	if m.Home == "" {
@@ -100,44 +101,46 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGQUIT)
 	defer signal.Stop(sigs)
-	say := func(why string) {
-		tell(errOut, why)
+	// The pane closes with this process. Unless the service keeps it, why
+	// the agent did not start and how to go on stay on the screen until a
+	// key.
+	failed := func(why string, wait bool) {
+		tell(errOut, "the session did not start on "+m.ToName+": "+why)
 		if err := os.WriteFile(m.Report, []byte(why), 0o600); err != nil {
 			tell(errOut, err.Error())
 		}
-	}
-	// The pane closes with this process: how to go on stays on the screen
-	// until a key.
-	leave := func(code int) int {
-		tell(errOut, "go on with: claude --resume "+m.Conversation+"\nEnter closes this pane.")
-		_, _ = in.Read(make([]byte, 1))
-		return code
+		tell(errOut, "go on with: claude --resume "+m.Conversation)
+		if wait {
+			tell(errOut, "Enter closes this pane.")
+			_, _ = in.Read(make([]byte, 1))
+		}
 	}
 
 	if !waitEnd(m.OldPID, m.OldStart, limit.end) {
-		say(fmt.Sprintf("the agent on %s has not ended (pid %d), so none was started on %s: end it first", m.FromName, m.OldPID, m.ToName))
-		return leave(1)
+		// The old agent may still write: its pane takes no other start.
+		failed(fmt.Sprintf("the agent on %s has not ended (pid %d): end it first", m.FromName, m.OldPID), true)
+		return 1
 	}
-	why := ""
-	if err := m.share(); err != nil && !errors.Is(err, ErrBothKept) {
-		why = fmt.Sprintf("the conversation did not reach %s: %v", m.ToName, err)
-	} else {
-		if err != nil {
-			tell(errOut, err.Error())
-		}
-		code, up := m.agent(m.New, m.To, in, out, errOut, limit, m.Up)
-		if up || code == 0 {
-			return code
-		}
-		why = fmt.Sprintf("claude ended at once on %s (exit %d)", m.ToName, code)
+	// The service reads each word as one line.
+	oneLine := func(err error) string { return strings.ReplaceAll(err.Error(), "\n", "; ") }
+	note := ""
+	if err := m.share(); errors.Is(err, ErrBothKept) {
+		note = oneLine(err)
+		tell(errOut, note)
+	} else if err != nil {
+		failed(fmt.Sprintf("the conversation is not shared with %s: %s", m.ToName, oneLine(err)), !m.Stays)
+		return 1
 	}
-	say(why + ": the conversation goes on on " + m.FromName)
-	code, up := m.agent(m.Old, m.From, in, out, errOut, limit, "")
+	code, up := m.agent(in, out, errOut, limit, note)
 	if up || code == 0 {
 		return code
 	}
-	tell(errOut, fmt.Sprintf("it ended there too (exit %d)", code))
-	return leave(code)
+	why := fmt.Sprintf("claude ended at once (exit %d)", code)
+	if note != "" {
+		why += "; " + note
+	}
+	failed(why, !m.Stays)
+	return code
 }
 
 // share moves the conversation into the agent's home and gives the new
@@ -162,13 +165,13 @@ func (m Move) share() error {
 	return kept
 }
 
-// agent runs argv in this terminal until it ends, and tells if it was up:
-// Claude Code writes sessions/<pid>.json in its config folder as it starts,
-// before it opens the conversation, so it has to stay for a while after
-// that; one that ran for settle counts too. It makes the file mark then, or
-// when the agent ended well.
-func (m Move) agent(argv []string, folder string, in io.Reader, out, errOut io.Writer, limit moveTimes, mark string) (code int, up bool) {
-	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // the service wrote the command
+// agent runs the new agent in this terminal until it ends, and tells if it
+// was up: Claude Code writes sessions/<pid>.json in its config folder as it
+// starts, before it opens the conversation, so it has to stay for a while
+// after that; one that ran for settle counts too. It makes the file Up
+// then, or when the agent ended well, with note in it.
+func (m Move) agent(in io.Reader, out, errOut io.Writer, limit moveTimes, note string) (code int, up bool) {
+	cmd := exec.Command(m.New[0], m.New[1:]...) //nolint:gosec // the service wrote the command
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, errOut
 	began := time.Now()
 	if err := cmd.Start(); err != nil {
@@ -182,15 +185,15 @@ func (m Move) agent(argv []string, folder string, in io.Reader, out, errOut io.W
 	}()
 	said := false
 	markUp := func() {
-		if up = true; mark != "" && !said {
+		if up = true; !said {
 			said = true
-			if err := os.WriteFile(mark, nil, 0o600); err != nil {
+			if err := os.WriteFile(m.Up, []byte(note), 0o600); err != nil {
 				tell(errOut, err.Error())
 			}
 		}
 	}
 	var seen time.Time // when the agent's file was there first
-	file := filepath.Join(folder, "sessions", strconv.Itoa(cmd.Process.Pid)+".json")
+	file := filepath.Join(m.To, "sessions", strconv.Itoa(cmd.Process.Pid)+".json")
 	look := time.NewTicker(100 * time.Millisecond)
 	defer look.Stop()
 	for {

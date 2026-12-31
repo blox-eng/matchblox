@@ -257,10 +257,10 @@ func TestAnAgentCannotMarkItsFolderChosen(t *testing.T) {
 	}
 }
 
-func TestAMoveThatGoesBackLeavesNoTrust(t *testing.T) {
+func TestAMoveThatFailsLeavesNoTrust(t *testing.T) {
 	s, _, home, work := moveTest(t)
 	s.IsDir = nil
-	paneWord = func(m accounts.Move) (string, string) { return m.Report, "it went back" }
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "claude ended at once (exit 1)" }
 	dir := realPath(t.TempDir())
 	side := prepared(t, home, "claude", "side")
 	signedIn(t, filepath.Join(side, ".claude.json"), "alice@side.example", "a3")
@@ -271,7 +271,7 @@ func TestAMoveThatGoesBackLeavesNoTrust(t *testing.T) {
 	snap := moveSnap()
 	snap.Sessions[0].AccountDir, snap.Sessions[0].Cwd = side, dir
 	s.publish(snap, func(state.Doc) {})
-	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "it went back" || trusts(t, work, dir) {
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "work did not start on work: claude ended at once (exit 1)." || trusts(t, work, dir) {
 		t.Errorf("err %q, trusted %v", res.Err, trusts(t, work, dir))
 	}
 }

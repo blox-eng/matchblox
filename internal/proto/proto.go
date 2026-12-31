@@ -643,6 +643,9 @@ const (
 	NotCopied = "not copied: "
 	// CopyGoesOn is the note of a copy that has not ended.
 	CopyGoesOn = "the copy is not complete: it goes on at the next start"
+	// BothKept ends the note of a switch to another account that found two
+	// files of the conversation that differ: each is kept.
+	BothKept = "both are kept"
 	// RecordWritten is the note of a switch whose agent wrote its task
 	// record for it.
 	RecordWritten = "record written for this switch"
@@ -669,8 +672,8 @@ func Notes(prefix string, items []string) []string {
 
 // StartNotes are the skips of r when r has no error and every skip is a
 // note of a start on an account (NotLinked, StillShared, NotCopied,
-// CopyGoesOn) or of a switch's record (RecordWritten, NotRefreshed): the
-// act ran all the same.
+// CopyGoesOn), of a switch's record (RecordWritten, NotRefreshed) or of a
+// switch's conversation (BothKept): the act ran all the same.
 func StartNotes(r Result) ([]string, bool) {
 	if r.Err != "" || len(r.Skipped) == 0 {
 		return nil, false
@@ -692,7 +695,7 @@ func isStartNote(k string) bool {
 			return true
 		}
 	}
-	return false
+	return strings.HasSuffix(k, BothKept)
 }
 
 // News asks for the news of the match in Pane, at the hook Event.

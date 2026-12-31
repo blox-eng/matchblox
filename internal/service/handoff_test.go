@@ -1178,25 +1178,303 @@ func TestAFinishedHandOffFreesThePane(t *testing.T) {
 	}
 }
 
-func TestAMoveThatFailsGoesBack(t *testing.T) {
-	r := handoffTest(t)
-	paneWord = func(m accounts.Move) (string, string) { return m.Report, "work is not signed in: it went back" }
-	id := started(t, r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"now"}`))
-	r.ended(t, "%1")
-	got := r.records()
-	if len(got) != 1 || got[0].ID != id || !got[0].Back || got[0].Err != "work is not signed in: it went back" {
-		t.Fatalf("the record = %+v, want it back with the move's report", got)
-	}
-	// The old agent runs again, as another process: the record stays.
+// moveFailures are what a move's pane says when its agent did not start on
+// the new account. With the second the conversation never reached it.
+var moveFailures = map[string]string{
+	"the agent ended at once":         "claude ended at once (exit 1)",
+	"the conversation was not shared": "the conversation is not shared with work: rename a b: not a directory",
+}
+
+// failedMove hands the session in %1, as hearth-api, to the account work,
+// where its agent does not start for why: the record has its error, and the
+// pane holds no agent. when is the hand off's time.
+func (r *handoffRig) failedMove(t *testing.T, why, when string) string {
+	t.Helper()
 	snap := moveSnap()
-	snap.Sessions[0].PID = 301
-	r.s.publish(snap, func(state.Doc) {})
-	r.s.watchHandoffs(time.Now().Add(time.Hour))
-	if got := r.records(); len(got) != 1 || got[0].ID != id || !got[0].Back || got[0].Err == "" {
-		t.Fatalf("while the old agent runs again: %+v", got)
+	snap.Sessions[0].Name = "hearth-api"
+	if when == proto.HandoffNow {
+		snap.Sessions[0].Busy, snap.Sessions[0].Status = true, "busy"
 	}
-	if r.s.handingOff("%1") {
-		t.Error("the hand off that went back still holds the pane")
+	r.s.publish(snap, func(state.Doc) {})
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, why }
+	id := started(t, r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"`+when+`"}`))
+	r.ended(t, "%1")
+	r.deadPane()
+	r.s.watchHandoffs(time.Now())
+	want := "hearth-api did not start on work: " + why + "."
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Err != want {
+		t.Fatalf("the record = %+v, want %s with %q", got, id, want)
+	}
+	return id
+}
+
+// retry sends the desk's chat-retry for the record id.
+func (r *handoffRig) retry(t *testing.T, id string) proto.Result {
+	t.Helper()
+	return r.s.chatAct(t.Context(), r.desk, "", proto.Act{ID: id, RecID: proto.ChatRetryAct, Person: true})
+}
+
+// lastMove is the move the last step ran in its pane.
+func (r *handoffRig) lastMove(t *testing.T) accounts.Move {
+	t.Helper()
+	ran := r.launches()
+	return movedOnce(t, ran[len(ran)-1:])
+}
+
+func TestAFailedStartDoesNotGoBack(t *testing.T) {
+	for name, why := range moveFailures {
+		r := handoffTest(t)
+		asked := r.keeps()
+		id := r.failedMove(t, why, proto.HandoffAfter)
+		got := r.records()[0]
+		if got.Back || got.Step != 3 || got.Kind != proto.HandoffAccount || got.Name != "hearth-api" {
+			t.Errorf("%s: the record = %+v", name, got)
+		}
+		// One respawn, the move's: nothing started in its place.
+		if ran := r.launches(); len(ran) != 1 || !r.lastMove(t).Stays {
+			t.Errorf("%s: ran %q, want only the move, in a pane that stays", name, ran)
+		}
+		if kept := *asked; !slices.Equal(kept, []string{"%1 true"}) {
+			t.Errorf("%s: the pane's keep = %q, want it kept with the reason on it", name, kept)
+		}
+		if r.s.handingOff("%1") {
+			t.Errorf("%s: the hand off that failed still holds the pane", name)
+		}
+		// It stays on the list while no agent runs there.
+		r.s.watchHandoffs(time.Now().Add(handoffKeep - time.Minute))
+		if got := r.records(); len(got) != 1 || got[0].ID != id {
+			t.Errorf("%s: later the records = %+v", name, got)
+		}
+		// An agent the builder started there ends it.
+		r.newAgent()
+		r.s.watchHandoffs(time.Now())
+		if got := r.records(); len(got) != 0 {
+			t.Errorf("%s: with an agent in the pane the records = %+v", name, got)
+		}
+	}
+}
+
+func TestStartItAgainOnTheOldAccount(t *testing.T) {
+	for name, why := range moveFailures {
+		r := handoffTest(t)
+		asked := r.keeps()
+		id := r.failedMove(t, why, proto.HandoffAfter)
+		if res := r.restart(t, id); res.Err != "" {
+			t.Fatalf("%s: the restart: %+v", name, res)
+		}
+		ran := r.launches()
+		want := []string{"env", "-u", "CLAUDE_CONFIG_DIR", "claude", "--resume", moveID, "--name", "hearth-api"}
+		if len(ran) != 2 || !slices.Contains(ran[1], "respawn-pane") || !slices.Equal(ran[1][len(ran[1])-len(want):], want) {
+			t.Fatalf("%s: ran %q, want one more respawn that ends with %q", name, ran, want)
+		}
+		if got := r.records(); len(got) != 0 {
+			t.Errorf("%s: the records after the restart = %+v", name, got)
+		}
+		if kept := *asked; !slices.Equal(kept, []string{"%1 true", "%1 false"}) {
+			t.Errorf("%s: the pane's keep = %q", name, kept)
+		}
+	}
+}
+
+func TestTryTheNewAccountAgain(t *testing.T) {
+	for name, why := range moveFailures {
+		r := handoffTest(t)
+		r.keeps()
+		id := r.failedMove(t, why, proto.HandoffAfter)
+		paneWord = func(m accounts.Move) (string, string) { return m.Up, "" }
+		if res := r.retry(t, id); res.Err != "" {
+			t.Fatalf("%s: the retry: %+v", name, res)
+		}
+		ran := r.launches()
+		if i := slices.Index(ran[len(ran)-1], "-c"); len(ran) != 2 || !slices.Contains(ran[1], "respawn-pane") || !slices.Contains(ran[1], "%1") || i < 0 || ran[1][i+1] != "/work/app" {
+			t.Fatalf("%s: ran %q, want one more respawn of %%1 in /work/app", name, ran)
+		}
+		m := r.lastMove(t)
+		at := slices.Index(m.New, "claude")
+		if m.To != r.work || m.Conversation != moveID || m.OldPID != 101 || !m.Stays || at < 0 || !slices.Equal(m.New[at:], []string{"claude", "--resume", moveID}) ||
+			!slices.Contains(m.New, "CLAUDE_CONFIG_DIR="+r.work) || !slices.Contains(m.New, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1") {
+			t.Errorf("%s: the move = %+v", name, m)
+		}
+		eventually(t, "the record says that the agent starts", func() bool {
+			got := r.records()
+			return len(got) == 1 && got[0].ID == id && got[0].Err == "" && got[0].Step == 3
+		})
+		snap := moveSnap()
+		snap.Sessions[0].PID = 201
+		r.s.publish(snap, func(state.Doc) {})
+		r.s.watchHandoffs(time.Now())
+		if got := r.records(); len(got) != 0 {
+			t.Errorf("%s: with the agent up the records = %+v", name, got)
+		}
+	}
+}
+
+// A turn the first try cut is still cut: the agent never got its line.
+func TestTryAgainSendsTheLineOfACutTurn(t *testing.T) {
+	r := handoffTest(t)
+	id := r.failedMove(t, moveFailures["the agent ended at once"], proto.HandoffNow)
+	if first := r.lastMove(t); first.New[len(first.New)-1] != lineOfACutTurn {
+		t.Fatalf("the first try runs %q, want the line", first.New)
+	}
+	paneWord = func(m accounts.Move) (string, string) { return m.Up, "" }
+	if res := r.retry(t, id); res.Err != "" {
+		t.Fatalf("the retry: %+v", res)
+	}
+	if m := r.lastMove(t); m.New[len(m.New)-1] != lineOfACutTurn {
+		t.Errorf("the second try runs %q, want the line", m.New)
+	}
+	eventually(t, "the second try ends", func() bool { got := r.records(); return len(got) == 1 && got[0].Step == 3 })
+}
+
+// A second failure is a failure like the first: both ways on are still there.
+func TestTryAgainThatFailsSaysSoAgain(t *testing.T) {
+	r := handoffTest(t)
+	id := r.failedMove(t, "claude ended at once (exit 1)", proto.HandoffAfter)
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "claude ended at once (exit 2)" }
+	if res := r.retry(t, id); res.Err != "" {
+		t.Fatalf("the retry: %+v", res)
+	}
+	eventually(t, "the record says why the second try failed", func() bool {
+		got := r.records()
+		return len(got) == 1 && got[0].ID == id && got[0].Err == "hearth-api did not start on work: claude ended at once (exit 2)."
+	})
+	if res := r.restart(t, id); res.Err != "" || len(r.launches()) != 3 {
+		t.Fatalf("the restart after two tries: %+v, ran %q", res, r.launches())
+	}
+}
+
+func TestTryAgainIsRefusedWhenItCannotRun(t *testing.T) {
+	r := handoffTest(t)
+	refused := func(what, id, want string) {
+		t.Helper()
+		before := len(r.launches())
+		if res := r.retry(t, id); res.Err != want || !res.Refused {
+			t.Fatalf("a retry %s: %+v, want %q", what, res, want)
+		}
+		if ran := r.launches()[before:]; len(ran) != 0 {
+			t.Fatalf("a retry %s ran %q", what, ran)
+		}
+	}
+	refused("of no record", "0123456789ab", notOnList)
+
+	// Another agent did not start: its record has no account to try again.
+	id := r.failed(t, nil)
+	refused("of a hand off to another agent", id, "Only a switch to another account is tried again. Hand off again.")
+	if res := r.cancel(t, id); res.Err != "" {
+		t.Fatalf("the dismiss: %+v", res)
+	}
+
+	id = r.failedMove(t, "claude ended at once (exit 1)", proto.HandoffAfter)
+	r.rests()
+	refused("with an agent in the pane", id, agentRuns)
+	r.deadPane()
+	r.tmuxLists(false)
+	refused("of a pane that runs a command now", id, "Something still runs in this pane. Stop it in the terminal, then start again.")
+	r.tmuxLists(true)
+
+	// The account holds the session's login by now.
+	signedIn(t, filepath.Join(r.work, ".claude.json"), "alice@home.example", "a1")
+	refused("to an account of the same login", id, "Same login as default. The limits are the same. Sign work in to another login: Machine › Accounts.")
+	signedIn(t, filepath.Join(r.work, ".claude.json"), "alice@work.example", "a2")
+
+	// While a try runs, a second one starts nothing.
+	paneWord = func(accounts.Move) (string, string) { return "", "" }
+	if res := r.retry(t, id); res.Err != "" {
+		t.Fatalf("the retry: %+v", res)
+	}
+	refused("while a try runs", id, handOffRuns)
+	if err := os.WriteFile(r.lastMove(t).Up, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the try ends", func() bool { got := r.records(); return len(got) == 1 && got[0].Step == 3 })
+}
+
+// handOffLines are the lines of the standard error said that tell of a hand
+// off, each without what they all begin with.
+func handOffLines(t *testing.T, said, begin string) []string {
+	t.Helper()
+	var out []string
+	for line := range strings.Lines(said) {
+		if strings.ContainsAny(strings.TrimSuffix(line, "\n"), "\x1b\r") || !strings.HasPrefix(line, "matchblox: ") {
+			t.Errorf("the standard error has the line %q", line)
+		}
+		if rest, ok := strings.CutPrefix(line, "matchblox: hand off "); ok {
+			if rest, ok = strings.CutPrefix(rest, begin); !ok {
+				t.Errorf("the line %q does not begin with %q", line, begin)
+			}
+			out = append(out, strings.TrimSuffix(rest, "\n"))
+		}
+	}
+	return out
+}
+
+// Hostile: a session's name comes from a session. One with a line break or
+// an escape sequence is one line of the log all the same.
+func TestAHandOffWritesItsSteps(t *testing.T) {
+	const name, shown = "hearth\napi\x1b[2J", "hearthapi[2J"
+	rig := func() *handoffRig {
+		r := handoffTest(t)
+		snap := moveSnap()
+		snap.Sessions[0].Name = name
+		r.s.publish(snap, func(state.Doc) {})
+		return r
+	}
+	toWork := `{"agent":"claude","account":"work","when":"after"}`
+
+	r := rig()
+	said := stderrOf(t, func() {
+		started(t, r.handOff(t, "%1", toWork))
+		r.ended(t, "%1")
+	})
+	if got, want := handOffLines(t, said, shown+" (%1) to claude on work: "), []string{"starts", "step 1", "step 2", "step 3", "done"}; !slices.Equal(got, want) {
+		t.Errorf("a switch to another account wrote %q, want %q", got, want)
+	}
+
+	r = rig()
+	said = stderrOf(t, func() {
+		started(t, r.handOff(t, "%1", toCodex))
+		r.ended(t, "%1")
+	})
+	if got, want := handOffLines(t, said, shown+" (%1) to codex on default: "), []string{"starts", "step 1", "step 2", "step 3", "done"}; !slices.Equal(got, want) {
+		t.Errorf("a hand off to another agent wrote %q, want %q", got, want)
+	}
+	// Its switch is done, and then the new agent does not show.
+	said = stderrOf(t, func() {
+		r.deadPane()
+		r.s.watchHandoffs(time.Now())
+	})
+	if got, want := handOffLines(t, said, shown+" (%1) to codex on default: "), []string{"failed: " + codexDidNotStart}; !slices.Equal(got, want) {
+		t.Errorf("a new agent that did not start wrote %q, want %q", got, want)
+	}
+
+	r = rig()
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "claude ended at once (exit 1)" }
+	var id string
+	said = stderrOf(t, func() {
+		id = started(t, r.handOff(t, "%1", toWork))
+		r.ended(t, "%1")
+	})
+	failed := "failed: " + shown + " did not start on work: claude ended at once (exit 1)."
+	if got, want := handOffLines(t, said, shown+" (%1) to claude on work: "), []string{"starts", "step 1", failed}; !slices.Equal(got, want) {
+		t.Errorf("a switch that failed wrote %q, want %q", got, want)
+	}
+	r.deadPane()
+	said = stderrOf(t, func() {
+		if res := r.retry(t, id); res.Err != "" {
+			t.Fatalf("the retry: %+v", res)
+		}
+		eventually(t, "the second try failed", func() bool { got := r.records(); return len(got) == 1 && got[0].Step == 3 })
+	})
+	if got, want := handOffLines(t, said, shown+" (%1) to claude on work: "), []string{"tries again", failed}; !slices.Equal(got, want) {
+		t.Errorf("a second try wrote %q, want %q", got, want)
+	}
+	said = stderrOf(t, func() {
+		if res := r.restart(t, id); res.Err != "" {
+			t.Fatalf("the restart: %+v", res)
+		}
+	})
+	if got, want := handOffLines(t, said, shown+" (%1) to claude on default: "), []string{"starts again", "done"}; !slices.Equal(got, want) {
+		t.Errorf("a start on the old account wrote %q, want %q", got, want)
 	}
 }
 
@@ -1265,12 +1543,12 @@ func TestRestartIsRefusedWhileAnAgentRuns(t *testing.T) {
 			t.Fatalf("a restart %s ran %q", what, ran)
 		}
 	}
-	// A move that went back: the old agent runs.
-	paneWord = func(m accounts.Move) (string, string) { return m.Report, "it went back" }
+	// A move that failed, and then an agent the builder started there.
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "claude ended at once (exit 1)" }
 	id := started(t, r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"now"}`))
 	r.ended(t, "%1")
 	r.rests()
-	refused("of a move that went back", id, agentRuns)
+	refused("of a move that failed, with an agent in the pane", id, agentRuns)
 	if res := r.cancel(t, id); res.Err != "" {
 		t.Fatalf("the dismiss: %+v", res)
 	}
@@ -1472,8 +1750,8 @@ func TestRestartAfterAMissedSampleIsRefused(t *testing.T) {
 			t.Fatalf("a restart %s ran %q", what, ran)
 		}
 	}
-	// A move that went back: the old agent runs, and one sample misses it.
-	paneWord = func(m accounts.Move) (string, string) { return m.Report, "it went back" }
+	// A move that failed, and one sample that missed.
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "claude ended at once (exit 1)" }
 	id := started(t, r.handOff(t, "%1", `{"agent":"claude","account":"work","when":"now"}`))
 	r.ended(t, "%1")
 	r.rests()

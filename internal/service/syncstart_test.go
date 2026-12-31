@@ -155,7 +155,13 @@ func TestABrokenHomeConfigStopsNoStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			said := stderrOf(t, start) // start fails the test when it does not run
-			if n := strings.Count(said, "matchblox: the MCP servers and trusted folders did not reach "); n != 1 || strings.Count(said, "\n") != 1 || !strings.Contains(said, folder) {
+			other := 0                 // the lines that are not a hand off's steps
+			for line := range strings.Lines(said) {
+				if !strings.HasPrefix(line, "matchblox: hand off ") {
+					other++
+				}
+			}
+			if n := strings.Count(said, "matchblox: the MCP servers and trusted folders did not reach "); n != 1 || other != 1 || !strings.Contains(said, folder) {
 				t.Errorf("the standard error = %q, want one line that names %s", said, folder)
 			}
 			if strings.Contains(said, "alice@home.example") {

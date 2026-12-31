@@ -413,10 +413,13 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 // 1 before the record refresh, 2 before the respawn, 3 once it ran. To
 // another account: 1 before the respawn, 2 and 3 once the agent is up on
 // it. allow, when not nil, is asked right before the respawn: its
-// error refuses the switch, and the old agent runs on. back, when not nil,
-// runs for a move that went back: the old agent started again. The caller
-// holds the pane's claim (claimSwitch) until it returns.
-func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int), allow func() error, back func()) proto.Result {
+// error refuses the switch, and the old agent runs on. stopped, when not
+// nil, belongs to a record that keeps the pane, and runs for a move that
+// failed after the old agent ended: no agent runs in the pane. The caller
+// holds the pane's claim (claimSwitch) until it returns. Once the switch
+// is past its first checks, its start, each step and its end or failure
+// are a line of the standard error each.
+func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act, step func(int), allow func() error, stopped func()) (res proto.Result) {
 	if step == nil {
 		step = func(int) {}
 	}
@@ -486,6 +489,20 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 	}
 	if word != "" && !n.Anyway {
 		return refuseText(x.Name + " " + word + ": y again switches it mid-turn")
+	}
+	log := func(what string) { handoffLog(x, n.Agent, cmp.Or(n.On, n.Account), what) }
+	log("starts")
+	defer func() {
+		if res.Err != "" {
+			log("failed: " + res.Err)
+		} else {
+			log("done")
+		}
+	}()
+	shown := step
+	step = func(n int) {
+		log(fmt.Sprintf("step %d", n))
+		shown(n)
 	}
 	if !move {
 		step(1)
@@ -567,7 +584,7 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 	if move {
 		// This read is the one the respawn acts on. A prompt that waits is
 		// cut like a turn: what it asked for did not run.
-		if argv, bundle, from, err = s.moveLaunch(x, login, acct, inTurn); err != nil {
+		if argv, bundle, from, err = s.moveLaunch(x, login, acct, inTurn, stopped != nil && s.KeepPane != nil); err != nil {
 			return refuse(err)
 		}
 	}
@@ -604,7 +621,6 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 		}
 	}
 	s.mu.Unlock()
-	var res proto.Result
 	barred := allow()
 	switch {
 	case barred != nil:
@@ -662,16 +678,33 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 	s.cur.Queue = s.queue.Items()
 	s.mu.Unlock()
 	if move {
-		var wentBack bool
-		if res.Err, wentBack = s.moved(ctx, bundle, x.Name, login, func() { step(2); step(3) }); wentBack {
+		why, note, failed := s.moved(ctx, bundle, x.Name, login, func() { step(2); step(3) })
+		res.Err = why
+		if note != "" {
+			log(note)
+			res.Skipped = append(res.Skipped, note)
+		}
+		if failed {
 			untrust()
-			if back != nil {
-				back()
+			if stopped != nil {
+				stopped()
 			}
 		}
 	}
 	s.sampleSoon()
 	return res
+}
+
+// handoffLog writes one line of x's hand off to agent on account ("": the
+// one it was last started on) to the standard error, which the user unit
+// keeps in its journal. A name and a reason come from a session: none may
+// end the line or draw on the terminal that shows the log.
+func handoffLog(x sample.Session, agent, account, what string) {
+	to := agent
+	if account != "" {
+		to += " on " + account
+	}
+	fmt.Fprintf(os.Stderr, "matchblox: hand off %s (%s) to %s: %s\n", logWord(x.Name), logWord(x.Pane), logWord(to), logWord(what))
 }
 
 // hiddenFolder is the refusal of a switch whose session shows matchblox

@@ -1,11 +1,13 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -461,7 +463,7 @@ func (s *Service) watchHandoffs(now time.Time) {
 		case run.info.Err != "" && now.Sub(run.failedAt) >= handoffKeep:
 			// A terminal opens by a failed record's id: not for ever.
 			ended = append(ended, s.dropHandoffLocked(run))
-		case run.info.Step != 3 || !returned || run.info.Back:
+		case run.info.Step != 3 || !returned:
 		case agent && (x.PID != run.old.PID || x.Start != run.old.Start):
 			// The new agent, seen after the limit too: no row says it did
 			// not start while it runs.
@@ -481,11 +483,15 @@ func (s *Service) watchHandoffs(now time.Time) {
 	}
 	for _, run := range failed {
 		lines := s.paneTail(run.info.Pane)
+		said := false
 		s.changeHandoff(run, func(h *proto.HandoffRecord) {
-			if h.Err == "" {
+			if said = h.Err == ""; said {
 				h.Err, h.Lines = sample.AgentLabel(h.To.Agent)+" did not start.", lines
 			}
 		})
+		if said {
+			handoffLog(run.old, run.info.To.Agent, run.info.To.Account, "failed: "+sample.AgentLabel(run.info.To.Agent)+" did not start.")
+		}
 	}
 }
 
@@ -533,62 +539,179 @@ func (s *Service) failedHandoffPane(id string) (sample.Session, bool) {
 	return sample.Session{}, false
 }
 
+// failedHandoff is the failed hand off with the record id in pane, which
+// holds no agent, for an act that starts one there. It is refused while an
+// agent runs in the pane, and while the hand off may still bring its own.
+// The last sample is one word for that, and it is seconds old: a sample
+// that missed refuses, and startIn reads tmux again right before the
+// respawn. The caller holds the pane (holdPane): of two taps, one starts
+// an agent.
+func (s *Service) failedHandoff(id, pane string) (run *handoffRun, old sample.Session, refusal string) {
+	s.mu.Lock()
+	run = s.handoffs[pane]
+	if run == nil || run.info.ID != id {
+		s.mu.Unlock()
+		return nil, old, notOnList
+	}
+	old = run.old
+	failed := run.info.Err != ""
+	_, agent := s.sessionAtLocked(pane)
+	missed := s.sampleMissedLocked()
+	s.mu.Unlock()
+	switch {
+	case missed: // every pane would look empty
+		return nil, old, handoffUnread
+	case agent:
+		return nil, old, handoffAgentRuns
+	case !failed:
+		return nil, old, handoffRuns
+	case s.agentBin(old.Agent) == "":
+		return nil, old, old.Agent + " is not installed here"
+	case old.Cwd == "":
+		return nil, old, hiddenFolder(old.Name)
+	}
+	return run, old, ""
+}
+
+// startIn respawns pane, which the sample saw no agent in, with argv in
+// old's folder, and tells if it ran. No guard of a step says that a pane
+// runs nothing: tmux says it here. before runs once tmux said so, right
+// before the respawn.
+func (s *Service) startIn(ctx context.Context, pane string, old sample.Session, argv []string, before func()) (res proto.Result, ran bool) {
+	act := advice.Action{Label: "restart", Steps: mux.Tmux{}.Respawn(pane, old.Cwd, nil, argv)}
+	if runs, err := s.paneRuns(pane); err != nil {
+		return refuse(err), false
+	} else if runs {
+		// A start that hangs, or a shell.
+		return refuseText(handoffPaneRuns), false
+	}
+	before()
+	res = s.Actions.Do(ctx, act, "")
+	return res, res.Err == "" && len(res.Ran) == len(act.Steps)
+}
+
 // restartHandoff starts the old agent of the failed hand off with the
 // record id again in its pane, with its conversation, on its account and
-// in its folder, and drops the record. It is refused while an agent runs
-// in the pane, and while the hand off may still bring its own. The last
-// sample is one word for that, and it is seconds old: a sample that missed
-// refuses, and tmux is read again right before the respawn.
+// in its folder, and drops the record.
 func (s *Service) restartHandoff(ctx context.Context, id string) proto.Result {
 	pane, ok := s.handoffPane(id)
 	if !ok {
 		return refuseText(notOnList)
 	}
-	// In the pane's hold: of two taps, one starts the agent.
 	unlock := s.holdPane(pane)
 	defer unlock()
-	s.mu.Lock()
-	run := s.handoffs[pane]
-	if run == nil || run.info.ID != id {
-		s.mu.Unlock()
-		return refuseText(notOnList)
+	run, old, refusal := s.failedHandoff(id, pane)
+	if refusal != "" {
+		return refuseText(refusal)
 	}
-	old, failed := run.old, run.info.Err != ""
-	_, agent := s.sessionAtLocked(pane)
-	missed := s.sampleMissedLocked()
-	s.mu.Unlock()
-	bin := s.agentBin(old.Agent)
-	switch {
-	case missed: // every pane would look empty
-		return refuseText(handoffUnread)
-	case agent:
-		return refuseText(handoffAgentRuns)
-	case !failed:
-		return refuseText(handoffRuns)
-	case bin == "":
-		return refuseText(old.Agent + " is not installed here")
-	case old.Cwd == "":
-		return refuseText(hiddenFolder(old.Name))
-	}
-	act := advice.Action{Label: "restart", Steps: mux.Tmux{}.Respawn(pane, old.Cwd, nil, s.restartArgv(old, bin))}
-	// No guard of a step says that a pane runs nothing: tmux says it here.
-	if runs, err := s.paneRuns(pane); err != nil {
-		return refuse(err)
-	} else if runs {
-		// The sample saw no agent there: a start that hangs, or a shell.
-		return refuseText(handoffPaneRuns)
-	}
-	s.syncConfig(old.Agent, old.AccountDir) // what did not come is on the standard error
-	res := s.Actions.Do(ctx, act, "")
-	if res.Err != "" || len(res.Ran) < len(act.Steps) {
+	log := func(what string) { handoffLog(old, old.Agent, run.info.From.Account, what) }
+	began := false
+	res, ran := s.startIn(ctx, pane, old, s.restartArgv(old, s.agentBin(old.Agent)), func() {
+		began = true
+		log("starts again")
+		s.syncConfig(old.Agent, old.AccountDir) // what did not come is on the standard error
+	})
+	if !ran {
+		if began {
+			log("failed: " + cmp.Or(res.Err, strings.Join(res.Skipped, "; ")))
+		}
 		return res
 	}
+	log("done")
 	s.mu.Lock()
 	giveBack := s.dropHandoffLocked(run)
 	s.mu.Unlock()
 	giveBack()
 	s.broadcast()
 	s.sampleSoon()
+	return res
+}
+
+// handoffNoRetry refuses a second try of a hand off to another agent: its
+// record has no conversation that goes on.
+const handoffNoRetry = "Only a switch to another account is tried again. Hand off again."
+
+// retryHandoff tries the switch of the failed hand off with the record id
+// again: the same conversation in its pane, on the account the record
+// names. It answers once the pane runs the move, and the record says what
+// comes of it, as it did the first time.
+func (s *Service) retryHandoff(ctx context.Context, id string) proto.Result {
+	pane, ok := s.handoffPane(id)
+	if !ok {
+		return refuseText(notOnList)
+	}
+	unlock := s.holdPane(pane)
+	defer unlock()
+	run, old, refusal := s.failedHandoff(id, pane)
+	if refusal != "" {
+		return refuseText(refusal)
+	}
+	to := run.info.To
+	if run.info.Kind != proto.HandoffAccount {
+		return refuseText(handoffNoRetry)
+	}
+	// What the account holds may have changed since the first try.
+	_, acct, err := s.pickedAccount(proto.SwitchAgent{Agent: to.Agent, On: to.Account})
+	if err == nil {
+		err = s.checkMove(old, to.Account, acct)
+	}
+	if err != nil {
+		return refuseUnlessRead(err)
+	}
+	if acct != nil {
+		free, err := s.holdAccount(to.Agent, acct)
+		if err != nil {
+			return refuseUnlessRead(err)
+		}
+		defer free()
+	}
+	// The first try cut the turn, and its agent never got the line.
+	argv, dir, _, err := s.moveLaunch(old, to.Account, acct, !atRest(old), s.KeepPane != nil)
+	if err != nil {
+		return refuse(err)
+	}
+	log := func(what string) { handoffLog(old, to.Agent, to.Account, what) }
+	began := false
+	res, ran := s.startIn(ctx, pane, old, argv, func() {
+		began = true
+		log("tries again")
+		s.syncAccount(to.Agent, acct) // what did not come is on the standard error
+	})
+	if !ran {
+		_ = os.RemoveAll(dir)
+		if began {
+			log("failed: " + cmp.Or(res.Err, strings.Join(res.Skipped, "; ")))
+		}
+		return res
+	}
+	s.changeHandoff(run, func(h *proto.HandoffRecord) {
+		h.Err, h.Lines, h.Step = "", nil, 1
+		run.failedAt = time.Time{}
+	})
+	s.mu.Lock()
+	life := s.life
+	s.mu.Unlock()
+	if life == nil { // no Run: a test's service
+		life = context.WithoutCancel(ctx)
+	}
+	go func() {
+		why, note, _ := s.moved(life, dir, old.Name, to.Account, func() {})
+		if note != "" {
+			log(note)
+		}
+		if why != "" {
+			log("failed: " + why)
+		} else {
+			log("done")
+		}
+		at := s.now()
+		s.changeHandoff(run, func(h *proto.HandoffRecord) {
+			// Step 3 with no error waits for the sample to see the agent.
+			h.Err, h.Step = why, 3
+			run.at3 = at
+		})
+		s.sampleSoon()
+	}()
 	return res
 }
 
@@ -661,8 +784,10 @@ func (run *handoffRun) switchOf() proto.SwitchAgent {
 }
 
 // runHandoff runs the switch of run and keeps its record in step. The
-// record stays when the switch returned: with its error, and Back for a
-// move that went back, or in step 3 until watchHandoffs sees the new agent.
+// record stays when the switch returned: with its error, or in step 3 until
+// watchHandoffs sees the new agent. A move that failed after the old agent
+// ended keeps its pane too, with the move's words on it: no agent runs
+// there, and the record offers both ways on (restartHandoff, retryHandoff).
 func (s *Service) runHandoff(ctx context.Context, run *handoffRun) {
 	defer close(run.done)
 	x := run.old
@@ -678,7 +803,7 @@ func (s *Service) runHandoff(ctx context.Context, run *handoffRun) {
 		return
 	}
 	defer release()
-	back := false
+	stopped := false
 	res := s.switchAgentSteps(ctx, x.Pane, proto.Act{Text: string(body), Confirm: "y", FromPlaced: true, Console: true},
 		func(step int) {
 			if step == run.info.Step { // only this run writes it
@@ -696,10 +821,15 @@ func (s *Service) runHandoff(ctx context.Context, run *handoffRun) {
 			}
 			s.keepPane(run, true)
 			return nil
-		}, func() { back = true })
-	if res.Err != "" {
-		// The old agent runs, or went back: its pane closes as before.
+		}, func() { stopped = true })
+	switch {
+	case res.Err == "":
+	case stopped:
+		// In step 3, an agent the sample sees in the pane ends the record.
+		s.changeHandoff(run, func(h *proto.HandoffRecord) { h.Err, h.Step = res.Err, 3 })
+	default:
+		// The old agent runs: its pane closes as before.
 		s.keepPane(run, false)
-		s.changeHandoff(run, func(h *proto.HandoffRecord) { h.Err, h.Back = res.Err, back })
+		s.changeHandoff(run, func(h *proto.HandoffRecord) { h.Err = res.Err })
 	}
 }

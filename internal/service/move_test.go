@@ -101,14 +101,11 @@ func TestMoveKeepsTheConversation(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(step[len(step)-1])); !os.IsNotExist(err) {
 		t.Errorf("the move's folder stays: %v", err)
 	}
-	now, before := strings.Join(m.New, " "), strings.Join(m.Old, " ")
+	now := strings.Join(m.New, " ")
 	for _, want := range []string{"CLAUDE_CONFIG_DIR=" + work, "-u ANTHROPIC_API_KEY", "claude --resume " + moveID, "MATCHBLOX_CONTEXT=" + snap.Sessions[0].MatchContext, "--add-dir " + bundle} {
 		if !strings.Contains(now, want) {
 			t.Errorf("the new agent's command lacks %q: %s", want, now)
 		}
-	}
-	if !strings.Contains(before, "-u CLAUDE_CONFIG_DIR") || !strings.Contains(before, "claude --resume "+moveID) {
-		t.Errorf("the way back = %s", before)
 	}
 	if m.From != filepath.Join(home, ".claude") || m.To != work || m.Conversation != moveID || m.Home != home || m.Project != "-work-app" {
 		t.Errorf("the move = %+v", m)
@@ -146,14 +143,14 @@ func TestTheNewAgentContinuesTheSameConversation(t *testing.T) {
 		t.Errorf("the new agent's environment = %q", m.New[:i])
 	}
 	for _, not := range []string{"--name", "--fork-session"} {
-		if slices.Contains(m.New, not) || slices.Contains(m.Old, not) {
-			t.Errorf("the conversation is resumed with %s: %q, %q", not, m.New, m.Old)
+		if slices.Contains(m.New, not) {
+			t.Errorf("the conversation is resumed with %s: %q", not, m.New)
 		}
 	}
 	// Only this resume takes the conversation of another login.
 	const quiet = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
-	if strings.Contains(strings.Join(m.Old, " "), quiet) || strings.Contains(strings.Join((*ran)[0], " "), quiet) || os.Getenv(quiet) != "" {
-		t.Errorf("%s is set past the new agent: %q, %q", quiet, m.Old, (*ran)[0])
+	if strings.Contains(strings.Join((*ran)[0], " "), quiet) || os.Getenv(quiet) != "" {
+		t.Errorf("%s is set past the new agent: %q", quiet, (*ran)[0])
 	}
 }
 
@@ -279,7 +276,7 @@ func TestTheLineIsOneArgument(t *testing.T) {
 		if n := len(step); step[n-2] != accounts.MoveRun || strings.Contains(strings.Join(step[n-3:], " "), "moved to another account") {
 			t.Errorf("%q: the pane runs %q", name, step)
 		}
-		for _, arg := range slices.Concat(m.New, m.Old) {
+		for _, arg := range m.New {
 			if strings.Contains(arg, name) {
 				t.Errorf("%q: the session's name is in the argument %q", name, arg)
 			}
@@ -315,9 +312,6 @@ func TestACutTurnGetsOneLine(t *testing.T) {
 	i := slices.Index(m.New, "claude")
 	if i < 0 || !slices.Equal(m.New[i:], []string{"claude", "--resume", "s2", lineOfACutTurn}) {
 		t.Errorf("the new agent runs %q, want it to end with the line", m.New)
-	}
-	if slices.Contains(m.Old, lineOfACutTurn) {
-		t.Errorf("the way back sends the line: %q", m.Old)
 	}
 }
 
@@ -390,13 +384,36 @@ func TestASwitchAtRestSendsNothing(t *testing.T) {
 	}
 }
 
-func TestMoveSaysWhenItFellBack(t *testing.T) {
-	s, _, _, _ := moveTest(t)
-	paneWord = func(m accounts.Move) (string, string) {
-		return m.Report, "claude ended at once on work: it goes on on default"
-	}
-	if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "it goes on on default") || res.Refused {
+// A switch from the console that fails after the stop says so. No record
+// keeps its pane, so the move waits there for a key.
+func TestAFailedStartFromTheConsoleSaysWhy(t *testing.T) {
+	s, ran, _, _ := moveTest(t)
+	snap := moveSnap()
+	snap.Sessions[0].Name = "hearth-api"
+	s.publish(snap, func(state.Doc) {})
+	paneWord = func(m accounts.Move) (string, string) { return m.Report, "claude ended at once (exit 1)" }
+	res := s.act(t.Context(), moveTo(t, "%1", "work"))
+	if res.Err != "hearth-api did not start on work: claude ended at once (exit 1)." || res.Refused {
 		t.Fatalf("%+v", res)
+	}
+	if m := movedOnce(t, *ran); m.Stays {
+		t.Error("the pane of a console's switch closes with its command, and the move waits for no key")
+	}
+}
+
+// Two files of the conversation that differ are both kept: the switch went
+// through, and its answer says so, not only its pane.
+func TestAMoveSaysWhenBothAreKept(t *testing.T) {
+	s, _, _, _ := moveTest(t)
+	note := "/h/a.jsonl and /h/a.work.jsonl differ: " + accounts.ErrBothKept.Error()
+	paneWord = func(m accounts.Move) (string, string) { return m.Up, note }
+	var res proto.Result
+	said := stderrOf(t, func() { res = s.act(t.Context(), moveTo(t, "%1", "work")) })
+	if notes, ran := proto.StartNotes(res); !ran || !slices.Contains(notes, note) {
+		t.Errorf("%+v reads as %q, ran %v: want the note %q", res, notes, ran, note)
+	}
+	if !strings.Contains(said, ": "+note+"\n") {
+		t.Errorf("the standard error lacks %q:\n%s", note, said)
 	}
 }
 

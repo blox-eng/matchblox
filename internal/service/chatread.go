@@ -45,11 +45,13 @@ func (s *Service) chatAct(ctx context.Context, cl *client, device string, a prot
 	}
 
 	// The record's own host answers for it.
-	ofRecord := a.RecID == proto.ChatHandoffCancelAct || a.RecID == proto.ChatRestartAct
+	ofRecord := a.RecID == proto.ChatHandoffCancelAct || a.RecID == proto.ChatRestartAct || a.RecID == proto.ChatRetryAct
 	switch {
 	case !ofRecord || host != "":
 	case a.RecID == proto.ChatRestartAct:
 		return s.restartHandoff(ctx, a.ID)
+	case a.RecID == proto.ChatRetryAct:
+		return s.retryHandoff(ctx, a.ID)
 	default:
 		return s.cancelHandoff(a.ID)
 	}
