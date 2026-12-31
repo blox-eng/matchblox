@@ -12,6 +12,12 @@ const (
 	AccountCopyMCP = AccountPrefix + "copy-mcp"
 )
 
+// JoinsLater is the line of an account that still keeps a history of its
+// own while a session runs on it: it joins by itself.
+func JoinsLater(name string) string {
+	return name + " joins the shared history when its sessions end."
+}
+
 // AccountAct names the account an act is about. Setup is how a new one
 // starts (accounts.Mode).
 type AccountAct struct {

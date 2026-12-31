@@ -39,6 +39,9 @@ type Login struct {
 	// SignIn is the tmux session a sign-in of it is open in.
 	SignIn string `json:"sign_in,omitempty"`
 	Err    string `json:"err,omitempty"` // why the login did not read
+	// Note is what the account's history waits for, or why it did not join
+	// the agent's home. Empty: it is shared.
+	Note string `json:"note,omitempty"`
 	// Windows are the login's last reading, taken At. Nil: none yet.
 	At      time.Time       `json:"at,omitzero"`
 	Windows []limits.Window `json:"windows,omitempty"`

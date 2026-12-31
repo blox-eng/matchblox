@@ -494,6 +494,14 @@ type Service struct {
 	headRun, restRun lone
 	// moveRun writes the new names of stored messages' sessions.
 	moveRun lone
+	// joinRun moves the history of the accounts no agent runs on into the
+	// agent's home. joinLive are the account folders sessions ran on when
+	// it last started: only the sample loop reads it. joinNotes are what
+	// the accounts that did not join say, by folder. Under joinMu.
+	joinRun   lone
+	joinLive  map[string]bool
+	joinMu    sync.Mutex
+	joinNotes map[string]string
 	// pruneRun removes old messages, last at prunedAt. Under mu.
 	pruneRun lone
 	prunedAt time.Time
@@ -781,6 +789,7 @@ func (s *Service) Serve(ctx context.Context, l net.Listener) error {
 	s.headRun.wait()
 	s.pruneRun.wait()
 	s.moveRun.wait()
+	s.joinRun.wait()
 	s.memWG.Wait()
 	if !s.typingActs.wait(typingWait) {
 		fmt.Fprintln(os.Stderr, "matchblox: an act still typed into a pane after", typingWait, "and was cut off")
@@ -903,6 +912,7 @@ func (s *Service) Run(ctx context.Context) {
 	for first := true; ; first = false {
 		s.readSpool()
 		s.publish(s.sample(), rec)
+		s.unifyWhenIdle(first)
 		s.watchHandoffs(s.now())
 		if first {
 			s.restorePockets() // the first sample names every server an agent runs on

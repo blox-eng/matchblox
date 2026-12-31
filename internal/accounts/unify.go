@@ -396,3 +396,108 @@ func copyChecked(from, to string) (err error) {
 	}
 	return os.Rename(tmp.Name(), to)
 }
+
+// Unify moves the history an account folder still keeps as its own into
+// the agent's home, each file by the rules of ShareConversation, and
+// leaves a link for each history entry, as Prepare makes for a new
+// account. The lines the account typed go behind the home's. An entry
+// that is a link to anything but its place in the home stays as it is:
+// the report and the error name it, and the others still join. A login is
+// no history and is never touched. No agent may run on the account.
+func Unify(home, agent, folder, name string) (Report, error) {
+	agent = canon(agent)
+	names, ok := history[agent]
+	if !ok {
+		return Report{}, fmt.Errorf("%s has no shared history", agent)
+	}
+	if err := realDir(folder); err != nil {
+		return Report{}, err
+	}
+	def := DefaultDir(home, agent)
+	m := newMover(folder)
+	m.name = name
+	var rep Report
+	var errs []error
+	for _, n := range names {
+		at := filepath.Join(folder, n)
+		err := m.join(def, at, n)
+		if err != nil && !errors.Is(err, ErrBothKept) {
+			rep.Skipped = append(rep.Skipped, Skip{Path: at, Why: err.Error()})
+		}
+		errs = append(errs, err)
+	}
+	return rep, errors.Join(errs...)
+}
+
+// Joined tells whether every history entry of the account folder is a link
+// to its place in the agent's home.
+func Joined(home, agent, folder string) bool {
+	agent = canon(agent)
+	for _, n := range history[agent] {
+		if done, _ := linksTo(filepath.Join(folder, n), filepath.Join(DefaultDir(home, agent), n)); !done {
+			return false
+		}
+	}
+	return true
+}
+
+// join moves the account's history entry at, named n, into def and leaves
+// the link.
+func (m mover) join(def, at, n string) error {
+	to := filepath.Join(def, n)
+	done, err := linksTo(at, to)
+	own := err == nil
+	if done || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := makeHistory(def, to); err != nil {
+		return err
+	}
+	var kept error
+	if own {
+		fi, err := os.Lstat(at)
+		switch isFile := filepath.Ext(n) != ""; {
+		case err != nil:
+			return err
+		case !isFile && fi.IsDir():
+			err = m.tree(at, to, n)
+		case isFile && fi.Mode().IsRegular():
+			err = m.lines(at, to, n)
+		default:
+			return fmt.Errorf("%s is not what %s is in the home: it stays as it is", at, n)
+		}
+		if err != nil && !errors.Is(err, ErrBothKept) {
+			return err
+		}
+		kept = err
+	}
+	return errors.Join(kept, os.Symlink(to, at))
+}
+
+// lines puts the lines of the account's file src behind the home's dst,
+// then src goes aside. Lines the home ends with already are not added
+// again: a run that was cut between the two steps runs again safely.
+func (m mover) lines(src, dst, rel string) error {
+	add, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	have, err := os.ReadFile(dst)
+	if err != nil {
+		return err
+	}
+	if len(add) > 0 && !bytes.HasSuffix(have, add) {
+		if len(have) > 0 && have[len(have)-1] != '\n' {
+			add = append([]byte("\n"), add...)
+		}
+		f, err := os.OpenFile(dst, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(add)
+		if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+			return err
+		}
+	}
+	return m.putAside(src, rel)
+}

@@ -304,3 +304,122 @@ func TestAccountCopyMCP(t *testing.T) {
 		t.Error("codex servers were copied")
 	}
 }
+
+// ownHistory gives an account folder a conversation of its own, as an
+// account made before the shared history holds.
+func ownHistory(t *testing.T, home, agent, name string) string {
+	t.Helper()
+	folder := accounts.Folder(home, agent, name)
+	writeTest(t, filepath.Join(folder, "projects", "p", "c1.jsonl"), "one\n")
+	return folder
+}
+
+func noteOf(t *testing.T, s *Service, name string) string {
+	t.Helper()
+	for _, l := range s.State().Logins {
+		if l.Agent == "claude" && l.Name == name {
+			return l.Note
+		}
+	}
+	t.Fatalf("no row of %s", name)
+	return ""
+}
+
+// sampleOn publishes a sample with n sessions on folder, then lets the
+// service join what can.
+func sampleOn(s *Service, first bool, folders ...string) {
+	snap := lifeSnap(false)
+	for i, f := range folders {
+		snap.Sessions[i].AccountDir = f
+	}
+	s.publish(snap, func(state.Doc) {})
+	s.unifyWhenIdle(first)
+	s.joinRun.wait()
+	s.publish(snap, func(state.Doc) {})
+}
+
+func TestAnAccountWithARunningAgentIsNotUnified(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "personal")
+	idle := ownHistory(t, home, "claude", "work")
+	sampleOn(s, true, folder)
+	if fi, err := os.Lstat(filepath.Join(folder, "projects")); err != nil || !fi.IsDir() {
+		t.Errorf("the history of an account with a session: %v, %v", fi, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude", "projects", "p", "c1.jsonl")); err != nil {
+		t.Errorf("the account with no session did not join at the start: %v", err)
+	}
+	if !accounts.Joined(home, "claude", idle) || accounts.Joined(home, "claude", folder) {
+		t.Errorf("joined: idle %v, live %v", accounts.Joined(home, "claude", idle), accounts.Joined(home, "claude", folder))
+	}
+	if b, err := os.ReadFile(filepath.Join(folder, "projects", "p", "c1.jsonl")); err != nil || string(b) != "one\n" {
+		t.Errorf("the conversation of the live account = %q, %v", b, err)
+	}
+}
+
+func TestAnAccountJoinsWhenItsLastSessionEnds(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "personal")
+	sampleOn(s, true, folder, folder)
+	sampleOn(s, false, folder)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined while one session still runs")
+	}
+	sampleOn(s, false)
+	if !accounts.Joined(home, "claude", folder) {
+		t.Fatal("not joined after its last session ended")
+	}
+	if b, err := os.ReadFile(filepath.Join(home, ".claude", "projects", "p", "c1.jsonl")); err != nil || string(b) != "one\n" {
+		t.Errorf("the conversation in the home = %q, %v", b, err)
+	}
+	if note := noteOf(t, s, "personal"); note != "" {
+		t.Errorf("a joined account still says %q", note)
+	}
+
+	// A sample in which no session ended moves nothing.
+	later := ownHistory(t, home, "claude", "work")
+	sampleOn(s, false)
+	if accounts.Joined(home, "claude", later) {
+		t.Error("a sample with no session's end ran the move")
+	}
+}
+
+func TestAWaitingAccountSaysSo(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "personal")
+	shared := prepared(t, home, "claude", "work")
+	sampleOn(s, true, folder, shared)
+	if got, want := noteOf(t, s, "personal"), "personal joins the shared history when its sessions end."; got != want {
+		t.Errorf("note = %q, want %q", got, want)
+	}
+	for _, name := range []string{"work", "default"} {
+		if note := noteOf(t, s, name); note != "" {
+			t.Errorf("%s shares its history and says %q", name, note)
+		}
+	}
+}
+
+// A history that cannot join stops nothing, and its account says why.
+func TestAnAccountThatCannotJoinSaysWhy(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := accounts.Folder(home, "claude", "personal")
+	writeTest(t, filepath.Join(home, "elsewhere", "p", "c1.jsonl"), "one\n")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "elsewhere"), filepath.Join(folder, "projects")); err != nil {
+		t.Fatal(err)
+	}
+	other := ownHistory(t, home, "claude", "work")
+	sampleOn(s, true)
+	note := noteOf(t, s, "personal")
+	if !strings.HasPrefix(note, "personal did not join the shared history: ") || !strings.Contains(note, "projects") {
+		t.Errorf("note = %q", note)
+	}
+	if !accounts.Joined(home, "claude", other) {
+		t.Error("one account's failure held another back")
+	}
+	if res := s.act(t.Context(), newAct(t, proto.NewSession{Where: t.TempDir(), Agent: "claude", Name: "fresh", Account: "personal"})); res.Err != "" {
+		t.Errorf("a start on it: %q", res.Err)
+	}
+}

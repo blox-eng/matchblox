@@ -84,6 +84,9 @@ func (s *Service) loginRows(snap sample.Snapshot, known map[string][]string) []s
 				row.SignIn = in
 			}
 			row.At, row.Windows = s.lastReading(snap.Limits, m.provider, row)
+			s.joinMu.Lock()
+			row.Note = s.joinNotes[row.Dir]
+			s.joinMu.Unlock()
 			out = append(out, row)
 		}
 	}

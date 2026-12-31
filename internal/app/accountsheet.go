@@ -540,6 +540,15 @@ func (m Model) accountsBody(w int) body {
 		if c.note != "" {
 			lines = append(lines, strings.Repeat(" ", accountNameW+1)+c.note)
 		}
+		if l.Note != "" {
+			note, ink := "! "+tilde(l.Note), st.warn
+			if l.Note == proto.JoinsLater(l.Name) { // it ends by itself: nothing to do
+				note, ink = l.Note, st.muted
+			}
+			for _, n := range wrapPlain(note, w-accountNameW-2) {
+				lines = append(lines, strings.Repeat(" ", accountNameW+1)+ink.Render(n))
+			}
+		}
 		b.addRow(i, on, w, st, lines...)
 	}
 	b.add(-1, "")

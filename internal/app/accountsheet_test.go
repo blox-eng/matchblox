@@ -121,8 +121,36 @@ func TestAccountsRows(t *testing.T) {
 	}
 }
 
+func TestAnAccountShowsItsNote(t *testing.T) {
+	st := loginsState()
+	st.Logins[1].Note = proto.JoinsLater("work")
+	st.Logins[2].Note = "studio did not join the shared history: projects is a link"
+	wide := screen(onAccountsOf(t, 120, st))
+	for _, want := range []string{"work joins the shared history when its sessions end.", "! studio did not join the shared history: projects is a link"} {
+		if !strings.Contains(wide, want) {
+			t.Errorf("lacks %q:\n%s", want, wide)
+		}
+	}
+	if strings.Contains(wide, "! work joins") {
+		t.Errorf("an account that only waits is shown as a warning:\n%s", wide)
+	}
+	narrow := strings.Join(strings.Fields(screen(onAccountsOf(t, 40, st))), " ")
+	for _, want := range []string{"work joins the shared history when its sessions end.", "projects is a link"} {
+		if !strings.Contains(narrow, want) {
+			t.Errorf("a narrow sheet cuts %q:\n%s", want, narrow)
+		}
+	}
+}
+
+func onAccountsOf(t *testing.T, width int, st proto.State) Model {
+	t.Helper()
+	m, _ := onAccounts(t, width, st)
+	return m
+}
+
 func TestAccountsFitEveryWidth(t *testing.T) {
 	st := loginsState()
+	st.Logins[0].Note = proto.JoinsLater("default")
 	st.Logins[1].Login = "a-very-long-address-of-a-person@a-long-company-name.example · Enterprise"
 	for _, w := range []int{40, 60, 80, 120, 200} {
 		m, _ := onAccounts(t, w, st)

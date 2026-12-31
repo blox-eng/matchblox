@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -169,6 +170,88 @@ func (s *Service) liveOn(agent, folder string) int {
 		}
 	}
 	return n
+}
+
+// unifyWhenIdle moves the history of each account no agent runs on into
+// the agent's home: at the service's start, and when the last session on
+// an account folder ended. It runs out of the sample loop, and stops no
+// start: a start on an account waits for its folder, not for the others.
+func (s *Service) unifyWhenIdle(first bool) {
+	s.mu.Lock()
+	live := map[string]bool{}
+	for _, x := range slices.Concat(s.sampled, s.cur.Children) {
+		if x.AccountDir != "" {
+			live[x.Agent+"\x00"+x.AccountDir] = true
+		}
+	}
+	s.mu.Unlock()
+	ended := first
+	for on := range s.joinLive {
+		ended = ended || !live[on]
+	}
+	if ended && s.joinRun.busy.Load() {
+		return // joinLive keeps the session that ended: the next sample asks again
+	}
+	s.joinLive = live
+	if ended {
+		s.joinRun.start(s.unifyAccounts)
+	}
+}
+
+// unifyAccounts joins every account under the root that still keeps a
+// history of its own, and keeps what each one that did not join says.
+func (s *Service) unifyAccounts() {
+	home := s.home()
+	notes := map[string]string{}
+	for _, m := range managed {
+		names, _, err := accounts.List(home, m.agent)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "matchblox: the %s accounts did not join the shared history: %q\n", m.agent, err.Error())
+			continue
+		}
+		for _, name := range names {
+			folder := accounts.Folder(home, m.agent, name)
+			if accounts.Joined(home, m.agent, folder) {
+				continue
+			}
+			if note := s.unify(m.agent, name, folder); note != "" {
+				notes[folder] = note
+			}
+		}
+	}
+	s.joinMu.Lock()
+	changed := !maps.Equal(s.joinNotes, notes)
+	s.joinNotes = notes
+	s.joinMu.Unlock()
+	if changed {
+		s.sampleSoon() // the rows say it now
+	}
+}
+
+// unify joins one account, and gives what it says when it did not, or
+// when it joined with two files that differ: each reason is a line on the
+// standard error too.
+func (s *Service) unify(agent, name, folder string) string {
+	if s.liveOn(agent, folder) > 0 {
+		return proto.JoinsLater(name)
+	}
+	unlock, err := s.holdAccount(agent, &onAccount{name: name, folder: folder})
+	if err != nil {
+		return proto.JoinsLater(name) // a start is on its way to it
+	}
+	defer unlock()
+	_, err = accounts.Unify(s.home(), agent, folder, name)
+	if err == nil {
+		return ""
+	}
+	why := leaves(err)
+	for _, w := range why {
+		fmt.Fprintf(os.Stderr, "matchblox: the %s account %s and the shared history: %q\n", agent, name, w) // whole, on one line
+	}
+	if accounts.Joined(s.home(), agent, folder) {
+		return logWord(name + " joined the shared history. " + why[0])
+	}
+	return logWord(name + " did not join the shared history: " + why[0])
 }
 
 // copyMCP adds the MCP servers of a Claude Code account, and their
