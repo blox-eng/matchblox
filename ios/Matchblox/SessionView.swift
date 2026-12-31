@@ -567,6 +567,9 @@ private final class SessionPaneView: UIView {
         belt.onKeyboard = { [weak terminal] in
             guard let terminal else { return }
             _ = terminal.isFirstResponder ? terminal.resignFirstResponder() : terminal.becomeFirstResponder()
+            #if DEBUG
+            UITestLog.shared.add(terminal.isFirstResponder ? "keyboard-up" : "keyboard-down")
+            #endif
         }
         belt.onEditMine = { [weak belt] in
             guard let belt else { return }

@@ -120,4 +120,29 @@ final class DemoPanesTests: XCTestCase {
         let stray = try desk.answer(line("size", PaneSize(stream: "demo-99", cols: 60, rows: 12)))
         XCTAssertEqual(stray, [])
     }
+
+    /// A tick prints above the prompt, as an agent's output does: the line the builder types stays
+    /// whole, and the next key lands at its end. A tick in the middle of typed text cut it in two
+    /// (`testADropDimsAndComesBack`, 2026-12-30: "> l", then "tick 2ive-again").
+    func testATickLeavesTheTypedLineWhole() throws {
+        var desk = try DemoPanes(fixture: testdata("phone/demo-panes.json"), host: "desk")
+        let ticking = try XCTUnwrap(desk.panes.first { $0.value.tick == true }?.key, "no demo pane ticks")
+        let opened = try only(desk.answer(line("open", PaneOpen(id: ticking, cols: 20, rows: 20), id: "r1")), PaneOpened.self)
+        let stream = opened.body.stream
+
+        _ = try desk.answer(line("input", PaneInput(stream: stream, data: Data("li".utf8))))
+        let short = try only(desk.tick(1), PaneOutput.self)
+        XCTAssertEqual(String(decoding: short.body.data, as: UTF8.self), "\r\u{1B}[Jtick 1\r\n> li")
+
+        // 2 of the prompt and 40 typed take three rows of 20: the tick goes above the first.
+        _ = try desk.answer(line("input", PaneInput(stream: stream, data: Data(String(repeating: "x", count: 38).utf8))))
+        let typed = "> li" + String(repeating: "x", count: 38)
+        let long = try only(desk.tick(2), PaneOutput.self)
+        XCTAssertEqual(String(decoding: long.body.data, as: UTF8.self), "\u{1B}[2A\r\u{1B}[Jtick 2\r\n" + typed)
+
+        // Turned to 60 columns the same line is one row.
+        _ = try desk.answer(line("size", PaneSize(stream: stream, cols: 60, rows: 12)))
+        let wide = try only(desk.tick(3), PaneOutput.self)
+        XCTAssertEqual(String(decoding: wide.body.data, as: UTF8.self), "\r\u{1B}[Jtick 3\r\n" + typed)
+    }
 }

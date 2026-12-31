@@ -6,6 +6,12 @@ All notable changes to matchblox are in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Pocket's demo keeps the line you type whole.** In a demo session,
+  output that came while you typed cut your line in two. It now prints above
+  your line, as an agent's does.
+
 ## [0.97.0] - 2026-12-29
 
 ### Added
