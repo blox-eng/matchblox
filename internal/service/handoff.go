@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -541,7 +542,8 @@ func (s *Service) failedHandoffPane(id string) (sample.Session, bool) {
 
 // failedHandoff is the failed hand off with the record id in pane, which
 // holds no agent, for an act that starts one there. It is refused while an
-// agent runs in the pane, and while the hand off may still bring its own.
+// agent runs in the pane, while the hand off may still bring its own, and
+// while the old agent of a switch has not ended.
 // The last sample is one word for that, and it is seconds old: a sample
 // that missed refuses, and startIn reads tmux again right before the
 // respawn. The caller holds the pane (holdPane): of two taps, one starts
@@ -565,6 +567,8 @@ func (s *Service) failedHandoff(id, pane string) (run *handoffRun, old sample.Se
 		return nil, old, handoffAgentRuns
 	case !failed:
 		return nil, old, handoffRuns
+	case s.runsStill(old): // it ignored its end, and may still write
+		return nil, old, fmt.Sprintf("End %s (pid %d) first.", old.Agent, old.PID)
 	case s.agentBin(old.Agent) == "":
 		return nil, old, old.Agent + " is not installed here"
 	case old.Cwd == "":

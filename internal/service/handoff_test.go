@@ -17,6 +17,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/chains"
 	"github.com/blox-eng/matchblox/internal/chat"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/segments"
@@ -1274,6 +1275,40 @@ func TestStartItAgainOnTheOldAccount(t *testing.T) {
 			t.Errorf("%s: the pane's keep = %q", name, kept)
 		}
 	}
+}
+
+// runningProc is a /proc in which pid runs, begun at start.
+func runningProc(t *testing.T, pid int, start uint64) procfs.FS {
+	t.Helper()
+	root := t.TempDir()
+	stat := fmt.Sprintf("%d (claude) S 1 %d %d 34816 0 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", pid, pid, pid, start)
+	writeTest(t, filepath.Join(root, strconv.Itoa(pid), "stat"), stat)
+	return procfs.FS{Root: root}
+}
+
+// The old agent ignored its end and still writes: neither act starts a
+// second agent on its conversation, and each says what to do first.
+func TestAFailedSwitchWhoseOldAgentRunsStartsNothing(t *testing.T) {
+	r := handoffTest(t)
+	r.keeps()
+	id := r.failedMove(t, "the agent on personal has not ended (pid 101): end it first", proto.HandoffAfter)
+	gone := r.s.procs
+	r.s.procs = runningProc(t, 101, 7)
+	const want = "End claude (pid 101) first."
+	for name, res := range map[string]proto.Result{"restart": r.restart(t, id), "retry": r.retry(t, id)} {
+		if res.Err != want || !res.Refused {
+			t.Errorf("%s: %+v, want the refusal %q", name, res, want)
+		}
+	}
+	if ran := r.launches(); len(ran) != 1 {
+		t.Fatalf("ran %q, want only the first move", ran)
+	}
+	// Another process has the pid now: the old agent has ended.
+	r.s.procs = runningProc(t, 101, 8)
+	if res := r.restart(t, id); res.Err != "" {
+		t.Errorf("with the pid of another process: %+v", res)
+	}
+	r.s.procs = gone
 }
 
 func TestTryTheNewAccountAgain(t *testing.T) {

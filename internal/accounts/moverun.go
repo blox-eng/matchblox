@@ -105,10 +105,7 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	defer signal.Stop(sigs)
 	// The pane closes with this process: what it says stays on the screen
 	// until a key, unless the service keeps the pane.
-	failed := func(on, why string) {
-		tell(errOut, "the session did not start on "+on+": "+why)
-		tell(errOut, "go on with: claude --resume "+m.Conversation)
-	}
+	failed := func(on, why string) { tell(errOut, "the session did not start on "+on+": "+why) }
 	report := func(why string) {
 		if err := os.WriteFile(m.Report, []byte(why), 0o600); err != nil {
 			tell(errOut, err.Error())
@@ -116,10 +113,14 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	}
 
 	if !waitEnd(m.OldPID, m.OldStart, limit.end) {
-		// The old agent may still write: its pane offers no other start.
+		// The old agent may still write: its pane offers no other start,
+		// and names no resume, which would be a second agent on it.
 		why := fmt.Sprintf("the agent on %s has not ended (pid %d): end it first", m.FromName, m.OldPID)
 		failed(m.ToName, why)
 		report(why)
+		if m.Stays {
+			return 1 // the record's acts find the pane free
+		}
 		tell(errOut, "Enter closes this pane.")
 		readLine(in)
 		return 1
@@ -145,6 +146,11 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	code, why := onNew()
 	for first := true; why != ""; first = false {
 		failed(on, why)
+		if m.inHome() {
+			tell(errOut, "go on with: claude --resume "+m.Conversation)
+		} else {
+			tell(errOut, "the conversation is still on "+m.FromName)
+		}
 		if first {
 			report(why)
 			mark = ""
@@ -207,6 +213,13 @@ func readLine(in io.Reader) (line string, ok bool) {
 		}
 		line += string(b[:])
 	}
+}
+
+// inHome tells whether the conversation is a file in the agent's home,
+// where a plain resume finds it.
+func (m Move) inHome() bool {
+	fi, err := os.Lstat(filepath.Join(DefaultDir(m.Home, "claude"), "projects", m.Project, m.Conversation+".jsonl"))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 // share moves the conversation into the agent's home and gives the new

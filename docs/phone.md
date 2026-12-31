@@ -991,6 +991,8 @@ answers with more, to an app that asks for it:
   `hearth-api did not start on personal: <reason>.` and its pane keeps the
   reason. `chat-restart` starts the session again on the old account, and
   `chat-retry` tries the new account again with the same conversation.
+  While the old agent of the move still runs, both are refused with `End
+  claude (pid 4242) first.`
   A failed hand off stays in the list for one hour, while the service
   runs, or until you put it away. It goes too when an agent shows in the
   pane after all.

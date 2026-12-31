@@ -23,6 +23,7 @@ import (
 	"github.com/blox-eng/matchblox/internal/holds"
 	"github.com/blox-eng/matchblox/internal/hooks"
 	"github.com/blox-eng/matchblox/internal/panes"
+	"github.com/blox-eng/matchblox/internal/procfs"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -917,6 +918,7 @@ func accountTest(t *testing.T) (*Service, *[][]string, string) {
 	t.Cleanup(func() { _ = os.RemoveAll(home) })
 	s.Home = home
 	s.GOOS = "linux"
+	s.procs = procfs.FS{Root: t.TempDir()} // the fake pids are no processes of this machine
 	return s, ran, home
 }
 

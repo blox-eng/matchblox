@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,7 +88,8 @@ func TestMoveStartsNoSecondAgentWhileTheOldOneRuns(t *testing.T) {
 	t.Cleanup(func() { _ = old.Process.Kill(); <-ended })
 	m.OldPID = old.Process.Pid
 	code := m.run(strings.NewReader(""), out, out, moveTimes{settle: 300 * time.Millisecond, end: 600 * time.Millisecond})
-	if code == 0 || strings.Contains(out.String(), "on new") || !strings.Contains(out.String(), "claude --resume "+conv) {
+	// A resume now would be a second agent on the conversation.
+	if code == 0 || strings.Contains(out.String(), "on new") || strings.Contains(out.String(), "claude --resume") {
 		t.Errorf("code %d, said %q", code, out)
 	}
 	if got := read(t, m.Report); !strings.Contains(got, "has not ended") {
@@ -222,6 +224,77 @@ func TestAFailedStartOnAKeptPaneWaitsForNoKey(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "claude --resume "+conv) || strings.Contains(out.String(), "Enter closes") {
 		t.Errorf("the pane says %q", out)
+	}
+}
+
+// The service keeps the pane and offers its acts there: a move whose old
+// agent did not end leaves the pane too, and reads no key.
+func TestAStayingMoveWaitsForNoKeyWhenTheOldAgentRuns(t *testing.T) {
+	m, out := moveOf(t, "echo on new")
+	m.Stays = true
+	old := exec.Command("sh", "-c", "trap '' TERM; while :; do sleep 0.1; done")
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = old.Wait(); close(ended) }()
+	t.Cleanup(func() { _ = old.Process.Kill(); <-ended })
+	m.OldPID = old.Process.Pid
+	in, typing, err := os.Pipe() // a terminal nobody types into
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = typing.Close(); _ = in.Close() })
+	done := make(chan int, 1)
+	go func() {
+		done <- m.run(in, out, out, moveTimes{settle: 300 * time.Millisecond, end: 300 * time.Millisecond})
+	}()
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Errorf("code %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the move still holds its pane: it waits for a key")
+	}
+	if got := out.String(); strings.Contains(got, "claude --resume") || strings.Contains(got, "Enter closes") || strings.Contains(got, "on new") ||
+		!strings.Contains(got, "has not ended (pid "+strconv.Itoa(m.OldPID)+"): end it first") {
+		t.Errorf("the pane says %q", got)
+	}
+	if got := read(t, m.Report); !strings.Contains(got, "has not ended") {
+		t.Errorf("report %q", got)
+	}
+}
+
+// The conversation never left the old account: a plain resume would find
+// none, so the pane says where it is.
+func TestAShareThatDidNotReachTheHomeSaysWhereTheConversationIs(t *testing.T) {
+	m, out := moveOf(t, "echo on new")
+	put(t, filepath.Join(inHome(m), "in-the-way"), "a folder where the conversation goes")
+	if code := run(m, out); code == 0 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := out.String(); !strings.Contains(got, "matchblox: the conversation is still on personal\n") || strings.Contains(got, "claude --resume") || strings.Contains(got, "on new") {
+		t.Errorf("the pane says %q", got)
+	}
+	if read(t, filepath.Join(m.From, "projects", "-src", conv+".jsonl")) != "one\n" {
+		t.Error("the old account cannot go on with the conversation")
+	}
+}
+
+// The conversation is in the home, and only its link into the new account
+// failed: a plain resume goes on with it.
+func TestAShareThatReachedTheHomeSaysHowToGoOn(t *testing.T) {
+	m, out := moveOf(t, "echo on new")
+	put(t, filepath.Join(m.To, "projects", "-src"), "a file where the folder goes")
+	if code := run(m, out); code == 0 {
+		t.Errorf("code %d, said %q", code, out)
+	}
+	if got := out.String(); !strings.Contains(got, "matchblox: go on with: claude --resume "+conv+"\n") || strings.Contains(got, "is still on") {
+		t.Errorf("the pane says %q", got)
+	}
+	if read(t, inHome(m)) != "one\n" {
+		t.Error("the conversation is not in the home")
 	}
 }
 

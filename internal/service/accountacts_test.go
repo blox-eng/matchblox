@@ -3,7 +3,6 @@ package service
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -437,18 +436,10 @@ func later(s *Service) {
 func TestAnOldAgentOfASwitchHoldsTheJoin(t *testing.T) {
 	s, _, home := accountTest(t)
 	folder := ownHistory(t, home, "claude", "personal")
-	old := exec.Command("sleep", "60")
-	if err := old.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = old.Process.Kill(); _ = old.Wait() })
-	p, ok := s.host().Proc(old.Process.Pid)
-	if !ok {
-		t.Skip("this machine does not say when a process began")
-	}
+	s.procs = runningProc(t, 101, 7)
 	s.mu.Lock()
 	s.handoffs = map[string]*handoffRun{"%1": {info: proto.HandoffRecord{ID: "h1", Pane: "%1"},
-		old: sample.Session{Agent: "claude", Pane: "%1", PID: p.PID, Start: p.StartTime, AccountDir: folder}}}
+		old: sample.Session{Agent: "claude", Pane: "%1", PID: 101, Start: 7, AccountDir: folder}}}
 	s.mu.Unlock()
 	sampleOn(s, true)
 	if accounts.Joined(home, "claude", folder) {
@@ -461,8 +452,7 @@ func TestAnOldAgentOfASwitchHoldsTheJoin(t *testing.T) {
 	if accounts.Joined(home, "claude", folder) {
 		t.Fatal("joined at the next sample, the old agent still running")
 	}
-	_ = old.Process.Kill()
-	_ = old.Wait()
+	s.procs = runningProc(t, 101, 8) // another process has its pid
 	sampleOn(s, false)
 	if accounts.Joined(home, "claude", folder) {
 		t.Fatal("looked again before its time")

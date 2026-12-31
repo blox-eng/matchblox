@@ -451,3 +451,12 @@ call (16). This version is not cold-read again.
   agent: a helper that an agent left running, or a shell that exports
   the variable, holds the join until it ends. `Unify` returns an error
   only: nobody read its `Report`.
+- Finding 3: a move with `Stays` whose old agent did not end returns after
+  its report and reads no key. The pane says `go on with: claude --resume
+  <id>` only when the old agent has ended and the conversation is a file
+  in the home (`Move.inHome`); when the share failed before that it says
+  `the conversation is still on <from>`. `failedHandoff` refuses both acts
+  while the record's old pid still runs (`runsStill`: the pid, with the
+  start the sample saw): `End claude (pid n) first.` The tests of the
+  service read a `/proc` of their own (`accountTest` sets `procs`), so a
+  fake pid is never a process of the machine.

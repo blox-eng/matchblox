@@ -621,12 +621,18 @@ starts by itself. matchblox says `hearth-api did not start on personal:
 how to go on: type `o` and `Enter` to start the session again on the
 account it came from, `n` and `Enter` to try the new account again, or
 `Enter` alone to close the pane. The pane waits for your answer, and asks
-again when the agent you picked ends at once too. When the old agent has
-not ended, the pane offers no start: end that agent first. From the phone
-app, the pane stays with the reason on it and the
+again when the agent you picked ends at once too. Under the reason the
+pane says how to go on by hand: `go on with: claude --resume <id>` when
+the conversation is in the agent's home, or `the conversation is still on
+work` when it never left the old account.
+
+When the old agent has not ended, the pane offers no start and names no
+resume, which would be a second agent on the conversation: end that agent
+first. From the phone app, the pane stays with the reason on it and the
 session stays on the app's list, where you start it again on the old
-account. It stays for one hour while the service runs, or until an agent
-runs in the pane.
+account. While the old agent still runs, the app's acts answer `End claude
+(pid 4242) first.` The record stays for one hour while the service runs,
+or until an agent runs in the pane.
 
 The service writes each switch and hand off to its log, one line each for
 its start, each step and its end or failure. The log is `journalctl --user
