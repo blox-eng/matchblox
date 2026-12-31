@@ -384,3 +384,14 @@ call (16). This version is not cold-read again.
   server's own sign-in is added with no question now; `docs/safety.md`
   holds the warning. `docs/accounts.md` does not exist: the words are in
   `docs/agents.md`, `docs/keys.md` and `README.md`.
+- Task 5: `Segments.Switch(From: …)` stays, fed by the size of the
+  conversation at the launch and not by a copy: without it the chat
+  would show the conversation twice. The default's folder takes no part
+  in the share and the link. `Move.Old` is unchanged. A move with no
+  `Home` is not loaded.
+- Task 7: the line reaches the agent in the move's 0600 file and as one
+  argument; no shell reads it. A security check of the Task 5 commit
+  found that the conversation id was no longer checked after
+  `conversation.go` left. One rule, `accounts.ConversationID`, now
+  refuses an id with a leading dash, a separator, a space or a quote in
+  `checkMove`, in `loadMove` and in the share (`TestASwitchRefusesAnIdThatIsNoId`).
