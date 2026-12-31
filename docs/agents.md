@@ -548,7 +548,18 @@ after a restart.
 **accounts** on Machine lists each account of Claude Code and Codex with the
 login it holds, its last usage and its live sessions. On the desk, press `,`
 and then `a`; else press `Tab`, and `⏎` on the row, or `a`. `matchblox
-accounts` prints the same. Two accounts that hold one login say so.
+accounts` prints the same.
+
+A row says the one thing to do about its account, and `matchblox accounts`
+prints it under the account:
+
+- `personal now holds the login of work. Sign it in again.` Two accounts
+  hold one login, so they share one set of limits. A `/login` inside a
+  session of an account does this: it writes the new login into that
+  account's folder. Press `⏎` on the account to sign it in to its own.
+- `personal joins the shared history when its sessions end.` The account
+  still keeps conversations of its own, from before
+  [one history](#one-history). Nothing is to do: it joins by itself.
 
 | Key | What it does |
 |---|---|
@@ -575,17 +586,72 @@ account you last started that agent on, while it is still there; else on
 the console, the confirm line names the account. A switch never makes an
 account, and does not change the account `N` opens on.
 
-To move a Claude Code session to another account, press `A`, pick `claude`
-and the account, or run `matchblox switch api --account work`. The same
-conversation goes on in the same pane, in the folder it was launched in.
-matchblox copies the conversation to the other account; the first account
-keeps its copy. No prompt is sent. A move is refused when the account is not
-signed in, or holds the same login. matchblox waits for the old agent to
-end, so the last words of a turn come along. When the new one ends with an
-error before it is up, the conversation goes on again on the account it came
-from, and matchblox says why. A moved session starts with your settings;
-flags it was started with, such as `--model`, are not kept. Codex conversations do not move yet. A move between two
-real logins is not tested yet.
+To move a Claude Code session to another account, press `A` and pick the
+account, or run `matchblox switch api --account work`. On a Claude Code
+session with another account to go to, `A` opens on `claude`. The same
+conversation goes on in the same pane, in the folder it was launched in,
+with the same id and the title Claude Code gave it. Nothing is copied: the
+accounts share [one history](#one-history), and Claude Code is told to
+continue the conversation under the other login without its question.
+matchblox waits for the old agent to end, so the last words of a turn come
+along.
+
+A session at rest gets no prompt. A session that works, or waits at a
+question or a permission prompt, takes a second `y`; the switch then cuts
+it, and the new agent's first message is `This session moved to another
+account. Check if your last action finished, then carry on.`
+
+A switch that cannot work says what to do, before anything stops:
+
+| It says | Do this |
+|---|---|
+| `Same login as work. The limits are the same.` | Sign the other account in to another login: Machine › Accounts. |
+| `hearth-api has no conversation to move yet.` | Send it one message first. |
+| `hearth-api is open in two panes.` | Close one first. |
+| `hearth-api has a conversation id that matchblox does not read.` | Start a new session for it. |
+| `personal is not signed in` | Sign in under Machine › accounts. |
+
+A switch can still fail after the old agent ended: the new agent ends at
+once, or the conversation does not reach the other account. Then no agent
+starts by itself. matchblox says `hearth-api did not start on personal:
+<reason>.` From the console, the session's pane shows the reason and the
+`claude --resume` command that goes on with it, and stays until you press
+`Enter`. From the phone app, the pane stays with the reason on it and the
+session stays on the app's list, where you start it again on the old
+account. It stays for one hour while the service runs, or until an agent
+runs in the pane.
+
+The service writes each switch and hand off to its log, one line each for
+its start, each step and its end or failure. The log is `journalctl --user
+-u matchblox` when the Linux user unit runs the service, else `serve.log`
+beside the state file.
+
+A moved session starts with your settings; flags it was started with, such
+as `--model`, are not kept. Codex conversations do not move yet. A move
+between two real logins is not tested yet.
+
+### One history
+
+The accounts of an agent share one history, in the agent's own home:
+`projects`, `history.jsonl`, `plans`, `todos` and `tasks` of `~/.claude`,
+and `sessions`, `archived_sessions` and `history.jsonl` of `~/.codex`. In
+an account's folder each of these is a link to the home's, in every setup.
+So the agent's own resume finds every conversation from any account, and
+a switch has nothing to copy.
+
+A login is never shared: `.credentials.json`, `.claude.json` and
+`auth.json` stay in the account's folder.
+
+An account made before this keeps its own conversations until no session
+runs on it. Then, at the service's start or when its last session ends,
+matchblox moves them into the agent's home and leaves the links. Nothing
+is deleted:
+
+- Of two files of one conversation where one is the start of the other, the
+  longer one is kept in the home. The shorter one goes to
+  `replaced-<time>/` in the account's folder.
+- Two files that differ are both kept in the home, the account's with the
+  account's name added, and the account's row says so.
 
 Where an account lives:
 
@@ -621,9 +687,11 @@ The setup of a new account:
   out. A cut copy is marked, and goes on where it stopped at the account's
   next start. Cloning is tested on macOS only; on Linux it is not tested
   yet.
-- **empty** shares nothing. The agent starts as on its first run.
+- **empty** shares no setup. The agent starts as on its first run.
 
-matchblox shares only these entries of the default:
+Every setup shares the [history](#one-history).
+
+Of the default's setup, matchblox shares only these entries:
 
 - Claude Code: `settings.json`, `CLAUDE.md`, `commands`, `agents`,
   `skills`, `plugins`, `hooks`, `output-styles`, `keybindings.json`, and
@@ -637,8 +705,8 @@ matchblox shares only these entries of the default:
 - Grok Build, in `home/.cursor`: `hooks.json`, `mcp.json`, `plugins` and
   `skills-cursor`.
 
-Every other entry stays per account: sign-ins and their backups,
-sessions, history, the agent's state and daemons, Codex's
+Every other entry but the history stays per account: sign-ins and their
+backups, Claude Code's `sessions`, the agent's state and daemons, Codex's
 `installation_id` (the accounts do not share one Codex install id). An
 entry that a later version of an agent adds stays per account too, until
 the list names it. The lists are checked against the folders of Claude

@@ -55,6 +55,33 @@ command.
   Claude Code writes the same files while it runs. matchblox reads a file
   again right before it replaces it, but a write of a running session in
   that same moment can be lost.
+- The accounts of an agent share one history, under the agent's own home:
+  `projects`, `history.jsonl`, `plans`, `todos` and `tasks` of `~/.claude`,
+  and `sessions`, `archived_sessions` and `history.jsonl` of `~/.codex`. An
+  account's folder holds links to them. So every account of an agent can
+  read every conversation of that agent on this machine, and a switch to
+  another account copies and moves nothing.
+- A login is never shared. `.credentials.json`, `.claude.json` and
+  `auth.json` are real files in each account's folder, never a link and
+  never a copy of another account's: a login that two folders held would
+  end for one of them when the other renews it. An MCP server's own
+  sign-in is not a login: it is copied at a start, as above, and the copy
+  can end when its server renews the other one.
+- On the first start after the update, each account that no session runs
+  on moves its own history into the agent's home and gets the links; an
+  account with a session waits until its last session ends. Nothing is
+  deleted. Of two files of one conversation where one is the start of the
+  other, the shorter goes to `replaced-<time>/` in the account's folder.
+  Two files that differ are both kept in the home, the account's under a
+  name with the account's name in it. A link inside an account's history
+  is not followed: it goes to `replaced-<time>/` too.
+- A switch to another account tells Claude Code to continue a conversation
+  that another login started (`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`), for
+  that one resume only, because you asked for the switch. A conversation id
+  that is no plain id reaches no file and no command.
+- Each switch and hand off is in the service's log: its start, each step
+  and its end or failure, one line each. A session's name in it loses every
+  character that ends a line or draws on a terminal.
 - To name an account's login, matchblox reads the email, the plan and the
   account ids from `.claude.json` or `auth.json`. The ids never leave the
   service.

@@ -113,9 +113,10 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
   on, else on `default`. The new agent gets saved handover evidence and a
   guide to its workspace and neighboring matches. Codex launches include
   workspace trust and workspace-write network access.
-  On a Claude Code session, `A` also picks another of your accounts, and the
-  same conversation goes on there. `matchblox switch` does both from the
-  shell.
+  On a Claude Code session with another account, `A` opens on that choice:
+  the same conversation goes on there, with nothing copied. A switch that
+  cannot work says what to do before anything stops. `matchblox switch`
+  does both from the shell.
 - **Get your agents back after tmux dies**: while your agents run, the
   service records each one's conversation, tmux session, folder, branch
   and server. When the server dies, `matchblox recover` lists them, and
@@ -126,8 +127,9 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
   your default, an empty one, or a copy of it that is cloned and its own,
   and a start says what stays shared with the default. You
   finish the sign-in in the session. **accounts** on Machine lists them with
-  the login each one holds and signs them in again. Each start brings the
-  default's MCP servers to its account. `N` opens on the agent and the
+  the login each one holds and signs them in again. The accounts of an
+  agent share one history, so each one resumes any conversation; a login is
+  never shared. Each start brings the default's MCP servers to its account. `N` opens on the agent and the
   account you last started. Grok Build accounts run on macOS only for now.
   [Accounts](https://docs.matchblox.com/agents/#accounts).
 - **Start where you work**: `N` starts an agent in a tmux session of its

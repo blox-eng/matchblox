@@ -8,6 +8,44 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
+- **A session moves to another account and stays one conversation.** A
+  switch of a Claude Code session to another account goes on with the
+  same conversation: the same id, the same title, the same chat, and
+  nothing copied. Before, matchblox copied the conversation to the other
+  account, and the two copies went apart.
+- **Accounts share one history.** Each account's conversations are in the
+  agent's own home, and the account's folder links to them, so every
+  account resumes every conversation. A login is never shared. At the
+  first start after the update, each account that no session runs on
+  moves its own history there; one with a session joins when its last
+  session ends. Nothing is deleted: a shorter duplicate goes to
+  `replaced-<time>/` in the account's folder, and two files that differ
+  are both kept.
+- **MCP servers come with every start.** A start on a Claude Code account
+  adds the default's MCP servers, their sign-ins and its trusted folders.
+  `copy MCP servers` and `matchblox accounts copy-mcp` are gone; the
+  command prints one line that says so.
+- **A switch that cannot work says what to do.** Before anything stops:
+  `Same login as work. The limits are the same.` with `Sign personal in to
+  another login: Machine › Accounts.`, `hearth-api has no conversation to
+  move yet. Send it one message first.`, and `hearth-api is open in two
+  panes. Close one first.`
+- **A switch that fails says so.** When the agent does not start on the
+  new account, no agent starts by itself any more. matchblox says
+  `hearth-api did not start on personal: <reason>.`, the pane keeps the
+  reason, and the session starts again on the old account when you say
+  so.
+- **A cut turn is told.** A session that worked, or waited at a prompt,
+  when you switched it now starts on the new account with `This session
+  moved to another account. Check if your last action finished, then
+  carry on.`
+- **Accounts says when two hold one login.** `personal now holds the login
+  of work. Sign it in again.` `matchblox accounts` prints it too, under
+  the account.
+- **Switch agent opens on the session's own agent** when it has another
+  account to move to.
+- **Each hand off is in the service's log**: its start, each step and its
+  end or failure, one line each.
 - **Lines between sessions arrive once.** A line that did not show in a
   session's prompt was typed again at each rest, and the session later
   took one message with several copies. matchblox now types a line one
