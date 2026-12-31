@@ -436,11 +436,11 @@ func TestNoOddNameIsLeftInProjects(t *testing.T) {
 	}
 	for _, f := range []string{from, to, idle} {
 		// The share and the join can fall into two seconds, and so two folders.
-		if got := CopiesThatDiffer(f); len(got) == 0 || !strings.HasPrefix(got[0], "replaced-") || filepath.Base(got[0]) != "differs" {
-			t.Errorf("the copies that differ of %s = %q", f, got)
+		if in, files := CopiesThatDiffer(f); !strings.HasPrefix(in, "replaced-") || filepath.Base(in) != "differs" || len(files) == 0 {
+			t.Errorf("the copies that differ of %s = %q, %q", f, in, files)
 		}
 	}
-	if got := CopiesThatDiffer(def); len(got) != 0 {
+	if got, _ := CopiesThatDiffer(def); got != "" {
 		t.Errorf("the home holds %q", got)
 	}
 }
@@ -734,7 +734,7 @@ func TestOnlyACopyThatDiffersIsSetApart(t *testing.T) {
 	}
 	replaced(t, f, "history.jsonl")
 	replaced(t, f, filepath.Join("projects", "p", "c1.jsonl"))
-	if got := CopiesThatDiffer(f); len(got) != 0 {
+	if got, _ := CopiesThatDiffer(f); got != "" {
 		t.Errorf("a join of plain history sets apart %q", got)
 	}
 }
@@ -801,7 +801,7 @@ func TestTheJoinMovesNoLinkIntoTheHome(t *testing.T) {
 			if !Joined(home, "claude", from) {
 				t.Error("the account did not join")
 			}
-			if got := CopiesThatDiffer(from); len(got) != 0 {
+			if got, _ := CopiesThatDiffer(from); got != "" {
 				t.Errorf("one conversation is set apart as two that differ: %q", got)
 			}
 		})

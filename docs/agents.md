@@ -694,8 +694,16 @@ duplicates, and the account's own `history.jsonl`, whose lines went
 behind the home's. Only a copy that differs may hold something the home
 does not. While an account's folder holds a `replaced-<time>/differs`
 folder, its row in Accounts and in `matchblox accounts` says `work keeps
-a copy that differs in replaced-<time>/differs. Look, then delete it.`
-matchblox never deletes it.
+another version of a conversation in replaced-<time>/differs. It may be
+the newer one: look, and move it back over
+~/.claude/projects/<project>/<id>.jsonl while no session runs on it.`
+With no session to say which file is live, the file times decide, and a
+restore from a backup or a sync tool changes them: so the copy can be the
+one you want. To put it back, move it over the file the row names, and
+move that one away first if you want to keep it too. With several files
+the row gives their number and the folder: each belongs at the same path
+under `~/.claude`. Delete the `differs` folder when you are done, and
+the line goes. matchblox never deletes it.
 
 Where an account lives:
 

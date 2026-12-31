@@ -433,11 +433,9 @@ call (16). This version is not cold-read again.
   name. `ErrBothKept` names both paths. Only a file that differs goes
   below `differs`: a shorter duplicate and the account's own
   `history.jsonl` are whole in the home and go to `replaced-<time>/` as
-  before, with no word. A row says `work keeps a copy that differs in
-  replaced-<time>/differs. Look, then delete it.` while its folder holds
-  a `replaced-*/differs` folder (`accounts.CopiesThatDiffer`,
-  `proto.KeepsACopyThatDiffers`), muted, and only when the join has
-  nothing else to say.
+  before, with no word. A row says so while its folder holds a
+  `replaced-*/differs` folder (`accounts.CopiesThatDiffer`), and only
+  when the join has nothing else to say. Its words are those of round 2.
 - Finding 2: the join runs only when no agent can write the history.
   `unifyWhenIdle` changes nothing after a sample that missed
   (`sampleMissedLocked`), and the run of the service's start stays owed
@@ -493,3 +491,13 @@ call (16). This version is not cold-read again.
   the hold: a console pane that waits longer than that for a slow old
   agent (finding 4) and shares afterwards. There the old agent holds the
   account while it runs, and the first part keeps the files right.
+- Finding 3: the rule stays (the newer file keeps the id); the words
+  change. The row of a `replaced-*/differs` folder is a `!` line and says
+  `work keeps another version of a conversation in
+  replaced-<time>/differs. It may be the newer one: look, and move it
+  back over ~/.claude/projects/<project>/<id>.jsonl while no session runs
+  on it.` (`proto.KeepsAnotherVersion`). For several files it gives their
+  number, the folder and `the same paths in ~/.claude`. It counts the
+  files of the first `differs` folder only; a second folder shows once
+  the first is gone. The path comes from disk and goes through `logWord`.
+  The line is long: at 40 columns it takes about eight lines of the sheet.

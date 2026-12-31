@@ -574,6 +574,39 @@ func TestAStartDuringAJoinSaysSo(t *testing.T) {
 	}
 }
 
+const oneDiffers = "work keeps another version of a conversation in replaced-20261231-101500/differs. It may be the newer one: look, and move it back over ~/.claude/projects/p/c1.jsonl while no session runs on it."
+
+// With no session to say which file is live, the file times decided, and
+// they can be wrong: the row says that the copy may be the newer one, and
+// how to put it back.
+func TestTheRowOfACopyThatDiffersSaysHowToPutItBack(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := prepared(t, home, "claude", "work")
+	differs := filepath.Join(folder, "replaced-20261231-101500", "differs")
+	writeTest(t, filepath.Join(differs, "projects", "p", "c1.jsonl"), "one\n")
+	sampleOn(s, true)
+	if got := noteOf(t, s, "work"); got != oneDiffers {
+		t.Errorf("note = %q, want %q", got, oneDiffers)
+	}
+	writeTest(t, filepath.Join(differs, "projects", "p", "c1", "a.jsonl"), "side\n")
+	writeTest(t, filepath.Join(differs, "projects", "q", "c2.jsonl"), "two\n")
+	sampleOn(s, false)
+	const several = "work keeps another version of 3 files in replaced-20261231-101500/differs. Some may be the newer ones: look, and move those back over the same paths in ~/.claude while no session runs on them."
+	if got := noteOf(t, s, "work"); got != several {
+		t.Errorf("with three: note = %q, want %q", got, several)
+	}
+
+	// A name from disk reaches the row as plain text.
+	if err := os.RemoveAll(differs); err != nil {
+		t.Fatal(err)
+	}
+	writeTest(t, filepath.Join(differs, "projects", "p\x1b[31m", "c1.jsonl"), "one\n")
+	sampleOn(s, false)
+	if got := noteOf(t, s, "work"); strings.ContainsAny(got, "\x1b\n") || !strings.Contains(got, "~/.claude/projects/p[31m/c1.jsonl") {
+		t.Errorf("a hostile name: note = %q", got)
+	}
+}
+
 // A copy that differs from the one kept is said as long as it is there:
 // the folder says it, so a service that starts later says it too.
 func TestAnAccountWithOlderCopiesSaysSo(t *testing.T) {
@@ -583,7 +616,7 @@ func TestAnAccountWithOlderCopiesSaysSo(t *testing.T) {
 	writeTest(t, filepath.Join(aside, "history.jsonl"), "typed\n")
 	writeTest(t, filepath.Join(aside, "differs", "projects", "p", "c1.jsonl"), "one\n")
 	sampleOn(s, true)
-	if got, want := noteOf(t, s, "work"), "work keeps a copy that differs in replaced-20261231-101500/differs. Look, then delete it."; got != want {
+	if got, want := noteOf(t, s, "work"), oneDiffers; got != want {
 		t.Errorf("note = %q, want %q", got, want)
 	}
 	if note := noteOf(t, s, "default"); note != "" {
@@ -608,7 +641,7 @@ func TestAJoinThatReplacedAFileSaysSoAfterwards(t *testing.T) {
 	if !accounts.Joined(home, "claude", folder) {
 		t.Fatal("not joined")
 	}
-	if got := noteOf(t, s, "work"); !proto.IsCopyThatDiffers("work", got) || !strings.HasSuffix(got, "/differs. Look, then delete it.") {
+	if got := noteOf(t, s, "work"); !strings.HasPrefix(got, "work keeps another version of a conversation in replaced-") || !strings.Contains(got, "/differs. ") {
 		t.Errorf("note = %q", got)
 	}
 	if found, _ := filepath.Glob(filepath.Join(folder, "replaced-*", "differs", "projects", "p", "c1.jsonl")); len(found) != 1 {

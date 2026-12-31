@@ -27,9 +27,10 @@ All notable changes to matchblox are in this file. The format follows
   `replaced-<time>/` in the account's folder. Of two files that differ,
   the one a session ran on keeps the conversation's id (with no session:
   the newer one), and the other goes to `replaced-<time>/differs/`. Only
-  then the account's row says `work keeps a copy that differs in
-  replaced-<time>/differs. Look, then delete it.`, while that folder is
-  there.
+  then the account's row says `work keeps another version of a
+  conversation in replaced-<time>/differs. It may be the newer one: look,
+  and move it back over ~/.claude/projects/<project>/<id>.jsonl while no
+  session runs on it.`, while that folder is there.
 - **MCP servers come with every start.** A start on a Claude Code account
   adds the default's MCP servers, their sign-ins and its trusted folders.
   `copy MCP servers` and `matchblox accounts copy-mcp` are gone; the

@@ -230,14 +230,23 @@ func asideOf(folder string) string {
 // whole in what the home keeps; only this may need a person's look.
 const differsDir = "differs"
 
-// CopiesThatDiffer are the replaced-<time>/differs folders the account
-// folder holds, below it.
-func CopiesThatDiffer(folder string) []string {
+// CopiesThatDiffer is the first replaced-<time>/differs folder the account
+// folder holds, below it, and its files, below their place in the agent's
+// home: "" and none when the account holds no such folder.
+func CopiesThatDiffer(folder string) (in string, files []string) {
 	found, _ := filepath.Glob(filepath.Join(folder, asidePrefix+"*", differsDir)) // the pattern is well formed
-	for i, f := range found {
-		found[i], _ = filepath.Rel(folder, f)
+	if len(found) == 0 {
+		return "", nil
 	}
-	return found
+	_ = filepath.WalkDir(found[0], func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(found[0], path)
+			files = append(files, rel)
+		}
+		return nil // what does not read is not counted
+	})
+	in, _ = filepath.Rel(folder, found[0])
+	return in, files
 }
 
 // tree moves the files of the account's folder src into the home's dst,

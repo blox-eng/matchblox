@@ -87,8 +87,13 @@ func (s *Service) loginRows(snap sample.Snapshot, known map[string][]string) []s
 			s.joinMu.Lock()
 			row.Note = s.joinNotes[row.Dir]
 			s.joinMu.Unlock()
-			if differ := accounts.CopiesThatDiffer(row.Dir); row.Note == "" && len(differ) > 0 {
-				row.Note = proto.KeepsACopyThatDiffers(name, filepath.ToSlash(differ[0]))
+			if in, files := accounts.CopiesThatDiffer(row.Dir); row.Note == "" && len(files) > 0 {
+				over := accounts.DefaultDir(s.home(), m.agent)
+				if len(files) == 1 {
+					over = filepath.Join(over, files[0])
+				}
+				// The names come from disk.
+				row.Note = proto.KeepsAnotherVersion(name, filepath.ToSlash(in), len(files), logWord(s.folderLabel(over)))
 			}
 			out = append(out, row)
 		}

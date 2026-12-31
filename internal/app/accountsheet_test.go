@@ -124,20 +124,18 @@ func TestAnAccountShowsItsNote(t *testing.T) {
 	st := loginsState()
 	st.Logins[1].Note = proto.JoinsLater("work")
 	st.Logins[2].Note = "studio did not join the shared history: projects is a link"
-	st.Logins[0].Note = proto.KeepsACopyThatDiffers(st.Logins[0].Name, "replaced-20261231-101500/differs")
+	st.Logins[0].Note = st.Logins[0].Name + " keeps another version of a conversation in replaced-20261231-101500/differs. It may be the newer one: look, and move it back over ~/.claude/projects/p/c1.jsonl while no session runs on it."
 	wide := screen(onAccountsOf(t, 120, st))
-	for _, want := range []string{"work joins the shared history when its sessions end.", "! studio did not join the shared history: projects is a link",
-		st.Logins[0].Name + " keeps a copy that differs in replaced-20261231-101500/differs. Look, then delete it."} {
+	// A file may be lost for the person: no muted line.
+	for _, want := range []string{"work joins the shared history when its sessions end.", "! studio did not join the shared history: projects is a link", "! " + st.Logins[0].Note} {
 		if !strings.Contains(strings.Join(strings.Fields(wide), " "), want) { // the long one wraps
 			t.Errorf("lacks %q:\n%s", want, wide)
 		}
 	}
-	if strings.Contains(wide, "! "+st.Logins[0].Name+" keeps") {
-		t.Errorf("an account that keeps a copy that differs is shown as a warning:\n%s", wide)
-	}
 	if strings.Contains(wide, "! work joins") {
 		t.Errorf("an account that only waits is shown as a warning:\n%s", wide)
 	}
+	st.Logins[0].Note = "" // its lines would fill a sheet this small
 	narrow := strings.Join(strings.Fields(screen(onAccountsOf(t, 40, st))), " ")
 	for _, want := range []string{"work joins the shared history when its sessions end.", "projects is a link"} {
 		if !strings.Contains(narrow, want) {
