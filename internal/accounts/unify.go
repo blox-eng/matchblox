@@ -1,0 +1,398 @@
+package accounts
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// ErrBothKept: the account and the home each held a file of one name, and
+// neither goes on from the other. The move is done: the home keeps both,
+// the account's under a name with the account's name in it.
+var ErrBothKept = errors.New("both are kept")
+
+// rename is os.Rename, so a test can stand in for a second file system.
+var rename = os.Rename
+
+// ShareConversation moves the Claude Code conversation id of project from
+// the account folder into the agent's home, with the folder beside it, and
+// leaves a link at each old place. It is done already when the account's
+// projects or the conversation is a link into the home. Nothing is
+// deleted: of two files that agree the longer stays in the home and the
+// shorter goes to <folder>/replaced-<time>/; two that differ are both
+// kept (ErrBothKept). No agent may run on the conversation.
+func ShareConversation(home, folder, project, id string) error {
+	if !plain(project) || !plain(id) {
+		return fmt.Errorf("%q in %q is no conversation", id, project)
+	}
+	def := filepath.Join(DefaultDir(home, "claude"), "projects")
+	own := filepath.Join(folder, "projects")
+	if done, err := linksTo(own, def); err != nil || done {
+		return err
+	}
+	if err := realDir(filepath.Join(own, project)); err != nil {
+		return err
+	}
+	file, to := filepath.Join(own, project, id+".jsonl"), filepath.Join(def, project, id+".jsonl")
+	side, toSide := filepath.Join(own, project, id), filepath.Join(def, project, id)
+
+	// Both are checked before either moves: a refusal changes nothing.
+	fi, err := os.Lstat(file)
+	if err != nil {
+		return err
+	}
+	if done, err := linksTo(file, to); err != nil || done {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is no file", file)
+	}
+	sideDone, err := linksTo(side, toSide)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	hasSide := err == nil && !sideDone
+	if hasSide {
+		if err := realDir(side); err != nil {
+			return err
+		}
+	}
+
+	m := newMover(folder)
+	rel := filepath.Join("projects", project)
+	var kept error
+	if hasSide {
+		if err := m.tree(side, toSide, filepath.Join(rel, id)); errors.Is(err, ErrBothKept) {
+			kept = err
+		} else if err != nil {
+			return err
+		}
+		if err := os.Symlink(toSide, side); err != nil {
+			return err
+		}
+	}
+	// The conversation goes last: with it in the home, all of it is there.
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return err
+	}
+	if err := m.file(file, to, filepath.Join(rel, id+".jsonl")); errors.Is(err, ErrBothKept) {
+		kept = errors.Join(kept, err)
+	} else if err != nil {
+		return err
+	}
+	return errors.Join(kept, os.Symlink(to, file))
+}
+
+// LinkConversation gives an account whose projects folder is its own a
+// link to the conversation id of project in the agent's home, and to the
+// folder beside it. A copy the account holds from an older switch is
+// shared first, so one conversation is never two files.
+func LinkConversation(home, folder, project, id string) error {
+	if !plain(project) || !plain(id) {
+		return fmt.Errorf("%q in %q is no conversation", id, project)
+	}
+	def := filepath.Join(DefaultDir(home, "claude"), "projects")
+	own := filepath.Join(folder, "projects")
+	if done, err := linksTo(own, def); err != nil || done {
+		return err
+	}
+	to := filepath.Join(def, project, id+".jsonl")
+	if fi, err := os.Lstat(to); err != nil {
+		return err
+	} else if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is no file", to)
+	}
+	dir := filepath.Join(own, project)
+	if err := realDir(dir); errors.Is(err, fs.ErrNotExist) {
+		err = os.Mkdir(dir, 0o700)
+		if err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	var kept error
+	if _, err := os.Lstat(filepath.Join(dir, id+".jsonl")); err == nil {
+		kept = ShareConversation(home, folder, project, id)
+		if kept != nil && !errors.Is(kept, ErrBothKept) {
+			return kept
+		}
+	}
+	for _, name := range []string{id, id + ".jsonl"} {
+		at, to := filepath.Join(dir, name), filepath.Join(def, project, name)
+		if _, err := os.Lstat(to); err != nil {
+			continue // no folder beside this conversation
+		}
+		done, err := linksTo(at, to)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			err = os.Symlink(to, at)
+		case err == nil && !done:
+			err = fmt.Errorf("%s is the account's own: it stays as it is", at)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return kept
+}
+
+// plain tells whether name is one path element: a project or an id that
+// comes from disk or from the wire never leaves its folder.
+func plain(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
+}
+
+// realDir is nil when path is a folder and no link.
+func realDir(path string) error {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is no folder: it stays as it is", path)
+	}
+	return nil
+}
+
+// linksTo tells whether path is a link to want. A link to anything else is
+// an error: it is never followed. An entry that is no link gives false.
+func linksTo(path, want string) (bool, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return false, err
+	}
+	if fi.Mode()&fs.ModeSymlink == 0 {
+		return false, nil
+	}
+	to, err := os.Readlink(path)
+	if err != nil {
+		return false, err
+	}
+	if !filepath.IsAbs(to) {
+		to = filepath.Join(filepath.Dir(path), to)
+	}
+	if !SameDir(to, want) {
+		return false, fmt.Errorf("%s is a link to %s, not to %s: it stays as it is", path, to, want)
+	}
+	return true, nil
+}
+
+// mover moves an account's files into the agent's home.
+type mover struct {
+	// aside is <folder>/replaced-<time>: what the home did not take.
+	aside string
+	// name is the account's name.
+	name string
+}
+
+func newMover(folder string) mover {
+	return mover{aside: filepath.Join(folder, "replaced-"+now().Format("20060102-150405")), name: Name(folder)}
+}
+
+// tree moves the files of the account's folder src into the home's dst,
+// each by the rule of file, and removes the folders it emptied. Only files
+// and folders go into the home: a link, or any other entry, goes aside, so
+// the home never gains a link to something of the account. rel is src
+// below the account folder.
+func (m mover) tree(src, dst, rel string) error {
+	es, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range es {
+		s, d, r := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name()), filepath.Join(rel, e.Name())
+		switch {
+		case e.IsDir():
+			errs = append(errs, m.tree(s, d, r))
+		case e.Type().IsRegular():
+			errs = append(errs, m.file(s, d, r))
+		default:
+			errs = append(errs, m.putAside(s, r))
+		}
+	}
+	err = errors.Join(errs...)
+	// A folder that kept an entry after a failure is not empty, and stays.
+	if rm := os.Remove(src); rm != nil && err == nil {
+		err = rm
+	}
+	return err
+}
+
+// file moves the account's file src to dst in the home. When the home
+// holds one already: of two that agree (one is the start of the other) the
+// longer stays in the home and the shorter goes aside; of two that differ
+// the account's goes beside the home's with the account's name added, and
+// the error names both.
+func (m mover) file(src, dst, rel string) error {
+	di, err := os.Lstat(dst)
+	if errors.Is(err, fs.ErrNotExist) {
+		return m.move(src, dst, rel)
+	}
+	if err != nil {
+		return err
+	}
+	if !di.Mode().IsRegular() {
+		return fmt.Errorf("%s in the home is no file: %s stays", dst, src)
+	}
+	si, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	long, short := dst, src
+	if si.Size() > di.Size() {
+		long, short = src, dst
+	}
+	agree, err := startsWith(long, short)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !agree:
+		ext := filepath.Ext(dst)
+		named, err := freeName(strings.TrimSuffix(dst, ext)+"."+m.name+ext, now())
+		if err != nil {
+			return err
+		}
+		if err := m.move(src, named, rel); err != nil {
+			return err
+		}
+		return fmt.Errorf("%s and %s differ: %w", dst, named, ErrBothKept)
+	case long == dst:
+		return m.putAside(src, rel)
+	}
+	// The home's shorter file goes to the account, then the longer comes in.
+	// Across file systems the shorter stays in place until its copy is
+	// checked; the longer then takes its place in one step.
+	to, err := m.asideName(rel)
+	if err != nil {
+		return err
+	}
+	if err := rename(dst, to); errors.Is(err, syscall.EXDEV) {
+		err = copyChecked(dst, to)
+		if err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	return m.move(src, dst, rel)
+}
+
+// move puts src at dst: a rename inside one file system, else a copy that
+// is checked, after which src goes aside.
+func (m mover) move(src, dst, rel string) error {
+	err := rename(src, dst)
+	if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	if err := copyChecked(src, dst); err != nil {
+		return err
+	}
+	return m.putAside(src, rel)
+}
+
+// putAside moves src to rel under the mover's replaced folder.
+func (m mover) putAside(src, rel string) error {
+	to, err := m.asideName(rel)
+	if err != nil {
+		return err
+	}
+	return os.Rename(src, to)
+}
+
+// asideName is a free name for rel under the replaced folder, its folder
+// made.
+func (m mover) asideName(rel string) (string, error) {
+	to := filepath.Join(m.aside, rel)
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return "", err
+	}
+	return freeName(to, now())
+}
+
+// startsWith tells whether the file long begins with all of the file
+// short.
+func startsWith(long, short string) (same bool, err error) {
+	a, err := os.Open(long)
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, a.Close()) }()
+	b, err := os.Open(short)
+	if err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, b.Close()) }()
+	bufA, bufB := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		n, errB := io.ReadFull(b, bufB)
+		if n > 0 {
+			_, errA := io.ReadFull(a, bufA[:n])
+			if errA == io.EOF || errA == io.ErrUnexpectedEOF || errA == nil && !bytes.Equal(bufA[:n], bufB[:n]) {
+				return false, nil
+			}
+			if errA != nil {
+				return false, errA
+			}
+		}
+		switch errB {
+		case nil:
+		case io.EOF, io.ErrUnexpectedEOF:
+			return true, nil
+		default:
+			return false, errB
+		}
+	}
+}
+
+// copyChecked copies the file from to to (mode 0600, the same time) in one
+// step, after the copy on disk has the size and the hash of what was read.
+func copyChecked(from, to string) (err error) {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, in.Close()) }()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(to), ".matchblox-tmp-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // gone already after the rename
+	read := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, read), in)
+	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	out, err := os.Open(tmp.Name())
+	if err != nil {
+		return err
+	}
+	wrote := sha256.New()
+	got, err := io.Copy(wrote, out)
+	if err = errors.Join(err, out.Close()); err != nil {
+		return err
+	}
+	if got != n || n != fi.Size() || !bytes.Equal(read.Sum(nil), wrote.Sum(nil)) {
+		return fmt.Errorf("the copy of %s is not the same as the file: an agent runs on it, or the disk fails", from)
+	}
+	if err := os.Chtimes(tmp.Name(), fi.ModTime(), fi.ModTime()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), to)
+}
