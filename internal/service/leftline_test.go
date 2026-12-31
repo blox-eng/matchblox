@@ -535,6 +535,28 @@ func TestALineTakenLateWithNoTranscriptIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// A person cleared the line and sent their own words: the transcript is
+// there to say that the session never took the line.
+func TestAClearedLineWithATranscriptIsNotSent(t *testing.T) {
+	path := transcriptAt(t, "")
+	h := newSendHost(t, idleMate)
+	h.deafTo("%2", "Enter")
+	h.send(t, "%2", "hi")
+	h.mu.Lock()
+	h.screens["%2"] = idleScreen
+	h.mu.Unlock()
+	addRecord(t, path, `{"type":"user","message":{"content":"my own question"}}`)
+	h.publish(busyMate)
+	h.rests(1)
+	h.publishAt(idleMate, night0.Add(time.Hour))
+	h.at(time.Hour)
+	for _, line := range h.senderHears(t) {
+		if strings.Contains(line, "got your line") {
+			t.Fatalf("sent for a line the transcript does not hold: %q", line)
+		}
+	}
+}
+
 // A queued line that is left has one row for its typing, and none that
 // says "cleared".
 func TestAQueuedLeftLineHasOneTypedRow(t *testing.T) {

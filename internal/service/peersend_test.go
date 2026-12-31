@@ -594,6 +594,7 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 	s.Now = func() time.Time { return night0 }
 	s.ChainsSend = "chain"     // ownerHost sets the default
 	t.Cleanup(s.pruneRun.wait) // a sample starts a prune that still reads the store
+	t.Cleanup(s.moveRun.wait)  // a sample that renames a member still writes names.json
 	h := &sendHost{s: s, screens: map[string]string{}, hidden: map[string]bool{}, inMode: map[string]string{}, stuck: map[string]chan struct{}{}, blocked: make(chan string, 1)}
 	h.publish(mate)
 	chainUp(s, "%1", "%2", "%4")

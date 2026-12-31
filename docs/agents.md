@@ -298,7 +298,9 @@ person added keep the Enter away. After the third time the sender hears
 answer, or send the line again.` The line may still be in the prompt, so
 no line is typed there until a turn ran in that session, or until a
 prompt that showed the line reads empty. A sender whose line queues behind
-it hears `It gets the line after its next turn.` A restart of the
+it hears `It gets the line after its next turn.` A session with no
+transcript to read counts as having taken a line that was in its prompt
+once a turn ran and the prompt is empty. A restart of the
 service forgets such a line: it stays in the prompt, and no note comes.
 
 The peer log has a row for each send, also for one that is refused, with
