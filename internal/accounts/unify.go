@@ -243,7 +243,7 @@ func CopiesThatDiffer(folder string) []string {
 // tree moves the files of the account's folder src into the home's dst,
 // each by the rule of file, and removes the folders it emptied. Only files
 // and folders go into the home: a link, or any other entry, goes aside, so
-// the home never gains a link to something of the account. rel is src
+// the home never gains a link, to something of the account or to itself. rel is src
 // below the account folder.
 func (m mover) tree(src, dst, rel string) error {
 	es, err := os.ReadDir(src)
@@ -256,10 +256,15 @@ func (m mover) tree(src, dst, rel string) error {
 	var errs []error
 	for _, e := range es {
 		s, d, r := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name()), filepath.Join(rel, e.Name())
+		// What it is now, not when the folder was listed: a switch may have
+		// shared it since, and left a link into the home in its place.
+		fi, err := os.Lstat(s)
 		switch {
-		case e.IsDir():
+		case err != nil:
+			errs = append(errs, err)
+		case fi.IsDir():
 			errs = append(errs, m.tree(s, d, r))
-		case e.Type().IsRegular():
+		case fi.Mode().IsRegular():
 			errs = append(errs, m.file(s, d, r))
 		default:
 			_, err := m.putAside(s, r)
@@ -279,6 +284,16 @@ func (m mover) tree(src, dst, rel string) error {
 // the start of the other) the shorter, of two that differ the one the
 // mover does not keep, below differs, and then the error names both.
 func (m mover) file(src, dst, rel string) error {
+	// Read right before the move: a src that is no file by now (a link a
+	// switch left) goes aside, and nothing of the home moves out for it.
+	si, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if !si.Mode().IsRegular() {
+		_, err := m.putAside(src, rel)
+		return err
+	}
 	di, err := os.Lstat(dst)
 	if errors.Is(err, fs.ErrNotExist) {
 		return m.move(src, dst, rel)
@@ -288,10 +303,6 @@ func (m mover) file(src, dst, rel string) error {
 	}
 	if !di.Mode().IsRegular() {
 		return fmt.Errorf("%s in the home is no file: %s stays", dst, src)
-	}
-	si, err := os.Lstat(src)
-	if err != nil {
-		return err
 	}
 	long, short := dst, src
 	if si.Size() > di.Size() {

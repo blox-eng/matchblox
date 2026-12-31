@@ -668,7 +668,10 @@ nothing under an agent that could write a file:
 
 - A sample that could not read tmux or the processes says nothing about
   an account. The move waits for the next one that could.
-- The old agent of a switch holds its account until it has ended.
+- The old agent of a switch holds its account until it has ended, and a
+  switch holds both of its accounts until its pane has said what came of
+  it. A link that a switch left in an account is never moved into the
+  home: it goes to `replaced-<time>/`.
 - Right before the move, matchblox looks for a running Claude Code that
   the account's `sessions` folder names and, on Linux, for a process of
   yours whose `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names the account. On

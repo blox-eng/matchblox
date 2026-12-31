@@ -493,6 +493,42 @@ func TestAnOldAgentOfASwitchHoldsTheJoin(t *testing.T) {
 	}
 }
 
+// The pane of a switch shares the conversation as soon as the old agent
+// has ended, and the sample shows no session on the account by then: the
+// join leaves both accounts of the switch alone until the move has said
+// what came of it.
+func TestAJoinWaitsForAMoveUnderWay(t *testing.T) {
+	s, _, home := accountTest(t)
+	from, to := ownHistory(t, home, "claude", "older"), ownHistory(t, home, "claude", "work")
+	dir := t.TempDir()
+	s.moveBegins(dir, from, to)
+	sampleOn(s, true)
+	for name, folder := range map[string]string{"older": from, "work": to} {
+		if accounts.Joined(home, "claude", folder) {
+			t.Fatalf("%s joined while a move on it is under way", name)
+		}
+		if got, want := noteOf(t, s, name), proto.JoinsLater(name); got != want {
+			t.Errorf("%s: note = %q, want %q", name, got, want)
+		}
+	}
+	s.moveOver(dir)
+	later(s)
+	sampleOn(s, false)
+	if !accounts.Joined(home, "claude", from) || !accounts.Joined(home, "claude", to) {
+		t.Error("not joined after the move said what came of it")
+	}
+
+	// A move that never says anything holds no account for good.
+	late := ownHistory(t, home, "claude", "spare")
+	s.moveBegins(t.TempDir(), late, to)
+	at := s.now().Add(moveHolds)
+	s.Now = func() time.Time { return at }
+	sampleOn(s, true)
+	if !accounts.Joined(home, "claude", late) {
+		t.Error("a move with no word still holds its account after its time")
+	}
+}
+
 // An agent the sample does not list holds its folder: the account waits,
 // says so, and joins by itself later.
 func TestAnAccountAnUnseenAgentHoldsJoinsLater(t *testing.T) {

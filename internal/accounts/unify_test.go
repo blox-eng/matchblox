@@ -739,6 +739,75 @@ func TestOnlyACopyThatDiffersIsSetApart(t *testing.T) {
 	}
 }
 
+// A switch shares a conversation while the join is at work on its folder:
+// what the join listed as a file, or as a folder, is a link into the home
+// by the time it gets there. It never goes into the home, and nothing of
+// the home goes out for it.
+func TestTheJoinMovesNoLinkIntoTheHome(t *testing.T) {
+	for _, c := range []string{"the share inside the join", "the join inside the share"} {
+		t.Run(c, func(t *testing.T) {
+			home := t.TempDir()
+			def := fakeClaude(t, home)
+			from, to := Folder(home, "claude", "work"), Folder(home, "claude", "personal")
+			write(t, filepath.Join(from, "projects", "p", "c0.jsonl"), "zero\n")
+			write(t, filepath.Join(from, "projects", "p", "c1.jsonl"), "A\nB\n")
+			write(t, filepath.Join(from, "projects", "p", "c1", "a.jsonl"), "side\n")
+			write(t, filepath.Join(from, "projects", "p", "c2.jsonl"), "two\n")
+			if err := os.MkdirAll(filepath.Join(to, "projects"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			m := Move{Conversation: "c1", Home: home, Project: "p", From: from, To: to}
+			once := false
+			if c == "the share inside the join" {
+				setFor(t, &rename, func(a, b string) error {
+					err := os.Rename(a, b)
+					if !once && filepath.Base(a) == "c0.jsonl" {
+						once = true
+						if err := m.share(); err != nil {
+							t.Errorf("the share: %v", err)
+						}
+					}
+					return err
+				})
+				if err := Unify(home, "claude", from); err != nil {
+					t.Errorf("the join: %v", err)
+				}
+			} else {
+				setFor(t, &rename, func(a, b string) error {
+					if !once && filepath.Base(a) == "c1.jsonl" {
+						once = true
+						if err := Unify(home, "claude", from); err != nil {
+							t.Errorf("the join: %v", err)
+						}
+					}
+					return os.Rename(a, b)
+				})
+				_ = m.share() // it may fail: the join took its file
+			}
+			if !once {
+				t.Fatal("the two never met")
+			}
+			for rel, want := range map[string]string{"c0.jsonl": "zero\n", "c1.jsonl": "A\nB\n", "c2.jsonl": "two\n", filepath.Join("c1", "a.jsonl"): "side\n"} {
+				at := filepath.Join(def, "projects", "p", rel)
+				if fi, err := os.Lstat(at); err != nil || !fi.Mode().IsRegular() {
+					t.Errorf("%s in the home is no file: %v, %v", rel, fi, err)
+				} else if got := read(t, at); got != want {
+					t.Errorf("%s in the home = %q, want %q", rel, got, want)
+				}
+			}
+			if fi, err := os.Lstat(filepath.Join(def, "projects", "p", "c1")); err != nil || !fi.IsDir() {
+				t.Errorf("the side folder in the home: %v, %v", fi, err)
+			}
+			if !Joined(home, "claude", from) {
+				t.Error("the account did not join")
+			}
+			if got := CopiesThatDiffer(from); len(got) != 0 {
+				t.Errorf("one conversation is set apart as two that differ: %q", got)
+			}
+		})
+	}
+}
+
 func TestUnifyRunsAgainSafely(t *testing.T) {
 	home := t.TempDir()
 	def := fakeClaude(t, home)

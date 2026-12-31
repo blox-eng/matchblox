@@ -448,6 +448,27 @@ func TestAFailedStartFromTheConsoleSaysWhy(t *testing.T) {
 	}
 }
 
+// From the respawn until the move has said what came of it, both of its
+// accounts are held from the join.
+func TestASwitchHoldsItsAccountsFromTheJoin(t *testing.T) {
+	s, _, home, work := moveTest(t)
+	def := filepath.Join(home, ".claude")
+	var during []bool
+	paneWord = func(m accounts.Move) (string, string) {
+		during = []bool{s.moveUnderWay(def), s.moveUnderWay(work)}
+		return m.Up, ""
+	}
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
+		t.Fatalf("the switch: %+v", res)
+	}
+	if !slices.Equal(during, []bool{true, true}) {
+		t.Errorf("while the pane runs the move, held = %v", during)
+	}
+	if s.moveUnderWay(def) || s.moveUnderWay(work) {
+		t.Error("the move said that it is up, and still holds its accounts")
+	}
+}
+
 // Of two files of the conversation that differ one gave way: the switch
 // went through, and its answer says so, not only its pane.
 func TestAMoveSaysWhenBothAreKept(t *testing.T) {

@@ -482,3 +482,14 @@ call (16). This version is not cold-read again.
   through `logWord`. The line is a `!` line; `JoinsLater` stays for a
   sampled session, the old agent of a switch and a start that holds the
   folder.
+- Finding 2: `mover.tree` and `mover.file` read each entry again right
+  before they move it. One that is no file by then (the link a share
+  left) goes to `replaced-<time>/`; nothing of the home moves out for it,
+  and `tree` follows no folder that became a link, which had moved the
+  home's own side file out. `moveLaunch` holds both config folders of a
+  move from the join (`moveBegins`) until `moved` has the pane's word
+  (`moveOver`), from the console and from the phone alike; a move that
+  never says anything holds them for `moveHolds` (90 s). Not covered by
+  the hold: a console pane that waits longer than that for a slow old
+  agent (finding 4) and shares afterwards. There the old agent holds the
+  account while it runs, and the first part keeps the files right.

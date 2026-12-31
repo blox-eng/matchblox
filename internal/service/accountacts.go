@@ -261,13 +261,14 @@ func (s *Service) unifyAccounts() {
 // unify joins one account, and gives what it says when it did not, or
 // when it joined with two files that differ: each reason is a line on the
 // standard error too. held tells that the account waits for something no
-// sample shows the end of: the old agent of a switch, a start that holds
-// the folder, or an agent that is no session.
+// sample shows the end of: the old agent of a switch, a move whose pane
+// has not said what came of it, a start that holds the folder, or an agent
+// that is no session.
 func (s *Service) unify(agent, name, folder string) (note string, held bool) {
 	if s.liveOn(agent, folder) > 0 {
 		return proto.JoinsLater(name), false
 	}
-	if s.oldAgentOn(agent, folder) {
+	if s.oldAgentOn(agent, folder) || s.moveUnderWay(folder) {
 		return proto.JoinsLater(name), true
 	}
 	unlock, err := s.holdForJoin(agent, &onAccount{name: name, folder: folder})

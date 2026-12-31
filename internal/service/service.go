@@ -499,12 +499,15 @@ type Service struct {
 	// it last started, nil before its first run: only the sample loop
 	// reads it. joinNotes are what the accounts that did not join say, by
 	// folder, and joinAgain is when to look again at one that an agent no
-	// sample lists held (zero: none). Both under joinMu.
+	// sample lists held (zero: none). Under joinMu.
 	joinRun   lone
 	joinLive  map[string]bool
 	joinMu    sync.Mutex
 	joinNotes map[string]string
 	joinAgain time.Time
+	// moving are the moves whose pane has not said what came of them, by
+	// their folder. Under joinMu.
+	moving map[string]underWay
 	// pruneRun removes old messages, last at prunedAt. Under mu.
 	pruneRun lone
 	prunedAt time.Time
