@@ -376,3 +376,11 @@ call (16). This version is not cold-read again.
   A link inside a history folder never enters the home; it goes to
   `replaced-<time>/`. `history.jsonl` is appended, not replaced. An
   account joins at the service's start and when its last session ends.
+- Task 4: `SyncConfig` is the old copy plus `ShareTrust`; `PlanMCP`,
+  `CopyMCP` and `MCPCount` leave. The sync of a restart is in
+  `restartHandoff`, since `restartArgv` only builds the command. A
+  missing home file is silent; a broken one writes one line. An account
+  set up `empty` gets the MCP servers from its second start. An MCP
+  server's own sign-in is added with no question now; `docs/safety.md`
+  holds the warning. `docs/accounts.md` does not exist: the words are in
+  `docs/agents.md`, `docs/keys.md` and `README.md`.
