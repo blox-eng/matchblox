@@ -892,6 +892,10 @@ The iOS app's home and the way back from a live console (design
   the error haptic. The button goes when there is nothing left to merge
   here. A pull request that is only behind says `Update its branch, then
   merge` in the sidebar.
+- **Search** (2026-12-31): a magnifying glass left of `⚙`. The field takes the
+  place of the limits line, so the list keeps its place, and the machine
+  chips stay: a chip narrows the search. What it finds are plain rows under
+  their groups, with no folds. No match on one machine offers every machine.
 - **Text size:** on home as a convenience; pinch on the terminal stays
   primary. The size is not on the Live Activity screen.
 

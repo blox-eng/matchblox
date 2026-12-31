@@ -25,4 +25,28 @@ final class SessionSearchTests: XCTestCase {
         XCTAssertTrue(SessionSearch.matches(s, query: "flow build"))
         XCTAssertFalse(SessionSearch.matches(s, query: "flow desk"))
     }
+
+    func testItFindsByPullRequestNumber() {
+        var s = s
+        s.ship = PhoneShip(number: 214, word: "merge?")
+        XCTAssertTrue(SessionSearch.matches(s, query: "214"))
+        XCTAssertTrue(SessionSearch.matches(s, query: "#214"))
+        XCTAssertTrue(SessionSearch.matches(s, query: "21"), "found while the number is typed")
+        XCTAssertFalse(SessionSearch.matches(s, query: "14"), "a number matches from its start")
+        XCTAssertFalse(SessionSearch.matches(s, query: "#"), "a bare # names no pull request")
+    }
+
+    func testItFindsAChainByItsName() {
+        var s = s
+        s.chain = "hearth"
+        XCTAssertTrue(SessionSearch.matches(s, query: "hearth"))
+    }
+
+    func testItFindsAReviewByNameOrBranch() {
+        let card = ReviewCard(id: "a1", pane: "%2", name: "docs", branch: "docs-quick-start")
+        XCTAssertTrue(SessionSearch.matches(card, query: "docs"))
+        XCTAssertTrue(SessionSearch.matches(card, query: "Quick start"))
+        XCTAssertTrue(SessionSearch.matches(card, query: " "))
+        XCTAssertFalse(SessionSearch.matches(card, query: "pocket"))
+    }
 }

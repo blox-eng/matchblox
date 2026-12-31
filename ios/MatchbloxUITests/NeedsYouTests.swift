@@ -608,7 +608,53 @@ final class NeedsYouTests: XCTestCase {
         keep(app, "chain block and quiet fold")
     }
 
+    /// The search finds a row in a closed fold. With no match on the chosen machine it offers
+    /// every machine, and Cancel brings the whole list back.
+    @MainActor
+    func testSearchFindsAcrossFoldsAndMachines() {
+        let app = launched()
+        XCTAssertFalse(element(app, "row-desk-cold").exists, "cold is not in a closed fold")
+        app.buttons["search"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.typeText("cold")
+        XCTAssertTrue(element(app, "row-desk-cold").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(element(app, "row-desk-api-fix").exists, "a row that does not match shows")
+        keep(app, "search finds a folded row")
+
+        app.buttons["chip-build-box"].tap()
+        let none = app.staticTexts["no-match"]
+        XCTAssertTrue(none.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(none.label, "No session matches “cold” on build-box")
+        keep(app, "search with no match")
+        app.buttons["search-all"].tap()
+        XCTAssertTrue(element(app, "row-desk-cold").waitForExistence(timeout: 5), app.debugDescription)
+
+        app.buttons["search-cancel"].tap()
+        XCTAssertTrue(element(app, "row-desk-api-fix").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(field.exists, "Cancel leaves the field up")
+    }
+
+    @MainActor
+    func testSearchFindsABranchAndAPullRequest() {
+        let app = launched(extra: ["-demoReady", "-demoShip"])
+        app.buttons["search"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.typeText("#219")
+        XCTAssertTrue(element(app, "row-desk-ember-billing").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(element(app, "row-desk-kindle-web").exists, "another pull request shows")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "quick-start")
+        XCTAssertTrue(element(app, "ready-docs-docs-quick-start").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(element(app, "row-desk-ember-billing").exists, "the last search still shows")
+    }
+
     // MARK: Helpers
+
+    @MainActor
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id]
+    }
 
     /// A row by its machine and name, scrolled into view.
     @MainActor
