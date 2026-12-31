@@ -1,5 +1,7 @@
 package proto
 
+import "strings"
+
 // The acts of the Accounts view. Only the person at a console sends them,
 // each with an AccountAct as its Text.
 const (
@@ -14,6 +16,17 @@ const (
 func JoinsLater(name string) string {
 	return name + " joins the shared history when its sessions end."
 }
+
+const keepsOlder = " keeps older copies in "
+
+// KeepsOlderCopies is the line of an account whose folder holds in, a
+// replaced-<time> folder: files that gave way to the shared history's.
+func KeepsOlderCopies(name, in string) string {
+	return name + keepsOlder + in + ". Look, then delete the folder."
+}
+
+// IsOlderCopies tells whether note is the account's KeepsOlderCopies.
+func IsOlderCopies(name, note string) bool { return strings.HasPrefix(note, name+keepsOlder) }
 
 // AccountAct names the account an act is about. Setup is how a new one
 // starts (accounts.Mode).

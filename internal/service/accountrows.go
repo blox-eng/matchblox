@@ -87,6 +87,9 @@ func (s *Service) loginRows(snap sample.Snapshot, known map[string][]string) []s
 			s.joinMu.Lock()
 			row.Note = s.joinNotes[row.Dir]
 			s.joinMu.Unlock()
+			if older := accounts.OlderCopies(row.Dir); row.Note == "" && len(older) > 0 {
+				row.Note = proto.KeepsOlderCopies(name, older[0])
+			}
 			out = append(out, row)
 		}
 	}

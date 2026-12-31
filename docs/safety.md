@@ -72,9 +72,11 @@ command.
   account with a session waits until its last session ends. Nothing is
   deleted. Of two files of one conversation where one is the start of the
   other, the shorter goes to `replaced-<time>/` in the account's folder.
-  Two files that differ are both kept in the home, the account's under a
-  name with the account's name in it. A link inside an account's history
-  is not followed: it goes to `replaced-<time>/` too.
+  Of two files that differ, the one a session ran on keeps its name in
+  the home (with no session: the newer one), and the other goes to
+  `replaced-<time>/` too. A link inside an account's history is not
+  followed: it goes to `replaced-<time>/` too. matchblox never deletes a
+  `replaced-<time>` folder: the account's row names it until you do.
 - A switch to another account tells Claude Code to continue a conversation
   that another login started (`CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`), for
   that one resume only, because you asked for the switch. A conversation id

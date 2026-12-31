@@ -486,7 +486,7 @@ func TestAMoveFromAndToTheDefaultLeavesTheHomeAsItIs(t *testing.T) {
 	}
 }
 
-// Two files that differ are both in the home: the move goes on and says so.
+// Of two files that differ one gave way: the move goes on and says so.
 func TestAMoveGoesOnWhenBothAreKept(t *testing.T) {
 	m, out := moveOf(t, "echo on new")
 	put(t, inHome(m), "another\n")

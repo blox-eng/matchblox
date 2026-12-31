@@ -421,3 +421,18 @@ call (16). This version is not cold-read again.
   `docs/agents.md` (Switch and move, One history), `docs/keys.md`,
   `docs/console.md`, `docs/safety.md`, `docs/phone.md`, `README.md` and
   `CHANGELOG.md`, which lists the whole branch.
+
+### Review round 1
+
+- Finding 1: of two files of one id that differ, the one a session ran on
+  keeps the id. `ShareConversation` keeps the account's and moves the
+  home's to `<account>/replaced-<time>/projects/<project>/<id>.jsonl`;
+  `LinkConversation` keeps the home's; `Unify` keeps the newer one, and of
+  two of one time the longer. No `<id>.<account>.jsonl` is made any more,
+  and `Unify` takes no account name. `ErrBothKept` names both paths. A row
+  says `work keeps older copies in replaced-<time>. Look, then delete the
+  folder.` while its folder holds a `replaced-*` folder
+  (`accounts.OlderCopies`, `proto.KeepsOlderCopies`), muted, and only when
+  the join has nothing else to say. The typed lines of an account's own
+  `history.jsonl` go there at every join, so most accounts made before
+  this change show the line once.

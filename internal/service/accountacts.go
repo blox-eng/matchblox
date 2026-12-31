@@ -244,7 +244,7 @@ func (s *Service) unify(agent, name, folder string) string {
 		return proto.JoinsLater(name) // a start is on its way to it
 	}
 	defer unlock()
-	_, err = accounts.Unify(s.home(), agent, folder, name)
+	_, err = accounts.Unify(s.home(), agent, folder)
 	if err == nil {
 		return ""
 	}

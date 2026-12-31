@@ -644,7 +644,8 @@ const (
 	// CopyGoesOn is the note of a copy that has not ended.
 	CopyGoesOn = "the copy is not complete: it goes on at the next start"
 	// BothKept ends the note of a switch to another account that found two
-	// files of the conversation that differ: each is kept.
+	// files of the conversation that differ: one keeps the id, and the
+	// other is in the account's replaced-<time> folder.
 	BothKept = "both are kept"
 	// RecordWritten is the note of a switch whose agent wrote its task
 	// record for it.

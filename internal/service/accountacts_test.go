@@ -371,6 +371,44 @@ func TestAWaitingAccountSaysSo(t *testing.T) {
 	}
 }
 
+// What gave way to the shared history is said as long as it is there: the
+// folder says it, so a service that starts later says it too.
+func TestAnAccountWithOlderCopiesSaysSo(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := prepared(t, home, "claude", "work")
+	aside := filepath.Join(folder, "replaced-20261231-101500")
+	writeTest(t, filepath.Join(aside, "projects", "p", "c1.jsonl"), "one\n")
+	sampleOn(s, true)
+	if got, want := noteOf(t, s, "work"), "work keeps older copies in replaced-20261231-101500. Look, then delete the folder."; got != want {
+		t.Errorf("note = %q, want %q", got, want)
+	}
+	if note := noteOf(t, s, "default"); note != "" {
+		t.Errorf("default says %q", note)
+	}
+	if err := os.RemoveAll(aside); err != nil {
+		t.Fatal(err)
+	}
+	sampleOn(s, false)
+	if note := noteOf(t, s, "work"); note != "" {
+		t.Errorf("with the folder gone it still says %q", note)
+	}
+}
+
+// A join that found two files that differ leaves the line on its row.
+func TestAJoinThatReplacedAFileSaysSoAfterwards(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "work")
+	writeTest(t, filepath.Join(home, ".claude", "projects", "p", "c1.jsonl"), "another\n")
+	sampleOn(s, true)
+	sampleOn(s, true)
+	if !accounts.Joined(home, "claude", folder) {
+		t.Fatal("not joined")
+	}
+	if got := noteOf(t, s, "work"); !proto.IsOlderCopies("work", got) {
+		t.Errorf("note = %q", got)
+	}
+}
+
 // A history that cannot join stops nothing, and its account says why.
 func TestAnAccountThatCannotJoinSaysWhy(t *testing.T) {
 	s, _, home := accountTest(t)

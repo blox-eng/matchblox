@@ -19,8 +19,11 @@ All notable changes to matchblox are in this file. The format follows
   first start after the update, each account that no session runs on
   moves its own history there; one with a session joins when its last
   session ends. Nothing is deleted: a shorter duplicate goes to
-  `replaced-<time>/` in the account's folder, and two files that differ
-  are both kept.
+  `replaced-<time>/` in the account's folder. Of two files that differ,
+  the one a session ran on keeps the conversation's id (with no session:
+  the newer one), and the other goes to `replaced-<time>/` too. The
+  account's row says `work keeps older copies in replaced-<time>. Look,
+  then delete the folder.` while that folder is there.
 - **MCP servers come with every start.** A start on a Claude Code account
   adds the default's MCP servers, their sign-ins and its trusted folders.
   `copy MCP servers` and `matchblox accounts copy-mcp` are gone; the

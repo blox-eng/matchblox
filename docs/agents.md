@@ -654,8 +654,15 @@ is deleted:
 - Of two files of one conversation where one is the start of the other, the
   longer one is kept in the home. The shorter one goes to
   `replaced-<time>/` in the account's folder.
-- Two files that differ are both kept in the home, the account's with the
-  account's name added, and the account's row says so.
+- Of two files that differ, one keeps the conversation's id in the home:
+  in a switch the one the session ran on, else the newer one. The other
+  goes to `replaced-<time>/` in the account's folder, never into a
+  `projects` folder, so no agent lists or resumes it.
+
+While an account's folder holds a `replaced-<time>` folder, its row in
+Accounts and in `matchblox accounts` says `work keeps older copies in
+replaced-<time>. Look, then delete the folder.` matchblox never deletes
+it.
 
 Where an account lives:
 

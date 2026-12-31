@@ -15,9 +15,19 @@ import (
 )
 
 // ErrBothKept: the account and the home each held a file of one name, and
-// neither goes on from the other. The move is done: the home keeps both,
-// the account's under a name with the account's name in it.
+// neither goes on from the other. The move is done: one keeps the name in
+// the home, the other is under <folder>/replaced-<time>/, and the error
+// names both.
 var ErrBothKept = errors.New("both are kept")
+
+// keeps says which of two files that differ keeps its name in the home.
+type keeps int
+
+const (
+	keepNewer   keeps = iota // no session says which one is live
+	keepAccount              // a session ran on the account's
+	keepHome                 // a session ran on the home's
+)
 
 // rename is os.Rename, so a test can stand in for a second file system.
 var rename = os.Rename
@@ -27,9 +37,15 @@ var rename = os.Rename
 // leaves a link at each old place. It is done already when the account's
 // projects or the conversation is a link into the home. Nothing is
 // deleted: of two files that agree the longer stays in the home and the
-// shorter goes to <folder>/replaced-<time>/; two that differ are both
-// kept (ErrBothKept). No agent may run on the conversation.
+// shorter goes to <folder>/replaced-<time>/. Of two that differ the
+// account's keeps the id, as the file a session ran on, and the home's
+// goes to replaced-<time> too (ErrBothKept). No agent may run on the
+// conversation.
 func ShareConversation(home, folder, project, id string) error {
+	return shareConversation(home, folder, project, id, keepAccount)
+}
+
+func shareConversation(home, folder, project, id string, keep keeps) error {
 	if !plain(project) || !ConversationID(id) {
 		return fmt.Errorf("%q in %q is no conversation", id, project)
 	}
@@ -66,7 +82,7 @@ func ShareConversation(home, folder, project, id string) error {
 		}
 	}
 
-	m := newMover(folder)
+	m := mover{aside: asideOf(folder), keep: keep}
 	rel := filepath.Join("projects", project)
 	var kept error
 	if hasSide {
@@ -94,7 +110,9 @@ func ShareConversation(home, folder, project, id string) error {
 // LinkConversation gives an account whose projects folder is its own a
 // link to the conversation id of project in the agent's home, and to the
 // folder beside it. A copy the account holds from an older switch is
-// shared first, so one conversation is never two files.
+// shared first, so one conversation is never two files: when it differs
+// from the home's, the home's keeps the id and the account's own goes to
+// <folder>/replaced-<time>/ (ErrBothKept).
 func LinkConversation(home, folder, project, id string) error {
 	if !plain(project) || !ConversationID(id) {
 		return fmt.Errorf("%q in %q is no conversation", id, project)
@@ -121,7 +139,7 @@ func LinkConversation(home, folder, project, id string) error {
 	}
 	var kept error
 	if _, err := os.Lstat(filepath.Join(dir, id+".jsonl")); err == nil {
-		kept = ShareConversation(home, folder, project, id)
+		kept = shareConversation(home, folder, project, id, keepHome)
 		if kept != nil && !errors.Is(kept, ErrBothKept) {
 			return kept
 		}
@@ -195,14 +213,29 @@ func linksTo(path, want string) (bool, error) {
 
 // mover moves an account's files into the agent's home.
 type mover struct {
-	// aside is <folder>/replaced-<time>: what the home did not take.
+	// aside is <folder>/replaced-<time>: what the home did not take, and
+	// what it gave up.
 	aside string
-	// name is the account's name.
-	name string
+	keep  keeps
 }
 
-func newMover(folder string) mover {
-	return mover{aside: filepath.Join(folder, "replaced-"+now().Format("20060102-150405")), name: Name(folder)}
+const asidePrefix = "replaced-"
+
+func asideOf(folder string) string {
+	return filepath.Join(folder, asidePrefix+now().Format("20060102-150405"))
+}
+
+// OlderCopies are the replaced-<time> folders the account folder holds, by
+// name: what its files and the home's gave up for each other.
+func OlderCopies(folder string) []string {
+	es, _ := os.ReadDir(folder) // no folder holds none
+	var names []string
+	for _, e := range es {
+		if e.IsDir() && strings.HasPrefix(e.Name(), asidePrefix) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 // tree moves the files of the account's folder src into the home's dst,
@@ -227,7 +260,8 @@ func (m mover) tree(src, dst, rel string) error {
 		case e.Type().IsRegular():
 			errs = append(errs, m.file(s, d, r))
 		default:
-			errs = append(errs, m.putAside(s, r))
+			_, err := m.putAside(s, r)
+			errs = append(errs, err)
 		}
 	}
 	err = errors.Join(errs...)
@@ -239,10 +273,9 @@ func (m mover) tree(src, dst, rel string) error {
 }
 
 // file moves the account's file src to dst in the home. When the home
-// holds one already: of two that agree (one is the start of the other) the
-// longer stays in the home and the shorter goes aside; of two that differ
-// the account's goes beside the home's with the account's name added, and
-// the error names both.
+// holds one already, one of the two goes aside: of two that agree (one is
+// the start of the other) the shorter, of two that differ the one the
+// mover does not keep, and then the error names both.
 func (m mover) file(src, dst, rel string) error {
 	di, err := os.Lstat(dst)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -266,36 +299,55 @@ func (m mover) file(src, dst, rel string) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case !agree:
-		ext := filepath.Ext(dst)
-		named, err := freeName(strings.TrimSuffix(dst, ext)+"."+m.name+ext, now())
-		if err != nil {
-			return err
-		}
-		if err := m.move(src, named, rel); err != nil {
-			return err
-		}
-		return fmt.Errorf("%s and %s differ: %w", dst, named, ErrBothKept)
-	case long == dst:
-		return m.putAside(src, rel)
+	comesIn := long == src
+	if !agree {
+		comesIn = m.keepsAccounts(si, di)
 	}
-	// The home's shorter file goes to the account, then the longer comes in.
-	// Across file systems the shorter stays in place until its copy is
-	// checked; the longer then takes its place in one step.
+	var aside string
+	if comesIn {
+		aside, err = m.takeOut(dst, rel)
+		if err == nil {
+			err = m.move(src, dst, rel)
+		}
+	} else {
+		aside, err = m.putAside(src, rel)
+	}
+	if err != nil || agree {
+		return err
+	}
+	return fmt.Errorf("%s and %s differ: %w", dst, aside, ErrBothKept)
+}
+
+// keepsAccounts tells whether, of two files that differ, the account's
+// (si) keeps the name: with no session to say so the newer one does, and
+// of two of one time the longer.
+func (m mover) keepsAccounts(si, di fs.FileInfo) bool {
+	switch m.keep {
+	case keepAccount:
+		return true
+	case keepHome:
+		return false
+	}
+	if !si.ModTime().Equal(di.ModTime()) {
+		return si.ModTime().After(di.ModTime())
+	}
+	return si.Size() > di.Size()
+}
+
+// takeOut moves the home's file dst to rel under the replaced folder, and
+// gives its new place. Across file systems dst stays until its copy is
+// checked: the file that comes in then takes its place in one step.
+func (m mover) takeOut(dst, rel string) (string, error) {
 	to, err := m.asideName(rel)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := rename(dst, to); errors.Is(err, syscall.EXDEV) {
-		err = copyChecked(dst, to)
-		if err != nil {
-			return err
-		}
+		return to, copyChecked(dst, to)
 	} else if err != nil {
-		return err
+		return "", err
 	}
-	return m.move(src, dst, rel)
+	return to, nil
 }
 
 // move puts src at dst: a rename inside one file system, else a copy that
@@ -308,16 +360,18 @@ func (m mover) move(src, dst, rel string) error {
 	if err := copyChecked(src, dst); err != nil {
 		return err
 	}
-	return m.putAside(src, rel)
+	_, err = m.putAside(src, rel)
+	return err
 }
 
-// putAside moves src to rel under the mover's replaced folder.
-func (m mover) putAside(src, rel string) error {
+// putAside moves src to rel under the mover's replaced folder, and gives
+// its new place.
+func (m mover) putAside(src, rel string) (string, error) {
 	to, err := m.asideName(rel)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(src, to)
+	return to, os.Rename(src, to)
 }
 
 // asideName is a free name for rel under the replaced folder, its folder
@@ -408,11 +462,12 @@ func copyChecked(from, to string) (err error) {
 // Unify moves the history an account folder still keeps as its own into
 // the agent's home, each file by the rules of ShareConversation, and
 // leaves a link for each history entry, as Prepare makes for a new
-// account. The lines the account typed go behind the home's. An entry
+// account. Of two files that differ the newer keeps its name in the home.
+// The lines the account typed go behind the home's. An entry
 // that is a link to anything but its place in the home stays as it is:
 // the report and the error name it, and the others still join. A login is
 // no history and is never touched. No agent may run on the account.
-func Unify(home, agent, folder, name string) (Report, error) {
+func Unify(home, agent, folder string) (Report, error) {
 	agent = canon(agent)
 	names, ok := history[agent]
 	if !ok {
@@ -422,8 +477,7 @@ func Unify(home, agent, folder, name string) (Report, error) {
 		return Report{}, err
 	}
 	def := DefaultDir(home, agent)
-	m := newMover(folder)
-	m.name = name
+	m := mover{aside: asideOf(folder), keep: keepNewer}
 	var rep Report
 	var errs []error
 	for _, n := range names {
@@ -507,5 +561,6 @@ func (m mover) lines(src, dst, rel string) error {
 			return err
 		}
 	}
-	return m.putAside(src, rel)
+	_, err = m.putAside(src, rel)
+	return err
 }

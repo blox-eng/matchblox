@@ -448,11 +448,11 @@ func TestAFailedStartFromTheConsoleSaysWhy(t *testing.T) {
 	}
 }
 
-// Two files of the conversation that differ are both kept: the switch went
-// through, and its answer says so, not only its pane.
+// Of two files of the conversation that differ one gave way: the switch
+// went through, and its answer says so, not only its pane.
 func TestAMoveSaysWhenBothAreKept(t *testing.T) {
 	s, _, _, _ := moveTest(t)
-	note := "/h/a.jsonl and /h/a.work.jsonl differ: " + accounts.ErrBothKept.Error()
+	note := "/h/a.jsonl and /w/replaced-20261231-101500/projects/p/a.jsonl differ: " + accounts.ErrBothKept.Error()
 	paneWord = func(m accounts.Move) (string, string) { return m.Up, note }
 	var res proto.Result
 	said := stderrOf(t, func() { res = s.act(t.Context(), moveTo(t, "%1", "work")) })
