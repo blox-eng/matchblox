@@ -31,12 +31,14 @@ var moveLimits = moveTimes{settle: 10 * time.Second, steady: 3 * time.Second, en
 const MoveLimit = 45 * time.Second
 
 // Move is a session's move to another account, as its pane carries it out
-// once the old agent has ended: the copy is made complete, and the agent
-// goes on with the conversation on the new account, or on the old one when
-// that fails.
+// once the old agent has ended: the conversation goes into the agent's
+// home, and the agent goes on with it on the new account, or on the old one
+// when that fails.
 type Move struct {
 	Conversation string   `json:"conversation"`
-	From         string   `json:"from"` // the config folders
+	Home         string   `json:"home"`    // the user's home: the conversation is kept in its .claude
+	Project      string   `json:"project"` // the conversation's folder under projects
+	From         string   `json:"from"`    // the config folders
 	To           string   `json:"to"`
 	FromName     string   `json:"from_name"`
 	ToName       string   `json:"to_name"`
@@ -46,9 +48,6 @@ type Move struct {
 	OldStart     uint64   `json:"old_start"`
 	Report       string   `json:"report"` // the file a move that went back writes why to
 	Up           string   `json:"up"`     // the file it makes once the agent is up on To
-	// Copied is the file it makes once the copy is complete, before the
-	// agent starts on To. Empty: none.
-	Copied string `json:"copied,omitempty"`
 }
 
 // Save writes m for RunMove, readable by its owner only.
@@ -72,6 +71,9 @@ func loadMove(path string) (Move, error) {
 	}
 	if len(m.New) == 0 || len(m.Old) == 0 {
 		return Move{}, errors.New("the move names no command")
+	}
+	if m.Home == "" {
+		return Move{}, errors.New("the move names no home")
 	}
 	return m, os.Remove(path)
 }
@@ -114,13 +116,11 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 		return leave(1)
 	}
 	why := ""
-	if _, err := CopyConversation(m.From, m.To, m.Conversation, time.Now()); err != nil {
-		why = "the conversation did not copy: " + err.Error()
+	if err := m.share(); err != nil && !errors.Is(err, ErrBothKept) {
+		why = fmt.Sprintf("the conversation did not reach %s: %v", m.ToName, err)
 	} else {
-		if m.Copied != "" {
-			if err := os.WriteFile(m.Copied, nil, 0o600); err != nil {
-				tell(errOut, err.Error())
-			}
+		if err != nil {
+			tell(errOut, err.Error())
 		}
 		code, up := m.agent(m.New, m.To, in, out, errOut, limit, m.Up)
 		if up || code == 0 {
@@ -135,6 +135,28 @@ func (m Move) run(in io.Reader, out, errOut io.Writer, limit moveTimes) int {
 	}
 	tell(errOut, fmt.Sprintf("it ended there too (exit %d)", code))
 	return leave(code)
+}
+
+// share moves the conversation into the agent's home and gives the new
+// account a link to it. The old agent has ended: nothing writes the file.
+// The default's folder is the home itself, and has nothing to move or link.
+func (m Move) share() error {
+	def := DefaultDir(m.Home, "claude")
+	var kept error
+	for _, step := range []struct {
+		folder string
+		do     func(home, folder, project, id string) error
+	}{{m.From, ShareConversation}, {m.To, LinkConversation}} {
+		if filepath.Clean(step.folder) == def {
+			continue
+		}
+		err := step.do(m.Home, step.folder, m.Project, m.Conversation)
+		if err != nil && !errors.Is(err, ErrBothKept) {
+			return err
+		}
+		kept = errors.Join(kept, err)
+	}
+	return kept
 }
 
 // agent runs argv in this terminal until it ends, and tells if it was up:

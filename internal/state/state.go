@@ -61,7 +61,7 @@ type Handoff struct {
 	// Step is 0 while it waits for the turn's end, then 1 to 3. Kind agent:
 	// 1 the task record is written, 2 the old agent stops, 3 the new agent
 	// starts. Kind account: 1 the old agent stops, 2 the conversation is
-	// copied, 3 the agent starts.
+	// shared, 3 the agent starts.
 	Step int    `json:"step"`
 	Err  string `json:"err,omitempty"`
 	// Lines are the pane's last lines, at most 6.

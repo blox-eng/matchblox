@@ -411,8 +411,8 @@ func (s *Service) switchAgent(ctx context.Context, pane string, a proto.Act) pro
 // switchAgentSteps is switchAgent for a hand off that shows its steps:
 // step, when not nil, gets each of 1 to 3 as it begins. To another agent:
 // 1 before the record refresh, 2 before the respawn, 3 once it ran. To
-// another account: 1 before the respawn, 2 and 3 once the move copied the
-// conversation. allow, when not nil, is asked right before the respawn: its
+// another account: 1 before the respawn, 2 and 3 once the agent is up on
+// it. allow, when not nil, is asked right before the respawn: its
 // error refuses the switch, and the old agent runs on. back, when not nil,
 // runs for a move that went back: the old agent started again. The caller
 // holds the pane's claim (claimSwitch) until it returns.
@@ -541,9 +541,9 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 	}
 	var argv []string
 	var bundle string
-	var copied int64
+	var from int64
 	if move {
-		argv, bundle, copied, err = s.moveLaunch(x, login, acct)
+		argv, bundle, from, err = s.moveLaunch(x, login, acct)
 	} else {
 		argv, bundle, err = s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh)
 	}
@@ -591,7 +591,7 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 		notes = append(notes, "chains: "+err.Error())
 	}
 	// The seat's next agent: the sample that sees it run fills it in.
-	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: login, From: copied}, s.now()) {
+	if s.Segments != nil && s.Segments.Switch(pane, x.PID, segments.Segment{Agent: n.Agent, Login: login, From: from}, s.now()) {
 		if err := s.Segments.Save(); err != nil {
 			notes = append(notes, "segments: "+err.Error())
 		}

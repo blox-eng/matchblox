@@ -36,7 +36,7 @@ type Segment struct {
 	// matchblox kept it has none.
 	Transcript string `json:"transcript,omitempty"`
 	// From is where the segment's own lines start in Transcript: a move to
-	// another account copies the conversation, and the copy's first From
+	// another account goes on in the same conversation, and its first From
 	// bytes are the segment before's. 0: the whole file.
 	From int64 `json:"from,omitempty"`
 }

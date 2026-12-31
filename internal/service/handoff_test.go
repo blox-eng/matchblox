@@ -229,44 +229,32 @@ func TestAHandOffToAnotherAgentShowsItsSteps(t *testing.T) {
 }
 
 func TestAHandOffToAnotherAccountKeepsTheConversation(t *testing.T) {
-	for name, word := range map[string]func(accounts.Move) (string, string){
-		"the pane says it copied": func(m accounts.Move) (string, string) {
-			if err := os.WriteFile(m.Copied, nil, 0o600); err != nil {
-				return m.Report, err.Error()
-			}
-			return m.Up, ""
-		},
-		"a pane that only says it is up": func(m accounts.Move) (string, string) { return m.Up, "" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			r := handoffTest(t)
-			paneWord = word
-			release := r.holdPane(t)
+	r := handoffTest(t)
+	paneWord = func(m accounts.Move) (string, string) { return m.Up, "" }
+	release := r.holdPane(t)
 
-			id := r.begins(t, "%1", `{"agent":"claude","account":"work","when":"now"}`)
-			within(t, r.entered, "respawn")
-			if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 1 {
-				t.Fatalf("while the old agent stops: %+v", got)
-			}
-			release()
-			r.ended(t, "%1")
+	id := r.begins(t, "%1", `{"agent":"claude","account":"work","when":"now"}`)
+	within(t, r.entered, "respawn")
+	if got := r.records(); len(got) != 1 || got[0].ID != id || got[0].Step != 1 {
+		t.Fatalf("while the old agent stops: %+v", got)
+	}
+	release()
+	r.ended(t, "%1")
 
-			if got := r.steps(t, id, "account"); !slices.Equal(got, []int{1, 2, 3}) {
-				t.Fatalf("the steps = %v, want 1, 2, 3", got)
-			}
-			got := r.records()
-			if len(got) != 1 || got[0].Err != "" || got[0].Step != 3 || got[0].Name != "work" ||
-				got[0].From != (proto.HandoffEnd{Agent: "claude", Account: "default"}) ||
-				got[0].To != (proto.HandoffEnd{Agent: "claude", Account: "work"}) {
-				t.Fatalf("the record = %+v", got)
-			}
-			if _, err := os.Stat(filepath.Join(r.work, "projects", "-work-app", moveID+".jsonl")); err != nil {
-				t.Errorf("the conversation is not in work's folder: %v", err)
-			}
-			if ran := r.launches(); len(ran) != 1 || ran[0][len(ran[0])-2] != accounts.MoveRun {
-				t.Errorf("ran %q, want one move", ran)
-			}
-		})
+	if got := r.steps(t, id, "account"); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Fatalf("the steps = %v, want 1, 2, 3", got)
+	}
+	got := r.records()
+	if len(got) != 1 || got[0].Err != "" || got[0].Step != 3 || got[0].Name != "work" ||
+		got[0].From != (proto.HandoffEnd{Agent: "claude", Account: "default"}) ||
+		got[0].To != (proto.HandoffEnd{Agent: "claude", Account: "work"}) {
+		t.Fatalf("the record = %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(r.work, "projects", "-work-app", moveID+".jsonl")); err != nil {
+		t.Errorf("the conversation is not in work's folder: %v", err)
+	}
+	if ran := r.launches(); len(ran) != 1 || ran[0][len(ran[0])-2] != accounts.MoveRun {
+		t.Errorf("ran %q, want one move", ran)
 	}
 }
 

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -68,35 +69,52 @@ func (s *Service) checkMove(x sample.Session, name string, acct *onAccount) erro
 	return nil
 }
 
-// moveLaunch copies x's conversation to acct and gives the command its pane
-// runs in the old agent's place: it goes on with the conversation there,
-// with the match's own brief and record, and sends no prompt. dir is the
-// move's own folder, where that command says what came of it. copied is
-// how much of the conversation the copy holds: the chat reads the new
-// agent's lines from there.
-func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (argv []string, dir string, copied int64, err error) {
+// quietSwitch tells Claude Code to go on with a conversation that another
+// login started, and not to ask. It is set on the move's one resume only:
+// the builder asked for this switch.
+const quietSwitch = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1"
+
+// moveLaunch gives the command x's pane runs in the old agent's place: it
+// shares the conversation and goes on with it on acct, with the match's own
+// brief and record, and sends no prompt. Nothing is copied. dir is the
+// move's own folder, where that command says what came of it. from is how
+// much of the conversation the old agent wrote: the chat reads the new
+// agent's lines from there, in the same file.
+func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (argv []string, dir string, from int64, err error) {
 	exe := s.guardLink()
 	if exe == "" {
 		return nil, "", 0, errors.New("matchblox cannot find its own program to run the move")
 	}
-	m := accounts.Move{Conversation: x.SessionID, FromName: s.accountName(x.AccountDir), ToName: name,
-		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(acct.folderOrEmpty()), OldPID: x.PID, OldStart: x.Start}
-	if copied, err = accounts.CopyConversation(m.From, m.To, m.Conversation, s.now()); err != nil {
-		return nil, "", 0, fmt.Errorf("the conversation did not copy: %w. %s stays on %s", err, x.Name, m.FromName)
+	to := acct.folderOrEmpty()
+	m := accounts.Move{Conversation: x.SessionID, Home: s.home(), FromName: s.accountName(x.AccountDir), ToName: name,
+		From: s.claudeFolder(x.AccountDir), To: s.claudeFolder(to), OldPID: x.PID, OldStart: x.Start}
+	path, _ := recovery.History("claude", m.From, x.SessionID)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", 0, fmt.Errorf("the conversation does not read: %w. %s stays on %s", err, x.Name, m.FromName)
 	}
-	resume := append([]string{s.agentBin("claude"), "--resume", x.SessionID}, "--name", x.Name)
+	m.Project = filepath.Base(filepath.Dir(path))
+	// Up to its last whole line: the old agent may be writing the next one.
+	from = int64(bytes.LastIndexByte(b, '\n') + 1)
+	resume := []string{s.agentBin("claude"), "--resume", x.SessionID}
 	env, bundle := s.matchKeeps(x)
 	if bundle != "" {
 		resume = append(resume, "--add-dir", bundle, "--append-system-prompt", matchBootstrap(bundle))
 	}
 	on := func(folder string) []string {
-		argv := []string{"env", "-u", "CLAUDE_CONFIG_DIR"}
-		if folder != "" {
-			argv = accounts.EnvArgv("claude", folder, false)
+		if folder == "" {
+			return []string{"env", "-u", "CLAUDE_CONFIG_DIR"}
 		}
-		return slices.Concat(argv, env, resume)
+		return accounts.EnvArgv("claude", folder, false)
 	}
-	m.New, m.Old = on(acct.folderOrEmpty()), on(x.AccountDir)
+	start := on(to)
+	if to == "" {
+		// A token in the pane's environment is another login than the
+		// default's own, which checkMove compared.
+		start = append(start, "-u", "CLAUDE_CODE_OAUTH_TOKEN")
+	}
+	m.New = slices.Concat(start, []string{quietSwitch}, env, resume)
+	m.Old = slices.Concat(on(x.AccountDir), env, resume)
 
 	root := s.matchContextRoot()
 	if err := os.MkdirAll(root, 0o700); err != nil {
@@ -107,12 +125,11 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 		return nil, "", 0, err
 	}
 	m.Report, m.Up = moveSays(dir)
-	m.Copied = moveCopied(dir)
 	spec := filepath.Join(dir, "move.json")
 	if err := m.Save(spec); err != nil {
 		return nil, "", 0, errors.Join(err, os.RemoveAll(dir))
 	}
-	return []string{exe, accounts.MoveRun, spec}, dir, copied, nil
+	return []string{exe, accounts.MoveRun, spec}, dir, from, nil
 }
 
 // matchKeeps is what a match's agent keeps when matchblox starts it again
@@ -137,16 +154,11 @@ func moveSays(dir string) (report, up string) {
 	return filepath.Join(dir, "report"), filepath.Join(dir, "up")
 }
 
-// moveCopied is the file in a move's folder that its pane makes once the
-// copy is complete.
-func moveCopied(dir string) string { return filepath.Join(dir, "copied") }
-
 // moved waits for the word of the move in dir, and is why it did not go
 // through: "" when the agent is up on the new account. back: the move says it
-// failed; with no word in time, the agent may still come up there. copied
-// runs once, when the move says it copied the conversation: before the
-// agent is up, or with it for a move that says only that.
-func (s *Service) moved(ctx context.Context, dir, name, to string, copied func()) (why string, back bool) {
+// failed; with no word in time, the agent may still come up there. up runs
+// once the move says the agent is up.
+func (s *Service) moved(ctx context.Context, dir, name, to string, up func()) (why string, back bool) {
 	limit := accounts.MoveLimit
 	if s.settle > 0 {
 		limit = s.settle
@@ -155,23 +167,14 @@ func (s *Service) moved(ctx context.Context, dir, name, to string, copied func()
 	defer end.Stop()
 	look := time.NewTicker(50 * time.Millisecond)
 	defer look.Stop()
-	report, up := moveSays(dir)
-	said := false
+	report, mark := moveSays(dir)
 	for {
-		if !said {
-			if _, err := os.Stat(moveCopied(dir)); err == nil {
-				said = true
-				copied()
-			}
-		}
 		if b, err := os.ReadFile(report); err == nil && len(b) > 0 {
 			_ = os.RemoveAll(dir)
 			return strings.TrimSpace(string(b)), true
 		}
-		if _, err := os.Stat(up); err == nil {
-			if !said {
-				copied()
-			}
+		if _, err := os.Stat(mark); err == nil {
+			up()
 			_ = os.RemoveAll(dir)
 			return "", false
 		}

@@ -110,14 +110,68 @@ func TestMoveKeepsTheConversation(t *testing.T) {
 	if !strings.Contains(before, "-u CLAUDE_CONFIG_DIR") || !strings.Contains(before, "claude --resume "+moveID) {
 		t.Errorf("the way back = %s", before)
 	}
-	if m.From != filepath.Join(home, ".claude") || m.To != work || m.Conversation != moveID {
-		t.Errorf("the copy = %+v", m)
+	if m.From != filepath.Join(home, ".claude") || m.To != work || m.Conversation != moveID || m.Home != home || m.Project != "-work-app" {
+		t.Errorf("the move = %+v", m)
 	}
 	if strings.Contains(now, proto.DefaultHandoff) || res.Preview != "" {
 		t.Error("a move sends a prompt")
 	}
-	if _, err := os.Stat(filepath.Join(work, "projects", "-work-app", moveID+".jsonl")); err != nil {
-		t.Errorf("not copied before the agent ended: %v", err)
+}
+
+// movedOnce is the move the pane of the one switch of a test ran.
+func movedOnce(t *testing.T, ran [][]string) accounts.Move {
+	t.Helper()
+	if len(ran) != 1 {
+		t.Fatalf("ran %q, want one respawn", ran)
+	}
+	m, ok := moves[ran[0][len(ran[0])-1]]
+	if !ok {
+		t.Fatalf("ran %q, want a move", ran)
+	}
+	return m
+}
+
+func TestTheNewAgentContinuesTheSameConversation(t *testing.T) {
+	s, ran, _, work := moveTest(t)
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
+		t.Fatalf("%+v", res)
+	}
+	m := movedOnce(t, *ran)
+	i := slices.Index(m.New, "claude")
+	if i < 0 || !slices.Equal(m.New[i:], []string{"claude", "--resume", moveID}) {
+		t.Fatalf("the new agent runs %q, want only claude --resume %s", m.New, moveID)
+	}
+	if !slices.Equal(m.New[:i], []string{"env", "-u", "CLAUDE_CODE_OAUTH_TOKEN", "-u", "ANTHROPIC_API_KEY", "-u", "ANTHROPIC_AUTH_TOKEN",
+		"CLAUDE_CONFIG_DIR=" + work, "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1"}) {
+		t.Errorf("the new agent's environment = %q", m.New[:i])
+	}
+	for _, not := range []string{"--name", "--fork-session"} {
+		if slices.Contains(m.New, not) || slices.Contains(m.Old, not) {
+			t.Errorf("the conversation is resumed with %s: %q, %q", not, m.New, m.Old)
+		}
+	}
+	// Only this resume takes the conversation of another login.
+	const quiet = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG"
+	if strings.Contains(strings.Join(m.Old, " "), quiet) || strings.Contains(strings.Join((*ran)[0], " "), quiet) || os.Getenv(quiet) != "" {
+		t.Errorf("%s is set past the new agent: %q, %q", quiet, m.Old, (*ran)[0])
+	}
+}
+
+func TestAMoveToTheDefaultTakesTheTokenOut(t *testing.T) {
+	s, ran, home, work := moveTest(t)
+	snap := moveSnap()
+	snap.Sessions[0].AccountDir = work
+	s.publish(snap, func(state.Doc) {})
+	if res := s.act(t.Context(), moveTo(t, "%1", "default")); res.Err != "" {
+		t.Fatalf("%+v", res)
+	}
+	m := movedOnce(t, *ran)
+	want := []string{"env", "-u", "CLAUDE_CONFIG_DIR", "-u", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1", "claude", "--resume", moveID}
+	if !slices.Equal(m.New, want) {
+		t.Errorf("the new agent runs %q, want %q", m.New, want)
+	}
+	if m.From != work || m.To != filepath.Join(home, ".claude") || m.Project != "-work-app" {
+		t.Errorf("the move = %+v", m)
 	}
 }
 
@@ -158,18 +212,6 @@ func TestMoveAsksAgainWhileItWorks(t *testing.T) {
 		t.Fatalf("%+v ran %q", res, *ran)
 	}
 	if res := s.act(t.Context(), switchAct(t, "%2", proto.SwitchAgent{Agent: "claude", On: "work", Anyway: true})); res.Err != "" || len(*ran) != 1 {
-		t.Fatalf("%+v ran %q", res, *ran)
-	}
-}
-
-func TestMoveCopyFailureLeavesTheAgent(t *testing.T) {
-	s, ran, _, work := moveTest(t)
-	// The account's projects is a link into the home: a file takes its place.
-	if err := os.Remove(filepath.Join(work, "projects")); err != nil {
-		t.Fatal(err)
-	}
-	writeTest(t, filepath.Join(work, "projects"), "a file where the folder goes")
-	if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "the conversation did not copy") || !strings.Contains(res.Err, "work stays on default") || len(*ran) != 0 {
 		t.Fatalf("%+v ran %q", res, *ran)
 	}
 }
@@ -260,9 +302,13 @@ func TestAMovedChatShowsTheConversationOnce(t *testing.T) {
 	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
 		t.Fatalf("%+v", res)
 	}
-	copied := filepath.Join(work, "projects", "-work-app", moveID+".jsonl")
-	appendChat(t, copied, chatLine(2)+"\n")
-	s.Segments.Observe(segments.Obs{Pane: "%1", Agent: "claude", Login: "alice@work.example", SessionID: moveID, PID: 201, Transcript: copied}, time.Now())
+	// The new agent writes on in the same file, by its account's link.
+	linked := filepath.Join(work, "projects", "-work-app", moveID+".jsonl")
+	if fi, err := os.Lstat(filepath.Join(work, "projects")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the account's projects is no link: %v, %v", fi, err)
+	}
+	appendChat(t, linked, chatLine(2)+"\n")
+	s.Segments.Observe(segments.Obs{Pane: "%1", Agent: "claude", Login: "alice@work.example", SessionID: moveID, PID: 201, Transcript: linked}, time.Now())
 
 	seat, _ := s.Segments.Seat("%1", 201)
 	h := &chat.History{Segments: seat.Segments}
