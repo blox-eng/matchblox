@@ -496,12 +496,15 @@ type Service struct {
 	moveRun lone
 	// joinRun moves the history of the accounts no agent runs on into the
 	// agent's home. joinLive are the account folders sessions ran on when
-	// it last started: only the sample loop reads it. joinNotes are what
-	// the accounts that did not join say, by folder. Under joinMu.
+	// it last started, nil before its first run: only the sample loop
+	// reads it. joinNotes are what the accounts that did not join say, by
+	// folder, and joinAgain is when to look again at one that an agent no
+	// sample lists held (zero: none). Both under joinMu.
 	joinRun   lone
 	joinLive  map[string]bool
 	joinMu    sync.Mutex
 	joinNotes map[string]string
+	joinAgain time.Time
 	// pruneRun removes old messages, last at prunedAt. Under mu.
 	pruneRun lone
 	prunedAt time.Time

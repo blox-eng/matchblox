@@ -559,7 +559,10 @@ prints it under the account:
   account's folder. Press `⏎` on the account to sign it in to its own.
 - `personal joins the shared history when its sessions end.` The account
   still keeps conversations of its own, from before
-  [one history](#one-history). Nothing is to do: it joins by itself.
+  [one history](#one-history). Nothing is to do: it joins by itself. The
+  line also shows while an agent that is no session runs on the account:
+  a `claude -p` of a script, or the old agent of a switch that still
+  ends its turn.
 
 | Key | What it does |
 |---|---|
@@ -646,10 +649,22 @@ a switch has nothing to copy.
 A login is never shared: `.credentials.json`, `.claude.json` and
 `auth.json` stay in the account's folder.
 
-An account made before this keeps its own conversations until no session
+An account made before this keeps its own conversations until no agent
 runs on it. Then, at the service's start or when its last session ends,
-matchblox moves them into the agent's home and leaves the links. Nothing
-is deleted:
+matchblox moves them into the agent's home and leaves the links. It moves
+nothing under an agent that could write a file:
+
+- A sample that could not read tmux or the processes says nothing about
+  an account. The move waits for the next one that could.
+- The old agent of a switch holds its account until it has ended.
+- Right before the move, matchblox looks for a running Claude Code that
+  the account's `sessions` folder names and, on Linux, for a process of
+  yours whose `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names the account. On
+  macOS only the `sessions` folder is read, so a Codex with no terminal
+  is not seen there. An account that is held is looked at again every 30
+  seconds.
+
+Nothing is deleted:
 
 - Of two files of one conversation where one is the start of the other, the
   longer one is kept in the home. The shorter one goes to

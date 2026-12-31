@@ -3,10 +3,13 @@ package service
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/proto"
@@ -368,6 +371,133 @@ func TestAWaitingAccountSaysSo(t *testing.T) {
 		if note := noteOf(t, s, name); note != "" {
 			t.Errorf("%s shares its history and says %q", name, note)
 		}
+	}
+}
+
+// A sample that did not read its sessions shows none: that is no end of a
+// session, at the service's start either.
+func TestAMissedSampleJoinsNoAccount(t *testing.T) {
+	missed := func(why string) sample.Snapshot {
+		snap := lifeSnap(false)
+		snap.Sessions, snap.Children, snap.Errors = nil, nil, []string{why}
+		return snap
+	}
+	look := func(s *Service, snap sample.Snapshot, first bool) {
+		s.publish(snap, func(state.Doc) {})
+		s.unifyWhenIdle(first)
+		s.joinRun.wait()
+	}
+
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "personal")
+	sampleOn(s, true, folder)
+	look(s, missed("tmux: exit status 1"), false)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined after a sample that did not read tmux, with its session not seen to end")
+	}
+	sampleOn(s, false, folder)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined while its session runs, after a sample that missed")
+	}
+	look(s, missed("proc: open /proc: too many open files"), false)
+	sampleOn(s, false)
+	if !accounts.Joined(home, "claude", folder) {
+		t.Error("not joined after a good sample without its session")
+	}
+
+	s, _, home = accountTest(t)
+	folder = ownHistory(t, home, "claude", "personal")
+	look(s, missed("proc: open /proc: too many open files"), true)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined at a first sample that did not read the processes")
+	}
+	sampleOn(s, false, folder)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined under the session the next sample saw")
+	}
+	s, _, home = accountTest(t)
+	folder = ownHistory(t, home, "claude", "personal")
+	look(s, missed("tmux: exit status 1"), true)
+	sampleOn(s, false)
+	if !accounts.Joined(home, "claude", folder) {
+		t.Error("the join of the service's start is lost after a first sample that missed")
+	}
+}
+
+// later moves the service's clock past the wait for another look at an
+// account that an agent held.
+func later(s *Service) {
+	at := s.now().Add(joinAgainAfter)
+	s.Now = func() time.Time { return at }
+}
+
+// The old agent of a switch writes the end of its turn after its pane has
+// the move: it is no session of the sample, and its account does not join
+// under it.
+func TestAnOldAgentOfASwitchHoldsTheJoin(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "personal")
+	old := exec.Command("sleep", "60")
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = old.Process.Kill(); _ = old.Wait() })
+	p, ok := s.host().Proc(old.Process.Pid)
+	if !ok {
+		t.Skip("this machine does not say when a process began")
+	}
+	s.mu.Lock()
+	s.handoffs = map[string]*handoffRun{"%1": {info: proto.HandoffRecord{ID: "h1", Pane: "%1"},
+		old: sample.Session{Agent: "claude", Pane: "%1", PID: p.PID, Start: p.StartTime, AccountDir: folder}}}
+	s.mu.Unlock()
+	sampleOn(s, true)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined while the old agent of a switch runs")
+	}
+	if got, want := noteOf(t, s, "personal"), proto.JoinsLater("personal"); got != want {
+		t.Errorf("note = %q, want %q", got, want)
+	}
+	sampleOn(s, false)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined at the next sample, the old agent still running")
+	}
+	_ = old.Process.Kill()
+	_ = old.Wait()
+	sampleOn(s, false)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("looked again before its time")
+	}
+	later(s)
+	sampleOn(s, false) // no session ended: the service looks again by itself
+	if !accounts.Joined(home, "claude", folder) {
+		t.Error("not joined after the old agent ended")
+	}
+	if note := noteOf(t, s, "personal"); note != "" {
+		t.Errorf("a joined account still says %q", note)
+	}
+}
+
+// An agent the sample does not list holds its folder: the account waits,
+// says so, and joins by itself later.
+func TestAnAccountAnUnseenAgentHoldsJoinsLater(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "personal")
+	registry := filepath.Join(folder, "sessions", strconv.Itoa(os.Getpid())+".json")
+	writeTest(t, registry, `{"sessionId":"c1"}`)
+	sampleOn(s, true)
+	if accounts.Joined(home, "claude", folder) {
+		t.Fatal("joined under an agent its registry names")
+	}
+	if got, want := noteOf(t, s, "personal"), proto.JoinsLater("personal"); got != want {
+		t.Errorf("note = %q, want %q", got, want)
+	}
+	if err := os.Remove(registry); err != nil {
+		t.Fatal(err)
+	}
+	later(s)
+	sampleOn(s, false)
+	if !accounts.Joined(home, "claude", folder) {
+		t.Error("not joined after the agent ended")
 	}
 }
 

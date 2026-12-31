@@ -436,3 +436,18 @@ call (16). This version is not cold-read again.
   the join has nothing else to say. The typed lines of an account's own
   `history.jsonl` go there at every join, so most accounts made before
   this change show the line once.
+- Finding 2: the join runs only when no agent can write the history.
+  `unifyWhenIdle` changes nothing after a sample that missed
+  (`sampleMissedLocked`), and the run of the service's start stays owed
+  (`joinLive` is nil until it ran). `unify` waits while the old agent of
+  a hand off's record still runs on the folder (`oldAgentOn`).
+  `accounts.Unify` looks itself before it moves anything (`liveAgent`):
+  a running pid of `<folder>/sessions/*.json`, with the start time where
+  the file and `/proc` give one, and on Linux a process of the same user
+  whose `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is the folder; it returns
+  `ErrAgentRuns`. The row says the `JoinsLater` line, and the service
+  looks again after `joinAgainAfter` (30 s), also for a folder a start
+  held. Any process with the variable holds the folder, not only an
+  agent: a helper that an agent left running, or a shell that exports
+  the variable, holds the join until it ends. `Unify` returns an error
+  only: nobody read its `Report`.

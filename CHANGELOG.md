@@ -16,9 +16,12 @@ All notable changes to matchblox are in this file. The format follows
 - **Accounts share one history.** Each account's conversations are in the
   agent's own home, and the account's folder links to them, so every
   account resumes every conversation. A login is never shared. At the
-  first start after the update, each account that no session runs on
+  first start after the update, each account that no agent runs on
   moves its own history there; one with a session joins when its last
-  session ends. Nothing is deleted: a shorter duplicate goes to
+  session ends. matchblox checks that itself before it moves a file: an
+  agent it does not list as a session, such as a `claude -p` of a script,
+  holds its account too, and so does a sample that could not read the
+  sessions. Nothing is deleted: a shorter duplicate goes to
   `replaced-<time>/` in the account's folder. Of two files that differ,
   the one a session ran on keeps the conversation's id (with no session:
   the newer one), and the other goes to `replaced-<time>/` too. The

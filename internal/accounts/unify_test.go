@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -378,7 +379,7 @@ func TestUnifyKeepsTheNewerOfTwoThatDiffer(t *testing.T) {
 			}
 		}
 	}
-	_, err := Unify(home, "claude", f)
+	err := Unify(home, "claude", f)
 	if !errors.Is(err, ErrBothKept) {
 		t.Fatalf("err = %v", err)
 	}
@@ -421,7 +422,7 @@ func TestNoOddNameIsLeftInProjects(t *testing.T) {
 		t.Fatalf("share: %v", err)
 	}
 	for _, f := range []string{from, to, idle} {
-		if _, err := Unify(home, "claude", f); !errors.Is(err, ErrBothKept) {
+		if err := Unify(home, "claude", f); !errors.Is(err, ErrBothKept) {
 			t.Fatalf("unify %s: %v", f, err)
 		}
 	}
@@ -569,7 +570,7 @@ func TestUnifyLeavesAFolderWithALinkOut(t *testing.T) {
 	f := Folder(home, "claude", "work")
 	write(t, filepath.Join(f, ".credentials.json"), "login")
 	write(t, filepath.Join(f, ".claude.json"), "{}")
-	write(t, filepath.Join(f, "sessions", "101.json"), "{}")
+	write(t, filepath.Join(f, "sessions", strconv.Itoa(endedPID(t))+".json"), "{}")
 	write(t, filepath.Join(home, "elsewhere", "p", "c1.jsonl"), "one\n")
 	link(t, filepath.Join(home, "elsewhere"), filepath.Join(f, "projects"))
 	link(t, filepath.Join(home, "nowhere"), filepath.Join(f, "plans"))
@@ -579,14 +580,11 @@ func TestUnifyLeavesAFolderWithALinkOut(t *testing.T) {
 	link(t, filepath.Join(home, "elsewhere"), filepath.Join(f, "todos", "out"))
 	before := snapshot(t, filepath.Join(home, "elsewhere"))
 
-	rep, err := Unify(home, "claude", f)
+	err := Unify(home, "claude", f)
 	for _, n := range []string{"projects", "plans", "history.jsonl"} {
 		at := filepath.Join(f, n)
 		if err == nil || !strings.Contains(err.Error(), at) {
 			t.Errorf("%s: the error does not name it: %v", n, err)
-		}
-		if !slices.ContainsFunc(rep.Skipped, func(s Skip) bool { return s.Path == at }) {
-			t.Errorf("%s: the report does not name it: %+v", n, rep.Skipped)
 		}
 	}
 	for at, to := range map[string]string{"projects": filepath.Join(home, "elsewhere"), "plans": filepath.Join(home, "nowhere"),
@@ -627,10 +625,10 @@ func TestUnifyLeavesAFolderWithALinkOut(t *testing.T) {
 
 	g := filepath.Join(home, "linked")
 	link(t, f, g)
-	if _, err := Unify(home, "claude", g); err == nil {
+	if err := Unify(home, "claude", g); err == nil {
 		t.Error("an account folder that is a link: no refusal")
 	}
-	if _, err := Unify(home, "opencode", f); err == nil {
+	if err := Unify(home, "opencode", f); err == nil {
 		t.Error("an agent with no accounts: no refusal")
 	}
 }
@@ -642,7 +640,7 @@ func TestUnifyMovesTheHistoryAndLinks(t *testing.T) {
 		write(t, filepath.Join(def, "history.jsonl"), "typed at home")
 		f := Folder(home, "claude", "work")
 		write(t, filepath.Join(f, ".credentials.json"), "login")
-		write(t, filepath.Join(f, "sessions", "101.json"), "{}")
+		write(t, filepath.Join(f, "sessions", strconv.Itoa(endedPID(t))+".json"), "{}")
 		write(t, filepath.Join(f, "projects", "p", "c1.jsonl"), "one\n")
 		write(t, filepath.Join(f, "projects", "p", "c1", "subagents", "a.jsonl"), "sub\n")
 		write(t, filepath.Join(f, "projects", "q", "c2.jsonl"), "two\n")
@@ -654,7 +652,7 @@ func TestUnifyMovesTheHistoryAndLinks(t *testing.T) {
 		if Joined(home, "claude", f) {
 			t.Fatalf("%s: joined before the move", mode)
 		}
-		if _, err := Unify(home, "claude", f); err != nil {
+		if err := Unify(home, "claude", f); err != nil {
 			t.Fatalf("%s: %v", mode, err)
 		}
 		for path, want := range map[string]string{
@@ -698,7 +696,7 @@ func TestUnifyUsesTheRulesOfOneConversation(t *testing.T) {
 		write(t, filepath.Join(def, "projects", "p", name+".jsonl"), c.home)
 		write(t, filepath.Join(f, "projects", "p", name+".jsonl"), c.account)
 	}
-	_, err := Unify(home, "claude", f)
+	err := Unify(home, "claude", f)
 	differs := filepath.Join(def, "projects", "p", "differs.jsonl")
 	aside := replaced(t, f, filepath.Join("projects", "p", "differs.jsonl"))
 	if !errors.Is(err, ErrBothKept) || !strings.Contains(err.Error(), differs) || !strings.Contains(err.Error(), aside) {
@@ -728,11 +726,11 @@ func TestUnifyRunsAgainSafely(t *testing.T) {
 	f := Folder(home, "claude", "work")
 	write(t, filepath.Join(f, "projects", "p", "c1.jsonl"), "one\n")
 	write(t, filepath.Join(f, "history.jsonl"), "typed here\n")
-	if _, err := Unify(home, "claude", f); err != nil {
+	if err := Unify(home, "claude", f); err != nil {
 		t.Fatal(err)
 	}
 	before := snapshot(t, home)
-	if _, err := Unify(home, "claude", f); err != nil {
+	if err := Unify(home, "claude", f); err != nil {
 		t.Fatal(err)
 	}
 	unchanged(t, "a second run", before, snapshot(t, home))
@@ -740,7 +738,7 @@ func TestUnifyRunsAgainSafely(t *testing.T) {
 	// A run that was cut after it added the typed lines adds them once.
 	g := Folder(home, "claude", "personal")
 	write(t, filepath.Join(g, "history.jsonl"), "typed here\n")
-	if _, err := Unify(home, "claude", g); err != nil {
+	if err := Unify(home, "claude", g); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, filepath.Join(def, "history.jsonl")); got != "typed here\n" {
@@ -754,7 +752,7 @@ func TestUnifyRunsAgainSafely(t *testing.T) {
 	if err := ShareConversation(home, h, "p", "c2"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Unify(home, "claude", h); err != nil {
+	if err := Unify(home, "claude", h); err != nil {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]string{"c2": "two\n", "c3": "three\n"} {
@@ -778,7 +776,7 @@ func TestUnifyOfACodexAccount(t *testing.T) {
 	write(t, filepath.Join(f, "sessions", "2026", "12", "31", "rollout-c.jsonl"), "c\n")
 	write(t, filepath.Join(f, "archived_sessions", "rollout-d.jsonl"), "d\n")
 	write(t, filepath.Join(f, "history.jsonl"), "typed here\n")
-	if _, err := Unify(home, "codex", f); err != nil {
+	if err := Unify(home, "codex", f); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{

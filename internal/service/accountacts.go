@@ -9,11 +9,13 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"time"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/advice"
 	"github.com/blox-eng/matchblox/internal/mux"
 	"github.com/blox-eng/matchblox/internal/proto"
+	"github.com/blox-eng/matchblox/internal/sample"
 )
 
 // accountAct runs an act of the Accounts view. act lets only the person at a
@@ -176,12 +178,19 @@ func (s *Service) liveOn(agent, folder string) int {
 	return n
 }
 
+// joinAgainAfter is how long an account that an agent the sample does not
+// list held waits for the next look.
+const joinAgainAfter = 30 * time.Second
+
 // unifyWhenIdle moves the history of each account no agent runs on into
-// the agent's home: at the service's start, and when the last session on
-// an account folder ended. It runs out of the sample loop, and stops no
-// start: a start on an account waits for its folder, not for the others.
+// the agent's home: at the service's start, when the last session on an
+// account folder ended, and again a while after an agent that is no
+// session held one. A sample that did not read its sessions shows none,
+// and is no word on any of that: it changes nothing here. The move runs
+// out of the sample loop, and stops no start on another account.
 func (s *Service) unifyWhenIdle(first bool) {
 	s.mu.Lock()
+	missed := s.sampleMissedLocked()
 	live := map[string]bool{}
 	for _, x := range slices.Concat(s.sampled, s.cur.Children) {
 		if x.AccountDir != "" {
@@ -189,7 +198,13 @@ func (s *Service) unifyWhenIdle(first bool) {
 		}
 	}
 	s.mu.Unlock()
-	ended := first
+	if missed {
+		return
+	}
+	s.joinMu.Lock()
+	again := !s.joinAgain.IsZero() && !s.now().Before(s.joinAgain)
+	s.joinMu.Unlock()
+	ended := first || s.joinLive == nil || again // nil: the start's own run is still owed
 	for on := range s.joinLive {
 		ended = ended || !live[on]
 	}
@@ -207,6 +222,7 @@ func (s *Service) unifyWhenIdle(first bool) {
 func (s *Service) unifyAccounts() {
 	home := s.home()
 	notes := map[string]string{}
+	var again time.Time
 	for _, m := range managed {
 		names, _, err := accounts.List(home, m.agent)
 		if err != nil {
@@ -218,14 +234,18 @@ func (s *Service) unifyAccounts() {
 			if accounts.Joined(home, m.agent, folder) {
 				continue
 			}
-			if note := s.unify(m.agent, name, folder); note != "" {
+			note, held := s.unify(m.agent, name, folder)
+			if note != "" {
 				notes[folder] = note
+			}
+			if held {
+				again = s.now().Add(joinAgainAfter)
 			}
 		}
 	}
 	s.joinMu.Lock()
 	changed := !maps.Equal(s.joinNotes, notes)
-	s.joinNotes = notes
+	s.joinNotes, s.joinAgain = notes, again
 	s.joinMu.Unlock()
 	if changed {
 		s.sampleSoon() // the rows say it now
@@ -234,28 +254,61 @@ func (s *Service) unifyAccounts() {
 
 // unify joins one account, and gives what it says when it did not, or
 // when it joined with two files that differ: each reason is a line on the
-// standard error too.
-func (s *Service) unify(agent, name, folder string) string {
+// standard error too. held tells that the account waits for something no
+// sample shows the end of: the old agent of a switch, a start that holds
+// the folder, or an agent that is no session.
+func (s *Service) unify(agent, name, folder string) (note string, held bool) {
 	if s.liveOn(agent, folder) > 0 {
-		return proto.JoinsLater(name)
+		return proto.JoinsLater(name), false
+	}
+	if s.oldAgentOn(agent, folder) {
+		return proto.JoinsLater(name), true
 	}
 	unlock, err := s.holdAccount(agent, &onAccount{name: name, folder: folder})
 	if err != nil {
-		return proto.JoinsLater(name) // a start is on its way to it
+		return proto.JoinsLater(name), true // a start is on its way to it
 	}
 	defer unlock()
-	_, err = accounts.Unify(s.home(), agent, folder)
-	if err == nil {
-		return ""
+	err = accounts.Unify(s.home(), agent, folder)
+	switch {
+	case err == nil:
+		return "", false
+	case errors.Is(err, accounts.ErrAgentRuns):
+		return proto.JoinsLater(name), true
 	}
 	why := leaves(err)
 	for _, w := range why {
 		fmt.Fprintf(os.Stderr, "matchblox: the %s account %s and the shared history: %q\n", agent, name, w) // whole, on one line
 	}
 	if accounts.Joined(s.home(), agent, folder) {
-		return logWord(name + " joined the shared history. " + why[0])
+		return logWord(name + " joined the shared history. " + why[0]), false
 	}
-	return logWord(name + " did not join the shared history: " + why[0])
+	return logWord(name + " did not join the shared history: " + why[0]), false
+}
+
+// oldAgentOn tells whether the old agent of a hand off's record still runs
+// on the account folder: its pane has the move by now, so it is no session
+// of the sample, and it still writes the end of its turn.
+func (s *Service) oldAgentOn(agent, folder string) bool {
+	s.mu.Lock()
+	var olds []sample.Session
+	for _, run := range s.handoffs {
+		if run.old.Agent == agent && run.old.AccountDir == folder {
+			olds = append(olds, run.old)
+		}
+	}
+	s.mu.Unlock()
+	return slices.ContainsFunc(olds, s.runsStill)
+}
+
+// runsStill tells whether the agent a sample saw as x has not ended: its
+// pid runs, and began when x did (0: not known).
+func (s *Service) runsStill(x sample.Session) bool {
+	if x.PID <= 0 {
+		return false
+	}
+	p, ok := s.host().Proc(x.PID)
+	return ok && p.State != 'Z' && p.State != 'X' && (x.Start == 0 || p.StartTime == x.Start)
 }
 
 // sampleSoon asks for a sample now.

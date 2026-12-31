@@ -465,30 +465,28 @@ func copyChecked(from, to string) (err error) {
 // account. Of two files that differ the newer keeps its name in the home.
 // The lines the account typed go behind the home's. An entry
 // that is a link to anything but its place in the home stays as it is:
-// the report and the error name it, and the others still join. A login is
-// no history and is never touched. No agent may run on the account.
-func Unify(home, agent, folder string) (Report, error) {
+// the error names it, and the others still join. A login is
+// no history and is never touched. No agent may run on the account: while
+// one does (liveAgent), nothing moves and the error is ErrAgentRuns.
+func Unify(home, agent, folder string) error {
 	agent = canon(agent)
 	names, ok := history[agent]
 	if !ok {
-		return Report{}, fmt.Errorf("%s has no shared history", agent)
+		return fmt.Errorf("%s has no shared history", agent)
 	}
 	if err := realDir(folder); err != nil {
-		return Report{}, err
+		return err
+	}
+	if pid := liveAgent(agent, folder); pid != 0 {
+		return fmt.Errorf("%s (pid %d): %w", folder, pid, ErrAgentRuns)
 	}
 	def := DefaultDir(home, agent)
 	m := mover{aside: asideOf(folder), keep: keepNewer}
-	var rep Report
 	var errs []error
 	for _, n := range names {
-		at := filepath.Join(folder, n)
-		err := m.join(def, at, n)
-		if err != nil && !errors.Is(err, ErrBothKept) {
-			rep.Skipped = append(rep.Skipped, Skip{Path: at, Why: err.Error()})
-		}
-		errs = append(errs, err)
+		errs = append(errs, m.join(def, filepath.Join(folder, n), n))
 	}
-	return rep, errors.Join(errs...)
+	return errors.Join(errs...)
 }
 
 // Joined tells whether every history entry of the account folder is a link

@@ -67,10 +67,15 @@ command.
   end for one of them when the other renews it. An MCP server's own
   sign-in is not a login: it is copied at a start, as above, and the copy
   can end when its server renews the other one.
-- On the first start after the update, each account that no session runs
+- On the first start after the update, each account that no agent runs
   on moves its own history into the agent's home and gets the links; an
-  account with a session waits until its last session ends. Nothing is
-  deleted. Of two files of one conversation where one is the start of the
+  account with a session waits until its last session ends. Right before
+  it moves a file, matchblox reads the account's `sessions` folder for a
+  running Claude Code and, on Linux, the environment of your own processes
+  (`/proc/<pid>/environ`) for one that names the account in
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: it reads those two values only,
+  and keeps none. Under such a process, or after a sample that could not
+  read the sessions, nothing moves. Nothing is deleted. Of two files of one conversation where one is the start of the
   other, the shorter goes to `replaced-<time>/` in the account's folder.
   Of two files that differ, the one a session ran on keeps its name in
   the home (with no session: the newer one), and the other goes to
