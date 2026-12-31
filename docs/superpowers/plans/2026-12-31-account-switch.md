@@ -1,7 +1,7 @@
 Spec: docs/superpowers/specs/2026-12-30-sessions-talk-switch-start-design.md
 Spec approved: 2026-12-30
 Test command: go test ./...
-Plan approved: no
+Plan approved: 2026-12-31 by the owner
 Next: builder:build
 
 # A session moves to another account and stays one conversation
