@@ -238,14 +238,10 @@ func run(args []string) error {
 			return err
 		}
 		if len(words) > 0 && words[0] == "copy-mcp" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			return cliCopyMCP(words[1:], home, os.Stdin, os.Stdout, isTerminal(os.Stdout) && os.Getenv("MATCHBLOX_CONTEXT") == "")
+			return cliCopyMCPGone(os.Stdout)
 		}
 		if len(words) > 0 {
-			return fmt.Errorf("accounts takes no %q: matchblox accounts, or matchblox accounts copy-mcp <from> [<to>…]", words[0])
+			return fmt.Errorf("accounts takes no %q: matchblox accounts", words[0])
 		}
 		return cliRead(cmd, os.Stdout, transport.SocketPath(), *o.json)
 	case "peek":
@@ -478,7 +474,6 @@ Commands:
   matchblox ships                  the pull requests the sessions drive (--json)
   matchblox usage                  each account's plan windows (--json)
   matchblox accounts               each account and the login it holds (--json)
-  matchblox accounts copy-mcp <from> [<to>…]  give accounts the MCP servers and sign-ins they lack
   matchblox agents                 each agent, its version and its unknown screens (--json)
   matchblox agents explain <who>   which screen rule read a session, to report it (--file, --json)
   matchblox peek <who>             what a session said last and what it asks (--lines, --json)

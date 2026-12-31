@@ -210,6 +210,7 @@ func (s *Service) reopen(ctx context.Context, r proto.Recover, reopen, samePane 
 			}
 		}
 		if argv != nil && reopen {
+			s.syncConfig(e.Agent, e.AccountDir) // a row has no place for its note: the standard error has it
 			if res := s.Actions.Do(ctx, advice.Action{Label: "recover " + e.Session, Steps: [][]string{argv}}, "y"); res.Err != "" {
 				row.State, row.Why = proto.RecoverCannot, "tmux did not start it ("+res.Err+"): run matchblox recover "+e.Session+" again"
 			} else {

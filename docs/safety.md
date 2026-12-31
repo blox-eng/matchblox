@@ -43,15 +43,18 @@ command.
   You finish the sign-in. The default sign-in changes in one way only: you
   open **accounts**, press `⏎` on `default` and type `y`. The agent's own
   sign-in command then writes it, not matchblox.
-  matchblox writes the default's files only when you copy MCP servers to it.
-- A copy of MCP servers (`c` in **accounts**, `matchblox accounts copy-mcp`,
-  or a new account that is not `empty`) also copies their sign-ins, which
-  are tokens, from one account's `.credentials.json` to another's on this
-  machine, mode 0600. It never replaces a sign-in that works, never copies
-  the login of the account, and shows names and counts only.
+- Each start on a Claude Code account adds what the default has and the
+  account lacks: the MCP servers and the trusted folders of `.claude.json`,
+  and the servers' sign-ins, which are tokens, from the default's
+  `.credentials.json` to the account's on this machine, mode 0600. It never
+  replaces a server or a sign-in that works, never copies the login of an
+  account, and never writes the default's files. A copied sign-in can end
+  when its server renews the other copy: sign in to that server again.
+  A default file that does not read stops no start: the account stays as
+  it is, and the service's log says so.
   Claude Code writes the same files while it runs. matchblox reads a file
   again right before it replaces it, but a write of a running session in
-  that same moment can be lost: copy while the sessions rest.
+  that same moment can be lost.
 - To name an account's login, matchblox reads the email, the plan and the
   account ids from `.claude.json` or `auth.json`. The ids never leave the
   service.

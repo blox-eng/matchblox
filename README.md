@@ -126,8 +126,8 @@ The full walk is [Get started](https://docs.matchblox.com/start/).
   your default, an empty one, or a copy of it that is cloned and its own,
   and a start says what stays shared with the default. You
   finish the sign-in in the session. **accounts** on Machine lists them with
-  the login each one holds, signs them in again, and copies MCP servers
-  between them. `N` opens on the agent and the
+  the login each one holds and signs them in again. Each start brings the
+  default's MCP servers to its account. `N` opens on the agent and the
   account you last started. Grok Build accounts run on macOS only for now.
   [Accounts](https://docs.matchblox.com/agents/#accounts).
 - **Start where you work**: `N` starts an agent in a tmux session of its

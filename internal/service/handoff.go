@@ -581,6 +581,7 @@ func (s *Service) restartHandoff(ctx context.Context, id string) proto.Result {
 		// The sample saw no agent there: a start that hangs, or a shell.
 		return refuseText(handoffPaneRuns)
 	}
+	s.syncConfig(old.Agent, old.AccountDir) // what did not come is on the standard error
 	res := s.Actions.Do(ctx, act, "")
 	if res.Err != "" || len(res.Ran) < len(act.Steps) {
 		return res

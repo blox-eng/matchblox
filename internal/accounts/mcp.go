@@ -7,11 +7,8 @@ import (
 	"path/filepath"
 )
 
-// MCPCount is how many MCP servers and sign-ins a copy adds.
-type MCPCount struct {
-	Servers int `json:"servers"`
-	SignIns int `json:"sign_ins"`
-}
+// mcpCount is how many MCP servers and sign-ins a copy adds.
+type mcpCount struct{ Servers, SignIns int }
 
 // signInsFile is where Claude Code keeps its sign-ins outside macOS, whose
 // Keychain holds them.
@@ -22,45 +19,40 @@ func signInsFile(home, folder string) string {
 	return filepath.Join(folder, ".credentials.json")
 }
 
-// PlanMCP counts what CopyMCP would add. It writes nothing.
-func PlanMCP(home, from, to string) (MCPCount, error) { return copyMCP(home, from, to, false) }
-
-// CopyMCP adds the MCP servers of one Claude Code folder, and their
+// copyMCP adds the MCP servers of one Claude Code folder, and their
 // sign-ins, to another ("" is the default). It never replaces a server or a
 // sign-in that is there, and reads no account's own login into the other.
-func CopyMCP(home, from, to string) (MCPCount, error) { return copyMCP(home, from, to, true) }
-
-func copyMCP(home, from, to string, write bool) (MCPCount, error) {
+func copyMCP(home, from, to string) (mcpCount, error) {
 	src, _, err := readObject(claudeConfig(home, from))
 	if err != nil {
-		return MCPCount{}, err
+		return mcpCount{}, err
 	}
 	srcSignIns, _, err := readObject(signInsFile(home, from))
 	if err != nil {
-		return MCPCount{}, err
+		return mcpCount{}, err
 	}
 	// Both files of the target read before either is written.
 	dst, _, err := readObject(claudeConfig(home, to))
 	if err != nil {
-		return MCPCount{}, err
+		return mcpCount{}, err
 	}
 	dstSignIns, _, err := readObject(signInsFile(home, to))
 	if err != nil {
-		return MCPCount{}, err
+		return mcpCount{}, err
 	}
-	var n MCPCount
+	var n mcpCount
 	if n.Servers, err = addServers(src, dst); err != nil {
-		return MCPCount{}, err
+		return mcpCount{}, err
 	}
 	urls, err := serverURLs(dst)
 	if err != nil {
-		return MCPCount{}, err
+		return mcpCount{}, err
 	}
 	fromURLs, err := serverURLs(src)
 	if err != nil {
-		return MCPCount{}, err
+		return mcpCount{}, err
 	}
-	if n.SignIns, err = addSignIns(srcSignIns, dstSignIns, fromURLs, urls); err != nil || !write {
+	if n.SignIns, err = addSignIns(srcSignIns, dstSignIns, fromURLs, urls); err != nil {
 		return n, err
 	}
 	if n.Servers > 0 {
@@ -70,7 +62,7 @@ func copyMCP(home, from, to string, write bool) (MCPCount, error) {
 			return added > 0, err
 		})
 		if err != nil {
-			return MCPCount{}, err
+			return mcpCount{}, err
 		}
 	}
 	if n.SignIns > 0 {

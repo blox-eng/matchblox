@@ -534,7 +534,7 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 			rep, err := accounts.Prepare(s.home(), n.Agent, acct.folder, acct.mode)
 			notes = prepareNotes(acct, rep, err)
 		}
-		notes = append(notes, s.shareTrust(n.Agent, acct)...)
+		notes = append(notes, s.syncAccount(n.Agent, acct)...)
 	}
 	if refresh != "" {
 		notes = append(notes, refresh)
@@ -1015,7 +1015,7 @@ func (s *Service) newSession(ctx context.Context, a proto.Act) proto.Result {
 		notes = prepareNotes(acct, rep, err)
 	}
 	if a.Confirm == "y" {
-		shared = s.shareTrust(n.Agent, acct)
+		shared = s.syncAccount(n.Agent, acct)
 		notes = append(notes, shared...)
 		prepared, bundle, err := s.matchLaunch(ctx, n.Agent, name, dir, n.Branch, first, !cloned, acct, nil, "")
 		if err != nil {

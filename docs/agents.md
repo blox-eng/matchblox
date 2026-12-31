@@ -552,17 +552,18 @@ accounts` prints the same. Two accounts that hold one login say so.
 |---|---|
 | `⏎` | Signs the account in, or in again, `default` too, on a typed `y`. The agent's own sign-in opens in a tmux session `signin-<name>`, which ends with it. On an account that signs in now, `⏎` goes to that session. Sessions that run on the account may need a restart. |
 | `n` | Adds an account: its agent, a name and a setup. The list stays open for the next one. |
-| `c` | Copies the MCP servers of a Claude Code account, and their sign-ins, to the other ones. The box says what each one gets, and `y` copies. It adds only what is missing. |
 | `x` | Removes the account, on a typed `y`. Its sign-in file is deleted, and the rest moves to `~/.matchblox/removed/<agent>/<name>`, with its conversations. An account that a session runs on stays. |
+
+Each start on a Claude Code account brings what the default has and the
+account lacks: the MCP servers, their sign-ins and the trusted folders. It
+adds only, and never the login. A new `empty` account gets them from its
+second start, and a folder you made by hand stays as it is. Each start also
+trusts [the folder you start in](#claude-code-folder-trust).
 
 A copied MCP sign-in can end when its server renews the other copy. Sign in
 to that server again then. On macOS, Claude Code keeps its sign-ins in the
-Keychain, so a copy there carries the servers only, and an account you
+Keychain, so an account there gets the servers only, and an account you
 remove leaves its sign-in there: matchblox names the item to delete.
-
-A new account that is not `empty` starts with the default's MCP servers and
-their sign-ins. Each start on an account also trusts the folders the default
-trusts, and [the folder you start in](#claude-code-folder-trust).
 
 ### Switch and move
 
@@ -651,8 +652,8 @@ empty account stays as it is. A folder with no `.matchblox-setup` is
 `like-default`.
 
 User scope MCP servers sit in `~/.claude.json`, which matchblox does not
-share, as it can hold tokens. In an account, use a plugin or a project
-`.mcp.json` instead.
+share, as it holds the login. Each start adds the servers of that file to
+the account's own.
 
 Grok Build runs an account with a `HOME` of its own. That `HOME` links the
 entries of your real `HOME`, except `.cursor` and `.matchblox`, so git,

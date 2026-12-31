@@ -8,7 +8,6 @@ import (
 
 	"charm.land/lipgloss/v2"
 
-	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/sample"
@@ -266,40 +265,6 @@ func TestAccountsAddTwoInARow(t *testing.T) {
 	}
 }
 
-func TestAccountsCopyMCPSaysWhatEachGets(t *testing.T) {
-	m, f := onAccounts(t, 100, loginsState())
-	m = pressSend(m, "c")
-	if a, n := sentAccount(t, f); a.RecID != proto.AccountCopyMCP || a.Confirm != "" || n.Name != "default" {
-		t.Fatalf("sent %+v %+v", a, n)
-	}
-	plan := func(copies ...proto.MCPCopy) proto.Result {
-		b, err := json.Marshal(copies)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return proto.Result{Body: b}
-	}
-	if none := answerOf(t, m, plan(proto.MCPCopy{Name: "work"})); none.accountSheet.ask != nil || !strings.Contains(screen(none), "nothing to add") {
-		t.Errorf("nothing to add:\n%s", screen(none))
-	}
-	m = answerOf(t, m, plan(proto.MCPCopy{Name: "work", MCPCount: accounts.MCPCount{Servers: 2, SignIns: 8}}, proto.MCPCopy{Name: "studio"}))
-	s := screen(m)
-	for _, want := range []string{"Copy MCP servers from default", "2 servers · 8 sign-ins", "nothing to add", "sign in to that server again"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("the box lacks %q:\n%s", want, s)
-		}
-	}
-	pressSend(m, "y")
-	if acts := f.acts(); len(acts) != 2 || acts[1].RecID != proto.AccountCopyMCP || acts[1].Confirm != "y" {
-		t.Errorf("sent %+v", acts)
-	}
-	codex, g := onAccounts(t, 100, loginsState())
-	codex = pressSend(pressOn(codex, "down", "down", "down", "down"), "c")
-	if len(g.acts()) != 0 || !strings.Contains(screen(codex), "Claude Code") {
-		t.Errorf("c on codex sent %+v:\n%s", g.acts(), screen(codex))
-	}
-}
-
 func TestAccountsKeepTheChosenRowAsTheyChange(t *testing.T) {
 	m, _ := onAccounts(t, 100, loginsState())
 	m = pressOn(m, "down")
@@ -317,7 +282,7 @@ func TestAccountsReadWell(t *testing.T) {
 	if s := screen(pressOn(m, "down")); !strings.Contains(s, "▌work") || strings.Contains(s, "▌default") {
 		t.Errorf("the chosen row has no mark:\n%s", s)
 	}
-	if s := screen(m); !strings.Contains(s, "⏎ sign in again · n add · c copy MCP servers · x remove · esc back") {
+	if s := screen(m); !strings.Contains(s, "⏎ sign in again · n add · x remove · esc back") {
 		t.Errorf("the keys run together:\n%s", s)
 	}
 	if s := screen(pressOn(m, "n", "c", "l")); !strings.Contains(s, "› cl▏") {
@@ -328,36 +293,24 @@ func TestAccountsReadWell(t *testing.T) {
 	}
 	narrow, _ := onAccounts(t, 40, loginsState())
 	s := screen(narrow)
-	for _, want := range []string{"! same login as default", "wk 19% · 19 sessions", "c copy MCP servers"} {
+	for _, want := range []string{"! same login as default", "wk 19% · 19 sessions", "x remove"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("a narrow sheet cuts %q:\n%s", want, s)
 		}
 	}
 }
 
-// The count of a copy is of the account it was asked for: the keys wait for
-// it, and the question names that account.
-func TestAccountsCopyKeepsTheAccountItCounted(t *testing.T) {
+// The keys wait for the answer of an act that is on its way.
+func TestAccountsKeysWaitForAnAnswer(t *testing.T) {
 	m, f := onAccounts(t, 100, loginsState())
-	m = pressSend(m, "c")
+	m = pressSend(pressOn(m, "enter"), "y")
 	for _, k := range []string{"down", "x", "enter", "n"} {
 		m = pressSend(m, k)
 	}
 	if m.accountSheet.ask != nil || m.accountSheet.add != nil || len(f.acts()) != 1 {
-		t.Fatalf("a key acted while the count was on its way: %+v", m.accountSheet)
+		t.Fatalf("a key acted while the answer was on its way: %+v", m.accountSheet)
 	}
-	st := loginsState()
-	st.Logins = st.Logins[1:] // default leaves the list meanwhile
-	next, _ := m.Update(stateMsg(st))
-	m = answerOf(t, next.(Model), proto.Result{Body: json.RawMessage(`[{"name":"work","servers":2,"sign_ins":1}]`)})
-	if !strings.Contains(screen(m), "Copy MCP servers from default") {
-		t.Fatalf("the box names another account:\n%s", screen(m))
-	}
-	pressSend(m, "y")
-	if acts := f.acts(); len(acts) != 2 || acts[1].Text != acts[0].Text {
-		t.Errorf("sent %+v", acts)
-	}
-	if closed := pressOn(pressSend(m, "esc"), "c", "esc"); closed.accountSheet != nil {
+	if closed := pressSend(m, "esc"); closed.accountSheet != nil {
 		t.Error("esc does not close the sheet while an answer is on its way")
 	}
 }

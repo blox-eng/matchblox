@@ -33,7 +33,7 @@ func accountAct(t *testing.T, id string, n proto.AccountAct) proto.Act {
 	return consoleAct(id, string(b))
 }
 
-var accountActIDs = []string{proto.AccountAdd, proto.AccountSignIn, proto.AccountRemove, proto.AccountCopyMCP}
+var accountActIDs = []string{proto.AccountAdd, proto.AccountSignIn, proto.AccountRemove}
 
 func TestAccountActsAreTheBuilders(t *testing.T) {
 	for _, id := range accountActIDs {
@@ -160,7 +160,7 @@ func TestAccountActsNeedY(t *testing.T) {
 	for _, id := range accountActIDs {
 		a := accountAct(t, id, proto.AccountAct{Agent: "claude", Name: map[bool]string{true: "fresh", false: "work"}[id == proto.AccountAdd]})
 		a.Confirm = ""
-		if res := s.act(t.Context(), a); id != proto.AccountCopyMCP && res.Err == "" {
+		if res := s.act(t.Context(), a); res.Err == "" {
 			t.Errorf("%s ran with no y", id)
 		}
 	}
@@ -274,34 +274,6 @@ func TestAccountRemove(t *testing.T) {
 	}
 	if res := s.act(t.Context(), accountAct(t, proto.AccountRemove, proto.AccountAct{Agent: "claude", Name: "default"})); res.Err == "" {
 		t.Error("default was removed")
-	}
-}
-
-func TestAccountCopyMCP(t *testing.T) {
-	s, _, home := accountTest(t)
-	writeTest(t, filepath.Join(home, ".claude.json"), `{"mcpServers":{"issues":{"type":"http","url":"https://issues.example"}}}`)
-	writeTest(t, filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":{"issues|1":{"serverName":"issues","accessToken":"secret-token"}}}`)
-	work, studio := prepared(t, home, "claude", "work"), prepared(t, home, "claude", "studio")
-	writeTest(t, filepath.Join(studio, ".claude.json"), `{"mcpServers":{"issues":{"type":"http","url":"https://issues.example"}}}`)
-	writeTest(t, filepath.Join(studio, ".credentials.json"), `{"mcpOAuth":{"issues|1":{"serverName":"issues","accessToken":"own"}}}`)
-	a := accountAct(t, proto.AccountCopyMCP, proto.AccountAct{Agent: "claude", Name: "default"})
-	want := []proto.MCPCopy{{Name: "studio"}, {Name: "work", MCPCount: accounts.MCPCount{Servers: 1, SignIns: 1}}}
-	for _, confirm := range []string{"", "y"} {
-		a.Confirm = confirm
-		res := s.act(t.Context(), a)
-		var got []proto.MCPCopy
-		if err := json.Unmarshal(res.Body, &got); err != nil || res.Err != "" || !slices.Equal(got, want) {
-			t.Fatalf("confirm %q: %+v, %v, %q", confirm, got, err, res.Err)
-		}
-		if strings.Contains(string(res.Body)+res.Note, "secret") {
-			t.Error("the answer holds a token")
-		}
-		if _, err := os.Stat(filepath.Join(work, ".credentials.json")); os.IsNotExist(err) != (confirm == "") {
-			t.Errorf("confirm %q: %v", confirm, err)
-		}
-	}
-	if res := s.act(t.Context(), accountAct(t, proto.AccountCopyMCP, proto.AccountAct{Agent: "codex", Name: "default"})); res.Err == "" {
-		t.Error("codex servers were copied")
 	}
 }
 

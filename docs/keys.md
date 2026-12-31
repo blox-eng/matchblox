@@ -333,7 +333,6 @@ machine. See [Accounts](agents.md#accounts).
 | `↑`, `↓` | Choose an account, or `+ add an account`. |
 | `Enter` | Signs the chosen account in, or in again: a box asks for a typed `y`. While it signs in, goes to its tmux session. |
 | `n` | Adds an account. `Tab` goes through the agent, the name and the setup, and `Enter` opens the sign-in. |
-| `c` | Copies the MCP servers and sign-ins of the chosen Claude Code account to the others: a box says what each one gets, and asks for a typed `y`. |
 | `x` | Removes the chosen account: a box asks for a typed `y`. |
 | `Esc` | Goes back to Machine. |
 

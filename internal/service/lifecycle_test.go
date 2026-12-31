@@ -1426,7 +1426,10 @@ func TestFailedRelinkStillStarts(t *testing.T) {
 	if res.Err != "" || len(*ran) != 1 {
 		t.Fatalf("err %q ran %q", res.Err, *ran)
 	}
-	if len(res.Skipped) != 1 || !strings.HasPrefix(res.Skipped[0], "some shared entries did not link: ") || !strings.Contains(res.Skipped[0], "permission denied") {
+	// The default's sign-ins are in that folder: the sync of the start has
+	// its own note.
+	if len(res.Skipped) != 2 || !strings.HasPrefix(res.Skipped[0], "some shared entries did not link: ") || !strings.Contains(res.Skipped[0], "permission denied") ||
+		!strings.HasPrefix(res.Skipped[1], proto.NotCopied+"MCP servers and folder trust: ") {
 		t.Fatalf("skipped %q", res.Skipped)
 	}
 }

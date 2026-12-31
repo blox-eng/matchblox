@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 
 	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/advice"
@@ -26,9 +25,6 @@ func (s *Service) accountAct(ctx context.Context, a proto.Act) proto.Result {
 	}
 	if !slices.ContainsFunc(managed, func(m struct{ agent, provider string }) bool { return m.agent == n.Agent }) {
 		return refuseText(n.Agent + " has no accounts here: claude and codex have")
-	}
-	if a.RecID == proto.AccountCopyMCP { // with no y it counts
-		return s.copyMCP(n, a.Confirm == "y")
 	}
 	if a.Confirm != "y" {
 		return refuseText("needs confirm")
@@ -92,14 +88,11 @@ func (s *Service) addAccount(ctx context.Context, n proto.AccountAct) proto.Resu
 	}
 	notes := prepareNotes(acct, rep, nil)
 	if n.Agent == "claude" && acct.mode != accounts.Empty {
-		if _, err := accounts.CopyMCP(s.home(), "", acct.folder); err != nil {
-			notes = append(notes, proto.NotCopied+"MCP servers: "+err.Error())
-		}
 		if err := accounts.ShareFirstRun(s.home(), acct.folder); err != nil {
 			notes = append(notes, proto.NotCopied+"the first run: "+err.Error())
 		}
 	}
-	notes = append(notes, s.shareTrust(n.Agent, acct)...)
+	notes = append(notes, s.syncAccount(n.Agent, acct)...)
 	res := s.signIn(ctx, n, acct)
 	if res.Err != "" || len(res.Ran) == 0 {
 		s.unmake(made, acct.folder)
@@ -109,15 +102,26 @@ func (s *Service) addAccount(ctx context.Context, n proto.AccountAct) proto.Resu
 	return res
 }
 
-// shareTrust gives a Claude Code account the folders the default trusts, so
-// a start on it does not ask again. A folder made by hand stays as it is,
-// and so does an empty account until a session starts on it.
-func (s *Service) shareTrust(agent string, acct *onAccount) []string {
-	if agent != "claude" || acct == nil || acct.hand || acct.fresh && acct.mode == accounts.Empty {
+// syncAccount brings the default's MCP servers and trusted folders into a
+// Claude Code account before a start on it. A folder made by hand stays as
+// it is, and so does an empty account until a session starts on it.
+func (s *Service) syncAccount(agent string, acct *onAccount) []string {
+	if acct == nil || acct.hand || acct.fresh && acct.mode == accounts.Empty {
 		return nil
 	}
-	if err := accounts.ShareTrust(s.home(), acct.folder); err != nil {
-		return []string{proto.NotCopied + "folder trust: " + err.Error()}
+	return s.syncConfig(agent, acct.folder)
+}
+
+// syncConfig is syncAccount for the folder a session runs on. A default
+// config that does not read stops no start: the account stays as it is, and
+// the note and one line of the standard error say so.
+func (s *Service) syncConfig(agent, folder string) []string {
+	if agent != "claude" || !accounts.Under(accounts.Root(s.home()), folder) {
+		return nil
+	}
+	if err := accounts.SyncConfig(s.home(), folder); err != nil {
+		fmt.Fprintf(os.Stderr, "matchblox: the MCP servers and trusted folders did not reach %s: %q\n", folder, err.Error())
+		return []string{proto.NotCopied + "MCP servers and folder trust: " + err.Error()}
 	}
 	return nil
 }
@@ -252,56 +256,6 @@ func (s *Service) unify(agent, name, folder string) string {
 		return logWord(name + " joined the shared history. " + why[0])
 	}
 	return logWord(name + " did not join the shared history: " + why[0])
-}
-
-// copyMCP adds the MCP servers of a Claude Code account, and their
-// sign-ins, to each other one, or counts what that would add.
-func (s *Service) copyMCP(n proto.AccountAct, write bool) proto.Result {
-	if n.Agent != "claude" {
-		return refuseText("only the MCP servers of Claude Code are copied: codex accounts share the default's config")
-	}
-	if _, err := s.account(proto.NewSession{Agent: n.Agent, Account: n.Name}); err != nil {
-		return refuseUnlessRead(err)
-	}
-	s.mu.Lock()
-	known := s.cur.Accounts[n.Agent]
-	s.mu.Unlock()
-	run := accounts.PlanMCP
-	if write {
-		run = accounts.CopyMCP
-	}
-	have, _, err := accounts.List(s.home(), n.Agent)
-	if err != nil {
-		return proto.Result{Err: err.Error()}
-	}
-	names := append([]string{"default"}, have...)
-	for _, name := range known {
-		if handLabel(name) {
-			names = append(names, name)
-		}
-	}
-	copies := []proto.MCPCopy{}
-	var failed []string
-	for _, name := range names {
-		if name == n.Name {
-			continue
-		}
-		added, err := run(s.home(), s.accountDir(n.Agent, n.Name), s.accountDir(n.Agent, name))
-		if err != nil {
-			failed = append(failed, name+": "+err.Error())
-			continue
-		}
-		copies = append(copies, proto.MCPCopy{Name: name, MCPCount: added})
-	}
-	body, err := json.Marshal(copies)
-	if err != nil {
-		return proto.Result{Err: err.Error()}
-	}
-	res := proto.Result{Body: body, Err: strings.Join(failed, "; ")}
-	if write && res.Err == "" {
-		res.Note = "MCP servers copied from " + n.Name + ": live sessions see them after a restart"
-	}
-	return res
 }
 
 // sampleSoon asks for a sample now.

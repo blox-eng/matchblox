@@ -3,13 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/blox-eng/matchblox/internal/accounts"
 	"github.com/blox-eng/matchblox/internal/limits"
 	"github.com/blox-eng/matchblox/internal/proto"
 	"github.com/blox-eng/matchblox/internal/state"
@@ -49,50 +46,10 @@ func TestCliAccounts(t *testing.T) {
 	}
 }
 
-func TestCliAccountsCopyMCP(t *testing.T) {
-	home := t.TempDir()
-	put := func(path, body string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	put(filepath.Join(home, ".claude.json"), `{"mcpServers":{"issues":{"type":"http","url":"https://issues.example"}}}`)
-	put(filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":{"issues|1":{"serverName":"issues","accessToken":"secret-token"}}}`)
-	work, studio := accounts.Folder(home, "claude", "work"), accounts.Folder(home, "claude", "studio")
-	put(filepath.Join(work, ".claude.json"), `{}`)
-	put(filepath.Join(studio, ".claude.json"), `{}`)
-	has := func(folder string) bool {
-		b, err := os.ReadFile(filepath.Join(folder, ".claude.json"))
-		return err == nil && strings.Contains(string(b), "issues.example")
-	}
-	run := func(answer string, tty bool, words ...string) (string, error) {
-		var out bytes.Buffer
-		err := cliCopyMCP(words, home, strings.NewReader(answer), &out, tty)
-		if strings.Contains(out.String(), "secret") {
-			t.Error("a token was printed")
-		}
-		return out.String(), err
-	}
-	if _, err := run("y\n", false, "default"); err == nil || has(work) {
-		t.Errorf("no terminal: %v", err)
-	}
-	if out, err := run("n\n", true, "default"); err != nil || has(work) || !strings.Contains(out, "work") || !strings.Contains(out, "1 server · 1 sign-in") {
-		t.Errorf("n: %v %q", err, out)
-	}
-	if out, err := run("y\n", true, "default", "work"); err != nil || !has(work) || has(studio) {
-		t.Errorf("y: %v %q", err, out)
-	}
-	if out, err := run("", true, "default", "work"); err != nil || !strings.Contains(out, "nothing to add") {
-		t.Errorf("again: %v %q", err, out)
-	}
-	for _, words := range [][]string{nil, {"nope"}, {"default", "nope"}, {"work", "work"}, {"../x"}} {
-		if _, err := run("y\n", true, words...); err == nil {
-			t.Errorf("%q ran", words)
-		}
+func TestCliCopyMCPIsGoneAndSaysSo(t *testing.T) {
+	var out bytes.Buffer
+	if err := cliCopyMCPGone(&out); err != nil || out.String() != "MCP servers come with every start now.\n" {
+		t.Errorf("said %q, %v", out.String(), err)
 	}
 }
 

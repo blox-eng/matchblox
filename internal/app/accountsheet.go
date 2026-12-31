@@ -27,9 +27,8 @@ type accountSheet struct {
 	plus        bool
 	ask         *accountAsk
 	add         *accountAdd
-	act, rec    string    // the act in flight, and what it is
-	counted     proto.Act // a copy's count: the act its question sends
-	said        string    // what the last act came to
+	act, rec    string // the act in flight, and what it is
+	said        string // what the last act came to
 	bad         bool
 }
 
@@ -146,14 +145,6 @@ func (m Model) accountsKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		s.ask = &accountAsk{title: "Remove " + l.Name, danger: true, act: accountActOf(proto.AccountRemove, l.Agent, l.Name, ""),
 			lines: []string{"its sign-in file is deleted", "its conversations move to ~/.matchblox/removed"}}
-	case bkey.Matches(k, ak.Copy):
-		if l.Agent != "claude" {
-			s.said, s.bad = "only Claude Code's MCP servers are copied: codex accounts share the default's config", true
-			break
-		}
-		a := accountActOf(proto.AccountCopyMCP, l.Agent, l.Name, "")
-		s.counted, a.Confirm = a, "" // it counts first
-		return m, m.sendAccount(&s, a)
 	}
 	return m, nil
 }
@@ -295,11 +286,6 @@ func (m Model) accountResult(r proto.Result) (Model, bool) {
 		}
 		return m, true
 	}
-	if rec == "" { // the count of a copy: ask with it
-		s.said, s.ask = m.askCopy(r)
-		s.bad = s.ask == nil && s.said == ""
-		return m, true
-	}
 	if rec == proto.AccountAdd {
 		if s.add != nil {
 			s.agent, s.name, s.plus = s.add.agent, s.add.name, false
@@ -308,31 +294,6 @@ func (m Model) accountResult(r proto.Result) (Model, bool) {
 	}
 	s.said = tilde(strings.Join(append([]string{r.Note}, notes...), "; "))
 	return m, true
-}
-
-// askCopy is the question of a copy of MCP servers, with what each account
-// gets; or what to say when there is nothing to ask.
-func (m Model) askCopy(r proto.Result) (string, *accountAsk) {
-	var copies []proto.MCPCopy
-	if err := json.Unmarshal(r.Body, &copies); err != nil {
-		return "the count of the MCP servers does not read: " + err.Error(), nil
-	}
-	act := m.accountSheet.counted
-	var from proto.AccountAct
-	if err := json.Unmarshal([]byte(act.Text), &from); err != nil {
-		return "the account does not read: " + err.Error(), nil
-	}
-	var lines []string
-	some := false
-	for _, c := range copies {
-		words := MCPWords(c.MCPCount)
-		some = some || c.Servers > 0 || c.SignIns > 0
-		lines = append(lines, pad(c.Name, 11)+words)
-	}
-	if !some {
-		return "nothing to add: the other accounts have every MCP server and sign-in of " + from.Name, nil
-	}
-	return "", &accountAsk{title: "Copy MCP servers from " + from.Name, lines: append(lines, "", MCPRisk), act: act}
 }
 
 // paintAccounts draws the sheet in its place: the rows, what the last act
@@ -454,7 +415,7 @@ func (m Model) accountsFoot(w int) []string {
 		case l.Login == "":
 			open = "sign in"
 		}
-		hints = []hint{hintFor(mk.Open, open), hintFor(ak.Add, ""), hintFor(ak.Copy, ""), hintFor(mk.Second, "remove"), hintFor(mk.Back, "back")}
+		hints = []hint{hintFor(mk.Open, open), hintFor(ak.Add, ""), hintFor(mk.Second, "remove"), hintFor(mk.Back, "back")}
 	}
 	for _, l := range wrapHints(hints, w-2) {
 		out = append(out, " "+st.muted.Render(l))

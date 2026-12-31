@@ -58,14 +58,8 @@ func at(v any, keys ...string) any {
 
 func TestCopyMCPAddsWhatIsMissing(t *testing.T) {
 	home, to := twoAccounts(t)
-	want := MCPCount{Servers: 2, SignIns: 1}
-	if n, err := PlanMCP(home, "", to); err != nil || n != want {
-		t.Fatalf("plan = %+v, %v, want %+v", n, err, want)
-	}
-	if at(readBack(t, filepath.Join(to, ".claude.json")), "mcpServers", "issues") != nil {
-		t.Fatal("the plan wrote")
-	}
-	if n, err := CopyMCP(home, "", to); err != nil || n != want {
+	want := mcpCount{Servers: 2, SignIns: 1}
+	if n, err := copyMCP(home, "", to); err != nil || n != want {
 		t.Fatalf("copy = %+v, %v, want %+v", n, err, want)
 	}
 	cfg, creds := readBack(t, filepath.Join(to, ".claude.json")), readBack(t, filepath.Join(to, ".credentials.json"))
@@ -75,14 +69,14 @@ func TestCopyMCPAddsWhatIsMissing(t *testing.T) {
 	if at(creds, "mcpOAuth", "issues|1", "accessToken") != "i-new" {
 		t.Error("the sign-in with no token was not filled")
 	}
-	if n, err := CopyMCP(home, "", to); err != nil || n != (MCPCount{}) {
+	if n, err := copyMCP(home, "", to); err != nil || n != (mcpCount{}) {
 		t.Errorf("a second copy = %+v, %v, want nothing", n, err)
 	}
 }
 
 func TestCopyMCPKeepsWhatIsThere(t *testing.T) {
 	home, to := twoAccounts(t)
-	if _, err := CopyMCP(home, "", to); err != nil {
+	if _, err := copyMCP(home, "", to); err != nil {
 		t.Fatal(err)
 	}
 	cfg, creds := readBack(t, filepath.Join(to, ".claude.json")), readBack(t, filepath.Join(to, ".credentials.json"))
@@ -103,7 +97,7 @@ func TestCopyMCPLeavesASignInOfAnotherAddress(t *testing.T) {
 	home, to := twoAccounts(t)
 	put(t, filepath.Join(to, ".credentials.json"), `{"mcpOAuth":{}}`)
 	put(t, filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":{"docs|1":{"serverName":"docs","serverUrl":"https://docs.example/mcp","accessToken":"d-new"}}}`)
-	if _, err := CopyMCP(home, "", to); err != nil {
+	if _, err := copyMCP(home, "", to); err != nil {
 		t.Fatal(err)
 	}
 	if at(readBack(t, filepath.Join(to, ".credentials.json")), "mcpOAuth", "docs|1") != nil {
@@ -116,7 +110,7 @@ func TestCopyMCPLeavesASignInOfAnotherAddress(t *testing.T) {
 func TestCopyMCPLeavesASignInWithNoAddressForAnotherServer(t *testing.T) {
 	home, to := twoAccounts(t)
 	put(t, filepath.Join(to, ".credentials.json"), `{"mcpOAuth":{}}`)
-	if n, err := CopyMCP(home, "", to); err != nil || n.SignIns != 1 {
+	if n, err := copyMCP(home, "", to); err != nil || n.SignIns != 1 {
 		t.Fatalf("copy = %+v, %v, want the sign-in of issues only", n, err)
 	}
 	creds := readBack(t, filepath.Join(to, ".credentials.json"))
@@ -127,7 +121,7 @@ func TestCopyMCPLeavesASignInWithNoAddressForAnotherServer(t *testing.T) {
 
 func TestCopyMCPNeverCarriesTheLogin(t *testing.T) {
 	home, to := twoAccounts(t)
-	if _, err := CopyMCP(home, "", to); err != nil {
+	if _, err := copyMCP(home, "", to); err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range []string{".claude.json", ".credentials.json"} {
@@ -143,7 +137,7 @@ func TestCopyMCPNeverCarriesTheLogin(t *testing.T) {
 
 func TestCopyMCPKeepsUnknownKeysAndMode(t *testing.T) {
 	home, to := twoAccounts(t)
-	if _, err := CopyMCP(home, "", to); err != nil {
+	if _, err := copyMCP(home, "", to); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(filepath.Join(to, ".claude.json"))
@@ -166,7 +160,7 @@ func TestCopyMCPKeepsUnknownKeysAndMode(t *testing.T) {
 func TestCopyMCPBrokenTargetChangesNothing(t *testing.T) {
 	home, to := twoAccounts(t)
 	put(t, filepath.Join(to, ".credentials.json"), `{"mcpOAuth":`)
-	if _, err := CopyMCP(home, "", to); err == nil {
+	if _, err := copyMCP(home, "", to); err == nil {
 		t.Fatal("a broken file gave no error")
 	}
 	if b, _ := os.ReadFile(filepath.Join(to, ".claude.json")); string(b) != toConfig {
@@ -183,7 +177,7 @@ func TestCopyMCPToANewAccount(t *testing.T) {
 	if err := os.MkdirAll(to, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := CopyMCP(home, "", to); err != nil || n != (MCPCount{Servers: 3, SignIns: 2}) {
+	if n, err := copyMCP(home, "", to); err != nil || n != (mcpCount{Servers: 3, SignIns: 2}) {
 		t.Fatalf("copy = %+v, %v", n, err)
 	}
 	if at(readBack(t, filepath.Join(to, ".claude.json")), "oauthAccount") != nil {
@@ -195,7 +189,7 @@ func TestCopyMCPIntoAFileOfNull(t *testing.T) {
 	home, to := twoAccounts(t)
 	put(t, filepath.Join(to, ".claude.json"), "null")
 	put(t, filepath.Join(to, ".credentials.json"), `{"mcpOAuth":null}`)
-	if n, err := CopyMCP(home, "", to); err != nil || n != (MCPCount{Servers: 3, SignIns: 2}) {
+	if n, err := copyMCP(home, "", to); err != nil || n != (mcpCount{Servers: 3, SignIns: 2}) {
 		t.Errorf("copy = %+v, %v", n, err)
 	}
 }
