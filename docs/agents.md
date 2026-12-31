@@ -786,7 +786,9 @@ then "and N more"), and so is a copy that is cut and goes on at the next
 start. A start or a switch on an account that another start or switch is
 busy with is refused at once (`the <agent> account <name> is busy with
 another start: start it when that ends`), and so is one whose folder went
-away meanwhile. A session in an agent's pane cannot start a session on an
+away meanwhile. While an account's history moves into the agent's home
+([one history](#one-history)), a start on it is refused with `work joins
+the shared history now. Start it again in a moment.` A session in an agent's pane cannot start a session on an
 account, even as a console.
 When a switch's confirm named an account and the agent's last account
 changed meanwhile, the switch is refused and nothing moves.

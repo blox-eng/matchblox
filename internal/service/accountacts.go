@@ -192,7 +192,8 @@ const joinAgainAfter = 30 * time.Second
 // account folder ended, and again a while after an agent that is no
 // session held one. A sample that did not read its sessions shows none,
 // and is no word on any of that: it changes nothing here. The move runs
-// out of the sample loop, and stops no start on another account.
+// out of the sample loop, and stops no start on another account; a start
+// on the account it moves is refused until it is done (holdForJoin).
 func (s *Service) unifyWhenIdle(first bool) {
 	s.mu.Lock()
 	missed := s.sampleMissedLocked()
@@ -269,7 +270,7 @@ func (s *Service) unify(agent, name, folder string) (note string, held bool) {
 	if s.oldAgentOn(agent, folder) {
 		return proto.JoinsLater(name), true
 	}
-	unlock, err := s.holdAccount(agent, &onAccount{name: name, folder: folder})
+	unlock, err := s.holdForJoin(agent, &onAccount{name: name, folder: folder})
 	if err != nil {
 		return proto.JoinsLater(name), true // a start is on its way to it
 	}
@@ -289,6 +290,20 @@ func (s *Service) unify(agent, name, folder string) (note string, held bool) {
 		return logWord(name + " joined the shared history. " + why[0]), false
 	}
 	return logWord(name + " did not join the shared history: " + why[0]), false
+}
+
+// holdForJoin is holdAccount for the join: a start that finds the folder
+// held is told so, not that another start has it.
+func (s *Service) holdForJoin(agent string, acct *onAccount) (func(), error) {
+	unlock, err := s.holdAccount(agent, acct)
+	if err != nil {
+		return nil, err
+	}
+	s.joining.Store(acct.folder, true)
+	return func() {
+		s.joining.Delete(acct.folder)
+		unlock()
+	}, nil
 }
 
 // oldAgentOn tells whether the old agent of a hand off's record still runs

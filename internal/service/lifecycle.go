@@ -1285,7 +1285,8 @@ var (
 
 // holdAccount holds acct's folder until the returned func is called. It
 // never waits: a folder another start or switch holds, from its setup
-// through tmux, is refused at once as busy. Under the
+// through tmux, is refused at once as busy, and one whose history joins
+// the agent's home right now with words of its own. Under the
 // hold it checks the account again, as the check before may be old: a new
 // account another start made since is there already, and an account that
 // was there and is gone since (a new account whose start failed took it
@@ -1295,6 +1296,9 @@ func (s *Service) holdAccount(agent string, acct *onAccount) (func(), error) {
 	m, _ := s.accountLocks.LoadOrStore(acct.folder, &sync.Mutex{})
 	mu := m.(*sync.Mutex)
 	if !mu.TryLock() {
+		if _, joins := s.joining.Load(acct.folder); joins {
+			return nil, errors.New(proto.JoinsNow(acct.name))
+		}
 		return nil, fmt.Errorf("the %s account %s is %w: start it when that ends", agent, acct.name, errBusy)
 	}
 	if acct.hand {

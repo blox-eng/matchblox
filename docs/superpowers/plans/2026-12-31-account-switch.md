@@ -463,3 +463,6 @@ call (16). This version is not cold-read again.
 - Finding 4: `removeAccount` answers `work is removed: its conversations
   stay in ~/.claude` (`~/.codex` for Codex) for a joined account, read
   before the removal; an account that never joined answers as before.
+- Finding 5: a start or a switch on an account while its history joins is
+  refused with `work joins the shared history now. Start it again in a
+  moment.` (`proto.JoinsNow`, `holdForJoin`). It does not wait.

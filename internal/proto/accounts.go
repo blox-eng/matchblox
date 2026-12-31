@@ -17,6 +17,12 @@ func JoinsLater(name string) string {
 	return name + " joins the shared history when its sessions end."
 }
 
+// JoinsNow refuses a start on an account whose history moves into the
+// agent's home right now.
+func JoinsNow(name string) string {
+	return name + " joins the shared history now. Start it again in a moment."
+}
+
 const keepsOlder = " keeps older copies in "
 
 // KeepsOlderCopies is the line of an account whose folder holds in, a

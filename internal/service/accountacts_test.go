@@ -516,6 +516,26 @@ func TestAnAccountAnUnseenAgentHoldsJoinsLater(t *testing.T) {
 	}
 }
 
+// The join holds the folder while it moves the history, long across two
+// file systems: a start in that time is told what holds the account.
+func TestAStartDuringAJoinSaysSo(t *testing.T) {
+	s, ran, home := accountTest(t)
+	folder := ownHistory(t, home, "claude", "work")
+	done, err := s.holdForJoin("claude", &onAccount{name: "work", folder: folder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := newAct(t, proto.NewSession{Where: t.TempDir(), Agent: "claude", Name: "fresh", Account: "work"})
+	const want = "work joins the shared history now. Start it again in a moment."
+	if res := s.act(t.Context(), start); res.Err != want || !res.Refused || len(*ran) != 0 {
+		t.Errorf("a start during the join: %+v, ran %q, want the refusal %q", res, *ran, want)
+	}
+	done()
+	if res := s.act(t.Context(), start); res.Err != "" {
+		t.Errorf("a start after the join: %+v", res)
+	}
+}
+
 // What gave way to the shared history is said as long as it is there: the
 // folder says it, so a service that starts later says it too.
 func TestAnAccountWithOlderCopiesSaysSo(t *testing.T) {

@@ -610,6 +610,8 @@ type Service struct {
 	// accountLocks hold an account folder from its check to its start, by
 	// folder: two starts of one new account make it once.
 	accountLocks sync.Map
+	// joining are the account folders the join holds, by folder.
+	joining sync.Map
 	// lastAccounts are the accounts the builder last started, per agent, and
 	// the agent they last started.
 	lastAccounts lastAccountState
