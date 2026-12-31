@@ -460,3 +460,6 @@ call (16). This version is not cold-read again.
   start the sample saw): `End claude (pid n) first.` The tests of the
   service read a `/proc` of their own (`accountTest` sets `procs`), so a
   fake pid is never a process of the machine.
+- Finding 4: `removeAccount` answers `work is removed: its conversations
+  stay in ~/.claude` (`~/.codex` for Codex) for a joined account, read
+  before the removal; an account that never joined answers as before.

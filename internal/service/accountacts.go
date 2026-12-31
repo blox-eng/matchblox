@@ -153,12 +153,17 @@ func (s *Service) removeAccount(n proto.AccountAct) proto.Result {
 	if name := signInSession(n.Agent, n.Name); s.tmuxSessions("")[name] > 0 {
 		return refuseText(fmt.Sprintf("%s signs in now, in the tmux session %s: end that first", n.Name, name))
 	}
+	// A joined account's folder holds links only.
+	joined := accounts.Joined(s.home(), n.Agent, acct.folder)
 	to, err := accounts.Remove(s.home(), n.Agent, n.Name, s.now())
 	if err != nil {
 		return proto.Result{Err: err.Error()}
 	}
 	s.sampleSoon()
 	note := fmt.Sprintf("%s is removed: its conversations are in %s", n.Name, s.folderLabel(to))
+	if joined {
+		note = fmt.Sprintf("%s is removed: its conversations stay in %s", n.Name, s.folderLabel(accounts.DefaultDir(s.home(), n.Agent)))
+	}
 	if n.Agent == "claude" && s.goos() == "darwin" {
 		note += "; its sign-in stays in the Keychain, as " + accounts.KeychainItem(acct.folder) + ": delete it there"
 	}

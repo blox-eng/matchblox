@@ -568,7 +568,7 @@ prints it under the account:
 |---|---|
 | `⏎` | Signs the account in, or in again, `default` too, on a typed `y`. The agent's own sign-in opens in a tmux session `signin-<name>`, which ends with it. On an account that signs in now, `⏎` goes to that session. Sessions that run on the account may need a restart. |
 | `n` | Adds an account: its agent, a name and a setup. The list stays open for the next one. |
-| `x` | Removes the account, on a typed `y`. Its sign-in file is deleted, and the rest moves to `~/.matchblox/removed/<agent>/<name>`, with its conversations. An account that a session runs on stays. |
+| `x` | Removes the account, on a typed `y`. Its sign-in file is deleted, and the rest moves to `~/.matchblox/removed/<agent>/<name>`. Its conversations stay in the agent's home (`~/.claude`, `~/.codex`), and the answer says so: `work is removed: its conversations stay in ~/.claude`. Only an account that never joined [one history](#one-history) takes its conversations along. An account that a session runs on stays. |
 
 Each start on a Claude Code account brings what the default has and the
 account lacks: the MCP servers, their sign-ins and the trusted folders. It

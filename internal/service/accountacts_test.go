@@ -268,14 +268,39 @@ func TestAccountRemove(t *testing.T) {
 		t.Fatal("removed while a session runs")
 	}
 	s.publish(lifeSnap(false), func(state.Doc) {})
-	if res := s.act(t.Context(), remove); res.Err != "" || !strings.Contains(res.Note, "~/.matchblox/removed/claude/work") {
+	if res := s.act(t.Context(), remove); res.Err != "" || res.Note != "work is removed: its conversations stay in ~/.claude" {
 		t.Errorf("remove = %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".matchblox", "removed", "claude", "work")); err != nil {
+		t.Errorf("the rest of the account: %v", err)
 	}
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Errorf("still there: %v", err)
 	}
 	if res := s.act(t.Context(), accountAct(t, proto.AccountRemove, proto.AccountAct{Agent: "claude", Name: "default"})); res.Err == "" {
 		t.Error("default was removed")
+	}
+}
+
+// A joined account's folder holds links only: its conversations are in the
+// agent's home, and the removed folder is no copy of them.
+func TestRemovingAJoinedAccountSaysWhereItsConversationsAre(t *testing.T) {
+	s, _, home := accountTest(t)
+	prepared(t, home, "claude", "work")
+	prepared(t, home, "codex", "team")
+	ownHistory(t, home, "claude", "older")
+	for _, c := range []struct{ agent, name, want string }{
+		{"claude", "work", "work is removed: its conversations stay in ~/.claude"},
+		{"codex", "team", "team is removed: its conversations stay in ~/.codex"},
+		{"claude", "older", "older is removed: its conversations are in ~/.matchblox/removed/claude/older"},
+	} {
+		res := s.act(t.Context(), accountAct(t, proto.AccountRemove, proto.AccountAct{Agent: c.agent, Name: c.name}))
+		if res.Err != "" || res.Note != c.want {
+			t.Errorf("%s: %+v, want the note %q", c.name, res, c.want)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(home, ".matchblox", "removed", "claude", "older", "projects", "p", "c1.jsonl")); err != nil || string(b) != "one\n" {
+		t.Errorf("the conversation of an account that never joined = %q, %v", b, err)
 	}
 }
 
