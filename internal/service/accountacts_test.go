@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -503,7 +504,8 @@ func TestAnAccountAnUnseenAgentHoldsJoinsLater(t *testing.T) {
 	if accounts.Joined(home, "claude", folder) {
 		t.Fatal("joined under an agent its registry names")
 	}
-	if got, want := noteOf(t, s, "personal"), proto.JoinsLater("personal"); got != want {
+	// It is an agent, and ends by itself: nobody left it.
+	if got, want := noteOf(t, s, "personal"), fmt.Sprintf("personal joins the shared history when pid %d (service.test) ends.", os.Getpid()); got != want {
 		t.Errorf("note = %q, want %q", got, want)
 	}
 	if err := os.Remove(registry); err != nil {

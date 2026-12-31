@@ -3,8 +3,10 @@ package accounts
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,33 +18,62 @@ import (
 // ErrAgentRuns: an agent runs on the account folder. Nothing moved.
 var ErrAgentRuns = errors.New("an agent runs on it")
 
+// HeldError is ErrAgentRuns with the processes that hold the folder.
+type HeldError struct {
+	Folder string
+	PID    int    // the first of them
+	Comm   string // its short name as the system gives it: the process chose it, so clean it before it is shown
+	More   int    // how many others hold it
+	// Agent tells that PID is a Claude Code its own registry names. False:
+	// a process that only names the folder in its environment, which an
+	// agent may have started and left.
+	Agent bool
+}
+
+func (e *HeldError) Error() string {
+	return fmt.Sprintf("%s (pid %d): %s", e.Folder, e.PID, ErrAgentRuns)
+}
+
+func (e *HeldError) Unwrap() error { return ErrAgentRuns }
+
 // configKey is the variable that names an agent's config folder.
 var configKey = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 
-// liveAgent is the pid of a process that can write the history of the
-// account folder, 0 for none: a Claude Code that its own registry names,
-// or a process whose environment names the folder. It asks the machine,
+// held is nil when no process can write the history of the account
+// folder, else who can: each Claude Code that its own registry names, and
+// each process whose environment names the folder. It asks the machine,
 // not a sample: an agent with no terminal is no session of any sample.
-func liveAgent(agent, folder string) int {
+func held(agent, folder string) *HeldError {
+	var pids []int
 	if agent == "claude" {
-		if pid := registered(folder); pid != 0 {
-			return pid
+		pids = registered(folder)
+	}
+	agents := len(pids)
+	for _, pid := range namedInEnv(configKey[agent], folder) {
+		if !slices.Contains(pids, pid) {
+			pids = append(pids, pid)
 		}
 	}
-	return namedInEnv(configKey[agent], folder)
+	if len(pids) == 0 {
+		return nil
+	}
+	slices.Sort(pids[agents:])
+	p, _ := procfs.FS{Root: "/proc"}.Proc(pids[0]) // no /proc: no name
+	return &HeldError{Folder: folder, PID: pids[0], Comm: p.Comm, More: len(pids) - 1, Agent: agents > 0}
 }
 
 // registrySlack is how much earlier than its process an agent may say it
 // started: clocks round.
 const registrySlack = 30 * time.Second
 
-// registered is the pid of a running Claude Code with a file in
+// registered are the pids of the running Claude Codes with a file in
 // <folder>/sessions. A killed agent leaves its file, and another process
 // can have its pid by now: where the file says when its agent started and
 // /proc says when the process did, a process that began later is not it.
-func registered(folder string) int {
+func registered(folder string) []int {
 	files, _ := filepath.Glob(filepath.Join(folder, "sessions", "*.json"))
 	proc := procfs.FS{Root: "/proc"}
+	var pids []int
 	for _, f := range files {
 		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(f), ".json"))
 		if err != nil || pid <= 0 || !recovery.Running(pid) {
@@ -61,7 +92,8 @@ func registered(folder string) int {
 				continue
 			}
 		}
-		return pid
+		pids = append(pids, pid)
 	}
-	return 0
+	slices.Sort(pids)
+	return pids
 }

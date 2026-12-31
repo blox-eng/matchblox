@@ -9,13 +9,14 @@ import (
 	"github.com/blox-eng/matchblox/internal/recovery"
 )
 
-// namedInEnv is the pid of a running process of this user, other than
-// this one, whose environment sets key to folder; 0 for none.
-func namedInEnv(key, folder string) int {
+// namedInEnv are the pids of the running processes of this user, other
+// than this one, whose environment sets key to folder.
+func namedInEnv(key, folder string) []int {
 	es, err := os.ReadDir("/proc")
 	if err != nil || key == "" {
-		return 0
+		return nil
 	}
+	var pids []int
 	proc := procfs.FS{Root: "/proc"}
 	uid, self := os.Getuid(), os.Getpid()
 	for _, e := range es {
@@ -31,8 +32,8 @@ func namedInEnv(key, folder string) int {
 			continue
 		}
 		if v, ok := proc.Environ(pid, key); ok && v != "" && SameDir(v, folder) && recovery.Running(pid) {
-			return pid
+			pids = append(pids, pid)
 		}
 	}
-	return 0
+	return pids
 }

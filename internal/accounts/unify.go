@@ -470,7 +470,8 @@ func copyChecked(from, to string) (err error) {
 // that is a link to anything but its place in the home stays as it is:
 // the error names it, and the others still join. A login is
 // no history and is never touched. No agent may run on the account: while
-// one does (liveAgent), nothing moves and the error is ErrAgentRuns.
+// one does (held), nothing moves and the error is a HeldError, which is
+// ErrAgentRuns.
 func Unify(home, agent, folder string) error {
 	agent = canon(agent)
 	names, ok := history[agent]
@@ -480,8 +481,8 @@ func Unify(home, agent, folder string) error {
 	if err := realDir(folder); err != nil {
 		return err
 	}
-	if pid := liveAgent(agent, folder); pid != 0 {
-		return fmt.Errorf("%s (pid %d): %w", folder, pid, ErrAgentRuns)
+	if by := held(agent, folder); by != nil {
+		return by
 	}
 	def := DefaultDir(home, agent)
 	m := mover{aside: asideOf(folder), keep: keepNewer}

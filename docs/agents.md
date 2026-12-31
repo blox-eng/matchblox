@@ -560,9 +560,15 @@ prints it under the account:
 - `personal joins the shared history when its sessions end.` The account
   still keeps conversations of its own, from before
   [one history](#one-history). Nothing is to do: it joins by itself. The
-  line also shows while an agent that is no session runs on the account:
-  a `claude -p` of a script, or the old agent of a switch that still
-  ends its turn.
+  line also shows while the old agent of a switch still ends its turn.
+- `personal joins the shared history when pid 4242 (air) ends. An agent
+  left it running.` No session runs on the account, but a process of
+  yours still names its folder: a dev server or a watcher that an agent
+  started and that outlived it. It does not end by itself. End it (`kill
+  4242`) and the account joins within 30 seconds. With several, the line
+  names the first and how many more. Without the second sentence, the
+  process is an agent with no terminal, such as a `claude -p` of a
+  script: it ends by itself.
 
 | Key | What it does |
 |---|---|

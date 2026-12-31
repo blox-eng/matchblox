@@ -468,3 +468,17 @@ call (16). This version is not cold-read again.
 - Finding 5: a start or a switch on an account while its history joins is
   refused with `work joins the shared history now. Start it again in a
   moment.` (`proto.JoinsNow`, `holdForJoin`). It does not wait.
+
+### Review round 2
+
+- Finding 1: `accounts.Unify` refuses with a `HeldError` (it is
+  `ErrAgentRuns`): the first pid that holds the folder, its short name
+  from `/proc/<pid>/stat`, how many more, and whether it is a Claude Code
+  of the folder's registry. The row says `work joins the shared history
+  when pid 4242 (air) ends. An agent left it running.`
+  (`proto.JoinsWhenEnds`), with `and 3 more end. An agent left them
+  running.` for several. For an agent of the registry the second sentence
+  is left out: nobody left it, and it ends by itself. The name goes
+  through `logWord`. The line is a `!` line; `JoinsLater` stays for a
+  sampled session, the old agent of a switch and a start that holds the
+  folder.

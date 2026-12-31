@@ -21,7 +21,9 @@ All notable changes to matchblox are in this file. The format follows
   session ends. matchblox checks that itself before it moves a file: an
   agent it does not list as a session, such as a `claude -p` of a script,
   holds its account too, and so does a sample that could not read the
-  sessions. Nothing is deleted: a shorter duplicate goes to
+  sessions. A process that an agent started and left holds it as well,
+  and the account's row names it: `work joins the shared history when pid
+  4242 (air) ends. An agent left it running.` Nothing is deleted: a shorter duplicate goes to
   `replaced-<time>/` in the account's folder. Of two files that differ,
   the one a session ran on keeps the conversation's id (with no session:
   the newer one), and the other goes to `replaced-<time>/differs/`. Only

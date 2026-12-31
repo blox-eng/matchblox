@@ -73,8 +73,10 @@ command.
   it moves a file, matchblox reads the account's `sessions` folder for a
   running Claude Code and, on Linux, the environment of your own processes
   (`/proc/<pid>/environ`) for one that names the account in
-  `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: it reads those two values only,
-  and keeps none. Under such a process, or after a sample that could not
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. It reads the whole environment of
+  each of your own processes for that, keeps one value in memory for the
+  comparison, and writes or sends none of it. The row of a held account
+  shows the pid and the short name of the process that holds it. Under such a process, or after a sample that could not
   read the sessions, nothing moves. Nothing is deleted. Of two files of one conversation where one is the start of the
   other, the shorter goes to `replaced-<time>/` in the account's folder.
   Of two files that differ, the one a session ran on keeps its name in

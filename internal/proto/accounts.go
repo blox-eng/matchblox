@@ -1,6 +1,9 @@
 package proto
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // The acts of the Accounts view. Only the person at a console sends them,
 // each with an AccountAct as its Text.
@@ -15,6 +18,27 @@ const (
 // own while a session runs on it: it joins by itself.
 func JoinsLater(name string) string {
 	return name + " joins the shared history when its sessions end."
+}
+
+// JoinsWhenEnds is the line of an account whose own history waits for a
+// process no session shows: pid, named comm ("": not known), and more
+// others. left tells that it is no agent itself, so an agent started it
+// and left it: it does not end by itself. comm is plain text already.
+func JoinsWhenEnds(name string, pid int, comm string, more int, left bool) string {
+	who := "pid " + strconv.Itoa(pid)
+	if comm != "" {
+		who += " (" + comm + ")"
+	}
+	ends, it := " ends.", "it"
+	if more > 0 {
+		who += " and " + strconv.Itoa(more) + " more"
+		ends, it = " end.", "them"
+	}
+	line := name + " joins the shared history when " + who + ends
+	if left {
+		line += " An agent left " + it + " running."
+	}
+	return line
 }
 
 // JoinsNow refuses a start on an account whose history moves into the

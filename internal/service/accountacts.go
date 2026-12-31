@@ -280,6 +280,12 @@ func (s *Service) unify(agent, name, folder string) (note string, held bool) {
 	case err == nil:
 		return "", false
 	case errors.Is(err, accounts.ErrAgentRuns):
+		// No session of the sample runs on it (liveOn): what holds it has
+		// to be named, or the person waits for an end that never comes.
+		var by *accounts.HeldError
+		if errors.As(err, &by) {
+			return proto.JoinsWhenEnds(name, by.PID, logWord(by.Comm), by.More, !by.Agent), true
+		}
 		return proto.JoinsLater(name), true
 	}
 	why := leaves(err)
