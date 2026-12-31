@@ -216,6 +216,96 @@ func TestMoveAsksAgainWhileItWorks(t *testing.T) {
 	}
 }
 
+const lineOfACutTurn = "This session moved to another account. Check if your last action finished, then carry on."
+
+// cutMove is the move of %2, which works, to work, on the second y, as its
+// pane read it, and the step that started that pane. name, when not empty,
+// is the session's name.
+func cutMove(t *testing.T, name string) (accounts.Move, []string) {
+	t.Helper()
+	s, ran, home, _ := moveTest(t)
+	writeTest(t, filepath.Join(home, ".claude", "projects", "-work-app", "s2.jsonl"), "one\n")
+	if name != "" {
+		snap := moveSnap()
+		snap.Sessions[1].Name = name
+		s.publish(snap, func(state.Doc) {})
+	}
+	if res := s.act(t.Context(), switchAct(t, "%2", proto.SwitchAgent{Agent: "claude", On: "work", Anyway: true})); res.Err != "" {
+		t.Fatalf("%+v", res)
+	}
+	return movedOnce(t, *ran), (*ran)[0]
+}
+
+// Hostile: the line is a constant, and what a session is named never
+// reaches the agent's command.
+func TestTheLineIsOneArgument(t *testing.T) {
+	plain, _ := cutMove(t, "")
+	for _, name := range []string{"--dangerously-skip-permissions", `x" --fork-session "`, "it's; rm -rf ~", "a\nb", "$(id)"} {
+		m, step := cutMove(t, name)
+		if len(m.New) != len(plain.New) || m.New[len(m.New)-1] != lineOfACutTurn {
+			t.Errorf("%q: the new agent runs %q, want the %d arguments of %q", name, m.New, len(plain.New), plain.New)
+		}
+		// The pane's command names the move's file only: no shell reads the line.
+		if n := len(step); step[n-2] != accounts.MoveRun || strings.Contains(strings.Join(step[n-3:], " "), "moved to another account") {
+			t.Errorf("%q: the pane runs %q", name, step)
+		}
+		for _, arg := range slices.Concat(m.New, m.Old) {
+			if strings.Contains(arg, name) {
+				t.Errorf("%q: the session's name is in the argument %q", name, arg)
+			}
+		}
+	}
+}
+
+// Hostile: an id comes from disk. One that is no id reaches no file and no
+// command, even when a file of its name is there.
+func TestASwitchRefusesAnIdThatIsNoId(t *testing.T) {
+	for _, id := range []string{"--fork-session", "-x", "../x", "a/b", "a b", `a"b`, "a'b", "a\nb", "*", ""} {
+		s, ran, home, _ := moveTest(t)
+		writeTest(t, filepath.Join(home, ".claude", "projects", "-work-app", id+".jsonl"), "one\n")
+		snap := moveSnap()
+		snap.Sessions[0].SessionID = id
+		s.publish(snap, func(state.Doc) {})
+		res := s.act(t.Context(), switchAct(t, "%1", proto.SwitchAgent{Agent: "claude", On: "work", Anyway: true}))
+		want := "has a conversation id that matchblox does not read"
+		if id == "" {
+			want = "has no conversation to move"
+		}
+		if !res.Refused || !strings.Contains(res.Err, want) || len(*ran) != 0 {
+			t.Errorf("%q: %+v ran %q, want the refusal %q", id, res, *ran, want)
+		}
+		if left, _ := filepath.Glob(filepath.Join(s.matchContextRoot(), "move-*")); len(left) != 0 {
+			t.Errorf("%q: a move was written: %q", id, left)
+		}
+	}
+}
+
+func TestACutTurnGetsOneLine(t *testing.T) {
+	m, _ := cutMove(t, "")
+	i := slices.Index(m.New, "claude")
+	if i < 0 || !slices.Equal(m.New[i:], []string{"claude", "--resume", "s2", lineOfACutTurn}) {
+		t.Errorf("the new agent runs %q, want it to end with the line", m.New)
+	}
+	if slices.Contains(m.Old, lineOfACutTurn) {
+		t.Errorf("the way back sends the line: %q", m.Old)
+	}
+}
+
+func TestASwitchAtRestSendsNothing(t *testing.T) {
+	for name, n := range map[string]proto.SwitchAgent{
+		"one y":           {Agent: "claude", On: "work"},
+		"y again at rest": {Agent: "claude", On: "work", Anyway: true},
+	} {
+		s, ran, _, _ := moveTest(t)
+		if res := s.act(t.Context(), switchAct(t, "%1", n)); res.Err != "" {
+			t.Fatalf("%s: %+v", name, res)
+		}
+		if m := movedOnce(t, *ran); m.New[len(m.New)-1] != moveID {
+			t.Errorf("%s: the new agent runs %q, want nothing after the conversation", name, m.New)
+		}
+	}
+}
+
 func TestMoveSaysWhenItFellBack(t *testing.T) {
 	s, _, _, _ := moveTest(t)
 	paneWord = func(m accounts.Move) (string, string) {

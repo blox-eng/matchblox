@@ -75,6 +75,9 @@ func loadMove(path string) (Move, error) {
 	if m.Home == "" {
 		return Move{}, errors.New("the move names no home")
 	}
+	if !ConversationID(m.Conversation) {
+		return Move{}, fmt.Errorf("%q is no conversation id", m.Conversation)
+	}
 	return m, os.Remove(path)
 }
 

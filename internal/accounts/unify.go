@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 )
@@ -29,7 +30,7 @@ var rename = os.Rename
 // shorter goes to <folder>/replaced-<time>/; two that differ are both
 // kept (ErrBothKept). No agent may run on the conversation.
 func ShareConversation(home, folder, project, id string) error {
-	if !plain(project) || !plain(id) {
+	if !plain(project) || !ConversationID(id) {
 		return fmt.Errorf("%q in %q is no conversation", id, project)
 	}
 	def := filepath.Join(DefaultDir(home, "claude"), "projects")
@@ -95,7 +96,7 @@ func ShareConversation(home, folder, project, id string) error {
 // folder beside it. A copy the account holds from an older switch is
 // shared first, so one conversation is never two files.
 func LinkConversation(home, folder, project, id string) error {
-	if !plain(project) || !plain(id) {
+	if !plain(project) || !ConversationID(id) {
 		return fmt.Errorf("%q in %q is no conversation", id, project)
 	}
 	def := filepath.Join(DefaultDir(home, "claude"), "projects")
@@ -143,6 +144,13 @@ func LinkConversation(home, folder, project, id string) error {
 	}
 	return kept
 }
+
+var conversationID = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
+
+// ConversationID tells whether id can name a conversation: it comes from
+// disk, and goes into a path and into the agent's command, where a dash in
+// front would make it an option.
+func ConversationID(id string) bool { return conversationID.MatchString(id) }
 
 // plain tells whether name is one path element: a project or an id that
 // comes from disk or from the wire never leaves its folder.

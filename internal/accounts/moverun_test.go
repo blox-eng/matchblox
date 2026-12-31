@@ -213,6 +213,27 @@ func TestMoveSpecRoundTrip(t *testing.T) {
 	}
 }
 
+// Hostile: a move's file is read again from disk.
+func TestAMoveOfNoIdIsNotLoaded(t *testing.T) {
+	for _, id := range []string{"--fork-session", "-x", "../x", "a/b", "a b", `a"b`, "a\nb", "*", ""} {
+		m, _ := moveOf(t, "true", "true")
+		m.Conversation = id
+		path := filepath.Join(t.TempDir(), "move.json")
+		if err := m.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadMove(path); err == nil {
+			t.Errorf("a move of the conversation %q is read", id)
+		}
+		if err := ShareConversation(m.Home, m.From, m.Project, id); err == nil {
+			t.Errorf("the conversation %q is shared", id)
+		}
+		if err := LinkConversation(m.Home, m.To, m.Project, id); err == nil {
+			t.Errorf("the conversation %q is linked", id)
+		}
+	}
+}
+
 func TestAMoveSharesAfterTheOldAgentEnded(t *testing.T) {
 	m, out := moveOf(t, "echo on new", "echo on old")
 	file := filepath.Join(m.From, "projects", "-src", conv+".jsonl")

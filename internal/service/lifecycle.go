@@ -543,7 +543,7 @@ func (s *Service) switchAgentSteps(ctx context.Context, pane string, a proto.Act
 	var bundle string
 	var from int64
 	if move {
-		argv, bundle, from, err = s.moveLaunch(x, login, acct)
+		argv, bundle, from, err = s.moveLaunch(x, login, acct, word == "works")
 	} else {
 		argv, bundle, err = s.matchLaunch(ctx, n.Agent, x.Name, work, "", n.Handoff, true, acct, &start, refresh)
 	}

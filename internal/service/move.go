@@ -63,8 +63,16 @@ func (s *Service) checkMove(x sample.Session, name string, acct *onAccount) erro
 	case next.Same(now):
 		return fmt.Errorf("%s holds the same login as %s: sign it in to another first", name, from)
 	}
-	if path, _ := recovery.History("claude", s.claudeFolder(x.AccountDir), x.SessionID); x.SessionID == "" || path == "" {
-		return fmt.Errorf("%s has no conversation to move: start a new one with N", x.Name)
+	none := fmt.Errorf("%s has no conversation to move: start a new one with N", x.Name)
+	switch {
+	case x.SessionID == "":
+		return none
+	case !accounts.ConversationID(x.SessionID):
+		// Before it names a file or reaches the agent's command.
+		return fmt.Errorf("%s has a conversation id that matchblox does not read: it stays on %s", x.Name, from)
+	}
+	if path, _ := recovery.History("claude", s.claudeFolder(x.AccountDir), x.SessionID); path == "" {
+		return none
 	}
 	return nil
 }
@@ -74,13 +82,18 @@ func (s *Service) checkMove(x sample.Session, name string, acct *onAccount) erro
 // the builder asked for this switch.
 const quietSwitch = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1"
 
+// cutLine is what an agent is told when the switch cut its turn. It is the
+// one prompt a move sends, and holds nothing of the session.
+const cutLine = "This session moved to another account. Check if your last action finished, then carry on."
+
 // moveLaunch gives the command x's pane runs in the old agent's place: it
 // shares the conversation and goes on with it on acct, with the match's own
-// brief and record, and sends no prompt. Nothing is copied. dir is the
+// brief and record. It sends no prompt but cutLine, when the switch cut a
+// turn. Nothing is copied. dir is the
 // move's own folder, where that command says what came of it. from is how
 // much of the conversation the old agent wrote: the chat reads the new
 // agent's lines from there, in the same file.
-func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (argv []string, dir string, from int64, err error) {
+func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount, cut bool) (argv []string, dir string, from int64, err error) {
 	exe := s.guardLink()
 	if exe == "" {
 		return nil, "", 0, errors.New("matchblox cannot find its own program to run the move")
@@ -115,6 +128,9 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount) (ar
 	}
 	m.New = slices.Concat(start, []string{quietSwitch}, env, resume)
 	m.Old = slices.Concat(on(x.AccountDir), env, resume)
+	if cut {
+		m.New = append(m.New, cutLine)
+	}
 
 	root := s.matchContextRoot()
 	if err := os.MkdirAll(root, 0o700); err != nil {
