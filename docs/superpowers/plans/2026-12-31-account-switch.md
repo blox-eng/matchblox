@@ -358,3 +358,21 @@ conversation's task is gone (15), and each spec line has a task or a
 call (16). This version is not cold-read again.
 
 ## Changes during build
+
+- 2026-12-31, Task 7's live check: `claude --resume <id> "<line>"` in a
+  private tmux server continued the same conversation and started a turn
+  with that line (Claude Code 2.1.358). The task is built as written.
+- Task 1: five more tests assumed that an account holds no history
+  (`TestCopyIsIndependent`, `TestEmptySharesNothing`, three of
+  `copy_test.go`) and one of the service wrote a file at
+  `<account>/projects`; each is changed. A history name with an extension
+  is made as a file, the others as folders. `Prepare` makes the agent's
+  home when it is missing, so no link dangles.
+- Task 2: `ErrBothKept` says that two files that differ are both in the
+  home; a caller goes on. A link to a conversation must point at exactly
+  its place in the home. `LinkConversation` shares the target's own old
+  copy first, so that the home's file is the one resumed.
+- Task 3: `internal/state/state.go` changes too: `Login` gains `Note`.
+  A link inside a history folder never enters the home; it goes to
+  `replaced-<time>/`. `history.jsonl` is appended, not replaced. An
+  account joins at the service's start and when its last session ends.
