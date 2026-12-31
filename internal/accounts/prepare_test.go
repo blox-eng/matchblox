@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -51,10 +52,8 @@ func TestLikeDefaultLinksAllButOwn(t *testing.T) {
 			t.Errorf("%s: link = %q, %v", n, got, err)
 		}
 	}
-	for _, n := range []string{".claude.json", "projects"} {
-		if exists(filepath.Join(f, n)) {
-			t.Errorf("%s was shared", n)
-		}
+	if exists(filepath.Join(f, ".claude.json")) {
+		t.Error(".claude.json was shared")
 	}
 }
 
@@ -108,10 +107,11 @@ func TestCopyIsIndependent(t *testing.T) {
 	if string(b) != "{}" {
 		t.Errorf("default changed: %q", b)
 	}
-	for _, n := range []string{".claude.json", "projects"} {
-		if exists(filepath.Join(f, n)) {
-			t.Errorf("%s was copied", n)
-		}
+	if exists(filepath.Join(f, ".claude.json")) {
+		t.Error(".claude.json was copied")
+	}
+	if !isLink(filepath.Join(f, "projects")) || exists(filepath.Join(f, "projects", "p", "s.jsonl")) != exists(filepath.Join(def, "projects", "p", "s.jsonl")) {
+		t.Error("projects is a copy, want a link into the home")
 	}
 }
 
@@ -124,8 +124,11 @@ func TestEmptySharesNothing(t *testing.T) {
 	if _, err := Prepare(home, "claude", f, Empty); err != nil {
 		t.Fatal(err)
 	}
-	if es, _ := os.ReadDir(f); len(es) != 1 || es[0].Name() != SetupFile {
-		t.Errorf("claude folder has %d entries, want only %s", len(es), SetupFile)
+	es, _ := os.ReadDir(f)
+	for _, e := range es {
+		if n := e.Name(); n != SetupFile && !slices.Contains(history["claude"], n) {
+			t.Errorf("claude folder has %s, want only %s and the history", n, SetupFile)
+		}
 	}
 	c := Folder(home, "cursor-agent", "work")
 	if _, err := Prepare(home, "cursor-agent", c, Empty); err != nil {
@@ -227,9 +230,14 @@ func TestCodexOwnEntriesStayOut(t *testing.T) {
 	if !isLink(filepath.Join(f, "AGENTS.md")) {
 		t.Error("AGENTS.md was not linked")
 	}
-	for _, n := range []string{"auth.json", "history.jsonl", "state_5.sqlite", "state_5.sqlite-wal", "sessions"} {
+	for _, n := range []string{"auth.json", "state_5.sqlite", "state_5.sqlite-wal"} {
 		if exists(filepath.Join(f, n)) {
 			t.Errorf("%s was shared", n)
+		}
+	}
+	for _, n := range []string{"history.jsonl", "sessions"} {
+		if got, err := os.Readlink(filepath.Join(f, n)); err != nil || got != filepath.Join(d, n) {
+			t.Errorf("%s: link = %q, %v", n, got, err)
 		}
 	}
 }
@@ -271,5 +279,117 @@ func TestCursorPermissionsSeeded(t *testing.T) {
 	}
 	if _, ok := m["authInfo"]; ok {
 		t.Error("authInfo was seeded")
+	}
+}
+
+// private are the entries that hold a login or the agents that run: a link
+// would let one account end another's login.
+var private = map[string][]string{
+	"claude": {".credentials.json", ".claude.json", "sessions"},
+	"codex":  {"auth.json"},
+}
+
+func TestEveryModeLinksTheHistory(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		for _, mode := range []Mode{LikeDefault, Copy, Empty} {
+			home := t.TempDir()
+			def := DefaultDir(home, agent)
+			for _, n := range history[agent] {
+				if filepath.Ext(n) != "" {
+					write(t, filepath.Join(def, n), "x")
+				} else {
+					write(t, filepath.Join(def, n, "a", "b"), "x")
+				}
+			}
+			for _, n := range private[agent] {
+				write(t, filepath.Join(def, n), "x")
+			}
+			f := Folder(home, agent, "work")
+			for range 2 {
+				if _, err := Prepare(home, agent, f, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, n := range history[agent] {
+				if got, err := os.Readlink(filepath.Join(f, n)); err != nil || got != filepath.Join(def, n) {
+					t.Errorf("%s %s: %s: link = %q, %v", agent, mode, n, got, err)
+				}
+			}
+			for _, n := range private[agent] {
+				if isLink(filepath.Join(f, n)) {
+					t.Errorf("%s %s: %s is a link", agent, mode, n)
+				}
+			}
+		}
+	}
+	for agent, want := range map[string][]string{
+		"claude": {"projects", "history.jsonl", "plans", "todos", "tasks"},
+		"codex":  {"sessions", "archived_sessions", "history.jsonl"},
+	} {
+		got := slices.Clone(history[agent])
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s history = %v, want %v", agent, got, want)
+		}
+	}
+	if len(history["cursor-agent"]) != 0 {
+		t.Errorf("cursor-agent history = %v, want none", history["cursor-agent"])
+	}
+}
+
+func TestHistoryTheHomeLacksIsMade(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		for _, mode := range []Mode{LikeDefault, Copy, Empty} {
+			home := t.TempDir()
+			def := DefaultDir(home, agent)
+			f := Folder(home, agent, "work")
+			if _, err := Prepare(home, agent, f, mode); err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range history[agent] {
+				fi, err := os.Lstat(filepath.Join(def, n))
+				if err != nil {
+					t.Errorf("%s %s: %v", agent, mode, err)
+					continue
+				}
+				want := os.ModeDir | 0o700
+				if filepath.Ext(n) != "" {
+					want = 0o600
+				}
+				if fi.Mode() != want {
+					t.Errorf("%s %s: %s in the home is %v, want %v", agent, mode, n, fi.Mode(), want)
+				}
+				if got, err := os.Readlink(filepath.Join(f, n)); err != nil || got != filepath.Join(def, n) {
+					t.Errorf("%s %s: %s: link = %q, %v", agent, mode, n, got, err)
+				}
+			}
+		}
+	}
+}
+
+func TestAnAccountsOwnHistoryIsNotReplaced(t *testing.T) {
+	for _, mode := range []Mode{LikeDefault, Copy, Empty} {
+		home := t.TempDir()
+		def := fakeClaude(t, home)
+		f := Folder(home, "claude", "work")
+		own := filepath.Join(f, "projects", "p", "mine.jsonl")
+		write(t, own, "the account's")
+		write(t, filepath.Join(f, "history.jsonl"), "typed here\n")
+		if _, err := Prepare(home, "claude", f, mode); err != nil {
+			t.Fatal(err)
+		}
+		if isLink(filepath.Join(f, "projects")) || isLink(filepath.Join(f, "history.jsonl")) {
+			t.Fatalf("%s: the account's own history became a link", mode)
+		}
+		if b, _ := os.ReadFile(own); string(b) != "the account's" {
+			t.Errorf("%s: the account's conversation = %q", mode, b)
+		}
+		if exists(filepath.Join(def, "projects", "p", "mine.jsonl")) {
+			t.Errorf("%s: the account's conversation went into the home", mode)
+		}
+		if !isLink(filepath.Join(f, "plans")) {
+			t.Errorf("%s: plans is no link", mode)
+		}
 	}
 }

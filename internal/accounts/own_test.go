@@ -13,19 +13,21 @@ import (
 var (
 	claudeShared = []string{".last-cleanup", "agents", "cache", "CLAUDE.md", "commands", "file-history", "hooks", "keybindings.json", "output-styles",
 		"paste-cache", "plugins", "session-env", "settings.json", "shell-snapshots", "skills"}
-	claudeOwn = []string{".claude.json", ".credentials.json", "backups", "history.jsonl",
+	claudeHistory = []string{"history.jsonl", "plans", "projects", "tasks", "todos"}
+	claudeOwn     = []string{".claude.json", ".credentials.json", "backups",
 		"policy-limits.json", "policy-limits.json.signature-iat.json", "policy-limits.json.signature.json",
-		"policy-limits.json.stamp.json", "projects", "remote-settings.json",
+		"policy-limits.json.stamp.json", "remote-settings.json",
 		"remote-settings.json.signature-iat.json", "remote-settings.json.signature.json",
 		"remote-settings.json.synced-at", "sessions", "state", "stats-cache.json", SetupFile}
 
 	codexShared = []string{".sandbox_migration", "AGENTS.md", "cache", "config.toml", "mcp-oauth-locks",
 		"models_cache.json", "plugins", "prompts", "rules", "shell_snapshots", "skills", "thread-writer-locks", "tmp",
 		"tui-thread-reference-capabilities", "version.json"}
-	codexOwn = []string{".sqlite-maintenance.lock", ".tmp", "app-server-control", "app-server-daemon", "auth.json",
-		"goals_1.sqlite", "history.jsonl", "installation_id", "logs_2.sqlite", "logs_2.sqlite-shm", "logs_2.sqlite-wal",
+	codexHistory = []string{"archived_sessions", "history.jsonl", "sessions"}
+	codexOwn     = []string{".sqlite-maintenance.lock", ".tmp", "app-server-control", "app-server-daemon", "auth.json",
+		"goals_1.sqlite", "installation_id", "logs_2.sqlite", "logs_2.sqlite-shm", "logs_2.sqlite-wal",
 		"memories_1.sqlite", "packages", "queue_1.sqlite", "queue_1.sqlite-shm", "queue_1.sqlite-wal",
-		"session_index.jsonl", "sessions", "state_5.sqlite", "state_5.sqlite-shm", "state_5.sqlite-wal",
+		"session_index.jsonl", "state_5.sqlite", "state_5.sqlite-shm", "state_5.sqlite-wal",
 		"thread_history_1.sqlite", "thread_history_1.sqlite-shm", "thread_history_1.sqlite-wal", SetupFile}
 
 	cursorShared = []string{"hooks.json", "mcp.json", "plugins", "skills-cursor"}
@@ -38,8 +40,8 @@ func TestOwnListsMatchTheAgentsSeen(t *testing.T) {
 		agent       string
 		shared, own []string
 	}{
-		{"claude", claudeShared, claudeOwn},
-		{"codex", codexShared, codexOwn},
+		{"claude", claudeShared, slices.Concat(claudeOwn, claudeHistory)},
+		{"codex", codexShared, slices.Concat(codexOwn, codexHistory)},
 		{"cursor-agent", cursorShared, cursorOwn},
 	} {
 		for _, n := range c.shared {
@@ -66,15 +68,15 @@ func fakeDefault(t *testing.T, dir string, names ...[]string) {
 func TestOwnEntriesAreNeverLinkedOrCopied(t *testing.T) {
 	for _, mode := range []Mode{LikeDefault, Copy} {
 		for _, c := range []struct {
-			agent, def, in string
-			shared, own    []string
+			agent, def, in       string
+			shared, own, history []string
 		}{
-			{"claude", ".claude", "", claudeShared, claudeOwn},
-			{"codex", ".codex", "", codexShared, codexOwn},
-			{"cursor-agent", ".cursor", filepath.Join("home", ".cursor"), cursorShared, cursorOwn},
+			{"claude", ".claude", "", claudeShared, claudeOwn, claudeHistory},
+			{"codex", ".codex", "", codexShared, codexOwn, codexHistory},
+			{"cursor-agent", ".cursor", filepath.Join("home", ".cursor"), cursorShared, cursorOwn, nil},
 		} {
 			home := t.TempDir()
-			fakeDefault(t, filepath.Join(home, c.def), c.shared, c.own)
+			fakeDefault(t, filepath.Join(home, c.def), c.shared, c.own, c.history)
 			f := Folder(home, c.agent, "work")
 			if _, err := Prepare(home, c.agent, f, mode); err != nil {
 				t.Fatal(err)
@@ -90,6 +92,11 @@ func TestOwnEntriesAreNeverLinkedOrCopied(t *testing.T) {
 				}
 				if exists(filepath.Join(f, c.in, n)) {
 					t.Errorf("%s %s: %s was shared", mode, c.agent, n)
+				}
+			}
+			for _, n := range c.history {
+				if !isLink(filepath.Join(f, c.in, n)) {
+					t.Errorf("%s %s: %s is no link into the home", mode, c.agent, n)
 				}
 			}
 		}

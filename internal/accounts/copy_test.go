@@ -105,22 +105,23 @@ func TestCopyNamesLinksOutsideTheDefault(t *testing.T) {
 	out := filepath.Join(home, "elsewhere", "notes.md")
 	write(t, out, "x")
 	link(t, out, filepath.Join(def, "notes.md"))
-	ownTarget := filepath.Join(def, "projects", "p")
+	// state is the account's own. (projects is history: a link into the home.)
+	ownTarget := filepath.Join(def, "state", "p")
 	write(t, filepath.Join(ownTarget, "mark"), "the default's")
-	link(t, ownTarget, filepath.Join(def, "skills", "proj"))
+	link(t, ownTarget, filepath.Join(def, "skills", "st"))
 	// The same two, written relative: kept, they still reach the default.
 	link(t, filepath.Join("..", "elsewhere", "notes.md"), filepath.Join(def, "rel-notes.md"))
-	link(t, filepath.Join("..", "projects", "p"), filepath.Join(def, "skills", "rel-proj"))
+	link(t, filepath.Join("..", "state", "p"), filepath.Join(def, "skills", "rel-state"))
 	f := Folder(home, "claude", "work")
 	if _, err := Prepare(home, "claude", f, Copy); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(f, "projects", "p", "mark"), "the account's")
+	write(t, filepath.Join(f, "state", "p", "mark"), "the account's")
 	write(t, filepath.Join(home, ".matchblox", "accounts", "claude", "elsewhere", "notes.md"), "not the default's")
 	write(t, out, "the default's")
 	for l, want := range map[string]string{
 		"notes.md": out, "rel-notes.md": out,
-		filepath.Join("skills", "proj", "mark"): filepath.Join(ownTarget, "mark"), filepath.Join("skills", "rel-proj", "mark"): filepath.Join(ownTarget, "mark"),
+		filepath.Join("skills", "st", "mark"): filepath.Join(ownTarget, "mark"), filepath.Join("skills", "rel-state", "mark"): filepath.Join(ownTarget, "mark"),
 	} {
 		if got := read(t, filepath.Join(f, l)); got != "the default's" {
 			t.Errorf("%s reads %q, want %s", l, got, want)
@@ -131,7 +132,7 @@ func TestCopyNamesLinksOutsideTheDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 	f = Folder(home, "claude", "again")
-	for l, target := range map[string]string{"notes.md": out, filepath.Join("skills", "proj"): ownTarget, "rel-notes.md": out, filepath.Join("skills", "rel-proj"): ownTarget} {
+	for l, target := range map[string]string{"notes.md": out, filepath.Join("skills", "st"): ownTarget, "rel-notes.md": out, filepath.Join("skills", "rel-state"): ownTarget} {
 		got, err := os.Readlink(filepath.Join(f, l))
 		if err != nil || got != target {
 			t.Errorf("%s -> %q, %v: want it left on %s", l, got, err, target)
@@ -140,8 +141,8 @@ func TestCopyNamesLinksOutsideTheDefault(t *testing.T) {
 			t.Errorf("Shared = %q, does not name %s", rep.Shared, l)
 		}
 	}
-	if !slices.ContainsFunc(rep.Shared, func(s string) bool { return strings.Contains(s, "projects") && strings.Contains(s, "own") }) {
-		t.Errorf("Shared = %q, does not say why the link to projects stays", rep.Shared)
+	if !slices.ContainsFunc(rep.Shared, func(s string) bool { return strings.Contains(s, "state") && strings.Contains(s, "own") }) {
+		t.Errorf("Shared = %q, does not say why the link to state stays", rep.Shared)
 	}
 }
 
@@ -337,8 +338,8 @@ func TestALongByteCopyStopsAtTheDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if es, _ := os.ReadDir(f); len(es) != 1 {
-		t.Errorf("the account has %d entries, want only the marker: a half file stayed", len(es))
+	if exists(filepath.Join(f, "big")) {
+		t.Error("a half file stayed")
 	}
 	if len(rep.Skipped) != 1 || rep.Skipped[0].Path != filepath.Join(def, "big") || !strings.Contains(rep.Skipped[0].Why, "1m30s") {
 		t.Errorf("skipped %+v, want big past the time", rep.Skipped)
@@ -455,7 +456,15 @@ func TestACopyResumesWhereItWasCut(t *testing.T) {
 	if len(rep.Skipped) != 0 {
 		t.Errorf("skipped %+v", rep.Skipped)
 	}
-	if got, want := tree(t, f), tree(t, def); !maps.Equal(got, want) {
+	got, want := tree(t, f), tree(t, def)
+	for _, n := range history["claude"] {
+		if !isLink(filepath.Join(f, n)) {
+			t.Errorf("%s is no link into the home", n)
+		}
+		delete(got, n)
+		delete(want, n)
+	}
+	if !maps.Equal(got, want) {
 		t.Errorf("account %v, want the default's %v", got, want)
 	}
 	if Incomplete(f) || SetupOf(f) != Copy {

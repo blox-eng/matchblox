@@ -164,6 +164,10 @@ func TestMoveAsksAgainWhileItWorks(t *testing.T) {
 
 func TestMoveCopyFailureLeavesTheAgent(t *testing.T) {
 	s, ran, _, work := moveTest(t)
+	// The account's projects is a link into the home: a file takes its place.
+	if err := os.Remove(filepath.Join(work, "projects")); err != nil {
+		t.Fatal(err)
+	}
 	writeTest(t, filepath.Join(work, "projects"), "a file where the folder goes")
 	if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "the conversation did not copy") || !strings.Contains(res.Err, "work stays on default") || len(*ran) != 0 {
 		t.Fatalf("%+v ran %q", res, *ran)

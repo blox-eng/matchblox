@@ -13,8 +13,8 @@ import (
 
 // shared lists the entries of the default an account shares: its setup
 // (settings, instructions, commands, skills, plugins, hooks) and caches.
-// Every other entry is the account's own and is never linked or copied:
-// sign-ins and their backups, sessions, the agent's state and daemons,
+// Every other entry but the history is the account's own and is never
+// linked or copied: sign-ins and their backups, the agent's state and daemons,
 // Codex's installation_id (accounts are not linked in its telemetry),
 // SetupFile, and any entry an agent update adds until it is named here.
 // For cursor-agent they sit under home/.cursor. The lists are checked
@@ -28,6 +28,15 @@ var shared = map[string][]string{
 		"plugins", "prompts", "rules", "shell_snapshots", "skills", "thread-writer-locks", "tmp",
 		"tui-thread-reference-capabilities", "version.json"},
 	"cursor-agent": {"hooks.json", "mcp.json", "plugins", "skills-cursor"},
+}
+
+// history lists the entries an account shares with the agent's home in
+// every setup: conversations and what belongs to them. They are links,
+// never copies: two copies would differ. A name with an extension is a
+// file, the others are folders.
+var history = map[string][]string{
+	"claude": {"history.jsonl", "plans", "projects", "tasks", "todos"},
+	"codex":  {"archived_sessions", "history.jsonl", "sessions"},
 }
 
 func isOwn(agent, name string) bool { return !slices.Contains(shared[agent], name) }
@@ -81,7 +90,7 @@ func Prepare(home, agent, folder string, mode Mode) (Report, error) {
 	isOwnEntry := func(n string) bool { return isOwn(agent, n) }
 	if agent != "cursor-agent" {
 		rep, err := share(def, folder, mode, isOwnEntry, resume)
-		return rep, errors.Join(err, ended(folder, resume, rep, err))
+		return rep, errors.Join(err, ended(folder, resume, rep, err), linkHistory(def, folder, agent))
 	}
 
 	ah := filepath.Join(folder, "home")
@@ -210,6 +219,48 @@ func share(src, dst string, mode Mode, skip func(string) bool, resume bool) (Rep
 	c.nameDangling()
 	c.report.cut = c.stop != ""
 	return c.report, errors.Join(errs...)
+}
+
+// linkHistory links each history entry of agent from folder into def. It
+// makes an entry def lacks, so the link never dangles. An entry that
+// already exists in folder stays as it is: the account's own history is
+// not replaced.
+func linkHistory(def, folder, agent string) error {
+	var errs []error
+	for _, name := range history[agent] {
+		to := filepath.Join(folder, name)
+		if _, err := os.Lstat(to); err == nil {
+			continue
+		}
+		from := filepath.Join(def, name)
+		if err := makeHistory(def, from); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if err := os.Symlink(from, to); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// makeHistory makes path in def when nothing is there: a file (0600) when
+// the name has an extension, else a folder (0700).
+func makeHistory(def, path string) error {
+	if _, err := os.Lstat(path); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(def, 0o700); err != nil {
+		return err
+	}
+	if filepath.Ext(path) == "" {
+		return os.Mkdir(path, 0o700)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // seeded are the keys of the default's cli-config.json an account starts
