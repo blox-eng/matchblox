@@ -564,11 +564,13 @@ prints it under the account:
 - `personal joins the shared history when pid 4242 (air) ends. An agent
   left it running.` No session runs on the account, but a process of
   yours still names its folder: a dev server or a watcher that an agent
-  started and that outlived it. It does not end by itself. End it (`kill
-  4242`) and the account joins within 30 seconds. With several, the line
-  names the first and how many more. Without the second sentence, the
-  process is an agent with no terminal, such as a `claude -p` of a
-  script: it ends by itself.
+  started and that outlived it. It does not end by itself. Look at the
+  name before you end it: `ps -p 4242 -o args=` shows what it runs. Then
+  end it (`kill 4242`) and the account joins within 30 seconds. With
+  several, the line names the first and how many more. Without the second
+  sentence, an agent itself is among them: one with no terminal, such as
+  a `claude -p` or a `codex exec` of a script. It ends by itself, and
+  there is nothing to kill.
 
 | Key | What it does |
 |---|---|

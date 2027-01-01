@@ -24,9 +24,10 @@ type HeldError struct {
 	PID    int    // the first of them
 	Comm   string // its short name as the system gives it: the process chose it, so clean it before it is shown
 	More   int    // how many others hold it
-	// Agent tells that PID is a Claude Code its own registry names. False:
-	// a process that only names the folder in its environment, which an
-	// agent may have started and left.
+	// Agent tells that an agent is among them: a Claude Code its own
+	// registry names, or a process with the agent's name. False: they only
+	// name the folder in their environment, and an agent may have started
+	// and left them.
 	Agent bool
 }
 
@@ -58,8 +59,14 @@ func held(agent, folder string) *HeldError {
 		return nil
 	}
 	slices.Sort(pids[agents:])
-	p, _ := procfs.FS{Root: "/proc"}.Proc(pids[0]) // no /proc: no name
-	return &HeldError{Folder: folder, PID: pids[0], Comm: p.Comm, More: len(pids) - 1, Agent: agents > 0}
+	comm := func(pid int) string {
+		p, _ := procfs.FS{Root: "/proc"}.Proc(pid) // no /proc: no name
+		return p.Comm
+	}
+	// Codex has no registry, and neither has every Claude Code: one that
+	// runs by itself is known by its name.
+	itself := agents > 0 || slices.ContainsFunc(pids, func(pid int) bool { return comm(pid) == agent })
+	return &HeldError{Folder: folder, PID: pids[0], Comm: comm(pids[0]), More: len(pids) - 1, Agent: itself}
 }
 
 // registrySlack is how much earlier than its process an agent may say it

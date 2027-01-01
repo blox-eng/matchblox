@@ -16,8 +16,15 @@ import (
 // folder, as a dev server that an agent started and left does. end ends it.
 func leftOver(t *testing.T, folder string, argv ...string) (pid int, end func()) {
 	t.Helper()
+	return holder(t, "CLAUDE_CONFIG_DIR="+folder, argv...)
+}
+
+// holder starts a process with env, which names an account folder. end ends
+// it.
+func holder(t *testing.T, env string, argv ...string) (pid int, end func()) {
+	t.Helper()
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+folder)
+	cmd.Env = append(os.Environ(), env)
 	in, err := cmd.StdinPipe() // held open: a process that reads it stays
 	if err != nil {
 		t.Fatal(err)
@@ -75,6 +82,48 @@ func TestAHelperThatHoldsAnAccountIsNamed(t *testing.T) {
 	}
 	if note := noteOf(t, s, "work"); note != "" {
 		t.Errorf("a joined account still says %q", note)
+	}
+}
+
+// A Codex with no terminal, such as a `codex exec` of a script, is no
+// session of a sample and no process an agent left: its row names it, and
+// does not tell the person that it will not end by itself. Neither does
+// the row of a Codex that runs beside a process it started.
+func TestACodexWithNoSessionIsNotCalledLeft(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := accounts.Folder(home, "codex", "work")
+	writeTest(t, filepath.Join(folder, "sessions", "2026", "r.jsonl"), "one\n")
+	codex := filepath.Join(t.TempDir(), "codex")
+	writeTest(t, codex, "#!/bin/sh\nread line\n")
+	if err := os.Chmod(codex, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	note := func() string {
+		t.Helper()
+		for _, l := range s.State().Logins {
+			if l.Agent == "codex" && l.Name == "work" {
+				return l.Note
+			}
+		}
+		t.Fatal("no row of work")
+		return ""
+	}
+	pid, end := holder(t, "CODEX_HOME="+folder, codex)
+	sampleOn(s, true)
+	if accounts.Joined(home, "codex", folder) {
+		t.Fatal("joined under a Codex that runs on the folder")
+	}
+	if got := note(); !strings.Contains(got, fmt.Sprintf("pid %d (codex)", pid)) || strings.Contains(got, "An agent left") {
+		t.Errorf("note = %q", got)
+	}
+	end()
+
+	helper, _ := holder(t, "CODEX_HOME="+folder, "sleep", "60")
+	pid, _ = holder(t, "CODEX_HOME="+folder, codex)
+	later(s)
+	sampleOn(s, false)
+	if got := note(); !strings.Contains(got, fmt.Sprintf("pid %d (", min(helper, pid))) || strings.Contains(got, "An agent left") {
+		t.Errorf("beside a process it started: note = %q", got)
 	}
 }
 

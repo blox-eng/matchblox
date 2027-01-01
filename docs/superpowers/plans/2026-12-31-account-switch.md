@@ -534,3 +534,8 @@ call (16). This version is not cold-read again.
   `moveUnderWay` lets it go `moveHolds` (90 s) after that agent has
   ended: the console pane that waits for it shares under the hold. `runs`
   lost its check of a pid of 0, which both callers rule out.
+- Finding 2: `HeldError.Agent` is true also when one of the processes
+  that hold the folder has the agent's own name (`codex`, `claude`): a
+  Codex has no registry, so a `codex exec` of a script was called a
+  process an agent left. Its row now ends after `ends.`, and
+  `docs/agents.md` says to look at what a process runs before the kill.
