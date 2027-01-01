@@ -10,7 +10,7 @@ All notable changes to matchblox are in this file. The format follows
 
 ### Fixed
 
-- **Pocket's demo keeps the line you type whole.** In a demo session,
+- **Pocket's demo keeps your whole line.** In a demo session,
   output that came while you typed cut your line in two. It now prints above
   your line, as an agent's does.
 
