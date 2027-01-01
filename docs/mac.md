@@ -36,8 +36,8 @@ names this Mac.
   keep their places. They slide to the new order five seconds later.
 - With more than one machine, a chip picks one machine or all.
 - ↑ and ↓ move the selection. The selected session opens on the right.
-- **⌘F** searches the sessions by name, repo, machine, agent, chain or
-  pull request (`#214`). Each word you type must match.
+- **⌘F** searches the sessions by name, repo, machine, agent or chain, and
+  those in `SHIP` by pull request (`#214`). Each word you type must match.
 - Right-click a session to **Hold** it, **Snooze** it or **Kill** it.
   A held session waits quietly in `HELD` at the bottom, also when it
   asks; **Let go** brings it back. Kill asks first.

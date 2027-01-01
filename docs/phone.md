@@ -116,9 +116,9 @@ on `All`.
 
 Tap the magnifying glass beside `⚙`, or press `⌘F` on a keyboard.
 
-- It finds a session by its name, repo, machine, agent, chain or pull
-  request (`#214`), and a review by its name or branch. Each word you type
-  must match.
+- It finds a session by its name, repo, machine, agent or chain, and one in
+  `SHIP` by its pull request (`#214`). It finds a review by its name or
+  branch. Each word you type must match.
 - It finds rows in closed folds and in `HELD` too.
 - A machine chip narrows the search to that machine. With no match there,
   tap `Search every machine`.

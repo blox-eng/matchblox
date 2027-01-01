@@ -635,6 +635,20 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertFalse(field.exists, "Cancel leaves the field up")
     }
 
+    /// A machine with no row at all still says what the search looked for, and offers every machine.
+    @MainActor
+    func testSearchOnAMachineWithNoRowsOffersEveryMachine() {
+        let app = launched(extra: ["-demoBuildBoxDown"])
+        app.buttons["chip-build-box"].tap()
+        app.buttons["search"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        field.typeText("cold")
+        XCTAssertTrue(app.buttons["search-all"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["search-all"].tap()
+        XCTAssertTrue(element(app, "row-desk-cold").waitForExistence(timeout: 5), app.debugDescription)
+    }
+
     @MainActor
     func testSearchFindsABranchAndAPullRequest() {
         let app = launched(extra: ["-demoReady", "-demoShip"])

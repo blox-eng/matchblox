@@ -178,7 +178,7 @@ struct NeedsYouView: View {
 
     private var searchField: some View {
         HStack(spacing: 12) {
-            TextField("Name, repo, branch or #PR", text: $query)
+            TextField("Name, repo, agent or #PR", text: $query)
                 .focused($typing)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -275,9 +275,9 @@ struct NeedsYouView: View {
                     }
                 }
             }
-            if groups.isEmpty, !sections.isEmpty { noMatch }
-            if sections.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty,
-               model.links.contains(where: { $0.state != nil }) {
+            let listed = model.links.contains { $0.state != nil }
+            if groups.isEmpty, !asked.isEmpty, listed { noMatch }
+            if sections.isEmpty, asked.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty, listed {
                 Text("No sessions")
                     .foregroundStyle(Theme.muted)
                     .plainRow()
