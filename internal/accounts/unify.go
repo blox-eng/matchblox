@@ -29,8 +29,21 @@ const (
 	keepHome                 // a session ran on the home's
 )
 
-// rename is os.Rename, so a test can stand in for a second file system.
-var rename = os.Rename
+// rename is moveNew, so a test can stand in for a second file system.
+var rename = moveNew
+
+// moveNew gives the file src the name dst, which nothing has. It never
+// replaces: a dst that something made since the caller looked stays, and
+// so does src. What it leaves at dst is a file.
+func moveNew(src, dst string) error {
+	if err := os.Link(src, dst); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(dst); err != nil || !fi.Mode().IsRegular() {
+		return errors.Join(fmt.Errorf("%s is no file: it stays", src), err, os.Remove(dst))
+	}
+	return os.Remove(src)
+}
 
 // ShareConversation moves the Claude Code conversation id of project from
 // the account folder into the agent's home, with the folder beside it, and
@@ -373,8 +386,8 @@ func (m mover) takeOut(dst, rel string) (string, error) {
 	return to, nil
 }
 
-// move puts src at dst: a rename inside one file system, else a copy that
-// is checked, after which src goes aside.
+// move puts src at dst, which nothing has: a new name inside one file
+// system, else a copy that is checked, after which src goes aside.
 func (m mover) move(src, dst, rel string) error {
 	err := rename(src, dst)
 	if !errors.Is(err, syscall.EXDEV) {

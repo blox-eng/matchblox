@@ -808,6 +808,70 @@ func TestTheJoinMovesNoLinkIntoTheHome(t *testing.T) {
 	}
 }
 
+// A link that takes the file's place right before its move gets no name
+// in the home, and stays where it is.
+func TestANewNameIsNeverALink(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	write(t, filepath.Join(dir, "real"), "one\n")
+	if err := os.Symlink(filepath.Join(dir, "real"), src); err != nil {
+		t.Fatal(err)
+	}
+	err := moveNew(src, dst)
+	if isLink(dst) {
+		t.Errorf("the new name is a link: %v", err)
+	}
+	if err != nil && !isLink(src) {
+		t.Errorf("the move failed and its link is gone: %v", err)
+	}
+	write(t, dst, "kept\n")
+	if err := moveNew(filepath.Join(dir, "real"), dst); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("a move to a name that is taken: %v", err)
+	}
+	if got := read(t, dst); got != "kept\n" {
+		t.Errorf("the file that had the name = %q", got)
+	}
+}
+
+// The pane of a console's switch shares the conversation in the instant
+// between the join's look at its file and the join's move of it: the join
+// finds the home's file there and puts nothing over it.
+func TestTheJoinNeverPutsALinkOverAFileOfTheHome(t *testing.T) {
+	home := t.TempDir()
+	def := fakeClaude(t, home)
+	from, to := Folder(home, "claude", "work"), Folder(home, "claude", "personal")
+	write(t, filepath.Join(from, "projects", "p", "c0.jsonl"), "zero\n")
+	write(t, filepath.Join(from, "projects", "p", "c1.jsonl"), "A\nB\n")
+	write(t, filepath.Join(from, "projects", "p", "c2.jsonl"), "two\n")
+	if err := os.MkdirAll(filepath.Join(to, "projects"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := Move{Conversation: "c1", Home: home, Project: "p", From: from, To: to}
+	once, real := false, rename
+	setFor(t, &rename, func(a, b string) error {
+		if !once && filepath.Base(a) == "c1.jsonl" {
+			once = true
+			if err := m.share(); err != nil {
+				t.Errorf("the share: %v", err)
+			}
+		}
+		return real(a, b)
+	})
+	_ = Unify(home, "claude", from) // it may fail: the share took its file
+	if !once {
+		t.Fatal("the two never met")
+	}
+	at := filepath.Join(def, "projects", "p", "c1.jsonl")
+	if fi, err := os.Lstat(at); err != nil {
+		t.Fatal(err)
+	} else if !fi.Mode().IsRegular() {
+		t.Fatalf("c1.jsonl in the home is no file: %v", fi.Mode())
+	}
+	if got := read(t, at); got != "A\nB\n" {
+		t.Errorf("c1.jsonl in the home = %q", got)
+	}
+}
+
 func TestUnifyRunsAgainSafely(t *testing.T) {
 	home := t.TempDir()
 	def := fakeClaude(t, home)

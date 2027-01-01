@@ -490,7 +490,9 @@ call (16). This version is not cold-read again.
   never says anything holds them for `moveHolds` (90 s). Not covered by
   the hold: a console pane that waits longer than that for a slow old
   agent (finding 4) and shares afterwards. There the old agent holds the
-  account while it runs, and the first part keeps the files right.
+  account while it runs. The first part did not keep the files right
+  there: a share between the join's look at a file and its move left a
+  link over the home's file (review round 3, finding 1).
 - Finding 3: the rule stays (the newer file keeps the id); the words
   change. The row of a `replaced-*/differs` folder is a `!` line and says
   `work keeps another version of a conversation in
@@ -521,3 +523,14 @@ call (16). This version is not cold-read again.
   sign-in is copied once, on a typed y (Accounts, c). Reason: review check
   secrets/CWE-201 on SyncConfig: a token reached an account with no
   consent. Decided by: the owner.
+
+### Review round 3
+
+- Finding 1: the mover gives a file its name in the home with a hard link
+  and then removes the old name (`moveNew`), so it never replaces: a name
+  that a share has just taken answers `file exists`, the join says so and
+  looks again at its next turn. A new name that is no file is taken back.
+  `moveOver` keeps the hold of a move whose old agent still runs, and
+  `moveUnderWay` lets it go `moveHolds` (90 s) after that agent has
+  ended: the console pane that waits for it shares under the hold. `runs`
+  lost its check of a pid of 0, which both callers rule out.

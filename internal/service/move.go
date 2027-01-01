@@ -110,7 +110,7 @@ const cutLine = "This session moved to another account. Check if your last actio
 // wrote: the chat reads the new agent's lines from there, in the same file.
 // stays: a record keeps the pane when the command ends, so a move that
 // fails waits for no key there. Both accounts are held from the join until
-// moved has the move's word (moveBegins).
+// moved has the move's word and x has ended (moveBegins).
 func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount, cut, stays bool) (argv []string, dir string, from int64, err error) {
 	exe := s.guardLink()
 	if exe == "" {
@@ -163,7 +163,7 @@ func (s *Service) moveLaunch(x sample.Session, name string, acct *onAccount, cut
 	if err := m.Save(spec); err != nil {
 		return nil, "", 0, errors.Join(err, os.RemoveAll(dir))
 	}
-	s.moveBegins(dir, filepath.Clean(m.From), filepath.Clean(m.To))
+	s.moveBegins(dir, x, filepath.Clean(m.From), filepath.Clean(m.To))
 	return []string{exe, accounts.MoveRun, spec}, dir, from, nil
 }
 
@@ -240,41 +240,62 @@ func (s *Service) pickedAccount(n proto.SwitchAgent) (string, *onAccount, error)
 }
 
 // moveHolds is how long a move that says nothing holds its accounts from
-// the join: by then its pane has shared the conversation, or will not.
+// the join: by then its pane has shared the conversation, or will not. A
+// pane that waits for its old agent shares when that has ended, and is
+// held for as long after it.
 const moveHolds = 2 * accounts.MoveLimit
 
-// underWay is a move whose pane has not said what came of it.
+// underWay is a move whose pane may still share its conversation.
 type underWay struct {
 	folders []string
 	until   time.Time
+	// old is the agent the move took the pane from.
+	old sample.Session
+	// said: the pane has said what came of the move, and only old's end is
+	// waited for.
+	said bool
 }
 
 // moveBegins holds the config folders of the move in dir from the join:
 // its pane shares the conversation once the old agent has ended, when no
-// sample shows a session on either account. moveOver ends it; a move that
-// is never over holds them for moveHolds.
-func (s *Service) moveBegins(dir string, folders ...string) {
+// sample shows a session on either account. moveOver ends it, unless old
+// still runs; a move that is never over holds them for moveHolds.
+func (s *Service) moveBegins(dir string, old sample.Session, folders ...string) {
 	s.joinMu.Lock()
 	defer s.joinMu.Unlock()
 	if s.moving == nil {
 		s.moving = map[string]underWay{}
 	}
-	s.moving[dir] = underWay{folders: folders, until: s.now().Add(moveHolds)}
+	s.moving[dir] = underWay{folders: folders, until: s.now().Add(moveHolds), old: old}
 }
 
+// moveOver lets go of the accounts of the move in dir. While its old agent
+// runs they stay held: a console's pane says that first and shares the
+// conversation when that agent has ended, however late.
 func (s *Service) moveOver(dir string) {
 	s.joinMu.Lock()
 	defer s.joinMu.Unlock()
-	delete(s.moving, dir)
+	m, ok := s.moving[dir]
+	if !ok || !s.runsStill(m.old) {
+		delete(s.moving, dir)
+		return
+	}
+	m.said = true
+	s.moving[dir] = m
 }
 
-// moveUnderWay tells whether a move from or to the config folder has not
-// said what came of it.
+// moveUnderWay tells whether a move from or to the config folder may still
+// share its conversation: it has not said what came of it, or its old
+// agent ended less than moveHolds ago.
 func (s *Service) moveUnderWay(folder string) bool {
 	s.joinMu.Lock()
 	defer s.joinMu.Unlock()
 	now := s.now()
 	for dir, m := range s.moving {
+		if m.said && s.runsStill(m.old) {
+			m.until = now.Add(moveHolds)
+			s.moving[dir] = m
+		}
 		if !now.Before(m.until) {
 			delete(s.moving, dir)
 		} else if slices.Contains(m.folders, filepath.Clean(folder)) {

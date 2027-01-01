@@ -604,7 +604,7 @@ func TestAJoinWaitsForAMoveUnderWay(t *testing.T) {
 	s, _, home := accountTest(t)
 	from, to := ownHistory(t, home, "claude", "older"), ownHistory(t, home, "claude", "work")
 	dir := t.TempDir()
-	s.moveBegins(dir, from, to)
+	s.moveBegins(dir, sample.Session{}, from, to)
 	sampleOn(s, true)
 	for name, folder := range map[string]string{"older": from, "work": to} {
 		if accounts.Joined(home, "claude", folder) {
@@ -623,7 +623,7 @@ func TestAJoinWaitsForAMoveUnderWay(t *testing.T) {
 
 	// A move that never says anything holds no account for good.
 	late := ownHistory(t, home, "claude", "spare")
-	s.moveBegins(t.TempDir(), late, to)
+	s.moveBegins(t.TempDir(), sample.Session{}, late, to)
 	at := s.now().Add(moveHolds)
 	s.Now = func() time.Time { return at }
 	sampleOn(s, true)

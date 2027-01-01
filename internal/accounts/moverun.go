@@ -381,9 +381,6 @@ func waitEnd(pid int, start uint64, limit time.Duration) bool {
 // runs tells whether process pid that began at start (0: not known) has
 // not ended.
 func runs(pid int, start uint64) bool {
-	if pid <= 0 {
-		return false
-	}
 	if p, ok := (procfs.FS{Root: "/proc"}).Proc(pid); ok && start != 0 && p.StartTime != start {
 		return false // another process has the pid now
 	}

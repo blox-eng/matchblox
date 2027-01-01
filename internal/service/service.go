@@ -505,7 +505,7 @@ type Service struct {
 	joinMu    sync.Mutex
 	joinNotes map[string]string
 	joinAgain time.Time
-	// moving are the moves whose pane has not said what came of them, by
+	// moving are the moves whose pane may still share its conversation, by
 	// their folder. Under joinMu.
 	moving map[string]underWay
 	// pruneRun removes old messages, last at prunedAt. Under mu.

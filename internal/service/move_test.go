@@ -469,6 +469,36 @@ func TestASwitchHoldsItsAccountsFromTheJoin(t *testing.T) {
 	}
 }
 
+// The pane of a console's switch said that the old agent has not ended,
+// and waits for it to share the conversation: both accounts stay held from
+// the join while that agent runs, and for moveHolds after it.
+func TestAConsoleMoveThatWaitsKeepsItsAccountsHeld(t *testing.T) {
+	s, _, home, work := moveTest(t)
+	def := filepath.Join(home, ".claude")
+	now := time.Now()
+	s.Now = func() time.Time { return now }
+	gone := s.procs
+	s.procs = runningProc(t, 101, 7)
+	paneWord = func(m accounts.Move) (string, string) {
+		return m.Report, "the agent on default has not ended (pid 101): end it first"
+	}
+	if res := s.act(t.Context(), moveTo(t, "%1", "work")); !strings.Contains(res.Err, "has not ended") {
+		t.Fatalf("the switch: %+v", res)
+	}
+	now = now.Add(time.Hour)
+	if !s.moveUnderWay(def) || !s.moveUnderWay(work) {
+		t.Fatalf("the old agent runs and the pane waits for it: held = %v, %v", s.moveUnderWay(def), s.moveUnderWay(work))
+	}
+	s.procs = gone
+	if !s.moveUnderWay(def) || !s.moveUnderWay(work) {
+		t.Error("the old agent has just ended, and the pane shares now: nothing holds the accounts")
+	}
+	now = now.Add(moveHolds)
+	if s.moveUnderWay(def) || s.moveUnderWay(work) {
+		t.Error("the old agent ended long ago, and the accounts are still held")
+	}
+}
+
 // Of two files of the conversation that differ one gave way: the switch
 // went through, and its answer says so, not only its pane.
 func TestAMoveSaysWhenBothAreKept(t *testing.T) {
