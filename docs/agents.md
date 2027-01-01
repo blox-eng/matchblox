@@ -570,7 +570,10 @@ prints it under the account:
   several, the line names the first and how many more. Without the second
   sentence, an agent itself is among them: one with no terminal, such as
   a `claude -p` or a `codex exec` of a script. It ends by itself, and
-  there is nothing to kill.
+  there is nothing to kill. One agent does not: the old agent of a
+  [switch](#switch-and-move) that said it `has not ended`. Both
+  accounts of that switch show the line with its pid. `kill 4242` ends
+  it, and the accounts join about two minutes later.
 
 | Key | What it does |
 |---|---|

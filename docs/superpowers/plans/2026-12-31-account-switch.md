@@ -543,3 +543,12 @@ call (16). This version is not cold-read again.
 - Finding 3: the name of the `replaced-*` folder goes through `logWord`
   as well, like the file's path: the row of a copy that differs holds no
   control character of a name on disk.
+
+### Review round 3, second pass
+
+- Finding 1: `moveUnderWay` gives the pid of the old agent when the move
+  said that it has not ended and it still runs. The rows of both accounts
+  then say `joins the shared history when pid <n> ends.`
+  (`proto.JoinsWhenEnds`, no name, no second sentence: nobody left it) in
+  place of the `JoinsLater` line, which named sessions that do not exist.
+  `docs/agents.md` says that this agent does not end by itself.

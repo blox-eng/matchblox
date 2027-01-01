@@ -286,21 +286,29 @@ func (s *Service) moveOver(dir string) {
 
 // moveUnderWay tells whether a move from or to the config folder may still
 // share its conversation: it has not said what came of it, or its old
-// agent ended less than moveHolds ago.
-func (s *Service) moveUnderWay(folder string) bool {
+// agent ended less than moveHolds ago. waitsFor is the pid of that agent
+// when the move said that it has not ended and it still runs (0: no such).
+func (s *Service) moveUnderWay(folder string) (waitsFor int, held bool) {
 	s.joinMu.Lock()
 	defer s.joinMu.Unlock()
 	now := s.now()
 	for dir, m := range s.moving {
-		if m.said && s.runsStill(m.old) {
+		stuck := m.said && s.runsStill(m.old)
+		if stuck {
 			m.until = now.Add(moveHolds)
 			s.moving[dir] = m
 		}
 		if !now.Before(m.until) {
 			delete(s.moving, dir)
-		} else if slices.Contains(m.folders, filepath.Clean(folder)) {
-			return true
+			continue
 		}
+		if !slices.Contains(m.folders, filepath.Clean(folder)) {
+			continue
+		}
+		if stuck {
+			return m.old.PID, true
+		}
+		held = true
 	}
-	return false
+	return 0, held
 }

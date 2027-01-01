@@ -455,7 +455,7 @@ func TestASwitchHoldsItsAccountsFromTheJoin(t *testing.T) {
 	def := filepath.Join(home, ".claude")
 	var during []bool
 	paneWord = func(m accounts.Move) (string, string) {
-		during = []bool{s.moveUnderWay(def), s.moveUnderWay(work)}
+		during = []bool{moveHeld(s, def), moveHeld(s, work)}
 		return m.Up, ""
 	}
 	if res := s.act(t.Context(), moveTo(t, "%1", "work")); res.Err != "" {
@@ -464,7 +464,7 @@ func TestASwitchHoldsItsAccountsFromTheJoin(t *testing.T) {
 	if !slices.Equal(during, []bool{true, true}) {
 		t.Errorf("while the pane runs the move, held = %v", during)
 	}
-	if s.moveUnderWay(def) || s.moveUnderWay(work) {
+	if moveHeld(s, def) || moveHeld(s, work) {
 		t.Error("the move said that it is up, and still holds its accounts")
 	}
 }
@@ -486,15 +486,15 @@ func TestAConsoleMoveThatWaitsKeepsItsAccountsHeld(t *testing.T) {
 		t.Fatalf("the switch: %+v", res)
 	}
 	now = now.Add(time.Hour)
-	if !s.moveUnderWay(def) || !s.moveUnderWay(work) {
-		t.Fatalf("the old agent runs and the pane waits for it: held = %v, %v", s.moveUnderWay(def), s.moveUnderWay(work))
+	if !moveHeld(s, def) || !moveHeld(s, work) {
+		t.Fatalf("the old agent runs and the pane waits for it: held = %v, %v", moveHeld(s, def), moveHeld(s, work))
 	}
 	s.procs = gone
-	if !s.moveUnderWay(def) || !s.moveUnderWay(work) {
+	if !moveHeld(s, def) || !moveHeld(s, work) {
 		t.Error("the old agent has just ended, and the pane shares now: nothing holds the accounts")
 	}
 	now = now.Add(moveHolds)
-	if s.moveUnderWay(def) || s.moveUnderWay(work) {
+	if moveHeld(s, def) || moveHeld(s, work) {
 		t.Error("the old agent ended long ago, and the accounts are still held")
 	}
 }
@@ -605,4 +605,9 @@ func TestAMovedChatShowsTheConversationOnce(t *testing.T) {
 	if got := rowsOf(chat.Wire(h.Tail(40).Entries)); !slices.Equal(got, want) {
 		t.Fatalf("the moved chat reads %q, want %q", got, want)
 	}
+}
+
+func moveHeld(s *Service, folder string) bool {
+	_, held := s.moveUnderWay(folder)
+	return held
 }

@@ -310,7 +310,10 @@ func (s *Service) unify(agent, name, folder string) (note string, held bool) {
 	if s.liveOn(agent, folder) > 0 {
 		return proto.JoinsLater(name), false
 	}
-	if s.oldAgentOn(agent, folder) || s.moveUnderWay(folder) {
+	// An old agent that did not end is named: the person has to end it.
+	if pid, moving := s.moveUnderWay(folder); pid > 0 {
+		return proto.JoinsWhenEnds(name, pid, "", 0, false), true
+	} else if moving || s.oldAgentOn(agent, folder) {
 		return proto.JoinsLater(name), true
 	}
 	unlock, err := s.holdForJoin(agent, &onAccount{name: name, folder: folder})

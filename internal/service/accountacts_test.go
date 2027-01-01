@@ -632,6 +632,30 @@ func TestAJoinWaitsForAMoveUnderWay(t *testing.T) {
 	}
 }
 
+// The old agent of a switch did not end, and the move said so: no session
+// runs on either account, so each row names the pid that both wait for.
+func TestAnAccountAStuckOldAgentHoldsNamesItsPid(t *testing.T) {
+	s, _, home := accountTest(t)
+	from, to := ownHistory(t, home, "claude", "older"), ownHistory(t, home, "claude", "work")
+	s.procs = runningProc(t, 101, 7)
+	old := sample.Session{Agent: "claude", Pane: "%1", PID: 101, Start: 7, AccountDir: from}
+	s.mu.Lock()
+	s.handoffs = map[string]*handoffRun{"%1": {info: proto.HandoffRecord{ID: "h1", Pane: "%1"}, old: old}}
+	s.mu.Unlock()
+	dir := t.TempDir()
+	s.moveBegins(dir, old, from, to)
+	s.moveOver(dir)
+	sampleOn(s, true)
+	for name, folder := range map[string]string{"older": from, "work": to} {
+		if accounts.Joined(home, "claude", folder) {
+			t.Fatalf("%s joined while the old agent of its switch runs", name)
+		}
+		if got, want := noteOf(t, s, name), name+" joins the shared history when pid 101 ends."; got != want {
+			t.Errorf("%s: note = %q, want %q", name, got, want)
+		}
+	}
+}
+
 // An agent the sample does not list holds its folder: the account waits,
 // says so, and joins by itself later.
 func TestAnAccountAnUnseenAgentHoldsJoinsLater(t *testing.T) {
