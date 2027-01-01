@@ -329,6 +329,23 @@ final class NeedsYouModel {
         return out
     }
 
+    /// The section's rows the search finds, each on its own: no blocks and no folds, so a row in
+    /// a closed fold is found too. A SHIP row keeps the number it has in the whole list.
+    func found(_ section: Section, query: String) -> [Shown] {
+        var turns = DeskList.Turns()
+        return section.items.compactMap { item in
+            switch item {
+            case .session(let row):
+                let session = turns.next(row.session, link: row.link)
+                return SessionSearch.matches(session, query: query) ? .line(link: row.link, .row(session)) : nil
+            case .review(let review):
+                return SessionSearch.matches(review.card, query: query) ? .review(review) : nil
+            case .ready(let review):
+                return SessionSearch.matches(review.card, query: query) ? .ready(review) : nil
+            }
+        }
+    }
+
     /// Whether a drawn line can be dragged: a session on its own, or a chain's head, which
     /// carries its block.
     static func movable(_ shown: Shown) -> Bool {

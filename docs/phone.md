@@ -95,7 +95,7 @@ reaches the phone.
   you paired with, and desk lists the same sessions as `build-box` itself.
   Until then, the direct pairing shows `build-box`, and desk's rows for it
   stay hidden.
-- The console's own views (hidden hosts, `s`, the search) stay on the
+- The console's own views (hidden hosts, `s`, its search) stay on the
   console. They never change the phone's list.
 
 ### Machine chips
@@ -111,6 +111,19 @@ on `All`.
   the one that comes through `laptop`.
 - `⚙` at the right opens Settings: your computers, pairing, Live Activity,
   text size and `Raw console`.
+
+### Search the list
+
+Tap the magnifying glass beside `⚙`, or press `⌘F` on a keyboard.
+
+- It finds a session by its name, repo, machine, agent or chain, and one in
+  `SHIP` by its pull request (`#214`). It finds a review by its name or
+  branch. Each word you type must match.
+- It finds rows in closed folds and in `HELD` too.
+- A machine chip narrows the search to that machine. With no match there,
+  tap `Search every machine`.
+- `Cancel` brings the whole list back.
+- It does not search what was said in a chat.
 
 ### Tap or hold a row
 

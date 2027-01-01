@@ -26,6 +26,10 @@ struct NeedsYouView: View {
     @State private var undo: Undo?
     /// The row a Snooze or Kill dialog asks about.
     @State private var asks = RowAsks()
+    /// The search field stands where the limits do.
+    @State private var searches = false
+    @State private var query = ""
+    @FocusState private var typing: Bool
 
     struct Undo: Equatable {
         let line: String
@@ -35,7 +39,7 @@ struct NeedsYouView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
-            limits
+            if searches { searchField } else { limits }
             Rectangle()
                 .fill(Theme.hair)
                 .frame(height: 1)
@@ -43,7 +47,7 @@ struct NeedsYouView: View {
                 .overlay { loadingDots }
                 .animation(.easeOut(duration: 0.35), value: model.loading)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if showStoker { StokerDock(model: model) }
+                    if showStoker, !searches { StokerDock(model: model) }
                 }
         }
         .background(Theme.bg.ignoresSafeArea())
@@ -97,6 +101,17 @@ struct NeedsYouView: View {
                 .padding(.trailing, 8)
             }
             .scrollIndicators(.hidden)
+            Button { searches ? endSearch() : startSearch() } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.body)
+                    .foregroundStyle(searches ? Theme.accent : Theme.muted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .keyboardShortcut("f")
+            .accessibilityLabel("Search sessions")
+            .accessibilityAddTraits(searches ? .isSelected : [])
+            .accessibilityIdentifier("search")
             Button(action: onSettings) {
                 Image(systemName: "gearshape")
                     .font(.body)
@@ -159,6 +174,61 @@ struct NeedsYouView: View {
             .accessibilityIdentifier("limits")
     }
 
+    // MARK: Search
+
+    private var searchField: some View {
+        HStack(spacing: 12) {
+            TextField("Name, repo, agent or #PR", text: $query)
+                .focused($typing)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .foregroundStyle(Theme.fg)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(Theme.wash, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityLabel("Search sessions")
+                .accessibilityIdentifier("search-field")
+            Button("Cancel", action: endSearch)
+                .foregroundStyle(Theme.accent)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("search-cancel")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .onAppear { typing = true }
+    }
+
+    private var asked: String { query.trimmingCharacters(in: .whitespaces) }
+
+    private func startSearch() {
+        withAnimation(move) { searches = true }
+    }
+
+    private func endSearch() {
+        typing = false
+        query = ""
+        withAnimation(move) { searches = false }
+    }
+
+    /// No row matches. Under one machine's chip, the way on is every machine.
+    @ViewBuilder private var noMatch: some View {
+        let machine = model.machines.first { model.chip == .machine($0.source) }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("No session matches “\(asked)”" + (machine.map { " on \($0.label)" } ?? ""))
+                .foregroundStyle(Theme.muted)
+                .accessibilityIdentifier("no-match")
+            if machine != nil {
+                Button("Search every machine") { withAnimation(move) { model.chip = .all } }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.accent)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("search-all")
+            }
+        }
+        .plainRow()
+    }
+
     // MARK: The list
 
     /// The island's dots while the first list comes; the list fades in once they took its states.
@@ -177,24 +247,37 @@ struct NeedsYouView: View {
         }
     }
 
+    /// A section with the lines home draws of it: all of them, or those the search finds.
+    private struct Drawn: Identifiable {
+        let section: NeedsYouModel.Section
+        let lines: [NeedsYouModel.Shown]
+
+        var id: String { section.id }
+    }
+
     private var list: some View {
-        List {
+        let sections = model.sections
+        let groups = asked.isEmpty
+            ? sections.map { Drawn(section: $0, lines: model.shown($0)) }
+            : sections.map { Drawn(section: $0, lines: model.found($0, query: asked)) }.filter { !$0.lines.isEmpty }
+        return List {
             notices
-            ForEach(model.sections) { section in
+            ForEach(groups) { group in
                 Section {
                     // No drag in Pocket: a hold opens the session (the owner, 2026-12-13: drag on
                     // the Mac only). The order the Mac sets shows here too.
-                    ForEach(model.shown(section)) { shown in
+                    ForEach(group.lines) { shown in
                         lineView(shown)
                     }
                 } header: {
-                    if !section.name.isEmpty {
-                        header(section.name, count: section.count)
+                    if !group.section.name.isEmpty {
+                        header(group.section.name, count: asked.isEmpty ? group.section.count : group.lines.count)
                     }
                 }
             }
-            if model.sections.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty,
-               model.links.contains(where: { $0.state != nil }) {
+            let listed = model.links.contains { $0.state != nil }
+            if groups.isEmpty, !asked.isEmpty, listed { noMatch }
+            if sections.isEmpty, asked.isEmpty, model.reachLines.isEmpty, model.unreachable.isEmpty, listed {
                 Text("No sessions")
                     .foregroundStyle(Theme.muted)
                     .plainRow()
@@ -203,6 +286,7 @@ struct NeedsYouView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.immediately)
         .background(Theme.bg)
         .environment(\.defaultMinListRowHeight, 44)
         // A finger on the list holds its rows in place; they slide to the desk's order 5 s
