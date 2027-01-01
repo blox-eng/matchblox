@@ -93,7 +93,7 @@ func (s *Service) loginRows(snap sample.Snapshot, known map[string][]string) []s
 					over = filepath.Join(over, files[0])
 				}
 				// The names come from disk.
-				row.Note = proto.KeepsAnotherVersion(name, filepath.ToSlash(in), len(files), logWord(s.folderLabel(over)))
+				row.Note = proto.KeepsAnotherVersion(name, logWord(filepath.ToSlash(in)), len(files), logWord(s.folderLabel(over)))
 			}
 			out = append(out, row)
 		}

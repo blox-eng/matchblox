@@ -734,6 +734,29 @@ func TestAnAccountWithOlderCopiesSaysSo(t *testing.T) {
 	}
 }
 
+// Anything that writes in an account folder can make a replaced-* folder,
+// under any name: the row shows it as plain text only.
+func TestTheRowOfACopyThatDiffersStaysPlain(t *testing.T) {
+	s, _, home := accountTest(t)
+	folder := prepared(t, home, "claude", "work")
+	differs := filepath.Join(folder, "replaced-x\x1b[31mred\a\nline\r", "differs")
+	writeTest(t, filepath.Join(differs, "projects", "p", "c1.jsonl"), "one\n")
+	sampleOn(s, true)
+	plain := func(got string) {
+		t.Helper()
+		if !strings.Contains(got, "work keeps another version of ") || !strings.Contains(got, " in replaced-x[31mredline/differs. ") {
+			t.Errorf("note = %q", got)
+		}
+		if strings.ContainsAny(got, "\x1b\a\n\r") {
+			t.Errorf("the note carries a control character: %q", got)
+		}
+	}
+	plain(noteOf(t, s, "work"))
+	writeTest(t, filepath.Join(differs, "projects", "p", "c2.jsonl"), "two\n")
+	sampleOn(s, false)
+	plain(noteOf(t, s, "work"))
+}
+
 // A join that found two files that differ leaves the line on its row.
 func TestAJoinThatReplacedAFileSaysSoAfterwards(t *testing.T) {
 	s, _, home := accountTest(t)

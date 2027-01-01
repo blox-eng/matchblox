@@ -501,7 +501,8 @@ call (16). This version is not cold-read again.
   on it.` (`proto.KeepsAnotherVersion`). For several files it gives their
   number, the folder and `the same paths in ~/.claude`. It counts the
   files of the first `differs` folder only; a second folder shows once
-  the first is gone. The path comes from disk and goes through `logWord`.
+  the first is gone. The file's path comes from disk and goes through
+  `logWord`; the folder's name did not (review round 3, finding 3).
   The line is long: at 40 columns it takes about eight lines of the sheet.
 - Finding 4: a console's move (no `Stays`) whose old agent did not end
   says `kill <pid> ends it. This pane asks how to go on once it has
@@ -539,3 +540,6 @@ call (16). This version is not cold-read again.
   Codex has no registry, so a `codex exec` of a script was called a
   process an agent left. Its row now ends after `ends.`, and
   `docs/agents.md` says to look at what a process runs before the kill.
+- Finding 3: the name of the `replaced-*` folder goes through `logWord`
+  as well, like the file's path: the row of a copy that differs holds no
+  control character of a name on disk.
