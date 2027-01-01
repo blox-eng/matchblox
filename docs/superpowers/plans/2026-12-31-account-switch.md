@@ -514,3 +514,10 @@ call (16). This version is not cold-read again.
   report already, and gets no later word, as after any first failure.
 - `docs/safety.md` says what the look at `/proc/<pid>/environ` reads and
   keeps.
+
+### After review round 2: MCP sign-ins
+
+- 2027-01-01: a start copies MCP servers and trusted folders only; a
+  sign-in is copied once, on a typed y (Accounts, c). Reason: review check
+  secrets/CWE-201 on SyncConfig: a token reached an account with no
+  consent. Decided by: the owner.

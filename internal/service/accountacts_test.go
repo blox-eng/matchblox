@@ -36,7 +36,7 @@ func accountAct(t *testing.T, id string, n proto.AccountAct) proto.Act {
 	return consoleAct(id, string(b))
 }
 
-var accountActIDs = []string{proto.AccountAdd, proto.AccountSignIn, proto.AccountRemove}
+var accountActIDs = []string{proto.AccountAdd, proto.AccountSignIn, proto.AccountMCPSignIns, proto.AccountRemove}
 
 func TestAccountActsAreTheBuilders(t *testing.T) {
 	for _, id := range accountActIDs {
@@ -240,9 +240,11 @@ func TestAccountAddStartsASignIn(t *testing.T) {
 			t.Errorf("the new account lacks %s: %s", want, cfg)
 		}
 	}
-	creds, err := os.ReadFile(filepath.Join(folder, ".credentials.json"))
-	if err != nil || !strings.Contains(string(creds), "tok") || strings.Contains(string(creds)+string(cfg), "home-login") || strings.Contains(string(cfg), "alice@home.example") {
-		t.Errorf("the sign-ins of the new account are wrong (%v)", err)
+	if creds, err := os.ReadFile(filepath.Join(folder, ".credentials.json")); !os.IsNotExist(err) {
+		t.Errorf("the new account got a sign-in file nobody asked for (%v): %s", err, creds)
+	}
+	if strings.Contains(string(cfg), "home-login") || strings.Contains(string(cfg), "alice@home.example") {
+		t.Errorf("the new account holds the home's login: %s", cfg)
 	}
 	if res := s.act(t.Context(), accountAct(t, proto.AccountAdd, proto.AccountAct{Agent: "claude", Name: "bare", Setup: "empty"})); res.Err != "" {
 		t.Fatal(res.Err)
@@ -252,6 +254,107 @@ func TestAccountAddStartsASignIn(t *testing.T) {
 	}
 	if res := s.act(t.Context(), accountAct(t, proto.AccountAdd, proto.AccountAct{Agent: "claude", Name: "work"})); !strings.Contains(res.Err, "there already") {
 		t.Errorf("a second work: %q", res.Err)
+	}
+}
+
+// homeSignIn gives the home an MCP server and a sign-in to it that works,
+// beside the home's own login, and the account work the same server.
+func homeSignIn(t *testing.T, home string) (signIns string) {
+	t.Helper()
+	const server = `"mcpServers":{"issues":{"type":"http","url":"https://issues.example/mcp"}}`
+	writeTest(t, filepath.Join(home, ".claude.json"), `{`+homeOwnLogin+`,`+server+`}`)
+	writeTest(t, filepath.Join(home, ".claude", ".credentials.json"), homeSignIns)
+	work := prepared(t, home, "claude", "work")
+	writeTest(t, filepath.Join(work, ".claude.json"), `{"oauthAccount":{"emailAddress":"alice@work.example","accountUuid":"a2"},`+server+`}`)
+	return filepath.Join(work, ".credentials.json")
+}
+
+func copySignIns(t *testing.T) proto.Act {
+	return accountAct(t, proto.AccountMCPSignIns, proto.AccountAct{Agent: "claude", Name: "work"})
+}
+
+func TestCopyMCPSignInsNeedsTheTypedY(t *testing.T) {
+	s, _, home := accountTest(t)
+	signIns := homeSignIn(t, home)
+	for _, confirm := range []string{"", "n", "yes", "Y"} {
+		a := copySignIns(t)
+		a.Confirm = confirm
+		if res := s.act(t.Context(), a); res.Err != "needs confirm" || !res.Refused {
+			t.Errorf("confirm %q: %+v", confirm, res)
+		}
+	}
+	if b, err := os.ReadFile(signIns); !os.IsNotExist(err) {
+		t.Fatalf("a sign-in came with no y (%v): %s", err, b)
+	}
+	res := s.act(t.Context(), copySignIns(t))
+	if res.Err != "" || res.Note != "1 MCP sign-in copied to work: its sessions see it after a restart. A server that renews one copy can end the other: sign in to that server again then." {
+		t.Fatalf("%+v", res)
+	}
+	b, err := os.ReadFile(signIns)
+	if err != nil || !strings.Contains(string(b), "home-mcp-token") || strings.Contains(string(b), "home-login") {
+		t.Errorf("the sign-ins of work are wrong (%v): %s", err, b)
+	}
+	if res := s.act(t.Context(), copySignIns(t)); res.Err != "" || res.Note != "no MCP sign-in copied: the default has none that work lacks for its servers" {
+		t.Errorf("a second copy: %+v", res)
+	}
+	s.GOOS = "darwin"
+	if res := s.act(t.Context(), copySignIns(t)); res.Err != "" || !strings.Contains(res.Note, "Keychain") || !strings.Contains(res.Note, "Sign in to each server from a session on work.") {
+		t.Errorf("on a Mac: %+v", res)
+	}
+}
+
+func TestOnlyTheBuilderAtAConsoleCopiesMCPSignIns(t *testing.T) {
+	s, _, home := accountTest(t)
+	signIns := homeSignIn(t, home)
+	for who, change := range map[string]func(*proto.Act){
+		"an agent's pane":                     func(a *proto.Act) { a.Console, a.From, a.FromPlaced = false, "%1", true },
+		"an agent's pane that says a console": func(a *proto.Act) { a.From = "%1" },
+		"a phone":                             func(a *proto.Act) { a.Phone = "p1" },
+	} {
+		a := copySignIns(t)
+		change(&a)
+		if res := s.act(t.Context(), a); !strings.Contains(res.Err, "machine itself") {
+			t.Errorf("from %s: %+v", who, res)
+		}
+	}
+	st, _ := handsLife(t)
+	st.Home = home
+	for _, console := range []bool{false, true} {
+		a := fromStokerAct(proto.AccountMCPSignIns, copySignIns(t).Text)
+		a.Console = console
+		if res := st.act(t.Context(), a); res.Err != noAccounts {
+			t.Errorf("from the stoker (console %v): %+v", console, res)
+		}
+	}
+	if b, err := os.ReadFile(signIns); !os.IsNotExist(err) {
+		t.Errorf("a sign-in came (%v): %s", err, b)
+	}
+}
+
+func TestCopyMCPSignInsRefusalsNameTheFix(t *testing.T) {
+	s, _, home := accountTest(t)
+	homeSignIn(t, home)
+	for want, n := range map[string]proto.AccountAct{
+		"default is where the sign-ins come from: pick another account":         {Agent: "claude", Name: "default"},
+		"codex accounts share the default's config: pick a Claude Code account": {Agent: "codex", Name: "default"},
+		"no claude account nope": {Agent: "claude", Name: "nope"},
+	} {
+		if res := s.act(t.Context(), accountAct(t, proto.AccountMCPSignIns, n)); !res.Refused || !strings.Contains(res.Err, want) {
+			t.Errorf("%+v: %+v, want %q", n, res, want)
+		}
+	}
+	work := accounts.Folder(home, "claude", "work")
+	unlock, err := s.holdAccount("claude", &onAccount{name: "work", folder: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res := s.act(t.Context(), copySignIns(t)); !res.Refused || res.Err != "a start holds work: press c again when it ends" {
+		t.Errorf("a held account: %+v", res)
+	}
+	unlock()
+	writeTest(t, filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":`)
+	if res := s.act(t.Context(), copySignIns(t)); res.Err == "" || res.Refused {
+		t.Errorf("a home file that does not read: %+v", res)
 	}
 }
 

@@ -14,16 +14,22 @@ import (
 
 const homeOwnLogin = `"oauthAccount":{"emailAddress":"alice@home.example","accountUuid":"a1"}`
 
+// homeSignIns is the home's sign-in file: its login, and a sign-in to its
+// MCP server that works.
+const homeSignIns = `{"claudeAiOauth":{"accessToken":"home-login"},"mcpOAuth":{"issues|1":{"serverName":"issues","accessToken":"home-mcp-token"}}}`
+
 // homeGains gives the home's Claude Code config an MCP server and a trusted
-// folder, beside its login.
+// folder, beside its login, and a sign-in to that server.
 func homeGains(t *testing.T, home string) {
 	t.Helper()
+	writeTest(t, filepath.Join(home, ".claude", ".credentials.json"), homeSignIns)
 	writeTest(t, filepath.Join(home, ".claude.json"), `{`+homeOwnLogin+`,"primaryApiKey":"sk-home-key",
 		"mcpServers":{"issues":{"type":"http","url":"https://issues.example/mcp"}},"projects":{"/src/api":{"hasTrustDialogAccepted":true}}}`)
 }
 
-// synced tells if the account in folder has what homeGains gave the home,
-// and fails when anything of the home's login came with it.
+// synced tells if the account in folder has the server and the trusted
+// folder homeGains gave the home, and fails when anything of the home's
+// login or an MCP sign-in came with them.
 func synced(t *testing.T, folder string) bool {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(folder, ".claude.json"))
@@ -32,6 +38,9 @@ func synced(t *testing.T, folder string) bool {
 	}
 	if strings.Contains(string(b), "alice@home.example") || strings.Contains(string(b), "sk-home-key") {
 		t.Errorf("the account holds the home's login: %s", b)
+	}
+	if signIns, _ := os.ReadFile(filepath.Join(folder, ".credentials.json")); strings.Contains(string(signIns), "mcpOAuth") || strings.Contains(string(signIns), "home-") {
+		t.Errorf("a start copied a sign-in: %s", signIns)
 	}
 	var c struct {
 		Login struct {

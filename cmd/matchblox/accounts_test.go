@@ -50,7 +50,7 @@ func TestCliAccounts(t *testing.T) {
 
 func TestCliCopyMCPIsGoneAndSaysSo(t *testing.T) {
 	var out bytes.Buffer
-	if err := cliCopyMCPGone(&out); err != nil || out.String() != "MCP servers come with every start now.\n" {
+	if err := cliCopyMCPGone(&out); err != nil || out.String() != "MCP servers come with every start now. Sign-ins: Machine › Accounts, c.\n" {
 		t.Errorf("said %q, %v", out.String(), err)
 	}
 }

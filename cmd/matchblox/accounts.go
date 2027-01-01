@@ -58,8 +58,9 @@ func writeAccounts(w io.Writer, doc state.Doc, asJSON bool) error {
 }
 
 // cliCopyMCPGone answers the command that copied MCP servers between
-// accounts, so a script that still calls it does not break.
+// accounts, so a script that still calls it does not break. It copies no
+// sign-in: that takes a typed y at a console.
 func cliCopyMCPGone(out io.Writer) error {
-	_, err := fmt.Fprintln(out, "MCP servers come with every start now.")
+	_, err := fmt.Fprintln(out, "MCP servers come with every start now. Sign-ins: Machine › Accounts, c.")
 	return err
 }

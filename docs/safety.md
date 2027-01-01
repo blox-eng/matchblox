@@ -44,14 +44,19 @@ command.
   open **accounts**, press `⏎` on `default` and type `y`. The agent's own
   sign-in command then writes it, not matchblox.
 - Each start on a Claude Code account adds what the default has and the
-  account lacks: the MCP servers and the trusted folders of `.claude.json`,
-  and the servers' sign-ins, which are tokens, from the default's
-  `.credentials.json` to the account's on this machine, mode 0600. It never
-  replaces a server or a sign-in that works, never copies the login of an
-  account, and never writes the default's files. A copied sign-in can end
+  account lacks: the MCP servers and the trusted folders of `.claude.json`.
+  It never replaces a server, never copies the login of an account, and
+  never writes the default's files. A default file that does not read
+  stops no start: the account stays as it is, and the service's log says
+  so.
+- No start copies an MCP server's sign-in, which is a token. You copy the
+  default's to an account yourself: `c` in **accounts** and a typed `y`.
+  Only a console on the machine itself does it: an agent's pane, the
+  stoker and a phone are refused. The sign-ins go from the default's
+  `.credentials.json` to the account's on this machine, mode 0600, and
+  only for a server the account has at the same address. It never replaces
+  a sign-in that works and never copies a login. A copied sign-in can end
   when its server renews the other copy: sign in to that server again.
-  A default file that does not read stops no start: the account stays as
-  it is, and the service's log says so.
   Claude Code writes the same files while it runs. matchblox reads a file
   again right before it replaces it, but a write of a running session in
   that same moment can be lost.
@@ -65,8 +70,8 @@ command.
   `auth.json` are real files in each account's folder, never a link and
   never a copy of another account's: a login that two folders held would
   end for one of them when the other renews it. An MCP server's own
-  sign-in is not a login: it is copied at a start, as above, and the copy
-  can end when its server renews the other one.
+  sign-in is not a login: it is copied only when you ask, as above, and the
+  copy can end when its server renews the other one.
 - On the first start after the update, each account that no agent runs
   on moves its own history into the agent's home and gets the links; an
   account with a session waits until its last session ends. Right before

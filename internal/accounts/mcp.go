@@ -7,9 +7,6 @@ import (
 	"path/filepath"
 )
 
-// mcpCount is how many MCP servers and sign-ins a copy adds.
-type mcpCount struct{ Servers, SignIns int }
-
 // signInsFile is where Claude Code keeps its sign-ins outside macOS, whose
 // Keychain holds them.
 func signInsFile(home, folder string) string {
@@ -19,59 +16,53 @@ func signInsFile(home, folder string) string {
 	return filepath.Join(folder, ".credentials.json")
 }
 
-// copyMCP adds the MCP servers of one Claude Code folder, and their
-// sign-ins, to another ("" is the default). It never replaces a server or a
-// sign-in that is there, and reads no account's own login into the other.
-func copyMCP(home, from, to string) (mcpCount, error) {
-	src, _, err := readObject(claudeConfig(home, from))
+// copyServers adds the home's MCP servers to the Claude Code account in
+// folder, and says how many. It never replaces a server that is there, and
+// reads no sign-in.
+func copyServers(home, folder string) (int, error) {
+	src, _, err := readObject(claudeConfig(home, ""))
 	if err != nil {
-		return mcpCount{}, err
+		return 0, err
 	}
-	srcSignIns, _, err := readObject(signInsFile(home, from))
+	n := 0
+	err = changeObject(claudeConfig(home, folder), func(o object) (bool, error) {
+		added, err := addServers(src, o)
+		n = added
+		return added > 0, err
+	})
+	return n, err
+}
+
+// CopySignIns adds the home's MCP sign-ins to the Claude Code account in
+// folder, for the servers the account has, and says how many. It never
+// replaces a sign-in that works, and reads no login into the account.
+func CopySignIns(home, folder string) (int, error) {
+	src, _, err := readObject(claudeConfig(home, ""))
 	if err != nil {
-		return mcpCount{}, err
-	}
-	// Both files of the target read before either is written.
-	dst, _, err := readObject(claudeConfig(home, to))
-	if err != nil {
-		return mcpCount{}, err
-	}
-	dstSignIns, _, err := readObject(signInsFile(home, to))
-	if err != nil {
-		return mcpCount{}, err
-	}
-	var n mcpCount
-	if n.Servers, err = addServers(src, dst); err != nil {
-		return mcpCount{}, err
-	}
-	urls, err := serverURLs(dst)
-	if err != nil {
-		return mcpCount{}, err
+		return 0, err
 	}
 	fromURLs, err := serverURLs(src)
 	if err != nil {
-		return mcpCount{}, err
+		return 0, err
 	}
-	if n.SignIns, err = addSignIns(srcSignIns, dstSignIns, fromURLs, urls); err != nil {
-		return n, err
+	dst, _, err := readObject(claudeConfig(home, folder))
+	if err != nil {
+		return 0, err
 	}
-	if n.Servers > 0 {
-		err = changeObject(claudeConfig(home, to), func(o object) (bool, error) {
-			added, err := addServers(src, o)
-			n.Servers = added
-			return added > 0, err
-		})
-		if err != nil {
-			return mcpCount{}, err
-		}
+	urls, err := serverURLs(dst)
+	if err != nil {
+		return 0, err
 	}
-	if n.SignIns > 0 {
-		err = changeObject(signInsFile(home, to), func(o object) (bool, error) {
-			added, err := addSignIns(srcSignIns, o, fromURLs, urls)
-			n.SignIns = added
-			return added > 0, err
-		})
+	signIns, _, err := readObject(signInsFile(home, ""))
+	if err != nil {
+		return 0, err
 	}
+	n := 0
+	err = changeObject(signInsFile(home, folder), func(o object) (bool, error) {
+		added, err := addSignIns(signIns, o, fromURLs, urls)
+		n = added
+		return added > 0, err
+	})
 	return n, err
 }
 
@@ -188,9 +179,10 @@ type mcpSignIn struct {
 func (s mcpSignIn) works() bool { return s.Access != "" || s.Refresh != "" }
 
 // addSignIns adds to dst the sign-ins of src that hold a token, where dst
-// has none that does. One for a name that has another address in dst stays
-// out: that server is not the one the token is for. A sign-in that names no
-// address is for the addresses its name has in src.
+// has none that does. urls are the servers of dst's account: a sign-in for
+// a name it lacks stays out, and so does one for a name that has another
+// address there, as that server is not the one the token is for. A sign-in
+// that names no address is for the addresses its name has in src.
 func addSignIns(src, dst object, fromURLs, urls map[string]map[string]bool) (int, error) {
 	from, errFrom := src.in("mcpOAuth")
 	to, errTo := dst.in("mcpOAuth")
@@ -211,14 +203,13 @@ func addSignIns(src, dst object, fromURLs, urls map[string]map[string]bool) (int
 		if !have.works() || there.works() {
 			continue
 		}
-		if at, named := urls[have.Name]; named {
-			theirs := at[have.URL]
-			if have.URL == "" {
-				theirs = maps.Equal(at, fromURLs[have.Name])
-			}
-			if !theirs {
-				continue
-			}
+		at := urls[have.Name]
+		theirs := at[have.URL]
+		if have.URL == "" {
+			theirs = at != nil && maps.Equal(at, fromURLs[have.Name])
+		}
+		if !theirs {
+			continue
 		}
 		to[key] = raw
 		n++

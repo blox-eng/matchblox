@@ -42,6 +42,8 @@ func (s *Service) accountAct(ctx context.Context, a proto.Act) proto.Result {
 		return s.signIn(ctx, n, acct)
 	case proto.AccountRemove:
 		return s.removeAccount(n)
+	case proto.AccountMCPSignIns:
+		return s.copySignIns(n)
 	}
 	return refuseText("no such act: " + a.RecID)
 }
@@ -70,7 +72,7 @@ func (s *Service) signIn(ctx context.Context, n proto.AccountAct, acct *onAccoun
 
 // addAccount makes an account's folder, set up as a new session's is, and
 // opens its sign-in. A Claude Code account that shares a setup starts with
-// the default's MCP servers, their sign-ins and its trusted folders.
+// the default's MCP servers and its trusted folders.
 func (s *Service) addAccount(ctx context.Context, n proto.AccountAct) proto.Result {
 	acct, err := s.account(proto.NewSession{Agent: n.Agent, Account: n.Name, NewAccount: true, Setup: n.Setup})
 	if err != nil {
@@ -126,6 +128,46 @@ func (s *Service) syncConfig(agent, folder string) []string {
 		return []string{proto.NotCopied + "MCP servers and folder trust: " + err.Error()}
 	}
 	return nil
+}
+
+// copySignIns adds the default's MCP sign-ins to a Claude Code account,
+// for the servers it has. Only this act brings a sign-in: no start does.
+func (s *Service) copySignIns(n proto.AccountAct) proto.Result {
+	if n.Agent != "claude" {
+		return refuseText(n.Agent + " accounts share the default's config: pick a Claude Code account")
+	}
+	acct, err := s.account(proto.NewSession{Agent: n.Agent, Account: n.Name})
+	switch {
+	case err != nil:
+		return refuseUnlessRead(err)
+	case acct == nil:
+		return refuseText("default is where the sign-ins come from: pick another account")
+	case acct.hand:
+		return refuseText(n.Name + " is a folder you made: sign in to its MCP servers from a session on it")
+	}
+	unlock, err := s.holdAccount(n.Agent, acct)
+	if errors.Is(err, errBusy) {
+		return refuseText("a start holds " + n.Name + ": press c again when it ends")
+	}
+	if err != nil {
+		return refuseUnlessRead(err)
+	}
+	defer unlock()
+	added, err := accounts.CopySignIns(s.home(), acct.folder)
+	switch {
+	case err != nil:
+		return proto.Result{Err: err.Error()}
+	case added == 0 && s.goos() == "darwin":
+		return proto.Result{Note: "no MCP sign-in copied: a Mac keeps them in the Keychain, which matchblox does not read. Sign in to each server from a session on " + n.Name + "."}
+	case added == 0:
+		return proto.Result{Note: "no MCP sign-in copied: the default has none that " + n.Name + " lacks for its servers"}
+	}
+	it := "it"
+	if added > 1 {
+		it = "them"
+	}
+	return proto.Result{Note: fmt.Sprintf("%d MCP %s copied to %s: its sessions see %s after a restart. A server that renews one copy can end the other: sign in to that server again then.",
+		added, plural(added, "sign-in"), n.Name, it)}
 }
 
 func (s *Service) removeAccount(n proto.AccountAct) proto.Result {

@@ -5,10 +5,11 @@ import "strconv"
 // The acts of the Accounts view. Only the person at a console sends them,
 // each with an AccountAct as its Text.
 const (
-	AccountPrefix = "account:"
-	AccountAdd    = AccountPrefix + "add"
-	AccountSignIn = AccountPrefix + "signin"
-	AccountRemove = AccountPrefix + "remove"
+	AccountPrefix     = "account:"
+	AccountAdd        = AccountPrefix + "add"
+	AccountSignIn     = AccountPrefix + "signin"
+	AccountRemove     = AccountPrefix + "remove"
+	AccountMCPSignIns = AccountPrefix + "mcp-signins"
 )
 
 // JoinsLater is the line of an account that still keeps a history of its

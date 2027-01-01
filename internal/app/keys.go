@@ -65,7 +65,7 @@ var shadowsMain = map[string]map[string]bool{
 	"ask":      {"esc": true, "enter": true, "c": true},
 	"board":    {"c": true, "s": true, "a": true, "n": true},
 	"side":     {"enter": true, "esc": true, "up": true, "down": true},
-	"accounts": {"a": true, "n": true},
+	"accounts": {"a": true, "n": true, "c": true},
 	"review":   {"n": true, "s": true, "y": true, "f": true, "d": true},
 }
 
@@ -225,6 +225,7 @@ func defaultKeys() keymaps {
 		accounts: accountKeys{
 			Open: bind(ks("a"), "a", "accounts"),
 			Add:  bind(ks("n"), "n", "add"),
+			Copy: bind(ks("c"), "c", "copy MCP sign-ins"),
 		},
 	}
 }
@@ -406,9 +407,9 @@ func (k shellTypingKeys) bindings() []bkey.Binding {
 // accountKeys are the accounts sheet's own: Open is Machine's way to it.
 // It moves, opens and removes with the main keys, and its form types with
 // the form's.
-type accountKeys struct{ Open, Add bkey.Binding }
+type accountKeys struct{ Open, Add, Copy bkey.Binding }
 
-func (k accountKeys) bindings() []bkey.Binding { return []bkey.Binding{k.Open, k.Add} }
+func (k accountKeys) bindings() []bkey.Binding { return []bkey.Binding{k.Open, k.Add, k.Copy} }
 
 type confirmKeys struct{ Yes, Enter, Also, ScrollDown, ScrollUp bkey.Binding }
 

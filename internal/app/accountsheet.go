@@ -145,6 +145,17 @@ func (m Model) accountsKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		s.ask = &accountAsk{title: "Remove " + l.Name, danger: true, act: accountActOf(proto.AccountRemove, l.Agent, l.Name, ""),
 			lines: []string{"its sign-in file is deleted", "its conversations move to ~/.matchblox/removed"}}
+	case bkey.Matches(k, ak.Copy):
+		switch {
+		case l.Agent != "claude":
+			s.said, s.bad = l.Agent+" accounts share the default's config: pick a Claude Code account", true
+		case l.Name == "default":
+			s.said, s.bad = "default is where the sign-ins come from: pick another account", true
+		default:
+			s.ask = &accountAsk{title: "Copy MCP sign-ins to " + l.Name, act: accountActOf(proto.AccountMCPSignIns, l.Agent, l.Name, ""),
+				lines: []string{l.Name + " gets the default's sign-ins to the MCP servers it has",
+					"a server that renews one copy can end the other"}}
+		}
 	}
 	return m, nil
 }
@@ -376,7 +387,7 @@ func (m Model) accountAddBox(f accountAdd, bw int) []string {
 		lines = append(lines, strings.Repeat(" ", 9)+st.faint.Render(l))
 	}
 	if f.agent == "claude" && f.setup != "empty" {
-		for _, l := range wrapPlain("it starts with the default's MCP servers and their sign-ins", room) {
+		for _, l := range wrapPlain("it starts with the default's MCP servers: "+m.keys.accounts.Copy.Help().Key+" copies their sign-ins", room) {
 			lines = append(lines, strings.Repeat(" ", 9)+st.faint.Render(l))
 		}
 	}
@@ -415,7 +426,7 @@ func (m Model) accountsFoot(w int) []string {
 		case l.Login == "":
 			open = "sign in"
 		}
-		hints = []hint{hintFor(mk.Open, open), hintFor(ak.Add, ""), hintFor(mk.Second, "remove"), hintFor(mk.Back, "back")}
+		hints = []hint{hintFor(mk.Open, open), hintFor(ak.Add, ""), hintFor(ak.Copy, ""), hintFor(mk.Second, "remove"), hintFor(mk.Back, "back")}
 	}
 	for _, l := range wrapHints(hints, w-2) {
 		out = append(out, " "+st.muted.Render(l))

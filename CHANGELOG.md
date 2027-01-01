@@ -32,9 +32,11 @@ All notable changes to matchblox are in this file. The format follows
   and move it back over ~/.claude/projects/<project>/<id>.jsonl while no
   session runs on it.`, while that folder is there.
 - **MCP servers come with every start.** A start on a Claude Code account
-  adds the default's MCP servers, their sign-ins and its trusted folders.
-  `copy MCP servers` and `matchblox accounts copy-mcp` are gone; the
-  command prints one line that says so.
+  adds the default's MCP servers and its trusted folders. Their sign-ins
+  are tokens, and no start copies one: `c` in Machine › Accounts copies
+  the default's to the chosen account, on a typed `y`. `copy MCP servers`
+  and `matchblox accounts copy-mcp` are gone; the command prints one line
+  that says so, and where the sign-ins are copied.
 - **A switch that cannot work says what to do.** Before anything stops:
   `Same login as work. The limits are the same.` with `Sign personal in to
   another login: Machine › Accounts.`, `hearth-api has no conversation to

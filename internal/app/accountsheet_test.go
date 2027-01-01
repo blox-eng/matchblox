@@ -175,7 +175,7 @@ func TestAccountsFitEveryWidth(t *testing.T) {
 	st.Logins[1].Login = "a-very-long-address-of-a-person@a-long-company-name.example · Enterprise"
 	for _, w := range []int{40, 60, 80, 120, 200} {
 		m, _ := onAccounts(t, w, st)
-		for _, open := range []string{"", "x", "enter", "n"} {
+		for _, open := range []string{"", "x", "enter", "n", "c"} {
 			mm := m
 			if open != "" {
 				mm = pressOn(m, "down", open)
@@ -287,6 +287,36 @@ func TestAccountsAddTwoInARow(t *testing.T) {
 	}
 }
 
+func TestAccountsCopyMCPSignInsRunsOnYOnly(t *testing.T) {
+	m, f := onAccounts(t, 100, loginsState())
+	if refused := pressSend(m, "c"); refused.accountSheet.ask != nil || !strings.Contains(screen(refused), "default is where the sign-ins come from: pick another account") {
+		t.Fatalf("c on default:\n%s", screen(refused))
+	}
+	if codex := pressSend(pressOn(m, "down", "down", "down", "down"), "c"); codex.accountSheet.ask != nil || !strings.Contains(screen(codex), "codex accounts share the default's config: pick a Claude Code account") {
+		t.Fatalf("c on codex:\n%s", screen(codex))
+	}
+	m = pressOn(m, "down", "c")
+	s := screen(m)
+	for _, want := range []string{"Copy MCP sign-ins to work", "work gets the default's sign-ins to the MCP servers it has", "a server that renews one copy can end the other", "y run"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the box lacks %q:\n%s", want, s)
+		}
+	}
+	for _, k := range []string{"enter", "n", "esc", "c"} {
+		if after := pressSend(m, k); after.accountSheet == nil || after.accountSheet.ask != nil || len(f.acts()) != 0 {
+			t.Fatalf("%s: ask %+v sent %+v", k, after.accountSheet, f.acts())
+		}
+	}
+	m = pressSend(m, "y")
+	if a, n := sentAccount(t, f); a.RecID != proto.AccountMCPSignIns || a.Confirm != "y" || n != (proto.AccountAct{Agent: "claude", Name: "work"}) {
+		t.Fatalf("sent %+v %+v", a, n)
+	}
+	m = answerOf(t, m, proto.Result{Note: "no MCP sign-in copied: the default has none that work lacks for its servers"})
+	if !strings.Contains(screen(m), "no MCP sign-in copied: the default has none that work lacks") {
+		t.Errorf("says nothing:\n%s", screen(m))
+	}
+}
+
 func TestAccountsKeepTheChosenRowAsTheyChange(t *testing.T) {
 	m, _ := onAccounts(t, 100, loginsState())
 	m = pressOn(m, "down")
@@ -304,7 +334,7 @@ func TestAccountsReadWell(t *testing.T) {
 	if s := screen(pressOn(m, "down")); !strings.Contains(s, "▌work") || strings.Contains(s, "▌default") {
 		t.Errorf("the chosen row has no mark:\n%s", s)
 	}
-	if s := screen(m); !strings.Contains(s, "⏎ sign in again · n add · x remove · esc back") {
+	if s := screen(m); !strings.Contains(s, "⏎ sign in again · n add · c copy MCP sign-ins · x remove · esc back") {
 		t.Errorf("the keys run together:\n%s", s)
 	}
 	if s := screen(pressOn(m, "n", "c", "l")); !strings.Contains(s, "› cl▏") {
@@ -315,7 +345,7 @@ func TestAccountsReadWell(t *testing.T) {
 	}
 	narrow, _ := onAccounts(t, 40, loginsState())
 	s := screen(narrow)
-	for _, want := range []string{"wk 19% · 19 sessions", "x remove"} {
+	for _, want := range []string{"wk 19% · 19 sessions", "c copy MCP sign-ins", "x remove"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("a narrow sheet cuts %q:\n%s", want, s)
 		}
@@ -326,7 +356,7 @@ func TestAccountsReadWell(t *testing.T) {
 func TestAccountsKeysWaitForAnAnswer(t *testing.T) {
 	m, f := onAccounts(t, 100, loginsState())
 	m = pressSend(pressOn(m, "enter"), "y")
-	for _, k := range []string{"down", "x", "enter", "n"} {
+	for _, k := range []string{"down", "x", "enter", "n", "c"} {
 		m = pressSend(m, k)
 	}
 	if m.accountSheet.ask != nil || m.accountSheet.add != nil || len(f.acts()) != 1 {

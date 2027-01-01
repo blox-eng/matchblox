@@ -574,18 +574,22 @@ prints it under the account:
 |---|---|
 | `⏎` | Signs the account in, or in again, `default` too, on a typed `y`. The agent's own sign-in opens in a tmux session `signin-<name>`, which ends with it. On an account that signs in now, `⏎` goes to that session. Sessions that run on the account may need a restart. |
 | `n` | Adds an account: its agent, a name and a setup. The list stays open for the next one. |
+| `c` | Copies the default's MCP sign-ins to the account, on a typed `y`: one for each server the account has and is not signed in to. The answer says how many came: `1 MCP sign-in copied to work`, or `no MCP sign-in copied: the default has none that work lacks for its servers`. Codex accounts share the default's config and have none to copy. |
 | `x` | Removes the account, on a typed `y`. Its sign-in file is deleted, and the rest moves to `~/.matchblox/removed/<agent>/<name>`. Its conversations stay in the agent's home (`~/.claude`, `~/.codex`), and the answer says so: `work is removed: its conversations stay in ~/.claude`. Only an account that never joined [one history](#one-history) takes its conversations along. An account that a session runs on stays. |
 
 Each start on a Claude Code account brings what the default has and the
-account lacks: the MCP servers, their sign-ins and the trusted folders. It
-adds only, and never the login. A new `empty` account gets them from its
+account lacks: the MCP servers and the trusted folders. It adds only, and
+never the login or a sign-in. A new `empty` account gets them from its
 second start, and a folder you made by hand stays as it is. Each start also
 trusts [the folder you start in](#claude-code-folder-trust).
 
-A copied MCP sign-in can end when its server renews the other copy. Sign in
-to that server again then. On macOS, Claude Code keeps its sign-ins in the
-Keychain, so an account there gets the servers only, and an account you
-remove leaves its sign-in there: matchblox names the item to delete.
+An MCP server's sign-in is a token, so no start copies it. `c` on the
+account copies the default's, on a typed `y`, or you sign in to the server
+from a session on the account. A copied sign-in can end when its server
+renews the other copy. Sign in to that server again then. On macOS, Claude
+Code keeps its sign-ins in the Keychain, which matchblox does not read: `c`
+copies none there, and an account you remove leaves its sign-in there:
+matchblox names the item to delete.
 
 ### Switch and move
 

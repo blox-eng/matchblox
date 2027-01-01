@@ -67,21 +67,38 @@ func TestSyncConfigNeverCarriesTheLogin(t *testing.T) {
 	}
 }
 
+// A start never brings a sign-in: it is a token, and comes only when the
+// person asks (CopySignIns).
+func TestAStartCopiesNoSignIn(t *testing.T) {
+	home, to := twoAccounts(t)
+	signIns := filepath.Join(to, ".credentials.json")
+	put(t, signIns, `{"claudeAiOauth":{"accessToken":"work-login"}}`)
+	for range 2 { // the second start finds the server there
+		if err := SyncConfig(home, to); err != nil {
+			t.Fatal(err)
+		}
+		if at(readBack(t, filepath.Join(to, ".claude.json")), "mcpServers", "issues") == nil {
+			t.Fatal("the server did not come along: the test proves nothing")
+		}
+		if b, _ := os.ReadFile(signIns); string(b) != `{"claudeAiOauth":{"accessToken":"work-login"}}` {
+			t.Fatalf("a start changed the account's sign-in file: %s", b)
+		}
+	}
+}
+
 func TestSyncConfigAddsServersAndTrust(t *testing.T) {
 	home, to := twoAccounts(t)
 	if err := SyncConfig(home, to); err != nil {
 		t.Fatal(err)
 	}
-	cfg, creds := readBack(t, filepath.Join(to, ".claude.json")), readBack(t, filepath.Join(to, ".credentials.json"))
+	cfg := readBack(t, filepath.Join(to, ".claude.json"))
 	if at(cfg, "mcpServers", "issues", "url") != "https://issues.example/mcp" || at(cfg, "projects", "/src/api", "mcpServers", "db", "command") != "db-mcp" {
 		t.Errorf("servers = %v", cfg)
 	}
 	if at(cfg, "mcpServers", "docs", "url") != "https://docs.work.example/mcp" {
 		t.Error("a server that was there was replaced")
 	}
-	if at(creds, "mcpOAuth", "issues|1", "accessToken") != "i-new" || at(creds, "mcpOAuth", "docs|1", "accessToken") != "d-old" {
-		t.Errorf("sign-ins = %v", at(creds, "mcpOAuth"))
-	}
+	sameSignIns(t, to)
 	if at(cfg, "projects", "/src/api", "hasTrustDialogAccepted") != true || at(cfg, "projects", "/src/site") != nil {
 		t.Errorf("trust = %v", at(cfg, "projects"))
 	}
@@ -103,7 +120,6 @@ func TestSyncConfigAddsServersAndTrust(t *testing.T) {
 func TestSyncConfigOfABrokenFileChangesNothing(t *testing.T) {
 	broken := map[string]string{
 		".claude.json":                     `{"mcpServers":{"issues":{}},"projects":`,
-		".claude/.credentials.json":        `{"mcpOAuth":`,
 		".claude.json with a broken trust": `{"mcpServers":{"issues":{}},"projects":{"/src/api":7}}`,
 	}
 	for name, text := range broken {
@@ -119,6 +135,20 @@ func TestSyncConfigOfABrokenFileChangesNothing(t *testing.T) {
 			t.Errorf("%s: the account's sign-ins changed", name)
 		}
 	}
+}
+
+// A start does not read the home's sign-in file: one that is broken stops
+// nothing.
+func TestSyncConfigNeverReadsTheHomesSignIns(t *testing.T) {
+	home, to := twoAccounts(t)
+	put(t, filepath.Join(home, ".claude", ".credentials.json"), `{"mcpOAuth":`)
+	if err := SyncConfig(home, to); err != nil {
+		t.Fatal(err)
+	}
+	if at(readBack(t, filepath.Join(to, ".claude.json")), "mcpServers", "issues") == nil {
+		t.Error("the server did not come along")
+	}
+	sameSignIns(t, to)
 }
 
 // A home with no file has nothing to bring: no error, and nothing written.
