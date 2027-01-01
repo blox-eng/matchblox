@@ -872,6 +872,52 @@ func TestTheJoinNeverPutsALinkOverAFileOfTheHome(t *testing.T) {
 	}
 }
 
+// FAT, a VM's shared folder and some network mounts make no second name of
+// a file: the join still moves the history there.
+func TestAMoveWhereNoHardLinkIsAllowedStillMoves(t *testing.T) {
+	home := t.TempDir()
+	def := fakeClaude(t, home)
+	from := Folder(home, "claude", "work")
+	write(t, filepath.Join(from, "projects", "p", "c1.jsonl"), "A\nB\n")
+	setFor(t, &hardLink, func(a, b string) error {
+		return &os.LinkError{Op: "link", Old: a, New: b, Err: syscall.EPERM}
+	})
+	if err := Unify(home, "claude", from); err != nil {
+		t.Fatal(err)
+	}
+	if !Joined(home, "claude", from) {
+		t.Error("not joined")
+	}
+	if got := read(t, filepath.Join(def, "projects", "p", "c1.jsonl")); got != "A\nB\n" {
+		t.Errorf("c1.jsonl in the home = %q", got)
+	}
+}
+
+// Without a hard link the move still never replaces: a file that took the
+// name in the home since the join looked keeps it.
+func TestAMoveWhereNoHardLinkIsAllowedNeverReplaces(t *testing.T) {
+	home := t.TempDir()
+	def := fakeClaude(t, home)
+	from := Folder(home, "claude", "work")
+	own, at := filepath.Join(from, "projects", "p", "c1.jsonl"), filepath.Join(def, "projects", "p", "c1.jsonl")
+	write(t, own, "A\nB\n")
+	setFor(t, &hardLink, func(a, b string) error {
+		if a == own {
+			write(t, b, "the home's\n")
+		}
+		return &os.LinkError{Op: "link", Old: a, New: b, Err: syscall.EPERM}
+	})
+	if err := Unify(home, "claude", from); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("Unify = %v, want that the name is taken", err)
+	}
+	if got := read(t, at); got != "the home's\n" {
+		t.Errorf("c1.jsonl in the home = %q", got)
+	}
+	if got := read(t, own); got != "A\nB\n" {
+		t.Errorf("c1.jsonl of the account = %q", got)
+	}
+}
+
 func TestUnifyRunsAgainSafely(t *testing.T) {
 	home := t.TempDir()
 	def := fakeClaude(t, home)

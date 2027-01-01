@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -32,17 +33,43 @@ const (
 // rename is moveNew, so a test can stand in for a second file system.
 var rename = moveNew
 
+// hardLink is os.Link, so a test can stand in for a file system that has
+// no hard links.
+var hardLink = os.Link
+
 // moveNew gives the file src the name dst, which nothing has. It never
 // replaces: a dst that something made since the caller looked stays, and
 // so does src. What it leaves at dst is a file.
 func moveNew(src, dst string) error {
-	if err := os.Link(src, dst); err != nil {
-		return err
+	if err := hardLink(src, dst); err != nil {
+		return renameNew(src, dst, err)
 	}
 	if fi, err := os.Lstat(dst); err != nil || !fi.Mode().IsRegular() {
 		return errors.Join(fmt.Errorf("%s is no file: it stays", src), err, os.Remove(dst))
 	}
 	return os.Remove(src)
+}
+
+// noHardLinks are the answers of a file system that makes no second name
+// of a file: FAT, a VM's shared folder, some network mounts.
+var noHardLinks = []error{syscall.EPERM, syscall.ENOTSUP, syscall.EOPNOTSUPP, syscall.ENOSYS}
+
+// renameNew is moveNew where the link failed with why. Only a file on a
+// file system with no hard links is renamed, after one more look at dst:
+// the caller's hold on the account covers the instant in between.
+func renameNew(src, dst string, why error) error {
+	if !slices.ContainsFunc(noHardLinks, func(no error) bool { return errors.Is(why, no) }) {
+		return why
+	}
+	if fi, err := os.Lstat(src); err != nil || !fi.Mode().IsRegular() {
+		return why
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: syscall.EEXIST}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return os.Rename(src, dst)
 }
 
 // ShareConversation moves the Claude Code conversation id of project from

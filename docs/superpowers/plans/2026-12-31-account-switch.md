@@ -552,3 +552,10 @@ call (16). This version is not cold-read again.
   (`proto.JoinsWhenEnds`, no name, no second sentence: nobody left it) in
   place of the `JoinsLater` line, which named sessions that do not exist.
   `docs/agents.md` says that this agent does not end by itself.
+- Finding 2: where `os.Link` answers `EPERM`, `ENOTSUP`, `EOPNOTSUPP` or
+  `ENOSYS` for a file (FAT, a VM's shared folder, some network mounts),
+  `moveNew` looks at the new name once more and renames, as the mover did
+  before the hard link. A name that is taken by then stays, with
+  `file exists`. The hold of the account covers the instant between the
+  look and the rename. Not tried on such a file system: a test stands in
+  for `os.Link`.
