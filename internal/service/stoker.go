@@ -337,11 +337,22 @@ func (s *Service) stokableFor(pane, typed string, own *refreshRun) error {
 	if it, ok := s.queued(pane); ok && stoker.Waits(it) {
 		return fmt.Errorf("the session in %s needs you", pane)
 	}
-	screen, ok := s.Capture([]string{pane})[pane]
-	if !ok {
-		return fmt.Errorf("the pane %s cannot be read", pane)
+	// An agent draws what was typed a moment after the keys: an Enter that
+	// looked only once was not pressed, and the command stayed in the field.
+	deadline := time.Now().Add(peerShowWait)
+	for {
+		screen, ok := s.Capture([]string{pane})[pane]
+		if !ok {
+			return fmt.Errorf("the pane %s cannot be read", pane)
+		}
+		err := stokableScreen(pane, screen, typed)
+		// Other words in the field are no command on its way: no wait.
+		draft := said.Draft(screen)
+		if err == nil || typed == "" || draft != "" && !strings.HasPrefix(typed, draft) || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	return stokableScreen(pane, screen, typed)
 }
 
 // stokableScreen is stokable on a screen already read.

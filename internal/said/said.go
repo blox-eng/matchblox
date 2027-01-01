@@ -84,6 +84,19 @@ func Menu(screen string) (string, bool) {
 	return t.Line, true
 }
 
+// Working tells if screen shows the status line of a turn that runs. A
+// sample can still say that the agent rests then: the screen is newer. It
+// reads the live lines only, as Screen does.
+func Working(screen string) bool {
+	ls := lines(screen)
+	for _, l := range ls[max(len(ls)-ScreenWithin, 0):] {
+		if workingRe.MatchString(l.text) {
+			return true
+		}
+	}
+	return false
+}
+
 // Draft is what the person typed into an agent's input field and did not
 // send: the text after the prompt marker on the lowest prompt line of the
 // screen. "" when the field is empty or shows its placeholder. On a screen

@@ -283,8 +283,28 @@ What each agent gets:
 - **Codex** runs no matchblox hook, so it hears no news and no notice. A
   message is typed into its prompt at rest; one sent while it works is
   typed once it rests.
-  A line that does not show is tried 3 times, then dropped, and the sender
-  hears `<who> could not take your line: it did not show after 3 tries`.
+
+A line is typed one time. matchblox types none into a session whose turn
+runs, also when the turn began seconds ago. A line that does not show in
+the prompt, or whose Enter does not go, stays where it is: it is not typed
+again, and no other line is typed there. The sender hears `waits for
+<who>: its prompt did not take the line yet. You hear when it goes.`
+
+While the session rests, matchblox reads its transcript and its prompt
+three times, five seconds apart. A line that the session took is done. A
+prompt that holds the line, and nothing more, gets its Enter. Words that a
+person added keep the Enter away. After the third time the sender hears
+`<who> may not have your line: its prompt did not take it. Read its
+answer, or send the line again.` The line may still be in the prompt, so
+no line is typed there until a turn ran in that session, or until a
+prompt that showed the line reads empty. A sender whose line queues behind
+it hears `It gets the line after its next turn.` A session with no
+transcript to read counts as having taken a line that was in its prompt
+once a turn ran and the prompt is empty. A restart of the
+service forgets such a line: it stays in the prompt, and no note comes.
+
+The peer log has a row for each send, also for one that is refused, with
+the reason.
 - **OpenCode** can chain and shows on the fuse, but takes no typed line: a
   typed line can send its draft. It hears no news either, so a send to it is
   refused at once and nothing is kept: `not sent, and not kept: oc runs

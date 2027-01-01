@@ -161,6 +161,8 @@ func TestPeerSendToAMateNotReadyQueues(t *testing.T) {
 		"permission": {"Bash command\n  rm -rf build\nDo you want to proceed?\n❯ 1. Yes\n  2. No, and tell Claude what to do differently\n", "it shows a permission prompt"},
 		"question":   {"⏺ Should I drop the old table?\n\n> \n", "it asks a question now"},
 		"draft":      {"⏺ Done.\n────────\n> half a prompt the builder left\n────────\n", "it has a draft in its prompt"},
+		// The sample still says that it rests: its turn began seconds ago.
+		"works": {"⏺ Done.\n✻ Thinking… (2s · esc to interrupt)\n────────\n> \n────────\n", "it is busy"},
 	} {
 		s, ran, _ := peerTest(t)
 		s.Capture = func([]string) map[string]string { return map[string]string{"%1": c.screen} }
@@ -590,7 +592,9 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 	t.Cleanup(func() { peerShowWait = old })
 	s := newTest(t, time.Hour)
 	s.Now = func() time.Time { return night0 }
-	s.ChainsSend = "chain" // ownerHost sets the default
+	s.ChainsSend = "chain"     // ownerHost sets the default
+	t.Cleanup(s.pruneRun.wait) // a sample starts a prune that still reads the store
+	t.Cleanup(s.moveRun.wait)  // a sample that renames a member still writes names.json
 	h := &sendHost{s: s, screens: map[string]string{}, hidden: map[string]bool{}, inMode: map[string]string{}, stuck: map[string]chan struct{}{}, blocked: make(chan string, 1)}
 	h.publish(mate)
 	chainUp(s, "%1", "%2", "%4")
@@ -635,7 +639,10 @@ func newSendHost(t *testing.T, mate sample.Session) *sendHost {
 }
 
 // publish samples the host with mate in %2 as given.
-func (h *sendHost) publish(mate sample.Session) {
+func (h *sendHost) publish(mate sample.Session) { h.publishAt(mate, night0) }
+
+// publishAt is publish with a sample taken at at.
+func (h *sendHost) publishAt(mate sample.Session, at time.Time) {
 	mate.Pane, mate.SessionID, mate.Name = "%2", "s2", "mate"
 	sessions := []sample.Session{
 		{Agent: "claude", Pane: "%1", SessionID: "s1", Name: "peer-send", Status: "busy", Busy: true},
@@ -649,7 +656,7 @@ func (h *sendHost) publish(mate sample.Session) {
 			sessions[i].PID, sessions[i].Start = pid, 1
 		}
 	}
-	h.s.publish(sample.Snapshot{At: night0, Sessions: sessions}, func(state.Doc) {})
+	h.s.publish(sample.Snapshot{At: at, Sessions: sessions}, func(state.Doc) {})
 }
 
 func (h *sendHost) send(t *testing.T, to, text string) proto.Result {
@@ -932,25 +939,6 @@ func TestTypingRefusedBeforeAKeyQueues(t *testing.T) {
 	}
 }
 
-func TestALineThatDoesNotShowIsCleared(t *testing.T) {
-	h := newSendHost(t, idleMate)
-	h.hidden["%2"] = true
-	res := h.send(t, "%2", "hi")
-	if res.Err != "" || res.Note != "queued for mate: its prompt did not show the line. It gets the line at its next rest." {
-		t.Fatalf("%+v", res)
-	}
-	h.s.mu.Lock()
-	inbox := h.s.Chains.Take(chains.Member{SessionID: "s2"}).Texts()
-	h.s.mu.Unlock()
-	if !slices.Equal(inbox, []string{"[from peer-send %1] hi"}) {
-		t.Fatalf("inbox %q", inbox)
-	}
-	k := h.keys()
-	if last := k[len(k)-1]; last[len(last)-1] != "C-u" || slices.ContainsFunc(k, func(a []string) bool { return a[len(a)-1] == "Enter" }) {
-		t.Fatalf("ran %q", k)
-	}
-}
-
 func TestTheTagNamesThePane(t *testing.T) {
 	if got := peerTag(sample.Session{Name: "peer-send", Pane: "%14"}); got != "[from peer-send %14]" {
 		t.Fatalf("%q", got)
@@ -1079,47 +1067,6 @@ func keyCount(ran [][]string, key string) int {
 	return n
 }
 
-func TestAQueuedLineThatDoesNotShowIsTriedAgain(t *testing.T) {
-	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
-	h := newSendHost(t, codex)
-	h.send(t, "%2", "hi")
-	codex.Status, codex.Busy = "idle", false
-	h.publish(codex)
-	h.hidden["%2"] = true
-	h.s.deliverAtRest(night0)
-	if k := h.keys(); keyCount(k, "C-u") != 1 || keyCount(k, "Enter") != 0 || !h.lineWaits("s2") {
-		t.Fatalf("the first rest: ran %q", k)
-	}
-	h.hidden["%2"] = false
-	h.s.deliverAtRest(night0)
-	h.s.deliverAtRest(night0)
-	k := h.keys()
-	if keyCount(k, "Enter") != 1 || len(typedLine(k)) != 2 || h.lineWaits("s2") {
-		t.Fatalf("the second rest: ran %q", k)
-	}
-}
-
-func TestAQueuedLineIsDroppedAfterThreeTries(t *testing.T) {
-	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
-	h := newSendHost(t, codex)
-	h.send(t, "%2", "hi")
-	codex.Status, codex.Busy = "idle", false
-	h.publish(codex)
-	h.hidden["%2"] = true
-	for range peerTries + 1 {
-		h.s.deliverAtRest(night0)
-	}
-	if k := h.keys(); len(typedLine(k)) != peerTries || keyCount(k, "C-u") != peerTries || keyCount(k, "Enter") != 0 {
-		t.Fatalf("ran %q", k)
-	}
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	items := h.s.Chains.Take(chains.Member{SessionID: "s1"}).Texts()
-	if len(items) != 1 || items[0] != "mate could not take your line: it did not show after 3 tries" {
-		t.Fatalf("the sender's inbox: %+v", items)
-	}
-}
-
 // A line that waits for a mate the sender is no longer chained with, or
 // while sends are off, is dropped untyped, and the sender hears why.
 func TestAQueuedLineOutsideTheChainIsDropped(t *testing.T) {
@@ -1220,31 +1167,6 @@ func TestALineFromASenderThatLeftIsNotHeard(t *testing.T) {
 
 // A line whose clear did not run may still be in the prompt: it is not
 // typed again.
-func TestAQueuedLineThatMayRemainIsDropped(t *testing.T) {
-	codex := sample.Session{Agent: "codex", Status: "busy", Busy: true}
-	h := newSendHost(t, codex)
-	h.send(t, "%2", "hi")
-	codex.Status, codex.Busy = "idle", false
-	h.publish(codex)
-	h.hidden["%2"] = true
-	run := h.s.Actions.Run
-	h.s.Actions.Run = func(argv []string) error {
-		if argv[len(argv)-1] == "C-u" {
-			return errors.New("no server")
-		}
-		return run(argv)
-	}
-	h.s.deliverAtRest(night0)
-	h.s.deliverAtRest(night0)
-	if got := typedLine(h.keys()); len(got) != 1 {
-		t.Fatalf("typed %q", got)
-	}
-	h.s.mu.Lock()
-	defer h.s.mu.Unlock()
-	if items := h.s.Chains.Take(chains.Member{SessionID: "s1"}).Texts(); !slices.Equal(items, []string{"mate did not get your line: matchblox could not clear it"}) {
-		t.Fatalf("the sender's inbox: %q", items)
-	}
-}
 
 // A sender with no pane and no terminal (setsid, nohup, a daemon) could be
 // any agent's process: its send is refused, unless the console sends.

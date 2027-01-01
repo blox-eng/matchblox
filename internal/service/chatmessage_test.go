@@ -154,7 +154,7 @@ func TestTheSameLineTypedByHandIsThePersons(t *testing.T) {
 	}
 
 	h = cardHost(t, idleMate)
-	h.hidden["%2"] = true // the prompt never shows the line: it is cleared, and waits
+	h.hidden["%2"] = true // the prompt never shows the line: no Enter went, so no message came of it
 	h.send(t, "%2", "hi")
 	if got := chatRows(t, h.s.sentLines(), "s2", 102, typedRow("u1", h.typed(t), night0)); got[0].Kind != "user" {
 		t.Fatalf("a line that did not go: %+v", got)

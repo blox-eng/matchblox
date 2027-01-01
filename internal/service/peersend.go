@@ -63,14 +63,22 @@ func (s *Service) peerSend(ctx context.Context, sender sample.Session, pane stri
 	if a.Confirm != "y" {
 		return proto.Result{Err: "needs confirm"}
 	}
+	// A send that is refused here leaves a row, as one that sendToPane
+	// refuses does.
+	refused := func(why string) {
+		s.logPeer(peerRecord{At: s.now(), From: sender.Name, FromPane: a.From, To: pane, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text), Via: "none", Result: "refused", Why: why})
+	}
 	text, left, err := cleanMessage(a.Text)
 	if err != nil {
+		refused(err.Error())
 		return proto.Result{Err: err.Error()}
 	}
 	a.Text = text
 	var res proto.Result
 	if id, ok := strings.CutPrefix(pane, "sid:"); ok {
-		res = s.sendToWaiting(sender, id, a)
+		if res = s.sendToWaiting(sender, id, a); res.Err != "" {
+			refused(res.Err)
+		}
 	} else {
 		res = s.sendToPane(ctx, sender, pane, a)
 	}
@@ -89,27 +97,35 @@ func wereLeft(n int) string {
 
 // sendToPane is peerSend to a session that runs in pane.
 func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane string, a proto.Act) proto.Result {
+	to := pane
+	// A send that is refused leaves a row too: its sender may be an agent
+	// that only says that the line did not go.
+	refuse := func(why string) proto.Result {
+		s.logPeer(peerRecord{At: s.now(), From: sender.Name, FromPane: a.From, To: to, ToPane: pane, Len: len(a.Text), SHA256: sum(a.Text), Via: "none", Result: "refused", Why: why})
+		return proto.Result{Err: why}
+	}
 	_, own := s.unitOf(proto.Act{From: pane})
 	switch {
 	case own:
-		return proto.Result{Err: stokersOwn}
+		return refuse(stokersOwn)
 	case pane == a.From:
-		return proto.Result{Err: "a session does not send to itself"}
+		return refuse("a session does not send to itself")
 	}
 	x, ok := s.sessionAt(pane)
 	if !ok {
-		return proto.Result{Err: "no agent session in " + pane + " any more"}
+		return refuse("no agent session in " + pane + " any more")
 	}
+	to = x.Name
 	chainID, owner, no := s.mayReach(sender, x)
 	if no.send != "" {
-		return proto.Result{Err: no.send}
+		return refuse(no.send)
 	}
 	if why := hearsNothing(x.Name, x.Agent); why != "" {
-		return proto.Result{Err: why}
+		return refuse(why)
 	}
 	// Not into the inbox either: the agent would read it in its refresh turn.
 	if err := s.switchingErr(pane, nil); err != nil {
-		return proto.Result{Err: err.Error()}
+		return refuse(err.Error())
 	}
 	now := s.now()
 	m, err := s.storeMessage(sender, x, a.Text, now)
@@ -141,6 +157,9 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 		return wait(why)
 	case s.lineWaits(x):
 		return wait("a line to it waits before yours")
+	case s.hasLeft(pane):
+		// Not "at its next rest": the pane opens once a turn ran there.
+		return inbox("queued for " + x.Name + ": " + leftWait + ". It gets the line after its next turn.")
 	}
 	// A pane takes one typed line at a time: a send while one types waits for
 	// its next rest.
@@ -148,18 +167,24 @@ func (s *Service) sendToPane(ctx context.Context, sender sample.Session, pane st
 		return wait("a line to it types now")
 	}
 	rec.Via = "typed"
-	res, typed, cleared, stuck := s.typeSent(ctx, x, line, tag, &rec)
+	size := s.transcriptSize(x)
+	res, typed, _, stuck := s.typeSent(ctx, x, line, tag, &rec)
 	s.peers.unclaim(pane)
-	if !typed || cleared {
+	if !typed {
 		why, _ := s.peerWait(pane, x)
-		if !typed && why == "" {
+		if why == "" {
 			why = "its prompt would not take it now"
-		} else if why == "" {
-			why = "its prompt did not show the line"
 		}
 		return wait(why)
 	}
-	if stuck || res.Err != "" {
+	if stuck {
+		// The line may still be in the prompt: it is typed no second time.
+		rec.Result = "left in the prompt"
+		s.logPeer(rec)
+		s.keepLeft(x, leftLine{item: chains.Item{At: now, Text: line, From: memberOf(sender), Owner: owner, FromDir: sender.Cwd, ToDir: x.Cwd, ID: m.ID}, rec: rec, size: size})
+		return leftNote(x)
+	}
+	if res.Err != "" {
 		s.logPeer(rec)
 		return res
 	}
@@ -198,9 +223,6 @@ func queuedFor(x sample.Session, why string) string {
 	return "queued for " + x.Name + ": " + why + ". It gets the line at its next rest."
 }
 
-// peerTries is how many rests a waiting line gets to show in the prompt.
-const peerTries = 3
-
 // lineWaits tells if a line waits in x's inbox.
 func (s *Service) lineWaits(x sample.Session) bool {
 	s.mu.Lock()
@@ -210,13 +232,13 @@ func (s *Service) lineWaits(x sample.Session) bool {
 
 // deliverAtRest types the oldest line waiting in the inbox of each match
 // that rests now, with an empty prompt: one line a pane each sample. A line
-// no key reached waits for a later rest, and so does one typed and cleared,
-// up to peerTries; then its sender hears it did not go. A line that may
-// still be in the prompt is dropped, so it is never typed twice. A line
-// waits while its match lives, however long; one whose sender may no longer
-// send it is dropped, and its sender hears why. A sample that missed the
-// sessions changes nothing. A match in a hand off takes no line: it waits
-// for the agent that comes.
+// no key reached waits for a later rest. A line that was typed and did not
+// go is typed no second time: it is a left line, and settleLefts ends it;
+// its pane takes no other line meanwhile. A line waits while its match
+// lives, however long; one whose sender may no longer send it is dropped,
+// and its sender hears why. A sample that missed the sessions changes
+// nothing. A match in a hand off takes no line: it waits for the agent
+// that comes.
 func (s *Service) deliverAtRest(now time.Time) {
 	s.mu.Lock()
 	var at []sample.Session
@@ -232,7 +254,11 @@ func (s *Service) deliverAtRest(now time.Time) {
 		}
 	}
 	s.mu.Unlock()
+	s.settleLefts(context.Background(), now)
 	for _, x := range at {
+		if s.hasLeft(x.Pane) {
+			continue
+		}
 		if why, err := s.peerWait(x.Pane, x); err != nil || why != "" || !s.peers.claim(x.Pane) {
 			continue
 		}
@@ -282,18 +308,19 @@ func (s *Service) typeWaiting(x sample.Session, now time.Time) {
 	} else {
 		tag, _, _ := strings.Cut(it.Text, "] ")
 		rec := s.waitedRecord(it, x)
-		res, typed, cleared, stuck := s.typeSent(context.Background(), x, it.Text, tag+"]", &rec)
-		if typed {
+		size := s.transcriptSize(x)
+		res, typed, _, stuck := s.typeSent(context.Background(), x, it.Text, tag+"]", &rec)
+		if typed && !stuck {
 			s.logPeer(rec)
 		}
 		switch {
 		case !typed: // no key went: it waits for a later rest
-		case cleared:
-			if it.Tries++; it.Tries == peerTries {
-				note = fmt.Sprintf("%s could not take your line: it did not show after %d tries", x.Name, peerTries)
-			}
 		case stuck:
-			note = didNotGet(x.Name, "matchblox could not clear it")
+			// It may still be in the prompt: it is typed no second time.
+			rec.Result = "left in the prompt"
+			s.logPeer(rec)
+			s.keepLeft(x, leftLine{item: it, rec: rec, size: size})
+			return
 		case res.Err != "":
 			note = didNotGet(x.Name, "its prompt would not take it")
 		default:
@@ -314,12 +341,13 @@ func (s *Service) typeWaiting(x sample.Session, now time.Time) {
 
 // typeLine types line and Enter into x's pane, which rests: never over a
 // draft or into a pane in copy mode, each key guarded as a stoker step is,
-// and Enter only once the prompt shows a line that starts with lead. A
-// line that does not show in peerShowWait is cleared. typed tells if any
-// key reached the pane, cleared if the line typed did not go and is cleared
-// from the prompt, and stuck if it did not go and its clear failed: it may
-// still be there. own is the refresh that types line as its request: only
-// it passes the pane's switching mark. It is nil for any other line.
+// and Enter only once the prompt shows a line that starts with lead. typed
+// tells if any key reached the pane. stuck tells that the line may still
+// be in the prompt: it did not show, its Enter was refused, or the agent
+// dropped the Enter. A peer's line is left there for settleLefts. A
+// refresh request is cleared, and cleared tells if that clear ran. own is
+// the refresh that types line as its request: only it passes the pane's
+// switching mark. It is nil for any other line.
 func (s *Service) typeLine(ctx context.Context, x sample.Session, line, tag, lead string, own *refreshRun) (res proto.Result, typed, cleared, stuck bool) {
 	pane := x.Pane
 	defer s.holdPane(pane)()
@@ -345,7 +373,11 @@ func (s *Service) typeLine(ctx context.Context, x sample.Session, line, tag, lea
 		return refusedStep(res), false, false, false
 	}
 	if !s.showsLine(ctx, pane, lead) {
-		cleared = s.clearLine(ctx, pane)
+		// A peer's line stays: the clear is not sure to work, and a line
+		// typed again piles up. The caller keeps it as a left line.
+		if own != nil {
+			cleared = s.clearLine(ctx, pane)
+		}
 		return proto.Result{Ran: res.Ran, Err: "not delivered: " + x.Name + " did not show the line"}, true, cleared, !cleared
 	}
 	g.Typed = tag
@@ -355,13 +387,19 @@ func (s *Service) typeLine(ctx context.Context, x sample.Session, line, tag, lea
 		// The line stays the mate's draft unless it goes: clear it while it is
 		// still ours alone.
 		if screen, ok := s.mux().Screens([]string{pane})[pane]; ok && strings.HasPrefix(said.Draft(screen), tag) {
-			cleared = s.clearLine(ctx, pane)
+			if own != nil {
+				cleared = s.clearLine(ctx, pane)
+			}
 			stuck = !cleared
 		}
 		enter = refusedStep(enter)
 		return proto.Result{Ran: res.Ran, Err: enter.Err}, true, cleared, stuck
 	}
 	s.latchRest(pane)
+	if own == nil && !s.lineGone(ctx, pane) {
+		// The agent dropped the Enter: the line is still in its prompt.
+		return proto.Result{Ran: res.Ran, Err: "not delivered: " + x.Name + " did not take the line"}, true, false, true
+	}
 	return res, true, false, false
 }
 
@@ -587,6 +625,9 @@ func (s *Service) peerWait(pane string, x sample.Session) (why string, err error
 		return "it shows a permission prompt", nil
 	case kind == said.Asks:
 		return "it asks a question now", nil
+	case said.Working(screen):
+		// The sample is from before this turn began.
+		return "it is busy", nil
 	case said.Draft(screen) != "":
 		return "it has a draft in its prompt", nil
 	}
@@ -677,7 +718,9 @@ type peerRecord struct {
 	Len      int       `json:"len"`
 	SHA256   string    `json:"sha256"`
 	Via      string    `json:"via"`    // typed, typed at rest or inbox
-	Result   string    `json:"result"` // sent, queued, typed, cleared, or typed, not sent
+	Result   string    `json:"result"` // sent, queued, typed, cleared, left in the prompt, not sent, or typed, not sent
+	// Why is the reason of a line that did not go.
+	Why string `json:"why,omitempty"`
 	// ID is the stored message. The rest tells the typed line in the
 	// receiver's transcript (SentLines).
 	ID         string `json:"id,omitempty"`
@@ -702,11 +745,32 @@ func sum(text string) string {
 	return hex.EncodeToString(h[:])
 }
 
+// logWord is text for one line of the service's log: without a character
+// that ends the line or presses a key, and at most 200 characters.
+func logWord(text string) string {
+	out := strings.Map(func(r rune) rune {
+		if notInALine(r) {
+			return -1
+		}
+		return r
+	}, text)
+	if r := []rune(out); len(r) > 200 {
+		out = string(r[:200]) + "…"
+	}
+	return out
+}
+
 // logPeer writes a peer send to PeerLog, and to stderr, which is serve.log
 // when a console started the service.
 func (s *Service) logPeer(r peerRecord) {
-	fmt.Fprintf(os.Stderr, "matchblox: peer send %s via %s: %s (%s) to %s (%s), %d bytes, sha256 %s\n",
-		r.Result, r.Via, r.From, r.FromPane, r.To, r.ToPane, r.Len, r.SHA256)
+	why := ""
+	if r.Why != "" {
+		why = ": " + logWord(r.Why)
+	}
+	// A name, a pane and a reason come from a session: none may end the
+	// line or draw on the terminal that shows the log.
+	fmt.Fprintf(os.Stderr, "matchblox: peer send %s via %s: %s (%s) to %s (%s), %d bytes, sha256 %s%s\n",
+		r.Result, r.Via, logWord(r.From), logWord(r.FromPane), logWord(r.To), logWord(r.ToPane), r.Len, r.SHA256, why)
 	if s.PeerLog == "" {
 		return
 	}

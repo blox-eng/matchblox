@@ -472,6 +472,8 @@ type Service struct {
 	// grantMu makes each y one check and one go: two consoles pressing it
 	// at once on one step give one go.
 	grantMu sync.Mutex
+	// left are the lines typed into a pane that did not go, by pane.
+	left map[string]leftLine
 	// peers are the panes a peer's line types into now.
 	peers  peerSends
 	owners repoOwners
